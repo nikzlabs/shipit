@@ -49,6 +49,33 @@ function dragRowOnto(sourceId: string, targetId: string) {
 
 let fetchCalls: { url: string; method: string; body: unknown }[] = [];
 
+interface StubAnswer { status?: number; body: unknown }
+
+/** Records every call in `fetchCalls`. */
+function stubFetch(answer: (url: string, method: string) => StubAnswer | Promise<StubAnswer>): void {
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    fetchCalls.push({ url, method, body: init?.body ? JSON.parse(init.body as string) : undefined });
+    const { status = 200, body } = await answer(url, method);
+    return { ok: status < 400, status, json: () => Promise.resolve(body) };
+  });
+}
+
+const signInAccount = (over: Partial<CredentialRoute> & Pick<CredentialRoute, "id" | "serviceId" | "label" | "status">): CredentialRoute => ({
+  billingMode: "sub",
+  via: "account",
+  isPrimary: true,
+  createdAt: 1,
+  updatedAt: 1,
+  ...over,
+});
+
+async function openStep3(serviceId: string, mode: "sub" | "key") {
+  await userEvent.click(screen.getByTestId("services-add-empty"));
+  await userEvent.click(screen.getByTestId(`add-service-option-${serviceId}`));
+  await userEvent.click(screen.getByTestId(`add-service-mode-${mode}`));
+}
+
 beforeEach(() => {
   fetchCalls = [];
   useSettingsStore.getState().setCredentialRoutes([]);
@@ -63,14 +90,7 @@ beforeEach(() => {
     authDiagnostics: {},
     authOutputOpen: {},
   });
-  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-    fetchCalls.push({
-      url,
-      method: init?.method ?? "GET",
-      body: init?.body ? JSON.parse(init.body as string) : undefined,
-    });
-    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ routes: [] }) });
-  });
+  stubFetch(() => ({ body: { routes: [] } }));
 });
 
 afterEach(() => {
@@ -279,20 +299,9 @@ describe("ServicesPanel", () => {
   });
 
   describe("choosing the mode starts its sign-in (req 18)", () => {
-    const created = {
-      id: "acct-openai-1",
-      serviceId: "openai", billingMode: "sub", via: "account",
-      label: "OpenAI account 1",
-      isPrimary: true,
-      status: "authenticating",
-      createdAt: 1,
-      updatedAt: 1,
-    };
+    const created = signInAccount({ id: "acct-openai-1", serviceId: "openai", label: "OpenAI account 1", status: "authenticating" });
     const stubAccountApi = (): void => {
-      vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-        fetchCalls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body as string) : undefined });
-        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ account: created, accounts: [created] }) });
-      });
+      stubFetch(() => ({ body: { account: created, accounts: [created] } }));
     };
     const logins = (): number => fetchCalls.filter((c) => c.url.endsWith("/login")).length;
 
@@ -300,9 +309,7 @@ describe("ServicesPanel", () => {
 
       stubAccountApi();
       renderPanel([codexAgent]);
-      await userEvent.click(screen.getByTestId("services-add-empty"));
-      await userEvent.click(screen.getByTestId("add-service-option-openai"));
-      await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+      await openStep3("openai", "sub");
 
       await waitFor(() => expect(logins()).toBe(1));
       useSettingsStore.getState().setProviderAccountAuth("openai-chatgpt", "acct-openai-1", {
@@ -321,9 +328,7 @@ describe("ServicesPanel", () => {
 
       stubAccountApi();
       renderPanel([codexAgent]);
-      await userEvent.click(screen.getByTestId("services-add-empty"));
-      await userEvent.click(screen.getByTestId("add-service-option-openai"));
-      await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+      await openStep3("openai", "sub");
 
       await waitFor(() => expect(screen.getByTestId("add-service-signin-starting")).toBeInTheDocument());
       expect(screen.queryByTestId("add-service-signin-stalled")).not.toBeInTheDocument();
@@ -332,17 +337,14 @@ describe("ServicesPanel", () => {
     it("says the same between the two requests, where the row is not authenticating yet", async () => {
 
       const fresh = { ...created, status: "unavailable" };
-      vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-        fetchCalls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body as string) : undefined });
+      stubFetch((url) => {
         // The login never answers, so the dialog stays in that window.
         if (url.endsWith("/login")) return new Promise(() => {});
-        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ account: fresh, accounts: [fresh] }) });
+        return { body: { account: fresh, accounts: [fresh] } };
       });
 
       renderPanel([codexAgent]);
-      await userEvent.click(screen.getByTestId("services-add-empty"));
-      await userEvent.click(screen.getByTestId("add-service-option-openai"));
-      await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+      await openStep3("openai", "sub");
 
       await waitFor(() => expect(logins()).toBe(1));
       expect(screen.getByTestId("add-service-signin-starting")).toBeInTheDocument();
@@ -353,19 +355,13 @@ describe("ServicesPanel", () => {
 
       let releaseCreate = (): void => {};
       const createPending = new Promise<void>((resolve) => { releaseCreate = resolve; });
-      vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-        fetchCalls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body as string) : undefined });
-        const answer = { ok: true, status: 200, json: () => Promise.resolve({ account: created, accounts: [created] }) };
-        if (url === "/api/provider-accounts" && init?.method === "POST") {
-          return (async () => { await createPending; return answer; })();
-        }
-        return Promise.resolve(answer);
+      stubFetch(async (url, method) => {
+        if (url === "/api/provider-accounts" && method === "POST") await createPending;
+        return { body: { account: created, accounts: [created] } };
       });
 
       renderPanel([codexAgent]);
-      await userEvent.click(screen.getByTestId("services-add-empty"));
-      await userEvent.click(screen.getByTestId("add-service-option-openai"));
-      await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+      await openStep3("openai", "sub");
 
       await userEvent.keyboard("{Escape}");
       await waitFor(() => expect(screen.queryByTestId("add-service-dialog")).not.toBeInTheDocument());
@@ -384,9 +380,7 @@ describe("ServicesPanel", () => {
 
       stubAccountApi();
       renderPanel([codexAgent]);
-      await userEvent.click(screen.getByTestId("services-add-empty"));
-      await userEvent.click(screen.getByTestId("add-service-option-openai"));
-      await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+      await openStep3("openai", "sub");
 
       await waitFor(() => expect(logins()).toBe(1));
       const footer = () => within(screen.getByTestId("add-service-dialog"))
@@ -407,9 +401,7 @@ describe("ServicesPanel", () => {
     it("draws the code's own box, at its own size, while it is on its way", async () => {
       stubAccountApi();
       renderPanel([codexAgent]);
-      await userEvent.click(screen.getByTestId("services-add-empty"));
-      await userEvent.click(screen.getByTestId("add-service-option-openai"));
-      await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+      await openStep3("openai", "sub");
 
       const placeholder = await screen.findByTestId("add-service-signin-starting");
       expect(placeholder).toHaveAttribute("aria-busy", "true");
@@ -419,21 +411,11 @@ describe("ServicesPanel", () => {
 
     it("shows what the Claude CLI is saying while the wizard runs", async () => {
 
-      const account = {
-        id: "acct-anthropic-1",
-        serviceId: "anthropic", billingMode: "sub", via: "account",
-        label: "Anthropic account 1", isPrimary: true, status: "authenticating",
-        createdAt: 1, updatedAt: 1,
-      };
-      vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-        fetchCalls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body as string) : undefined });
-        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ account, accounts: [account] }) });
-      });
+      const account = signInAccount({ id: "acct-anthropic-1", serviceId: "anthropic", label: "Anthropic account 1", status: "authenticating" });
+      stubFetch(() => ({ body: { account, accounts: [account] } }));
 
       renderPanel([claudeAgent]);
-      await userEvent.click(screen.getByTestId("services-add-empty"));
-      await userEvent.click(screen.getByTestId("add-service-option-anthropic"));
-      await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+      await openStep3("anthropic", "sub");
       await userEvent.click(screen.getByTestId("add-service-sign-in"));
       await waitFor(() => expect(logins()).toBe(1));
 
@@ -476,25 +458,14 @@ describe("ServicesPanel", () => {
 
       let releaseCreate = (): void => {};
       const createPending = new Promise<void>((resolve) => { releaseCreate = resolve; });
-      const claudeAccount = {
-        id: "acct-anthropic-3",
-        serviceId: "anthropic", billingMode: "sub", via: "account",
-        label: "Anthropic account 3", isPrimary: true, status: "authenticating",
-        createdAt: 1, updatedAt: 1,
-      };
-      vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-        fetchCalls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body as string) : undefined });
-        const answer = { ok: true, status: 200, json: () => Promise.resolve({ account: claudeAccount, accounts: [claudeAccount] }) };
-        if (url === "/api/provider-accounts" && init?.method === "POST") {
-          return (async () => { await createPending; return answer; })();
-        }
-        return Promise.resolve(answer);
+      const claudeAccount = signInAccount({ id: "acct-anthropic-3", serviceId: "anthropic", label: "Anthropic account 3", status: "authenticating" });
+      stubFetch(async (url, method) => {
+        if (url === "/api/provider-accounts" && method === "POST") await createPending;
+        return { body: { account: claudeAccount, accounts: [claudeAccount] } };
       });
 
       renderPanel([claudeAgent]);
-      await userEvent.click(screen.getByTestId("services-add-empty"));
-      await userEvent.click(screen.getByTestId("add-service-option-anthropic"));
-      await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+      await openStep3("anthropic", "sub");
 
       await userEvent.click(screen.getByTestId("add-service-sign-in"));
 
@@ -510,21 +481,11 @@ describe("ServicesPanel", () => {
 
     it("keeps the output open across the moment the code arrives", async () => {
 
-      const account = {
-        id: "acct-anthropic-2",
-        serviceId: "anthropic", billingMode: "sub", via: "account",
-        label: "Anthropic account 2", isPrimary: true, status: "authenticating",
-        createdAt: 1, updatedAt: 1,
-      };
-      vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-        fetchCalls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body as string) : undefined });
-        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ account, accounts: [account] }) });
-      });
+      const account = signInAccount({ id: "acct-anthropic-2", serviceId: "anthropic", label: "Anthropic account 2", status: "authenticating" });
+      stubFetch(() => ({ body: { account, accounts: [account] } }));
 
       renderPanel([claudeAgent]);
-      await userEvent.click(screen.getByTestId("services-add-empty"));
-      await userEvent.click(screen.getByTestId("add-service-option-anthropic"));
-      await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+      await openStep3("anthropic", "sub");
       await userEvent.click(screen.getByTestId("add-service-sign-in"));
       await waitFor(() => expect(logins()).toBe(1));
       useSettingsStore.getState().appendAuthLog("acct-anthropic-2", {
@@ -551,9 +512,7 @@ describe("ServicesPanel", () => {
     it("leaves a mode that also takes a key alone — there the sign-in is a choice", async () => {
 
       renderPanel([claudeAgent]);
-      await userEvent.click(screen.getByTestId("services-add-empty"));
-      await userEvent.click(screen.getByTestId("add-service-option-anthropic"));
-      await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+      await openStep3("anthropic", "sub");
 
       expect(screen.getByTestId("add-service-secret")).toBeInTheDocument();
       expect(screen.getByTestId("add-service-sign-in")).toBeInTheDocument();
@@ -562,21 +521,11 @@ describe("ServicesPanel", () => {
 
     it("takes the token field away while the sign-in has a field of its own", async () => {
       // A login code pasted into the token field would save a credential that cannot work.
-      const account = {
-        id: "acct-anthropic-1",
-        serviceId: "anthropic", billingMode: "sub", via: "account",
-        label: "Anthropic account 1", isPrimary: true, status: "authenticating",
-        createdAt: 1, updatedAt: 1,
-      };
-      vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-        fetchCalls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body as string) : undefined });
-        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ account, accounts: [account] }) });
-      });
+      const account = signInAccount({ id: "acct-anthropic-1", serviceId: "anthropic", label: "Anthropic account 1", status: "authenticating" });
+      stubFetch(() => ({ body: { account, accounts: [account] } }));
 
       renderPanel([claudeAgent]);
-      await userEvent.click(screen.getByTestId("services-add-empty"));
-      await userEvent.click(screen.getByTestId("add-service-option-anthropic"));
-      await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+      await openStep3("anthropic", "sub");
       expect(screen.getByTestId("add-service-secret")).toBeInTheDocument();
 
       // Save must disappear with the token field.
@@ -605,9 +554,7 @@ describe("ServicesPanel", () => {
     it("starts nothing that would fail on arrival, and says why", async () => {
       stubAccountApi();
       renderPanel([{ ...codexAgent, installed: false }]);
-      await userEvent.click(screen.getByTestId("services-add-empty"));
-      await userEvent.click(screen.getByTestId("add-service-option-openai"));
-      await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+      await openStep3("openai", "sub");
 
       expect(screen.getByTestId("add-service-harness-missing")).toBeInTheDocument();
       expect(logins()).toBe(0);
@@ -644,24 +591,11 @@ describe("ServicesPanel", () => {
 
   it("signs in inside the dialog for a mode connected only by signing in (req 17)", async () => {
 
-    const created = {
-      id: "acct-openai-1",
-      serviceId: "openai", billingMode: "sub", via: "account",
-      label: "OpenAI account 1",
-      isPrimary: true,
-      status: "authenticating",
-      createdAt: 1,
-      updatedAt: 1,
-    };
-    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-      fetchCalls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body as string) : undefined });
-      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ accounts: [created] }) });
-    });
+    const created = signInAccount({ id: "acct-openai-1", serviceId: "openai", label: "OpenAI account 1", status: "authenticating" });
+    stubFetch(() => ({ body: { accounts: [created] } }));
 
     renderPanel([codexAgent]);
-    await userEvent.click(screen.getByTestId("services-add-empty"));
-    await userEvent.click(screen.getByTestId("add-service-option-openai"));
-    await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+    await openStep3("openai", "sub");
     expect(screen.getByTestId("add-service-account-only")).toBeInTheDocument();
 
     expect(screen.queryByTestId("add-service-secret")).not.toBeInTheDocument();
@@ -690,29 +624,15 @@ describe("ServicesPanel", () => {
 
   it("keeps the attempt abandonable when the login fails to START (req 17)", async () => {
 
-    const created = {
-      id: "acct-openai-1",
-      serviceId: "openai", billingMode: "sub", via: "account",
-      label: "OpenAI account 1",
-      isPrimary: true,
-      status: "unavailable",
-      createdAt: 1,
-      updatedAt: 1,
-    };
-    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-      fetchCalls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body as string) : undefined });
-      if (url.endsWith("/login")) {
-        return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({ error: "codex CLI is not installed" }) });
-      }
-      const accounts = init?.method === "DELETE" ? [] : [created];
-      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ account: created, accounts }) });
+    const created = signInAccount({ id: "acct-openai-1", serviceId: "openai", label: "OpenAI account 1", status: "unavailable" });
+    stubFetch((url, method) => {
+      if (url.endsWith("/login")) return { status: 500, body: { error: "codex CLI is not installed" } };
+      const accounts = method === "DELETE" ? [] : [created];
+      return { body: { account: created, accounts } };
     });
 
     renderPanel([codexAgent]);
-    await userEvent.click(screen.getByTestId("services-add-empty"));
-    await userEvent.click(screen.getByTestId("add-service-option-openai"));
-
-    await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+    await openStep3("openai", "sub");
 
     await waitFor(() => expect(screen.getByTestId("add-service-error")).toHaveTextContent("codex CLI is not installed"));
     expect(screen.getByTestId("add-service-sign-in")).toHaveTextContent("Try again");
@@ -724,28 +644,14 @@ describe("ServicesPanel", () => {
   });
 
   it("retries on the same account rather than creating a second one (req 17)", async () => {
-    const created = {
-      id: "acct-openai-1",
-      serviceId: "openai", billingMode: "sub", via: "account",
-      label: "OpenAI account 1",
-      isPrimary: true,
-      status: "unavailable",
-      createdAt: 1,
-      updatedAt: 1,
-    };
-    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-      fetchCalls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body as string) : undefined });
-      if (url.endsWith("/login")) {
-        return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({ error: "spawn failed" }) });
-      }
-      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ account: created, accounts: [created] }) });
+    const created = signInAccount({ id: "acct-openai-1", serviceId: "openai", label: "OpenAI account 1", status: "unavailable" });
+    stubFetch((url) => {
+      if (url.endsWith("/login")) return { status: 500, body: { error: "spawn failed" } };
+      return { body: { account: created, accounts: [created] } };
     });
 
     renderPanel([codexAgent]);
-    await userEvent.click(screen.getByTestId("services-add-empty"));
-    await userEvent.click(screen.getByTestId("add-service-option-openai"));
-
-    await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+    await openStep3("openai", "sub");
     await waitFor(() => expect(screen.getByTestId("add-service-sign-in")).toHaveTextContent("Try again"));
     await userEvent.click(screen.getByTestId("add-service-sign-in"));
 
@@ -758,25 +664,11 @@ describe("ServicesPanel", () => {
 
   it("offers a retry when the provider REJECTS a live challenge (req 17)", async () => {
 
-    const created = {
-      id: "acct-openai-1",
-      serviceId: "openai", billingMode: "sub", via: "account",
-      label: "OpenAI account 1",
-      isPrimary: true,
-      status: "authenticating",
-      createdAt: 1,
-      updatedAt: 1,
-    };
-    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-      fetchCalls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body as string) : undefined });
-      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ account: created, accounts: [created] }) });
-    });
+    const created = signInAccount({ id: "acct-openai-1", serviceId: "openai", label: "OpenAI account 1", status: "authenticating" });
+    stubFetch(() => ({ body: { account: created, accounts: [created] } }));
 
     renderPanel([codexAgent]);
-    await userEvent.click(screen.getByTestId("services-add-empty"));
-    await userEvent.click(screen.getByTestId("add-service-option-openai"));
-
-    await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+    await openStep3("openai", "sub");
 
     useSettingsStore.getState().setProviderAccountAuth("openai-chatgpt", "acct-openai-1", {
       loginId: "openai-chatgpt",
@@ -796,26 +688,14 @@ describe("ServicesPanel", () => {
   });
 
   it("abandons the account when the sign-in is cancelled, leaving nothing listed (req 17)", async () => {
-    const created = {
-      id: "acct-openai-1",
-      serviceId: "openai", billingMode: "sub", via: "account",
-      label: "OpenAI account 1",
-      isPrimary: true,
-      status: "authenticating",
-      createdAt: 1,
-      updatedAt: 1,
-    };
-    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-      fetchCalls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body as string) : undefined });
-      const accounts = init?.method === "DELETE" ? [] : [created];
-      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ accounts }) });
+    const created = signInAccount({ id: "acct-openai-1", serviceId: "openai", label: "OpenAI account 1", status: "authenticating" });
+    stubFetch((_url, method) => {
+      const accounts = method === "DELETE" ? [] : [created];
+      return { body: { accounts } };
     });
 
     renderPanel([codexAgent]);
-    await userEvent.click(screen.getByTestId("services-add-empty"));
-    await userEvent.click(screen.getByTestId("add-service-option-openai"));
-
-    await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+    await openStep3("openai", "sub");
     await waitFor(() => expect(fetchCalls.some((c) => c.url === "/api/provider-accounts")).toBe(true));
 
     await userEvent.click(within(screen.getByTestId("add-service-dialog")).getByRole("button", { name: "Cancel" }));
@@ -831,26 +711,14 @@ describe("ServicesPanel", () => {
 
   it("closing the dialog mid-challenge abandons the attempt too (req 17)", async () => {
 
-    const created = {
-      id: "acct-openai-1",
-      serviceId: "openai", billingMode: "sub", via: "account",
-      label: "OpenAI account 1",
-      isPrimary: true,
-      status: "authenticating",
-      createdAt: 1,
-      updatedAt: 1,
-    };
-    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-      fetchCalls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body as string) : undefined });
-      const accounts = init?.method === "DELETE" ? [] : [created];
-      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ account: created, accounts }) });
+    const created = signInAccount({ id: "acct-openai-1", serviceId: "openai", label: "OpenAI account 1", status: "authenticating" });
+    stubFetch((_url, method) => {
+      const accounts = method === "DELETE" ? [] : [created];
+      return { body: { account: created, accounts } };
     });
 
     renderPanel([codexAgent]);
-    await userEvent.click(screen.getByTestId("services-add-empty"));
-    await userEvent.click(screen.getByTestId("add-service-option-openai"));
-
-    await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+    await openStep3("openai", "sub");
     await waitFor(() => expect(fetchCalls.some(
       (c) => c.url === "/api/provider-accounts" && c.method === "POST",
     )).toBe(true));
@@ -871,26 +739,11 @@ describe("ServicesPanel", () => {
 
   it("closing after the account connected keeps it (req 17)", async () => {
 
-    const connected = {
-      id: "acct-openai-1",
-      serviceId: "openai", billingMode: "sub", via: "account",
-      label: "OpenAI account 1",
-      isPrimary: true,
-      status: "ready",
-      externalId: "ext-openai-1",
-      createdAt: 1,
-      updatedAt: 1,
-    };
-    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-      fetchCalls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body as string) : undefined });
-      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ account: connected, accounts: [connected] }) });
-    });
+    const connected = signInAccount({ id: "acct-openai-1", serviceId: "openai", label: "OpenAI account 1", status: "ready", externalId: "ext-openai-1" });
+    stubFetch(() => ({ body: { account: connected, accounts: [connected] } }));
 
     renderPanel([codexAgent]);
-    await userEvent.click(screen.getByTestId("services-add-empty"));
-    await userEvent.click(screen.getByTestId("add-service-option-openai"));
-
-    await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+    await openStep3("openai", "sub");
     await waitFor(() => expect(screen.getByTestId("add-service-signed-in")).toBeInTheDocument());
 
     expect(screen.getByTestId("service-card-openai:sub")).toBeInTheDocument();
@@ -905,9 +758,7 @@ describe("ServicesPanel", () => {
   it("offers BOTH a sign-in and a token for a mode that accepts both", async () => {
 
     renderPanel([claudeAgent]);
-    await userEvent.click(screen.getByTestId("services-add-empty"));
-    await userEvent.click(screen.getByTestId("add-service-option-anthropic"));
-    await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+    await openStep3("anthropic", "sub");
     expect(screen.getByTestId("add-service-secret")).toBeInTheDocument();
     expect(screen.getByTestId("add-service-sign-in")).toBeInTheDocument();
   });
@@ -915,9 +766,7 @@ describe("ServicesPanel", () => {
   it("titles step 3 for the account path and makes signing in the primary button (D4)", async () => {
 
     renderPanel([claudeAgent]);
-    await userEvent.click(screen.getByTestId("services-add-empty"));
-    await userEvent.click(screen.getByTestId("add-service-option-anthropic"));
-    await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+    await openStep3("anthropic", "sub");
 
     const step = screen.getByTestId("add-service-step-credential");
     expect(step).toHaveTextContent("3 · Sign in");
@@ -936,9 +785,7 @@ describe("ServicesPanel", () => {
   it("hands the emphasis to Save once a token is in the field", async () => {
 
     renderPanel([claudeAgent]);
-    await userEvent.click(screen.getByTestId("services-add-empty"));
-    await userEvent.click(screen.getByTestId("add-service-option-anthropic"));
-    await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+    await openStep3("anthropic", "sub");
     await userEvent.type(screen.getByTestId("add-service-secret"), "sk-ant-oat01-x");
 
     expect(screen.getByTestId("add-service-save").className).toContain("bg-(--color-accent)");
@@ -1280,18 +1127,8 @@ describe("ServicesPanel keeps a card that has something to say (docs/257 req 5)"
   });
 
   describe("attempts are not credentials (req 17)", () => {
-    const account = (over: Partial<CredentialRoute>): CredentialRoute => ({
-      id: "acct-1",
-      serviceId: "openai",
-      billingMode: "sub",
-      via: "account",
-      label: "OpenAI account",
-      isPrimary: true,
-      status: "ready",
-      createdAt: 1,
-      updatedAt: 1,
-      ...over,
-    });
+    const account = (over: Partial<CredentialRoute>): CredentialRoute =>
+      signInAccount({ id: "acct-1", serviceId: "openai", label: "OpenAI account", status: "ready", ...over });
 
     it("does not list a row that has never been anything but an attempt", () => {
       for (const status of ["unavailable", "authenticating"] as const) {
@@ -1322,15 +1159,10 @@ describe("ServicesPanel keeps a card that has something to say (docs/257 req 5)"
       useSettingsStore.getState().setProviderAccounts([
         account({ id: "acct-stranded", status: "authenticating" }),
       ]);
-      vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-        fetchCalls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body as string) : undefined });
-        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ accounts: [] }) });
-      });
+      stubFetch(() => ({ body: { accounts: [] } }));
 
       renderPanel([codexAgent]);
-      await userEvent.click(screen.getByTestId("services-add-empty"));
-      await userEvent.click(screen.getByTestId("add-service-option-openai"));
-      await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+      await openStep3("openai", "sub");
 
       await waitFor(() => expect(fetchCalls.some(
         (c) => c.url === "/api/provider-accounts/codex/acct-stranded/login" && c.method === "POST",
@@ -1516,16 +1348,9 @@ describe("reconnect goes through the one dialog (docs/252 req 19)", () => {
   it("reports a refused reconnect as failed, not as connected", async () => {
     seedConnected();
 
-    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-      fetchCalls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body as string) : undefined });
-      const refused = (init?.method ?? "GET") === "POST" && url.endsWith("/login");
-      return Promise.resolve({
-        ok: !refused,
-        status: refused ? 409 : 200,
-        json: () => Promise.resolve(
-          refused ? { error: 'Claude is already signing in on "Personal". Finish or cancel that sign-in first.' } : { routes: [] },
-        ),
-      });
+    stubFetch((url, method) => {
+      const refused = method === "POST" && url.endsWith("/login");
+      return refused ? { status: 409, body: { error: 'Claude is already signing in on "Personal". Finish or cancel that sign-in first.' } } : { body: { routes: [] } };
     });
 
     renderPanel([claudeAgent]);
@@ -1542,14 +1367,9 @@ describe("reconnect goes through the one dialog (docs/252 req 19)", () => {
 
   it("leaves the credential connected when the reconnect is refused", async () => {
     seedConnected();
-    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-      fetchCalls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body as string) : undefined });
-      const refused = (init?.method ?? "GET") === "POST" && url.endsWith("/login");
-      return Promise.resolve({
-        ok: !refused,
-        status: refused ? 409 : 200,
-        json: () => Promise.resolve(refused ? { error: "Busy." } : { routes: [] }),
-      });
+    stubFetch((url, method) => {
+      const refused = method === "POST" && url.endsWith("/login");
+      return refused ? { status: 409, body: { error: "Busy." } } : { body: { routes: [] } };
     });
 
     renderPanel([claudeAgent]);
@@ -1588,18 +1408,10 @@ describe("reconnect goes through the one dialog (docs/252 req 19)", () => {
 // changing sign-in content stays in a fixed-height box, and the footer keeps one row of
 // equal-height buttons.
 describe("the dialog holds one height (docs/252-custom-models req 26)", () => {
-  const anthropicAccount = {
-    id: "acct-anthropic-1",
-    serviceId: "anthropic", billingMode: "sub", via: "account",
-    label: "Anthropic account 1", isPrimary: true, status: "authenticating",
-    createdAt: 1, updatedAt: 1,
-  };
+  const anthropicAccount = signInAccount({ id: "acct-anthropic-1", serviceId: "anthropic", label: "Anthropic account 1", status: "authenticating" });
 
-  const stubAccountApi = (account: Record<string, unknown> = anthropicAccount): void => {
-    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-      fetchCalls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body as string) : undefined });
-      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ account, accounts: [account] }) });
-    });
+  const stubAccountApi = (account: CredentialRoute = anthropicAccount): void => {
+    stubFetch(() => ({ body: { account, accounts: [account] } }));
   };
 
   const stage = () => screen.getByTestId("add-service-stage");
@@ -1681,9 +1493,7 @@ describe("the dialog holds one height (docs/252-custom-models req 26)", () => {
   it("keeps every state of one sign-in inside the same fixed-height box", async () => {
     stubAccountApi();
     renderPanel([claudeAgent]);
-    await userEvent.click(screen.getByTestId("services-add-empty"));
-    await userEvent.click(screen.getByTestId("add-service-option-anthropic"));
-    await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+    await openStep3("anthropic", "sub");
 
     const seen: { state: string; anchors: string[]; outside: string; footer: string[] }[] = [];
     const record = (state: string): void => {
@@ -1756,9 +1566,7 @@ describe("the dialog holds one height (docs/252-custom-models req 26)", () => {
   it("rebuilds the box for a challenge that arrives under a scrolled log", async () => {
     stubAccountApi();
     renderPanel([claudeAgent]);
-    await userEvent.click(screen.getByTestId("services-add-empty"));
-    await userEvent.click(screen.getByTestId("add-service-option-anthropic"));
-    await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+    await openStep3("anthropic", "sub");
     await userEvent.click(screen.getByTestId("add-service-sign-in"));
     await waitFor(() => expect(screen.getByTestId("add-service-signin-starting")).toBeInTheDocument());
 
@@ -1797,18 +1605,13 @@ describe("the dialog holds one height (docs/252-custom-models req 26)", () => {
   });
 
   it("puts the error line inside the box, where it cannot move the window", async () => {
-    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-      fetchCalls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body as string) : undefined });
-      if (url.endsWith("/login")) {
-        return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({ error: "spawn failed" }) });
-      }
-      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ account: anthropicAccount, accounts: [anthropicAccount] }) });
+    stubFetch((url) => {
+      if (url.endsWith("/login")) return { status: 500, body: { error: "spawn failed" } };
+      return { body: { account: anthropicAccount, accounts: [anthropicAccount] } };
     });
 
     renderPanel([claudeAgent]);
-    await userEvent.click(screen.getByTestId("services-add-empty"));
-    await userEvent.click(screen.getByTestId("add-service-option-anthropic"));
-    await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+    await openStep3("anthropic", "sub");
     await userEvent.click(screen.getByTestId("add-service-sign-in"));
 
     const error = await screen.findByTestId("add-service-error");
@@ -1817,12 +1620,9 @@ describe("the dialog holds one height (docs/252-custom-models req 26)", () => {
   });
 
   it("reserves the failure's line on a step that is only a key field", async () => {
-    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-      fetchCalls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body as string) : undefined });
-      if (url === "/api/credential-routes") {
-        return Promise.resolve({ ok: false, status: 400, json: () => Promise.resolve({ error: "That key was refused." }) });
-      }
-      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ routes: [] }) });
+    stubFetch((url) => {
+      if (url === "/api/credential-routes") return { status: 400, body: { error: "That key was refused." } };
+      return { body: { routes: [] } };
     });
 
     renderPanel([claudeAgent]);
@@ -1939,9 +1739,7 @@ describe("the OpenCode Go billing hazard (docs/272 req 6)", () => {
 
   it("says it before the key is pasted, while the mode can still be refused", async () => {
     renderPanel();
-    await userEvent.click(screen.getByTestId("services-add-empty"));
-    await userEvent.click(screen.getByTestId("add-service-option-opencode"));
-    await userEvent.click(screen.getByTestId("add-service-mode-sub"));
+    await openStep3("opencode", "sub");
     expect(await screen.findByTestId("mode-notice-opencode:sub")).toBeInTheDocument();
   });
 });

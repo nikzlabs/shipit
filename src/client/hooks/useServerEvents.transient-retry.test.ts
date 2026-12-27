@@ -1,34 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { renderHook, cleanup, act } from "@testing-library/react";
 import { useServerEvents } from "./useServerEvents.js";
+import { FakeEventSource } from "./fake-event-source.testing.js";
 import { useSessionStore } from "../stores/session-store.js";
 
 // docs/342-transient-provider-retry req 9 — how the chat learns a continuation waits, and stays right.
-
-class FakeEventSource {
-  static CONNECTING = 0;
-  static OPEN = 1;
-  static CLOSED = 2;
-  static last: FakeEventSource | null = null;
-  listeners = new Map<string, ((e: MessageEvent) => void)[]>();
-  readyState = 1;
-  onopen: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  constructor(public url: string) { FakeEventSource.last = this; }
-  addEventListener(type: string, cb: (e: MessageEvent) => void): void {
-    this.listeners.set(type, [...(this.listeners.get(type) ?? []), cb]);
-  }
-  removeEventListener(): void {}
-  close(): void {}
-  emit(type: string, data: unknown): void {
-    for (const cb of this.listeners.get(type) ?? []) cb({ data: JSON.stringify(data) } as MessageEvent);
-  }
-  open(): void { this.onopen?.(); }
-  failConnection(): void {
-    this.readyState = FakeEventSource.CLOSED;
-    this.onerror?.();
-  }
-}
 
 const AT = "2026-11-13T10:00:30.000Z";
 

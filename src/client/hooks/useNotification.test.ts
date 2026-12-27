@@ -41,6 +41,7 @@ describe("useNotification", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     vi.useRealTimers();
   });
@@ -91,7 +92,6 @@ describe("useNotification", () => {
     act(() => result.current.notify("Waiting for your input"));
 
     expect(mockNotification).toHaveBeenCalledWith("ShipIt", { body: "Waiting for your input" });
-    vi.unstubAllGlobals();
   });
 
   it("includes repo label in notification title and session name in body", () => {
@@ -109,7 +109,6 @@ describe("useNotification", () => {
       body: "[Fix login bug] Waiting for your input",
     });
     expect(document.title).toBe("● Fix login bug — ShipIt");
-    vi.unstubAllGlobals();
   });
 
   it("focuses window and closes notification on click", () => {
@@ -133,7 +132,6 @@ describe("useNotification", () => {
     expect(notif.close).toHaveBeenCalled();
 
     focusSpy.mockRestore();
-    vi.unstubAllGlobals();
   });
 
   it("does not send browser notification when permission is not granted", () => {
@@ -145,7 +143,6 @@ describe("useNotification", () => {
     act(() => result.current.notify("done"));
 
     expect(mockNotification).not.toHaveBeenCalled();
-    vi.unstubAllGlobals();
   });
 
   it("does not send browser notification when tab is visible", () => {
@@ -157,7 +154,6 @@ describe("useNotification", () => {
     act(() => result.current.notify("done"));
 
     expect(mockNotification).not.toHaveBeenCalled();
-    vi.unstubAllGlobals();
   });
 
   it("requestPermission calls Notification.requestPermission when permission is default", () => {
@@ -168,7 +164,6 @@ describe("useNotification", () => {
     act(() => result.current.requestPermission());
 
     expect(requestPermission).toHaveBeenCalled();
-    vi.unstubAllGlobals();
   });
 
   it("requestPermission does nothing when permission is already granted", () => {
@@ -179,7 +174,6 @@ describe("useNotification", () => {
     act(() => result.current.requestPermission());
 
     expect(requestPermission).not.toHaveBeenCalled();
-    vi.unstubAllGlobals();
   });
 
   it("requestPermission does nothing when Notification API is unavailable", () => {
@@ -230,6 +224,5 @@ describe("useNotification", () => {
     expect(document.title).toBe("● 2 sessions need attention — ShipIt");
     expect(mockNotification).toHaveBeenCalledTimes(2);
     expect(mockNotification).toHaveBeenLastCalledWith("ShipIt", { body: "2 sessions finished" });
-    vi.unstubAllGlobals();
   });
 });

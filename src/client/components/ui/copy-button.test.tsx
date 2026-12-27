@@ -68,10 +68,7 @@ describe("CopyButton", () => {
 
     fireEvent.click(screen.getByRole("button"));
 
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    await flush();
     expect(screen.getByText("Copied")).toBeInTheDocument();
 
     act(() => {

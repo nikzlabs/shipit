@@ -71,6 +71,25 @@ function MatchHarness({ match }: { match: SearchMatch | undefined }) {
   );
 }
 
+function installGeometry(
+  div: HTMLElement,
+  state: { height: number; client?: number; scrollTop: number },
+  { clamp = false } = {},
+): void {
+  const client = () => state.client ?? 500;
+  Object.defineProperties(div, {
+    scrollHeight: { configurable: true, get: () => state.height },
+    clientHeight: { configurable: true, get: client },
+    scrollTop: {
+      configurable: true,
+      get: () => state.scrollTop,
+      set: (v: number) => {
+        state.scrollTop = clamp ? Math.min(Math.max(v, 0), state.height - client()) : v;
+      },
+    },
+  });
+}
+
 beforeEach(() => {
   rafQueue = [];
   observers = [];
@@ -111,20 +130,11 @@ afterEach(() => {
 
 describe("useMessageScroll", () => {
   it("keeps re-pinning to the bottom while a tall message grows past the old frame budget", () => {
-    let height = 100;
-    let scrollTop = 0;
+    const state = { height: 100, scrollTop: 0 };
 
     const view = render(<Harness messages={[]} />);
     const div = view.getByTestId("scroller");
-    Object.defineProperty(div, "scrollHeight", { configurable: true, get: () => height });
-    Object.defineProperty(div, "clientHeight", { configurable: true, get: () => 500 });
-    Object.defineProperty(div, "scrollTop", {
-      configurable: true,
-      get: () => scrollTop,
-      set: (v: number) => {
-        scrollTop = v;
-      },
-    });
+    installGeometry(div, state);
 
     act(() => {
       view.rerender(<Harness messages={[user("a very long message")]} />);
@@ -132,11 +142,11 @@ describe("useMessageScroll", () => {
 
     const sequence = [100, 300, 600, 900, 1200, 1200, 1200, 1200, 1200, 1200];
     for (const h of sequence) {
-      height = h;
+      state.height = h;
       flushFrame();
     }
 
-    expect(scrollTop).toBe(1200);
+    expect(state.scrollTop).toBe(1200);
 
     expect(rafQueue.length).toBe(0);
   });
@@ -150,135 +160,93 @@ describe("useMessageScroll", () => {
 
   it("re-pins when the transcript grows after the settle loop has given up", () => {
 
-    let height = 300;
-    let scrollTop = 0;
+    const state = { height: 300, scrollTop: 0 };
 
     const view = render(<Harness messages={[]} />);
     const div = view.getByTestId("scroller");
-    Object.defineProperty(div, "scrollHeight", { configurable: true, get: () => height });
-    Object.defineProperty(div, "clientHeight", { configurable: true, get: () => 500 });
-    Object.defineProperty(div, "scrollTop", {
-      configurable: true,
-      get: () => scrollTop,
-      set: (v: number) => {
-        scrollTop = v;
-      },
-    });
+    installGeometry(div, state);
 
     act(() => {
       view.rerender(<Harness messages={[user("a very long message")]} />);
     });
     for (let i = 0; i < 6; i++) flushFrame();
     expect(rafQueue.length).toBe(0);                         
-    expect(scrollTop).toBe(300);                                        
+    expect(state.scrollTop).toBe(300);
 
-    height = 2000;
+    state.height = 2000;
     growContent();
 
-    expect(scrollTop).toBe(2000);
+    expect(state.scrollTop).toBe(2000);
   });
 
   it("does not mistake the position its own re-pin corrected for the user scrolling away", () => {
 
-    let height = 300;
-    let scrollTop = 0;
+    const state = { height: 300, scrollTop: 0 };
 
     const view = render(<Harness messages={[]} />);
     const div = view.getByTestId("scroller");
-    Object.defineProperty(div, "scrollHeight", { configurable: true, get: () => height });
-    Object.defineProperty(div, "clientHeight", { configurable: true, get: () => 500 });
-    Object.defineProperty(div, "scrollTop", {
-      configurable: true,
-      get: () => scrollTop,
-      set: (v: number) => {
-        scrollTop = v;
-      },
-    });
+    installGeometry(div, state);
 
     act(() => {
       view.rerender(<Harness messages={[user("a very long message")]} />);
     });
     for (let i = 0; i < 6; i++) flushFrame();
 
-    height = 2000;
+    state.height = 2000;
     growContent();
     act(() => {
       div.dispatchEvent(new Event("scroll"));
     });
 
     act(() => {
-      height = 2500;
+      state.height = 2500;
       view.rerender(<Harness messages={[user("a very long message"), { role: "assistant", text: "reply" }]} />);
     });
 
-    expect(scrollTop).toBe(2500);
+    expect(state.scrollTop).toBe(2500);
   });
 
   it("leaves growing content alone while the user is selecting text in the transcript", () => {
-    let height = 2000;
-    let scrollTop = 2000;
+    const state = { height: 2000, scrollTop: 2000 };
 
     const view = render(<Harness messages={[{ role: "assistant", text: "hi" }]} />);
     const div = view.getByTestId("scroller");
-    Object.defineProperty(div, "scrollHeight", { configurable: true, get: () => height });
-    Object.defineProperty(div, "clientHeight", { configurable: true, get: () => 500 });
-    Object.defineProperty(div, "scrollTop", {
-      configurable: true,
-      get: () => scrollTop,
-      set: (v: number) => {
-        scrollTop = v;
-      },
-    });
+    installGeometry(div, state);
 
     vi.spyOn(window, "getSelection").mockReturnValue({
       isCollapsed: false,
       anchorNode: view.getByTestId("content"),
     } as unknown as Selection);
 
-    height = 2600;                                                 
+    state.height = 2600;
     growContent();
 
-    expect(scrollTop).toBe(2000);
+    expect(state.scrollTop).toBe(2000);
   });
 
   it("leaves growing content alone once the user has scrolled away", () => {
-    let height = 2000;
-    let scrollTop = 0;
+    const state = { height: 2000, scrollTop: 0 };
 
     const view = render(<Harness messages={[{ role: "assistant", text: "hi" }]} />);
     const div = view.getByTestId("scroller");
-    Object.defineProperty(div, "scrollHeight", { configurable: true, get: () => height });
-    Object.defineProperty(div, "clientHeight", { configurable: true, get: () => 500 });
-    Object.defineProperty(div, "scrollTop", {
-      configurable: true,
-      get: () => scrollTop,
-      set: (v: number) => {
-        scrollTop = v;
-      },
-    });
+    installGeometry(div, state);
 
     act(() => {
-      scrollTop = SCROLLED_AWAY;
+      state.scrollTop = SCROLLED_AWAY;
       div.dispatchEvent(new Event("scroll"));
     });
 
-    height = 2600;
+    state.height = 2600;
     growContent();
 
-    expect(scrollTop).toBe(SCROLLED_AWAY);
+    expect(state.scrollTop).toBe(SCROLLED_AWAY);
   });
 
   it("hears a reader who scrolls away and comes back to the exact position the hook wrote", () => {
-    const state = { height: 2000, scrollTop: 0 };
+    const state = { height: 2000, client: 500, scrollTop: 0 };
     const view = render(<Harness messages={[{ role: "assistant", text: "hi" }]} />);
     const div = view.getByTestId("scroller");
-    Object.defineProperty(div, "scrollHeight", { configurable: true, get: () => state.height });
-    Object.defineProperty(div, "clientHeight", { configurable: true, get: () => 500 });
-    Object.defineProperty(div, "scrollTop", {
-      configurable: true,
-      get: () => state.scrollTop,
-      set: (v: number) => { state.scrollTop = Math.min(Math.max(v, 0), state.height - 500); },
-    });
+    installGeometry(div, state, { clamp: true });
     growContent();
     expect(state.scrollTop).toBe(1500);
 
@@ -298,16 +266,10 @@ describe("useMessageScroll", () => {
   });
 
   it("hears a reader whose wheel lands back on the position the hook wrote", () => {
-    const state = { height: 2000, scrollTop: 0 };
+    const state = { height: 2000, client: 500, scrollTop: 0 };
     const view = render(<Harness messages={[{ role: "assistant", text: "hi" }]} />);
     const div = view.getByTestId("scroller");
-    Object.defineProperty(div, "scrollHeight", { configurable: true, get: () => state.height });
-    Object.defineProperty(div, "clientHeight", { configurable: true, get: () => 500 });
-    Object.defineProperty(div, "scrollTop", {
-      configurable: true,
-      get: () => state.scrollTop,
-      set: (v: number) => { state.scrollTop = Math.min(Math.max(v, 0), state.height - 500); },
-    });
+    installGeometry(div, state, { clamp: true });
     growContent();
     expect(state.scrollTop).toBe(1500);
     clock += 5000;
@@ -328,27 +290,17 @@ describe("useMessageScroll", () => {
   });
 
   it("stops the in-flight settle loop the instant the user wheels — even within the near-bottom band", () => {
-    const height = 2000;
-
-    let scrollTop = height - 500 - 20;                                           
+    const state = { height: 2000, client: 500, scrollTop: 2000 - 500 - 20 };
 
     const view = render(<Harness messages={[]} />);
     const div = view.getByTestId("scroller");
-    Object.defineProperty(div, "scrollHeight", { configurable: true, get: () => height });
-    Object.defineProperty(div, "clientHeight", { configurable: true, get: () => 500 });
-    Object.defineProperty(div, "scrollTop", {
-      configurable: true,
-      get: () => scrollTop,
-      set: (v: number) => {
-        scrollTop = v;
-      },
-    });
+    installGeometry(div, state);
 
     act(() => {
       view.rerender(<Harness messages={[user("a long message")]} />);
     });
 
-    scrollTop = 1480;
+    state.scrollTop = 1480;
 
     act(() => {
       div.dispatchEvent(new Event("wheel"));
@@ -357,24 +309,16 @@ describe("useMessageScroll", () => {
     // Subsequent frames must NOT yank us back to the bottom.
     flushFrame();
     flushFrame();
-    expect(scrollTop).toBe(1480);
+    expect(state.scrollTop).toBe(1480);
     expect(rafQueue.length).toBe(0);
   });
 
   describe("a gesture in progress outranks auto-follow", () => {
     function mountAtBottom(): { view: ReturnType<typeof render>; div: HTMLElement; state: { height: number; scrollTop: number } } {
-      const state = { height: 2000, scrollTop: 1500 };                                          
+      const state = { height: 2000, client: 500, scrollTop: 1500 };
       const view = render(<Harness messages={[{ role: "assistant", text: "hi" }]} />);
       const div = view.getByTestId("scroller");
-      Object.defineProperty(div, "scrollHeight", { configurable: true, get: () => state.height });
-      Object.defineProperty(div, "clientHeight", { configurable: true, get: () => 500 });
-      Object.defineProperty(div, "scrollTop", {
-        configurable: true,
-        get: () => state.scrollTop,
-        set: (v: number) => {
-          state.scrollTop = v;
-        },
-      });
+      installGeometry(div, state);
       return { view, div, state };
     }
 
@@ -468,37 +412,28 @@ describe("useMessageScroll", () => {
     });
 
     it("terminates a settle loop that was already running when the gesture began", () => {
-      let height = 100;
-      let scrollTop = 0;
+      const state = { height: 100, scrollTop: 0 };
 
       const view = render(<Harness messages={[]} />);
       const div = view.getByTestId("scroller");
-      Object.defineProperty(div, "scrollHeight", { configurable: true, get: () => height });
-      Object.defineProperty(div, "clientHeight", { configurable: true, get: () => 500 });
-      Object.defineProperty(div, "scrollTop", {
-        configurable: true,
-        get: () => scrollTop,
-        set: (v: number) => {
-          scrollTop = v;
-        },
-      });
+      installGeometry(div, state);
 
       act(() => {
         view.rerender(<Harness messages={[user("a very long message")]} />);
       });
-      height = 600;
+      state.height = 600;
       flushFrame();                                                          
 
       act(() => {
         div.dispatchEvent(new Event("touchmove"));
       });
-      scrollTop = 550;                           
+      state.scrollTop = 550;
 
-      height = 900;
+      state.height = 900;
       flushFrame();
       flushFrame();
 
-      expect(scrollTop).toBe(550);
+      expect(state.scrollTop).toBe(550);
       expect(rafQueue.length).toBe(0);
     });
 
@@ -521,33 +456,24 @@ describe("useMessageScroll", () => {
   });
 
   it("does not re-pin a message the user has scrolled away from when no new user message arrives", () => {
-    let height = 2000;
-    let scrollTop = 0;                                                 
+    const state = { height: 2000, scrollTop: 0 };
 
     const view = render(<Harness messages={[{ role: "assistant", text: "hi" }]} />);
     const div = view.getByTestId("scroller");
-    Object.defineProperty(div, "scrollHeight", { configurable: true, get: () => height });
-    Object.defineProperty(div, "clientHeight", { configurable: true, get: () => 500 });
-    Object.defineProperty(div, "scrollTop", {
-      configurable: true,
-      get: () => scrollTop,
-      set: (v: number) => {
-        scrollTop = v;
-      },
-    });
+    installGeometry(div, state);
 
     act(() => {
-      scrollTop = SCROLLED_AWAY;
+      state.scrollTop = SCROLLED_AWAY;
       div.dispatchEvent(new Event("scroll"));
     });
 
     act(() => {
-      height = 2500;
+      state.height = 2500;
       view.rerender(<Harness messages={[{ role: "assistant", text: "hi there, more tokens" }]} />);
     });
     flushFrame();
 
-    expect(scrollTop).toBe(SCROLLED_AWAY);
+    expect(state.scrollTop).toBe(SCROLLED_AWAY);
   });
 
   it("holds the end through a scroll reported while a session is still opening", () => {
@@ -556,30 +482,25 @@ describe("useMessageScroll", () => {
     // ESTIMATE, the real height arrives frames later, and the browser then
     // reports our own pinned position back: read as the reader scrolling away
     // it latches auto-follow off, and nothing corrects the estimate after that.
-    let height = 2000;
-    let scrollTop = 0;
+    const state = { height: 2000, scrollTop: 0 };
 
     const view = render(<Harness messages={[{ role: "assistant", text: "hi" }]} />);
     const div = view.getByTestId("scroller");
-    Object.defineProperty(div, "scrollHeight", { configurable: true, get: () => height });
-    Object.defineProperty(div, "clientHeight", { configurable: true, get: () => 500 });
-    Object.defineProperty(div, "scrollTop", {
-      configurable: true, get: () => scrollTop, set: (v: number) => { scrollTop = v; },
-    });
+    installGeometry(div, state);
 
     act(() => {
-      height = 2000;
+      state.height = 2000;
       view.rerender(<Harness messages={[{ role: "assistant", text: "hi" }, { role: "assistant", text: "more" }]} />);
     });
-    expect(scrollTop).toBe(2000);
+    expect(state.scrollTop).toBe(2000);
 
     // The groups paint: the content is taller than the position we pinned, and
     // the browser reports that position back.
-    height = 2600;
+    state.height = 2600;
     act(() => { div.dispatchEvent(new Event("scroll")); });
     growContent();
 
-    expect(scrollTop).toBe(2600);
+    expect(state.scrollTop).toBe(2600);
   });
 
   it("stops an already-running settle loop when text is selected under it", () => {
@@ -587,61 +508,51 @@ describe("useMessageScroll", () => {
     // asked about a selection — so text selected AFTER it started was walked
     // out from under the cursor while every other pinning path stood down.
     // Found in review of planning#595; older than that change.
-    let height = 1000;
-    let scrollTop = 0;
+    const state = { height: 1000, scrollTop: 0 };
 
     const view = render(<Harness messages={[]} />);
     const div = view.getByTestId("scroller");
-    Object.defineProperty(div, "scrollHeight", { configurable: true, get: () => height });
-    Object.defineProperty(div, "clientHeight", { configurable: true, get: () => 500 });
-    Object.defineProperty(div, "scrollTop", {
-      configurable: true, get: () => scrollTop, set: (v: number) => { scrollTop = v; },
-    });
+    installGeometry(div, state);
 
     act(() => { view.rerender(<Harness messages={[user("a very long message")]} />); });
-    height = 1500;
+    state.height = 1500;
     flushFrame();
-    expect(scrollTop).toBe(1500);
+    expect(state.scrollTop).toBe(1500);
 
     vi.spyOn(window, "getSelection").mockReturnValue({
       isCollapsed: false,
       anchorNode: view.getByTestId("content"),
     } as unknown as Selection);
 
-    height = 2100;
+    state.height = 2100;
     flushFrame();
 
-    expect(scrollTop).toBe(1500);
+    expect(state.scrollTop).toBe(1500);
   });
 
   it("gives the scroll back the moment the reader moves it, still inside the open", () => {
     // The other half: the hold must never outrank the reader. A position we did
     // not write is theirs, and it ends the open there and then.
-    let height = 2000;
-    let scrollTop = 0;
+    const state = { height: 2000, scrollTop: 0 };
 
     const view = render(<Harness messages={[{ role: "assistant", text: "hi" }]} />);
     const div = view.getByTestId("scroller");
-    Object.defineProperty(div, "scrollHeight", { configurable: true, get: () => height });
-    Object.defineProperty(div, "clientHeight", { configurable: true, get: () => 500 });
-    Object.defineProperty(div, "scrollTop", {
-      configurable: true, get: () => scrollTop, set: (v: number) => { scrollTop = v; },
-    });
+    installGeometry(div, state);
 
     act(() => {
       view.rerender(<Harness messages={[{ role: "assistant", text: "hi" }, { role: "assistant", text: "more" }]} />);
     });
-    expect(scrollTop).toBe(2000);
+    expect(state.scrollTop).toBe(2000);
 
     act(() => {
-      scrollTop = 300;
+      state.scrollTop = 300;
       div.dispatchEvent(new Event("scroll"));
     });
 
-    height = 2600;
+    state.height = 2600;
     growContent();
 
-    expect(scrollTop).toBe(300);
+    expect(state.scrollTop).toBe(300);
   });
 });
 
@@ -661,13 +572,7 @@ describe("useMessageScroll — the session's PR merges (docs/303-session-status-
     const state = { height: 2000, client: 500, scrollTop: 0 };
     const view = render(<MergeHarness prMerged={prMerged} />);
     const div = view.getByTestId("scroller");
-    Object.defineProperty(div, "scrollHeight", { configurable: true, get: () => state.height });
-    Object.defineProperty(div, "clientHeight", { configurable: true, get: () => state.client });
-    Object.defineProperty(div, "scrollTop", {
-      configurable: true,
-      get: () => state.scrollTop,
-      set: (v: number) => { state.scrollTop = Math.min(Math.max(v, 0), state.height - state.client); },
-    });
+    installGeometry(div, state, { clamp: true });
     act(() => {
       state.scrollTop = SCROLLED_AWAY;
       div.dispatchEvent(new Event("scroll"));
@@ -819,16 +724,10 @@ describe("useMessageScroll — a search jump from the bottom of a long transcrip
   }
 
   function mountAtBottom(withMark: boolean) {
-    const state = { scrollTop: 9500 };
+    const state = { height: 10000, client: 500, scrollTop: 9500 };
     const view = render(<RowHarness match={undefined} withMark={withMark} />);
     const div = view.getByTestId("scroller");
-    Object.defineProperty(div, "scrollHeight", { configurable: true, get: () => 10000 });
-    Object.defineProperty(div, "clientHeight", { configurable: true, get: () => 500 });
-    Object.defineProperty(div, "scrollTop", {
-      configurable: true,
-      get: () => state.scrollTop,
-      set: (v: number) => { state.scrollTop = Math.min(v, 9500); },
-    });
+    installGeometry(div, state, { clamp: true });
     for (let i = 0; i < 6; i++) flushFrame();
     // Long past the open, so only the follow flag decides whether to pin.
     clock = 10_000;

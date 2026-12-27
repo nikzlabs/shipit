@@ -7,20 +7,34 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+type ChildWindow = Window & {
+  eval(source: string): unknown;
+  MessageEvent: typeof MessageEvent;
+  shipit?: {
+    embedded: boolean;
+    ready: Promise<void>;
+    visibility: { current: boolean | null; subscribe(fn: (visible: boolean) => void): () => void };
+    agent: { sendMessage(input: { text: string }): Promise<{ status: "submitted" }> };
+  };
+};
+
+function mountChild(): ChildWindow {
+  const iframe = document.createElement("iframe");
+  document.body.append(iframe);
+  return iframe.contentWindow as ChildWindow;
+}
+
+function post(child: ChildWindow, data: Record<string, unknown>, origin = window.location.origin): void {
+  child.dispatchEvent(new child.MessageEvent("message", {
+    source: child.parent,
+    origin,
+    data: { source: "shipit-preview", ...data },
+  }));
+}
+
 describe("window.shipit browser runtime", () => {
   it("handshakes, publishes visibility, and correlates an agent response", async () => {
-    const iframe = document.createElement("iframe");
-    document.body.append(iframe);
-    const child = iframe.contentWindow as Window & {
-      eval(source: string): unknown;
-      MessageEvent: typeof MessageEvent;
-      shipit?: {
-        embedded: boolean;
-        ready: Promise<void>;
-        visibility: { current: boolean | null; subscribe(fn: (visible: boolean) => void): () => void };
-        agent: { sendMessage(input: { text: string }): Promise<{ status: "submitted" }> };
-      };
-    };
+    const child = mountChild();
     // A preview navigation makes the referrer differ from the host origin.
     Object.defineProperty(child.document, "referrer", { value: "https://session--3001.example.test/app", configurable: true });
     const parentOrigin = window.location.origin;
@@ -30,11 +44,7 @@ describe("window.shipit browser runtime", () => {
     expect(child.shipit?.embedded).toBe(false);
     expect(parentPost).toHaveBeenCalledWith({ source: "shipit-preview", type: "ready" }, "*");
 
-    child.dispatchEvent(new child.MessageEvent("message", {
-      source: child.parent,
-      origin: parentOrigin,
-      data: { source: "shipit-preview", type: "visibility", visible: true },
-    }));
+    post(child, { type: "visibility", visible: true }, parentOrigin);
     await child.shipit?.ready;
     expect(child.shipit?.embedded).toBe(true);
     expect(child.shipit?.visibility.current).toBe(true);
@@ -49,44 +59,25 @@ describe("window.shipit browser runtime", () => {
     const request = agentCall?.[0] as { requestId: string };
     expect(request.requestId).toBeTruthy();
     expect(agentCall?.[1]).toBe(parentOrigin);
-    child.dispatchEvent(new child.MessageEvent("message", {
-      source: child.parent,
-      origin: parentOrigin,
-      data: {
-        source: "shipit-preview",
-        type: "agent_message_result",
-        requestId: request.requestId,
-        ok: true,
-        status: "submitted",
-      },
-    }));
+    post(child, {
+      type: "agent_message_result",
+      requestId: request.requestId,
+      ok: true,
+      status: "submitted",
+    }, parentOrigin);
     await expect(sent).resolves.toEqual({ status: "submitted" });
   });
 
   // Plain http off localhost: `crypto` exists there, `crypto.randomUUID` does not.
   it("sends and correlates messages outside a secure context", async () => {
-    const iframe = document.createElement("iframe");
-    document.body.append(iframe);
-    const child = iframe.contentWindow as Window & {
-      eval(source: string): unknown;
-      MessageEvent: typeof MessageEvent;
-      shipit?: {
-        ready: Promise<void>;
-        agent: { sendMessage(input: { text: string }): Promise<{ status: "submitted" }> };
-      };
-    };
+    const child = mountChild();
     Object.defineProperty(child, "crypto", {
       value: { getRandomValues: (bytes: Uint8Array<ArrayBuffer>) => crypto.getRandomValues(bytes) },
       configurable: true,
     });
     const parentPost = vi.spyOn(child.parent, "postMessage").mockImplementation(() => undefined);
     child.eval(AGENT_INTERFACE_SDK_SOURCE);
-    const post = (data: Record<string, unknown>) => child.dispatchEvent(new child.MessageEvent("message", {
-      source: child.parent,
-      origin: window.location.origin,
-      data: { source: "shipit-preview", ...data },
-    }));
-    post({ type: "visibility", visible: true });
+    post(child, { type: "visibility", visible: true });
     await child.shipit!.ready;
 
     const outcomes = Promise.allSettled([
@@ -100,8 +91,8 @@ describe("window.shipit browser runtime", () => {
     expect(requests.map((request) => request.payload.text)).toEqual(["First", "Second"]);
 
     const [first, second] = requests;
-    post({ type: "agent_message_result", requestId: second.requestId, ok: false, error: "refused" });
-    post({ type: "agent_message_result", requestId: first.requestId, ok: true, status: "submitted" });
+    post(child, { type: "agent_message_result", requestId: second.requestId, ok: false, error: "refused" });
+    post(child, { type: "agent_message_result", requestId: first.requestId, ok: true, status: "submitted" });
     expect(await outcomes).toEqual([
       { status: "fulfilled", value: { status: "submitted" } },
       { status: "rejected", reason: expect.objectContaining({ message: "refused" }) as unknown },
@@ -109,25 +100,13 @@ describe("window.shipit browser runtime", () => {
   });
 
   it("pins the host origin after the first handshake message", async () => {
-    const iframe = document.createElement("iframe");
-    document.body.append(iframe);
-    const child = iframe.contentWindow as Window & {
-      eval(source: string): unknown;
-      MessageEvent: typeof MessageEvent;
-      shipit?: { visibility: { current: boolean | null } };
-    };
+    const child = mountChild();
     vi.spyOn(child.parent, "postMessage").mockImplementation(() => undefined);
     child.eval(AGENT_INTERFACE_SDK_SOURCE);
 
-    const post = (origin: string, visible: boolean) => child.dispatchEvent(new child.MessageEvent("message", {
-      source: child.parent,
-      origin,
-      data: { source: "shipit-preview", type: "visibility", visible },
-    }));
-
-    post(window.location.origin, true);
+    post(child, { type: "visibility", visible: true }, window.location.origin);
     expect(child.shipit?.visibility.current).toBe(true);
-    post("https://attacker.example", false);
+    post(child, { type: "visibility", visible: false }, "https://attacker.example");
     expect(child.shipit?.visibility.current).toBe(true);
   });
 });

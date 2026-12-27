@@ -4,6 +4,10 @@ import { deriveCiDisplay, useCiDisplay } from "./useCiDisplay.js";
 
 const T0 = 1_800_000_000_000;
 
+function gracePending(graceUntil: number) {
+  return { state: "pending" as const, total: 0, passed: 0, failed: 0, pending: 0, graceUntil };
+}
+
 describe("deriveCiDisplay", () => {
   it("reports unknown when the poller hasn't spoken", () => {
 
@@ -29,27 +33,13 @@ describe("deriveCiDisplay", () => {
   });
 
   it("keeps the grace-forced pending inside its window", () => {
-    const checks = {
-      state: "pending" as const,
-      total: 0,
-      passed: 0,
-      failed: 0,
-      pending: 0,
-      graceUntil: T0 + 20_000,
-    };
+    const checks = gracePending(T0 + 20_000);
     expect(deriveCiDisplay(checks, T0)).toEqual({ kind: "pending", passed: 0, total: 0 });
     expect(deriveCiDisplay(checks, T0 + 19_999)).toEqual({ kind: "pending", passed: 0, total: 0 });
   });
 
   it("retires the grace-forced pending once its deadline passes", () => {
-    const checks = {
-      state: "pending" as const,
-      total: 0,
-      passed: 0,
-      failed: 0,
-      pending: 0,
-      graceUntil: T0 + 20_000,
-    };
+    const checks = gracePending(T0 + 20_000);
     expect(deriveCiDisplay(checks, T0 + 20_000)).toEqual({ kind: "none" });
     expect(deriveCiDisplay(checks, T0 + 600_000)).toEqual({ kind: "none" });
   });
@@ -81,14 +71,7 @@ describe("useCiDisplay", () => {
   it("flips to the terminal state on its own when the deadline elapses", () => {
     vi.useFakeTimers();
     vi.setSystemTime(T0);
-    const checks = {
-      state: "pending" as const,
-      total: 0,
-      passed: 0,
-      failed: 0,
-      pending: 0,
-      graceUntil: T0 + 20_000,
-    };
+    const checks = gracePending(T0 + 20_000);
 
     const { result } = renderHook(() => useCiDisplay(checks));
     expect(result.current.kind).toBe("pending");
