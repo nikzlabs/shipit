@@ -17,6 +17,10 @@ import type { ChatMessage } from "./types.js";
 import { MessageToolElement } from "./MessageToolUse.js";
 import { renderMessageCard } from "./cards/MessageCards.js";
 import { useRowHandlers } from "./row-context.js";
+import { TextWithPrLinks } from "../PrLink.js";
+import { SessionLink } from "../SessionLink.js";
+import { useSessionStore } from "../../stores/session-store.js";
+import { findSessionRow } from "../../utils/session-rows.js";
 
 /**
  * docs/314 req 6 — `proposed` is a session with no link to this one, so the
@@ -28,6 +32,11 @@ const ORIGIN_LABEL: Record<NonNullable<ChatMessage["messageOrigin"]>["relation"]
   sibling: "From sibling session",
   proposed: "From another session, approved by you",
 };
+
+function NoticeText({ text, sessionId }: { text: string; sessionId: string | undefined }) {
+  const repoUrl = useSessionStore((s) => findSessionRow(s, sessionId)?.remoteUrl);
+  return <TextWithPrLinks text={text} repoUrl={repoUrl} />;
+}
 
 /**
  * Every prop must stay referentially stable while the row's content is unchanged, or the memo
@@ -225,7 +234,13 @@ function TranscriptRowInner({
         )}
         {msg.messageOrigin && (
           <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-(--color-accent-text)/75">
-            {ORIGIN_LABEL[msg.messageOrigin.relation]} · {msg.messageOrigin.sessionTitle}
+            {ORIGIN_LABEL[msg.messageOrigin.relation]} ·{" "}
+            <SessionLink
+              sessionId={msg.messageOrigin.sessionId}
+              title={msg.messageOrigin.sessionTitle}
+              onOpen={handlers.onResumeSession}
+              className="uppercase underline underline-offset-2"
+            />
           </div>
         )}
         {msg.queued && (
@@ -281,6 +296,8 @@ function TranscriptRowInner({
               </span>
             );
           })
+        ) : msg.notice && msgMatches.length === 0 ? (
+          <NoticeText text={msg.text} sessionId={activeSessionId} />
         ) : (
           <HighlightedText
             text={msg.text}

@@ -43,6 +43,8 @@ Design: [`plan.md`](./plan.md). Visual reference: [`mockup.html`](./mockup.html)
     "Waiting for your input".
 20. When the user disarms something, the agent learns of it with its next turn. No
     turn starts for it.
+21. The details of an armed thing link to what it is about: the pull request, and
+    the child session.
 
 ## Open questions
 
@@ -67,3 +69,7 @@ None.
   reqs 12 to 20. The offer named that the last one changes
   docs/343-agent-merge-cancel-notice req 2, and offered a limit on how often an agent can
   wake itself; the user did not take the limit.
+- 2026-12-27 — The user, about the details of a watch on a child's pull request: "PR
+  arming and other actions with PRs should give a link to the PR. In general there
+  should be links to the context where applicable." Carried by req 21; the notices and
+  the other cards that name a pull request or a session link to it too.

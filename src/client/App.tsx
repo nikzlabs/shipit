@@ -1763,7 +1763,10 @@ export default function App() {
           />
           <div className="flex flex-col gap-2">
             {isLoading && <AgentStatusBar activity={activity} />}
-            <SubagentLines key={wsSessionId ?? "none"} />
+            <SubagentLines
+              key={wsSessionId ?? "none"}
+              onOpenSession={(sid) => handleSessionResume(sid, navigate)}
+            />
             {wsSessionId && <RebaseBanner sessionId={wsSessionId} />}
             {wsSessionId && agentGoal
               && agentList.find((a) => a.id === activeAgentId)?.supportsGoals

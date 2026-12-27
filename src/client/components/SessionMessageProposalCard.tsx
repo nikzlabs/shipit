@@ -17,6 +17,7 @@ import { ICON_SIZE } from "../design-tokens.js";
 import type { SessionMessageProposalCard as SessionMessageProposalCardData } from "../../server/shared/types.js";
 import { Button } from "./ui/button.js";
 import { useSessionStore } from "../stores/session-store.js";
+import { SessionLink } from "./SessionLink.js";
 
 export interface SessionMessageProposalCardProps {
   card: SessionMessageProposalCardData;
@@ -120,7 +121,11 @@ export function SessionMessageProposalCard({
 
       <div className="pl-0.5 flex flex-col gap-1">
         <div className="text-(--color-text-primary) font-medium">
-          {targetSession?.title ?? card.targetTitle}
+          <SessionLink
+            sessionId={card.targetSessionId}
+            title={targetSession?.title ?? card.targetTitle}
+            onOpen={handleOpen}
+          />
         </div>
         <div
           ref={bodyRef}
