@@ -113,6 +113,23 @@ describe("ServiceManager log-follower replay window (#2426)", () => {
     await mgr.stop();
   });
 
+  it("keeps a character whose bytes arrive in two chunks", async () => {
+    const { mgr, logStore } = makeManager();
+    await mgr.start();
+    mgr.streamLogs("web");
+
+    const { stdout, stderr } = procs.at(-1)!;
+    const arrow = Buffer.from("→\n");
+    stdout.emit("data", arrow.subarray(0, 1));
+    stderr.emit("data", Buffer.from("warning\n"));
+    stdout.emit("data", arrow.subarray(1));
+
+    expect(mgr.getLogBuffer("web")).toBe("warning\n→\n");
+    await logStore.drain();
+    expect(logStore.snapshotText("test-session", "service:web", 1000)).toBe("warning\n→\n");
+    await mgr.stop();
+  });
+
   it("still follows from now when no `up` armed a window", async () => {
     const { mgr, logStore } = makeManager();
     await mgr.start();

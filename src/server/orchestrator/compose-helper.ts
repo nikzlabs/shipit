@@ -17,6 +17,7 @@ import { composeProjectName } from "./compose-stack-reaper.js";
 import { composeStateDirForWorkspace, sessionScratchDirForWorkspace } from "./session-state-dir.js";
 import { identityForSession } from "./session-worker-uid.js";
 import { stackLabel, stackLabelFilters } from "./stack-label.js";
+import { onUtf8 } from "./stream-text.js";
 
 export const COMPOSE_HELPER_LABEL = "shipit-compose-helper";
 export const COMPOSE_HELPER_IMAGE_ENV = "SESSION_COMPOSE_HELPER_IMAGE";
@@ -256,8 +257,8 @@ export function createHelperRunner(deps: HelperRunnerDeps = {}): HelperRunner {
       })();
     };
 
+    if (req.onOutput) onUtf8(proc.stdout, req.onOutput);
     proc.stdout?.on("data", (chunk: Buffer) => {
-      req.onOutput?.(chunk.toString());
       if (!req.captureStdout) return;
       stdoutBytes += chunk.length;
       if (req.maxStdoutBytes !== undefined && stdoutBytes > req.maxStdoutBytes) {
@@ -266,8 +267,7 @@ export function createHelperRunner(deps: HelperRunnerDeps = {}): HelperRunner {
       }
       chunks.push(chunk);
     });
-    proc.stderr?.on("data", (chunk: Buffer) => {
-      const text = chunk.toString();
+    onUtf8(proc.stderr, (text) => {
       stderr += text;
       if (stderr.length > MAX_ERROR_STDERR) stderr = stderr.slice(-MAX_ERROR_STDERR);
       req.onOutput?.(text);

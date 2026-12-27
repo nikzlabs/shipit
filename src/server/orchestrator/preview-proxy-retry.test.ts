@@ -51,7 +51,7 @@ async function listen(handler: http.RequestListener, port = 0): Promise<number> 
 /** Resolves to the headers of each request, filled in as the requests arrive. */
 async function startUpstream(
   port: number,
-  body: string,
+  body: string | Buffer,
   contentType = "text/html",
   extraHeaders: http.OutgoingHttpHeaders = {},
 ): Promise<http.IncomingHttpHeaders[]> {
@@ -79,6 +79,7 @@ interface PreviewResponse {
   status: number;
   headers: http.IncomingHttpHeaders;
   body: string;
+  bytes: Buffer;
 }
 
 function previewRequest(
@@ -101,11 +102,10 @@ function previewRequest(
         const chunks: Buffer[] = [];
         res.on("data", (c: Buffer) => chunks.push(c));
         res.on("error", reject);
-        res.on("end", () => resolve({
-          status: res.statusCode ?? 0,
-          headers: res.headers,
-          body: Buffer.concat(chunks).toString("utf-8"),
-        }));
+        res.on("end", () => {
+          const bytes = Buffer.concat(chunks);
+          resolve({ status: res.statusCode ?? 0, headers: res.headers, body: bytes.toString("utf-8"), bytes });
+        });
       },
     );
     req.on("error", reject);
@@ -227,6 +227,20 @@ describe("preview proxy — connect retry", () => {
 
     expect(res.status).toBe(502);
     expect(Date.now() - started).toBeLessThan(2_000);
+  });
+});
+
+describe("preview proxy — page bytes", () => {
+  it("keeps the bytes of a page that is not UTF-8", async () => {
+    const port = await reservePort();
+    const base = await startProxy();
+    const page = Buffer.from("<html><head></head><body>caf\u00E9</body></html>", "latin1");
+    await startUpstream(port, page, "text/html; charset=iso-8859-1");
+
+    const res = await previewRequest(base, port);
+
+    expect(res.bytes.includes(page.subarray(page.indexOf("</head>")))).toBe(true);
+    expect(res.headers["content-length"]).toBe(String(res.bytes.length));
   });
 });
 

@@ -107,10 +107,12 @@ export async function preStartWarmPreview(
           return;
         }
         await mgr.start();
+        // A stop during the start makes start() return normally.
+        if (!mgr.started || serviceManagers.get(sessionId) !== mgr) return;
+        console.log(
+          `[warm-preview:${sessionId}] Compose stack pre-started for ${repoUrl} in ${Date.now() - startedAt}ms`,
+        );
       });
-      console.log(
-        `[warm-preview:${sessionId}] Compose stack pre-started for ${repoUrl} in ${Date.now() - startedAt}ms`,
-      );
     } catch (err) {
       console.warn(
         `[warm-preview:${sessionId}] Pre-start failed for ${repoUrl}: ${getErrorMessage(err)}`

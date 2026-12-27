@@ -701,6 +701,29 @@ describe("applyShipitConfigChange", () => {
     expect(runner.emitMessage).toHaveBeenCalledWith({ type: "compose_error", sessionId: "s1", message: "" });
   });
 
+  it.each(["new", "adopted"])("keeps a shipit.yaml warning for later viewers with a %s Compose stack", (stack) => {
+    const workspaceDir = path.join(tmpDir, "workspace");
+    fs.mkdirSync(workspaceDir);
+    const file = path.join(workspaceDir, "shipit.yaml");
+    fs.writeFileSync(file, "compose: missing.yml\nno-such-key: 1\n");
+    const deps = makeDeps("", workspaceDir);
+    if (stack === "adopted") {
+      const mgr = Object.assign(makeFakeManager(), { on: vi.fn(), setSecretsLoader: vi.fn() });
+      deps.serviceManagers.set("s1", mgr as unknown as ServiceManager);
+    }
+    const runner = makeRunner();
+
+    setupServiceManager(runner, deps);
+
+    expect(deps.serviceManagers.has("s1")).toBe(true);
+    expect(deps.composeWarnings.get("s1")).toContain("no-such-key");
+
+    fs.writeFileSync(file, "compose: missing.yml\n");
+    applyShipitConfigChange(runner, deps);
+    expect(deps.composeWarnings.has("s1")).toBe(false);
+    expect(runner.emitMessage).toHaveBeenCalledWith({ type: "compose_error", sessionId: "s1", message: "" });
+  });
+
   it("keeps the report of an invalid shipit.yaml that becomes unreadable, with one dispose listener", () => {
     expectInvalidShipitConfig(() => {
       writeConfig("compose: [not, a, path]\n");

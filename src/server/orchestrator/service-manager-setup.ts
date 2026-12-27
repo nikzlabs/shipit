@@ -971,8 +971,6 @@ export function setupServiceManager(
         : undefined,
       onPolicyStop: (done) => { adoptionStop = done; },
     });
-    // The next edit clears the migration warning of this one, so it must find it.
-    if (!parsedConfig) composeWarnings.delete(runner.sessionId);
     return;
   }
 
@@ -985,7 +983,6 @@ export function setupServiceManager(
   });
 
   serviceManagers.set(runner.sessionId, mgr);
-  composeWarnings.delete(runner.sessionId);
 
   if (runner.setServiceManager) {
     runner.setServiceManager(mgr);

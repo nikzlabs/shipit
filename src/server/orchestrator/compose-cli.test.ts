@@ -859,6 +859,18 @@ describe("ComposeCli — default runner (real spawn against a fake `docker`)", (
     return { startedAt, running };
   }
 
+  it("keeps a character whose bytes arrive in two chunks", async () => {
+    fakeDocker(`
+printf '\\303'; printf '\\303' >&2
+sleep 0.2
+printf '\\251'; printf '\\251' >&2
+exit 1
+`);
+    let seen = "";
+    await expect(runStop((chunk) => { seen += chunk; })).rejects.toThrow("(exit 1): é");
+    expect(seen).toBe("éé");
+  });
+
   it("streams both stdout and stderr BEFORE the process exits", async () => {
     fakeDocker(`
 echo "#4 [2/9] RUN apt-get update" >&2

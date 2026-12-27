@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -109,6 +109,7 @@ describe("preStartWarmPreview", () => {
     return {
       start: async () => { starts.push(sessionId); await startImpl(); },
       stop: async () => { stops.push(sessionId); },
+      get started() { return stops.length === 0; },
       setOverlayDepDirs: () => false,
     } as unknown as ServiceManager;
   }
@@ -200,9 +201,21 @@ describe("preStartWarmPreview", () => {
     const run = preStartWarmPreview({ sessionId: SESSION, workspaceDir, repoUrl: REPO }, d);
     await gate;
     serviceManagers.delete(SESSION);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
     await run;
 
     expect(starts).toEqual([]);
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining("pre-started"));
+    log.mockRestore();
+  });
+
+  it("does not log a pre-start that was stopped while it ran", async () => {
+    startImpl = async () => { await serviceManagers.get(SESSION)!.stop(); };
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    await run();
+    expect(starts).toEqual([SESSION]);
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining("pre-started"));
+    log.mockRestore();
   });
 
   it("leaves a failed manager alone once a runner has adopted it", async () => {

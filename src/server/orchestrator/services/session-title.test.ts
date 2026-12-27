@@ -30,6 +30,7 @@ function buildDeps(initial: FakeState, opts: { attached?: boolean; running?: boo
       return { ...state } as unknown as SessionInfo;
     }),
     setBranch,
+    listRow: (session: SessionInfo) => ({ ...session, dataDeletesAt: "2026-12-01T00:00:00.000Z" }),
   } as unknown as SessionManager;
 
   const runnerRegistry = {
@@ -94,7 +95,9 @@ describe("renameSessionByAgent", () => {
     expect(state.titleSource).toBe("agent");
     expect(spies.sseBroadcast).toHaveBeenCalledWith(
       "session_renamed",
-      expect.objectContaining({ session: expect.objectContaining({ title: "Harden the CI pipeline" }) }),
+      expect.objectContaining({ session: expect.objectContaining({
+        title: "Harden the CI pipeline", dataDeletesAt: "2026-12-01T00:00:00.000Z",
+      }) }),
     );
   });
 

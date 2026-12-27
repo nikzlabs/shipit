@@ -14,6 +14,7 @@ import {
   type StagedGeneration,
 } from "./plugin-generations.js";
 import type { DeclaredPluginRepo } from "../shared/plugin-repos.js";
+import { expectInvalidShipitConfig } from "../shared/shipit-config-test-guard.js";
 import type * as SessionWorkerUidModule from "./session-worker-uid.js";
 
 // The real handback needs root and configured session identities; spy on its timing here.
@@ -199,6 +200,24 @@ describe("phase-2 selector validation (plan §1a)", () => {
     expect(readActiveGeneration(stateDir, "tools", TOOLS_SOURCE)).toBeNull();
     const generations = fs.readdirSync(path.join(stateDir, "plugins", "tools", "generations"));
     expect(generations).toEqual([]);
+  });
+
+  it("names the parse error, not a missing export, when the manifest is not valid YAML", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expectInvalidShipitConfig(() => {
+      fs.writeFileSync(path.join(originDir, "shipit.yaml"), "exports: [unclosed\n");
+    });
+    await commitFiles({}, "break the manifest");
+    const outcome = await activateGeneration(repo({ branch: "main" }), deps(["probe"]));
+
+    expect(outcome).toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("shipit.yaml could not be parsed") as string,
+      missingSelectors: ["probe"],
+    });
+    expect((outcome as { reason: string }).reason).not.toContain("not exported");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("could not be parsed"));
+    warn.mockRestore();
   });
 
   it("a new commit that drops a selected export keeps the prior generation live", async () => {
