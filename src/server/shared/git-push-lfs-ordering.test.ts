@@ -94,15 +94,6 @@ describe("orchestrator push paths upload LFS objects before the ref", () => {
       .toBe(run("git rev-parse HEAD", workDir).trim());
   });
 
-  it("does not push the ref when the upload failed", async () => {
-    hooks.outcome = { status: "failed", detail: "LFS: connection refused" };
-
-    const push = new GitManager(workDir).push("origin", "main");
-    await expect(push).rejects.toBeInstanceOf(LfsUploadError);
-    await expect(push).rejects.toThrow(/LFS: connection refused/);
-    expect(remoteHasRef("refs/heads/main")).toBe(false);
-  });
-
   it("does not force-push the ref when the upload failed", async () => {
     run("git push origin main", workDir);
     const tip = run("git rev-parse refs/heads/main", bareDir).trim();

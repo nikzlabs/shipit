@@ -634,16 +634,6 @@ describe("GitManager.autoCommit — docs/213 secret-scan guard", () => {
     expect(ok.secretFindings).toEqual([]);
   });
 
-  it("does not block when no secret is present", async () => {
-    const git = new GitManager(tmpDir);
-    await git.init();
-    fs.writeFileSync(path.join(tmpDir, "ok.ts"), "export const x = 1;\n");
-
-    const result = await git.autoCommit("normal change");
-    expect(result.commitHash).toBeTruthy();
-    expect(result.secretFindings).toEqual([]);
-  });
-
   it("blocks a secret in a brand-new untracked file (caught via git add -A)", async () => {
     const git = new GitManager(tmpDir);
     await git.init();

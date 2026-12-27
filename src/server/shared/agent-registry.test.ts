@@ -146,19 +146,10 @@ describe("reasoning capability metadata (docs/217)", () => {
     expect(values).toEqual(["low", "medium", "high", "xhigh", "max"]);
   });
 
-  it("exposes the verified Codex model_reasoning_effort levels", () => {
+  it("exposes the verified Codex model_reasoning_effort levels, under a label of its own", () => {
     const values = getAgentCapabilities("codex")?.reasoning?.options.map((o) => o.value);
     expect(values).toEqual(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
-  });
-
-  it("gives each agent a distinct option set (named differently per backend)", () => {
-    const claude = getAgentCapabilities("claude")?.reasoning;
-    const codex = getAgentCapabilities("codex")?.reasoning;
-    expect(claude?.label).not.toBe(codex?.label);
-    expect(codex?.options.some((o) => o.value === "none")).toBe(true);
-    expect(claude?.options.some((o) => o.value === "max")).toBe(true);
-    expect(claude?.options.some((o) => o.value === "none")).toBe(false);
-    expect(codex?.options.some((o) => o.value === "max")).toBe(true);
+    expect(getAgentCapabilities("codex")?.reasoning?.label).not.toBe(getAgentCapabilities("claude")?.reasoning?.label);
   });
 });
 

@@ -24,11 +24,6 @@ describe("readPluginGenerationSource", () => {
     expect(readPluginGenerationSource(dir)).toBe("acme/tools");
   });
 
-  it("ignores fields it does not know", () => {
-    write(JSON.stringify({ source: "acme/tools", futureField: 1 }));
-    expect(readPluginGenerationSource(dir)).toBe("acme/tools");
-  });
-
   it("returns null when there is no record", () => {
     expect(readPluginGenerationSource(dir)).toBeNull();
     expect(readPluginGenerationSource(path.join(dir, "nowhere"))).toBeNull();

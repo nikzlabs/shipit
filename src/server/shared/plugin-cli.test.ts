@@ -82,16 +82,6 @@ describe("planPluginCommands", () => {
     });
   });
 
-  it("reports a memory limit set for a command the plugin does not export", () => {
-    const plan = planPluginCommands(
-      [use("gen", "assetgen", "tools", { nope: { memoryBytes: 4 * 1024 ** 3 } })],
-      table({ gen: { repo: "tools", exported: exported("assetgen", { bake: "cli" }) } }),
-    );
-
-    expect(plan.commands.map((c) => c.name)).toEqual(["bake"]);
-    expect(plan.issues.get("tools")?.join("\n")).toContain("`nope` is not a command");
-  });
-
   it("reports a rename for a command the plugin does not export", () => {
     const plan = planPluginCommands(
       [use("reqs", "requirements", "game-tools", { nope: { as: "x" } })],

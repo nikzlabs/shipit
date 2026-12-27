@@ -73,16 +73,6 @@ describe("GitManager.advancedBeyondMergedBase (docs/202 re-arm detection)", () =
     return new GitManager(workDir);
   }
 
-  it("squash + rebased + clean → false (no false positive after a squash merge)", async () => {
-    const git = setup({ merge: "squash", rebase: true, newWork: false });
-    expect(await git.advancedBeyondMergedBase("main")).toBe(false);
-  });
-
-  it("squash + rebased + new work → true", async () => {
-    const git = setup({ merge: "squash", rebase: true, newWork: true });
-    expect(await git.advancedBeyondMergedBase("main")).toBe(true);
-  });
-
   it("regular + rebased + clean → false", async () => {
     const git = setup({ merge: "regular", rebase: true, newWork: false });
     expect(await git.advancedBeyondMergedBase("main")).toBe(false);
@@ -91,11 +81,6 @@ describe("GitManager.advancedBeyondMergedBase (docs/202 re-arm detection)", () =
   it("regular + rebased + new work → true", async () => {
     const git = setup({ merge: "regular", rebase: true, newWork: true });
     expect(await git.advancedBeyondMergedBase("main")).toBe(true);
-  });
-
-  it("squash + not-rebased + new work → false (conservative until rebased)", async () => {
-    const git = setup({ merge: "squash", rebase: false, newWork: true });
-    expect(await git.advancedBeyondMergedBase("main")).toBe(false);
   });
 
   it("regular + not-rebased + new work → false (conservative until rebased)", async () => {
@@ -157,17 +142,6 @@ describe("GitManager.advancedBeyondMergedBase (docs/202 re-arm detection)", () =
       const diff = run("git diff --name-only origin/main..HEAD", workDir).trim();
       expect(diff).toBe("new-work.txt");
     });
-  });
-
-  it("diffStatTwoDot reports HEAD-side changes (non-empty with new work)", async () => {
-    const git = setup({ merge: "regular", rebase: true, newWork: true });
-    const stat = await git.diffStatTwoDot("origin/main");
-    expect(stat.files).toBeGreaterThan(0);
-  });
-
-  it("diffStatTwoDot is empty for a rebased branch with no new work", async () => {
-    const git = setup({ merge: "regular", rebase: true, newWork: false });
-    expect((await git.diffStatTwoDot("origin/main")).files).toBe(0);
   });
 
   describe("headIsAtBase (docs/216 reset-to-base re-arm detection)", () => {

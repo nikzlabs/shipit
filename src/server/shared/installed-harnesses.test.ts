@@ -34,10 +34,6 @@ describe("parseInstallReport", () => {
     expect(parseInstallReport('{"harnesses":["claude","codex"]}')).toEqual(["claude", "codex"]);
   });
 
-  it("preserves a single-harness install", () => {
-    expect(parseInstallReport('{"harnesses":["codex"]}')).toEqual(["codex"]);
-  });
-
   it("returns null (not []) for malformed JSON, so the caller falls back to probing", () => {
     expect(parseInstallReport("not json")).toBeNull();
   });

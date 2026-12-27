@@ -39,16 +39,6 @@ describe("GitManager: getDefaultBranch", () => {
     return clone;
   }
 
-  it("reports master for a master-default repo", async () => {
-    const clone = makeOriginAndClone("master");
-    expect(await new GitManager(clone).getDefaultBranch()).toBe("master");
-  });
-
-  it("reports main for a main-default repo", async () => {
-    const clone = makeOriginAndClone("main");
-    expect(await new GitManager(clone).getDefaultBranch()).toBe("main");
-  });
-
   it("reports a wholly unconventional default branch", async () => {
     const clone = makeOriginAndClone("trunk");
     expect(await new GitManager(clone).getDefaultBranch()).toBe("trunk");

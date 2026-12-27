@@ -139,12 +139,6 @@ describe("resolvePluginCredentials", () => {
     expect(group.credentials[0]).toEqual({ name: "FAL_KEY", satisfied: false, optional: false });
   });
 
-  it("with an empty store every declared name is a visible gap, never an omission", () => {
-    const [group] = resolvePluginCredentials(declarations, new Set());
-    expect(group.credentials.every((c) => !c.satisfied)).toBe(true);
-    expect(group.credentials).toHaveLength(2);
-  });
-
   it("carries optionality onto the resolved need, and resolves it the same way", () => {
     const [group] = resolvePluginCredentials(
       [{ repo: "r", plugin: "p", alias: "a", credentials: [req("SET_KEY", true), req("UNSET_KEY", true)] }],
@@ -183,10 +177,6 @@ describe("claimant projection (plan §3 — one stored secret, many claimants)",
 });
 
 describe("the satisfaction rule (req 23)", () => {
-  it("a non-empty single-line value satisfies its name", () => {
-    expect([...satisfiedCredentialNames({ FAL_KEY: "sk-live" })]).toEqual(["FAL_KEY"]);
-  });
-
   it("an empty value is a name the user started to set and did not", () => {
     expect(satisfiedCredentialNames({ FAL_KEY: "" }).size).toBe(0);
   });

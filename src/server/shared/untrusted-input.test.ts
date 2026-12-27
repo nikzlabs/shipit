@@ -47,8 +47,6 @@ describe("wrapUntrustedContent", () => {
       provenance: "github:owner/repo#42",
       truncated: true,
     });
-    expect(out).toContain("github:owner/repo#42");
-    expect(out).toContain("(truncated)");
     const openLine = out.split("\n")[0];
     expect(openLine).toContain("github:owner/repo#42");
     expect(openLine).toContain("(truncated)");

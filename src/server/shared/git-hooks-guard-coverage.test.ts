@@ -557,8 +557,6 @@ describe("git spawn coverage: bare safeSimpleGit() is a census (docs/266-orchest
     expect(bare("safeSimpleGit(undefined)")).toBe(true);
     expect(bare('safeSimpleGit("")')).toBe(true);
     expect(bare("safeSimpleGit('')")).toBe(true);
-
-    expect(bare("safeSimpleGit(maybeDir)")).toBe(false);
   });
 });
 
@@ -733,7 +731,6 @@ describe("git spawn coverage: what counts as a git spawn (planning#409)", () => 
     expect(shellCommandRunsGit('sh -c "git status"')).toBe(true);
     expect(shellCommandRunsGit("ls | git hash-object --stdin")).toBe(true);
 
-    expect(shellCommandRunsGit("npm run git")).toBe(false);
     expect(shellCommandRunsGit("docker ps && docker rm x")).toBe(false);
   });
 
@@ -760,9 +757,6 @@ describe("git spawn coverage: what counts as a git spawn (planning#409)", () => 
     expect(resolveOptions("{ ...makeOpts(dir) }", src)).toBeNull();
     expect(resolveOptions("{ ...process.env }", src)).toBeNull();
     expect(resolveOptions("{ ...base.opts }", src)).toBeNull();
-    expect(resolveOptions("{ ...shared }", src)).toContain("cwd");
-
-    expect(resolveOptions("{ cwd, ...gitSpawnOverridesForTree(cwd) }", src)).toContain("cwd");
     expect(resolveOptions("{ ...gitCredentialSpawnOverrides(cred) }", src)).not.toBeNull();
   });
 

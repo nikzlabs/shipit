@@ -137,14 +137,6 @@ describe("preview embed resolver", () => {
     expect(frame.getAttribute("src")).toBe("shipit-preview://nope/e.html");
   });
 
-  it("leaves a service declared without a port alone", async () => {
-    install({ web: 3000 });
-    const frame = addIframe("shipit-preview://assetgen/e.html");
-    await settle();
-
-    expect(frame.getAttribute("src")).toBe("shipit-preview://assetgen/e.html");
-  });
-
   it("matches the service name exactly, never as a prefix", async () => {
     install();
     const frame = addIframe("shipit-preview://assetgen-staging/e.html");

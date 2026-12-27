@@ -76,42 +76,9 @@ describe("scanFileTree", () => {
     ]);
   });
 
-  it("skips node_modules directory", async () => {
-    fs.mkdirSync(path.join(tmpDir, "node_modules", "react"), { recursive: true });
-    fs.writeFileSync(path.join(tmpDir, "node_modules", "react", "index.js"), "");
-    fs.writeFileSync(path.join(tmpDir, "index.ts"), "");
-
-    const tree = await scanFileTree(tmpDir);
-    expect(tree).toEqual([
-      { name: "index.ts", path: "index.ts", type: "file" },
-    ]);
-  });
-
-  it("skips .git directory", async () => {
-    fs.mkdirSync(path.join(tmpDir, ".git", "refs"), { recursive: true });
-    fs.writeFileSync(path.join(tmpDir, ".git", "HEAD"), "");
-    fs.writeFileSync(path.join(tmpDir, "index.ts"), "");
-
-    const tree = await scanFileTree(tmpDir);
-    expect(tree).toEqual([
-      { name: "index.ts", path: "index.ts", type: "file" },
-    ]);
-  });
-
   it("skips .vibe-chat-history directory", async () => {
     fs.mkdirSync(path.join(tmpDir, ".vibe-chat-history"));
     fs.writeFileSync(path.join(tmpDir, ".vibe-chat-history", "session.json"), "{}");
-    fs.writeFileSync(path.join(tmpDir, "index.ts"), "");
-
-    const tree = await scanFileTree(tmpDir);
-    expect(tree).toEqual([
-      { name: "index.ts", path: "index.ts", type: "file" },
-    ]);
-  });
-
-  it("skips dist directory", async () => {
-    fs.mkdirSync(path.join(tmpDir, "dist"));
-    fs.writeFileSync(path.join(tmpDir, "dist", "bundle.js"), "");
     fs.writeFileSync(path.join(tmpDir, "index.ts"), "");
 
     const tree = await scanFileTree(tmpDir);
@@ -158,7 +125,7 @@ describe("scanFileTree", () => {
     expect(names).toContain("index.ts");
   });
 
-  it("keeps WORKSPACE_SKIP_DIRS hidden even though they are dotfiles", async () => {
+  it("keeps WORKSPACE_SKIP_DIRS hidden, dotfiles or not", async () => {
     fs.mkdirSync(path.join(tmpDir, ".git"));
     fs.writeFileSync(path.join(tmpDir, ".git", "HEAD"), "");
     fs.mkdirSync(path.join(tmpDir, ".shipit"));
@@ -167,15 +134,16 @@ describe("scanFileTree", () => {
     fs.writeFileSync(path.join(tmpDir, ".inner-shipit", "db.sqlite"), "");
     fs.mkdirSync(path.join(tmpDir, "sessions"));
     fs.writeFileSync(path.join(tmpDir, "sessions", "clone.txt"), "");
+    fs.mkdirSync(path.join(tmpDir, "node_modules", "react"), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, "node_modules", "react", "index.js"), "");
+    fs.mkdirSync(path.join(tmpDir, "dist"));
+    fs.writeFileSync(path.join(tmpDir, "dist", "bundle.js"), "");
     fs.writeFileSync(path.join(tmpDir, ".npmrc"), "");
 
     const tree = await scanFileTree(tmpDir);
-    const names = tree.map((n) => n.name);
-    expect(names).not.toContain(".git");
-    expect(names).not.toContain(".shipit");
-    expect(names).not.toContain(".inner-shipit");
-    expect(names).not.toContain("sessions");
-    expect(names).toContain(".npmrc");
+    expect(tree).toEqual([
+      { name: ".npmrc", path: ".npmrc", type: "file" },
+    ]);
   });
 
   it("hides the uid sentinel whatever identity it is stamped with", async () => {

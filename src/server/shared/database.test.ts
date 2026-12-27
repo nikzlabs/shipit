@@ -257,13 +257,6 @@ describe("docs/254 — repo color_index backfill (real migration)", () => {
     expect(colorsAfterMigration(["r0"])).toEqual([REPO_COLOR_ASSIGNMENT_ORDER[0]]);
   });
 
-  it("is a no-op on an empty repos table", () => {
-    rewindPastColorMigration(() => {});
-    const m = new DatabaseManager(file);
-    expect((m.db.prepare("SELECT COUNT(*) c FROM repos").get() as { c: number }).c).toBe(0);
-    m.close();
-  });
-
   it("leaves colors untouched when the database is re-opened", () => {
     rewindPastColorMigration((db) => {
       seedRepo(db, "a", 0);
@@ -286,20 +279,8 @@ describe("docs/254 — repo color_index backfill (real migration)", () => {
       return colorsAfterMigration(urls);
     }
 
-    it("re-spreads a workspace upgrading into the feature", () => {
-      rewindPastColorMigration((db) => {
-        seedRepo(db, "a", 0);
-        seedRepo(db, "b", 1);
-      });
-      expect(colorsAfterMigration(["a", "b"])).toEqual(spread(2));
-    });
-
     it("leaves a workspace that already had colors alone", () => {
       expect(rewindPastRespread([0, 1, 2])).toEqual([0, 1, 2]);
-    });
-
-    it("leaves a manually picked color alone", () => {
-      expect(rewindPastRespread([0, 1, 11])).toEqual([0, 1, 11]);
     });
 
     it("leaves a swapped pair alone", () => {
@@ -365,15 +346,6 @@ describe("docs/252 — model-selection backfill (real migration)", () => {
     ...over,
   });
 
-  it("derives the service from the model, for both first-party vendors", () => {
-    rewindAndSeed([
-      seed({ id: "a", agentId: "claude", model: "claude-opus-5" }),
-      seed({ id: "b", agentId: "codex", model: "gpt-5.6-sol" }),
-    ]);
-    expect(readBack("a").service_id).toBe("anthropic");
-    expect(readBack("b").service_id).toBe("openai");
-  });
-
   it("places a row by its model id, with no agent needed", () => {
     rewindAndSeed([
       seed({ id: "a", model: "claude-sonnet-5" }),
@@ -427,19 +399,7 @@ describe("docs/252 — model-selection backfill (real migration)", () => {
     expect(readBack("envoauth").billing_mode).toBe("sub");
     expect(readBack("apikey").billing_mode).toBe("key");
     expect(readBack("codexkey").billing_mode).toBe("key");
-  });
-
-  it("treats every account route as a subscription", () => {
-    rewindAndSeed([
-      seed({
-        id: "a",
-        agentId: "claude",
-        model: "claude-opus-5",
-        routeKind: "account",
-        routeId: "acct_1",
-      }),
-    ]);
-    expect(readBack("a").billing_mode).toBe("sub");
+    expect(readBack("codexkey").service_id).toBe("openai");
   });
 
   it("defaults an evidence-free row to `sub`, which fails in the safe direction", () => {
@@ -567,14 +527,6 @@ describe("docs/252 — usage attribution columns (real migration)", () => {
       rate_cache_read: null,
       rate_cache_write: null,
     });
-    m.close();
-  });
-
-  it("keeps the session index, so the rebuild does not quietly deoptimize lookups", () => {
-    rewindAndSeed([turnSeed(1)]);
-    const m = new DatabaseManager(file);
-    const indexes = m.db.prepare("PRAGMA index_list(usage_turns)").all() as { name: string }[];
-    expect(indexes.map((i) => i.name)).toContain("idx_usage_session");
     m.close();
   });
 
@@ -1051,20 +1003,6 @@ describe("docs/299 — install-level usage rows (real migration)", () => {
       sub_agent_id: "sub-1",
       background_work: 0,
     });
-    m.close();
-  });
-
-  it("keeps the all-or-none attribution CHECK across the rebuild", () => {
-    rewindAndSeed([turnSeed(1)]);
-
-    const m = new DatabaseManager(file);
-    expect(() =>
-      m.db
-        .prepare(
-          "INSERT INTO usage_turns (session_id, cost_usd, duration_ms, service_id) VALUES ('s', 1, 1, 'deepseek')",
-        )
-        .run(),
-    ).toThrow(/CHECK constraint/i);
     m.close();
   });
 

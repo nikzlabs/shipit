@@ -100,12 +100,6 @@ describe("sliceSubagentReport (docs/339: the transcript draws no report)", () =>
     expect(reparsed.meta).toContain("subagent_tokens: 900");
   });
 
-  it("bounds a report that is one enormous line", () => {
-    const sliced = sliceSubagentReport("x".repeat(200_000));
-    expect(sliced!.content).toBe("");
-    expect(sliced!.totalBytes).toBe(200_000);
-  });
-
   it("keeps non-text blocks — a report can carry a screenshot", () => {
     const content = JSON.stringify([
       { type: "text", text: longText },

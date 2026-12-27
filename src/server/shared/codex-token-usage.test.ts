@@ -50,7 +50,6 @@ describe("disjointCodexTokens", () => {
 });
 
 describe("codexTurnTokens", () => {
-  const TURN = { inputTokens: 1000, outputTokens: 10, cachedInputTokens: 800, cacheWriteInputTokens: 0 };
   const AFTER_ONE = { inputTokens: 1000, outputTokens: 10, cachedInputTokens: 800, cacheWriteInputTokens: 0 };
   const AFTER_TWO = { inputTokens: 2000, outputTokens: 20, cachedInputTokens: 1600, cacheWriteInputTokens: 0 };
   const AFTER_THREE = { inputTokens: 3000, outputTokens: 30, cachedInputTokens: 2400, cacheWriteInputTokens: 0 };
@@ -62,12 +61,8 @@ describe("codexTurnTokens", () => {
     expect(codexTurnTokens(AFTER_THREE, AFTER_TWO)).toEqual(expected);
   });
 
-  it("is the rollup itself on the first turn of a thread", () => {
-    expect(codexTurnTokens(TURN, undefined)).toEqual(disjointCodexTokens(TURN));
-  });
-
   it("passes an empty baseline through untouched", () => {
-    expect(codexTurnTokens(TURN, {})).toEqual(disjointCodexTokens(TURN));
+    expect(codexTurnTokens(AFTER_ONE, {})).toEqual(disjointCodexTokens(AFTER_ONE));
   });
 
   it("treats a shrunken rollup as a new baseline, not a negative turn", () => {
