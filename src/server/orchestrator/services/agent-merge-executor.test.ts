@@ -50,6 +50,7 @@ function observation(over: Partial<Extract<MergeObservation, { kind: "read" }>> 
 function github(opts: {
   read?: Extract<MergeObservation, { kind: "read" }> | null;
   attempt?: MergeAttempt;
+  onRead?: () => void;
   onMerge?: () => void;
 } = {}) {
   const read = opts.read === undefined ? observation() : opts.read;
@@ -57,6 +58,7 @@ function github(opts: {
   return {
     merges,
     graphqlQuery: vi.fn(async () => {
+      opts.onRead?.();
       if (read?.kind !== "read") return null;
       return {
         data: {
@@ -185,6 +187,9 @@ function fakeRunner(over: Partial<{ running: boolean; agentBusy: boolean; queueL
   };
   return runner;
 }
+
+const realRunner = () =>
+  new SessionRunner({ sessionId: SESSION, sessionDir: "/tmp/s1", defaultAgentId: "claude" });
 
 function registry(runner: object | null) {
   return { get: () => runner ?? undefined } as unknown as SessionRunnerRegistry;
@@ -606,21 +611,7 @@ describe("runOneRequest — the permission (req 4)", () => {
 
   it("re-reads the grant in the instant before the merge call", async () => {
     let granted = true;
-    const gh = github({ read: observation() as never });
-    (gh.graphqlQuery as unknown as { mockImplementation: (f: () => Promise<unknown>) => void })
-      .mockImplementation(async () => {
-        granted = false;
-        return {
-          data: {
-            repository: {
-              pullRequest: {
-                state: "OPEN", isDraft: false, reviewDecision: null, headRefOid: HEAD,
-                commits: { nodes: [{ commit: { oid: HEAD, statusCheckRollup: { state: "SUCCESS" } } }] },
-              },
-            },
-          },
-        };
-      });
+    const gh = github({ onRead: () => { granted = false; } });
 
     const out = await runOneRequest(
       deps({ githubAuthManager: gh, repoStore: { allowsAgentMerge: () => granted } }),
@@ -677,9 +668,7 @@ describe("runOneRequest — a request held by a session that is not idle says so
   const after = (minutes: number) => { vi.setSystemTime(clock + minutes * 60_000); };
 
   it("names the background command that holds the merge, once, and merges when it ends", async () => {
-    const real = new SessionRunner({
-      sessionId: SESSION, sessionDir: "/tmp/s1", defaultAgentId: "claude" as never,
-    });
+    const real = realRunner();
     try {
       real.isStreamingActive = true;
       real.setBackgroundTasks([{ id: "bash-1", description: "sleep 1200; gh pr view 7" }]);
@@ -748,9 +737,7 @@ describe("runOneRequest — a request held by a session that is not idle says so
     let emitted: { type?: string; id?: string }[];
 
     beforeEach(() => {
-      real = new SessionRunner({
-        sessionId: SESSION, sessionDir: "/tmp/s1", defaultAgentId: "claude" as never,
-      });
+      real = realRunner();
       resetRunnerTurnState(real);
       real.running = true;
       real.chatMessageGroups = [{ text: "Asked ShipIt to merge.", toolUse: [] }];
@@ -835,9 +822,7 @@ describe("runOneRequest — a request held by a session that is not idle says so
       after(9.9);
       await runOneRequest(deps({ runnerRegistry: registry(real) }), claim);
 
-      const replacement = new SessionRunner({
-        sessionId: SESSION, sessionDir: "/tmp/s1", defaultAgentId: "claude" as never,
-      });
+      const replacement = realRunner();
       try {
         resetRunnerTurnState(replacement);
         replacement.running = true;
@@ -962,9 +947,7 @@ describe("runOneRequest — a request held by a session that is not idle says so
 
   it("keeps what the agent wrote out of the server log", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => { /* silence */ });
-    const real = new SessionRunner({
-      sessionId: SESSION, sessionDir: "/tmp/s1", defaultAgentId: "claude" as never,
-    });
+    const real = realRunner();
     try {
       real.isStreamingActive = true;
       real.setBackgroundTasks([{ id: "bash-1", description: "curl -H 'Authorization: token'" }]);
@@ -1210,21 +1193,7 @@ describe("runOneRequest — a merge and a turn are mutually exclusive (req 6)", 
 
   it("stands down when a turn starts while GitHub is answering the read", async () => {
     const runner = fakeRunner();
-    const gh = github();
-    (gh.graphqlQuery as unknown as { mockImplementation: (f: () => Promise<unknown>) => void })
-      .mockImplementation(async () => {
-        runner.running = true;
-        return {
-          data: {
-            repository: {
-              pullRequest: {
-                state: "OPEN", isDraft: false, reviewDecision: null, headRefOid: HEAD,
-                commits: { nodes: [{ commit: { oid: HEAD, statusCheckRollup: { state: "SUCCESS" } } }] },
-              },
-            },
-          },
-        };
-      });
+    const gh = github({ onRead: () => { runner.running = true; } });
 
     const out = await runOneRequest(
       deps({ githubAuthManager: gh, runnerRegistry: registry(runner) }),
@@ -1238,20 +1207,13 @@ describe("runOneRequest — a merge and a turn are mutually exclusive (req 6)", 
   });
 
   it("stands down when a turn started AND ended during the read, and left work running", async () => {
-    const real = new SessionRunner({
-      sessionId: SESSION, sessionDir: "/tmp/s1", defaultAgentId: "claude" as never,
-    });
+    const real = realRunner();
     try {
-      const gh = github();
-      const answer = gh.graphqlQuery as unknown as {
-        getMockImplementation: () => () => Promise<unknown>;
-        mockImplementation: (f: () => Promise<unknown>) => void;
-      };
-      const read = answer.getMockImplementation();
-      answer.mockImplementation(async () => {
-        real.isStreamingActive = true;
-        real.setBackgroundTasks([{ id: "bash-1", description: "npm run build" }]);
-        return read();
+      const gh = github({
+        onRead: () => {
+          real.isStreamingActive = true;
+          real.setBackgroundTasks([{ id: "bash-1", description: "npm run build" }]);
+        },
       });
 
       const out = await runOneRequest(
@@ -1313,9 +1275,7 @@ describe("runOneRequest — a merge and a turn are mutually exclusive (req 6)", 
   });
 
   it("merges on a REAL runner, not only on the fake", async () => {
-    const real = new SessionRunner({
-      sessionId: SESSION, sessionDir: "/tmp/s1", defaultAgentId: "claude" as never,
-    });
+    const real = realRunner();
     try {
       const gh = github();
       const out = await runOneRequest(
@@ -1334,9 +1294,7 @@ describe("runOneRequest — a merge and a turn are mutually exclusive (req 6)", 
   });
 
   it("still refuses on a REAL runner that is genuinely busy", async () => {
-    const real = new SessionRunner({
-      sessionId: SESSION, sessionDir: "/tmp/s1", defaultAgentId: "claude" as never,
-    });
+    const real = realRunner();
     try {
       real.running = true;
       const gh = github();
@@ -1372,9 +1330,7 @@ describe("runOneRequest — a merge and a turn are mutually exclusive (req 6)", 
 
   it("merges once a runner exists, whatever the startup probe did", async () => {
     unprobedAfterRestart.add(SESSION);
-    const real = new SessionRunner({
-      sessionId: SESSION, sessionDir: "/tmp/s1", defaultAgentId: "claude" as never,
-    });
+    const real = realRunner();
     try {
       const gh = github();
       const out = await runOneRequest(

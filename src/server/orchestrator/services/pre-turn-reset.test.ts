@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { computeResetBlocker, checkResetPreconditions, autoResetMergedBranchOnContinue, isResetEligible, emitResetEligible, announceResetStateOnMerge, clearResetSkipEpisode, mergeContinueAnchor, resetBranchToBaseExplicit, type PreTurnResetDeps, type MergeNoticeRunner } from "./pre-turn-reset.js";
+import { computeResetBlocker, checkResetPreconditions, autoResetMergedBranchOnContinue, isResetEligible, emitResetEligible, announceResetStateOnMerge, clearResetSkipEpisode, mergeContinueAnchor, resetBranchToBaseExplicit, type PreTurnResetDeps, type ResetEligibleSignalDeps, type MergeNoticeRunner } from "./pre-turn-reset.js";
 import { handWorkspaceBackToWorker } from "../session-worker-uid.js";
 
 vi.mock("../session-worker-uid.js", () => ({ handWorkspaceBackToWorker: vi.fn() }));
@@ -74,6 +74,37 @@ function makeGit(over: Partial<Record<keyof GitManager, unknown>> = {}): GitMana
     forcePushWithLease: vi.fn().mockResolvedValue("Force pushed to origin/shipit/fix-login"),
     ...over,
   } as unknown as GitManager;
+}
+
+function dirtyGit(paths: string[] = ["src/a.ts"]): GitManager {
+  return makeGit({
+    isClean: vi.fn().mockResolvedValue(false),
+    uncommittedPaths: vi.fn().mockResolvedValue(paths),
+  });
+}
+
+function makeDeps(over: Partial<ResetEligibleSignalDeps> = {}): ResetEligibleSignalDeps {
+  return {
+    getSession: () => makeSession(),
+    getPrStatus: () => makePrStatus(),
+    createGitManager: () => makeGit(),
+    ...over,
+  };
+}
+
+/** A session whose merge a docs/202 re-arm has cleared: only the breadcrumb names the PR. */
+function reArmed(): SessionInfo {
+  const s = makeSession();
+  delete s.mergedAt;
+  delete s.mergedHeadSha;
+  s.previousMergedPr = {
+    number: 482,
+    url: "https://github.com/o/r/pull/482",
+    title: "Fix login redirect",
+    baseBranch: "main",
+    mergedHeadSha: MERGED_SHA,
+  };
+  return s;
 }
 
 beforeEach(() => { clearResetSkipEpisode("s1"); });
@@ -208,20 +239,6 @@ describe("computeResetBlocker (safety-only gate)", () => {
   });
 
   describe("survives a docs/202 re-arm", () => {
-    function reArmed(over: Partial<SessionInfo> = {}): SessionInfo {
-      const s = makeSession(over);
-      delete s.mergedAt;
-      delete s.mergedHeadSha;
-      s.previousMergedPr = {
-        number: 482,
-        url: "https://github.com/o/r/pull/482",
-        title: "Fix login redirect",
-        baseBranch: "main",
-        mergedHeadSha: MERGED_SHA,
-      };
-      return s;
-    }
-
     it("is true for a re-armed session still sitting on the merged tip", async () => {
       expect(await computeResetBlocker(reArmed(), null, makeGit())).toBeNull();
     });
@@ -629,13 +646,6 @@ describe("autoResetMergedBranchOnContinue", () => {
     });
 
     describe("the dirty-tree refusal names the files (planning#341)", () => {
-      function dirtyGit(paths: string[]): GitManager {
-        return makeGit({
-          isClean: vi.fn().mockResolvedValue(false),
-          uncommittedPaths: vi.fn().mockResolvedValue(paths),
-        });
-      }
-
       it("lists the uncommitted paths in the notice, the agent prefix and the log line", async () => {
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
         const out = await autoResetMergedBranchOnContinue(
@@ -689,15 +699,6 @@ describe("autoResetMergedBranchOnContinue", () => {
 });
 
 describe("isResetEligible (composer-control signal)", () => {
-  function makeDeps(over: Partial<Omit<PreTurnResetDeps, "getAutoResetMergedBranch">> = {}) {
-    return {
-      getSession: () => makeSession(),
-      getPrStatus: () => makePrStatus(),
-      createGitManager: () => makeGit(),
-      ...over,
-    };
-  }
-
   it("is true for a merged, untouched, clean branch (safety-only — ignores the setting)", async () => {
     expect(await isResetEligible(makeDeps(), "s1", "/ws")).toBe(true);
   });
@@ -782,21 +783,6 @@ describe("announceResetStateOnMerge (say it when the PR merges)", () => {
   function makeHistory() {
     return { append: vi.fn(), replaceInProgress: vi.fn() };
   }
-
-  function makeDeps(over: Partial<Omit<PreTurnResetDeps, "getAutoResetMergedBranch">> = {}) {
-    return {
-      getSession: () => makeSession(),
-      getPrStatus: () => makePrStatus(),
-      createGitManager: () => makeGit(),
-      ...over,
-    };
-  }
-
-  const dirtyGit = (paths: string[] = ["src/a.ts"]): GitManager =>
-    makeGit({
-      isClean: vi.fn().mockResolvedValue(false),
-      uncommittedPaths: vi.fn().mockResolvedValue(paths),
-    });
 
   it("still pushes the reset_eligible signal to the runner's viewers", async () => {
     const runner = makeRunner();
@@ -1033,15 +1019,6 @@ describe("announceResetStateOnMerge (say it when the PR merges)", () => {
 });
 
 describe("emitResetEligible (the one emit path, and its log line)", () => {
-  function makeDeps(over: Partial<Omit<PreTurnResetDeps, "getAutoResetMergedBranch">> = {}) {
-    return {
-      getSession: () => makeSession(),
-      getPrStatus: () => makePrStatus(),
-      createGitManager: () => makeGit(),
-      ...over,
-    };
-  }
-
   it("logs the value and the origin for a merged session", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const emit = vi.fn();
@@ -1115,20 +1092,8 @@ describe("emitResetEligible (the one emit path, and its log line)", () => {
 });
 
 describe("resetBranchToBaseExplicit (docs/239)", () => {
-  function makeDeps(over: Partial<PreTurnResetDeps> = {}) {
-    return {
-      getSession: () => makeSession(),
-      getPrStatus: () => makePrStatus(),
-      createGitManager: () => makeGit(),
-      ...over,
-    };
-  }
-  function gitWith(over: Partial<Record<keyof GitManager, unknown>> = {}): GitManager {
-    return makeGit({ getRefHash: vi.fn().mockResolvedValue(BASE_TIP), ...over });
-  }
-
   it("resets and force-updates the remote, ignoring the docs/218 setting entirely", async () => {
-    const git = gitWith();
+    const git = makeGit();
     const result = await resetBranchToBaseExplicit(
       makeDeps({ createGitManager: () => git }), "s1", "/ws",
     );
@@ -1146,7 +1111,7 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
   });
 
   it("is idempotent: a second invocation reports already-at-base, not a refusal", async () => {
-    const git = gitWith({ getHeadHash: vi.fn().mockResolvedValue(BASE_TIP) });
+    const git = makeGit({ getHeadHash: vi.fn().mockResolvedValue(BASE_TIP) });
     const result = await resetBranchToBaseExplicit(
       makeDeps({ createGitManager: () => git }), "s1", "/ws",
     );
@@ -1157,7 +1122,7 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
   it("pushes again on a retry after an earlier reset's push failed", async () => {
     // HEAD is the base already; the remote branch still names the merged commit.
     const refs: Record<string, string> = { "origin/main": BASE_TIP, "origin/shipit/fix-login": MERGED_SHA };
-    const git = gitWith({
+    const git = makeGit({
       getHeadHash: vi.fn().mockResolvedValue(BASE_TIP),
       getRefHash: vi.fn((ref: string) => Promise.resolve(refs[ref] ?? null)),
     });
@@ -1171,7 +1136,7 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
 
   it("does not push over a remote branch that holds commits that never shipped", async () => {
     const refs: Record<string, string> = { "origin/main": BASE_TIP, "origin/shipit/fix-login": "c0ffee" };
-    const git = gitWith({
+    const git = makeGit({
       getHeadHash: vi.fn().mockResolvedValue(BASE_TIP),
       getRefHash: vi.fn((ref: string) => Promise.resolve(refs[ref] ?? null)),
       isAncestor: vi.fn().mockResolvedValue(false),
@@ -1191,14 +1156,14 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
 
   it("says the tree moved when restoring LFS files throws after the reset", async () => {
     vi.mocked(restoreLfsAfterTreeRewrite).mockRejectedValueOnce(new Error("lfs broke"));
-    const result = await resetBranchToBaseExplicit(makeDeps({ createGitManager: () => gitWith() }), "s1", "/ws");
+    const result = await resetBranchToBaseExplicit(makeDeps({ createGitManager: () => makeGit() }), "s1", "/ws");
     expect(result).toMatchObject({ outcome: "refused", movedLocally: true, base: "main", toSha: BASE_TIP });
   });
 
   it("still reports already-at-base when a docs/218 reset already cleared mergedHeadSha", async () => {
     const session = makeSession();
     delete session.mergedHeadSha;
-    const git = gitWith({ getHeadHash: vi.fn().mockResolvedValue(BASE_TIP) });
+    const git = makeGit({ getHeadHash: vi.fn().mockResolvedValue(BASE_TIP) });
     const result = await resetBranchToBaseExplicit(
       makeDeps({ getSession: () => session, createGitManager: () => git }), "s1", "/ws",
     );
@@ -1206,7 +1171,7 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
   });
 
   it("refuses on a dirty working tree", async () => {
-    const git = gitWith({ isClean: vi.fn().mockResolvedValue(false) });
+    const git = makeGit({ isClean: vi.fn().mockResolvedValue(false) });
     const result = await resetBranchToBaseExplicit(
       makeDeps({ createGitManager: () => git }), "s1", "/ws",
     );
@@ -1216,7 +1181,7 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
   });
 
   it("refuses when HEAD moved off the merged tip (unmerged work)", async () => {
-    const git = gitWith({
+    const git = makeGit({
       getHeadHash: vi.fn().mockResolvedValue("cafe0000000000000000000000000000000000cc"),
       getRefHash: vi.fn().mockResolvedValue(BASE_TIP),
     });
@@ -1245,7 +1210,7 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
       it(`${clause}: the reason carries its own detail, and the log names the clause`, async () => {
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
         const result = await resetBranchToBaseExplicit(
-          makeDeps({ createGitManager: () => gitWith(over) }), "s1", "/ws",
+          makeDeps({ createGitManager: () => makeGit(over) }), "s1", "/ws",
         );
         expect(result.outcome).toBe("refused");
         expect(result.reason).toMatch(matches);
@@ -1258,7 +1223,7 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       const gate = await resetBranchToBaseExplicit(
         makeDeps({
-          createGitManager: () => gitWith({ getHeadHash: vi.fn().mockResolvedValue("cafe0000000000000000000000000000000000cc") }),
+          createGitManager: () => makeGit({ getHeadHash: vi.fn().mockResolvedValue("cafe0000000000000000000000000000000000cc") }),
         }),
         "s1",
         "/ws",
@@ -1266,7 +1231,7 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
       expect(gate.reason).toMatch(/--force/);
 
       const dirty = await resetBranchToBaseExplicit(
-        makeDeps({ createGitManager: () => gitWith({ isClean: vi.fn().mockResolvedValue(false) }) }), "s1", "/ws",
+        makeDeps({ createGitManager: () => makeGit({ isClean: vi.fn().mockResolvedValue(false) }) }), "s1", "/ws",
       );
       expect(dirty.reason).toMatch(/`--force` does not bypass/);
       warn.mockRestore();
@@ -1274,7 +1239,7 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
   });
 
   it("refuses on a detached HEAD", async () => {
-    const git = gitWith({ currentBranchOrNull: vi.fn().mockResolvedValue(null) });
+    const git = makeGit({ currentBranchOrNull: vi.fn().mockResolvedValue(null) });
     const result = await resetBranchToBaseExplicit(
       makeDeps({ createGitManager: () => git }), "s1", "/ws",
     );
@@ -1283,7 +1248,7 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
   });
 
   it("refuses while a sequencer (merge / cherry-pick / revert) is in progress", async () => {
-    const git = gitWith({ isMergeOrSequencerInProgress: vi.fn().mockResolvedValue(true) });
+    const git = makeGit({ isMergeOrSequencerInProgress: vi.fn().mockResolvedValue(true) });
     const result = await resetBranchToBaseExplicit(
       makeDeps({ createGitManager: () => git }), "s1", "/ws",
     );
@@ -1292,7 +1257,7 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
   });
 
   it("reports a failed force-push as FAILURE, not success", async () => {
-    const git = gitWith({ forcePush: vi.fn().mockRejectedValue(new Error("stale info")) });
+    const git = makeGit({ forcePush: vi.fn().mockRejectedValue(new Error("stale info")) });
     const result = await resetBranchToBaseExplicit(
       makeDeps({ createGitManager: () => git }), "s1", "/ws",
     );
@@ -1304,12 +1269,12 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
 
   it("hands workspace ownership back to the worker on EVERY path", async () => {
     vi.mocked(handWorkspaceBackToWorker).mockClear();
-    await resetBranchToBaseExplicit(makeDeps({ createGitManager: () => gitWith() }), "s1", "/ws");
+    await resetBranchToBaseExplicit(makeDeps({ createGitManager: () => makeGit() }), "s1", "/ws");
     expect(handWorkspaceBackToWorker).toHaveBeenCalledWith("/ws");
 
     vi.mocked(handWorkspaceBackToWorker).mockClear();
     await resetBranchToBaseExplicit(
-      makeDeps({ createGitManager: () => gitWith({ isClean: vi.fn().mockResolvedValue(false) }) }),
+      makeDeps({ createGitManager: () => makeGit({ isClean: vi.fn().mockResolvedValue(false) }) }),
       "s1",
       "/ws",
     );
@@ -1325,24 +1290,10 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
   });
 
   describe("base derivation survives a docs/202 re-arm", () => {
-    function reArmedSession(over: Partial<SessionInfo> = {}): SessionInfo {
-      const s = makeSession(over);
-      delete s.mergedAt;
-      delete s.mergedHeadSha;
-      s.previousMergedPr = {
-        number: 482,
-        url: "https://github.com/o/r/pull/482",
-        title: "Fix login redirect",
-        baseBranch: "main",
-        mergedHeadSha: MERGED_SHA,
-      };
-      return s;
-    }
-
     it("reports already-at-base from previousMergedPr when pr_status is null", async () => {
-      const git = gitWith({ getHeadHash: vi.fn().mockResolvedValue(BASE_TIP) });
+      const git = makeGit({ getHeadHash: vi.fn().mockResolvedValue(BASE_TIP) });
       const result = await resetBranchToBaseExplicit(
-        makeDeps({ getSession: () => reArmedSession(), getPrStatus: () => null, createGitManager: () => git }),
+        makeDeps({ getSession: () => reArmed(), getPrStatus: () => null, createGitManager: () => git }),
         "s1",
         "/ws",
       );
@@ -1353,12 +1304,12 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
 
     it("refuses a re-armed branch that genuinely carries unshipped work, naming head-moved", async () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      const git = gitWith({
+      const git = makeGit({
         getHeadHash: vi.fn().mockResolvedValue("cafe0000000000000000000000000000000000cc"),
         isAncestor: vi.fn().mockResolvedValue(false),
       });
       const result = await resetBranchToBaseExplicit(
-        makeDeps({ getSession: () => reArmedSession(), getPrStatus: () => null, createGitManager: () => git }),
+        makeDeps({ getSession: () => reArmed(), getPrStatus: () => null, createGitManager: () => git }),
         "s1",
         "/ws",
       );
@@ -1372,12 +1323,12 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
     });
 
     it("resets a re-armed branch that is BEHIND the base — the state the old test could not tell apart", async () => {
-      const git = gitWith({
+      const git = makeGit({
         getHeadHash: vi.fn().mockResolvedValue("484318fd4d36582291b86e56a88528e93faf7827"),
         isAncestor: vi.fn().mockResolvedValue(true),
       });
       const result = await resetBranchToBaseExplicit(
-        makeDeps({ getSession: () => reArmedSession(), getPrStatus: () => null, createGitManager: () => git }),
+        makeDeps({ getSession: () => reArmed(), getPrStatus: () => null, createGitManager: () => git }),
         "s1",
         "/ws",
       );
@@ -1392,8 +1343,8 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
     });
 
     it("passes the gate on the breadcrumb's merged-head anchor after a re-arm cleared the column", async () => {
-      const session = reArmedSession();
-      const git = gitWith({ getHeadHash: vi.fn().mockResolvedValue(MERGED_SHA) });
+      const session = reArmed();
+      const git = makeGit({ getHeadHash: vi.fn().mockResolvedValue(MERGED_SHA) });
       const result = await resetBranchToBaseExplicit(
         makeDeps({ getSession: () => session, getPrStatus: () => null, createGitManager: () => git }),
         "s1",
@@ -1407,7 +1358,7 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
       const session = makeSession();
       delete session.mergedAt;
       delete session.mergedHeadSha;
-      const git = gitWith();
+      const git = makeGit();
       const result = await resetBranchToBaseExplicit(
         makeDeps({ getSession: () => session, getPrStatus: () => null, createGitManager: () => git }),
         "s1",
@@ -1430,7 +1381,7 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
           baseBranch: "release/v1",
         },
       });
-      const git = gitWith();
+      const git = makeGit();
       const result = await resetBranchToBaseExplicit(
         makeDeps({ getSession: () => session, getPrStatus: () => null, createGitManager: () => git }),
         "s1",
@@ -1448,7 +1399,7 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
     });
 
     it("prefers the LIVE snapshot over the breadcrumb when both exist", async () => {
-      const git = gitWith();
+      const git = makeGit();
       const session = makeSession({
         previousMergedPr: {
           number: 100,

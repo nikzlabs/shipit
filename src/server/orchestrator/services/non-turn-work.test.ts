@@ -81,6 +81,12 @@ function buildDeps(opts: {
   return { deps: deps as never, h };
 }
 
+/** Imported per call, because the describes reset the modules and mock the installed harnesses. */
+async function makeGenerate(deps: object, over: object = {}) {
+  const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
+  return makeNonTurnGenerateText({ ...deps, fallback: async () => "unused", ...over } as never);
+}
+
 const OK_RESULT: SubAgentRunResult = {
   status: "success",
   text: "## Summary\n\nDid a thing.",
@@ -105,23 +111,18 @@ describe("makeNonTurnGenerateText", () => {
   });
 
   it("delegates to the fallback when the caller names no session", async () => {
-    const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
     const { deps } = buildDeps({});
     const fallback = vi.fn(async () => "from the fallback");
-    const generate = makeNonTurnGenerateText({ ...(deps as object), fallback } as never);
+    const generate = await makeGenerate(deps, { fallback });
 
     expect(await generate("prompt", "/ws")).toBe("from the fallback");
     expect(fallback).toHaveBeenCalledOnce();
   });
 
   it("spawns the resolved model and returns its text", async () => {
-    const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
     const spawn = vi.fn(async () => OK_RESULT);
     const { deps } = buildDeps({ spawn });
-    const generate = makeNonTurnGenerateText({
-      ...(deps as object),
-      fallback: async () => "unused",
-    } as never);
+    const generate = await makeGenerate(deps);
 
     const text = await generate("prompt", "/ws", { sessionId: "s1", purpose: "pr-description" });
 
@@ -134,10 +135,9 @@ describe("makeNonTurnGenerateText", () => {
   });
 
   it("turns Claude Code memory off in the spawn while the setting is off", async () => {
-    const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
     const spawn = vi.fn(async () => OK_RESULT);
     const { deps } = buildDeps({ spawn, claudeMemory: false });
-    const generate = makeNonTurnGenerateText({ ...(deps as object), fallback: async () => "unused" } as never);
+    const generate = await makeGenerate(deps);
 
     await generate("prompt", "/ws", { sessionId: "s1", purpose: "pr-description" });
 
@@ -145,12 +145,8 @@ describe("makeNonTurnGenerateText", () => {
   });
 
   it("records a usage row with the run's own attribution", async () => {
-    const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
     const { deps, h } = buildDeps({ spawn: async () => OK_RESULT });
-    const generate = makeNonTurnGenerateText({
-      ...(deps as object),
-      fallback: async () => "unused",
-    } as never);
+    const generate = await makeGenerate(deps);
 
     await generate("prompt", "/ws", { sessionId: "s1", purpose: "pr-description" });
 
@@ -164,13 +160,9 @@ describe("makeNonTurnGenerateText", () => {
   });
 
   it("passes the run's request list and context size to its row (docs/329-tiered-model-pricing)", async () => {
-    const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
     const requests = [{ input: 1000, cacheRead: 0, cacheWrite: 0 }];
     const { deps, h } = buildDeps({ spawn: async () => ({ ...OK_RESULT, requests, contextTokens: 1000 }) });
-    const generate = makeNonTurnGenerateText({
-      ...(deps as object),
-      fallback: async () => "unused",
-    } as never);
+    const generate = await makeGenerate(deps);
 
     await generate("prompt", "/ws", { sessionId: "s1", purpose: "pr-description" });
 
@@ -178,14 +170,10 @@ describe("makeNonTurnGenerateText", () => {
   });
 
   it("records nothing when the harness reported no telemetry", async () => {
-    const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
     const { deps, h } = buildDeps({
       spawn: async () => ({ ...OK_RESULT, durationMs: 0, inputTokens: undefined, outputTokens: undefined }),
     });
-    const generate = makeNonTurnGenerateText({
-      ...(deps as object),
-      fallback: async () => "unused",
-    } as never);
+    const generate = await makeGenerate(deps);
 
     await generate("prompt", "/ws", { sessionId: "s1", purpose: "pr-description" });
 
@@ -193,14 +181,10 @@ describe("makeNonTurnGenerateText", () => {
   });
 
   it("returns empty and persists a notice when the run fails", async () => {
-    const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
     const { deps, h } = buildDeps({
       spawn: async () => ({ ...OK_RESULT, status: "error", text: "", error: "401 Unauthorized" }),
     });
-    const generate = makeNonTurnGenerateText({
-      ...(deps as object),
-      fallback: async () => "unused",
-    } as never);
+    const generate = await makeGenerate(deps);
 
     const text = await generate("prompt", "/ws", { sessionId: "s1", purpose: "pr-description" });
 
@@ -214,34 +198,25 @@ describe("makeNonTurnGenerateText", () => {
   });
 
   it("treats a blank generation as a failure", async () => {
-    const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
     const { deps, h } = buildDeps({ spawn: async () => ({ ...OK_RESULT, text: "   " }) });
-    const generate = makeNonTurnGenerateText({
-      ...(deps as object),
-      fallback: async () => "unused",
-    } as never);
+    const generate = await makeGenerate(deps);
 
     expect(await generate("prompt", "/ws", { sessionId: "s1" })).toBe("");
     expect(h.appended).toHaveLength(1);
   });
 
   it("reports a missing runner rather than booting a container", async () => {
-    const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
     const { deps, h } = buildDeps({ noRunner: true });
-    const generate = makeNonTurnGenerateText({
-      ...(deps as object),
-      fallback: async () => "unused",
-    } as never);
+    const generate = await makeGenerate(deps);
 
     expect(await generate("prompt", "/ws", { sessionId: "s1" })).toBe("");
     expect(h.appended).toHaveLength(1);
   });
 
   it("falls back to the pre-feature generator when nothing at all is eligible", async () => {
-    const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
     const { deps, h } = buildDeps({ routes: [] });
     const fallback = vi.fn(async () => "from the fallback");
-    const generate = makeNonTurnGenerateText({ ...(deps as object), fallback } as never);
+    const generate = await makeGenerate(deps, { fallback });
 
     expect(await generate("prompt", "/ws", { sessionId: "s1" })).toBe("from the fallback");
     expect(h.appended).toHaveLength(0);
@@ -249,13 +224,12 @@ describe("makeNonTurnGenerateText", () => {
   });
 
   it("stops and reports a stale pin rather than falling back", async () => {
-    const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
     const { deps, h } = buildDeps({ routes: [] });
     Object.assign((deps as { credentialStore: Record<string, unknown> }).credentialStore, {
       getNonTurnModel: () => ({ serviceId: "openai", billingMode: "key", modelId: "gpt-5.4-mini" }),
     });
     const fallback = vi.fn(async () => "from the fallback");
-    const generate = makeNonTurnGenerateText({ ...(deps as object), fallback } as never);
+    const generate = await makeGenerate(deps, { fallback });
 
     expect(await generate("prompt", "/ws", { sessionId: "s1" })).toBe("");
     expect(fallback).not.toHaveBeenCalled();
@@ -267,16 +241,12 @@ describe("makeNonTurnGenerateText", () => {
   // An Antigravity-only Gemini subscription has a valid credential, so the notice must not send
   // the user to repair it (docs/299-direct-provider-calls req 3).
   it("never tells a user whose credential is present and working that it is gone", async () => {
-    const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
     const detailFor = async (routes: CredentialRoute[], pin: Record<string, string>) => {
       const { deps, h } = buildDeps({ routes });
       Object.assign((deps as { credentialStore: Record<string, unknown> }).credentialStore, {
         getNonTurnModel: () => pin,
       });
-      const generate = makeNonTurnGenerateText({
-        ...(deps as object),
-        fallback: async () => "unused",
-      } as never);
+      const generate = await makeGenerate(deps);
       expect(await generate("prompt", "/ws", { sessionId: "s1" })).toBe("");
       expect(h.appended).toHaveLength(1);
       return h.appended[0].nonTurnFailure?.detail ?? "";
@@ -353,7 +323,6 @@ describe("makeNonTurnGenerateText — credential window", () => {
     const calls: string[] = [];
     mockSpawnHomes(calls);
     const { ContainerSessionRunner } = await import("../container-session-runner.js");
-    const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
     const homes: (string | undefined)[] = [];
     const runner = fakeContainerRunner(ContainerSessionRunner, {
       spawnSubAgent: async (req: { spawnId: string; homeDir?: string }) => {
@@ -363,12 +332,10 @@ describe("makeNonTurnGenerateText — credential window", () => {
       },
     });
     const { deps } = buildDeps({});
-    const generate = makeNonTurnGenerateText({
-      ...(deps as object),
+    const generate = await makeGenerate(deps, {
       getRunnerRegistry: () => ({ get: () => runner }),
       credentialsDir: TEST_CREDENTIALS_DIR,
-      fallback: async () => "unused",
-    } as never);
+    });
 
     await Promise.all([
       generate("prompt", "/ws", { sessionId: "s1", purpose: "pr-description" }),
@@ -386,17 +353,14 @@ describe("makeNonTurnGenerateText — credential window", () => {
     const calls: string[] = [];
     mockSpawnHomes(calls);
     const { ContainerSessionRunner } = await import("../container-session-runner.js");
-    const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
     const runner = fakeContainerRunner(ContainerSessionRunner, {
       spawnSubAgent: () => Promise.reject(new Error("worker gone")),
     });
     const { deps } = buildDeps({});
-    const generate = makeNonTurnGenerateText({
-      ...(deps as object),
+    const generate = await makeGenerate(deps, {
       getRunnerRegistry: () => ({ get: () => runner }),
       credentialsDir: TEST_CREDENTIALS_DIR,
-      fallback: async () => "unused",
-    } as never);
+    });
 
     expect(await generate("prompt", "/ws", { sessionId: "s1" })).toBe("");
     expect(calls).toEqual(["provision-home", "release-home"]);
@@ -408,7 +372,6 @@ describe("makeNonTurnGenerateText — credential window", () => {
       throw new Error("ENOSPC: no space left on device");
     });
     const { ContainerSessionRunner } = await import("../container-session-runner.js");
-    const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
     const runner = fakeContainerRunner(ContainerSessionRunner, {
       spawnSubAgent: async () => {
         calls.push("spawn");
@@ -416,12 +379,10 @@ describe("makeNonTurnGenerateText — credential window", () => {
       },
     });
     const { deps } = buildDeps({});
-    const generate = makeNonTurnGenerateText({
-      ...(deps as object),
+    const generate = await makeGenerate(deps, {
       getRunnerRegistry: () => ({ get: () => runner }),
       credentialsDir: TEST_CREDENTIALS_DIR,
-      fallback: async () => "unused",
-    } as never);
+    });
 
     expect(await generate("prompt", "/ws", { sessionId: "s1" })).toBe("");
     expect(calls).toEqual(["provision-home", "release-home"]);
@@ -795,10 +756,9 @@ describe("makeNonTurnGenerateText — a direct call needs no session and no cont
   }
 
   it("runs with no session open at all", async () => {
-    const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
     const { deps, h } = buildDirectDeps();
     const fallback = vi.fn(async () => "from the fallback");
-    const generate = makeNonTurnGenerateText({ ...(deps as object), fallback } as never);
+    const generate = await makeGenerate(deps, { fallback });
 
     const text = await generate("prompt", "/ws", { purpose: "pr-description" });
 
@@ -810,12 +770,8 @@ describe("makeNonTurnGenerateText — a direct call needs no session and no cont
   });
 
   it("runs with the session's container reclaimed", async () => {
-    const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
     const { deps, h } = buildDirectDeps({ noRunner: true });
-    const generate = makeNonTurnGenerateText({
-      ...(deps as object),
-      fallback: async () => "unused",
-    } as never);
+    const generate = await makeGenerate(deps);
 
     const text = await generate("prompt", "/ws", { sessionId: "s1", purpose: "pr-description" });
 
@@ -825,12 +781,8 @@ describe("makeNonTurnGenerateText — a direct call needs no session and no cont
   });
 
   it("sends the API's model id to the joined endpoint with the resolved key", async () => {
-    const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
     const { deps, h } = buildDirectDeps();
-    const generate = makeNonTurnGenerateText({
-      ...(deps as object),
-      fallback: async () => "unused",
-    } as never);
+    const generate = await makeGenerate(deps);
 
     await generate("write a description", "/ws", { sessionId: "s1" });
 
@@ -842,12 +794,8 @@ describe("makeNonTurnGenerateText — a direct call needs no session and no cont
   });
 
   it("records what was selected and never a harness that did not run", async () => {
-    const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
     const { deps, h } = buildDirectDeps();
-    const generate = makeNonTurnGenerateText({
-      ...(deps as object),
-      fallback: async () => "unused",
-    } as never);
+    const generate = await makeGenerate(deps);
 
     await generate("prompt", "/ws", { sessionId: "s1", purpose: "session-naming" });
 
@@ -865,14 +813,10 @@ describe("makeNonTurnGenerateText — a direct call needs no session and no cont
   });
 
   it("persists a failure notice for the session that asked, and returns nothing", async () => {
-    const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
     const { deps, h } = buildDirectDeps({
       reply: () => new Response("no key", { status: 401 }),
     });
-    const generate = makeNonTurnGenerateText({
-      ...(deps as object),
-      fallback: async () => "unused",
-    } as never);
+    const generate = await makeGenerate(deps);
 
     expect(await generate("prompt", "/ws", { sessionId: "s1" })).toBe("");
     expect(h.appended).toHaveLength(1);
@@ -884,7 +828,6 @@ describe("makeNonTurnGenerateText — a direct call needs no session and no cont
   it("still records what a textless answer was billed", async () => {
     // HTTP 200, all the tokens spent, no answer: the run failed and the money
     // is real, so it has to appear in the totals exactly once (docs/299-direct-provider-calls req 7).
-    const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
     const { deps, h } = buildDirectDeps({
       reply: () => new Response(
         JSON.stringify({
@@ -895,10 +838,7 @@ describe("makeNonTurnGenerateText — a direct call needs no session and no cont
         { status: 200, headers: { "Content-Type": "application/json" } },
       ),
     });
-    const generate = makeNonTurnGenerateText({
-      ...(deps as object),
-      fallback: async () => "unused",
-    } as never);
+    const generate = await makeGenerate(deps);
 
     expect(await generate("prompt", "/ws", { sessionId: "s1" })).toBe("");
     expect(h.appended).toHaveLength(1);
@@ -910,7 +850,6 @@ describe("makeNonTurnGenerateText — a direct call needs no session and no cont
   });
 
   it("charges a billed failure with no session to the install", async () => {
-    const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
     const { deps, h } = buildDirectDeps({
       reply: () => new Response(
         JSON.stringify({
@@ -921,10 +860,7 @@ describe("makeNonTurnGenerateText — a direct call needs no session and no cont
         { status: 200, headers: { "Content-Type": "application/json" } },
       ),
     });
-    const generate = makeNonTurnGenerateText({
-      ...(deps as object),
-      fallback: async () => "unused",
-    } as never);
+    const generate = await makeGenerate(deps);
 
     expect(await generate("prompt", "/ws")).toBe("");
     expect(h.appended).toHaveLength(0);
@@ -934,19 +870,29 @@ describe("makeNonTurnGenerateText — a direct call needs no session and no cont
   });
 
   it("writes no card for a failure belonging to no session", async () => {
-    const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
     const { deps, h } = buildDirectDeps({
       reply: () => new Response("no key", { status: 401 }),
     });
-    const generate = makeNonTurnGenerateText({
-      ...(deps as object),
-      fallback: async () => "unused",
-    } as never);
+    const generate = await makeGenerate(deps);
 
     expect(await generate("prompt", "/ws")).toBe("");
     expect(h.appended).toHaveLength(0);
   });
 });
+
+const DIRECT_TARGET = {
+  execution: "direct" as const,
+  selection: { serviceId: "anthropic", billingMode: "key" as const, modelId: "haiku" },
+  serviceName: "Anthropic",
+  source: "default" as const,
+  call: {
+    style: "anthropic-messages" as const,
+    baseUrl: "https://api.anthropic.com",
+    apiModelId: "claude-haiku-4-5",
+    storageEnv: "ANTHROPIC_API_KEY",
+  },
+  apiKey: "sk-direct",
+};
 
 /**
  * The executor is shared with voice cleanup, which must write nothing to the
@@ -954,27 +900,13 @@ describe("makeNonTurnGenerateText — a direct call needs no session and no cont
  * renders nothing itself; the caller that wants a card emits one.
  */
 describe("runNonTurnDirect — reports failure, never renders it", () => {
-  const target = {
-    execution: "direct" as const,
-    selection: { serviceId: "anthropic", billingMode: "key" as const, modelId: "haiku" },
-    serviceName: "Anthropic",
-    source: "default" as const,
-    call: {
-      style: "anthropic-messages" as const,
-      baseUrl: "https://api.anthropic.com",
-      apiModelId: "claude-haiku-4-5",
-      storageEnv: "ANTHROPIC_API_KEY",
-    },
-    apiKey: "sk-direct",
-  };
-
   it("returns the reason rather than empty text", async () => {
     const fetchImpl = (async () => new Response("no key", { status: 401 })) as unknown as typeof fetch;
 
     const outcome = await runNonTurnDirect({ fetchImpl }, {
       sessionId: "s1",
       purpose: "voice-cleanup",
-      target,
+      target: DIRECT_TARGET,
       prompt: "clean this",
     });
 
@@ -992,7 +924,7 @@ describe("runNonTurnDirect — reports failure, never renders it", () => {
     const outcome = await runNonTurnDirect({ fetchImpl }, {
       sessionId: null,
       purpose: "voice-cleanup",
-      target,
+      target: DIRECT_TARGET,
       prompt: "clean this",
     });
 
@@ -1019,20 +951,6 @@ describe("runNonTurnDirect — a call cut off before its amount could be read st
     dbManager.close();
   });
 
-  const target = {
-    execution: "direct" as const,
-    selection: { serviceId: "anthropic", billingMode: "key" as const, modelId: "haiku" },
-    serviceName: "Anthropic",
-    source: "default" as const,
-    call: {
-      style: "anthropic-messages" as const,
-      baseUrl: "https://api.anthropic.com",
-      apiModelId: "claude-haiku-4-5",
-      storageEnv: "ANTHROPIC_API_KEY",
-    },
-    apiKey: "sk-direct",
-  };
-
   const allRows = () =>
     dbManager.db.prepare("SELECT * FROM usage_turns ORDER BY id").all() as Record<string, unknown>[];
 
@@ -1049,7 +967,7 @@ describe("runNonTurnDirect — a call cut off before its amount could be read st
       {
         sessionId: null,
         purpose: "voice-cleanup",
-        target,
+        target: DIRECT_TARGET,
         prompt: "clean this",
         signal: controller.signal,
       },
@@ -1108,7 +1026,7 @@ describe("runNonTurnDirect — a call cut off before its amount could be read st
     await runNonTurnDirect({ usageManager, fetchImpl }, {
       sessionId: null,
       purpose: "voice-cleanup",
-      target,
+      target: DIRECT_TARGET,
       prompt: "clean this",
     });
 
@@ -1133,7 +1051,7 @@ describe("runNonTurnDirect — a call cut off before its amount could be read st
     await runNonTurnDirect({ usageManager, fetchImpl }, {
       sessionId: null,
       purpose: "voice-cleanup",
-      target,
+      target: DIRECT_TARGET,
       prompt: "clean this",
     });
 

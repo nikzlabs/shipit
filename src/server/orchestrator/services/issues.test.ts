@@ -45,16 +45,20 @@ const LINEAR_CTX: GitHubTrackerContext = {
 };
 
 function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
+  return new Response(status === 204 ? null : JSON.stringify(body), {
     status,
     headers: { "Content-Type": "application/json" },
   });
 }
 
-function ghResponse(body: unknown, status = 200): Response {
-  return new Response(status === 204 ? null : JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
+/** A Linear GraphQL fake: the first route whose key the query contains answers, so order matters. */
+function linearRoutes(routes: Record<string, unknown>) {
+  return vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+    const query = (JSON.parse((init?.body as string) ?? "{}").query as string) ?? "";
+    for (const [key, data] of Object.entries({ ...routes, TeamByKey: TEAM_LOOKUP_DATA })) {
+      if (query.includes(key)) return jsonResponse({ data });
+    }
+    throw new Error(`no route for "${query.trim().slice(0, 30)}"`);
   });
 }
 
@@ -199,27 +203,18 @@ describe("listIssuesForTracker availableStatuses (docs/191)", () => {
   it("attaches the Linear team's workflow states for the inline editor", async () => {
     const store = tmpStore();
     store.setLinearToken("lin_x");
-        const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
-      const query = (JSON.parse((init?.body as string) ?? "{}").query as string) ?? "";
-      if (query.includes("TeamIssues")) {
-        return jsonResponse({ data: { team: { issues: { nodes: [] } } } });
-      }
-      if (query.includes("TeamStates")) {
-        return jsonResponse({
-          data: {
-            team: {
-              states: {
-                nodes: [
-                  { id: "s2", name: "Done", type: "completed", position: 1 },
-                  { id: "s1", name: "Todo", type: "unstarted", position: 0 },
-                ],
-              },
-            },
+    const fetchImpl = linearRoutes({
+      TeamIssues: { team: { issues: { nodes: [] } } },
+      TeamStates: {
+        team: {
+          states: {
+            nodes: [
+              { id: "s2", name: "Done", type: "completed", position: 1 },
+              { id: "s1", name: "Todo", type: "unstarted", position: 0 },
+            ],
           },
-        });
-      }
-      if (query.includes("TeamByKey")) return jsonResponse({ data: TEAM_LOOKUP_DATA });
-      throw new Error(`no route for "${query.trim().slice(0, 20)}"`);
+        },
+      },
     }) as unknown as typeof fetch;
     const out = await listIssuesForTracker(store, LINEAR_TRACKER, fetchImpl, LINEAR_CTX);
     expect(out.availableStatuses).toEqual([
@@ -230,7 +225,7 @@ describe("listIssuesForTracker availableStatuses (docs/191)", () => {
 
   it("attaches GitHub's fixed Open/Closed pair (no extra request)", async () => {
     const fetchImpl = vi.fn(async (url: RequestInfo | URL) => {
-      if ((url as string).includes("/issues?state=")) return ghResponse([]);
+      if ((url as string).includes("/issues?state=")) return jsonResponse([]);
       throw new Error(`unexpected ${url as string}`);
     }) as unknown as typeof fetch;
     const out = await listIssuesForTracker(tmpStore(), "github", fetchImpl, GH);
@@ -253,12 +248,9 @@ describe("listIssuesForTracker availableStatuses (docs/191)", () => {
         priority: 0, state: { name: "Duplicate", type: "unstarted" }, assignee: null, labels: { nodes: [] },
       },
     ];
-    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
-      const query = (JSON.parse((init?.body as string) ?? "{}").query as string) ?? "";
-      if (query.includes("TeamIssues")) return jsonResponse({ data: { team: { issues: { nodes } } } });
-      if (query.includes("TeamStates")) return jsonResponse({ data: { team: { states: { nodes: [] } } } });
-      if (query.includes("TeamByKey")) return jsonResponse({ data: TEAM_LOOKUP_DATA });
-      throw new Error(`no route for "${query.trim().slice(0, 20)}"`);
+    const fetchImpl = linearRoutes({
+      TeamIssues: { team: { issues: { nodes } } },
+      TeamStates: { team: { states: { nodes: [] } } },
     }) as unknown as typeof fetch;
 
     const open = await listIssuesForTracker(store, LINEAR_TRACKER, fetchImpl, LINEAR_CTX);
@@ -337,7 +329,7 @@ describe("listIssuesForTracker search, labels and limit", () => {
       if (!u.pathname.endsWith("/issues")) throw new Error(`unexpected ${url as string}`);
       const page = Number(u.searchParams.get("page"));
       const before = sizes.slice(0, page - 1).reduce((a, b) => a + b, 0);
-      return ghResponse(
+      return jsonResponse(
         Array.from({ length: sizes[page - 1] ?? 0 }, (_, i) => {
           const n = top - before - i;
           return {
@@ -398,7 +390,7 @@ describe("listLabelsForTracker (planning#94 foundation)", () => {
   it("returns the GitHub repo's labels with normalized colors", async () => {
     const fetchImpl = vi.fn(async (url: RequestInfo | URL) => {
       expect((url as string)).toContain("/repos/octocat/hello-world/labels");
-      return ghResponse([
+      return jsonResponse([
         { name: "bug", color: "d73a4a" },
         { name: "design", color: "a2eeef" },
       ]);
@@ -413,15 +405,8 @@ describe("listLabelsForTracker (planning#94 foundation)", () => {
   it("returns the Linear workspace labels with their colors", async () => {
     const store = tmpStore();
     store.setLinearToken("lin_x");
-        const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
-      const query = (JSON.parse((init?.body as string) ?? "{}").query as string) ?? "";
-      if (query.includes("IssueLabels")) {
-        return jsonResponse({
-          data: { issueLabels: { nodes: [{ name: "security", color: "#d73a4a" }] } },
-        });
-      }
-      if (query.includes("TeamByKey")) return jsonResponse({ data: TEAM_LOOKUP_DATA });
-      throw new Error(`no route for "${query.trim().slice(0, 20)}"`);
+    const fetchImpl = linearRoutes({
+      IssueLabels: { issueLabels: { nodes: [{ name: "security", color: "#d73a4a" }] } },
     }) as unknown as typeof fetch;
     const out = await listLabelsForTracker(store, LINEAR_TRACKER, fetchImpl, LINEAR_CTX);
     expect(out.labels).toEqual([{ name: "security", color: "#d73a4a" }]);
@@ -447,24 +432,17 @@ describe("listStatusesForTracker (planning#201)", () => {
   it("returns the Linear team's workflow states in board order", async () => {
     const store = tmpStore();
     store.setLinearToken("lin_x");
-        const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
-      const query = (JSON.parse((init?.body as string) ?? "{}").query as string) ?? "";
-      if (query.includes("TeamStates")) {
-        return jsonResponse({
-          data: {
-            team: {
-              states: {
-                nodes: [
-                  { id: "s2", name: "In Progress", type: "started", position: 2, color: "#f2c94c" },
-                  { id: "s1", name: "Backlog", type: "backlog", position: 1, color: "#bec2c8" },
-                ],
-              },
-            },
+    const fetchImpl = linearRoutes({
+      TeamStates: {
+        team: {
+          states: {
+            nodes: [
+              { id: "s2", name: "In Progress", type: "started", position: 2, color: "#f2c94c" },
+              { id: "s1", name: "Backlog", type: "backlog", position: 1, color: "#bec2c8" },
+            ],
           },
-        });
-      }
-      if (query.includes("TeamByKey")) return jsonResponse({ data: TEAM_LOOKUP_DATA });
-      throw new Error(`no route for "${query.trim().slice(0, 20)}"`);
+        },
+      },
     }) as unknown as typeof fetch;
     const out = await listStatusesForTracker(store, LINEAR_TRACKER, fetchImpl, LINEAR_CTX);
     expect(out.statuses).toEqual([
@@ -512,18 +490,12 @@ describe("user-initiated inline writes (docs/191)", () => {
       id: "uuid-1", identifier: "SHI-9", title: "Doc", url: "https://linear.app/x/SHI-9",
       priority: 2, priorityLabel: "High", state: { name: "Todo", type: "unstarted" }, assignee: null, labels: { nodes: [] },
     };
-    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
-      const query = (JSON.parse((init?.body as string) ?? "{}").query as string) ?? "";
-      if (query.includes("IssueId")) return jsonResponse({ data: { issue: { id: "uuid-1", team: { key: "SHI" } } } });
-      if (query.includes("issueUpdate")) return jsonResponse({ data: { issueUpdate: { success: true, issue: node } } });
-      if (query.includes("TeamByKey")) return jsonResponse({ data: TEAM_LOOKUP_DATA });
-      throw new Error(`no route for "${query.trim().slice(0, 20)}"`);
+    const fetchImpl = linearRoutes({
+      IssueId: { issue: { id: "uuid-1", team: { key: "SHI" } } },
+      issueUpdate: { issueUpdate: { success: true, issue: node } },
     });
     const out = await userSetIssuePriority(store, LINEAR_TRACKER, "SHI-9", "high", fetchImpl as unknown as typeof fetch, LINEAR_CTX);
-    const update = fetchImpl.mock.calls.find(
-      ([, i]) => ((JSON.parse((i?.body as string) ?? "{}").query as string) ?? "").includes("issueUpdate"),
-    )!;
-    expect(JSON.parse(update[1]?.body as string).variables.input).toEqual({ priority: 2 });
+    expect(lastIssueUpdateInput(fetchImpl)).toEqual({ priority: 2 });
     expect(out.issue.priority.level).toBe("high");
   });
 
@@ -573,7 +545,7 @@ describe("issue comment read/post services (docs/189 follow-up)", () => {
       const u = url as string;
       const method = init?.method ?? "GET";
       if (method === "GET" && u.includes("/issues/42/comments")) {
-        return ghResponse([
+        return jsonResponse([
           {
             id: 1,
             body: "First",
@@ -584,7 +556,7 @@ describe("issue comment read/post services (docs/189 follow-up)", () => {
         ]);
       }
       if (method === "POST" && u.endsWith("/issues/42/comments")) {
-        return ghResponse({
+        return jsonResponse({
           id: 2,
           body: JSON.parse(init?.body as string).body,
           html_url: "https://github.com/octocat/hello-world/issues/42#c2",
@@ -651,45 +623,29 @@ function ghFetch(over: Partial<{ issue: Record<string, unknown> }> = {}) {
   return vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
     const u = url as string;
     const method = init?.method ?? "GET";
-    if (method === "GET" && u.endsWith("/issues/42")) return ghResponse(issue);
+    if (method === "GET" && u.endsWith("/issues/42")) return jsonResponse(issue);
     if (method === "POST" && u.endsWith("/issues/42/comments")) {
-      return ghResponse({ id: 9001, html_url: `${issue.html_url}#c`, body: "noted" });
+      return jsonResponse({ id: 9001, html_url: `${issue.html_url}#c`, body: "noted" });
     }
     if (method === "POST" && u.endsWith("/issues")) {
-      return ghResponse({ ...issue, number: 7, html_url: "https://github.com/octocat/hello-world/issues/7", ...JSON.parse(init?.body as string) });
+      return jsonResponse({ ...issue, number: 7, html_url: "https://github.com/octocat/hello-world/issues/7", ...JSON.parse(init?.body as string) });
     }
-    if (method === "DELETE" && u.endsWith("/issues/comments/9001")) return ghResponse(null, 204);
+    if (method === "DELETE" && u.endsWith("/issues/comments/9001")) return jsonResponse(null, 204);
     if (method === "PATCH" && u.endsWith("/issues/42")) {
-      return ghResponse({ ...issue, ...JSON.parse(init?.body as string) });
+      return jsonResponse({ ...issue, ...JSON.parse(init?.body as string) });
     }
     throw new Error(`unexpected ${method} ${u}`);
   });
 }
 
 function ghFetchWithLabels(existing: string[], over: Partial<{ issue: Record<string, unknown> }> = {}) {
-  const issue = {
-    id: 1,
-    number: 42,
-    title: "Original title",
-    html_url: "https://github.com/octocat/hello-world/issues/42",
-    body: "original body",
-    state: "open",
-    labels: (over.issue?.labels as unknown[]) ?? [],
-    assignee: { login: "alice" },
-    ...over.issue,
-  };
+  const base = ghFetch({ issue: { labels: [], ...over.issue } });
   return vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
-    const u = url as string;
-    const method = init?.method ?? "GET";
-    if (method === "GET" && u.includes("/labels")) return ghResponse(existing.map((name) => ({ name })));
-    if (method === "GET" && u.endsWith("/issues/42")) return ghResponse(issue);
-    if (method === "POST" && u.endsWith("/issues")) {
-      return ghResponse({ ...issue, number: 7, html_url: "https://github.com/octocat/hello-world/issues/7", ...JSON.parse(init?.body as string) });
+    if ((url as string).includes("/comments")) throw new Error(`unexpected comment call ${url as string}`);
+    if ((init?.method ?? "GET") === "GET" && (url as string).includes("/labels")) {
+      return jsonResponse(existing.map((name) => ({ name })));
     }
-    if (method === "PATCH" && u.endsWith("/issues/42")) {
-      return ghResponse({ ...issue, ...JSON.parse(init?.body as string) });
-    }
-    throw new Error(`unexpected ${method} ${u}`);
+    return base(url, init);
   });
 }
 
@@ -891,10 +847,10 @@ describe("issue write services (docs/177)", () => {
     return vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       const u = url as string;
       const method = init?.method ?? "GET";
-      if (u.endsWith("/user")) return ghResponse({ login: "octocat" });
+      if (u.endsWith("/user")) return jsonResponse({ login: "octocat" });
       if (u.includes("/issues/comments/9001")) {
         if (method === "GET") {
-          return ghResponse({
+          return jsonResponse({
             id: 9001,
             body: "old text",
             issue_url:
@@ -902,7 +858,7 @@ describe("issue write services (docs/177)", () => {
             user: { login: over.author ?? "octocat" },
           });
         }
-        return ghResponse({ id: 9001, body: JSON.parse(init?.body as string).body });
+        return jsonResponse({ id: 9001, body: JSON.parse(init?.body as string).body });
       }
       return base(url, init);
     });
@@ -1058,20 +1014,16 @@ describe("issue write services (docs/177)", () => {
       id: "uuid-1", identifier: "SHI-9", title: "Doc", url: "https://linear.app/x/SHI-9",
       priority: 0, priorityLabel: "No priority", state: { name: "Todo" }, assignee: null, labels: { nodes: [] },
     };
-    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
-      const query = (JSON.parse((init?.body as string) ?? "{}").query as string) ?? "";
-      if (query.includes("IssueId")) return jsonResponse({ data: { issue: { id: "uuid-prior", team: { key: "SHI" } } } });
-      if (query.includes("issueUpdate")) return jsonResponse({ data: { issueUpdate: { success: true, issue: node } } });
-      if (query.includes("TeamByKey")) return jsonResponse({ data: TEAM_LOOKUP_DATA });
-      throw new Error(`no route for "${query.trim().slice(0, 30)}"`);
+    const fetchImpl = linearRoutes({
+      IssueId: { issue: { id: "uuid-prior", team: { key: "SHI" } } },
+      issueUpdate: { issueUpdate: { success: true, issue: node } },
     });
     await undoIssueWrite(
       store,
       { tracker: LINEAR_TRACKER, issueId: "uuid-1", undo: { kind: "edit", previousParentId: "uuid-prior" } },
       fetchImpl as unknown as typeof fetch,
     );
-    const update = fetchImpl.mock.calls.find(([, i]) => ((JSON.parse((i?.body as string) ?? "{}").query as string) ?? "").includes("issueUpdate"))!;
-    expect(JSON.parse(update[1]?.body as string).variables.input).toEqual({ parentId: "uuid-prior" });
+    expect(lastIssueUpdateInput(fetchImpl)).toEqual({ parentId: "uuid-prior" });
   });
 
   it("edit: snapshots the prior priority level for undo on Linear (planning#94)", async () => {
@@ -1081,19 +1033,13 @@ describe("issue write services (docs/177)", () => {
       priority: 2, priorityLabel: "High", state: { name: "Todo", type: "unstarted" }, assignee: null,
       labels: { nodes: [] }, team: { key: "SHI" },
     };
-    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
-      const query = (JSON.parse((init?.body as string) ?? "{}").query as string) ?? "";
-      if (query.includes("query Issue")) {
-        return jsonResponse({ data: { issue: { ...node, priority: 4, priorityLabel: "Low" } } });
-      }
-      if (query.includes("IssueId")) return jsonResponse({ data: { issue: { id: "uuid-1", team: { key: "SHI" } } } });
-      if (query.includes("issueUpdate")) return jsonResponse({ data: { issueUpdate: { success: true, issue: node } } });
-      if (query.includes("TeamByKey")) return jsonResponse({ data: TEAM_LOOKUP_DATA });
-      throw new Error(`no route for "${query.trim().slice(0, 30)}"`);
+    const fetchImpl = linearRoutes({
+      "query Issue": { issue: { ...node, priority: 4, priorityLabel: "Low" } },
+      IssueId: { issue: { id: "uuid-1", team: { key: "SHI" } } },
+      issueUpdate: { issueUpdate: { success: true, issue: node } },
     });
     const out = await updateIssueForTracker(store, LINEAR_TRACKER, "SHI-9", { priority: "high" }, fetchImpl as unknown as typeof fetch, LINEAR_CTX);
-    const update = fetchImpl.mock.calls.find(([, i]) => ((JSON.parse((i?.body as string) ?? "{}").query as string) ?? "").includes("issueUpdate"))!;
-    expect(JSON.parse(update[1]?.body as string).variables.input).toEqual({ priority: 2 });
+    expect(lastIssueUpdateInput(fetchImpl)).toEqual({ priority: 2 });
     expect(out.undo).toMatchObject({ kind: "edit", previousPriority: "low" });
   });
 
@@ -1104,21 +1050,13 @@ describe("issue write services (docs/177)", () => {
       priority: 2, priorityLabel: "High", state: { name: "Todo", type: "unstarted" }, assignee: null,
       labels: { nodes: [] }, team: { key: "SHI" },
     };
-    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
-      const query = (JSON.parse((init?.body as string) ?? "{}").query as string) ?? "";
-      if (query.includes("query Issue")) {
-        return jsonResponse({ data: { issue: { ...node, parent: { id: "uuid-old", identifier: "SHI-100" } } } });
-      }
-      if (query.includes("IssueId")) return jsonResponse({ data: { issue: { id: "uuid-1", team: { key: "SHI" } } } });
-      if (query.includes("issueUpdate")) {
-        return jsonResponse({ data: { issueUpdate: { success: true, issue: { ...node, parent: { id: "uuid-204", identifier: "SHI-204" } } } } });
-      }
-      if (query.includes("TeamByKey")) return jsonResponse({ data: TEAM_LOOKUP_DATA });
-      throw new Error(`no route for "${query.trim().slice(0, 30)}"`);
+    const fetchImpl = linearRoutes({
+      "query Issue": { issue: { ...node, parent: { id: "uuid-old", identifier: "SHI-100" } } },
+      IssueId: { issue: { id: "uuid-1", team: { key: "SHI" } } },
+      issueUpdate: { issueUpdate: { success: true, issue: { ...node, parent: { id: "uuid-204", identifier: "SHI-204" } } } },
     });
     const out = await updateIssueForTracker(store, LINEAR_TRACKER, "SHI-9", { parent: "SHI-204" }, fetchImpl as unknown as typeof fetch, LINEAR_CTX);
-    const update = fetchImpl.mock.calls.find(([, i]) => ((JSON.parse((i?.body as string) ?? "{}").query as string) ?? "").includes("issueUpdate"))!;
-    expect(JSON.parse(update[1]?.body as string).variables.input).toEqual({ parentId: "uuid-1" });
+    expect(lastIssueUpdateInput(fetchImpl)).toEqual({ parentId: "uuid-1" });
     expect(out.undo).toMatchObject({ kind: "edit", previousParentId: "uuid-old" });
     expect(out.content?.attrs).toContain("parent → roadmap#SHI-204");
   });
@@ -1130,17 +1068,13 @@ describe("issue write services (docs/177)", () => {
       priority: 0, priorityLabel: "No priority", state: { name: "Todo", type: "unstarted" }, assignee: null,
       labels: { nodes: [] }, team: { key: "SHI" },
     };
-    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
-      const query = (JSON.parse((init?.body as string) ?? "{}").query as string) ?? "";
-      if (query.includes("query Issue")) return jsonResponse({ data: { issue: node } });
-      if (query.includes("IssueId")) return jsonResponse({ data: { issue: { id: "uuid-1", team: { key: "SHI" } } } });
-      if (query.includes("issueUpdate")) return jsonResponse({ data: { issueUpdate: { success: true, issue: node } } });
-      if (query.includes("TeamByKey")) return jsonResponse({ data: TEAM_LOOKUP_DATA });
-      throw new Error(`no route for "${query.trim().slice(0, 30)}"`);
+    const fetchImpl = linearRoutes({
+      "query Issue": { issue: node },
+      IssueId: { issue: { id: "uuid-1", team: { key: "SHI" } } },
+      issueUpdate: { issueUpdate: { success: true, issue: node } },
     });
     const out = await updateIssueForTracker(store, LINEAR_TRACKER, "SHI-9", { parent: null }, fetchImpl as unknown as typeof fetch, LINEAR_CTX);
-    const update = fetchImpl.mock.calls.find(([, i]) => ((JSON.parse((i?.body as string) ?? "{}").query as string) ?? "").includes("issueUpdate"))!;
-    expect(JSON.parse(update[1]?.body as string).variables.input).toEqual({ parentId: null });
+    expect(lastIssueUpdateInput(fetchImpl)).toEqual({ parentId: null });
     expect(out.undo).toMatchObject({ kind: "edit", previousParentId: null });
     expect(out.content?.attrs).toContain("parent → none");
   });
@@ -1211,49 +1145,34 @@ function ghLabelStoreFetch(
   used: string[] = [],
 ) {
   const labels = existing.map((l) => (typeof l === "string" ? { name: l } : { ...l }));
-  const issue = {
-    id: 1,
-    number: 42,
-    title: "Original title",
-    html_url: "https://github.com/octocat/hello-world/issues/42",
-    body: "original body",
-    state: "open",
-    labels: [],
-    assignee: { login: "alice" },
-  };
+  const base = ghFetch({ issue: { labels: [] } });
   return vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
     const u = url as string;
     const method = init?.method ?? "GET";
     if (method === "GET" && u.includes("/issues?labels=")) {
       const name = decodeURIComponent(new URL(u).searchParams.get("labels") ?? "");
-      return ghResponse(used.includes(name) ? [{ number: 42 }] : []);
+      return jsonResponse(used.includes(name) ? [{ number: 42 }] : []);
     }
-    if (method === "GET" && u.includes("/labels")) return ghResponse(labels.map((l) => ({ ...l })));
+    if (method === "GET" && u.includes("/labels")) return jsonResponse(labels.map((l) => ({ ...l })));
     if (method === "POST" && u.endsWith("/labels")) {
       const body = JSON.parse(init?.body as string) as { name: string; color?: string; description?: string };
       const created = { name: body.name, color: body.color ?? "ededed", ...(body.description ? { description: body.description } : {}) };
       labels.push(created);
-      return ghResponse(created, 201);
+      return jsonResponse(created, 201);
     }
     if (method === "PATCH" && u.includes("/labels/")) {
       const name = decodeURIComponent(u.slice(u.indexOf("/labels/") + "/labels/".length));
       const target = labels.find((l) => l.name === name);
-      if (!target) return ghResponse({ message: "Not Found" }, 404);
+      if (!target) return jsonResponse({ message: "Not Found" }, 404);
       const body = JSON.parse(init?.body as string) as { new_name?: string; color?: string; description?: string };
       if (body.new_name !== undefined) target.name = body.new_name;
       if (body.color !== undefined) target.color = body.color;
       if (body.description !== undefined) target.description = body.description;
-      return ghResponse({ ...target });
+      return jsonResponse({ ...target });
     }
-    if (method === "DELETE" && u.includes("/labels/")) return ghResponse(null, 204);
-    if (method === "GET" && u.endsWith("/issues/42")) return ghResponse(issue);
-    if (method === "POST" && u.endsWith("/issues")) {
-      return ghResponse({ ...issue, number: 7, html_url: "https://github.com/octocat/hello-world/issues/7", ...JSON.parse(init?.body as string) });
-    }
-    if (method === "PATCH" && u.endsWith("/issues/42")) {
-      return ghResponse({ ...issue, ...JSON.parse(init?.body as string) });
-    }
-    throw new Error(`unexpected ${method} ${u}`);
+    if (method === "DELETE" && u.includes("/labels/")) return jsonResponse(null, 204);
+    if (u.includes("/comments")) throw new Error(`unexpected ${method} ${u}`);
+    return base(url, init);
   });
 }
 

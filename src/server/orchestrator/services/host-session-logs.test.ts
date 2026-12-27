@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { DatabaseManager } from "../../shared/database.js";
 import { SessionManager } from "../sessions.js";
 import type { LogSource } from "../../shared/types.js";
@@ -38,10 +38,14 @@ const SAFE_LINE = "Auto-push rejected: this session's branch and its remote have
 
 const SUBJECT = "7bc72326-c1ad-48fd-ac95-12149a000000";
 
-function createSessionManager(): { sessionManager: SessionManager; close: () => void } {
-  const db = new DatabaseManager(":memory:");
-  const sessionManager = new SessionManager(db);
-  return { sessionManager, close: () => db.close() };
+let sessionManager: SessionManager;
+
+function useSessionManager(): void {
+  beforeEach(() => {
+    const db = new DatabaseManager(":memory:");
+    sessionManager = new SessionManager(db);
+    return () => db.close();
+  });
 }
 
 // Match the store's default one-generation limit unless the caller widens the byte cap.
@@ -64,82 +68,69 @@ function entry(ts: string, source: string, text: string): { ts: string; source: 
 }
 
 describe("the content boundary (the one that matters)", () => {
+  useSessionManager();
+
   it("withholds a server line that quotes workspace content, and counts it", () => {
-    const { sessionManager, close } = createSessionManager();
-    try {
-      sessionManager.track(SUBJECT, "Subject session");
-      const store = fakeStore([
-        entry(
-          "2026-08-15T10:00:00.000Z",
-          "server",
-          "[compose] Stack error: Service `web`: device `WORKSPACE-SECRET-MARKER` is not allowed. "
-            + "ShipIt only permits the exact `/dev/kvm:/dev/kvm` mapping.",
-        ),
-        entry("2026-08-15T10:01:00.000Z", "server", SAFE_LINE),
-      ]);
+    sessionManager.track(SUBJECT, "Subject session");
+    const store = fakeStore([
+      entry(
+        "2026-08-15T10:00:00.000Z",
+        "server",
+        "[compose] Stack error: Service `web`: device `WORKSPACE-SECRET-MARKER` is not allowed. "
+          + "ShipIt only permits the exact `/dev/kvm:/dev/kvm` mapping.",
+      ),
+      entry("2026-08-15T10:01:00.000Z", "server", SAFE_LINE),
+    ]);
 
-      const result = queryHostSessionLogs(sessionManager, store, SUBJECT);
+    const result = queryHostSessionLogs(sessionManager, store, SUBJECT);
 
-      expect(JSON.stringify(result)).not.toContain("WORKSPACE-SECRET-MARKER");
-      expect(result.entries.map((e) => e.text)).toEqual([SAFE_LINE]);
-      expect(result.withheldTotal).toBe(1);
-      expect(result.withheldByShape).toEqual([{ shape: "compose: stack error", count: 1 }]);
-      expect(result.withheldUnclassified).toBe(0);
-    } finally {
-      close();
-    }
+    expect(JSON.stringify(result)).not.toContain("WORKSPACE-SECRET-MARKER");
+    expect(result.entries.map((e) => e.text)).toEqual([SAFE_LINE]);
+    expect(result.withheldTotal).toBe(1);
+    expect(result.withheldByShape).toEqual([{ shape: "compose: stack error", count: 1 }]);
+    expect(result.withheldUnclassified).toBe(0);
   });
 
   it("withholds the free-text error variants of otherwise-safe producers", () => {
-    const { sessionManager, close } = createSessionManager();
-    try {
-      sessionManager.track(SUBJECT, "Subject session");
-      const store = fakeStore([
-        entry("2026-08-15T10:00:00.000Z", "server", "Auto-push failed: fatal: unable to access 'https://u:pw@github.com/o/r.git/'"),
-        entry("2026-08-15T10:01:00.000Z", "server", "Session container exited unexpectedly: OCI runtime error /workspace/x"),
-        entry("2026-08-15T10:02:00.000Z", "server", "Agent process error: model refused prompt 'REDACT-ME'"),
-        entry("2026-08-15T10:03:00.000Z", "server", "[compose] api-1 exited with code 1."),
-        entry("2026-08-15T10:04:00.000Z", "server", "Session workspace could not be restored: /workspace/secret.env missing"),
-      ]);
+    sessionManager.track(SUBJECT, "Subject session");
+    const store = fakeStore([
+      entry("2026-08-15T10:00:00.000Z", "server", "Auto-push failed: fatal: unable to access 'https://u:pw@github.com/o/r.git/'"),
+      entry("2026-08-15T10:01:00.000Z", "server", "Session container exited unexpectedly: OCI runtime error /workspace/x"),
+      entry("2026-08-15T10:02:00.000Z", "server", "Agent process error: model refused prompt 'REDACT-ME'"),
+      entry("2026-08-15T10:03:00.000Z", "server", "[compose] api-1 exited with code 1."),
+      entry("2026-08-15T10:04:00.000Z", "server", "Session workspace could not be restored: /workspace/secret.env missing"),
+    ]);
 
-      const result = queryHostSessionLogs(sessionManager, store, SUBJECT);
-      expect(result.entries).toEqual([]);
-      expect(result.withheldTotal).toBe(5);
-      expect(result.withheldByShape.map((s) => s.shape).sort()).toEqual([
-        "agent: process error",
-        "auto-push: other",
-        "compose: service exited",
-        "container: exit detail",
-        "session: workspace not restored",
-      ]);
-      expect(result.withheldUnclassified).toBe(0);
-      expect(JSON.stringify(result)).not.toContain("REDACT-ME");
-      expect(JSON.stringify(result)).not.toContain("u:pw@");
-      expect(JSON.stringify(result.withheldByShape)).not.toContain("api-1");
-    } finally {
-      close();
-    }
+    const result = queryHostSessionLogs(sessionManager, store, SUBJECT);
+    expect(result.entries).toEqual([]);
+    expect(result.withheldTotal).toBe(5);
+    expect(result.withheldByShape.map((s) => s.shape).sort()).toEqual([
+      "agent: process error",
+      "auto-push: other",
+      "compose: service exited",
+      "container: exit detail",
+      "session: workspace not restored",
+    ]);
+    expect(result.withheldUnclassified).toBe(0);
+    expect(JSON.stringify(result)).not.toContain("REDACT-ME");
+    expect(JSON.stringify(result)).not.toContain("u:pw@");
+    expect(JSON.stringify(result.withheldByShape)).not.toContain("api-1");
   });
 
   it("returns the fixed-template lines an incident actually needs", () => {
-    const { sessionManager, close } = createSessionManager();
-    try {
-      sessionManager.track(SUBJECT, "Subject session");
-      const store = fakeStore([
-        entry("2026-08-15T10:00:00.000Z", "server", SAFE_LINE),
-        entry("2026-08-15T10:01:00.000Z", "server", "Agent process started"),
-        entry("2026-08-15T10:02:00.000Z", "server", "Agent process exited with code 137"),
-        entry("2026-08-15T10:03:00.000Z", "server", "Session container exited unexpectedly (exit 137)."),
-        entry("2026-08-15T10:04:00.000Z", "server", "Session container and preview services stopped to reclaim memory (workspace preserved). Send a message to resume — a fresh container starts automatically."),
-        entry("2026-08-15T10:05:00.000Z", "server", "Restarting reserved preview runtime (attempt 2/3)."),
-      ]);
+    sessionManager.track(SUBJECT, "Subject session");
+    const store = fakeStore([
+      entry("2026-08-15T10:00:00.000Z", "server", SAFE_LINE),
+      entry("2026-08-15T10:01:00.000Z", "server", "Agent process started"),
+      entry("2026-08-15T10:02:00.000Z", "server", "Agent process exited with code 137"),
+      entry("2026-08-15T10:03:00.000Z", "server", "Session container exited unexpectedly (exit 137)."),
+      entry("2026-08-15T10:04:00.000Z", "server", "Session container and preview services stopped to reclaim memory (workspace preserved). Send a message to resume — a fresh container starts automatically."),
+      entry("2026-08-15T10:05:00.000Z", "server", "Restarting reserved preview runtime (attempt 2/3)."),
+    ]);
 
-      const result = queryHostSessionLogs(sessionManager, store, SUBJECT);
-      expect(result.entries).toHaveLength(6);
-      expect(result.withheldUnclassified).toBe(0);
-    } finally {
-      close();
-    }
+    const result = queryHostSessionLogs(sessionManager, store, SUBJECT);
+    expect(result.entries).toHaveLength(6);
+    expect(result.withheldUnclassified).toBe(0);
   });
 
   it("keeps every template anchored and free of wildcards", () => {
@@ -165,23 +156,18 @@ describe("the content boundary (the one that matters)", () => {
   });
 
   it("counts a withheld line ShipIt cannot name as unclassified, and says nothing else about it", () => {
-    const { sessionManager, close } = createSessionManager();
-    try {
-      sessionManager.track(SUBJECT, "Subject session");
-      const store = fakeStore([
-        entry("2026-08-15T10:00:00.000Z", "server", "Some future producer said UNNAMED-MARKER"),
-        entry("2026-08-15T10:01:00.000Z", "server", "[compose] Stack error: bad value"),
-        entry("2026-08-15T10:02:00.000Z", "server", "[compose] Stack error: another bad value"),
-      ]);
+    sessionManager.track(SUBJECT, "Subject session");
+    const store = fakeStore([
+      entry("2026-08-15T10:00:00.000Z", "server", "Some future producer said UNNAMED-MARKER"),
+      entry("2026-08-15T10:01:00.000Z", "server", "[compose] Stack error: bad value"),
+      entry("2026-08-15T10:02:00.000Z", "server", "[compose] Stack error: another bad value"),
+    ]);
 
-      const result = queryHostSessionLogs(sessionManager, store, SUBJECT);
-      expect(result.withheldTotal).toBe(3);
-      expect(result.withheldUnclassified).toBe(1);
-      expect(result.withheldByShape).toEqual([{ shape: "compose: stack error", count: 2 }]);
-      expect(JSON.stringify(result)).not.toContain("UNNAMED-MARKER");
-    } finally {
-      close();
-    }
+    const result = queryHostSessionLogs(sessionManager, store, SUBJECT);
+    expect(result.withheldTotal).toBe(3);
+    expect(result.withheldUnclassified).toBe(1);
+    expect(result.withheldByShape).toEqual([{ shape: "compose: stack error", count: 2 }]);
+    expect(JSON.stringify(result)).not.toContain("UNNAMED-MARKER");
   });
 
   it("isOpsSafeLine rejects a template with anything appended", () => {
@@ -278,216 +264,158 @@ describe("the content boundary (the one that matters)", () => {
 });
 
 describe("queryHostSessionLogs (docs/264)", () => {
-  it("returns server-source entries and NEVER any other source", () => {
-    const { sessionManager, close } = createSessionManager();
-    try {
-      sessionManager.track(SUBJECT, "Subject session");
-      const store = fakeStore(
-        ALL_SOURCES.map((source, i) => entry(`2026-08-15T10:0${i}:00.000Z`, source, SAFE_LINE)),
-      );
+  useSessionManager();
 
-      const result = queryHostSessionLogs(sessionManager, store, SUBJECT);
-      expect(result.entries.map((e) => e.source)).toEqual(["server"]);
-      expect(result.withheldUnclassified).toBe(0);
-    } finally {
-      close();
-    }
+  it("returns server-source entries and NEVER any other source", () => {
+    sessionManager.track(SUBJECT, "Subject session");
+    const store = fakeStore(
+      ALL_SOURCES.map((source, i) => entry(`2026-08-15T10:0${i}:00.000Z`, source, SAFE_LINE)),
+    );
+
+    const result = queryHostSessionLogs(sessionManager, store, SUBJECT);
+    expect(result.entries.map((e) => e.source)).toEqual(["server"]);
+    expect(result.withheldUnclassified).toBe(0);
   });
 
   it("withholds an entry whose source is missing, empty, or unknown", () => {
-    const { sessionManager, close } = createSessionManager();
-    try {
-      sessionManager.track(SUBJECT, "Subject session");
-      const store = fakeStore([
-        entry("2026-08-15T10:00:00.000Z", "", SAFE_LINE),
-        entry("2026-08-15T10:01:00.000Z", "future-source", SAFE_LINE),
-        entry("2026-08-15T10:02:00.000Z", "SERVER", SAFE_LINE),
-        entry("2026-08-15T10:03:00.000Z", "server", SAFE_LINE),
-      ]);
+    sessionManager.track(SUBJECT, "Subject session");
+    const store = fakeStore([
+      entry("2026-08-15T10:00:00.000Z", "", SAFE_LINE),
+      entry("2026-08-15T10:01:00.000Z", "future-source", SAFE_LINE),
+      entry("2026-08-15T10:02:00.000Z", "SERVER", SAFE_LINE),
+      entry("2026-08-15T10:03:00.000Z", "server", SAFE_LINE),
+    ]);
 
-      expect(queryHostSessionLogs(sessionManager, store, SUBJECT).entries).toHaveLength(1);
-    } finally {
-      close();
-    }
+    expect(queryHostSessionLogs(sessionManager, store, SUBJECT).entries).toHaveLength(1);
   });
 
   it("scans the FULL retained window, not just the newest generation", () => {
-    const { sessionManager, close } = createSessionManager();
-    try {
-      sessionManager.track(SUBJECT, "Subject session");
-      const store = fakeStore(
-        Array.from({ length: 50 }, (_, i) =>
-          entry(`2026-08-15T11:${String(i).padStart(2, "0")}:00.000Z`, "stdout", "chatty agent output"),
-        ),
-        {
-          rotated: [entry("2026-08-15T09:00:00.000Z", "server", SAFE_LINE)],
-        },
-      );
+    sessionManager.track(SUBJECT, "Subject session");
+    const store = fakeStore(
+      Array.from({ length: 50 }, (_, i) =>
+        entry(`2026-08-15T11:${String(i).padStart(2, "0")}:00.000Z`, "stdout", "chatty agent output"),
+      ),
+      {
+        rotated: [entry("2026-08-15T09:00:00.000Z", "server", SAFE_LINE)],
+      },
+    );
 
-      const result = queryHostSessionLogs(sessionManager, store, SUBJECT);
-      expect(result.entries.map((e) => e.text)).toEqual([SAFE_LINE]);
-    } finally {
-      close();
-    }
+    const result = queryHostSessionLogs(sessionManager, store, SUBJECT);
+    expect(result.entries.map((e) => e.text)).toEqual([SAFE_LINE]);
   });
 
   it("reads a session whose container is gone — store only, no runner", () => {
-    const { sessionManager, close } = createSessionManager();
-    try {
-      sessionManager.track(SUBJECT, "Shipkit multi-repo game tooling");
-      sessionManager.setDiskTier(SUBJECT, "evicted");
-      const store = fakeStore([entry("2026-08-14T22:11:03.000Z", "server", SAFE_LINE)]);
+    sessionManager.track(SUBJECT, "Shipkit multi-repo game tooling");
+    sessionManager.setDiskTier(SUBJECT, "evicted");
+    const store = fakeStore([entry("2026-08-14T22:11:03.000Z", "server", SAFE_LINE)]);
 
-      const result = queryHostSessionLogs(sessionManager, store, SUBJECT);
-      expect(result.diskTier).toBe("evicted");
-      expect(result.containerName).toBe("agent-7bc72326-c1a");
-      expect(result.entries[0].text).toContain("Auto-push rejected");
-      expect(result.logsRetained).toBe(true);
-    } finally {
-      close();
-    }
+    const result = queryHostSessionLogs(sessionManager, store, SUBJECT);
+    expect(result.diskTier).toBe("evicted");
+    expect(result.containerName).toBe("agent-7bc72326-c1a");
+    expect(result.entries[0].text).toContain("Auto-push rejected");
+    expect(result.logsRetained).toBe(true);
   });
 
   it("reports logsRetained=false when the durable channel was pruned", () => {
-    const { sessionManager, close } = createSessionManager();
-    try {
-      sessionManager.track(SUBJECT, "Archived session");
-      const result = queryHostSessionLogs(sessionManager, fakeStore([], { retained: false }), SUBJECT);
-      expect(result.entries).toEqual([]);
-      expect(result.logsRetained).toBe(false);
-    } finally {
-      close();
-    }
+    sessionManager.track(SUBJECT, "Archived session");
+    const result = queryHostSessionLogs(sessionManager, fakeStore([], { retained: false }), SUBJECT);
+    expect(result.entries).toEqual([]);
+    expect(result.logsRetained).toBe(false);
   });
 
   it("redacts a URL inside an otherwise ops-safe line", () => {
-    const { sessionManager, close } = createSessionManager();
-    try {
-      sessionManager.track(SUBJECT, "Subject session");
-      const store = fakeStore([
-        entry(
-          "2026-08-15T10:00:00.000Z",
-          "server",
-          "Auto-push failed: your GitHub token needs the `workflow` scope to push changes to "
-            + "GitHub Actions workflow files. Update your token at https://github.com/settings/tokens.",
-        ),
-      ]);
+    sessionManager.track(SUBJECT, "Subject session");
+    const store = fakeStore([
+      entry(
+        "2026-08-15T10:00:00.000Z",
+        "server",
+        "Auto-push failed: your GitHub token needs the `workflow` scope to push changes to "
+          + "GitHub Actions workflow files. Update your token at https://github.com/settings/tokens.",
+      ),
+    ]);
 
-      const result = queryHostSessionLogs(sessionManager, store, SUBJECT);
-      expect(result.entries).toHaveLength(1);
-      expect(result.entries[0].text).toContain("[REDACTED]");
-      expect(result.entries[0].text).not.toContain("github.com/settings");
-    } finally {
-      close();
-    }
+    const result = queryHostSessionLogs(sessionManager, store, SUBJECT);
+    expect(result.entries).toHaveLength(1);
+    expect(result.entries[0].text).toContain("[REDACTED]");
+    expect(result.entries[0].text).not.toContain("github.com/settings");
   });
 
   it("filters to a --since / --until window and drops undateable entries", () => {
-    const { sessionManager, close } = createSessionManager();
-    try {
-      sessionManager.track(SUBJECT, "Subject session");
-      const store = fakeStore([
-        entry("2026-08-15T08:00:00.000Z", "server", "Agent process started"),
-        entry("2026-08-15T10:00:00.000Z", "server", SAFE_LINE),
-        entry("not-a-timestamp", "server", "Agent process stopped by user"),
-        entry("2026-08-15T12:00:00.000Z", "server", "Agent process exited with code 0"),
-      ]);
+    sessionManager.track(SUBJECT, "Subject session");
+    const store = fakeStore([
+      entry("2026-08-15T08:00:00.000Z", "server", "Agent process started"),
+      entry("2026-08-15T10:00:00.000Z", "server", SAFE_LINE),
+      entry("not-a-timestamp", "server", "Agent process stopped by user"),
+      entry("2026-08-15T12:00:00.000Z", "server", "Agent process exited with code 0"),
+    ]);
 
-      const result = queryHostSessionLogs(sessionManager, store, SUBJECT, {
-        since: "2026-08-15T09:00:00Z",
-        until: "2026-08-15T11:00:00Z",
-      });
-      expect(result.entries.map((e) => e.text)).toEqual([SAFE_LINE]);
-    } finally {
-      close();
-    }
+    const result = queryHostSessionLogs(sessionManager, store, SUBJECT, {
+      since: "2026-08-15T09:00:00Z",
+      until: "2026-08-15T11:00:00Z",
+    });
+    expect(result.entries.map((e) => e.text)).toEqual([SAFE_LINE]);
   });
 
   it("accepts a relative --since age against an injected clock", () => {
-    const { sessionManager, close } = createSessionManager();
-    try {
-      sessionManager.track(SUBJECT, "Subject session");
-      const nowMs = Date.parse("2026-08-15T12:00:00.000Z");
-      const store = fakeStore([
-        entry("2026-08-15T09:30:00.000Z", "server", "Agent process started"),
-        entry("2026-08-15T11:30:00.000Z", "server", SAFE_LINE),
-      ]);
+    sessionManager.track(SUBJECT, "Subject session");
+    const nowMs = Date.parse("2026-08-15T12:00:00.000Z");
+    const store = fakeStore([
+      entry("2026-08-15T09:30:00.000Z", "server", "Agent process started"),
+      entry("2026-08-15T11:30:00.000Z", "server", SAFE_LINE),
+    ]);
 
-      const result = queryHostSessionLogs(sessionManager, store, SUBJECT, { since: "2h", nowMs });
-      expect(result.entries.map((e) => e.text)).toEqual([SAFE_LINE]);
-    } finally {
-      close();
-    }
+    const result = queryHostSessionLogs(sessionManager, store, SUBJECT, { since: "2h", nowMs });
+    expect(result.entries.map((e) => e.text)).toEqual([SAFE_LINE]);
   });
 
   it("tails to --lines and reports what was dropped", () => {
-    const { sessionManager, close } = createSessionManager();
-    try {
-      sessionManager.track(SUBJECT, "Subject session");
-      const store = fakeStore(
-        Array.from({ length: 5 }, (_, i) =>
-          entry(`2026-08-15T10:0${i}:00.000Z`, "server", `Agent process exited with code ${i}`),
-        ),
-      );
+    sessionManager.track(SUBJECT, "Subject session");
+    const store = fakeStore(
+      Array.from({ length: 5 }, (_, i) =>
+        entry(`2026-08-15T10:0${i}:00.000Z`, "server", `Agent process exited with code ${i}`),
+      ),
+    );
 
-      const result = queryHostSessionLogs(sessionManager, store, SUBJECT, { lines: 2 });
-      expect(result.entries.map((e) => e.text)).toEqual([
-        "Agent process exited with code 3",
-        "Agent process exited with code 4",
-      ]);
-      expect(result.total).toBe(5);
-      expect(result.truncated).toBe(true);
-    } finally {
-      close();
-    }
+    const result = queryHostSessionLogs(sessionManager, store, SUBJECT, { lines: 2 });
+    expect(result.entries.map((e) => e.text)).toEqual([
+      "Agent process exited with code 3",
+      "Agent process exited with code 4",
+    ]);
+    expect(result.total).toBe(5);
+    expect(result.truncated).toBe(true);
   });
 
   it("resolves a truncated id prefix, and refuses an ambiguous one", () => {
-    const { sessionManager, close } = createSessionManager();
-    try {
-      sessionManager.track("abcd1111-0000-0000-0000-000000000000", "A");
-      const store = fakeStore([entry("2026-08-15T10:00:00.000Z", "server", SAFE_LINE)]);
+    sessionManager.track("abcd1111-0000-0000-0000-000000000000", "A");
+    const store = fakeStore([entry("2026-08-15T10:00:00.000Z", "server", SAFE_LINE)]);
 
-      expect(queryHostSessionLogs(sessionManager, store, "abcd1111").sessionId).toBe(
-        "abcd1111-0000-0000-0000-000000000000",
-      );
+    expect(queryHostSessionLogs(sessionManager, store, "abcd1111").sessionId).toBe(
+      "abcd1111-0000-0000-0000-000000000000",
+    );
 
-      sessionManager.track("abcd1111-0000-0000-0000-999999999999", "B");
-      expect(() => queryHostSessionLogs(sessionManager, store, "abcd1111")).toThrow(ServiceError);
-    } finally {
-      close();
-    }
+    sessionManager.track("abcd1111-0000-0000-0000-999999999999", "B");
+    expect(() => queryHostSessionLogs(sessionManager, store, "abcd1111")).toThrow(ServiceError);
   });
 
   it("404s an id that matches no session on this host", () => {
-    const { sessionManager, close } = createSessionManager();
     try {
-      try {
-        queryHostSessionLogs(sessionManager, fakeStore([]), "deadbeef");
-        expect.unreachable("should have thrown");
-      } catch (err) {
-        expect(err).toBeInstanceOf(ServiceError);
-        expect((err as ServiceError).statusCode).toBe(404);
-        expect((err as ServiceError).message).toContain("shipit session find");
-      }
-    } finally {
-      close();
+      queryHostSessionLogs(sessionManager, fakeStore([]), "deadbeef");
+      expect.unreachable("should have thrown");
+    } catch (err) {
+      expect(err).toBeInstanceOf(ServiceError);
+      expect((err as ServiceError).statusCode).toBe(404);
+      expect((err as ServiceError).message).toContain("shipit session find");
     }
   });
 
   it("rejects an inverted window rather than silently returning nothing", () => {
-    const { sessionManager, close } = createSessionManager();
-    try {
-      sessionManager.track(SUBJECT, "Subject session");
-      expect(() =>
-        queryHostSessionLogs(sessionManager, fakeStore([]), SUBJECT, {
-          since: "2026-08-15T12:00:00Z",
-          until: "2026-08-15T10:00:00Z",
-        }),
-      ).toThrow(/since is after --until/);
-    } finally {
-      close();
-    }
+    sessionManager.track(SUBJECT, "Subject session");
+    expect(() =>
+      queryHostSessionLogs(sessionManager, fakeStore([]), SUBJECT, {
+        since: "2026-08-15T12:00:00Z",
+        until: "2026-08-15T10:00:00Z",
+      }),
+    ).toThrow(/since is after --until/);
   });
 });
 
@@ -524,32 +452,29 @@ describe("parseTimeBound", () => {
 });
 
 describe("line caps", () => {
-  it("defaults, clamps down, and REJECTS a non-positive-integer value", () => {
-    const { sessionManager, close } = createSessionManager();
-    try {
-      sessionManager.track(SUBJECT, "Subject session");
-      const store = fakeStore(
-        Array.from({ length: MAX_LOG_LINES + DEFAULT_LOG_LINES + 10 }, (_, i) =>
-          entry(
-            new Date(Date.parse("2026-08-15T00:00:00.000Z") + i * 1000).toISOString(),
-            "server",
-            `Agent process exited with code ${i}`,
-          ),
-        ),
-      );
+  useSessionManager();
 
-      expect(queryHostSessionLogs(sessionManager, store, SUBJECT).entries).toHaveLength(
-        DEFAULT_LOG_LINES,
-      );
-      expect(
-        queryHostSessionLogs(sessionManager, store, SUBJECT, { lines: 99_999 }).entries,
-      ).toHaveLength(MAX_LOG_LINES);
-      for (const lines of [0, -5, 2.5, Number.NaN]) {
-        expect(() => queryHostSessionLogs(sessionManager, store, SUBJECT, { lines }), `lines=${lines}`)
-          .toThrow(/must be a positive integer/);
-      }
-    } finally {
-      close();
+  it("defaults, clamps down, and REJECTS a non-positive-integer value", () => {
+    sessionManager.track(SUBJECT, "Subject session");
+    const store = fakeStore(
+      Array.from({ length: MAX_LOG_LINES + DEFAULT_LOG_LINES + 10 }, (_, i) =>
+        entry(
+          new Date(Date.parse("2026-08-15T00:00:00.000Z") + i * 1000).toISOString(),
+          "server",
+          `Agent process exited with code ${i}`,
+        ),
+      ),
+    );
+
+    expect(queryHostSessionLogs(sessionManager, store, SUBJECT).entries).toHaveLength(
+      DEFAULT_LOG_LINES,
+    );
+    expect(
+      queryHostSessionLogs(sessionManager, store, SUBJECT, { lines: 99_999 }).entries,
+    ).toHaveLength(MAX_LOG_LINES);
+    for (const lines of [0, -5, 2.5, Number.NaN]) {
+      expect(() => queryHostSessionLogs(sessionManager, store, SUBJECT, { lines }), `lines=${lines}`)
+        .toThrow(/must be a positive integer/);
     }
   });
 });

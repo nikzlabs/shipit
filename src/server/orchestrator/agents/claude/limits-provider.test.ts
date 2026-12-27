@@ -10,6 +10,13 @@ function makeAuthStub(
   return { getAccessToken: vi.fn().mockResolvedValue(result) };
 }
 
+function makeProvider(deps: Partial<ConstructorParameters<typeof ClaudeLimitsProvider>[0]> = {}) {
+  return new ClaudeLimitsProvider({
+    authManager: makeAuthStub({ token: "tok", source: "file", expiresAt: null, plan: "Pro" }),
+    ...deps,
+  });
+}
+
 describe("ClaudeLimitsProvider", () => {
   it("without account routes or an API refresh, has no route or snapshot until setRateLimits lands", async () => {
     const provider = new ClaudeLimitsProvider({
@@ -51,9 +58,7 @@ describe("ClaudeLimitsProvider", () => {
   });
 
   it("setRateLimits replaces the cached snapshot (no merge across calls)", async () => {
-    const provider = new ClaudeLimitsProvider({
-      authManager: makeAuthStub({ token: "tok", source: "file", expiresAt: null, plan: "Pro" }),
-    });
+    const provider = makeProvider();
     provider.setRateLimits(
       { usedPct: 10, resetAt: "2026-06-01T00:00:00Z" },
       { usedPct: 20, resetAt: "2026-06-07T00:00:00Z" },
@@ -83,10 +88,7 @@ describe("ClaudeLimitsProvider", () => {
         seven_day: { utilization: 4, resets_at: "2026-06-07T00:00:00Z" },
       }),
     );
-    const provider = new ClaudeLimitsProvider({
-      authManager: makeAuthStub({ token: "tok", source: "file", expiresAt: null, plan: "Pro" }),
-      fetchImpl,
-    });
+    const provider = makeProvider({ fetchImpl });
     provider.setRateLimits(
       { usedPct: null, resetAt: "2026-06-01T00:00:00Z" },
       { usedPct: null, resetAt: "2026-06-07T00:00:00Z" },
@@ -108,10 +110,7 @@ describe("ClaudeLimitsProvider", () => {
         seven_day: { utilization: 0.4, resets_at: "2026-06-07T00:00:00Z" },
       }),
     );
-    const provider = new ClaudeLimitsProvider({
-      authManager: makeAuthStub({ token: "tok", source: "file", expiresAt: null, plan: "Pro" }),
-      fetchImpl,
-    });
+    const provider = makeProvider({ fetchImpl });
     await provider.refreshNow("manual", ROUTE);
     const snap = await provider.fetch(ROUTE);
     expect(snap?.session?.usedPct).toBe(1);
@@ -123,11 +122,7 @@ describe("ClaudeLimitsProvider", () => {
       jsonResponse({ five_hour: { utilization: 12, resets_at: "2026-06-01T00:00:00Z" } }),
     );
     const clock = vi.fn(() => 1_000);
-    const provider = new ClaudeLimitsProvider({
-      authManager: makeAuthStub({ token: "tok", source: "file", expiresAt: null, plan: "Pro" }),
-      fetchImpl,
-      now: clock,
-    });
+    const provider = makeProvider({ fetchImpl, now: clock });
     await provider.refreshNow("manual", ROUTE);
     clock.mockReturnValue(2_000);
     provider.setRateLimits({ usedPct: 88, resetAt: "2026-06-01T00:00:00Z" }, null, ROUTE);
@@ -141,11 +136,7 @@ describe("ClaudeLimitsProvider", () => {
     const fetchImpl = vi
       .fn()
       .mockResolvedValueOnce(new Response("", { status: 429 }));
-    const provider = new ClaudeLimitsProvider({
-      authManager: makeAuthStub({ token: "tok", source: "file", expiresAt: null, plan: "Pro" }),
-      fetchImpl,
-      now: clock,
-    });
+    const provider = makeProvider({ fetchImpl, now: clock });
     await provider.refreshNow("manual", ROUTE);
     expect(fetchImpl).toHaveBeenCalledOnce();
     await provider.refreshNow("manual", ROUTE);
@@ -157,8 +148,7 @@ describe("ClaudeLimitsProvider", () => {
 
   it("surfaces the lockout on a route that has never reported a number", async () => {
     const clock = vi.fn(() => 1_000);
-    const provider = new ClaudeLimitsProvider({
-      authManager: makeAuthStub({ token: "tok", source: "file", expiresAt: null, plan: "Pro" }),
+    const provider = makeProvider({
       fetchImpl: vi.fn().mockResolvedValue(new Response("", { status: 429 })),
       now: clock,
     });
@@ -192,8 +182,7 @@ describe("ClaudeLimitsProvider", () => {
     });
     expect(await expired.refreshNow("manual", ROUTE)).toMatchObject({ outcome: "expired-token" });
 
-    const httpError = new ClaudeLimitsProvider({
-      authManager: makeAuthStub({ token: "tok", source: "file", expiresAt: null, plan: "Pro" }),
+    const httpError = makeProvider({
       fetchImpl: vi.fn().mockResolvedValue(new Response("", { status: 500 })),
       now: clock,
     });
@@ -202,23 +191,20 @@ describe("ClaudeLimitsProvider", () => {
       detail: "HTTP 500",
     });
 
-    const offline = new ClaudeLimitsProvider({
-      authManager: makeAuthStub({ token: "tok", source: "file", expiresAt: null, plan: "Pro" }),
+    const offline = makeProvider({
       fetchImpl: vi.fn().mockRejectedValue(new Error("ECONNRESET")),
       now: clock,
     });
     expect(await offline.refreshNow("manual", ROUTE)).toMatchObject({ outcome: "failed" });
 
-    const rateLimited = new ClaudeLimitsProvider({
-      authManager: makeAuthStub({ token: "tok", source: "file", expiresAt: null, plan: "Pro" }),
+    const rateLimited = makeProvider({
       fetchImpl: vi.fn().mockResolvedValue(new Response("", { status: 429 })),
       now: clock,
     });
     expect(await rateLimited.refreshNow("manual", ROUTE)).toMatchObject({ outcome: "rate-limited" });
     expect(await rateLimited.refreshNow("manual", ROUTE)).toMatchObject({ outcome: "locked" });
 
-    const ok = new ClaudeLimitsProvider({
-      authManager: makeAuthStub({ token: "tok", source: "file", expiresAt: null, plan: "Pro" }),
+    const ok = makeProvider({
       fetchImpl: vi.fn().mockResolvedValue(
         jsonResponse({ five_hour: { utilization: 3, resets_at: "2026-06-01T00:00:00Z" } }),
       ),
@@ -232,10 +218,7 @@ describe("ClaudeLimitsProvider", () => {
     const fetchImpl = vi.fn().mockResolvedValue(
       jsonResponse({ five_hour: { utilization: 7, resets_at: "2026-06-01T00:00:00Z" } }),
     );
-    const provider = new ClaudeLimitsProvider({
-      authManager: makeAuthStub({ token: "tok", source: "file", expiresAt: null, plan: "Pro" }),
-      fetchImpl,
-    });
+    const provider = makeProvider({ fetchImpl });
     await provider.refreshNow("seed", ROUTE);
     await provider.refreshNow("seed", ROUTE);
     expect(fetchImpl).toHaveBeenCalledOnce();
@@ -318,8 +301,7 @@ describe("ClaudeLimitsProvider account routing", () => {
   } as unknown as Response;
 
   it("can name a connected account before it has ever reported quota", async () => {
-    const provider = new ClaudeLimitsProvider({
-      authManager: makeAuthStub({ token: "tok", source: "file", expiresAt: null, plan: "Pro" }),
+    const provider = makeProvider({
       listAccountRouteIds: () => ["acct-work", "acct-personal"],
     });
 

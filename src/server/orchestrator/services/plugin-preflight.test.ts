@@ -79,6 +79,12 @@ function judge(
   })({ repoName: "tools", source: TOOLS_SOURCE, commit: COMMIT, stagingDir, ...over });
 }
 
+async function refusalReason(...args: Parameters<typeof judge>): Promise<string> {
+  const verdict = await judge(...args);
+  expect(verdict.ok).toBe(false);
+  return (verdict as { reason: string }).reason;
+}
+
 function declare(body: string): void {
   fs.writeFileSync(path.join(workspaceDir, "shipit.yaml"), body);
 }
@@ -116,10 +122,8 @@ services:
   probe:
     build: .
 `);
-    const verdict = await judge();
+    const reason = await refusalReason();
 
-    expect(verdict.ok).toBe(false);
-    const reason = (verdict as { reason: string }).reason;
     expect(reason).toContain("`probe`");
     expect(reason).toContain("build:");
     expect(reason).toContain(COMMIT.slice(0, 9));
@@ -131,10 +135,7 @@ services:
   probe:
     image: node:22-alpine
 `);
-    const verdict = await judge();
-
-    expect(verdict.ok).toBe(false);
-    expect((verdict as { reason: string }).reason).toContain("collides");
+    expect(await refusalReason()).toContain("collides");
   });
 
   it("admits the same candidate once the consumer renames the colliding service", async () => {
@@ -226,10 +227,8 @@ services:
   side:
     image: node:22-alpine
 `);
-    const verdict = await judge();
+    const reason = await refusalReason();
 
-    expect(verdict.ok).toBe(false);
-    const reason = (verdict as { reason: string }).reason;
     expect(reason).toContain("`other`");
     expect(reason).toContain("collides");
   });
@@ -238,26 +237,18 @@ services:
 describe("the phase-3 gate fails closed (reqs 13, 15)", () => {
   it("refuses a candidate whose declaration has gone away", async () => {
     declare("plugins:\n  repos: []\n  use: []\n");
-    const verdict = await judge();
-
-    expect(verdict.ok).toBe(false);
-    expect((verdict as { reason: string }).reason).toContain("changed while");
+    expect(await refusalReason()).toContain("changed while");
   });
 
   it("refuses a candidate whose declaration was re-pointed at another repository", async () => {
     declare(CONSUMER.replace("acme/tools", "acme/elsewhere"));
-    const verdict = await judge();
-
-    expect(verdict.ok).toBe(false);
-    expect((verdict as { reason: string }).reason).toContain("changed while");
+    expect(await refusalReason()).toContain("changed while");
   });
 
   it("refuses when the project's own compose file cannot be read", async () => {
     declareProjectStack("services: [this is: : not yaml\n");
-    const verdict = await judge();
+    const reason = await refusalReason();
 
-    expect(verdict.ok).toBe(false);
-    const reason = (verdict as { reason: string }).reason;
     expect(reason).toContain("could not read this project's own compose file");
     expect(reason).toContain("not valid YAML");
   });
@@ -269,10 +260,8 @@ services:
     image: node:22-alpine
     extends: { file: base.yml, service: web }
 `);
-    const verdict = await judge({}, { containEgress: true });
+    const reason = await refusalReason({}, { containEgress: true });
 
-    expect(verdict.ok).toBe(false);
-    const reason = (verdict as { reason: string }).reason;
     expect(reason).toContain("refuses this project's own compose file");
     expect(reason).not.toContain("could not read");
     expect(reason).toContain("`web`");
@@ -287,7 +276,7 @@ services:
     image: node:22-alpine
     extends: { file: base.yml, service: web }
 `);
-    const reason = (await judge({}, { containEgress: true }) as { reason: string }).reason;
+    const reason = await refusalReason({}, { containEgress: true });
 
     const snapshot = buildPluginReposSnapshot(
       resolveShipitConfig(workspaceDir).plugins,
@@ -305,10 +294,7 @@ services:
     expectInvalidShipitConfig(() => {
       declare("plugins: [oh: : no\n");
     });
-    const verdict = await judge();
-
-    expect(verdict.ok).toBe(false);
-    expect((verdict as { reason: string }).reason).toContain("could not check");
+    expect(await refusalReason()).toContain("could not check");
   });
 });
 

@@ -273,23 +273,23 @@ describe("activatePendingAutoMergeForPr — PR merges during the GitHub round-tr
   });
 });
 
-describe("mergePullRequest — auto-merge fallback while checks are pending", () => {
-  function makeGitAndAuth() {
-    const git = {
-      getCurrentBranch: vi.fn(async () => "shipit/feature"),
-      getRemotes: vi.fn(async () => [{ name: "origin", url: "https://github.com/o/r.git" }]),
-    } as unknown as GitManager;
-    const enableAutoMerge = vi.fn(async () => ({ success: true, message: "armed" }));
-    const githubAuth = {
-      authenticated: true,
-      findPullRequest: vi.fn(async () => ({ number: 42, url: PR_URL })),
-      mergePullRequest: vi.fn(async () => ({ success: false, message: "checks pending" })),
-      getCheckStatus: vi.fn(async () => ({ state: "pending", total: 1, passed: 0, failed: 0, pending: 1 })),
-      enableAutoMerge,
-    } as unknown as GitHubAuthManager;
-    return { git, githubAuth, enableAutoMerge };
-  }
+function makeGitAndAuth(mergeResult = { success: false, message: "checks pending" }) {
+  const git = {
+    getCurrentBranch: vi.fn(async () => "shipit/feature"),
+    getRemotes: vi.fn(async () => [{ name: "origin", url: "https://github.com/o/r.git" }]),
+  } as unknown as GitManager;
+  const enableAutoMerge = vi.fn(async () => ({ success: true, message: "armed" }));
+  const githubAuth = {
+    authenticated: true,
+    findPullRequest: vi.fn(async () => ({ number: 42, url: PR_URL })),
+    mergePullRequest: vi.fn(async () => mergeResult),
+    getCheckStatus: vi.fn(async () => ({ state: "pending", total: 1, passed: 0, failed: 0, pending: 1 })),
+    enableAutoMerge,
+  } as unknown as GitHubAuthManager;
+  return { git, githubAuth, enableAutoMerge };
+}
 
+describe("mergePullRequest — auto-merge fallback while checks are pending", () => {
   it("keeps the arming managed for a live session instead of arming GitHub", async () => {
     const { git, githubAuth, enableAutoMerge } = makeGitAndAuth();
 
@@ -317,21 +317,6 @@ describe("mergePullRequest — auto-merge fallback while checks are pending", ()
 });
 
 describe("mergePullRequest — the merge record", () => {
-  function makeGitAndAuth(mergeResult: { success: boolean; message: string }) {
-    const git = {
-      getCurrentBranch: vi.fn(async () => "shipit/feature"),
-      getRemotes: vi.fn(async () => [{ name: "origin", url: "https://github.com/o/r.git" }]),
-    } as unknown as GitManager;
-    const githubAuth = {
-      authenticated: true,
-      findPullRequest: vi.fn(async () => ({ number: 42, url: PR_URL })),
-      mergePullRequest: vi.fn(async () => mergeResult),
-      getCheckStatus: vi.fn(async () => ({ state: "pending", total: 1, passed: 0, failed: 0, pending: 1 })),
-      enableAutoMerge: vi.fn(async () => ({ success: true, message: "armed" })),
-    } as unknown as GitHubAuthManager;
-    return { git, githubAuth };
-  }
-
   function mergeLines(log: { mock: { calls: unknown[][] } }): string[] {
     return log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("Merged PR #"));
   }

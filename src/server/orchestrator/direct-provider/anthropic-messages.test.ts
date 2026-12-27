@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { directCallSelections } from "../../shared/catalogue/index.js";
 import { createAnthropicMessagesCall } from "./anthropic-messages.js";
 import { MAX_OUTPUT_TOKENS } from "./http.js";
-import { DirectCallError } from "./types.js";
+import { DirectCallError, type DirectCallRequest } from "./types.js";
 
 // Real shipped rows, not a hand-written fixture: a request shape assertion
 // alone would pass while sending a harness alias to a base that never carries
@@ -30,7 +30,11 @@ function messagesResponse(text: string): Response {
   );
 }
 
-function callWith(fetchImpl: ReturnType<typeof vi.fn>, entry: (typeof ROWS)[number][1]) {
+function callWith(
+  fetchImpl: ReturnType<typeof vi.fn>,
+  entry: (typeof ROWS)[number][1],
+  overrides: Partial<DirectCallRequest> = {},
+) {
   return createAnthropicMessagesCall(fetchImpl as unknown as typeof fetch)({
     baseUrl: entry.target.baseUrl,
     apiModelId: entry.target.apiModelId,
@@ -38,6 +42,7 @@ function callWith(fetchImpl: ReturnType<typeof vi.fn>, entry: (typeof ROWS)[numb
     ...(entry.target.headers ? { headers: entry.target.headers } : {}),
     prompt: "clean this",
     signal: new AbortController().signal,
+    ...overrides,
   });
 }
 
@@ -85,13 +90,7 @@ describe("createAnthropicMessagesCall", () => {
     const fetchImpl = vi.fn().mockResolvedValue(messagesResponse("ok"));
     const controller = new AbortController();
 
-    await createAnthropicMessagesCall(fetchImpl as unknown as typeof fetch)({
-      baseUrl: base.target.baseUrl,
-      apiModelId: base.target.apiModelId,
-      apiKey: "k",
-      prompt: "p",
-      signal: controller.signal,
-    });
+    await callWith(fetchImpl, base, { signal: controller.signal });
 
     expect(fetchImpl.mock.calls[0][1].signal).toBe(controller.signal);
   });
@@ -185,14 +184,7 @@ describe("createAnthropicMessagesCall", () => {
   it("lets a credential header override the client's own", async () => {
     const fetchImpl = vi.fn().mockResolvedValue(messagesResponse("ok"));
 
-    await createAnthropicMessagesCall(fetchImpl as unknown as typeof fetch)({
-      baseUrl: base.target.baseUrl,
-      apiModelId: base.target.apiModelId,
-      apiKey: "k",
-      headers: { "anthropic-version": "9999-01-01" },
-      prompt: "p",
-      signal: new AbortController().signal,
-    });
+    await callWith(fetchImpl, base, { headers: { "anthropic-version": "9999-01-01" } });
 
     expect(fetchImpl.mock.calls[0][1].headers["anthropic-version"]).toBe("9999-01-01");
   });

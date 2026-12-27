@@ -97,9 +97,19 @@ afterEach(() => {
 });
 
 describe("recordCompactionRequest", () => {
+  type RequestDeps = Parameters<typeof recordCompactionRequest>[0];
+
+  const requestDeps = (sessionManager: SessionManager, over: Partial<RequestDeps> = {}): RequestDeps => ({
+    sessionManager,
+    defaultAgentId: "claude",
+    isEnabled: () => true,
+    getCompactionMinimum: () => 200_000,
+    ...over,
+  });
+
   it("stores trimmed instructions and note, and a later request replaces it (req 1, 3, 8)", () => {
     const { manager, state } = makeSessionManager();
-    const deps = { sessionManager: manager, defaultAgentId: "claude" as const, isEnabled: () => true, getCompactionMinimum: () => 200_000 };
+    const deps = requestDeps(manager, { getCompactionMinimum: () => 200_000 });
     expect(recordCompactionRequest(deps, SESSION, { instructions: "  keep A  ", note: " start B " }))
       .toEqual({ requested: true, continues: true, minimumTokens: 200_000 });
     expect(state.request).toEqual({ instructions: "keep A", note: "start B" });
@@ -109,7 +119,7 @@ describe("recordCompactionRequest", () => {
 
   it("stores that the user asked, and only a true value (req 13)", () => {
     const { manager, state } = makeSessionManager();
-    const deps = { sessionManager: manager, defaultAgentId: "claude" as const, isEnabled: () => true, getCompactionMinimum: () => 200_000 };
+    const deps = requestDeps(manager);
     recordCompactionRequest(deps, SESSION, { userAsked: true });
     expect(state.request).toEqual({ userAsked: true });
     recordCompactionRequest(deps, SESSION, { userAsked: false });
@@ -119,34 +129,15 @@ describe("recordCompactionRequest", () => {
 
   it("refuses a harness that cannot compact, and records nothing (req 7)", () => {
     const { manager, state } = makeSessionManager(undefined, "antigravity");
-    let thrown: unknown;
-    try {
-      recordCompactionRequest(
-        { sessionManager: manager, defaultAgentId: "claude", isEnabled: () => true, getCompactionMinimum: () => 200_000 },
-        SESSION,
-        { note: "x" },
-      );
-    } catch (err) {
-      thrown = err;
-    }
-    expect((thrown as ServiceError).statusCode).toBe(409);
+    expect(() => recordCompactionRequest(requestDeps(manager), SESSION, { note: "x" }))
+      .toThrow(expect.objectContaining({ statusCode: 409 }));
     expect(state.request).toBeUndefined();
   });
 
   it("is refused while the setting is off, its default, and names the setting (req 11)", () => {
     const { manager, state } = makeSessionManager();
-    let thrown: unknown;
-    try {
-      recordCompactionRequest(
-        { sessionManager: manager, defaultAgentId: "claude", isEnabled: () => false, getCompactionMinimum: () => 200_000 },
-        SESSION,
-        { note: "x" },
-      );
-    } catch (err) {
-      thrown = err;
-    }
-    expect((thrown as ServiceError).statusCode).toBe(403);
-    expect((thrown as ServiceError).message).toBe(AGENT_COMPACTION_OFF);
+    expect(() => recordCompactionRequest(requestDeps(manager, { isEnabled: () => false }), SESSION, { note: "x" }))
+      .toThrow(expect.objectContaining({ statusCode: 403, message: AGENT_COMPACTION_OFF }));
     expect(AGENT_COMPACTION_OFF).toContain("advanced.agentCompaction");
     expect(GLOBAL_SETTINGS["advanced.agentCompaction"].type.read(undefined)).toBe(false);
     expect(state.request).toBeUndefined();
@@ -154,14 +145,14 @@ describe("recordCompactionRequest", () => {
 
   it("refuses an unknown session and non-text fields", () => {
     const { manager } = makeSessionManager();
-    const deps = { sessionManager: manager, defaultAgentId: "claude" as const, isEnabled: () => true, getCompactionMinimum: () => 200_000 };
+    const deps = requestDeps(manager);
     expect(() => recordCompactionRequest(deps, "other", {})).toThrow(expect.objectContaining({ statusCode: 404 }));
     expect(() => recordCompactionRequest(deps, SESSION, { note: 42 })).toThrow(ServiceError);
   });
 
   it("stores long instructions and a long note whole", () => {
     const { manager, state } = makeSessionManager();
-    const deps = { sessionManager: manager, defaultAgentId: "claude" as const, isEnabled: () => true, getCompactionMinimum: () => 200_000 };
+    const deps = requestDeps(manager);
     const long = "x".repeat(50_000);
     recordCompactionRequest(deps, SESSION, { instructions: long, note: long });
     expect(state.request).toEqual({ instructions: long, note: long });

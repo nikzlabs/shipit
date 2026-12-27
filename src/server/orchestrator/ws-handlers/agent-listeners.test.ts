@@ -65,24 +65,52 @@ function expectOpsSafeLogs(d: AgentListenerDeps, count: number): void {
   expect(lines.filter((line) => !isOpsSafeLine(line))).toEqual([]);
 }
 
+const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+
+type ListenerOpts = Partial<Parameters<typeof wireAgentListeners>[3]>;
+
+const wiredRunners: SessionRunner[] = [];
+
+afterEach(() => {
+  for (const runner of wiredRunners.splice(0)) runner.dispose({ force: true });
+});
+
+function wireListeners({
+  agentId = "codex", runnerAgentId = "codex", d = deps(), opts, running = false,
+}: {
+  agentId?: AgentProcess["agentId"];
+  runnerAgentId?: AgentProcess["agentId"];
+  d?: AgentListenerDeps;
+  opts?: ListenerOpts;
+  running?: boolean;
+} = {}) {
+  const agent = new FakeAgent(agentId);
+  const runner = new SessionRunner({
+    sessionId: "session-1",
+    sessionDir: "/tmp/session-1",
+    defaultAgentId: runnerAgentId,
+  });
+  wiredRunners.push(runner);
+  if (running) runner.running = true;
+  const emitted: any[] = [];
+  runner.on("message", (msg) => emitted.push(msg));
+  wireAgentListeners(agent as unknown as AgentProcess, runner, d, {
+    capturedSessionId: "session-1",
+    isNewSession: false,
+    persistUserMessage: vi.fn(),
+    ...opts,
+  });
+  return { agent, runner, d, emitted };
+}
+
 describe("wireAgentListeners", () => {
   it.each(["codex", "opencode"] as const)("attributes %s quota telemetry to the credential route captured for the turn", (agentId) => {
-    const agent = new FakeAgent(agentId);
-    const runner = new SessionRunner({
-      sessionId: "session-1",
-      sessionDir: "/tmp/session-1",
-      defaultAgentId: "codex",
-    });
     const d = deps();
     const session = { providerRouteId: "acct-old" };
     d.sessionManager.get = vi.fn(() => session) as never;
     d.recordAgentRateLimits = vi.fn();
-
-    wireAgentListeners(agent as unknown as AgentProcess, runner, d, {
-      capturedSessionId: "session-1",
-      getCapturedRouteId: () => "acct-old",
-      isNewSession: false,
-      persistUserMessage: vi.fn(),
+    const { agent } = wireListeners({
+      agentId, runnerAgentId: "codex", d, opts: { getCapturedRouteId: () => "acct-old" },
     });
 
     session.providerRouteId = "acct-new";
@@ -100,24 +128,10 @@ describe("wireAgentListeners", () => {
       "session-1",
       "acct-old",
     );
-    runner.dispose({ force: true });
   });
 
   it("records the turn's credential route even when the result carries no usage telemetry (docs/260-turn-level-account-routing req 10)", () => {
-    const agent = new FakeAgent();
-    const runner = new SessionRunner({
-      sessionId: "session-1",
-      sessionDir: "/tmp/session-1",
-      defaultAgentId: "codex",
-    });
-    const d = deps();
-
-    wireAgentListeners(agent as unknown as AgentProcess, runner, d, {
-      capturedSessionId: "session-1",
-      getCapturedRouteId: () => "acct-a",
-      isNewSession: false,
-      persistUserMessage: vi.fn(),
-    });
+    const { agent, d } = wireListeners({ opts: { getCapturedRouteId: () => "acct-a" } });
 
     agent.emit("event", {
       type: "agent_result",
@@ -129,7 +143,6 @@ describe("wireAgentListeners", () => {
       "session-1", 0, 0, undefined, undefined,
       expect.objectContaining({ credentialRouteId: "acct-a" }),
     );
-    runner.dispose({ force: true });
   });
 
   describe("the idle-compaction anchor (docs/333-idle-compaction)", () => {
@@ -138,15 +151,7 @@ describe("wireAgentListeners", () => {
     function wire(opts: { compactionTurn?: boolean; maintenanceTurn?: boolean; anchorUnknown?: boolean } = {}) {
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(new Date("2026-10-19T10:00:00.000Z"));
-      const agent = new FakeAgent("claude");
-      const runner = new SessionRunner({ sessionId: "session-1", sessionDir: "/tmp/session-1", defaultAgentId: "claude" });
-      const d = deps();
-      wireAgentListeners(agent as unknown as AgentProcess, runner, d, {
-        capturedSessionId: "session-1",
-        isNewSession: false,
-        persistUserMessage: vi.fn(),
-        ...opts,
-      });
+      const { agent, runner, d } = wireListeners({ agentId: "claude", runnerAgentId: "claude", opts });
       const toolResult = (parentToolUseId?: string): void => {
         agent.emit("event", {
           type: "agent_tool_result",
@@ -165,7 +170,7 @@ describe("wireAgentListeners", () => {
     }
 
     it("anchors on the last tool result, a subagent's included, and writes the cache lifetime", () => {
-      const { runner, toolResult, result, recorded } = wire();
+      const { toolResult, result, recorded } = wire();
       const start = Date.now();
       vi.setSystemTime(start + 60_000);
       toolResult();
@@ -178,35 +183,30 @@ describe("wireAgentListeners", () => {
         cacheAnchorAt: start + 90_000,
         cacheTtl: "1h",
       });
-      runner.dispose({ force: true });
     });
 
     it("anchors on the turn's start when it had no tool result", () => {
-      const { runner, result, recorded } = wire();
+      const { result, recorded } = wire();
       const start = Date.now();
       vi.setSystemTime(start + 300_000);
       result();
       expect(recorded()?.cacheAnchorAt).toBe(start);
-      runner.dispose({ force: true });
     });
 
     it("writes no anchor for a compaction turn, nor for a turn that read nothing", () => {
       const compaction = wire({ compactionTurn: true });
       compaction.result();
       expect(compaction.recorded()?.cacheAnchorAt).toBeUndefined();
-      compaction.runner.dispose({ force: true });
 
       const refused = wire();
       refused.result({ input: 0, output: 0, cacheRead: 0 });
       expect(refused.recorded()?.cacheAnchorAt).toBeUndefined();
-      refused.runner.dispose({ force: true });
     });
 
     it("writes no anchor for a turn adopted after a restart, whose events are replayed", () => {
-      const { runner, result, recorded } = wire({ anchorUnknown: true });
+      const { result, recorded } = wire({ anchorUnknown: true });
       result();
       expect(recorded()?.cacheAnchorAt).toBeUndefined();
-      runner.dispose({ force: true });
     });
 
     it("a silent compaction leaves the session's last use and its last turn's error state alone", () => {
@@ -216,19 +216,10 @@ describe("wireAgentListeners", () => {
       expect(d.sessionManager.touchUnlessResolved).not.toHaveBeenCalled();
       expect(d.sessionManager.setLastTurnErrored).not.toHaveBeenCalled();
       expect(runner.lastTurnErrored).toBe(true);
-      runner.dispose({ force: true });
     });
   });
 
   it("prices a subscription turn's long prompts the same live as on reload (docs/329-tiered-model-pricing)", () => {
-    const agent = new FakeAgent("claude");
-    const runner = new SessionRunner({
-      sessionId: "session-1",
-      sessionDir: "/tmp/session-1",
-      defaultAgentId: "claude",
-    });
-    const emitted: { type: string; turn?: { atApiRatesUsd?: number } }[] = [];
-    runner.on("message", (msg) => emitted.push(msg as (typeof emitted)[number]));
     const db = new DatabaseManager(":memory:");
     const usageManager = new UsageManager(db);
     const d = { ...deps(), usageManager };
@@ -238,11 +229,7 @@ describe("wireAgentListeners", () => {
       billingMode: "sub",
     })) as never;
 
-    wireAgentListeners(agent as unknown as AgentProcess, runner, d, {
-      capturedSessionId: "session-1",
-      isNewSession: false,
-      persistUserMessage: vi.fn(),
-    });
+    const { agent, runner, emitted } = wireListeners({ agentId: "claude", runnerAgentId: "claude", d });
     agent.emit("event", {
       type: "agent_result",
       status: "success",
@@ -266,39 +253,17 @@ describe("wireAgentListeners", () => {
     ["opencode2", "key", "gpt-6.1-sol", 1_050_000],
     ["codex", "sub", "gpt-6.1-sol", 1_050_000],
   ] as const)("starts a %s turn on openai:%s with %s at the input its route allows", (agentId, billingMode, model, expected) => {
-    const agent = new FakeAgent(agentId);
-    const runner = new SessionRunner({ sessionId: "session-1", sessionDir: "/tmp/session-1", defaultAgentId: agentId });
-    const emitted: { type: string; contextWindowTokens?: number }[] = [];
-    runner.on("message", (msg) => emitted.push(msg as (typeof emitted)[number]));
     const d = deps();
     d.sessionManager.get = vi.fn(() => ({ model, serviceId: "openai", billingMode })) as never;
 
-    wireAgentListeners(agent as unknown as AgentProcess, runner, d, {
-      capturedSessionId: "session-1",
-      isNewSession: false,
-      persistUserMessage: vi.fn(),
-    });
+    const { agent, emitted } = wireListeners({ agentId, runnerAgentId: agentId, d });
     agent.emit("event", { type: "agent_init", agentId, sessionId: "session-1", model } satisfies AgentEvent);
 
     expect(emitted.find((m) => m.type === "model_info")?.contextWindowTokens).toBe(expected);
-    runner.dispose({ force: true });
   });
 
   it("keeps Codex stream-completion events internal so live text is not duplicated", () => {
-    const agent = new FakeAgent();
-    const runner = new SessionRunner({
-      sessionId: "session-1",
-      sessionDir: "/tmp/session-1",
-      defaultAgentId: "codex",
-    });
-    const emitted: unknown[] = [];
-    runner.on("message", (msg) => emitted.push(msg));
-
-    wireAgentListeners(agent as unknown as AgentProcess, runner, deps(), {
-      capturedSessionId: "session-1",
-      isNewSession: false,
-      persistUserMessage: vi.fn(),
-    });
+    const { agent, runner, emitted } = wireListeners();
 
     agent.emit("event", {
       type: "agent_assistant",
@@ -321,106 +286,73 @@ describe("wireAgentListeners", () => {
     expect(runner.turnSummary).toBe("Hello world");
     expect(runner.accumulatedText).toBe("Hello");
     expect(runner.getTurnEventBuffer()).toHaveLength(1);
-
-    runner.dispose({ force: true });
   });
 
   describe("marking a supplied secret auth_failed on the surface path (planning#358)", () => {
     function wireForAuthFailure(routeKind: "reserved" | "account") {
-      const agent = new FakeAgent();
-      const runner = new SessionRunner({
-        sessionId: "session-1",
-        sessionDir: "/tmp/session-1",
-        defaultAgentId: "claude",
-      });
       const d = deps();
       d.sessionManager.get = vi.fn(() => ({ agentId: "claude" })) as never;
       const marked: string[] = [];
       d.markCredentialRouteAuthFailed = (id) => { marked.push(id); };
-      wireAgentListeners(agent as unknown as AgentProcess, runner, d, {
-        capturedSessionId: "session-1",
-        getCapturedRouteId: () => "cred_a",
-        getCapturedRouteKind: () => routeKind,
-        isNewSession: false,
-        persistUserMessage: vi.fn(),
+      const { agent } = wireListeners({
+        runnerAgentId: "claude",
+        d,
+        opts: { getCapturedRouteId: () => "cred_a", getCapturedRouteKind: () => routeKind },
       });
-      return { agent, runner, marked };
+      return { agent, marked };
     }
 
     it("marks a metered key route, which `recoverAuth` can never reach", () => {
-      const { agent, runner, marked } = wireForAuthFailure("reserved");
+      const { agent, marked } = wireForAuthFailure("reserved");
       agent.emit("auth_required");
       expect(marked).toEqual(["cred_a"]);
-      runner.dispose({ force: true });
     });
 
     it("leaves an account route to its own sign-in flow", () => {
-      const { agent, runner, marked } = wireForAuthFailure("account");
+      const { agent, marked } = wireForAuthFailure("account");
       agent.emit("auth_required");
       expect(marked).toEqual([]);
-      runner.dispose({ force: true });
     });
   });
 
   describe("clearing a credential's auth_failed on a real result (planning#358)", () => {
     function wireForResult(routeId: string | undefined) {
-      const agent = new FakeAgent();
-      const runner = new SessionRunner({
-        sessionId: "session-1",
-        sessionDir: "/tmp/session-1",
-        defaultAgentId: "codex",
-      });
       const d = deps();
       d.sessionManager.get = vi.fn(() => ({})) as never;
       const cleared: string[] = [];
       d.clearCredentialRouteAuthFailed = (id) => { cleared.push(id); };
-      wireAgentListeners(agent as unknown as AgentProcess, runner, d, {
-        capturedSessionId: "session-1",
-        ...(routeId ? { getCapturedRouteId: () => routeId } : {}),
-        isNewSession: false,
-        persistUserMessage: vi.fn(),
-      });
-      return { agent, runner, cleared };
+      const { agent } = wireListeners({ d, opts: routeId ? { getCapturedRouteId: () => routeId } : {} });
+      return { agent, cleared };
     }
 
     it("clears the route the turn authenticated with — proof by use", () => {
-      const { agent, runner, cleared } = wireForResult("cred_a");
+      const { agent, cleared } = wireForResult("cred_a");
       agent.emit("event", { type: "agent_result" } as AgentEvent);
       expect(cleared).toEqual(["cred_a"]);
-      runner.dispose({ force: true });
     });
 
     it("clears even when the result carries an error", () => {
-      const { agent, runner, cleared } = wireForResult("cred_a");
+      const { agent, cleared } = wireForResult("cred_a");
       agent.emit("event", { type: "agent_result", error: "API Error: 500" } as AgentEvent);
       expect(cleared).toEqual(["cred_a"]);
-      runner.dispose({ force: true });
     });
 
     it("does not clear when the same turn already failed authentication", () => {
-      const { agent, runner, cleared } = wireForResult("cred_a");
+      const { agent, cleared } = wireForResult("cred_a");
       agent.emit("auth_required");
       agent.emit("event", { type: "agent_result", error: "401" } as AgentEvent);
       expect(cleared).toEqual([]);
-      runner.dispose({ force: true });
     });
 
     it("clears nothing when the turn captured no route", () => {
-      const { agent, runner, cleared } = wireForResult(undefined);
+      const { agent, cleared } = wireForResult(undefined);
       agent.emit("event", { type: "agent_result" } as AgentEvent);
       expect(cleared).toEqual([]);
-      runner.dispose({ force: true });
     });
   });
 
   describe("hard-exhaustion detection on agent_result (docs/150-multiple-provider-subscriptions req 7)", () => {
     function wireForResult() {
-      const agent = new FakeAgent();
-      const runner = new SessionRunner({
-        sessionId: "session-1",
-        sessionDir: "/tmp/session-1",
-        defaultAgentId: "codex",
-      });
       const d = deps();
       const session = { providerRouteId: "acct-old" };
       d.sessionManager.get = vi.fn(() => session) as never;
@@ -428,17 +360,12 @@ describe("wireAgentListeners", () => {
       d.markSessionAccountExhausted = (sessionId, until, routeId) => {
         marked.push({ sessionId, until, routeId });
       };
-      wireAgentListeners(agent as unknown as AgentProcess, runner, d, {
-        capturedSessionId: "session-1",
-        getCapturedRouteId: () => "acct-old",
-        isNewSession: false,
-        persistUserMessage: vi.fn(),
-      });
+      const { agent, runner } = wireListeners({ d, opts: { getCapturedRouteId: () => "acct-old" } });
       return { agent, runner, marked, session };
     }
 
     it("benches the session's account until the reset the provider named", () => {
-      const { agent, runner, marked, session } = wireForResult();
+      const { agent, marked, session } = wireForResult();
       const resetAt = new Date(Date.now() + 3_600_000).toISOString();
 
       session.providerRouteId = "acct-new";
@@ -453,29 +380,26 @@ describe("wireAgentListeners", () => {
         until: Date.parse(resetAt),
         routeId: "acct-old",
       }]);
-      runner.dispose({ force: true });
     });
 
     it("leaves the account alone for an ordinary turn failure", () => {
-      const { agent, runner, marked } = wireForResult();
+      const { agent, marked } = wireForResult();
 
       agent.emit("event", { type: "agent_result", error: "API Error: 500" } as AgentEvent);
 
       expect(marked).toEqual([]);
-      runner.dispose({ force: true });
     });
 
     it("does not bench anything on a clean result", () => {
-      const { agent, runner, marked } = wireForResult();
+      const { agent, marked } = wireForResult();
 
       agent.emit("event", { type: "agent_result" } as AgentEvent);
 
       expect(marked).toEqual([]);
-      runner.dispose({ force: true });
     });
 
     it("benches the account when the limit arrives as assistant text on a success turn", () => {
-      const { agent, runner, marked } = wireForResult();
+      const { agent, marked } = wireForResult();
       const now = Date.now();
 
       agent.emit("event", {
@@ -487,7 +411,6 @@ describe("wireAgentListeners", () => {
       expect(marked).toHaveLength(1);
       expect(marked[0]!.sessionId).toBe("session-1");
       expect(marked[0]!.until).toBeGreaterThan(now);
-      runner.dispose({ force: true });
     });
 
     it("promotes a text-detected exhaustion to a failed turn", () => {
@@ -501,7 +424,6 @@ describe("wireAgentListeners", () => {
       agent.emit("event", { type: "agent_result", status: "success" } as AgentEvent);
 
       expect(runner.lastTurnErrored).toBe(true);
-      runner.dispose({ force: true });
     });
 
     it("leaves an ordinary success turn marked as a success", () => {
@@ -515,11 +437,10 @@ describe("wireAgentListeners", () => {
       agent.emit("event", { type: "agent_result", status: "success" } as AgentEvent);
 
       expect(runner.lastTurnErrored).toBe(false);
-      runner.dispose({ force: true });
     });
 
     it("leaves the account alone when a success turn's text is ordinary", () => {
-      const { agent, runner, marked } = wireForResult();
+      const { agent, marked } = wireForResult();
 
       agent.emit("event", {
         type: "agent_assistant",
@@ -528,7 +449,6 @@ describe("wireAgentListeners", () => {
       agent.emit("event", { type: "agent_result" } as AgentEvent);
 
       expect(marked).toEqual([]);
-      runner.dispose({ force: true });
     });
   });
 
@@ -545,28 +465,12 @@ describe("wireAgentListeners", () => {
       isError: true,
     };
 
-    function wire(
-      d = deps(),
-      extraOpts: Partial<Parameters<typeof wireAgentListeners>[3]> = {},
-    ) {
-      const agent = new FakeAgent();
-      const runner = new SessionRunner({
-        sessionId: "session-1",
-        sessionDir: "/tmp/session-1",
-        defaultAgentId: "codex",
-      });
-      runner.running = true;
-      wireAgentListeners(agent as unknown as AgentProcess, runner, d, {
-        capturedSessionId: "session-1",
-        isNewSession: false,
-        persistUserMessage: vi.fn(),
-        ...extraOpts,
-      });
-      return { agent, runner, d };
+    function wire(d?: AgentListenerDeps, opts?: ListenerOpts) {
+      return wireListeners({ d, running: true, opts });
     }
 
     it("records a persisted, finalized error row for a CLI startup death", () => {
-      const { agent, runner, d } = wire();
+      const { agent, d } = wire();
 
       agent.emit("event", startupDeath);
 
@@ -575,13 +479,12 @@ describe("wireAgentListeners", () => {
       const finalRows = calls[calls.length - 1][1] as unknown[];
       expect(finalRows).toContainEqual(expect.objectContaining(errorRow));
       expect(d.chatHistoryManager.finalizeInProgress).toHaveBeenCalledWith("session-1");
-      runner.dispose({ force: true });
     });
 
     it("the error row survives a reload — real history round-trip", () => {
       const d = deps();
       d.chatHistoryManager = new ChatHistoryManager(new DatabaseManager(":memory:")) as never;
-      const { agent, runner } = wire(d);
+      const { agent } = wire(d);
 
       agent.emit("event", startupDeath);
 
@@ -589,11 +492,10 @@ describe("wireAgentListeners", () => {
       const row = loaded.find((m) => m.isError);
       expect(row).toMatchObject(errorRow);
       expect(row?.inProgress).toBeUndefined();
-      runner.dispose({ force: true });
     });
 
     it("adds no row when the turn streamed visible content", () => {
-      const { agent, runner, d } = wire();
+      const { agent, d } = wire();
 
       agent.emit("event", {
         type: "agent_assistant",
@@ -610,11 +512,10 @@ describe("wireAgentListeners", () => {
       const finalRows = calls[calls.length - 1][1] as { isError?: boolean }[];
       expect(finalRows.some((m) => m.isError)).toBe(false);
       expect(d.chatHistoryManager.append).not.toHaveBeenCalled();
-      runner.dispose({ force: true });
     });
 
     it("adds no row when the same turn already failed authentication", () => {
-      const { agent, runner, d } = wire();
+      const { agent, d } = wire();
 
       agent.emit("auth_required");
       agent.emit("event", startupDeath);
@@ -622,11 +523,10 @@ describe("wireAgentListeners", () => {
       const calls = (d.chatHistoryManager.replaceInProgress as ReturnType<typeof vi.fn>).mock.calls;
       const rows = calls.flatMap((c) => c[1] as { isError?: boolean; text?: string }[]);
       expect(rows.filter((m) => m.isError && m.text === errorRow.text)).toHaveLength(0);
-      runner.dispose({ force: true });
     });
 
     it("adds no row for a quota refusal — the failover owns that turn's outcome", () => {
-      const { agent, runner, d } = wire();
+      const { agent, d } = wire();
 
       agent.emit("event", {
         type: "agent_result",
@@ -639,28 +539,20 @@ describe("wireAgentListeners", () => {
       const rows = calls.flatMap((c) => c[1] as { isError?: boolean }[]);
       expect(rows.some((m) => m.isError)).toBe(false);
       expect(d.chatHistoryManager.append).not.toHaveBeenCalled();
-      runner.dispose({ force: true });
     });
 
     it("DOES add a row for a quota refusal on a metered key, which never fails over", () => {
-      const d = deps();
-      const agent = new FakeAgent();
-      const runner = new SessionRunner({
-        sessionId: "session-1",
-        sessionDir: "/tmp/session-1",
-        defaultAgentId: "grok",
-      });
-      runner.running = true;
-      wireAgentListeners(agent as unknown as AgentProcess, runner, d, {
-        capturedSessionId: "session-1",
-        isNewSession: false,
-        persistUserMessage: vi.fn(),
-        getCapturedRoutePolicy: () => ({
-          billingMode: "key",
-          serviceId: "xai",
-          stopsOnFailure: true,
-          vendorOwnedRecovery: true,
-        }),
+      const { agent, d } = wireListeners({
+        runnerAgentId: "grok",
+        running: true,
+        opts: {
+          getCapturedRoutePolicy: () => ({
+            billingMode: "key",
+            serviceId: "xai",
+            stopsOnFailure: true,
+            vendorOwnedRecovery: true,
+          }),
+        },
       });
 
       // Grok CLI capture against a local recorder returning 429.
@@ -677,11 +569,10 @@ describe("wireAgentListeners", () => {
       const calls = (d.chatHistoryManager.replaceInProgress as ReturnType<typeof vi.fn>).mock.calls;
       const rows = calls.flatMap((c) => c[1] as { isError?: boolean; text?: string }[]);
       expect(rows.some((m) => m.isError && m.text === `Error: ${refusal}`)).toBe(true);
-      runner.dispose({ force: true });
     });
 
     it("DOES add a row for a quota refusal on a CLI-started turn, which never re-dispatches", () => {
-      const { agent, runner, d } = wire(undefined, {
+      const { agent, d } = wire(undefined, {
         isServingAdoptedTurn: () => true,
       });
 
@@ -696,7 +587,6 @@ describe("wireAgentListeners", () => {
       const calls = (d.chatHistoryManager.replaceInProgress as ReturnType<typeof vi.fn>).mock.calls;
       const rows = calls.flatMap((c) => c[1] as { isError?: boolean; text?: string }[]);
       expect(rows.some((m) => m.isError && m.text === `Error: ${refusal}`)).toBe(true);
-      runner.dispose({ force: true });
     });
 
     it("adds no row for a user-interrupted turn", () => {
@@ -708,12 +598,9 @@ describe("wireAgentListeners", () => {
       const calls = (d.chatHistoryManager.replaceInProgress as ReturnType<typeof vi.fn>).mock.calls;
       const rows = calls.flatMap((c) => c[1] as { isError?: boolean }[]);
       expect(rows.some((m) => m.isError)).toBe(false);
-      runner.dispose({ force: true });
     });
 
     describe("only the first writer records a terminal error row", () => {
-      const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
-
       function errorTexts(d: AgentListenerDeps): string[] {
         const appended = (d.chatHistoryManager.append as ReturnType<typeof vi.fn>).mock.calls
           .map((c) => c[1] as { isError?: boolean; text?: string });
@@ -726,7 +613,7 @@ describe("wireAgentListeners", () => {
         const d = deps();
         const history = new ChatHistoryManager(new DatabaseManager(":memory:"));
         d.chatHistoryManager = history as never;
-        const { agent, runner } = wire(d);
+        const { agent } = wire(d);
 
         agent.emit("error", new Error("spawn ENOENT"));
         await tick();
@@ -735,25 +622,22 @@ describe("wireAgentListeners", () => {
         const rows = history.load("session-1").filter((m) => m.isError);
         expect(rows).toHaveLength(1);
         expect(rows[0]!.text).toBe("Error: spawn ENOENT");
-        runner.dispose({ force: true });
       });
 
       it("the result row wins when it lands first, and a late `error` stands down", async () => {
-        const { agent, runner, d } = wire();
+        const { agent, d } = wire();
 
         agent.emit("event", startupDeath);
         agent.emit("error", new Error("spawn ENOENT"));
         await tick();
 
         expect(errorTexts(d)).toEqual([errorRow.text]);
-        runner.dispose({ force: true });
       });
     });
   });
 
   describe("a steer that never reached the CLI is re-queued with its origin", () => {
     const origin = { sessionId: "parent-1", sessionTitle: "Parent", relation: "parent" as const };
-    const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
     function wireWithSteers() {
       const agent = new FakeAgent();
@@ -865,30 +749,8 @@ describe("wireAgentListeners", () => {
   });
 
   describe("blocked-turn errors (docs/150-multiple-provider-subscriptions req 13)", () => {
-    function wireForError() {
-      const agent = new FakeAgent();
-      const runner = new SessionRunner({
-        sessionId: "session-1",
-        sessionDir: "/tmp/session-1",
-        defaultAgentId: "codex",
-      });
-      runner.running = true;
-      const emitted: { type?: string; message?: string }[] = [];
-      runner.on("message", (msg) => emitted.push(msg as { type?: string; message?: string }));
-      const d = deps();
-      d.chatHistoryManager.append = vi.fn() as never;
-      wireAgentListeners(agent as unknown as AgentProcess, runner, d, {
-        capturedSessionId: "session-1",
-        isNewSession: false,
-        persistUserMessage: vi.fn(),
-      });
-      return { agent, runner, emitted, d };
-    }
-
-    const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
-
     it("surfaces the routing message verbatim and persists it as the turn's error", async () => {
-      const { agent, runner, emitted, d } = wireForError();
+      const { agent, runner, emitted, d } = wireListeners({ running: true });
       const blocked = new ProviderRouteUnavailableError("claude", {
         reason: "all_exhausted",
         earliestResetAt: "2026-08-01T14:30:00.000Z",
@@ -908,11 +770,10 @@ describe("wireAgentListeners", () => {
       });
       expect(runner.running).toBe(false);
       expect(runner.lastTurnErrored).toBe(true);
-      runner.dispose({ force: true });
     });
 
     it("still frames a genuine process crash as an agent process error", async () => {
-      const { agent, runner, emitted, d } = wireForError();
+      const { agent, emitted, d } = wireListeners({ running: true });
 
       agent.emit("error", new Error("spawn ENOENT"));
       await tick();
@@ -926,13 +787,10 @@ describe("wireAgentListeners", () => {
         isError: true,
         noticeId: expect.any(String),
       });
-      runner.dispose({ force: true });
     });
   });
 
   describe("auth_required auto-recovery (docs/179)", () => {
-    const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
-
     function wireAuth(extra: {
       willRecoverAuth?: () => boolean;
       recoverAuth?: () => Promise<boolean>;
@@ -943,27 +801,12 @@ describe("wireAgentListeners", () => {
       getCapturedRouteKind?: () => "account" | "reserved" | "string" | undefined;
     }) {
       const { session, onAgentAuthRequired, markSessionAccountExhausted, ...opts } = extra;
-      const agent = new FakeAgent();
-      const killSpy = vi.spyOn(agent, "kill");
-      const runner = new SessionRunner({
-        sessionId: "session-1",
-        sessionDir: "/tmp/session-1",
-        defaultAgentId: "codex",
-      });
-      runner.running = true;
-      const emitted: { type?: string }[] = [];
-      runner.on("message", (msg) => emitted.push(msg as { type?: string }));
       const d = deps();
       if (onAgentAuthRequired) d.onAgentAuthRequired = onAgentAuthRequired as never;
       if (markSessionAccountExhausted) d.markSessionAccountExhausted = markSessionAccountExhausted;
       d.sessionManager.get = vi.fn(() => ({ agentId: "codex", ...session })) as never;
-      const extraOpts = opts;
-      wireAgentListeners(agent as unknown as AgentProcess, runner, d, {
-        capturedSessionId: "session-1",
-        isNewSession: false,
-        persistUserMessage: vi.fn(),
-        ...extraOpts,
-      });
+      const { agent, runner, emitted } = wireListeners({ d, running: true, opts });
+      const killSpy = vi.spyOn(agent, "kill");
       return { agent, killSpy, runner, emitted, d };
     }
 
@@ -981,7 +824,6 @@ describe("wireAgentListeners", () => {
       expect(recoverAuth).toHaveBeenCalledTimes(1);
       expect(emitted.find((m) => m.type === "auth_required")).toBeUndefined();
       expect(runner.running).toBe(true);
-      runner.dispose({ force: true });
     });
 
     it("surfaces a re-auth error pointing to Settings (no OAuth popup) when the heal fails", async () => {
@@ -1002,7 +844,7 @@ describe("wireAgentListeners", () => {
     });
 
     it("reports the turn as stopped when recovery rejects before it settled the turn", async () => {
-      const { agent, runner, emitted, d } = wireAuth({
+      const { agent, emitted, d } = wireAuth({
         willRecoverAuth: () => true,
         recoverAuth: vi.fn().mockRejectedValue(new Error("route lookup failed")),
       });
@@ -1012,7 +854,6 @@ describe("wireAgentListeners", () => {
 
       expect(emitted).toContainEqual(expect.objectContaining({ type: "session_status", running: false }));
       expect(d.sseBroadcast).toHaveBeenCalledWith("session_agent_finished", { sessionId: "session-1" });
-      runner.dispose({ force: true });
     });
 
     it("surfaces a re-auth error when no recovery hooks are wired", async () => {
@@ -1026,11 +867,10 @@ describe("wireAgentListeners", () => {
       expect(err).toBeDefined();
       expect(err?.message).toContain("Settings");
       expect(runner.running).toBe(false);
-      runner.dispose({ force: true });
     });
 
     it("PERSISTS the re-auth notice into chat history, finalized", async () => {
-      const { agent, runner, d } = wireAuth({});
+      const { agent, d } = wireAuth({});
 
       agent.emit("auth_required");
       await tick();
@@ -1045,11 +885,10 @@ describe("wireAgentListeners", () => {
       );
       expect(d.chatHistoryManager.replaceInProgress).toHaveBeenCalledWith("session-1", expect.any(Array));
       expect(d.chatHistoryManager.finalizeInProgress).toHaveBeenCalledWith("session-1");
-      runner.dispose({ force: true });
     });
 
     it("persists the notice on the failed-heal path too", async () => {
-      const { agent, runner, d } = wireAuth({
+      const { agent, d } = wireAuth({
         willRecoverAuth: () => true,
         recoverAuth: vi.fn().mockResolvedValue(false),
       });
@@ -1062,7 +901,6 @@ describe("wireAgentListeners", () => {
         "session-1",
         expect.objectContaining({ isError: true, text: `Error: ${AGENT_NOT_AUTHENTICATED_MESSAGE}` }),
       );
-      runner.dispose({ force: true });
     });
 
     it("records nothing extra on the quiet heal path (the turn is being retried)", async () => {
@@ -1076,7 +914,6 @@ describe("wireAgentListeners", () => {
 
       expect(runner.recordedCards).toHaveLength(0);
       expect(d.chatHistoryManager.finalizeInProgress).not.toHaveBeenCalled();
-      runner.dispose({ force: true });
     });
 
     describe("a key-authenticated service never enters re-auth (docs/252 req 12)", () => {
@@ -1102,22 +939,20 @@ describe("wireAgentListeners", () => {
         expect(willRecoverAuth).not.toHaveBeenCalled();
         expect(recoverAuth).not.toHaveBeenCalled();
         expect(runner.running).toBe(false);
-        runner.dispose({ force: true });
       });
 
       it("does not nudge the vendor's OAuth refresher", async () => {
         const onAgentAuthRequired = vi.fn();
-        const { agent, runner } = wireAuth({ onAgentAuthRequired, session: keySession });
+        const { agent } = wireAuth({ onAgentAuthRequired, session: keySession });
 
         agent.emit("auth_required");
         await tick();
 
         expect(onAgentAuthRequired).not.toHaveBeenCalled();
-        runner.dispose({ force: true });
       });
 
       it("stops and says so — naming the service, not a sign-in", async () => {
-        const { agent, runner, d } = wireAuth({ session: keySession });
+        const { agent, d } = wireAuth({ session: keySession });
 
         agent.emit("auth_required");
         await tick();
@@ -1128,12 +963,11 @@ describe("wireAgentListeners", () => {
         expect(appended?.text).toContain("DeepSeek");
         expect(appended?.text).toContain("Settings → Model providers");
         expect(appended?.text).not.toContain("sign in");
-        runner.dispose({ force: true });
       });
 
       it("still nudges the refresher for the harness vendor's OWN subscription", async () => {
         const onAgentAuthRequired = vi.fn();
-        const { agent, runner } = wireAuth({
+        const { agent } = wireAuth({
           onAgentAuthRequired,
           session: {
             serviceId: "openai",
@@ -1149,7 +983,6 @@ describe("wireAgentListeners", () => {
         await tick();
 
         expect(onAgentAuthRequired).toHaveBeenCalledWith("codex");
-        runner.dispose({ force: true });
       });
     });
 
@@ -1165,7 +998,7 @@ describe("wireAgentListeners", () => {
 
       it("benches the credential so the next turn fails over", async () => {
         const markSessionAccountExhausted = vi.fn();
-        const { agent, runner } = wireAuth({
+        const { agent } = wireAuth({
           markSessionAccountExhausted,
           session: glmSession,
           getCapturedRouteId: () => "cred_a",
@@ -1176,12 +1009,11 @@ describe("wireAgentListeners", () => {
         await tick();
 
         expect(markSessionAccountExhausted).toHaveBeenCalledWith("session-1", expect.any(Number), "cred_a");
-        runner.dispose({ force: true });
       });
 
       it("never benches a metered key", async () => {
         const markSessionAccountExhausted = vi.fn();
-        const { agent, runner } = wireAuth({
+        const { agent } = wireAuth({
           markSessionAccountExhausted,
           session: {
             serviceId: "deepseek",
@@ -1197,13 +1029,12 @@ describe("wireAgentListeners", () => {
         await tick();
 
         expect(markSessionAccountExhausted).not.toHaveBeenCalled();
-        runner.dispose({ force: true });
       });
 
       it("neither heals nor nudges the harness vendor", async () => {
         const willRecoverAuth = vi.fn(() => true);
         const onAgentAuthRequired = vi.fn();
-        const { agent, runner } = wireAuth({
+        const { agent } = wireAuth({
           willRecoverAuth,
           recoverAuth: vi.fn().mockResolvedValue(true),
           onAgentAuthRequired,
@@ -1215,11 +1046,10 @@ describe("wireAgentListeners", () => {
 
         expect(willRecoverAuth).not.toHaveBeenCalled();
         expect(onAgentAuthRequired).not.toHaveBeenCalled();
-        runner.dispose({ force: true });
       });
 
       it("says the credential was set aside, not that you should sign in", async () => {
-        const { agent, runner, d } = wireAuth({
+        const { agent, d } = wireAuth({
           session: glmSession,
           getCapturedRouteId: () => "cred_a",
           getCapturedRouteKind: () => "reserved",
@@ -1233,30 +1063,14 @@ describe("wireAgentListeners", () => {
           | undefined;
         expect(appended?.text).toContain("set that credential aside");
         expect(appended?.text).not.toContain("Settings → Agents");
-        runner.dispose({ force: true });
       });
     });
   });
 
   describe("a conversation the CLI cannot resume (docs/007)", () => {
     it("persists one card that says the conversation was kept and points at fork", () => {
-      const agent = new FakeAgent();
-      const runner = new SessionRunner({
-        sessionId: "session-1",
-        sessionDir: "/tmp/session-1",
-        defaultAgentId: "claude",
-      });
-      runner.running = true;
-      const emitted: { type?: string; message?: string }[] = [];
-      runner.on("message", (m) => emitted.push(m as { type?: string; message?: string }));
-      const d = deps();
       const onConversationNotFound = vi.fn();
-      wireAgentListeners(agent as unknown as AgentProcess, runner, d, {
-        capturedSessionId: "session-1",
-        isNewSession: false,
-        persistUserMessage: vi.fn(),
-        onConversationNotFound,
-      });
+      const { agent, runner, d, emitted } = wireListeners({ runnerAgentId: "claude", running: true, opts: { onConversationNotFound } });
 
       agent.emit("log", "stderr", "No conversation found with session ID: abc-123");
       agent.emit("log", "stderr", "No conversation found with session ID: abc-123");
@@ -1270,7 +1084,6 @@ describe("wireAgentListeners", () => {
       );
       expect(d.chatHistoryManager.replaceInProgress).toHaveBeenCalled();
       expect(onConversationNotFound).toHaveBeenCalledTimes(1);
-      runner.dispose({ force: true });
     });
 
     it.each([
@@ -1286,45 +1099,19 @@ describe("wireAgentListeners", () => {
         "could not continue it. ShipIt kept",
       ],
     ])("says why a Code Mode conversation cannot continue (docs/341-code-mode-setting req 9)", (stderr, expected) => {
-      const agent = new FakeAgent();
-      const runner = new SessionRunner({
-        sessionId: "session-1",
-        sessionDir: "/tmp/session-1",
-        defaultAgentId: "claude",
-      });
-      runner.running = true;
       const onConversationNotFound = vi.fn();
-      wireAgentListeners(agent as unknown as AgentProcess, runner, deps(), {
-        capturedSessionId: "session-1",
-        isNewSession: false,
-        persistUserMessage: vi.fn(),
-        onConversationNotFound,
-      });
+      const { agent, runner } = wireListeners({ runnerAgentId: "claude", running: true, opts: { onConversationNotFound } });
 
       agent.emit("log", "stderr", stderr);
 
       expect(onConversationNotFound).toHaveBeenCalledTimes(1);
       expect(runner.recordedCards).toHaveLength(1);
       expect(runner.recordedCards[0]!.message.text).toContain(expected);
-      runner.dispose({ force: true });
     });
 
     it("finds the CLI's line when the pipe splits it across chunks", () => {
-      const agent = new FakeAgent();
-      const runner = new SessionRunner({
-        sessionId: "session-1",
-        sessionDir: "/tmp/session-1",
-        defaultAgentId: "claude",
-      });
-      runner.running = true;
-      const d = deps();
       const onConversationNotFound = vi.fn();
-      wireAgentListeners(agent as unknown as AgentProcess, runner, d, {
-        capturedSessionId: "session-1",
-        isNewSession: false,
-        persistUserMessage: vi.fn(),
-        onConversationNotFound,
-      });
+      const { agent, runner } = wireListeners({ runnerAgentId: "claude", running: true, opts: { onConversationNotFound } });
 
       // Chunks arrive trimmed, so a split at a space loses the space.
       agent.emit("log", "stderr", "No conversation found with");
@@ -1332,56 +1119,30 @@ describe("wireAgentListeners", () => {
 
       expect(onConversationNotFound).toHaveBeenCalledTimes(1);
       expect(runner.recordedCards).toHaveLength(1);
-      runner.dispose({ force: true });
     });
 
     it("never writes the id of the conversation the failed spawn reports", () => {
-      const agent = new FakeAgent();
-      const runner = new SessionRunner({
-        sessionId: "session-1",
-        sessionDir: "/tmp/session-1",
-        defaultAgentId: "claude",
-      });
-      runner.running = true;
-      const d = deps();
-      wireAgentListeners(agent as unknown as AgentProcess, runner, d, {
-        capturedSessionId: "session-1",
-        isNewSession: false,
-        persistUserMessage: vi.fn(),
-      });
+      const { agent, d } = wireListeners({ runnerAgentId: "claude", running: true });
 
       agent.emit("event", { type: "agent_init", agentId: "claude", sessionId: "fresh-id", tools: [] } as AgentEvent);
       agent.emit("log", "stderr", "No conversation found with session ID: abc-123");
       agent.emit("event", { type: "agent_result", status: "error", sessionId: "fresh-id" } as AgentEvent);
 
       expect(d.sessionManager.setAgentSessionId).not.toHaveBeenCalled();
-      runner.dispose({ force: true });
     });
   });
 
   describe("the agent session id is stored once the conversation answered (docs/007)", () => {
     const wire = (session?: { agentSessionId?: string; conversationReplay?: string }) => {
-      const agent = new FakeAgent();
-      const runner = new SessionRunner({
-        sessionId: "session-1",
-        sessionDir: "/tmp/session-1",
-        defaultAgentId: "claude",
-      });
-      runner.running = true;
       const d = deps();
       (d.sessionManager.get as ReturnType<typeof vi.fn>).mockReturnValue(
         session ? { id: "session-1", ...session } : undefined,
       );
-      wireAgentListeners(agent as unknown as AgentProcess, runner, d, {
-        capturedSessionId: "session-1",
-        isNewSession: false,
-        persistUserMessage: vi.fn(),
-      });
-      return { agent, runner, d };
+      return wireListeners({ runnerAgentId: "claude", d, running: true });
     };
 
     it("does not store the id of a refused first attempt, so a fork keeps its replay", () => {
-      const { agent, runner, d } = wire({ conversationReplay: "User: the parent's transcript" });
+      const { agent, d } = wire({ conversationReplay: "User: the parent's transcript" });
 
       agent.emit("event", { type: "agent_init", agentId: "claude", sessionId: "refused-id", tools: [] } as AgentEvent);
       // A refusal: the CLI's own text, then an error result.
@@ -1393,26 +1154,23 @@ describe("wireAgentListeners", () => {
       agent.emit("event", { type: "agent_result", status: "error", sessionId: "refused-id" } as AgentEvent);
 
       expect(d.sessionManager.setAgentSessionId).not.toHaveBeenCalled();
-      runner.dispose({ force: true });
     });
 
     it("never lets an unanswered failure replace a stored id", () => {
-      const { agent, runner, d } = wire({ agentSessionId: "stored-id" });
+      const { agent, d } = wire({ agentSessionId: "stored-id" });
 
       agent.emit("event", { type: "agent_result", status: "error", sessionId: "other-id" } as AgentEvent);
 
       expect(d.sessionManager.setAgentSessionId).not.toHaveBeenCalled();
-      runner.dispose({ force: true });
     });
 
     it("stores a new session's first conversation even when it was stopped before an answer", () => {
-      const { agent, runner, d } = wire({});
+      const { agent, d } = wire({});
 
       agent.emit("event", { type: "agent_init", agentId: "codex", sessionId: "first-thread", tools: [] } as AgentEvent);
       agent.emit("event", { type: "agent_result", status: "error", sessionId: "first-thread" } as AgentEvent);
 
       expect(d.sessionManager.setAgentSessionId).toHaveBeenCalledWith("session-1", "first-thread");
-      runner.dispose({ force: true });
     });
 
     it("stores a Claude first conversation that a Stop killed before any result", () => {
@@ -1423,7 +1181,6 @@ describe("wireAgentListeners", () => {
       agent.emit("done", 143);
 
       expect(d.sessionManager.setAgentSessionId).toHaveBeenCalledWith("session-1", "killed-id");
-      runner.dispose({ force: true });
     });
 
     it("stores nothing at an exit without a Stop, at a Stop with a stored id, or for another agent", () => {
@@ -1431,21 +1188,18 @@ describe("wireAgentListeners", () => {
       crashed.agent.emit("event", { type: "agent_init", agentId: "claude", sessionId: "crashed-id", tools: [] } as AgentEvent);
       crashed.agent.emit("done", 1);
       expect(crashed.d.sessionManager.setAgentSessionId).not.toHaveBeenCalled();
-      crashed.runner.dispose({ force: true });
 
       const stored = wire({ agentSessionId: "stored-id" });
       stored.agent.emit("event", { type: "agent_init", agentId: "claude", sessionId: "other-id", tools: [] } as AgentEvent);
       noteUserStop(stored.runner);
       stored.agent.emit("done", 143);
       expect(stored.d.sessionManager.setAgentSessionId).not.toHaveBeenCalled();
-      stored.runner.dispose({ force: true });
 
       const codex = wire({});
       codex.agent.emit("event", { type: "agent_init", agentId: "codex", sessionId: "thread-id", tools: [] } as AgentEvent);
       noteUserStop(codex.runner);
       codex.agent.emit("done", 143);
       expect(codex.d.sessionManager.setAgentSessionId).not.toHaveBeenCalled();
-      codex.runner.dispose({ force: true });
     });
 
     it("stores it at the first answer, and on a successful result", () => {
@@ -1453,31 +1207,15 @@ describe("wireAgentListeners", () => {
       answered.agent.emit("event", { type: "agent_init", agentId: "claude", sessionId: "new-id", tools: [] } as AgentEvent);
       answered.agent.emit("event", { type: "agent_assistant", content: [{ type: "text", text: "On it." }] } as AgentEvent);
       expect(answered.d.sessionManager.setAgentSessionId).toHaveBeenCalledWith("session-1", "new-id");
-      answered.runner.dispose({ force: true });
 
       const quiet = wire({ agentSessionId: "stored-id" });
       quiet.agent.emit("event", { type: "agent_result", status: "success", sessionId: "stored-id" } as AgentEvent);
       expect(quiet.d.sessionManager.setAgentSessionId).toHaveBeenCalledWith("session-1", "stored-id");
-      quiet.runner.dispose({ force: true });
     });
   });
 
   it("emits a transient indicator on compaction start and persists a card on completion (docs/178)", () => {
-    const agent = new FakeAgent();
-    const runner = new SessionRunner({
-      sessionId: "session-1",
-      sessionDir: "/tmp/session-1",
-      defaultAgentId: "codex",
-    });
-    runner.running = true;
-    const emitted: any[] = [];
-    runner.on("message", (m) => emitted.push(m));
-
-    wireAgentListeners(agent as unknown as AgentProcess, runner, deps(), {
-      capturedSessionId: "session-1",
-      isNewSession: false,
-      persistUserMessage: vi.fn(),
-    });
+    const { agent, runner, emitted } = wireListeners({ running: true });
 
     agent.emit("event", { type: "agent_compaction_started", trigger: "manual" } satisfies AgentEvent);
     expect(emitted).toEqual([
@@ -1504,29 +1242,14 @@ describe("wireAgentListeners", () => {
       preTokens: 100,
       postTokens: 20,
     });
-
-    runner.dispose({ force: true });
   });
 
   describe("voice-note source observation (docs/163)", () => {
-    function wire(extra: Partial<AgentListenerDeps>) {
-      const agent = new FakeAgent();
-      const runner = new SessionRunner({
-        sessionId: "session-1",
-        sessionDir: "/tmp/session-1",
-        defaultAgentId: "codex",
-      });
-      wireAgentListeners(agent as unknown as AgentProcess, runner, { ...deps(), ...extra }, {
-        capturedSessionId: "session-1",
-        isNewSession: false,
-        persistUserMessage: vi.fn(),
-      });
-      return { agent, runner };
-    }
+    const wire = (extra: Partial<AgentListenerDeps>) => wireListeners({ d: { ...deps(), ...extra } });
 
     it("derives an 'ask' headline from a top-level AskUserQuestion", () => {
       const deliverVoiceNote = vi.fn();
-      const { agent, runner } = wire({ deliverVoiceNote });
+      const { agent } = wire({ deliverVoiceNote });
       agent.emit("event", {
         type: "agent_assistant",
         content: [
@@ -1543,12 +1266,11 @@ describe("wireAgentListeners", () => {
       const [payload, , source] = deliverVoiceNote.mock.calls[0];
       expect(source).toBe("ask");
       expect(payload.summary).toContain("delivery");
-      runner.dispose({ force: true });
     });
 
     it("derives a 'plan' headline from a top-level ExitPlanMode", () => {
       const deliverVoiceNote = vi.fn();
-      const { agent, runner } = wire({ deliverVoiceNote });
+      const { agent } = wire({ deliverVoiceNote });
       agent.emit("event", {
         type: "agent_assistant",
         content: [
@@ -1560,12 +1282,11 @@ describe("wireAgentListeners", () => {
       const [payload, , source] = deliverVoiceNote.mock.calls[0];
       expect(source).toBe("plan");
       expect(payload.summary).toContain("Add voice notes");
-      runner.dispose({ force: true });
     });
 
     it("delivers the authored card the instant the voice_note tool call is observed", () => {
       const deliverVoiceNote = vi.fn();
-      const { agent, runner } = wire({ deliverVoiceNote });
+      const { agent } = wire({ deliverVoiceNote });
       agent.emit("event", {
         type: "agent_assistant",
         content: [
@@ -1583,7 +1304,6 @@ describe("wireAgentListeners", () => {
       expect(source).toBe("authored");
       expect(payload.summary).toBe("Big finding — your call on the direction.");
       expect(payload.context).toEqual({ repo: "acme/app" });
-      runner.dispose({ force: true });
     });
 
     it("authored voice_note batched with AskUserQuestion: emits one card (authored) and suppresses the derived nudge", () => {
@@ -1605,7 +1325,6 @@ describe("wireAgentListeners", () => {
 
       expect(cards).toHaveLength(1);
       expect(cards[0].headline).toBe("Authored headline.");
-      runner.dispose({ force: true });
     });
 
     it("persists the in-progress turn the instant the authored card is recorded (no reconnect-clobber window)", () => {
@@ -1638,7 +1357,6 @@ describe("wireAgentListeners", () => {
       const persistedCard = lastBatch.find((m) => m.voiceNote);
       expect(persistedCard).toBeDefined();
       expect(runner.recordedCards).toHaveLength(1);
-      runner.dispose({ force: true });
     });
 
     it("does not persist in-progress when no voice-note card is recorded this event", () => {
@@ -1649,7 +1367,7 @@ describe("wireAgentListeners", () => {
         updateLastMessage: vi.fn(() => null),
         indexOfMessageId: vi.fn(() => -1),
       } as unknown as AgentListenerDeps["chatHistoryManager"];
-      const { agent, runner } = wire({ deliverVoiceNote: vi.fn(), chatHistoryManager });
+      const { agent } = wire({ deliverVoiceNote: vi.fn(), chatHistoryManager });
 
       agent.emit("event", {
         type: "agent_assistant",
@@ -1657,7 +1375,6 @@ describe("wireAgentListeners", () => {
       } satisfies AgentEvent);
 
       expect(replaceInProgress).not.toHaveBeenCalled();
-      runner.dispose({ force: true });
     });
 
     it("suppresses the derived headline when an authored note already fired this turn", async () => {
@@ -1683,7 +1400,6 @@ describe("wireAgentListeners", () => {
       } satisfies AgentEvent);
 
       expect(deliverVoiceNote).not.toHaveBeenCalled();
-      runner.dispose({ force: true });
     });
   });
 
@@ -1984,17 +1700,7 @@ describe("wireAgentListeners — a CLI-started turn while the agent waits for an
 
 describe("wireAgentListeners — tool-call time", () => {
   it("stamps an unstamped tool_use with one time that reaches both the wire and the persisted row", () => {
-    const agent = new FakeAgent();
-    const runner = new SessionRunner({
-      sessionId: "session-1",
-      sessionDir: "/tmp/session-1",
-      defaultAgentId: "codex",
-    });
-    wireAgentListeners(agent as unknown as AgentProcess, runner, deps(), {
-      capturedSessionId: "session-1",
-      isNewSession: false,
-      persistUserMessage: vi.fn(),
-    });
+    const { agent, runner } = wireListeners();
 
     const before = Date.now();
     agent.emit("event", {
@@ -2016,22 +1722,10 @@ describe("wireAgentListeners — tool-call time", () => {
     // time live and another after a refresh.
     const persisted = buildTurnMessages(runner.chatMessageGroups, [], [], { inProgress: false });
     expect(persisted[0].toolUse?.[0].startedAt).toBe(wireBlock.startedAt);
-
-    runner.dispose({ force: true });
   });
 
   it("measures the shown duration from the shown time", () => {
-    const agent = new FakeAgent();
-    const runner = new SessionRunner({
-      sessionId: "session-1",
-      sessionDir: "/tmp/session-1",
-      defaultAgentId: "codex",
-    });
-    wireAgentListeners(agent as unknown as AgentProcess, runner, deps(), {
-      capturedSessionId: "session-1",
-      isNewSession: false,
-      persistUserMessage: vi.fn(),
-    });
+    const { agent, runner } = wireListeners();
 
     agent.emit("event", {
       type: "agent_assistant",
@@ -2049,8 +1743,6 @@ describe("wireAgentListeners — tool-call time", () => {
     const startedAtMs = Date.parse(useBlock.startedAt as string);
     const elapsed = Date.now() - startedAtMs;
     expect(resultBlock.duration_ms).toBeLessThanOrEqual(elapsed);
-
-    runner.dispose({ force: true });
   });
 });
 

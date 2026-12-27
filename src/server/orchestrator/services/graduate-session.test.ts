@@ -101,6 +101,22 @@ function directKeyStore() {
   } as never;
 }
 
+function emptyCredentialStore() {
+  return {
+    getNonTurnModel: () => undefined,
+    listCredentialRoutes: () => [],
+    getCredentialSecret: () => undefined,
+  } as never;
+}
+
+function chatHistoryInto(appended: unknown[]) {
+  return {
+    append: (_s: string, m: unknown) => appended.push(m),
+    replaceInProgress: () => {},
+    updateNonTurnFailureCard: () => true,
+  } as never;
+}
+
 // The direct clients always call fetch with a string URL and a string body.
 function fakeFetch(
   respond: () => { status: number; body: string },
@@ -554,16 +570,8 @@ describe("graduateSession", () => {
     graduateSession(
       {
         ...deps,
-        credentialStore: {
-          getNonTurnModel: () => undefined,
-          listCredentialRoutes: () => [],
-          getCredentialSecret: () => undefined,
-        } as never,
-        chatHistoryManager: {
-          append: (_s: string, m: unknown) => appended.push(m),
-          replaceInProgress: () => {},
-          updateNonTurnFailureCard: () => true,
-        } as never,
+        credentialStore: emptyCredentialStore(),
+        chatHistoryManager: chatHistoryInto(appended),
       },
       { sessionId: "s1", userText: "hi", agentId: "claude" },
     );
@@ -590,11 +598,7 @@ describe("graduateSession", () => {
     graduateSession(
       {
         ...deps,
-        credentialStore: {
-          getNonTurnModel: () => undefined,
-          listCredentialRoutes: () => [],
-          getCredentialSecret: () => undefined,
-        } as never,
+        credentialStore: emptyCredentialStore(),
         usageManager: {
           record: (
             sessionId: string,
@@ -639,11 +643,7 @@ describe("graduateSession", () => {
     graduateSession(
       {
         ...deps,
-        credentialStore: {
-          getNonTurnModel: () => undefined,
-          listCredentialRoutes: () => [],
-          getCredentialSecret: () => undefined,
-        } as never,
+        credentialStore: emptyCredentialStore(),
         usageManager: { record: (...args: unknown[]) => { recorded.push(args); return 0; } } as never,
       },
       { sessionId: "s1", userText: "hi", agentId: "claude" },
@@ -676,11 +676,7 @@ describe("graduateSession", () => {
         ...deps,
         credentialStore: directKeyStore(),
         fetchImpl: impl,
-        chatHistoryManager: {
-          append: (_s: string, m: unknown) => appended.push(m),
-          replaceInProgress: () => {},
-          updateNonTurnFailureCard: () => true,
-        } as never,
+        chatHistoryManager: chatHistoryInto(appended),
       },
       { sessionId: "s1", userText: "Add a login page", agentId: "claude" },
     );
@@ -834,11 +830,7 @@ describe("graduateSession", () => {
         credentialStore: directKeyStore(),
         fetchImpl: impl,
         runnerRegistry: { get: () => undefined } as never,
-        chatHistoryManager: {
-          append: (_s: string, m: unknown) => appended.push(m as never),
-          replaceInProgress: () => {},
-          updateNonTurnFailureCard: () => true,
-        } as never,
+        chatHistoryManager: chatHistoryInto(appended),
       },
       { sessionId: "s1", userText: "hi", agentId: "claude" },
     );
@@ -873,11 +865,7 @@ describe("graduateSession", () => {
         credentialStore: directKeyStore(),
         fetchImpl: impl,
         runnerRegistry: { get: () => undefined } as never,
-        chatHistoryManager: {
-          append: (_s: string, m: unknown) => appended.push(m as never),
-          replaceInProgress: () => {},
-          updateNonTurnFailureCard: () => true,
-        } as never,
+        chatHistoryManager: chatHistoryInto(appended),
         usageManager: { record: (...args: unknown[]) => { recorded.push(args); return 0; } } as never,
       },
       { sessionId: "s1", userText: "hi", agentId: "claude" },
@@ -908,11 +896,7 @@ describe("graduateSession", () => {
           listCredentialRoutes: () => [],
           getCredentialSecret: () => undefined,
         } as never,
-        chatHistoryManager: {
-          append: (_s: string, m: unknown) => appended.push(m as never),
-          replaceInProgress: () => {},
-          updateNonTurnFailureCard: () => true,
-        } as never,
+        chatHistoryManager: chatHistoryInto(appended),
       },
       { sessionId: "s1", userText: "hi", agentId: "claude" },
     );
@@ -958,11 +942,7 @@ describe("graduateSession", () => {
           getSelectionMode: () => "ordered",
           getFailoverCutoffs: () => ({}),
         } as never,
-        chatHistoryManager: {
-          append: (_s: string, m: unknown) => appended.push(m as never),
-          replaceInProgress: () => {},
-          updateNonTurnFailureCard: () => true,
-        } as never,
+        chatHistoryManager: chatHistoryInto(appended),
       },
       { sessionId: "s1", userText: "hi", agentId: "claude" },
     );

@@ -217,14 +217,14 @@ describe("services/marketplace (docs/149)", () => {
   });
 
   describe("installPlugin", () => {
-    it("writes flat <plugin>__<skill>/ dirs with rewritten frontmatter and a marker, and commits path-scoped", async () => {
-      const workspace = path.join(tmp, "ws");
-      const git = await initRepo(workspace);
-      fs.writeFileSync(path.join(workspace, "scratch.txt"), "user edit\n");
-
-      const result = await withWorkspaceLock(workspace, async () =>
+    const install = (
+      workspaceDir: string,
+      git: GitManager,
+      over: Partial<Parameters<typeof installPlugin>[0]> = {},
+    ) =>
+      withWorkspaceLock(workspaceDir, () =>
         installPlugin({
-          workspaceDir: workspace,
+          workspaceDir,
           agentId: "claude",
           marketplaceId: "test-catalog",
           pluginName: PLUGIN_NAME,
@@ -232,8 +232,16 @@ describe("services/marketplace (docs/149)", () => {
           store,
           git,
           agentRegistry,
+          ...over,
         }),
       );
+
+    it("writes flat <plugin>__<skill>/ dirs with rewritten frontmatter and a marker, and commits path-scoped", async () => {
+      const workspace = path.join(tmp, "ws");
+      const git = await initRepo(workspace);
+      fs.writeFileSync(path.join(workspace, "scratch.txt"), "user edit\n");
+
+      const result = await install(workspace, git);
 
       expect(result.installedDirs).toHaveLength(2);
       expect(result.invocationTokens.sort()).toEqual([
@@ -265,20 +273,7 @@ describe("services/marketplace (docs/149)", () => {
       fs.mkdirSync(handDir, { recursive: true });
       fs.writeFileSync(path.join(handDir, "SKILL.md"), "---\nname: hand\n---\nmine\n");
 
-      await expect(
-        withWorkspaceLock(workspace, async () =>
-          installPlugin({
-            workspaceDir: workspace,
-            agentId: "claude",
-            marketplaceId: "test-catalog",
-            pluginName: PLUGIN_NAME,
-            cacheRoot,
-            store,
-            git,
-            agentRegistry,
-          }),
-        ),
-      ).rejects.toMatchObject({ statusCode: 409 });
+      await expect(install(workspace, git)).rejects.toMatchObject({ statusCode: 409 });
       expect(fs.readFileSync(path.join(handDir, "SKILL.md"), "utf-8")).toMatch(/mine/);
     });
 
@@ -290,52 +285,15 @@ describe("services/marketplace (docs/149)", () => {
       fs.mkdirSync(path.join(workspace, ".claude"));
       fs.symlinkSync(outside, path.join(workspace, ".claude", "skills"));
 
-      await expect(
-        withWorkspaceLock(workspace, async () =>
-          installPlugin({
-            workspaceDir: workspace,
-            agentId: "claude",
-            marketplaceId: "test-catalog",
-            pluginName: PLUGIN_NAME,
-            cacheRoot,
-            store,
-            git,
-            agentRegistry,
-          }),
-        ),
-      ).rejects.toMatchObject({ statusCode: 409 });
+      await expect(install(workspace, git)).rejects.toMatchObject({ statusCode: 409 });
       expect(fs.readdirSync(outside)).toEqual([]);
     });
 
     it("refuses install when the directory already has a marker (already installed)", async () => {
       const workspace = path.join(tmp, "ws3");
       const git = await initRepo(workspace);
-      await withWorkspaceLock(workspace, async () =>
-        installPlugin({
-          workspaceDir: workspace,
-          agentId: "claude",
-          marketplaceId: "test-catalog",
-          pluginName: PLUGIN_NAME,
-          cacheRoot,
-          store,
-          git,
-          agentRegistry,
-        }),
-      );
-      await expect(
-        withWorkspaceLock(workspace, async () =>
-          installPlugin({
-            workspaceDir: workspace,
-            agentId: "claude",
-            marketplaceId: "test-catalog",
-            pluginName: PLUGIN_NAME,
-            cacheRoot,
-            store,
-            git,
-            agentRegistry,
-          }),
-        ),
-      ).rejects.toMatchObject({ statusCode: 409 });
+      await install(workspace, git);
+      await expect(install(workspace, git)).rejects.toMatchObject({ statusCode: 409 });
     });
 
     it("handles plugins where the skill's source directory name differs from its frontmatter name (e.g. hookify)", async () => {
@@ -376,18 +334,7 @@ describe("services/marketplace (docs/149)", () => {
 
       const workspace = path.join(tmp, "ws-mismatch");
       const git = await initRepo(workspace);
-      const result = await withWorkspaceLock(workspace, async () =>
-        installPlugin({
-          workspaceDir: workspace,
-          agentId: "claude",
-          marketplaceId: "mismatch-catalog",
-          pluginName: "hookify",
-          cacheRoot,
-          store,
-          git,
-          agentRegistry,
-        }),
-      );
+      const result = await install(workspace, git, { marketplaceId: "mismatch-catalog", pluginName: "hookify" });
       expect(result.invocationTokens).toEqual(["/hookify:writing-hookify-rules"]);
       const installed = path.join(
         workspace, ".claude", "skills", "hookify__writing-hookify-rules", "SKILL.md",
@@ -399,18 +346,7 @@ describe("services/marketplace (docs/149)", () => {
     it("installs Codex skills into .codex/skills and returns $ invocation tokens", async () => {
       const workspace = path.join(tmp, "ws-codex");
       const git = await initRepo(workspace);
-      const result = await withWorkspaceLock(workspace, async () =>
-        installPlugin({
-          workspaceDir: workspace,
-          agentId: "codex",
-          marketplaceId: "codex-catalog",
-          pluginName: "codex-tools",
-          cacheRoot,
-          store,
-          git,
-          agentRegistry,
-        }),
-      );
+      const result = await install(workspace, git, { agentId: "codex", marketplaceId: "codex-catalog", pluginName: "codex-tools" });
 
       expect(result.invocationTokens).toEqual(["$codex-tools:review"]);
       const skillMd = path.join(workspace, ".codex", "skills", "codex-tools__review", "SKILL.md");

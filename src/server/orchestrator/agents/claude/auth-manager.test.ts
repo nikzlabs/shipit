@@ -209,32 +209,24 @@ describe("extractUrlFromBuffer", () => {
 
 
 describe("AuthManager.checkCredentials", () => {
-  let origApiKey: string | undefined;
-  let origAuthToken: string | undefined;
-
   beforeEach(() => {
-    origApiKey = process.env.ANTHROPIC_API_KEY;
-    origAuthToken = process.env.ANTHROPIC_AUTH_TOKEN;
-    delete process.env.ANTHROPIC_API_KEY;
-    delete process.env.ANTHROPIC_AUTH_TOKEN;
+    vi.stubEnv("ANTHROPIC_API_KEY", undefined);
+    vi.stubEnv("ANTHROPIC_AUTH_TOKEN", undefined);
   });
 
   afterEach(() => {
-    if (origApiKey !== undefined) process.env.ANTHROPIC_API_KEY = origApiKey;
-    else delete process.env.ANTHROPIC_API_KEY;
-    if (origAuthToken !== undefined) process.env.ANTHROPIC_AUTH_TOKEN = origAuthToken;
-    else delete process.env.ANTHROPIC_AUTH_TOKEN;
+    vi.unstubAllEnvs();
   });
 
   it("returns true when ANTHROPIC_API_KEY is set", () => {
-    process.env.ANTHROPIC_API_KEY = "sk-ant-test";
+    vi.stubEnv("ANTHROPIC_API_KEY", "sk-ant-test");
     const mgr = new AuthManager();
     expect(mgr.checkCredentials()).toBe(true);
     expect(mgr.authenticated).toBe(true);
   });
 
   it("returns true when ANTHROPIC_AUTH_TOKEN is set (dogfooding path)", () => {
-    process.env.ANTHROPIC_AUTH_TOKEN = "oauth-access-token-abc";
+    vi.stubEnv("ANTHROPIC_AUTH_TOKEN", "oauth-access-token-abc");
     const mgr = new AuthManager();
     expect(mgr.checkCredentials()).toBe(true);
     expect(mgr.authenticated).toBe(true);
@@ -371,6 +363,7 @@ describe("AuthManager / scoped spawn (docs/150)", () => {
   afterEach(() => {
     vi.clearAllTimers();
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   it("spawns claude /login with HOME at the account credential root", () => {
@@ -432,32 +425,20 @@ describe("AuthManager / scoped spawn (docs/150)", () => {
   });
 
   it("strips ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN / CLAUDE_CODE_OAUTH_TOKEN from the login subprocess env", () => {
-    const origKey = process.env.ANTHROPIC_API_KEY;
-    const origToken = process.env.ANTHROPIC_AUTH_TOKEN;
-    const origOauth = process.env.CLAUDE_CODE_OAUTH_TOKEN;
-    process.env.ANTHROPIC_API_KEY = "sk-ant-stale";
-    process.env.ANTHROPIC_AUTH_TOKEN = "stale-bearer";
-    process.env.CLAUDE_CODE_OAUTH_TOKEN = "stale-oauth-token";
-    try {
-      const mgr = new AuthManager();
-      mgr.startOAuthFlow();
+    vi.stubEnv("ANTHROPIC_API_KEY", "sk-ant-stale");
+    vi.stubEnv("ANTHROPIC_AUTH_TOKEN", "stale-bearer");
+    vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "stale-oauth-token");
+    const mgr = new AuthManager();
+    mgr.startOAuthFlow();
 
-      const env = ptyHoisted.calls[0].opts.env!;
-      expect(env.ANTHROPIC_API_KEY).toBeUndefined();
-      expect(env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
-      expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
-      expect(process.env.ANTHROPIC_API_KEY).toBe("sk-ant-stale");
-      expect(process.env.ANTHROPIC_AUTH_TOKEN).toBe("stale-bearer");
-      expect(process.env.CLAUDE_CODE_OAUTH_TOKEN).toBe("stale-oauth-token");
-      mgr.kill();
-    } finally {
-      if (origKey !== undefined) process.env.ANTHROPIC_API_KEY = origKey;
-      else delete process.env.ANTHROPIC_API_KEY;
-      if (origToken !== undefined) process.env.ANTHROPIC_AUTH_TOKEN = origToken;
-      else delete process.env.ANTHROPIC_AUTH_TOKEN;
-      if (origOauth !== undefined) process.env.CLAUDE_CODE_OAUTH_TOKEN = origOauth;
-      else delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
-    }
+    const env = ptyHoisted.calls[0].opts.env!;
+    expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
+    expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+    expect(process.env.ANTHROPIC_API_KEY).toBe("sk-ant-stale");
+    expect(process.env.ANTHROPIC_AUTH_TOKEN).toBe("stale-bearer");
+    expect(process.env.CLAUDE_CODE_OAUTH_TOKEN).toBe("stale-oauth-token");
+    mgr.kill();
   });
 
   it("tears down a stale PTY and restarts instead of silently no-oping", () => {
@@ -490,6 +471,19 @@ describe("AuthManager / auth diagnostics", () => {
     vi.useRealTimers();
   });
 
+  const PROMPT =
+    "Browser didn't open?\nhttps://claude.ai/oauth/authorize?code=true&state=s\n\nPaste code here if prompted >";
+
+  function startWithLogs() {
+    const mgr = new AuthManager();
+    const logs: { source: string; message: string }[] = [];
+    const pending: string[] = [];
+    mgr.on("log", (l: { source: string; message: string }) => logs.push(l));
+    mgr.on("pending", () => pending.push("pending"));
+    mgr.startOAuthFlow();
+    return { mgr, logs, pending };
+  }
+
   it("emits progress and sanitized CLI logs through the auth flow", () => {
     const mgr = new AuthManager();
     const progress: { phase: string; message: string; attemptId: string }[] = [];
@@ -518,14 +512,8 @@ describe("AuthManager / auth diagnostics", () => {
   });
 
   it("keeps the pasted code out of the CLI output the pty echoes back", () => {
-    const mgr = new AuthManager();
-    const logs: { source: string; message: string }[] = [];
-    mgr.on("log", (l: { source: string; message: string }) => logs.push(l));
-
-    mgr.startOAuthFlow();
-    ptyHoisted.dataHandlers[0](
-      "Browser didn't open?\nhttps://claude.ai/oauth/authorize?code=true&state=s\n\nPaste code here if prompted >",
-    );
+    const { mgr, logs } = startWithLogs();
+    ptyHoisted.dataHandlers[0](PROMPT);
     mgr.sendCode("short-code-1234#state");
     ptyHoisted.dataHandlers[0]("short-code-1234#state\nExchanging the code…\n");
 
@@ -549,11 +537,7 @@ describe("AuthManager / auth diagnostics", () => {
       secret: "ijklmnopqrstuvwx",
     },
   ])("redacts $name the pty split across two chunks", ({ chunks, secret }) => {
-    const mgr = new AuthManager();
-    const logs: { source: string; message: string }[] = [];
-    mgr.on("log", (l: { source: string; message: string }) => logs.push(l));
-
-    mgr.startOAuthFlow();
+    const { mgr, logs } = startWithLogs();
     for (const chunk of chunks) ptyHoisted.dataHandlers[0](chunk);
 
     expect(logs.map((l) => l.message).join("")).not.toContain(secret);
@@ -562,11 +546,7 @@ describe("AuthManager / auth diagnostics", () => {
 
   // Width comes from the spawn call: the relay must unwrap at the same number.
   it("redacts a link the CLI wrapped at the width it was spawned with", () => {
-    const mgr = new AuthManager();
-    const logs: { message: string }[] = [];
-    mgr.on("log", (l: { message: string }) => logs.push(l));
-
-    mgr.startOAuthFlow();
+    const { mgr, logs } = startWithLogs();
     const cols = ptyHoisted.calls[0].opts.cols ?? 0;
     // The break falls inside `state`, which is where the leak lives: split
     // anywhere else and the assignment rule still recognises the key on the
@@ -585,11 +565,7 @@ describe("AuthManager / auth diagnostics", () => {
   });
 
   it("relays a held line when the login is cancelled", () => {
-    const mgr = new AuthManager();
-    const logs: { message: string }[] = [];
-    mgr.on("log", (l: { message: string }) => logs.push(l));
-
-    mgr.startOAuthFlow();
+    const { mgr, logs } = startWithLogs();
     const cols = ptyHoisted.calls[0].opts.cols ?? 0;
     const line = "The Claude CLI could not reach the authentication service.".padEnd(cols, ".");
     ptyHoisted.dataHandlers[0](`${line}\n`);
@@ -621,11 +597,7 @@ describe("AuthManager / auth diagnostics", () => {
   });
 
   it("keeps a half-echoed code out of what cancelling flushes", () => {
-    const mgr = new AuthManager();
-    const logs: { message: string }[] = [];
-    mgr.on("log", (l: { message: string }) => logs.push(l));
-
-    mgr.startOAuthFlow();
+    const { mgr, logs } = startWithLogs();
     ptyHoisted.dataHandlers[0](
       "https://claude.ai/oauth/authorize?code=true&state=s\n\nPaste code here if prompted >",
     );
@@ -641,14 +613,8 @@ describe("AuthManager / auth diagnostics", () => {
   });
 
   it("keeps the code out when an escape sequence splits its echo", () => {
-    const mgr = new AuthManager();
-    const logs: { source: string; message: string }[] = [];
-    mgr.on("log", (l: { source: string; message: string }) => logs.push(l));
-
-    mgr.startOAuthFlow();
-    ptyHoisted.dataHandlers[0](
-      "Browser didn't open?\nhttps://claude.ai/oauth/authorize?code=true&state=s\n\nPaste code here if prompted >",
-    );
+    const { mgr, logs } = startWithLogs();
+    ptyHoisted.dataHandlers[0](PROMPT);
     mgr.sendCode("short-code-1234#state");
     ptyHoisted.dataHandlers[0]("echo: short-code-\x1b[9");
     ptyHoisted.dataHandlers[0]("0m1234#state\n");
@@ -659,14 +625,8 @@ describe("AuthManager / auth diagnostics", () => {
   });
 
   it("keeps the pasted code out when the echo is split across two chunks", () => {
-    const mgr = new AuthManager();
-    const logs: { source: string; message: string }[] = [];
-    mgr.on("log", (l: { source: string; message: string }) => logs.push(l));
-
-    mgr.startOAuthFlow();
-    ptyHoisted.dataHandlers[0](
-      "Browser didn't open?\nhttps://claude.ai/oauth/authorize?code=true&state=s\n\nPaste code here if prompted >",
-    );
+    const { mgr, logs } = startWithLogs();
+    ptyHoisted.dataHandlers[0](PROMPT);
     mgr.sendCode("short-code-1234#state");
     ptyHoisted.dataHandlers[0]("echo: short-code-");
     ptyHoisted.dataHandlers[0]("1234#state\nExchanging the code…\n");
@@ -680,14 +640,8 @@ describe("AuthManager / auth diagnostics", () => {
   });
 
   it("keeps redacting a code the user has already replaced", () => {
-    const mgr = new AuthManager();
-    const logs: { source: string; message: string }[] = [];
-    mgr.on("log", (l: { source: string; message: string }) => logs.push(l));
-
-    mgr.startOAuthFlow();
-    ptyHoisted.dataHandlers[0](
-      "Browser didn't open?\nhttps://claude.ai/oauth/authorize?code=true&state=s\n\nPaste code here if prompted >",
-    );
+    const { mgr, logs } = startWithLogs();
+    ptyHoisted.dataHandlers[0](PROMPT);
     mgr.sendCode("first-code-secret");
     ptyHoisted.dataHandlers[0]("echo: first-code-secret");
     mgr.sendCode("second-code-secret");
@@ -699,18 +653,12 @@ describe("AuthManager / auth diagnostics", () => {
   });
 
   it("ignores a superseded login process's output", () => {
-    const mgr = new AuthManager();
-    const logs: { source: string; message: string }[] = [];
-    const pending: string[] = [];
-    mgr.on("log", (l: { source: string; message: string }) => logs.push(l));
-    mgr.on("pending", () => pending.push("pending"));
-
-    mgr.startOAuthFlow();
+    const { mgr, logs, pending } = startWithLogs();
     const stale = ptyHoisted.dataHandlers[0];
     mgr.startOAuthFlow();
     logs.length = 0;
     pending.length = 0;
-    stale("Browser didn't open?\nhttps://claude.ai/oauth/authorize?code=true&state=s\n\nPaste code here if prompted >");
+    stale(PROMPT);
 
     expect(logs).toEqual([]);
     expect(pending, "replayed the superseded run's link").toEqual([]);
@@ -718,18 +666,12 @@ describe("AuthManager / auth diagnostics", () => {
   });
 
   it("ignores a cancelled login process's output", () => {
-    const mgr = new AuthManager();
-    const logs: { source: string; message: string }[] = [];
-    const pending: string[] = [];
-    mgr.on("log", (l: { source: string; message: string }) => logs.push(l));
-    mgr.on("pending", () => pending.push("pending"));
-
-    mgr.startOAuthFlow();
+    const { mgr, logs, pending } = startWithLogs();
     const drained = ptyHoisted.dataHandlers[0];
     mgr.cancel();
     logs.length = 0;
     pending.length = 0;
-    drained("Browser didn't open?\nhttps://claude.ai/oauth/authorize?code=true&state=s\n\nPaste code here if prompted >");
+    drained(PROMPT);
 
     expect(logs).toEqual([]);
     expect(pending, "replayed the cancelled run's link").toEqual([]);
@@ -785,21 +727,37 @@ describe("AuthManager / auth diagnostics", () => {
   });
 });
 
+let tmp: string;
+const CRED_REL = path.join(".claude", ".credentials.json");
+const STALE = "stale";
+const FRESH = "fresh";
+
+function writeCred(name: string, extra: Record<string, unknown> = {}): void {
+  const credPath = path.join(tmp, CRED_REL);
+  fs.mkdirSync(path.dirname(credPath), { recursive: true });
+  fs.writeFileSync(credPath, JSON.stringify({
+    claudeAiOauth: { accessToken: `access-${name}`, refreshToken: `refresh-${name}`, expiresAt: 2_000_000_000_000 },
+    ...extra,
+  }));
+}
+
+function setUpFlow(): void {
+  ptyHoisted.calls.length = 0;
+  ptyHoisted.exitHandlers.length = 0;
+  ptyHoisted.killed = 0;
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-claude-flow-"));
+  vi.useFakeTimers();
+}
+
+function tearDownFlow(): void {
+  vi.clearAllTimers();
+  vi.useRealTimers();
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+
 describe("AuthManager / fresh-credential completion gate", () => {
-  let tmp: string;
-  const CRED_REL = path.join(".claude", ".credentials.json");
-
-  const STALE = "stale";
-  const FRESH = "fresh";
-
-  function writeCred(name: string, extra: Record<string, unknown> = {}): void {
-    const credPath = path.join(tmp, CRED_REL);
-    fs.mkdirSync(path.dirname(credPath), { recursive: true });
-    fs.writeFileSync(credPath, JSON.stringify({
-      claudeAiOauth: { accessToken: `access-${name}`, refreshToken: `refresh-${name}`, expiresAt: 2_000_000_000_000 },
-      ...extra,
-    }));
-  }
+  beforeEach(setUpFlow);
+  afterEach(tearDownFlow);
 
   function track(mgr: AuthManager): { complete: number; failed: { reason?: string }[] } {
     const seen = { complete: 0, failed: [] as { reason?: string }[] };
@@ -807,20 +765,6 @@ describe("AuthManager / fresh-credential completion gate", () => {
     mgr.on("failed", (p?: { reason?: string }) => { seen.failed.push(p ?? {}); });
     return seen;
   }
-
-  beforeEach(() => {
-    ptyHoisted.calls.length = 0;
-    ptyHoisted.exitHandlers.length = 0;
-    ptyHoisted.killed = 0;
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-claude-fresh-"));
-    vi.useFakeTimers();
-  });
-
-  afterEach(() => {
-    vi.clearAllTimers();
-    vi.useRealTimers();
-    fs.rmSync(tmp, { recursive: true, force: true });
-  });
 
   it("poll does NOT complete on a pre-existing stale file, and leaves the CLI alive", () => {
     writeCred(STALE);
@@ -950,15 +894,8 @@ describe("AuthManager / fresh-credential completion gate", () => {
 });
 
 describe("AuthManager / one terminal outcome per flow", () => {
-  let tmp: string;
-  const CRED_REL = path.join(".claude", ".credentials.json");
-  function writeCred(): void {
-    const credPath = path.join(tmp, CRED_REL);
-    fs.mkdirSync(path.dirname(credPath), { recursive: true });
-    fs.writeFileSync(credPath, JSON.stringify({
-      claudeAiOauth: { accessToken: "access-fresh", refreshToken: "refresh-fresh", expiresAt: 2_000_000_000_000 },
-    }));
-  }
+  beforeEach(setUpFlow);
+  afterEach(tearDownFlow);
 
   function trackScoped(mgr: AuthManager): { complete: (string | null)[]; failed: (string | null)[] } {
     const seen = { complete: [] as (string | null)[], failed: [] as (string | null)[] };
@@ -967,27 +904,13 @@ describe("AuthManager / one terminal outcome per flow", () => {
     return seen;
   }
 
-  beforeEach(() => {
-    ptyHoisted.calls.length = 0;
-    ptyHoisted.exitHandlers.length = 0;
-    ptyHoisted.killed = 0;
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-claude-once-"));
-    vi.useFakeTimers();
-  });
-
-  afterEach(() => {
-    vi.clearAllTimers();
-    vi.useRealTimers();
-    fs.rmSync(tmp, { recursive: true, force: true });
-  });
-
   it("emits exactly one scoped `complete` when the PTY exits after the poll succeeded", () => {
     const mgr = new AuthManager();
     const seen = trackScoped(mgr);
     mgr.startOAuthFlow({ accountId: "acct-once", credentialDir: tmp });
     mgr.sendCode("auth-code-xyz");
 
-    writeCred();
+    writeCred(FRESH);
     vi.advanceTimersByTime(500);
     expect(seen.complete).toEqual(["acct-once"]);
 
@@ -1002,7 +925,7 @@ describe("AuthManager / one terminal outcome per flow", () => {
     mgr.startOAuthFlow({ accountId: "acct-once-gone", credentialDir: tmp });
     mgr.sendCode("auth-code-xyz");
 
-    writeCred();
+    writeCred(FRESH);
     vi.advanceTimersByTime(500);
     expect(seen.complete).toEqual(["acct-once-gone"]);
 
@@ -1035,7 +958,7 @@ describe("AuthManager / one terminal outcome per flow", () => {
     expect(seen.complete).toEqual([]);
 
     mgr.sendCode("auth-code-xyz");
-    writeCred();
+    writeCred(FRESH);
     vi.advanceTimersByTime(500);
     expect(seen.complete).toEqual(["acct-second"]);
   });
