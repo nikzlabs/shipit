@@ -6,6 +6,8 @@ import type { SessionInfo } from "../shared/types.js";
 import type { PluginExport } from "../shared/plugin-repos.js";
 import { readBasePointerByHash } from "./overlay-base.js";
 import { overlayBaseGenDir } from "./overlay-volume.js";
+import type { RepoStore } from "./repo-store.js";
+import { runSteadyStateReclaim } from "./steady-state-reclaim.js";
 import {
   adoptPluginDepBases,
   clearPluginBaseClaims,
@@ -414,7 +416,31 @@ describe("adoptPluginDepBases", () => {
     const promoted = await promotePluginDepDirs({
       depStoreDir: root, plan, commit: COMMIT, upperDir, repoName: "tools",
     });
-    expect(adoptPluginDepBases(root, plan)).toEqual(promoted.map((p) => p.pin));
+    expect(await adoptPluginDepBases(root, plan)).toEqual(promoted.map((p) => p.pin));
+  });
+
+  it("keeps an adopted base from a sweep that read the live set before the adoption", async () => {
+    seedCheckout("{}");
+    seedInstalled();
+    const plan = planPluginDepStore({ source: "acme/tools", exports: [exportWith()], checkoutDir }).plan!;
+    await promotePluginDepDirs({ depStoreDir: root, plan, commit: COMMIT, upperDir, repoName: "tools" });
+    clearPluginBaseClaims();
+
+    let pins: string[] | null = null;
+    await runSteadyStateReclaim({
+      repoStore: { list: () => [] } as unknown as RepoStore,
+      stateDir: root,
+      runDocker: async () => "",
+      liveOverlayScopeHashes: () => new Set<string>(),
+      livePluginStoreArtifacts: async () => {
+        const live = await livePluginStoreArtifacts([]);
+        pins = await adoptPluginDepBases(root, plan);
+        return live;
+      },
+    });
+
+    expect(pins).toHaveLength(plan.dirs.length);
+    expect(fs.existsSync(pluginBasePinDir(root, pins![0])!)).toBe(true);
   });
 
   it("refuses when a pointer names a generation that is no longer on disk", async () => {
@@ -424,7 +450,7 @@ describe("adoptPluginDepBases", () => {
     await promotePluginDepDirs({ depStoreDir: root, plan, commit: COMMIT, upperDir, repoName: "tools" });
 
     fs.rmSync(overlayBaseGenDir(root, plan.dirs[0]!.scopeHash, 1), { recursive: true, force: true });
-    expect(adoptPluginDepBases(root, plan)).toBeNull();
+    expect(await adoptPluginDepBases(root, plan)).toBeNull();
   });
 
   it("refuses when only some dep dirs have a base", async () => {
@@ -435,7 +461,7 @@ describe("adoptPluginDepBases", () => {
     const plan = planPluginDepStore({ source: "acme/tools", exports: [exp], checkoutDir }).plan!;
     await promotePluginDepDirs({ depStoreDir: root, plan, commit: COMMIT, upperDir, repoName: "tools" });
 
-    expect(adoptPluginDepBases(root, plan)).toBeNull();
+    expect(await adoptPluginDepBases(root, plan)).toBeNull();
   });
 });
 

@@ -207,6 +207,17 @@ describe("reloadEgress — the return value is the agent's reload (planning#380)
     expect(manager.get(SESSION_ID)?.egressUserHostsExcluded).toBeUndefined();
   });
 
+  it("still refreshes the Compose services when the agent's sidecars failed", async () => {
+    const manager = await buildManager({ contained: true, extraHosts: [] });
+    await manager.containComposeServices(SESSION_ID, ["web"]);
+    containComposeServices.mockClear();
+    reloadEgressSidecars.mockRejectedValueOnce(new Error("could not remove the old proxy"));
+
+    await expect(manager.reloadEgress(SESSION_ID)).rejects.toThrow("could not remove the old proxy");
+
+    expect(containComposeServices).toHaveBeenCalledTimes(1);
+  });
+
   it("records nothing when no reload reached the container", async () => {
     const manager = await buildManager({
       contained: true, extraHosts: [], userHostsExcluded: true,

@@ -866,10 +866,10 @@ describe("setupContainerHealthMonitoring → oomBreaker integration", () => {
     );
     return (attributes: Record<string, string>) => eventStream.emit(
       "data",
-      Buffer.from(JSON.stringify({
+      Buffer.from(`${JSON.stringify({
         Action: "die",
         Actor: { ID: "c1", Attributes: { exitCode: "137", ...attributes } },
-      })),
+      })  }\n`),
     );
   }
 

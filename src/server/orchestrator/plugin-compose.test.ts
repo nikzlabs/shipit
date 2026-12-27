@@ -739,6 +739,13 @@ describe("buildPluginComposeServices", () => {
     });
   });
 
+  it("keeps a self fragment's mount read-only when it names more mount options", () => {
+    writeFragment(FRAGMENT.replace("- .:/app:ro", "- .:/app:z,ro"));
+    const { services } = collect(SELF_USE);
+    const volumes = build(services).services[0].definition.volumes as Record<string, unknown>[];
+    expect(volumes[0]).toMatchObject({ target: "/app", read_only: true });
+  });
+
   // The fragment directory is the agent's to replace with a symlink; the shared volume holds every session.
   it("mounts a self fragment's directory from the session's own workspace volume when containerized", () => {
     const { services } = collect(SELF_USE);

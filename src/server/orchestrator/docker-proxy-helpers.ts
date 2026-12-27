@@ -89,9 +89,10 @@ export async function readBody(req: http.IncomingMessage, maxSize: number): Prom
       if (rejected) return;
       size += chunk.length;
       if (size > maxSize) {
+        // The rest is read and dropped: closing the connection here would lose the answer.
         rejected = true;
+        chunks.length = 0;
         reject(new Error("Request body too large"));
-        req.destroy();
         return;
       }
       chunks.push(chunk);

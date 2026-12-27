@@ -906,13 +906,9 @@ describe("Docker API proxy", () => {
 
     it("rejects request body exceeding 10 MB", async () => {
       const largeBody = { Image: "alpine", HostConfig: {}, data: "x".repeat(11 * 1024 * 1024) };
-      try {
-        const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", largeBody);
-        expect(res.status).toBe(400);
-        expect((res.body as any).message).toContain("too large");
-      } catch (err) {
-        expect((err as Error).message).toMatch(/ECONNRESET|socket hang up|EPIPE/);
-      }
+      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", largeBody);
+      expect(res.status).toBe(400);
+      expect((res.body as any).message).toContain("too large");
     });
   });
 
@@ -1313,7 +1309,7 @@ describe("Docker API proxy", () => {
       ["lowers a sibling's default CpuShares to the session weight", {}, { CpuShares: SESSION_CPU_SHARES }],
       ["caps an inflated CpuShares that would outweigh the orchestrator", { CpuShares: 100_000 }, { CpuShares: SESSION_CPU_SHARES }],
       ["leaves a CpuShares already below the session weight alone", { CpuShares: 64 }, { CpuShares: 64 }],
-      ["caps inflated CpuPeriod to prevent effective CPU limit bypass", { CpuPeriod: 1_000_000 }, { CpuPeriod: 100_000 }],
+      ["caps the quota of a long CpuPeriod at the same share", { CpuPeriod: 1_000_000 }, { CpuPeriod: 1_000_000, CpuQuota: 2_000_000 }],
       ["caps resource values that exceed session limits", { Memory: 8 * 1024 * 1024 * 1024, CpuQuota: 1_000_000, PidsLimit: 65535 }, { Memory: 512 * 1024 * 1024, CpuQuota: 200_000, PidsLimit: 1024 }],
     ])("%s", async (_name, asked, applied) => {
       const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
@@ -1348,6 +1344,7 @@ describe("Docker API proxy", () => {
       [{ CpuPeriod: 50_000 }, { CpuPeriod: 50_000, CpuQuota: 100_000 }],
       [{ CpuPeriod: 50_000, CpuQuota: 200_000 }, { CpuPeriod: 50_000, CpuQuota: 100_000 }],
       [{ CpuPeriod: 50_000, CpuQuota: 25_000 }, { CpuPeriod: 50_000, CpuQuota: 25_000 }],
+      [{ CpuPeriod: 1_000_000, CpuQuota: 100_000 }, { CpuPeriod: 1_000_000, CpuQuota: 100_000 }],
     ])("caps the quota for the period in use: %j", async (asked, applied) => {
       const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", { Image: "alpine", HostConfig: asked });
       expect(res.status).toBe(201);

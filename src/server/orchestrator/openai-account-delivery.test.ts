@@ -113,6 +113,25 @@ it("restores a persisted binding after restart and receives the next renewal", a
   await vi.waitFor(() => expect(readOpenCodeAccount(data).access).toBe(next));
 });
 
+it("delivers renewals again after the source directory was deleted and made anew", async () => {
+  const src = root();
+  const dest = root();
+  const other = root();
+  consumers.push(dest, other);
+  source(src, "a", "first");
+  provisionOpenCodeAccount(src, dest, "route-a");
+  provisionOpenCodeAccount(src, other, "route-a");
+  fs.rmSync(path.join(src, ".codex"), { recursive: true });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const reconnected = source(src, "a", "reconnected");
+  provisionOpenCodeAccount(src, dest, "route-a");
+  expect(readOpenCodeAccount(managedOpenCodeDataHome(other)).access).toBe(reconnected);
+  const next = source(src, "a", "renewed");
+  await vi.waitFor(() =>
+    expect(readOpenCodeAccount(managedOpenCodeDataHome(dest)).access).toBe(next),
+  );
+});
+
 it("keeps the consumer during a partial or expired source rewrite", async () => {
   const src = root();
   const dest = root();

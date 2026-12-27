@@ -1,5 +1,6 @@
-import { describe, it, expect, afterEach, beforeEach } from "vitest";
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { DatabaseManager } from "../shared/database.js";
@@ -440,6 +441,29 @@ describe("sweepRetainedSessionData", () => {
     expect(fs.readdirSync(dirs.uploads)).toEqual([]);
     expect(notices).toHaveLength(2);
     expect(notices[1].message.text).toContain("this session's uploads on");
+  });
+
+  it("reports the files it deleted before one of the same directory failed", async () => {
+    const dirs = seed({ id: "a", archivedAt: daysAgo(61), persistBytes: 8 * KB });
+    fs.writeFileSync(path.join(dirs.persist, "z-stuck"), Buffer.alloc(8 * KB, 1));
+    const rm = fsp.rm;
+    vi.spyOn(fsp, "rm").mockImplementation(async (target, options) => {
+      if (String(target).endsWith("z-stuck")) throw new Error("EBUSY");
+      await rm(target, options);
+    });
+    try {
+      await sweepRetainedSessionData(deps());
+      await sweepRetainedSessionData(deps());
+    } finally {
+      vi.restoreAllMocks();
+    }
+
+    expect(fs.readdirSync(dirs.persist)).toEqual(["z-stuck"]);
+    expect(notices).toHaveLength(1);
+    expect(notices[0].message.text).toContain("`/persist` files on 2026-10-01 (8 KB)");
+    expect(notices[0].message.text).toContain("Some of these files could not be deleted");
+    expect(sessionManager.get("a")?.pendingAgentNotice).toContain("Some of these files are still there");
+    expect(listed("a").retainedDataBytes).toBe(8 * KB);
   });
 
   it("still tells the agent when the transcript notice cannot be written", async () => {

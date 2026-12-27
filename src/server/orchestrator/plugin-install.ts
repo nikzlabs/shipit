@@ -8,9 +8,9 @@ import type { PluginInstallJob, PluginInstallResult } from "./plugin-generations
 import { pluginsRoot } from "./plugin-generations.js";
 import {
   adoptPluginDepBases,
+  claimPluginBases,
   describePluginDepStoreReason,
   planPluginDepStore,
-  pluginBasePinDir,
   pluginDepCacheDir,
   promotePluginDepDirs,
   type PluginDepStoreDecision,
@@ -178,7 +178,7 @@ async function runInstallOnce(
     // Prefer the build's stamped layer: it may contain output outside shared dep dirs.
     // Force must bypass both the stamp and store so the install actually runs again.
     const recorded = job.force ? null : readStamp(stampPath);
-    if (recorded?.stamp === stamp && pinsResolve(deps.depStoreDir, recorded.basePins)) {
+    if (recorded?.stamp === stamp && await pinsResolve(deps.depStoreDir, recorded.basePins)) {
       console.log(`[plugins] ${job.repoName}: install already done for ${job.commit.slice(0, 9)}`);
       // Preserve output from the reused build; a store hit must not inherit this output.
       const previous = readInstallRecord(pluginsRoot(deps.stateDir), job.repoName);
@@ -197,7 +197,7 @@ async function runInstallOnce(
       : { plan: null, reason: { kind: "no-store" } };
     const plan = decision.plan;
     if (plan && deps.depStoreDir && !job.force) {
-      const pins = adoptPluginDepBases(deps.depStoreDir, plan);
+      const pins = await adoptPluginDepBases(deps.depStoreDir, plan);
       if (pins) {
         // Discard failed-attempt leftovers above the adopted base.
         await prepareLayer(layerDirs, stampPath);
@@ -385,13 +385,9 @@ async function writeStamp(stampPath: string, stamp: string, basePins: string[]):
   await fsp.writeFile(stampPath, JSON.stringify({ stamp, basePins })).catch(() => undefined);
 }
 
-function pinsResolve(depStoreDir: string | undefined, pins: readonly string[]): boolean {
+async function pinsResolve(depStoreDir: string | undefined, pins: readonly string[]): Promise<boolean> {
   if (pins.length === 0) return true;
-  if (!depStoreDir) return false;
-  return pins.every((pin) => {
-    const dir = pluginBasePinDir(depStoreDir, pin);
-    return dir !== null && fs.existsSync(dir);
-  });
+  return depStoreDir !== undefined && await claimPluginBases(depStoreDir, pins);
 }
 
 async function runInstallContainer(

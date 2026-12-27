@@ -2350,13 +2350,13 @@ services:
       .toThrow(ComposeValidationError);
   });
 
-  it("rejects invalid env var names", () => {
+  it.each(["\"1bad-name\"", "{ name: 1bad-name, required: true }"])("rejects invalid env var names: %s", (entry) => {
     const p = composeFile(`
 services:
   web:
     image: node:20
     x-shipit-secrets:
-      - "1bad-name"
+      - ${entry}
 `);
     expect(() => parseComposeFile(p, { dockerSocket: false }))
       .toThrow("not a valid env var name");

@@ -559,6 +559,14 @@ describe("ScheduleRunner — recovery after a restart", () => {
     expect(store.get(s.id)?.needsUserReason).toBeDefined();
   });
 
+  it("fails a starting run whose session was archived, so the next slot can run", async () => {
+    const { s, run } = leftover("starting", "s-archived");
+    sessions.archive("s-archived");
+    await runner.runPass(NOW);
+    expect(store.getRun(run.id)).toMatchObject({ outcome: "failed", sessionId: "s-archived" });
+    expect(store.hasStartingRun(s.id, "another-run")).toBe(false);
+  });
+
   it("sends the prompt again into a started run whose dispatch never arrived, and watches its first turn", async () => {
     const { run } = leftover("started", "s-lost");
     await runner.runPass(NOW);

@@ -14,6 +14,7 @@ import {
   OVERLAY_POINTER_SUBDIR,
   publishBase,
   readBasePointerByHash,
+  withScopeLock,
   type OverlayScope,
 } from "./overlay-base.js";
 import { isOverlayEnabled, overlayRuntimeKey } from "./overlay-session.js";
@@ -203,15 +204,29 @@ function declined(
 }
 
 // A hit skips the entire install, so every declared directory must be available.
-export function adoptPluginDepBases(depStoreDir: string, plan: PluginDepPlan): string[] | null {
+export async function adoptPluginDepBases(depStoreDir: string, plan: PluginDepPlan): Promise<string[] | null> {
   const pins: string[] = [];
   for (const dir of plan.dirs) {
     const pointer = readBasePointerByHash(depStoreDir, dir.scopeHash);
     if (!pointer) return null;
-    if (!fs.existsSync(overlayBaseGenDir(depStoreDir, dir.scopeHash, pointer.generation))) return null;
     pins.push(pluginBasePin(dir.scopeHash, pointer.generation));
   }
-  return pins;
+  return await claimPluginBases(depStoreDir, pins) ? pins : null;
+}
+
+/** Checks and claims under the scope lock, so that a sweep cannot run between the two. */
+export async function claimPluginBases(depStoreDir: string, pins: readonly string[]): Promise<boolean> {
+  for (const pin of pins) {
+    const parsed = parsePluginBasePin(pin);
+    if (!parsed) return false;
+    const claimed = await withScopeLock(parsed.scopeHash, async () => {
+      if (!fs.existsSync(overlayBaseGenDir(depStoreDir, parsed.scopeHash, parsed.generation))) return false;
+      claimPluginBaseScope(parsed.scopeHash);
+      return true;
+    });
+    if (!claimed) return false;
+  }
+  return true;
 }
 
 // Cold installs have no lower dep tree; the upper therefore contains the complete promotable tree.
@@ -325,7 +340,8 @@ export function clearPluginBaseClaims(): void {
   inFlightScopes.clear();
 }
 
-function liveInFlightScopes(): string[] {
+/** Read under the scope lock before a deletion, as the claims of `overlay-base-claims.ts` are. */
+export function livePluginBaseClaims(): string[] {
   const now = Date.now();
   for (const [scopeHash, expiry] of inFlightScopes) {
     if (expiry <= now) inFlightScopes.delete(scopeHash);
@@ -388,7 +404,7 @@ export function pluginDepCacheDir(depStoreDir: string, source: string): string {
 export async function livePluginStoreArtifacts(
   sessions: readonly SessionInfo[],
 ): Promise<{ scopeHashes: Set<string>; cacheHashes: Set<string> }> {
-  const scopeHashes = new Set<string>(liveInFlightScopes());
+  const scopeHashes = new Set<string>(livePluginBaseClaims());
   const cacheHashes = new Set<string>();
   for (const session of sessions) {
     if (!session.workspaceDir) continue;

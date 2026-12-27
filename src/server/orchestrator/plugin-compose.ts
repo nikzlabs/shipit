@@ -883,7 +883,7 @@ function readVolumeEntry(
   if (typeof entry === "string") {
     const parts = entry.split(":");
     if (parts.length < 2) return null;
-    return { source: parts[0], target: parts[1], readOnly: parts[2] === "ro" };
+    return { source: parts[0], target: parts[1], readOnly: parts[2]?.split(",").includes("ro") ?? false };
   }
   if (entry && typeof entry === "object") {
     const obj = entry as Record<string, unknown>;

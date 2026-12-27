@@ -70,6 +70,20 @@ describe("egress decision tokens", () => {
     expect(await verifyEgressDecisionToken("sess-a", survivor)).toBe(true);
   });
 
+  it("answers every query that arrives during one recovery from that recovery", async () => {
+    const survivors = [mintEgressDecisionToken("sess-a"), mintEgressDecisionToken("sess-a")];
+    clearEgressDecisionTokens("sess-a");
+    const recover = vi.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return survivors;
+    });
+    setEgressDecisionTokenRecovery(recover);
+
+    await expect(Promise.all(survivors.map((token) => verifyEgressDecisionToken("sess-a", token))))
+      .resolves.toEqual([true, true]);
+    expect(recover).toHaveBeenCalledTimes(1);
+  });
+
   it("throttles recovery so a bad token cannot drive repeated inspections", async () => {
     vi.useFakeTimers();
     const recover = vi.fn(async () => []);
@@ -84,6 +98,20 @@ describe("egress decision tokens", () => {
     vi.advanceTimersByTime(5_001);
     expect(await verifyEgressDecisionToken("sess-a", bogus)).toBe(false);
     expect(recover).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts a new recovery after the interval when the one before never answered", async () => {
+    vi.useFakeTimers();
+    const survivor = mintEgressDecisionToken("sess-a");
+    clearEgressDecisionTokens("sess-a");
+    const recover = vi.fn<() => Promise<string[]>>()
+      .mockReturnValueOnce(new Promise(() => { /* never settles */ }))
+      .mockResolvedValue([survivor]);
+    setEgressDecisionTokenRecovery(recover);
+
+    void verifyEgressDecisionToken("sess-a", survivor);
+    vi.advanceTimersByTime(5_001);
+    expect(await verifyEgressDecisionToken("sess-a", survivor)).toBe(true);
   });
 
   it("treats a failing recovery as a denial, not an error", async () => {

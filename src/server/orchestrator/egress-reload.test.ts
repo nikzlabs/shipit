@@ -12,7 +12,7 @@ interface CreatedContainer {
   Env?: string[];
 }
 
-function fakeDocker(existing: { Id: string }[] = []) {
+function fakeDocker(existing: { Id: string }[] = [], removeStatus?: number) {
   const removed: string[] = [];
   const created: CreatedContainer[] = [];
   const listFilters: unknown[] = [];
@@ -23,6 +23,7 @@ function fakeDocker(existing: { Id: string }[] = []) {
     }),
     getContainer: vi.fn((id: string) => ({
       remove: vi.fn(async () => {
+        if (removeStatus) throw Object.assign(new Error("remove failed"), { statusCode: removeStatus });
         removed.push(id);
       }),
     })),
@@ -94,6 +95,27 @@ describe("reloadEgressSidecars", () => {
     const entrypoints = created.map((c) => c.Entrypoint?.[0]);
     expect(entrypoints).toContain("/usr/local/bin/run-resolver.sh");
     expect(entrypoints).toContain("/usr/local/bin/sni-proxy");
+  });
+
+  it("fails, and starts no replacement, when Docker could not remove the old proxy", async () => {
+    const { docker, created } = fakeDocker([{ Id: "old-proxy" }], 500);
+    await expect(reloadEgressSidecars({ docker, ...baseOpts, reloadResolver: false, reloadProxy: true }))
+      .rejects.toThrow("remove failed");
+    expect(created).toHaveLength(0);
+  });
+
+  it("fails when Docker could not list the old sidecars", async () => {
+    const { docker, created } = fakeDocker();
+    vi.mocked(docker.listContainers).mockRejectedValue(new Error("list failed"));
+    await expect(reloadEgressSidecars({ docker, ...baseOpts, reloadResolver: true, reloadProxy: false }))
+      .rejects.toThrow("list failed");
+    expect(created).toHaveLength(0);
+  });
+
+  it.each([404, 409])("replaces an old proxy that is already gone or going (%i)", async (status) => {
+    const { docker, created } = fakeDocker([{ Id: "old-proxy" }], status);
+    await reloadEgressSidecars({ docker, ...baseOpts, reloadResolver: false, reloadProxy: true });
+    expect(created).toHaveLength(1);
   });
 
   it("is a no-op create when neither flag is set", async () => {

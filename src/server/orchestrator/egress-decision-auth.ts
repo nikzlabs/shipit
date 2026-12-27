@@ -13,6 +13,7 @@ const RECOVERY_INTERVAL_MS = 5_000;
 
 const tokensBySession = new Map<string, string[]>();
 const lastRecoveryAt = new Map<string, number>();
+const recoveries = new Map<string, Promise<void>>();
 
 export type EgressDecisionTokenRecovery = (sessionId: string) => Promise<string[]>;
 
@@ -33,11 +34,13 @@ export function mintEgressDecisionToken(sessionId: string): string {
 export function clearEgressDecisionTokens(sessionId: string): void {
   tokensBySession.delete(sessionId);
   lastRecoveryAt.delete(sessionId);
+  recoveries.delete(sessionId);
 }
 
 export function clearAllEgressDecisionTokens(): void {
   tokensBySession.clear();
   lastRecoveryAt.clear();
+  recoveries.clear();
   recover = undefined;
 }
 
@@ -60,21 +63,28 @@ export async function verifyEgressDecisionToken(
   if (matches(sessionId, presented)) return true;
   if (!recover) return false;
 
-  // Bound Docker inspections triggered by container-supplied tokens.
+  // Bound Docker inspections triggered by container-supplied tokens. A query within the interval shares the one that runs.
+  let recovery = recoveries.get(sessionId);
   const now = Date.now();
-  if (now - (lastRecoveryAt.get(sessionId) ?? 0) < RECOVERY_INTERVAL_MS) return false;
-  lastRecoveryAt.set(sessionId, now);
-  let recovered: string[];
+  if (now - (lastRecoveryAt.get(sessionId) ?? 0) >= RECOVERY_INTERVAL_MS) {
+    lastRecoveryAt.set(sessionId, now);
+    recovery = recoverTokens(sessionId, recover);
+    recoveries.set(sessionId, recovery);
+  }
+  if (!recovery) return false;
+  await recovery;
+  if (recoveries.get(sessionId) === recovery) recoveries.delete(sessionId);
+  return matches(sessionId, presented);
+}
+
+async function recoverTokens(sessionId: string, read: EgressDecisionTokenRecovery): Promise<void> {
   try {
-    recovered = await recover(sessionId);
+    for (const token of await read(sessionId)) {
+      if (plausibleToken(token)) registerToken(sessionId, token);
+    }
   } catch (error) {
     console.warn(`[egress-decision:${sessionId}] could not re-read sidecar tokens:`, error);
-    return false;
   }
-  for (const token of recovered) {
-    if (plausibleToken(token)) registerToken(sessionId, token);
-  }
-  return matches(sessionId, presented);
 }
 
 export function tokenFromContainerEnv(env: string[] | undefined): string | undefined {

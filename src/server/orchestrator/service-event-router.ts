@@ -224,7 +224,7 @@ export class ServiceEventRouter {
     try {
       const sessionIds = [...this.deps.serviceManagers.keys()];
       if (sessionIds.length === 0) return;
-      let byProject: Map<string, PollerContainer[]>;
+      let byProject: Map<string, PollerContainer[]> | undefined;
       const takenAt = monotonicNow();
       try {
         byProject = await withTimeout(
@@ -240,16 +240,18 @@ export class ServiceEventRouter {
         for (const sessionId of sessionIds) {
           this.deps.serviceManagers.get(sessionId)?.noteListingFailed();
         }
-        return;
       }
-      // Concurrent, each bounded: sessions are independent, and awaiting them in turn let one
-      // slow refresh hold the whole sweep — and with it every later backstop and resync.
-      await Promise.allSettled(sessionIds.map((sessionId) => withTimeout(
-        this.refresh(sessionId, why, byProject.get(composeProjectName(sessionId)) ?? [], takenAt),
-        BACKSTOP_LISTING_TIMEOUT_MS,
-      ).catch((err: unknown) => {
-        console.warn(`[service-events] ${why}: reconciling ${sessionId} did not finish:`, message(err));
-      })));
+      if (byProject) {
+        const listed = byProject;
+        // Concurrent, each bounded: sessions are independent, and awaiting them in turn let one
+        // slow refresh hold the whole sweep — and with it every later backstop and resync.
+        await Promise.allSettled(sessionIds.map((sessionId) => withTimeout(
+          this.refresh(sessionId, why, listed.get(composeProjectName(sessionId)) ?? [], takenAt),
+          BACKSTOP_LISTING_TIMEOUT_MS,
+        ).catch((err: unknown) => {
+          console.warn(`[service-events] ${why}: reconciling ${sessionId} did not finish:`, message(err));
+        })));
+      }
     } finally {
       this.backstopInFlight = false;
     }

@@ -21,6 +21,7 @@ interface Binding {
   dataHome: string;
 }
 interface SourceWatch {
+  directory: string;
   watcher: fs.FSWatcher;
   bindings: Map<string, Binding>;
 }
@@ -117,43 +118,47 @@ export function provisionOpenCodeAccount(
 }
 
 function watchBinding(sourceRoot: string, binding: Binding): void {
-  let source = sources.get(sourceRoot);
-  if (!source) {
-    const bindings = new Map<string, Binding>();
-    const watcher = fs.watch(
-      path.join(sourceRoot, ".codex"),
-      { persistent: false },
-      () => {
-        for (const [dest, entry] of bindings) {
-          if (!currentBinding(entry)) bindings.delete(dest);
-          else {
-            try {
-              updateBinding(sourceRoot, entry);
-            } catch {
-              console.warn(
-                "[openai-account-delivery] could not update a consumer",
-              );
-            }
-          }
+  const previous = sources.get(sourceRoot);
+  // A directory deleted and made again sends no more events to a watch of the old one.
+  const { ino, birthtimeNs } = fs.statSync(path.join(sourceRoot, ".codex"), { bigint: true });
+  const directory = `${ino}:${birthtimeNs}`;
+  if (previous?.directory === directory) {
+    previous.bindings.set(binding.dataHome, binding);
+    return;
+  }
+  previous?.watcher.close();
+  const bindings = previous?.bindings ?? new Map<string, Binding>();
+  const update = (): void => {
+    for (const [dest, entry] of bindings) {
+      if (!currentBinding(entry)) bindings.delete(dest);
+      else {
+        try {
+          updateBinding(sourceRoot, entry);
+        } catch {
+          console.warn(
+            "[openai-account-delivery] could not update a consumer",
+          );
         }
-        if (bindings.size === 0) {
-          watcher.close();
-          sources.delete(sourceRoot);
-        }
-      },
-    );
-    watcher.on("error", () => {
-      for (const entry of bindings.values()) {
-        try { if (currentBinding(entry)) removeOpenCodeAccount(entry.dataHome); }
-        catch { console.warn("[openai-account-delivery] could not remove a consumer after watch failure"); }
       }
+    }
+    if (bindings.size === 0) {
       watcher.close();
       sources.delete(sourceRoot);
-    });
-    source = { watcher, bindings };
-    sources.set(sourceRoot, source);
-  }
-  source.bindings.set(binding.dataHome, binding);
+    }
+  };
+  const watcher = fs.watch(path.join(sourceRoot, ".codex"), { persistent: false }, update);
+  watcher.on("error", () => {
+    for (const entry of bindings.values()) {
+      try { if (currentBinding(entry)) removeOpenCodeAccount(entry.dataHome); }
+      catch { console.warn("[openai-account-delivery] could not remove a consumer after watch failure"); }
+    }
+    watcher.close();
+    sources.delete(sourceRoot);
+  });
+  sources.set(sourceRoot, { directory, watcher, bindings });
+  bindings.set(binding.dataHome, binding);
+  // The other consumers lost their token with the old directory.
+  if (previous) update();
 }
 
 export function restoreOpenCodeAccount(

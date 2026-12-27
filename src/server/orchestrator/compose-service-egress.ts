@@ -145,7 +145,7 @@ async function containerWasSuperseded(
   }
 }
 
-function statusCodeOf(error: unknown): number {
+export function statusCodeOf(error: unknown): number {
   return error && typeof error === "object" && "statusCode" in error ? Number(error.statusCode) : 0;
 }
 

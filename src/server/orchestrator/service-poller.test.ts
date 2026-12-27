@@ -970,6 +970,21 @@ describe("ServicePoller — no cadence, one follow-up per pending condition (doc
     expect(onExitedWithError).toHaveBeenCalledWith("web", 137, false, expect.anything());
   });
 
+  it("leaves a service that ended well alone when a later inspect fails", async () => {
+    const svc: PollerService = { name: "job", preview: "manual", status: "stopped" };
+    const onExitedWithError = vi.fn();
+    const { poller, updateServiceStatus } = listingPoller(
+      svc,
+      () => [{ ref: "c1", service: "job", state: "exited", oneOff: false, networks: {} }],
+      { onExitedWithError, inspectContainer: async () => { throw new Error("docker inspect failed"); } },
+    );
+
+    await poller.pollOnce();
+
+    expect(onExitedWithError).not.toHaveBeenCalled();
+    expect(updateServiceStatus).not.toHaveBeenCalled();
+  });
+
   // Without the follow-up, nothing would ever take the second look this rule needs: a container
   // that is merely absent emits no further Docker event.
   it("resolves a vanished container on its own, with no second poll from outside", async () => {

@@ -1522,7 +1522,7 @@ describe("wireAgentListeners — a CLI-started turn announces itself cross-sessi
       (d.sseBroadcast as ReturnType<typeof vi.fn>).mock.calls
         .filter(([event]) => event === "session_agent_started")
         .map(([, payload]) => payload);
-    return { agent, runner, started };
+    return { agent, runner, started, d };
   }
 
   function runAndEndATurn(agent: FakeAgent, runner: SessionRunner): void {
@@ -1558,6 +1558,23 @@ describe("wireAgentListeners — a CLI-started turn announces itself cross-sessi
     } satisfies AgentEvent);
 
     expect(started()).toEqual([{ sessionId: "session-wake" }]);
+  });
+
+  it("saves the error of an adopted turn also when the turn before it failed the same way", () => {
+    const { agent, runner, d } = wireForAdoption({ useStreaming: true });
+    const failed = { type: "agent_result", status: "error", sessionId: "session-wake", error: "API Error: 500" } satisfies AgentEvent;
+    const errorRows = () => vi.mocked(d.chatHistoryManager.replaceInProgress).mock.calls
+      .filter(([, rows]) => rows.some((row) => row.isError));
+    runner.running = true;
+    agent.emit("event", failed);
+    runner.running = false;
+    const before = errorRows().length;
+    expect(before).toBeGreaterThan(0);
+
+    agent.emit("event", { type: "agent_self_wake", taskId: "bg-1", status: "completed" } satisfies AgentEvent);
+    agent.emit("event", failed);
+
+    expect(errorRows().length).toBeGreaterThan(before);
   });
 
   it("broadcasts exactly once however many notifications one adopted turn produces", () => {

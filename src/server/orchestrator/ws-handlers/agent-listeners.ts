@@ -243,6 +243,7 @@ export function wireAgentListeners(
       anchorKnown = true;
       compactionTurn = false;
       maintenanceTurn = false;
+      persistedTerminalErrorRow = false;
     }
     runner.running = true;
     // The CLI is already generating, so a Stop must reach its process.

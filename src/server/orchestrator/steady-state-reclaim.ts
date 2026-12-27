@@ -10,6 +10,7 @@ import { isShipItOwnSession } from "./shipit-own-sessions.js";
 import { OVERLAY_BASE_SUBDIR } from "./overlay-volume.js";
 import { readBasePointerByHash, withScopeLock } from "./overlay-base.js";
 import { liveOverlayBaseClaims, overlayBaseGenKey } from "./overlay-base-claims.js";
+import { livePluginBaseClaims } from "./plugin-dep-store.js";
 import { retiredSharedPnpmStoreRoot } from "./overlay-session.js";
 import { getMessage, sleep, defaultRunDocker } from "./disk-utils.js";
 
@@ -426,6 +427,7 @@ async function sweepOrphanedOverlayBases(
     // releases its claim only once its container is visible, so the later sample sees it. The
     // reverse order misses a container that came up between the two readings.
     removed += await withScopeLock(entry, async () => {
+      if (livePluginBaseClaims().includes(entry)) return 0;
       const claims = liveOverlayBaseClaims();
       const guarded = new Set([...seenGenKeys, ...claims]);
       const scopeIsLive =

@@ -158,8 +158,10 @@ function joinList(parts: string[]): string {
 }
 
 interface DeletionFacts {
-  /** What this pass deleted; a part that failed is 0 here. */
+  /** What this pass deleted. */
   sizes: RetainedSizes;
+  /** The parts of which some files are still there. */
+  incomplete: ReadonlySet<keyof RetainedSizes>;
   /** The size that selected the period. */
   measuredBytes: number;
   deletedAt: string;
@@ -177,18 +179,20 @@ function periodReason(facts: DeletionFacts): string {
 }
 
 function formatDataRetentionNotice(facts: DeletionFacts): string {
-  const { sizes } = facts;
+  const { sizes, incomplete } = facts;
+  const gone = (part: keyof RetainedSizes): boolean => sizes[part] > 0 && !incomplete.has(part);
   const parts = [
     ...(sizes.persist > 0 ? ["`/persist` files"] : []),
     ...(sizes.uploads > 0 ? ["uploads"] : []),
     ...(sizes.checkout > 0 ? ["checkout"] : []),
   ];
   const effects = [
-    ...(sizes.persist > 0 ? ["Files that the agent or a service wrote to `/persist` no longer exist."] : []),
-    ...(sizes.uploads > 0 ? ["Files attached to earlier messages no longer load."] : []),
-    ...(sizes.checkout > 0
+    ...(gone("persist") ? ["Files that the agent or a service wrote to `/persist` no longer exist."] : []),
+    ...(gone("uploads") ? ["Files attached to earlier messages no longer load."] : []),
+    ...(gone("checkout")
       ? ["This session had no remote, so the files of its workspace are gone, and the workspace is now empty."]
       : []),
+    ...(incomplete.size > 0 ? ["Some of these files could not be deleted. ShipIt tries again later."] : []),
   ];
   return (
     `🗑️ ShipIt deleted this session's ${joinList(parts)} on ${facts.deletedAt.slice(0, 10)} `
@@ -198,17 +202,22 @@ function formatDataRetentionNotice(facts: DeletionFacts): string {
 }
 
 function formatDataRetentionAgentNotice(facts: DeletionFacts): string {
-  const { sizes } = facts;
+  const { sizes, incomplete } = facts;
   const parts = [
     ...(sizes.persist > 0 ? ["the files under /persist"] : []),
     ...(sizes.uploads > 0 ? ["the files under /uploads"] : []),
-    ...(sizes.checkout > 0 ? ["the /workspace checkout, which is now an empty directory"] : []),
+    ...(sizes.checkout > 0
+      ? [`the /workspace checkout${incomplete.has("checkout") ? "" : ", which is now an empty directory"}`]
+      : []),
   ];
   return (
     `[System] On ${facts.deletedAt.slice(0, 10)} ShipIt deleted ${joinList(parts)} of this session, `
-    + "because its data retention period ended. Paths there that earlier turns used no longer "
-    + "exist. The user has a notice about this in the transcript. Do not try to read those "
-    + "files; tell the user when the task needs one of them."
+    + `because its data retention period ended. ${
+     incomplete.size > 0
+      ? "Some of these files are still there, because they could not be deleted yet; ShipIt tries again later. "
+      : "Paths there that earlier turns used no longer exist. "
+     }The user has a notice about this in the transcript. Do not try to read those `
+    + `files; tell the user when the task needs one of them.`
   );
 }
 
@@ -248,24 +257,25 @@ async function deleteDueSession(
   const due = stillDue();
   if (!due) return;
 
-  const deleted: RetainedSizes = { persist: 0, uploads: 0, checkout: 0 };
   const failures: string[] = [];
   for (const part of ["persist", "uploads"] as const) {
     const message = await removeEntries(dirs[part], names[part]);
     if (message) failures.push(`${dirs[part]}: ${message}`);
-    else deleted[part] = sizes[part];
   }
   if (dirs.checkout.length > 0 && due.session.workspaceDir) {
     const { failed } = await reclaimRegenerableSessionDirs(due.session.workspaceDir, { paceMs: deps.paceMs });
-    if (failed.length > 0) failures.push(...failed.map((f) => `${f.dir}: ${f.message}`));
-    else deleted.checkout = sizes.checkout;
+    failures.push(...failed.map((f) => `${f.dir}: ${f.message}`));
   }
+  const left: RetainedSizes = failures.length > 0 ? await measure(dirs) : { persist: 0, uploads: 0, checkout: 0 };
+  const freed = (part: keyof RetainedSizes): number => Math.max(0, sizes[part] - left[part]);
+  const deleted: RetainedSizes = { persist: freed("persist"), uploads: freed("uploads"), checkout: freed("checkout") };
 
   if (totalBytes(deleted) > 0) {
     result.sessionsDeleted += 1;
     result.bytesDeleted += totalBytes(deleted);
     const facts: DeletionFacts = {
       sizes: deleted,
+      incomplete: new Set((["persist", "uploads", "checkout"] as const).filter((part) => deleted[part] > 0 && left[part] > 0)),
       measuredBytes: totalBytes(sizes),
       deletedAt: iso(),
       archived: due.session.userArchived === true,
@@ -291,7 +301,7 @@ async function deleteDueSession(
   if (failures.length > 0) {
     console.warn(`[data-retention] deletion incomplete for ${id}: ${failures.join("; ")}`);
     // What is left keeps a size, so a later pass deletes it and reports it.
-    deps.sessionManager.setRetainedData(id, totalBytes(await measure(dirs)), iso());
+    deps.sessionManager.setRetainedData(id, totalBytes(left), iso());
     return;
   }
   deps.sessionManager.setRetainedData(id, 0, iso());
