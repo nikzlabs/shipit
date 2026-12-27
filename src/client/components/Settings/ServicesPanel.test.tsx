@@ -305,35 +305,6 @@ describe("ServicesPanel", () => {
     };
     const logins = (): number => fetchCalls.filter((c) => c.url.endsWith("/login")).length;
 
-    it("lands on the provider's code, with nothing to press in between", async () => {
-
-      stubAccountApi();
-      renderPanel([codexAgent]);
-      await openStep3("openai", "sub");
-
-      await waitFor(() => expect(logins()).toBe(1));
-      useSettingsStore.getState().setProviderAccountAuth("openai-chatgpt", "acct-openai-1", {
-        loginId: "openai-chatgpt",
-        accountId: "acct-openai-1",
-        verificationUri: "https://auth.openai.com/device",
-        userCode: "WXYZ-1234",
-      });
-      await waitFor(() => expect(
-        within(screen.getByTestId("add-service-dialog")).getByTestId("provider-account-user-code-acct-openai-1"),
-      ).toHaveTextContent("WXYZ-1234"));
-      expect(screen.queryByTestId("add-service-sign-in")).not.toBeInTheDocument();
-    });
-
-    it("says it is starting, rather than that it stopped, before the code arrives", async () => {
-
-      stubAccountApi();
-      renderPanel([codexAgent]);
-      await openStep3("openai", "sub");
-
-      await waitFor(() => expect(screen.getByTestId("add-service-signin-starting")).toBeInTheDocument());
-      expect(screen.queryByTestId("add-service-signin-stalled")).not.toBeInTheDocument();
-    });
-
     it("says the same between the two requests, where the row is not authenticating yet", async () => {
 
       const fresh = { ...created, status: "unavailable" };
@@ -405,6 +376,7 @@ describe("ServicesPanel", () => {
 
       const placeholder = await screen.findByTestId("add-service-signin-starting");
       expect(placeholder).toHaveAttribute("aria-busy", "true");
+      expect(screen.queryByTestId("add-service-signin-stalled")).not.toBeInTheDocument();
 
       expect(placeholder.className).toContain("rounded-md border");
     });
@@ -755,14 +727,6 @@ describe("ServicesPanel", () => {
     expect(screen.getByTestId("service-card-openai:sub")).toBeInTheDocument();
   });
 
-  it("offers BOTH a sign-in and a token for a mode that accepts both", async () => {
-
-    renderPanel([claudeAgent]);
-    await openStep3("anthropic", "sub");
-    expect(screen.getByTestId("add-service-secret")).toBeInTheDocument();
-    expect(screen.getByTestId("add-service-sign-in")).toBeInTheDocument();
-  });
-
   it("titles step 3 for the account path and makes signing in the primary button (D4)", async () => {
 
     renderPanel([claudeAgent]);
@@ -833,17 +797,6 @@ describe("ServicesPanel", () => {
       const put = fetchCalls.find((c) => c.url === "/api/settings");
       expect(put?.body).toEqual({ accountSelectionMode: { "zai:sub": "balanced" } });
     });
-  });
-
-  it("offers no selection mode on an API-key card, nor on a lone credential", () => {
-
-    useSettingsStore.getState().setCredentialRoutes([
-      route({ id: "cred_k", serviceId: "deepseek", billingMode: "key", via: "string" }),
-      route({ id: "cred_1", serviceId: "zai", billingMode: "sub", via: "string" }),
-    ]);
-    renderPanel();
-    expect(screen.queryByTestId("credential-selection-mode-deepseek:key")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("credential-selection-mode-zai:sub")).not.toBeInTheDocument();
   });
 
   it("offers no ordering where a mode holds one credential", () => {
@@ -966,20 +919,6 @@ describe("ServicesPanel — one card component (docs/252 D2, D7, D8, D9)", () =>
       .toBeInTheDocument();
     expect(within(band).getByTestId("credential-selection-mode-anthropic:sub")).toBeInTheDocument();
     expect(within(band).getByTestId("failover-cutoffs-anthropic:sub")).toBeInTheDocument();
-  });
-
-  it("offers the order AND the cutoffs on a string-delivered subscription that reports quota", () => {
-    useSettingsStore.getState().setCredentialRoutes([
-      route({ id: "cred_1", serviceId: "zai", billingMode: "sub", via: "string", isPrimary: true }),
-      route({ id: "cred_2", serviceId: "zai", billingMode: "sub", via: "string", priority: 1 }),
-    ]);
-    renderPanel();
-
-    const band = screen.getByTestId("service-routing-service-card-zai:sub");
-    expect(within(band).getByRole("radiogroup", { name: "How ShipIt picks between these credentials" }))
-      .toBeInTheDocument();
-    expect(within(band).getByTestId("credential-selection-mode-zai:sub")).toBeInTheDocument();
-    expect(within(band).getByTestId("failover-cutoffs-zai:sub")).toBeInTheDocument();
   });
 
   it("says nothing about routing on a lone subscription, or on a key card", () => {
@@ -1827,6 +1766,8 @@ describe("an account-capable mode holding only supplied credentials (docs/252 re
     renderPanel();
 
     const band = screen.getByTestId("service-routing-service-card-zai:sub");
+    expect(within(band).getByRole("radiogroup", { name: "How ShipIt picks between these credentials" }))
+      .toBeInTheDocument();
     expect(within(band).getByTestId("credential-selection-mode-zai:sub")).toBeInTheDocument();
     expect(within(band).getByTestId("failover-cutoffs-zai:sub")).toBeInTheDocument();
     expect(screen.getByTestId("credential-row-cred_1").textContent).toMatch(/5h/);

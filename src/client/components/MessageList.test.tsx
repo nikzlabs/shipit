@@ -167,26 +167,6 @@ describe("MessageList", () => {
   });
 
   describe("message rendering", () => {
-    it("renders user messages", () => {
-      render(
-        <MessageList
-          messages={[msg("user", "Hello Claude")]}
-          isLoading={false}
-        />
-      );
-      expect(screen.getByText("Hello Claude")).toBeInTheDocument();
-    });
-
-    it("renders assistant messages", () => {
-      render(
-        <MessageList
-          messages={[msg("assistant", "Hi there!")]}
-          isLoading={false}
-        />
-      );
-      expect(screen.getByText("Hi there!")).toBeInTheDocument();
-    });
-
     it("renders multiple messages in order", () => {
       render(
         <MessageList
@@ -417,6 +397,7 @@ describe("MessageList", () => {
       render(<MessageList messages={[errorMsg]} isLoading={false} />);
       const el = screen.getByText("Error: Connection lost").closest("div[class*='bg-']");
       expect(el?.className).toContain("bg-(--color-error-subtle)");
+      expect(el?.className).toContain("border-(--color-error)");
     });
 
     it("does not use red styling for normal assistant messages", () => {
@@ -428,19 +409,6 @@ describe("MessageList", () => {
       );
       const el = screen.getByText("Normal message").closest("div");
       expect(el?.className).not.toContain("bg-(--color-error-subtle)");
-    });
-
-    it("renders error messages with border", () => {
-      const errorMsg: ChatMessage = {
-        role: "assistant",
-        text: "Error: CLI crashed",
-        streaming: false,
-        isError: true,
-      };
-      render(<MessageList messages={[errorMsg]} isLoading={false} />);
-      const el = screen.getByText("Error: CLI crashed").closest("div[class*='border']");
-      expect(el?.className).toContain("border");
-      expect(el?.className).toContain("border-(--color-error)");
     });
   });
 
@@ -596,18 +564,6 @@ describe("MessageList", () => {
   });
 
   describe("code block rendering", () => {
-    it("renders fenced code blocks as <pre><code> elements", () => {
-      const text = "Here is code:\n```javascript\nconst x = 1;\n```";
-      const { container } = render(
-        <MessageList
-          messages={[msg("assistant", text)]}
-          isLoading={false}
-        />
-      );
-      const codeElements = container.querySelectorAll("pre code.hljs");
-      expect(codeElements).toHaveLength(1);
-    });
-
     it("shows the language label for code blocks", () => {
       const text = "```python\nprint('hi')\n```";
       render(
@@ -713,30 +669,6 @@ describe("MessageList", () => {
   });
 
   describe("rewind points", () => {
-    it("shows a gap rewind control between role transitions", () => {
-      const onRewindAtGap = vi.fn();
-      render(
-        <MessageList
-          messages={[msg("user", "Hello"), msg("assistant", "Response")]}
-          isLoading={false}
-          onRewindAtGap={onRewindAtGap}
-        />
-      );
-      expect(screen.getAllByLabelText("Rewind options").length).toBeGreaterThan(0);
-    });
-
-    it("shows only the current-state fork control after the last message", () => {
-      const onRewindAtGap = vi.fn();
-      render(
-        <MessageList
-          messages={[msg("assistant", "Response")]}
-          isLoading={false}
-          onRewindAtGap={onRewindAtGap}
-        />
-      );
-      expect(screen.getByLabelText("Fork current state")).toBeInTheDocument();
-    });
-
     it("shows the current-state fork control for an effectively empty chat", () => {
       render(
         <MessageList
@@ -788,6 +720,7 @@ describe("MessageList", () => {
           onRewindAtGap={onRewindAtGap}
         />
       );
+      expect(screen.getByLabelText("Fork current state")).toBeInTheDocument();
       fireEvent.pointerDown(screen.getAllByLabelText("Rewind options")[0]);
       fireEvent.click(screen.getByText("Rewind chat to here"));
       expect(onRewindAtGap).toHaveBeenCalledWith(1, "chat");
@@ -795,22 +728,6 @@ describe("MessageList", () => {
   });
 
   describe("inline tool results", () => {
-    it("has 'Show output' button when tool has a result", () => {
-      const tools: ToolUseBlock[] = [
-        { type: "tool_use", id: "t1", name: "Bash", input: { command: "npm test" } },
-      ];
-      const results: ToolResultBlock[] = [
-        { toolUseId: "t1", content: "All tests passed" },
-      ];
-      render(
-        <MessageList
-          messages={[{ role: "assistant", text: "Running tests", toolUse: tools, toolResults: results }]}
-          isLoading={false}
-        />
-      );
-      expect(screen.getByLabelText("Show output")).toBeInTheDocument();
-    });
-
     it("does not show button when tool has no result", () => {
       const tools: ToolUseBlock[] = [
         { type: "tool_use", id: "t1", name: "Bash", input: { command: "npm test" } },
@@ -1007,19 +924,6 @@ describe("MessageList", () => {
       mediaType: "image/png",
     };
 
-    it("renders image thumbnails in user messages", () => {
-      const messages: ChatMessage[] = [
-        { role: "user", text: "Check this design", images: [testImage] },
-      ];
-      const { container } = render(
-        <MessageList messages={messages} isLoading={false} />
-      );
-      const imageContainer = container.querySelector('[data-testid="message-images"]');
-      expect(imageContainer).toBeInTheDocument();
-      const imgs = imageContainer!.querySelectorAll("img");
-      expect(imgs).toHaveLength(1);
-    });
-
     it("renders multiple image thumbnails", () => {
       const messages: ChatMessage[] = [
         { role: "user", text: "Compare these", images: [testImage, testImage, testImage] },
@@ -1062,16 +966,6 @@ describe("MessageList", () => {
       );
       const img = container.querySelector('[data-testid="message-images"] img')! as HTMLImageElement;
       expect(img.src).toContain("data:image/png;base64,");
-    });
-
-    it("renders clickable image buttons with view label", () => {
-      const messages: ChatMessage[] = [
-        { role: "user", text: "Test", images: [testImage] },
-      ];
-      render(
-        <MessageList messages={messages} isLoading={false} />
-      );
-      expect(screen.getByLabelText("View image 1 full size")).toBeInTheDocument();
     });
 
     it("clicking image opens preview via file store", async () => {
@@ -1242,19 +1136,6 @@ describe("MessageList", () => {
       expect(mdContent).toBeInTheDocument();
       const bubble = mdContent!.closest("div");
       expect(bubble?.className).not.toContain("whitespace-pre-wrap");
-    });
-
-    it("renders fenced code blocks with syntax highlighting in markdown", () => {
-      const text = "Here is code:\n```javascript\nconst x = 42;\n```";
-      const { container } = render(
-        <MessageList
-          messages={[msg("assistant", text)]}
-          isLoading={false}
-        />
-      );
-      const codeEl = container.querySelector("pre code.hljs");
-      expect(codeEl).toBeInTheDocument();
-      expect(codeEl?.innerHTML).toContain("hljs-");
     });
   });
 
@@ -1436,19 +1317,6 @@ describe("MessageList", () => {
       expect(panels).toHaveLength(1);
 
       expect(screen.queryByText("Updated task list")).not.toBeInTheDocument();
-    });
-
-    it("shows only one full panel when multiple TodoWrite calls exist", () => {
-      const messages: ChatMessage[] = [
-        { role: "assistant", text: "Step 1", toolUse: todoTools("tw-1") },
-        { role: "assistant", text: "Step 2", toolUse: todoTools("tw-2") },
-        { role: "assistant", text: "Step 3", toolUse: todoTools("tw-3") },
-      ];
-      const { container } = render(
-        <MessageList messages={messages} isLoading={false} />
-      );
-      const panels = container.querySelectorAll('[data-testid="todo-panel"]');
-      expect(panels).toHaveLength(1);
     });
   });
 

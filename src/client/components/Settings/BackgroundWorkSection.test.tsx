@@ -133,15 +133,6 @@ describe("BackgroundWorkSection", () => {
     expect(screen.queryByText(/Runs on/)).toBeNull();
   });
 
-  it("keeps naming the harness where one runs it", () => {
-    seed(null, RESOLVED_FLASH);
-
-    renderSection();
-
-    expect(screen.getByTestId("background-work-execution").textContent).toBe("Runs on Claude Code");
-    expect(screen.queryByText(/Called directly/)).toBeNull();
-  });
-
   // The derivation is stated as a fact, never offered as a control.
   it("shows the derived harness without offering a choice of harness", async () => {
     const user = userEvent.setup();
@@ -149,7 +140,7 @@ describe("BackgroundWorkSection", () => {
 
     renderSection();
 
-    expect(screen.getByText(/Runs on Claude Code/)).toBeTruthy();
+    expect(screen.getByTestId("background-work-execution").textContent).toBe("Runs on Claude Code");
     expect(screen.queryByTestId("harness-trigger")).toBeNull();
 
     await user.click(screen.getByTestId("background-work-model"));

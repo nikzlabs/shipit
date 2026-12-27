@@ -28,14 +28,6 @@ describe("AddRepoDialog", () => {
     expect(screen.getByPlaceholderText("Search GitHub repos or paste a URL...")).toBeTruthy();
   });
 
-  it("calls onClose when backdrop is clicked", async () => {
-    const user = userEvent.setup();
-    const onClose = vi.fn();
-    render(<AddRepoDialog {...defaultProps} onClose={onClose} />);
-    await user.keyboard("{Escape}");
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
   it("calls onClose when close button is clicked", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();

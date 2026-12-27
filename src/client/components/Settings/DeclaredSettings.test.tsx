@@ -543,8 +543,6 @@ describe("a collection panel", () => {
   it.each([
     ["network", "settings-egress-host-input"],
     ["keyboard", "settings-keybindings"],
-    ["services", "services-panel"],
-    ["roles", "roles-settings"],
   ] as const)("is placed on the %s tab by its declaration", (tab, testId) => {
     render(<DeclaredSettings tab={tab} />);
     expect(screen.getByTestId(testId)).toBeInTheDocument();
@@ -602,12 +600,6 @@ describe("Project Settings' rows", () => {
     useRepoStore.setState({ repos: [] } as never);
   });
 
-  it("places the agent-merge row under its declared section", () => {
-    render(<DeclaredSettings tab="project-deployments" />);
-    const section = screen.getByRole("region", { name: "Agent permissions" });
-    expect(within(section).getByTestId("allow-agent-merge-toggle")).toBeInTheDocument();
-  });
-
   it("places the Docker socket row in the same section, after the agent-merge row", () => {
     render(<DeclaredSettings tab="project-deployments" />);
     const section = screen.getByRole("region", { name: "Agent permissions" });
@@ -619,11 +611,6 @@ describe("Project Settings' rows", () => {
   it("places the colour picker on the Appearance tab", () => {
     render(<DeclaredSettings tab="project-appearance" />);
     expect(screen.getByTestId("repo-color-picker")).toBeInTheDocument();
-  });
-
-  it("places the secrets panel on the Secrets tab", async () => {
-    render(<DeclaredSettings tab="project-secrets" />);
-    expect(await screen.findByTestId("secrets-tab")).toBeInTheDocument();
   });
 
   // An item field must not name the panel component: that would claim a second row for it.

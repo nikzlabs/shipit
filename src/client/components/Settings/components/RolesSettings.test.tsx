@@ -184,7 +184,7 @@ describe("RolesSettings — a role that cannot run stays visible and editable", 
     },
   });
 
-  it("renders the RAW stored tuple, names the invalid field, and keeps both controls", () => {
+  it("renders the RAW stored tuple, names the invalid field, and keeps both controls", async () => {
     useSettingsStore.getState().setRoles([REVIEWER, stranded]);
     render(<RolesSettings />);
 
@@ -194,17 +194,9 @@ describe("RolesSettings — a role that cannot run stays visible and editable", 
     expect(screen.getByTestId("role-unavailable-gone").textContent).toContain("model");
     expect(screen.getByTestId("role-open-gone")).toBeTruthy();
     expect(screen.getByTestId("role-delete-gone")).toBeTruthy();
-  });
-
-  it("opens the editor on the stored tuple rather than the first available option", async () => {
-    useSettingsStore.getState().setRoles([REVIEWER, stranded]);
-    render(<RolesSettings />);
 
     await userEvent.click(screen.getByTestId("role-open-gone"));
-
-    expect(screen.getByTestId("role-editor-service-trigger").textContent).toContain(
-      "retired-service",
-    );
+    expect(screen.getByTestId("role-editor-service-trigger").textContent).toContain("retired-service");
     expect(screen.getByTestId("role-editor-model-trigger").textContent).toContain("retired-model");
   });
 

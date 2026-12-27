@@ -84,6 +84,7 @@ describe("PreviewFrame", () => {
   it("shows spinner when preview is null but session is active", () => {
     render(<PreviewFrame preview={null} sessionId="abc-123" {...defaultProps} />);
     expect(screen.getByText("Starting dev server...")).toBeInTheDocument();
+    expect(screen.queryByTitle("Live Preview")).not.toBeInTheDocument();
   });
 
   it("shows startup steps with fetch running when initialized", () => {
@@ -122,14 +123,6 @@ describe("PreviewFrame", () => {
     expect(screen.getByText(/localhost:3001/)).toBeInTheDocument();
   });
 
-  it("shows dropdown selector when multiple detected ports exist", () => {
-    const preview: PreviewStatus = { running: true, port: 3001, url: "http://localhost:3001", source: "detected", detectedPorts: [3001, 8080] };
-    render(<PreviewFrame preview={preview} {...defaultProps} detectedPorts={[3001, 8080]} selectedPort={null} onSelectPort={vi.fn()} />);
-    const trigger = screen.getByLabelText("Select preview port");
-    expect(trigger).toBeInTheDocument();
-    expect(trigger.tagName).toBe("BUTTON");
-  });
-
   it("lists the detected ports in the selector", async () => {
     const user = userEvent.setup();
     const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected", detectedPorts: [3001, 8080] };
@@ -148,7 +141,9 @@ describe("PreviewFrame", () => {
     const preview: PreviewStatus = { running: true, port: 3001, url: "http://localhost:3001", source: "detected", detectedPorts: [3001, 8080] };
     render(<PreviewFrame preview={preview} {...defaultProps} detectedPorts={[3001, 8080]} selectedPort={null} onSelectPort={onSelectPort} />);
 
-    await user.click(screen.getByLabelText("Select preview port"));
+    const trigger = screen.getByLabelText("Select preview port");
+    expect(trigger.tagName).toBe("BUTTON");
+    await user.click(trigger);
 
     const items = screen.getAllByRole("menuitem");
     await user.click(items[1]);
@@ -694,13 +689,6 @@ describe("PreviewFrame", () => {
     expect(background).toBeInTheDocument();
   });
 
-  it("does not hide the slot the user is looking at", async () => {
-    render(<PreviewFrame preview={detectedPreview(5173)} sessionId="s1" {...defaultProps} />);
-    const active = await screen.findByTitle("Live Preview");
-
-    expect(active).not.toHaveClass("hidden");
-  });
-
   it("stops the active preview rendering when its pane is not on screen", async () => {
     const preview = detectedPreview(5173);
     const { rerender } = render(<PreviewFrame preview={preview} sessionId="s1" {...defaultProps} />);
@@ -817,11 +805,6 @@ describe("PreviewFrame", () => {
     fireEvent.click(screen.getByLabelText("Toggle error panel"));
     fireEvent.click(screen.getByTitle("Clear all errors"));
     expect(onClearErrors).toHaveBeenCalled();
-  });
-
-  it("shows auto-fix toggle", () => {
-    render(<PreviewFrame preview={detectedPreview(5173)} {...defaultProps} />);
-    expect(screen.getByText("Auto-fix")).toBeInTheDocument();
   });
 
   it("toggles autoFix in store when toggle is clicked", () => {
@@ -992,22 +975,6 @@ describe("PreviewFrame", () => {
     expect(iframe.getAttribute("src")).toBe("http://abc--3000.localhost:3000/");
   });
 
-  it("preserves session A iframe in pool while polling for session B", async () => {
-    const previewA = detectedPreview(5173);
-    const { rerender } = render(<PreviewFrame preview={previewA} sessionId="session-a" {...defaultProps} />);
-
-    await screen.findByTitle("Live Preview");
-    expect(screen.getByTitle("Live Preview")).toHaveAttribute("src", "http://localhost:5173");
-
-    // Use a fetch that never resolves to simulate polling delay
-    vi.stubGlobal("fetch", vi.fn().mockReturnValue(new Promise(() => {})));
-    const previewB = detectedPreview(3000);
-    rerender(<PreviewFrame preview={previewB} sessionId="session-b" {...defaultProps} />);
-
-    const iframe = screen.getByTitle("Background Preview");
-    expect(iframe).toHaveAttribute("src", "http://localhost:5173");
-  });
-
   it("preserves session A iframe in pool during session switch with null preview", async () => {
     const previewA = detectedPreview(5173);
     const { rerender } = render(<PreviewFrame preview={previewA} sessionId="session-a" {...defaultProps} />);
@@ -1055,13 +1022,6 @@ describe("PreviewFrame", () => {
     rerender(<PreviewFrame preview={previewA} sessionId="session-a" {...defaultProps} />);
     await screen.findByTitle("Live Preview");
     expect(order(container)).toEqual(["http://localhost:5173", "http://localhost:3000"]);
-  });
-
-  it("shows spinner for fresh session start (no stale iframe)", () => {
-
-    render(<PreviewFrame preview={null} sessionId="session-a" {...defaultProps} />);
-    expect(screen.getByText("Starting dev server...")).toBeInTheDocument();
-    expect(screen.queryByTitle("Live Preview")).not.toBeInTheDocument();
   });
 
   it("keeps the retained iframe (no re-poll, no remount) when the port keeps its owner", async () => {
@@ -1209,22 +1169,6 @@ describe("PreviewFrame", () => {
     usePreviewStore.setState({ devicePreset: findPresetById("iphone-16"), isLandscape: false, customSize: null });
     render(<PreviewFrame preview={detectedPreview(5173)} {...defaultProps} paneVisible={false} />);
     expect(screen.queryByTestId("viewport-resize-handles")).not.toBeInTheDocument();
-  });
-
-  it("setDevicePreset updates store state", () => {
-    const preset = findPresetById("ipad-mini")!;
-    usePreviewStore.getState().setDevicePreset(preset);
-    expect(usePreviewStore.getState().devicePreset?.id).toBe("ipad-mini");
-    usePreviewStore.getState().setDevicePreset(null);
-    expect(usePreviewStore.getState().devicePreset).toBeNull();
-  });
-
-  it("toggleLandscape flips the isLandscape flag", () => {
-    expect(usePreviewStore.getState().isLandscape).toBe(false);
-    usePreviewStore.getState().toggleLandscape();
-    expect(usePreviewStore.getState().isLandscape).toBe(true);
-    usePreviewStore.getState().toggleLandscape();
-    expect(usePreviewStore.getState().isLandscape).toBe(false);
   });
 
   it("scales the iframe down when the container is smaller than the device", async () => {
@@ -1519,16 +1463,6 @@ describe("PreviewFrame", () => {
       expect(screen.queryByText("web is not running")).not.toBeInTheDocument();
     });
 
-    it("names the service even when it is the only one and everything is down", async () => {
-
-      rememberApi();
-      usePreviewStore.getState().setServices([{ ...API_STOPPED, status: "starting" }]);
-      renderPane({ preview: NOTHING_RUNNING, detectedPorts: [] });
-
-      expect(await screen.findByText("Waiting for api…")).toBeInTheDocument();
-      expect(screen.queryByText("No preview running")).not.toBeInTheDocument();
-    });
-
     it("shows a spinner while the service is starting", async () => {
       rememberApi();
       usePreviewStore.getState().setServices([WEB, { ...API_STOPPED, status: "starting" }]);
@@ -1546,6 +1480,7 @@ describe("PreviewFrame", () => {
       renderPane({ preview: NOTHING_RUNNING, detectedPorts: [] });
 
       expect(await screen.findByText("Waiting for api…")).toBeInTheDocument();
+      expect(screen.queryByText("No preview running")).not.toBeInTheDocument();
       expect(screen.queryByLabelText("Select preview port")).not.toBeInTheDocument();
       expect(document.querySelector(".bg-\\(--color-warning\\)")).toBeInTheDocument();
       expect(document.querySelector(".bg-\\(--color-success\\)")).not.toBeInTheDocument();

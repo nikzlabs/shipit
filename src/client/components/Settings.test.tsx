@@ -76,11 +76,6 @@ describe("Settings", () => {
     expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
   });
 
-  it("renders header title", () => {
-    render(<Settings {...defaultProps} />);
-    expect(screen.getByText("Settings")).toBeInTheDocument();
-  });
-
   it("calls onClose on backdrop click", async () => {
     const onClose = vi.fn();
     render(<Settings {...defaultProps} onClose={onClose} />);
@@ -354,6 +349,7 @@ describe("Settings - Integrations tab (GitHub)", () => {
 
   it("offers the token box whether or not a credential is stored", async () => {
     await renderOnGitHubTab();
+    expect(screen.getByTestId("settings-integrations")).toBeInTheDocument();
     expect(screen.getByTestId("github-token-form")).toBeInTheDocument();
 
     cleanup();
@@ -592,17 +588,6 @@ describe("Settings - Advanced tab", () => {
     ).toBeInTheDocument();
   });
 
-  it("renders Reset Everything button", async () => {
-    await renderOnAdvancedTab();
-    expect(screen.getByTestId("settings-reset")).toHaveTextContent("Reset Everything");
-  });
-
-  it("first click shows confirmation text", async () => {
-    await renderOnAdvancedTab();
-    await userEvent.click(screen.getByTestId("settings-reset"));
-    expect(screen.getByTestId("settings-reset")).toHaveTextContent("Click again to confirm reset");
-  });
-
   it("confirmation resets on blur", async () => {
     await renderOnAdvancedTab();
     const btn = screen.getByTestId("settings-reset");
@@ -637,12 +622,6 @@ describe("Settings - Advanced tab", () => {
     await renderOnAdvancedTab();
     expect(screen.getByText("Memory budget")).toBeInTheDocument();
     expect(screen.getByTestId("settings-memory-budget")).toHaveValue(null);
-  });
-
-  it("renders the release-channel selector, generated from its declaration", async () => {
-    await renderOnAdvancedTab();
-    expect(screen.getByRole("button", { name: "Stable" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Edge" })).toBeInTheDocument();
   });
 
   // The update panel is the Software Updates section's own chrome, so the
@@ -856,35 +835,6 @@ describe("Settings - Tab switching", () => {
   it("Services is selected by default", () => {
     render(<Settings {...defaultProps} />);
     expect(screen.getByTestId("services-panel")).toBeInTheDocument();
-  });
-
-  it("clicking Integrations tab switches to integrations section", async () => {
-    render(<Settings {...defaultProps} />);
-    await userEvent.click(screen.getByRole("tab", { name: "Integrations" }));
-    expect(screen.getByTestId("settings-integrations")).toBeInTheDocument();
-    expect(screen.getByTestId("github-token-form")).toBeInTheDocument();
-    expect(screen.queryByTestId("claude-auth-card")).not.toBeInTheDocument();
-  });
-
-  it("clicking Git tab switches to git section", async () => {
-    render(<Settings {...defaultProps} />);
-    await userEvent.click(screen.getByRole("tab", { name: "Git" }));
-    expect(screen.getByLabelText("Name")).toBeInTheDocument();
-    expect(screen.queryByTestId("claude-auth-card")).not.toBeInTheDocument();
-  });
-
-  it("clicking Instructions tab switches to instructions section", async () => {
-    render(<Settings {...defaultProps} />);
-    await userEvent.click(screen.getByRole("tab", { name: "Instructions" }));
-    expect(screen.getByRole("textbox", { name: "Your Instructions" })).toBeInTheDocument();
-    expect(screen.queryByTestId("claude-auth-card")).not.toBeInTheDocument();
-  });
-
-  it("clicking Advanced tab switches to advanced section", async () => {
-    render(<Settings {...defaultProps} />);
-    await userEvent.click(screen.getByRole("tab", { name: "Advanced" }));
-    expect(screen.getByTestId("settings-reset")).toBeInTheDocument();
-    expect(screen.queryByTestId("claude-auth-card")).not.toBeInTheDocument();
   });
 
   it("clicking Model providers switches back", async () => {

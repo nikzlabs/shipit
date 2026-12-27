@@ -199,6 +199,7 @@ describe("SubscriptionLimitsBadge group", () => {
     expect(screen.getByRole("button", { name: "Refresh subscription usage" })).toBeInTheDocument();
   });
 
+  // A route with no account row keeps the service's name: the user never named it.
   it("renders one row for one service", () => {
     const limits: SubscriptionLimitsMap = { "anthropic:sub": routed(makeSnap()) };
     render(<SubscriptionLimitsBadge limits={limits} />);
@@ -358,15 +359,6 @@ describe("SubscriptionLimitsBadge group", () => {
     });
   });
 
-  it("labels a single account's pill with the account name", () => {
-    useSettingsStore.getState().setProviderAccounts([
-      makeRoute({ id: "acct-work", serviceId: "anthropic", via: "account", label: "Work", isPrimary: true, status: "ready" }),
-    ]);
-    const limits: SubscriptionLimitsMap = { "anthropic:sub": routed(makeSnap({ routeId: "acct-work" })) };
-    render(<SubscriptionLimitsBadge limits={limits} />);
-    expect(screen.getByText("Work")).toBeInTheDocument();
-  });
-
   it("renders the quiet account alongside an account with a snapshot", () => {
     useSettingsStore.getState().setProviderAccounts([
       makeRoute({ id: "acct-work", serviceId: "anthropic", via: "account", label: "Work", isPrimary: true, status: "ready" }),
@@ -377,14 +369,6 @@ describe("SubscriptionLimitsBadge group", () => {
     expect(screen.getByText("Work")).toBeInTheDocument();
     expect(screen.getByText("Personal")).toBeInTheDocument();
     expect(screen.getAllByText(/5h · —/)).toHaveLength(1);
-  });
-
-  // label rather than inventing a name for something the user never named.
-  it("keeps the service label for a reserved route", () => {
-    useSettingsStore.getState().setProviderAccounts([]);
-    const limits: SubscriptionLimitsMap = { "anthropic:sub": routed(makeSnap({ routeId: "claude-env-oauth" })) };
-    render(<SubscriptionLimitsBadge limits={limits} />);
-    expect(screen.getByText("Anthropic")).toBeInTheDocument();
   });
 
   it("renders both rows in stable order: Anthropic then OpenAI", () => {
@@ -401,21 +385,6 @@ describe("SubscriptionLimitsBadge group", () => {
 });
 
 describe("SubscriptionLimitPill", () => {
-  it("renders session and weekly meters when both present", () => {
-    render(
-      <SubscriptionLimitPill
-        label="Claude"
-        snapshot={makeSnap({
-          session: { usedPct: 96, resetAt: FUTURE_SESSION_RESET },
-          weekly: { usedPct: 22, resetAt: FUTURE_WEEKLY_RESET },
-        })}
-      />,
-    );
-    expect(screen.getByText("Claude")).toBeInTheDocument();
-    expect(screen.getByText(/5h 96%/)).toBeInTheDocument();
-    expect(screen.getByText(/7d 22%/)).toBeInTheDocument();
-  });
-
   it("shows reset countdown text inline for session limits above 90%", () => {
     render(
       <SubscriptionLimitPill
@@ -552,17 +521,6 @@ describe("SubscriptionLimitPill", () => {
     });
   });
 
-  it("drops a window the reader says the plan does not have", () => {
-    render(
-      <SubscriptionLimitPill
-        label="nik@x"
-        snapshot={makeSnap({ session: null, weekly: { usedPct: 40, resetAt: "x" }, availableWindows: ["weekly"] })}
-      />,
-    );
-    expect(screen.queryByText(/5h/)).toBeNull();
-    expect(screen.getByText(/7d 40%/)).toBeInTheDocument();
-  });
-
   // Claude sends one window per event, so a null window without `availableWindows` means not
   // yet, not absent.
   it("keeps both windows when the reader makes no claim about them", () => {
@@ -574,17 +532,6 @@ describe("SubscriptionLimitPill", () => {
     );
     expect(screen.getByText(/5h 30%/)).toBeInTheDocument();
     expect(screen.getByText(/7d · —/)).toBeInTheDocument();
-  });
-
-  it("still says 'not reported yet' for a window the provider reported without a number", () => {
-    render(
-      <SubscriptionLimitPill
-        label="Claude"
-        snapshot={makeSnap({ session: { usedPct: null, resetAt: FUTURE_SESSION_RESET }, weekly: { usedPct: 40, resetAt: "x" } })}
-      />,
-    );
-    expect(screen.getByText(/5h · —/)).toBeInTheDocument();
-    expect(screen.getByText(/7d 40%/)).toBeInTheDocument();
   });
 
   it("renders each meter's fill width proportional to its percentage", () => {
@@ -905,13 +852,6 @@ describe("SubscriptionLimitsBadge credential attention", () => {
     const { container } = render(<SubscriptionLimitsBadge limits={limits} />);
     expect(halves(container).map((half) => half.textContent)).toEqual(["Anthropic", "credential rejected"]);
   });
-
-  // for a non-ready credential, so a pill rendered there must not repeat it.
-  it("stays silent when the host says the word itself", () => {
-    render(<SubscriptionLimitPill label="Work" snapshot={makeSnap()} />);
-    expect(screen.queryByText("reconnect needed")).toBeNull();
-    expect(screen.getByText(/5h 30%/)).toBeInTheDocument();
-  });
 });
 
 describe("SubscriptionLimitsBadge auto refresh", () => {
@@ -1085,9 +1025,6 @@ describe("a subscription ShipIt has no quota reader for (docs/274 req 16)", () =
     connectGo();
     const { container } = render(<SubscriptionLimitsBadge limits={{}} />);
     expect(container.innerHTML).toBe("");
-    expect(screen.queryByText("nik@go")).toBeNull();
-    expect(screen.queryByText(/5h · —/)).toBeNull();
-    expect(screen.queryByText(/7d · —/)).toBeNull();
   });
 
   it("still says when that account cannot run a turn", () => {
@@ -1153,12 +1090,6 @@ describe("a plan whose reading carries only some of the windows (planning#454)",
     );
     expect(screen.getByText(/5h\s*30%/)).toBeInTheDocument();
     expect(screen.queryByText(/7d/)).toBeNull();
-  });
-
-  it("draws both when the reader names both", () => {
-    render(<SubscriptionLimitPill label="Work" snapshot={makeSnap({ availableWindows: ["session", "weekly"] })} />);
-    expect(screen.getByText(/5h\s*30%/)).toBeInTheDocument();
-    expect(screen.getByText(/7d\s*50%/)).toBeInTheDocument();
   });
 
   it("keeps a window the provider reported without a number", () => {

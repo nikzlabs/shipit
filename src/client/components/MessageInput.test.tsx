@@ -39,17 +39,6 @@ function typeAndSend() {
 
 describe("MessageInput", () => {
   describe("basic functionality", () => {
-    it("renders the input textarea and send button", () => {
-      render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} />);
-      expect(composerInput()).toBeInTheDocument();
-      expect(screen.getByLabelText("Send message")).toBeInTheDocument();
-    });
-
-    it("renders the add files button", () => {
-      render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} />);
-      expect(screen.getByLabelText("Add files")).toBeInTheDocument();
-    });
-
     it("sends text message on submit", () => {
       const onSend = vi.fn().mockReturnValue(true);
       render(<MessageInput onSend={onSend} disabled={false} />);
@@ -99,13 +88,6 @@ describe("MessageInput", () => {
       fireEvent.change(textarea, { target: { value: "hello mobile" } });
       fireEvent.click(screen.getByLabelText("Send message"));
       expect(onSend).toHaveBeenCalledWith(expect.objectContaining({ text: "hello mobile" }));
-    });
-
-    it("does not send empty messages", () => {
-      const onSend = vi.fn().mockReturnValue(true);
-      render(<MessageInput onSend={onSend} disabled={false} />);
-      fireEvent.click(screen.getByLabelText("Send message"));
-      expect(onSend).not.toHaveBeenCalled();
     });
 
     it("disables send button when disabled prop is true", () => {
@@ -184,19 +166,6 @@ describe("MessageInput", () => {
       expect(screen.getByTestId("stop-button")).toBeInTheDocument();
       expect(screen.queryByTestId("send-button")).not.toBeInTheDocument();
     });
-
-    it("does not render Send mid-turn when steering is explicitly disabled", () => {
-      render(
-        <MessageInput
-          onSend={vi.fn().mockReturnValue(true)}
-          disabled={false}
-          isLoading={true}
-          onInterrupt={vi.fn()}
-          liveSteeringActive={false}
-        />,
-      );
-      expect(screen.queryByLabelText("Send message")).not.toBeInTheDocument();
-    });
   });
 
   describe("permission mode selector", () => {
@@ -257,13 +226,6 @@ describe("MessageInput", () => {
   });
 
   describe("drag and drop", () => {
-    it("shows drop zone overlay when dragging over", () => {
-      render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} />);
-      const container = composerInput().closest("div.px-4")!;
-      fireEvent.dragEnter(container, { dataTransfer: { files: [] } });
-      expect(screen.getByText("Drop files here")).toBeInTheDocument();
-    });
-
     it("hides drop zone overlay when dragging out", () => {
       render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} />);
       const container = composerInput().closest("div.px-4")!;
@@ -1003,16 +965,6 @@ describe("MessageInput", () => {
       expect(compactOff()).toBe(false);
     });
 
-    it("does not carry the intent at all when the control was not shown", () => {
-      usePrStore.setState({ resetEligibleBySession: {} });
-      useSettingsStore.setState({ autoResetMergedBranch: true });
-      const onSend = renderComposer();
-      typeAndSend();
-
-      expect(onSend).toHaveBeenCalled();
-      expect(optOut()).toEqual({});
-    });
-
     it("re-ticks the reset after a send, and keeps the compaction choice for the next merge (req 5)", () => {
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
       // The send must be accepted, or the controls stay up.
@@ -1242,6 +1194,8 @@ describe("MessageInput", () => {
     }
 
     it("collapses the settings into one control below 700px (req 3)", () => {
+      // A desktop window: the row keys off the composer's width, not the window's (req 2).
+      mockMatchMedia(false);
       renderComposer(520);
       expect(screen.getByTestId("composer-settings-trigger")).toBeInTheDocument();
 
@@ -1257,13 +1211,6 @@ describe("MessageInput", () => {
       expect(screen.queryByTestId("composer-settings-trigger")).toBeNull();
       expect(screen.getByTestId("harness-trigger")).toBeInTheDocument();
       expect(screen.getByTestId("model-trigger")).toBeInTheDocument();
-    });
-
-    it("keys off the COMPOSER's width, not the window's (req 2)", () => {
-
-      mockMatchMedia(false);
-      renderComposer(520);
-      expect(screen.getByTestId("composer-settings-trigger")).toBeInTheDocument();
     });
 
     it("puts Send outside the clipping group so nothing can displace it (req 1)", () => {

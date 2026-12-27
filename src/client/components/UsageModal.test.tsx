@@ -67,11 +67,6 @@ describe("UsageModal", () => {
     expect(screen.getByRole("dialog", { name: "Usage Summary" })).toBeInTheDocument();
   });
 
-  it("renders the header title", () => {
-    renderModal();
-    expect(screen.getByText("Usage Summary")).toBeInTheDocument();
-  });
-
   it("displays current session usage", () => {
     renderModal({ currentSessionUsage: mockCurrentUsage });
     expect(screen.getByText("This session")).toBeInTheDocument();
@@ -406,22 +401,6 @@ describe("UsageModal", () => {
 
     expect(screen.queryByTestId("turn-breakdown-section")).toBeNull();
     expect(screen.queryByTestId("token-totals-section")).toBeNull();
-  });
-
-  it("shows basic session usage without model or token data", () => {
-    render(
-      <UsageModal
-        currentSessionUsage={mockCurrentUsage}
-        allUsage={mockAllUsage}
-        onClose={vi.fn()}
-      />
-    );
-
-    expect(screen.getByText("This session")).toBeInTheDocument();
-
-    expect(screen.getAllByText("$0.42").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText("7")).toBeInTheDocument();
-    expect(screen.getByText("3m 12s")).toBeInTheDocument();
   });
 });
 

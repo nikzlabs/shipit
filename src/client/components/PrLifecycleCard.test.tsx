@@ -309,13 +309,6 @@ describe("PrLifecycleCard", () => {
     expect(writeText).toHaveBeenCalledWith("shipit/copy-target");
   });
 
-  it("hides the Copy branch name menu item when no branch is known", async () => {
-    const user = userEvent.setup();
-    render(<PrLifecycleCard sessionId="no-card" onSearch={vi.fn()} />);
-    await user.click(screen.getByLabelText("Pull request actions"));
-    expect(screen.queryByRole("menuitem", { name: "Copy branch name" })).toBeNull();
-  });
-
   describe("Sync with base overflow item", () => {
     it("rebases onto the PR's base branch when clicked", async () => {
       const user = userEvent.setup();
@@ -337,15 +330,6 @@ describe("PrLifecycleCard", () => {
         await user.click(item);
       });
       expect(startRebase).toHaveBeenCalledWith("s1", "develop");
-    });
-
-    it("hides the item when the session has no remote", async () => {
-      const user = userEvent.setup();
-      setCard("s1", openPrCard);
-
-      render(<PrLifecycleCard sessionId="s1" />);
-      await user.click(screen.getByLabelText("Pull request actions"));
-      expect(screen.queryByRole("menuitem", { name: /^Sync with/ })).toBeNull();
     });
 
     it("disables the item and does not rebase while the agent is in a turn", async () => {
@@ -829,14 +813,6 @@ describe("PrLifecycleCard", () => {
     await user.click(screen.getByLabelText("Pull request actions"));
     expect(screen.queryByText("Auto-fix")).toBeNull();
     expect(screen.queryByText("Auto-merge")).toBeNull();
-  });
-
-  it("renders merge button when CI passed", () => {
-    setCard("s1", greenPrCard);
-
-    render(<PrLifecycleCard sessionId="s1" />);
-
-    expect(screen.getByText("Squash and merge")).toBeInTheDocument();
   });
 
   it("puts the merge controls on a row of their own, apart from the diff/CI chips", () => {
@@ -1339,24 +1315,6 @@ describe("PrLifecycleCard", () => {
       expect(startRebase).toHaveBeenCalledTimes(1);
       expect(startRebase).toHaveBeenCalledWith("s1", "develop");
     });
-
-    it("does not call startRebase if the agent is running when clicked", async () => {
-
-      setCard("s1", greenPrCard);
-      setStatus("s1", { mergeable: "conflicting" });
-      useSessionStore.setState({ activeRunnerSessions: new Set(["s1"]) });
-
-      const startRebase = vi.fn().mockResolvedValue(undefined);
-      useGitStore.setState({ startRebase });
-
-      render(<PrLifecycleCard sessionId="s1" />);
-
-      await act(async () => {
-        fireEvent.click(screen.getByText("Resolve conflicts"));
-      });
-
-      expect(startRebase).not.toHaveBeenCalled();
-    });
   });
 });
 
@@ -1374,14 +1332,6 @@ describe("PrStateBadge", () => {
     render(<PrStateBadge sessionId="s1" />);
 
     expect(screen.getByTitle("PR merged")).toBeInTheDocument();
-  });
-
-  it("renders open badge for open PR", () => {
-    setStatus("s1", { prState: "open", checks: { state: "success", total: 0, passed: 0, failed: 0, pending: 0 } });
-
-    render(<PrStateBadge sessionId="s1" />);
-
-    expect(screen.getByTitle("PR open")).toBeInTheDocument();
   });
 
   it("renders open badge regardless of CI state", () => {

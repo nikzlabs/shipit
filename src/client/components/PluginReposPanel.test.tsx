@@ -258,6 +258,8 @@ describe("PluginReposPanel", () => {
         const row = screen.getByTestId("plugin-hosts-ungrantable");
         expect(row.textContent).toContain("fal.run");
         expect(row.textContent).toContain("can't allow extra hosts");
+        // Still a need: the gap is visible even though nobody here can close it.
+        expect(screen.getByText("1 need")).toBeTruthy();
 
         expect(screen.queryByText("Allow for session")).toBeNull();
         expect(screen.queryByText("Allow for ShipIt")).toBeNull();
@@ -285,12 +287,6 @@ describe("PluginReposPanel", () => {
         expect(rows).toHaveLength(1);
         expect(rows[0].textContent).toContain("fal.run");
         expect(rows[0].textContent).toContain("api.openai.example");
-      });
-
-      it("is still a need — the gap is visible even though nobody here can close it", () => {
-        setSnapshot(withHosts([{ host: "fal.run", reach: "blocked-by-deployment", optional: false }]));
-        render(<PluginReposPanel />);
-        expect(screen.getByText("1 need")).toBeTruthy();
       });
 
       it("says so on an OPTIONAL host's own row, with no button", () => {
@@ -376,15 +372,6 @@ describe("PluginReposPanel", () => {
       expect(screen.queryByText("1 need")).toBeNull();
       expect(screen.getByText("Allow for session")).toBeTruthy();
       expect(screen.getByText("Allow for ShipIt")).toBeTruthy();
-    });
-
-    it("the same host declared REQUIRED is a need — the flag is what decides", () => {
-
-      setSnapshot(withHosts([{ host: "pixellab.ai", reach: "grantable", optional: false }]));
-      render(<PluginReposPanel />);
-      expect(screen.getByTestId("plugin-host-need-artk-pixellab.ai")).toBeTruthy();
-      expect(screen.queryByTestId("plugin-host-optional-artk-pixellab.ai")).toBeNull();
-      expect(screen.getByText("1 need")).toBeTruthy();
     });
 
     it("an optional host that IS allowed behaves exactly like a required one", () => {

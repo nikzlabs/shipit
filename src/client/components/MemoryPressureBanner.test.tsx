@@ -18,13 +18,6 @@ describe("MemoryPressureBanner", () => {
     expect(container.innerHTML).toBe("");
   });
 
-  it("renders nothing below the banner threshold (50% used)", () => {
-    const { container } = render(
-      <MemoryPressureBanner stats={{ usedBytes: 8 * GiB, totalBytes: 16 * GiB }} />,
-    );
-    expect(container.innerHTML).toBe("");
-  });
-
   it("renders nothing at 79% (just under 80% threshold)", () => {
     const { container } = render(
       <MemoryPressureBanner stats={{ usedBytes: 0.79 * 16 * GiB, totalBytes: 16 * GiB }} />,

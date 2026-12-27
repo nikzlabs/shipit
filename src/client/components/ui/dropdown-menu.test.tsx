@@ -40,17 +40,6 @@ describe("DropdownMenuContent overflow contract", () => {
     return screen.getByRole("menu");
   }
 
-  it("caps its height to the space Radix measured and scrolls the overflow", () => {
-    const menu = renderOpenMenu();
-
-    expect(menu).toHaveClass("max-h-(--radix-dropdown-menu-content-available-height)");
-    expect(menu).toHaveClass("overflow-y-auto");
-  });
-
-  it("keeps clipping horizontally so the rounded corners still hold", () => {
-    expect(renderOpenMenu()).toHaveClass("overflow-x-hidden");
-  });
-
   it("ignores the click of the gesture that opened it, but not a real one", () => {
 
     const onSelect = vi.fn();
@@ -127,5 +116,6 @@ describe("DropdownMenuContent overflow contract", () => {
     expect(menu).toHaveClass("w-56");
     expect(menu).toHaveClass("max-h-(--radix-dropdown-menu-content-available-height)");
     expect(menu).toHaveClass("overflow-y-auto");
+    expect(menu).toHaveClass("overflow-x-hidden");
   });
 });

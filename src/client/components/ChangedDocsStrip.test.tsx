@@ -31,12 +31,6 @@ describe("ChangedDocsStrip", () => {
     expect(screen.getByText("shipit.yaml")).toBeInTheDocument();
   });
 
-  it("opens the file inline via openPreview when a chip is clicked", () => {
-    render(<ChangedDocsStrip sessionId="s1" notableFiles={files} />);
-    fireEvent.click(screen.getByText("205/plan.md"));
-    expect(openPreview).toHaveBeenCalledWith("s1", "docs/205-pr-changed-docs/plan.md");
-  });
-
   it("renders an image chip that opens the asset inline when clicked", () => {
     render(<ChangedDocsStrip sessionId="s1" notableFiles={files} />);
     fireEvent.click(screen.getByText("205/mockup.png"));

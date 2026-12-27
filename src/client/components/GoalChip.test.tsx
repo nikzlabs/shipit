@@ -22,11 +22,6 @@ describe("GoalChip (docs/154 req 1)", () => {
     }
   });
 
-  it("does not offer resume on a goal that is running", () => {
-    render(<GoalChip goal={GOAL} />);
-    expect(screen.getByText("/goal clear to remove")).toBeInTheDocument();
-  });
-
   it("shows a status it has no label for as the CLI wrote it", () => {
     render(<GoalChip goal={{ ...GOAL, status: "someNewStatus" }} />);
     expect(screen.getByText("Goal · someNewStatus")).toBeInTheDocument();

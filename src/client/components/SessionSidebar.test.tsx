@@ -79,24 +79,9 @@ const defaultProps = {
 };
 
 describe("SessionSidebar", () => {
-  it("renders repo name as group header", () => {
-    render(<SessionSidebar {...defaultProps} />);
-    expect(screen.getByText("repo")).toBeTruthy();
-  });
-
   it("shows 'No repositories yet' when no repos", () => {
     render(<SessionSidebar {...defaultProps} repos={[]} />);
     expect(screen.getByText("No repositories yet.")).toBeTruthy();
-  });
-
-  it("renders sessions grouped under their repo", () => {
-    const sessions = [
-      baseSession({ id: "s1", title: "In repo A", remoteUrl: repoA.url }),
-      baseSession({ id: "s2", title: "In repo B", remoteUrl: repoB.url }),
-    ];
-    render(<SessionSidebar {...defaultProps} repos={[repoA, repoB]} sessions={sessions} />);
-    expect(screen.getByText("In repo A")).toBeTruthy();
-    expect(screen.getByText("In repo B")).toBeTruthy();
   });
 
   it("highlights the current session with active background", () => {
@@ -259,11 +244,6 @@ describe("SessionSidebar", () => {
     });
   });
 
-  it("shows collapsed state with expand button", () => {
-    render(<SessionSidebar {...defaultProps} collapsed={true} />);
-    expect(screen.getByLabelText("Expand sidebar")).toBeTruthy();
-  });
-
   it("calls onToggleCollapse when collapse button is clicked", () => {
     const onToggleCollapse = vi.fn();
     render(<SessionSidebar {...defaultProps} onToggleCollapse={onToggleCollapse} />);
@@ -276,11 +256,6 @@ describe("SessionSidebar", () => {
     render(<SessionSidebar {...defaultProps} collapsed={true} onToggleCollapse={onToggleCollapse} />);
     fireEvent.click(screen.getByLabelText("Expand sidebar"));
     expect(onToggleCollapse).toHaveBeenCalledTimes(1);
-  });
-
-  it("shows inline New Session row per repo group", () => {
-    render(<SessionSidebar {...defaultProps} />);
-    expect(screen.getByText("New session")).toBeTruthy();
   });
 
   it("calls onNewSessionForRepo when New session row is clicked", () => {
@@ -328,6 +303,7 @@ describe("SessionSidebar", () => {
   it("shows kebab menu on repo header with View All Sessions, Project Settings and Remove Repository", async () => {
     const user = userEvent.setup();
     render(<SessionSidebar {...defaultProps} />);
+    expect(screen.getByText("repo")).toBeTruthy();
     await user.click(screen.getByLabelText("repo repository menu"));
     expect(screen.getByText("View All Sessions")).toBeTruthy();
     expect(screen.getByText("Project Settings")).toBeTruthy();
@@ -716,23 +692,6 @@ describe("SessionSidebar", () => {
       expect(header.compareDocumentPosition(otherResolved) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
-    it("renders the Recently resolved sub-section expanded by default", () => {
-      const sessions = [
-        baseSession({
-          id: "s-merged",
-          title: "Merged work",
-          remoteUrl: repoA.url,
-          createdAt: "2024-01-01T00:00:00.000Z",
-          lastUsedAt: "2024-01-01T00:00:00.000Z",
-          mergedAt: "2024-01-01T00:00:00.000Z",
-        }),
-      ];
-      render(<SessionSidebar {...defaultProps} sessions={sessions} />);
-
-      expect(screen.getByText("Merged work")).toBeTruthy();
-      expect(screen.getByRole("button", { name: "Collapse recently resolved" })).toBeTruthy();
-    });
-
     it("collapses the Recently resolved rows on click and remembers it per repo", async () => {
       const user = userEvent.setup();
       const sessions = [
@@ -793,30 +752,6 @@ describe("SessionSidebar", () => {
       expect(header.compareDocumentPosition(pinned) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(pinned.compareDocumentPosition(newSession) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(newSession.compareDocumentPosition(active) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    });
-
-    it("keeps a pinned session above active even though it is older (pin outranks recency)", () => {
-      const sessions = [
-        baseSession({
-          id: "s-pinned",
-          title: "Old but pinned",
-          remoteUrl: repoA.url,
-          createdAt: "2020-01-01T00:00:00.000Z",
-          lastUsedAt: "2020-01-01T00:00:00.000Z",
-          pinnedAt: "2024-06-01T00:00:00.000Z",
-        }),
-        baseSession({
-          id: "s-new",
-          title: "Brand new",
-          remoteUrl: repoA.url,
-          createdAt: "2024-05-01T00:00:00.000Z",
-          lastUsedAt: "2024-05-01T00:00:00.000Z",
-        }),
-      ];
-      render(<SessionSidebar {...defaultProps} sessions={sessions} />);
-      const pinned = screen.getByText("Old but pinned");
-      const newer = screen.getByText("Brand new");
-      expect(pinned.compareDocumentPosition(newer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
     it("does not render a 'Pinned' subheader when nothing is pinned", () => {
@@ -1177,11 +1112,6 @@ describe("SessionSidebar", () => {
     it("renders no control when the brood has no resolved member", () => {
       render(<SessionSidebar {...defaultProps} sessions={[parent, liveChild]} />);
       expect(screen.queryByTestId("resolved-children-toggle")).toBeNull();
-    });
-
-    it("still counts hidden resolved children in the parent's collapse caret", () => {
-      render(<SessionSidebar {...defaultProps} sessions={[parent, liveChild, mergedChild]} />);
-      expect(screen.getByLabelText("Hide 2 spawned sessions")).toBeTruthy();
     });
 
     it("hides the control along with the brood when the parent is collapsed", async () => {

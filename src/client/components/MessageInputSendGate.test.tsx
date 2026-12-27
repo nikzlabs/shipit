@@ -220,25 +220,6 @@ describe("/compact on the quick-capture overlay (docs/294 reqs 5-6)", () => {
     fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
     expect(onSend).not.toHaveBeenCalled();
   });
-
-  it("still sends an ordinary overlay message with its attachment", () => {
-
-    const onSend = vi.fn().mockReturnValue(true);
-    render(<MessageInput surface="overlay" onSend={onSend} disabled={false} />);
-    const textarea = screen.getByRole("textbox");
-    const ev = new Event("paste", { bubbles: true, cancelable: true });
-    Object.defineProperty(ev, "clipboardData", {
-      value: { items: [], getData: () => "x".repeat(5000) },
-    });
-    fireEvent(textarea, ev);
-    fireEvent.change(textarea, { target: { value: "build me a thing" } });
-
-    expect(screen.getByTestId("send-button")).toBeEnabled();
-    fireEvent.click(screen.getByTestId("send-button"));
-    expect(onSend).toHaveBeenCalledWith(
-      expect.objectContaining({ deferredFiles: [expect.any(File)] }),
-    );
-  });
 });
 
 describe("A refused send keeps what it would have sent (docs/293 req 4)", () => {
@@ -259,13 +240,15 @@ describe("A refused send keeps what it would have sent (docs/293 req 4)", () => 
 
   it("clears them when the parent accepts", () => {
 
+    usePrStore.setState({ resetEligibleBySession: { s1: true } });
     seedUpload({ status: "ready" });
-    render(<MessageInput onSend={() => true} disabled={false} />);
+    render(<MessageInput onSend={() => true} disabled={false} sessionId="s1" />);
     type("/review");
     fireEvent.click(sendButton());
 
     expect(screen.getByPlaceholderText(PLACEHOLDER)).toHaveValue("");
     expect(useFileStore.getState().sessionUploads[0].pending).toBe(false);
+    expect(screen.queryByTestId("reset-merged-branch-control")).not.toBeInTheDocument();
   });
 
   it("keeps the reset-to-base control up on a refused send", () => {
@@ -277,15 +260,5 @@ describe("A refused send keeps what it would have sent (docs/293 req 4)", () => 
     fireEvent.click(sendButton());
 
     expect(screen.getByTestId("reset-merged-branch-control")).toBeInTheDocument();
-  });
-
-  it("still clears it once the send is accepted", () => {
-
-    usePrStore.setState({ resetEligibleBySession: { s1: true } });
-    render(<MessageInput onSend={() => true} disabled={false} sessionId="s1" />);
-    type("/review");
-    fireEvent.click(sendButton());
-
-    expect(screen.queryByTestId("reset-merged-branch-control")).not.toBeInTheDocument();
   });
 });

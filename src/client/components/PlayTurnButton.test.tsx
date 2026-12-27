@@ -39,11 +39,6 @@ beforeEach(() => {
 });
 
 describe("PlayTurnButton", () => {
-  it("renders a Play control for an idle turn", () => {
-    render(<PlayTurnButton turnId="t1" text="hello world" />);
-    expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
-  });
-
   it("calls play(turnId, text) when the Play button is clicked", () => {
     render(<PlayTurnButton turnId="t1" text="hello world" />);
     fireEvent.click(screen.getByRole("button", { name: "Play" }));

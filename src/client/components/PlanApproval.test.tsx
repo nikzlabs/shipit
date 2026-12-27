@@ -43,7 +43,6 @@ describe("PlanApproval", () => {
   describe("accept flow", () => {
     it("calls onSend with execute text and switches permission mode to auto", () => {
       const onSend = vi.fn().mockReturnValue(true);
-      useSettingsStore.getState().setPermissionMode("test-session", "plan");
       render(<PlanApproval onSend={onSend} disabled={false} />);
 
       fireEvent.click(screen.getByTestId("accept-plan"));
@@ -82,11 +81,6 @@ describe("PlanApproval", () => {
       expect(screen.queryByTestId("expand-plan")).not.toBeInTheDocument();
     });
 
-    it("shows the expand button when plan content is provided", () => {
-      render(<PlanApproval onSend={vi.fn().mockReturnValue(true)} disabled={false} planContent="# Plan\n\nDo the thing" />);
-      expect(screen.getByTestId("expand-plan")).toBeInTheDocument();
-    });
-
     it("opens a fullscreen dialog with the plan and action buttons when expanded", () => {
       render(<PlanApproval onSend={vi.fn().mockReturnValue(true)} disabled={false} planContent="# Plan\n\nDo the thing" />);
 
@@ -115,18 +109,8 @@ describe("PlanApproval", () => {
   });
 
   describe("feedback flow", () => {
-    it("shows feedback input when suggest changes is clicked", () => {
-      render(<PlanApproval onSend={vi.fn().mockReturnValue(true)} disabled={false} />);
-
-      fireEvent.click(screen.getByTestId("suggest-changes"));
-
-      expect(screen.getByTestId("feedback-input")).toBeInTheDocument();
-      expect(screen.getByTestId("send-feedback")).toBeInTheDocument();
-    });
-
     it("calls onSend with feedback text without changing permission mode", () => {
       const onSend = vi.fn().mockReturnValue(true);
-      useSettingsStore.getState().setPermissionMode("test-session", "plan");
       render(<PlanApproval onSend={onSend} disabled={false} />);
 
       fireEvent.click(screen.getByTestId("suggest-changes"));

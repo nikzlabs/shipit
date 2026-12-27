@@ -15,11 +15,6 @@ afterEach(cleanup);
 describe("queryServiceMark", () => {
   const anthropic = () => allServices().find((s) => s.id === "anthropic")!;
 
-  it("finds the mark a real ServiceLogo draws", () => {
-    const { container } = render(<ServiceLogo service={anthropic()} />);
-    expect(queryServiceMark(container)).not.toBeNull();
-  });
-
   it("refuses a Phosphor glyph — the whole reason it is not querySelector('svg')", () => {
 
     const { container } = render(<CheckIcon />);

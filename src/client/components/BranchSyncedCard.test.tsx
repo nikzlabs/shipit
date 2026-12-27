@@ -38,19 +38,8 @@ describe("BranchSyncedCard", () => {
     }} />);
 
     expect(screen.getByText(/already includes the latest/)).toBeInTheDocument();
-    expect(screen.queryByText(/was/)).not.toBeInTheDocument();
-  });
-
-  it("reports a push made without a rebase", () => {
-    render(<BranchSyncedCard card={{
-      ...baseCard,
-      headToSha: baseCard.headFromSha,
-      baseToSha: baseCard.baseFromSha!,
-      forcePushed: true,
-    }} />);
-
-    expect(screen.getByText(/already includes the latest/)).toBeInTheDocument();
     expect(screen.getByText(/Pushed local commits missing from the remote/)).toBeInTheDocument();
+    expect(screen.queryByText(/was/)).not.toBeInTheDocument();
   });
 
   it("stays silent about a push when there was none", () => {

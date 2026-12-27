@@ -108,14 +108,6 @@ describe("RebaseBanner", () => {
     expect(screen.getByText("main")).toBeInTheDocument();
   });
 
-  it("shows no branch-behind nudge on an ops session", () => {
-    useSessionStore.setState({ sessions: [session({ kind: "ops", remoteUrl: undefined })] });
-    useGitStore.setState({ pushRejected: true });
-    const { container } = render(<RebaseBanner sessionId="s1" />);
-
-    expect(container).toBeEmptyDOMElement();
-  });
-
   it("shows no branch-behind nudge on an ops session that acquired a remote", () => {
     useSessionStore.setState({ sessions: [session({ kind: "ops" })] });
     useRepoStore.setState({ repos: [repo("main")] });
@@ -126,7 +118,7 @@ describe("RebaseBanner", () => {
   });
 
   it("shows no branch-behind nudge on a sandbox session", () => {
-    useSessionStore.setState({ sessions: [session({ kind: "sandbox", remoteUrl: undefined })] });
+    useSessionStore.setState({ sessions: [session({ kind: "sandbox" })] });
     useGitStore.setState({ pushRejected: true });
     const { container } = render(<RebaseBanner sessionId="s1" />);
 

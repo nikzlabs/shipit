@@ -73,25 +73,12 @@ describe("DiffBlock", () => {
   });
 
   describe("write mode — compact diff stat", () => {
-    it("shows added line count", () => {
-      render(
-        <DiffBlock filePath="f.ts" newString={"a\nb\nc"} isWrite />
-      );
-      expect(screen.getByText("+3")).toBeInTheDocument();
-    });
-
     it("does not count a trailing newline as an extra written line", () => {
       render(
         <DiffBlock filePath="f.ts" newString={"a\nb\n"} isWrite />
       );
       expect(screen.getByText("+2")).toBeInTheDocument();
       expect(screen.queryByText("+3")).not.toBeInTheDocument();
-    });
-
-    it("does not show removed count in write mode", () => {
-      render(
-        <DiffBlock filePath="f.ts" newString="content" isWrite />
-      );
       expect(screen.queryByText(/-\d+/)).not.toBeInTheDocument();
     });
   });

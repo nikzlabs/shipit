@@ -139,11 +139,6 @@ describe("ConnectionBanner", () => {
     expect(screen.queryByText(/attempt/)).not.toBeInTheDocument();
   });
 
-  it("renders Reconnect now button when closed and onReconnect provided", () => {
-    renderAfterGrace({ status: "closed", onReconnect: vi.fn() });
-    expect(screen.getByText("Reconnect now")).toBeInTheDocument();
-  });
-
   it("calls onReconnect when button is clicked", () => {
     const onReconnect = vi.fn();
     renderAfterGrace({ status: "closed", onReconnect });

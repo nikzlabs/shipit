@@ -86,17 +86,6 @@ describe("ContextDial", () => {
     expect(screen.getByTestId("compact-hint")).toBeInTheDocument();
   });
 
-  it("shows the compact hint when context is high", () => {
-    render(
-      <ContextDial
-        modelInfo={window200k}
-        turnUsage={[makeTurn(180_000)]}
-      />,
-    );
-    fireEvent.click(screen.getByTestId("context-dial"));
-    expect(screen.getByTestId("compact-hint")).toBeInTheDocument();
-  });
-
   it("compacts from the hint's button and closes the popover", () => {
     const onCompact = vi.fn();
     render(

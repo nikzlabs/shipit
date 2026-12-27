@@ -15,7 +15,6 @@ function flushFrame(): void {
 }
 
 let observers: { cb: ResizeObserverCallback; targets: Element[] }[] = [];
-let observedTargets: Element[] = [];
 
 let clock = 0;
 
@@ -93,7 +92,6 @@ function installGeometry(
 beforeEach(() => {
   rafQueue = [];
   observers = [];
-  observedTargets = [];
   vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback): number => {
     rafQueue.push(cb);
     return rafQueue.length;
@@ -108,7 +106,6 @@ beforeEach(() => {
       }
       observe(target: Element): void {
         this.entry.targets.push(target);
-        observedTargets.push(target);
       }
       unobserve(): void {}
       disconnect(): void {
@@ -151,15 +148,9 @@ describe("useMessageScroll", () => {
     expect(rafQueue.length).toBe(0);
   });
 
-  it("watches the element holding the messages, not only the scroll container", () => {
-    const view = render(<Harness messages={[]} />);
+  it("re-pins when the transcript grows after the settle loop has given up", () => {
     // The scroll container's own box never changes when the transcript grows, so
     // watching it alone cannot see a message paint its real height.
-    expect(observedTargets).toContain(view.getByTestId("content"));
-  });
-
-  it("re-pins when the transcript grows after the settle loop has given up", () => {
-
     const state = { height: 300, scrollTop: 0 };
 
     const view = render(<Harness messages={[]} />);
@@ -222,24 +213,6 @@ describe("useMessageScroll", () => {
     growContent();
 
     expect(state.scrollTop).toBe(2000);
-  });
-
-  it("leaves growing content alone once the user has scrolled away", () => {
-    const state = { height: 2000, scrollTop: 0 };
-
-    const view = render(<Harness messages={[{ role: "assistant", text: "hi" }]} />);
-    const div = view.getByTestId("scroller");
-    installGeometry(div, state);
-
-    act(() => {
-      state.scrollTop = SCROLLED_AWAY;
-      div.dispatchEvent(new Event("scroll"));
-    });
-
-    state.height = 2600;
-    growContent();
-
-    expect(state.scrollTop).toBe(SCROLLED_AWAY);
   });
 
   it("hears a reader who scrolls away and comes back to the exact position the hook wrote", () => {

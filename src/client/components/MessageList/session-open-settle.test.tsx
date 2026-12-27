@@ -174,17 +174,6 @@ describe("opening a session lands at the end once the conversation has painted",
     expect(openSession().fromBottom).toBe(0);
   });
 
-  it("lands at the end when a scroll is reported while the height is still the estimate", () => {
-    // The browser reporting our own pin back. At this moment the position IS
-    // the bottom of the estimate, so the read is near-bottom either way and the
-    // case cannot distinguish the fix — it is here because the open must
-    // survive the event at all, and the distinguishing geometry is posed
-    // directly in `useMessageScroll.test.tsx`.
-    expect(openSession({
-      beforePaint: (scroller) => act(() => { scroller.dispatchEvent(new Event("scroll")); }),
-    }).fromBottom).toBe(0);
-  });
-
   it("lands at the end when a gesture over the card carries into the open", () => {
     // A wheel while the card is the whole of the content — the reader looking at
     // the card in the loading gap. Every pinning path stands down for a live

@@ -176,13 +176,6 @@ describe("ProjectSettings - Secrets tab", () => {
     usePreviewStore.getState().setSecrets({ declared, missingByService: {}, missingRequired: [] });
   }
 
-  it("renders secrets tab content", async () => {
-    renderOnSecretsTab();
-    await waitFor(() => {
-      expect(screen.getByTestId("secrets-tab")).toBeInTheDocument();
-    });
-  });
-
   it("asks for the names of the repository the dialog is open for", async () => {
     await openWithKeys("API_KEY");
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
@@ -203,18 +196,6 @@ describe("ProjectSettings - Secrets tab", () => {
     );
   });
 
-  it("adds a new row when Add variable is clicked", async () => {
-    renderOnSecretsTab();
-
-    await waitFor(() => {
-      expect(screen.getByTestId("secret-add")).toBeInTheDocument();
-    });
-
-    await userEvent.click(screen.getByTestId("secret-add"));
-    expect(screen.getByTestId("secret-key-0")).toBeInTheDocument();
-    expect(screen.getByTestId("secret-value-0")).toBeInTheDocument();
-  });
-
   it("removes a row when remove button is clicked", async () => {
     renderOnSecretsTab(["KEY_A", "KEY_B"]);
 
@@ -223,6 +204,7 @@ describe("ProjectSettings - Secrets tab", () => {
     });
 
     await userEvent.click(screen.getByTestId("secret-remove-0"));
+    expect(screen.getByTestId("secret-key-0")).toHaveValue("KEY_B");
     expect(screen.queryByTestId("secret-key-1")).not.toBeInTheDocument();
   });
 

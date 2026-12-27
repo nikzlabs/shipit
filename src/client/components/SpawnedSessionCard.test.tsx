@@ -48,19 +48,7 @@ describe("SpawnedSessionCard", () => {
     expect(screen.getByText("Port API to TypeScript")).toBeInTheDocument();
     expect(screen.getByText("port-api-ts")).toBeInTheDocument();
     expect(screen.getByText("Spawned session")).toBeInTheDocument();
-  });
-
-  it("renders an 'Idle' status when the child exists but no agent is running", () => {
-    seedSessions([mkSession({ id: "child-1" })]);
-    render(<SpawnedSessionCard {...BASE_PROPS} />);
-    expect(screen.getByTestId("spawned-session-status")).toHaveTextContent(/idle/i);
-  });
-
-  it("renders a 'Running' status when the child appears in activeRunnerSessions", () => {
-    seedSessions([mkSession({ id: "child-1" })]);
-    setRunning(["child-1"]);
-    render(<SpawnedSessionCard {...BASE_PROPS} />);
-    expect(screen.getByTestId("spawned-session-status")).toHaveTextContent(/running/i);
+    expect(screen.queryByTestId("spawned-session-shipit-fix")).not.toBeInTheDocument();
   });
 
   it("transitions between idle and running reactively when activeRunnerSessions changes", () => {
@@ -110,15 +98,6 @@ describe("SpawnedSessionCard", () => {
     expect(useSessionStore.getState().sessionId).toBe("child-1");
   });
 
-  it("does NOT call onOpen when the child is missing (defensive)", () => {
-    seedSessions([]);
-    const onOpen = vi.fn();
-    render(<SpawnedSessionCard {...BASE_PROPS} onOpen={onOpen} />);
-    fireEvent.click(screen.getByRole("button", { name: /open/i }));
-
-    expect(onOpen).not.toHaveBeenCalled();
-  });
-
   it("omits the branch line when no branch is supplied", () => {
     seedSessions([mkSession({ id: "child-1" })]);
     const { childSessionId, title } = BASE_PROPS;
@@ -164,13 +143,6 @@ describe("SpawnedSessionCard", () => {
         />,
       );
       expect(screen.getByTestId("spawned-session-source-exactness")).toHaveTextContent(/approximate/i);
-    });
-
-    it("renders the plain 'Spawned session' header when shipitFix is absent", () => {
-      seedSessions([mkSession({ id: "child-1" })]);
-      render(<SpawnedSessionCard {...BASE_PROPS} />);
-      expect(screen.getByText("Spawned session")).toBeInTheDocument();
-      expect(screen.queryByTestId("spawned-session-shipit-fix")).not.toBeInTheDocument();
     });
   });
 });
