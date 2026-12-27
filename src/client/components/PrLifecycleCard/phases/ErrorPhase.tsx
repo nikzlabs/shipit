@@ -5,17 +5,21 @@ import { Button } from "../../ui/button.js";
 import { XCircleIcon } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../../../design-tokens.js";
 import { RichErrorText } from "../RichErrorText.js";
+import { useCreatePrRequested } from "../../../utils/create-pr.js";
 
 export function ErrorPhase({
   card,
+  sessionId,
   onCreatePr,
 }: {
   card: PrCardState;
+  sessionId: string;
   onCreatePr?: () => void;
 }) {
   const setSettingsTab = useUiStore((s) => s.setSettingsTab);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
   const agentRunning = useSessionStore((s) => s.isLoading);
+  const retrying = useCreatePrRequested(sessionId);
   const lines = card.errorMessage?.split("\n") ?? [];
   const isAuthError = card.errorKind === "auth";
 
@@ -56,10 +60,10 @@ export function ErrorPhase({
         variant="ghost"
         size="sm"
         onClick={onCreatePr}
-        disabled={agentRunning || !onCreatePr}
+        disabled={agentRunning || retrying || !onCreatePr}
         className="shrink-0 h-6"
       >
-        {agentRunning ? "Retrying..." : "Retry"}
+        {retrying ? "Retrying..." : "Retry"}
       </Button>
     </div>
   );

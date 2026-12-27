@@ -282,8 +282,8 @@ function ReviewerSlotCard({
                     data-testid={`reviewer-mode-pill-${view.slot}`}
                   />
                   <span>
-                    · {resolved.label} at{" "}
-                    {resolved.reasoningLabel ?? resolved.reasoningEffort}
+                    · {resolved.label}
+                    {resolved.reasoningEffort && ` at ${resolved.reasoningLabel ?? resolved.reasoningEffort}`}
                   </span>
                   {/* "Preferring", because the avoided harness is still used when it is the
                       only routable one. */}

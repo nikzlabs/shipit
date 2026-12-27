@@ -119,6 +119,7 @@ export function FileEditModal({
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const dirty = content !== originalContent;
   const canSave = dirty && !loading && !saving;
+  if (confirmDiscard && !dirty) setConfirmDiscard(false);
 
   const requestClose = useCallback(() => {
     // A closed editor cannot show that its save failed.

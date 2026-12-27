@@ -133,6 +133,26 @@ describe("FileEditModal", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("stops asking to discard once the changes are saved", () => {
+    const modal = (originalContent: string) => (
+      <FileEditModal
+        filePath="src/app.ts"
+        content="new"
+        originalContent={originalContent}
+        loading={false}
+        saving={false}
+        error={null}
+        onChange={() => {}}
+        onSave={async () => {}}
+        onClose={() => {}}
+      />
+    );
+    const { rerender } = render(modal("old"));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    rerender(modal("new"));
+    expect(screen.queryByText("Discard unsaved changes?")).toBeNull();
+  });
+
   it("stays open while a save runs, so that a failed save is seen", () => {
     const onClose = vi.fn();
     render(

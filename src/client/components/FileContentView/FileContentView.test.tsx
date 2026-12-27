@@ -7,7 +7,10 @@ import { FileContentView } from "./FileContentView.js";
 import { svgToMarkup } from "./RenderedFrame.js";
 import { AGENT_INTERFACE_SDK_MARKER } from "../../../server/shared/agent-interface-sdk/bootstrap.js";
 
+const revealLineInCenter = vi.hoisted(() => vi.fn());
+
 vi.mock("monaco-editor", () => ({
+  Range: vi.fn(),
   editor: {
     create: () => ({
       dispose: vi.fn(),
@@ -20,8 +23,10 @@ vi.mock("monaco-editor", () => ({
       getScrollLeft: () => 0,
       updateOptions: vi.fn(),
       changeViewZones: vi.fn(),
-      createDecorationsCollection: vi.fn(),
-      getModel: () => ({ getLineCount: () => 1 }),
+      revealLineInCenter,
+      setPosition: vi.fn(),
+      createDecorationsCollection: () => ({ clear: vi.fn() }),
+      getModel: () => ({ getLineCount: () => 50 }),
     }),
   },
 }));
@@ -110,6 +115,14 @@ describe("FileContentView dispatch", () => {
     );
     expect(screen.queryByTitle("Rendered content")).toBeNull();
     expect(document.querySelector(".h-full.w-full")).not.toBeNull();
+  });
+
+  it.each(["html", "svg"] as const)("opens the source of an %s file at the linked line", async (kind) => {
+    revealLineInCenter.mockClear();
+    render(
+      <FileContentView {...base} filePath={`m.${kind}`} content="<svg></svg>" kind={kind} viewMode="source" revealLine={42} />,
+    );
+    await vi.waitFor(() => expect(revealLineInCenter).toHaveBeenCalledWith(42));
   });
 
   it("decodes a base64 data-URI SVG into raw markup for the rendered frame", () => {

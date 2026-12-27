@@ -43,7 +43,7 @@ interface ScheduleState {
   applied again on top.
 */
 let schedulesVersion = 0;
-const runsInFlight = new Map<string, Set<ScheduleRun[]>>();
+const runsInFlight = new Map<string, Set<{ asked: number; arrived: ScheduleRun[]; overtaken: boolean }>>();
 
 /** The newest `asked` runs, or all there are: one read returns at most `MAX_RUNS_PER_READ`. */
 async function readRuns(scheduleId: string, asked: number): Promise<ScheduleRunView[]> {
@@ -86,12 +86,17 @@ export const useScheduleStore = create<ScheduleState>()((set, get) => ({
   },
 
   loadRuns: async (scheduleId, limit) => {
-    const asked = limit ?? get().runLimits[scheduleId] ?? RUNS_PAGE;
-    const arrived: ScheduleRun[] = [];
     const pending = runsInFlight.get(scheduleId) ?? new Set();
-    runsInFlight.set(scheduleId, pending.add(arrived));
+    const asked = limit ?? Math.max(get().runLimits[scheduleId] ?? RUNS_PAGE, ...[...pending].map((read) => read.asked));
+    const arrived: ScheduleRun[] = [];
+    const read = { asked, arrived, overtaken: false };
+    const older = [...pending];
+    runsInFlight.set(scheduleId, pending.add(read));
     try {
       const runs = await readRuns(scheduleId, asked);
+      // A newer read, or one that reaches further back, has answered already.
+      if (read.overtaken || asked < (get().runLimits[scheduleId] ?? 0)) return;
+      for (const other of older) other.overtaken ||= other.asked <= asked;
       set((s) => ({
         runsBySchedule: { ...s.runsBySchedule, [scheduleId]: arrived.reduce(withRun, runs) },
         runLimits: { ...s.runLimits, [scheduleId]: asked },
@@ -99,7 +104,7 @@ export const useScheduleStore = create<ScheduleState>()((set, get) => ({
     } catch (err) {
       console.error(`[schedules] failed to read the runs of schedule ${scheduleId}:`, err);
     } finally {
-      pending.delete(arrived);
+      pending.delete(read);
       if (pending.size === 0) runsInFlight.delete(scheduleId);
     }
   },
@@ -130,7 +135,7 @@ export const useScheduleStore = create<ScheduleState>()((set, get) => ({
   },
 
   applyRun: (run) => {
-    for (const arrived of runsInFlight.get(run.scheduleId) ?? []) arrived.push(run);
+    for (const { arrived } of runsInFlight.get(run.scheduleId) ?? []) arrived.push(run);
     set((s) => {
       const runs = s.runsBySchedule[run.scheduleId];
       if (!runs) return s;

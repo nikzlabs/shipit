@@ -112,6 +112,40 @@ describe("schedule store", () => {
     ]);
   });
 
+  it.each([
+    ["before", ["loadShort", "loadOlder"], [1, 0]],
+    ["after", ["loadOlder", "loadShort"], [0, 1]],
+  ])("keeps the older runs when a re-read that started %s them answers last", async (_name, order, answers) => {
+    const resolvers: (() => void)[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string) => new Promise((resolve) => {
+      const limit = Number(new URL(url, "http://x").searchParams.get("limit"));
+      const runs = Array.from({ length: limit }, (_, i) => run(`r${i}`, "a"));
+      resolvers.push(() => { resolve({ ok: true, status: 200, json: async () => ({ runs }) }); });
+    })));
+    const { loadRuns } = useScheduleStore.getState();
+    const reads = order.map((step) => loadRuns("a", step === "loadOlder" ? 2 * RUNS_PAGE : undefined));
+    for (const i of answers) { resolvers[i]!(); await reads[i]; }
+    expect(useScheduleStore.getState().runsBySchedule.a).toHaveLength(2 * RUNS_PAGE);
+    expect(useScheduleStore.getState().runLimits.a).toBe(2 * RUNS_PAGE);
+  });
+
+  it("asks for the older runs again, and keeps the newer answer, when a re-read overtakes their read", async () => {
+    const answers: ((outcome: ScheduleRun["outcome"]) => void)[] = [];
+    const fetch = vi.fn((_url: string) => new Promise((resolve) => {
+      answers.push((outcome) => { resolve({ ok: true, status: 200, json: async () => ({ runs: [run("r1", "a", { outcome })] }) }); });
+    }));
+    vi.stubGlobal("fetch", fetch);
+    const { loadRuns } = useScheduleStore.getState();
+    const older = loadRuns("a", 2 * RUNS_PAGE);
+    const again = loadRuns("a");
+    expect(fetch.mock.calls[1]![0]).toContain(`limit=${2 * RUNS_PAGE}`);
+    answers[1]!("failed");
+    await again;
+    answers[0]!("started");
+    await older;
+    expect(useScheduleStore.getState().runsBySchedule.a).toEqual([expect.objectContaining({ outcome: "failed" })]);
+  });
+
   it("keeps a run's later state when Run now answers after it (req 24)", async () => {
     useScheduleStore.setState({ runsBySchedule: { a: [] } });
     const starting = run("r1", "a", { outcome: "starting" });

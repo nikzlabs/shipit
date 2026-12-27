@@ -1181,6 +1181,16 @@ describe("PrLifecycleCard", () => {
     expect(screen.queryByText("Sign in to GitHub")).toBeNull();
   });
 
+  it.each([
+    ["an unrelated message", "Fix the tests", "Retry"],
+    ["the retry", CREATE_PR_PROMPT, "Retrying..."],
+  ])("names the retry button after what runs: %s", (_name, text, label) => {
+    useSessionStore.setState({ isLoading: true, activeRunnerSessions: new Set(["s1"]), messages: [{ role: "user", text }] });
+    setCard("s1", { cardId: "c1", phase: "error", errorMessage: "Branch has no commits" });
+    render(<PrLifecycleCard sessionId="s1" onCreatePr={vi.fn()} />);
+    expect(screen.getByRole("button", { name: label })).toBeDisabled();
+  });
+
   it("surfaces a Sign in to GitHub action when the error is auth-classified", () => {
     setCard("s1", {
       cardId: "c1",

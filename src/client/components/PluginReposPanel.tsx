@@ -398,7 +398,7 @@ function PluginRepoCard({
       {isSelf && (
         <div className="border-t border-(--color-border-primary) px-3 py-2 text-xs text-(--color-text-tertiary)">
           This repository's own exports, live from the working tree — services, commands, skills
-          and settings, with edits applying without a refresh (req 27).
+          and settings, with edits applying without a refresh.
         </div>
       )}
       {repo.pinned && (

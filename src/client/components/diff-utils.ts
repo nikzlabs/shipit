@@ -15,6 +15,11 @@ export interface FileTreeNode {
   status?: FileDiff["status"];
 }
 
+/** The path of a folder in the tree, which its name and depth alone do not identify. */
+export function dirPath(parentPath: string, node: FileTreeNode): string {
+  return `${parentPath}${node.name}/`;
+}
+
 function sumStats(node: FileTreeNode): void {
   if (!node.children) return;
   node.insertions = 0;

@@ -8,7 +8,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { VoiceTts } from "./VoiceTts.js";
 import { useSettingsStore } from "../../../stores/settings-store.js";
 import { useVoiceKeyStatus } from "../../../voice/voice-key-status.js";
@@ -95,6 +95,35 @@ describe("the voices and speeds on offer come from the provider", () => {
     expect(stored(SPEED)).toBe(1.5);
     expect(localStorage.getItem("shipit-tts-speed")).toBe("1.5");
   });
+});
+
+it("drops the result of a playback test when the provider changes", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 500 })));
+  seed({ [PROVIDER]: "openai", [VOICE]: "alloy", [SPEED]: 1 });
+  useVoiceKeyStatus.setState({ configured: ["openai"] });
+  render(<VoiceTts />);
+  fireEvent.click(screen.getByRole("button", { name: "Test playback" }));
+  expect(await screen.findByText("HTTP 500")).toBeInTheDocument();
+
+  fireEvent.change(providerSelect(), { target: { value: "elevenlabs" } });
+  expect(screen.queryByText("HTTP 500")).toBeNull();
+});
+
+it("keeps the result of the newest playback test when an older one ends after it", async () => {
+  const answers: ((status: number) => void)[] = [];
+  vi.stubGlobal("fetch", vi.fn(() => new Promise((resolve) => {
+    answers.push((status) => { resolve(new Response("{}", { status })); });
+  })));
+  seed({ [PROVIDER]: "openai", [VOICE]: "alloy", [SPEED]: 1 });
+  useVoiceKeyStatus.setState({ configured: ["openai", "elevenlabs"] });
+  render(<VoiceTts />);
+  fireEvent.click(screen.getByRole("button", { name: "Test playback" }));
+  fireEvent.change(providerSelect(), { target: { value: "elevenlabs" } });
+  fireEvent.click(screen.getByRole("button", { name: "Test playback" }));
+
+  await act(async () => { answers[1]!(500); });
+  await act(async () => { answers[0]!(502); });
+  expect(screen.getByText("HTTP 500")).toBeInTheDocument();
 });
 
 describe("a provider with no key stored", () => {

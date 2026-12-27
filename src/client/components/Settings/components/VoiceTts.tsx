@@ -17,7 +17,7 @@
  * from.
  */
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "../../ui/button.js";
 import {
   defaultVoiceFor,
@@ -47,8 +47,10 @@ export function VoiceTts() {
   const speed = typeof speedValue === "number" ? speedValue : 1;
 
   const configured = useVoiceKeyStatus((s) => s.configured.includes(provider));
-  const [testState, setTestState] = useState<"idle" | "testing" | "ok" | "error">("idle");
-  const [testMessage, setTestMessage] = useState<string | null>(null);
+  const [lastTest, setLastTest] = useState<{ provider: string; state: "testing" | "ok" | "error"; message?: string } | null>(null);
+  const testSeq = useRef(0);
+  // A result says nothing about another provider's key.
+  const test = lastTest?.provider === provider ? lastTest : null;
 
   const voices = providerVoices(provider);
   const speeds = providerSpeeds(provider);
@@ -64,8 +66,8 @@ export function VoiceTts() {
   };
 
   const runTest = async () => {
-    setTestState("testing");
-    setTestMessage(null);
+    const seq = ++testSeq.current;
+    setLastTest({ provider, state: "testing" });
     try {
       const res = await fetch("/api/voice/speak", {
         method: "POST",
@@ -77,15 +79,15 @@ export function VoiceTts() {
         throw new Error(body.error ?? `HTTP ${res.status}`);
       }
       const blob = await res.blob();
+      if (seq !== testSeq.current) return;
       const url = URL.createObjectURL(blob);
       const audio = new Audio(url);
       audio.onended = () => URL.revokeObjectURL(url);
       void audio.play().catch(() => undefined);
-      setTestState("ok");
-      setTestMessage("Key works — you should hear a test sentence.");
+      setLastTest({ provider, state: "ok", message: "Key works — you should hear a test sentence." });
     } catch (err) {
-      setTestState("error");
-      setTestMessage(err instanceof Error ? err.message : "Test failed");
+      if (seq !== testSeq.current) return;
+      setLastTest({ provider, state: "error", message: err instanceof Error ? err.message : "Test failed" });
     }
   };
 
@@ -148,15 +150,15 @@ export function VoiceTts() {
         <Button
           variant="secondary"
           size="md"
-          disabled={!configured || testState === "testing"}
+          disabled={!configured || test?.state === "testing"}
           onClick={() => void runTest()}
           data-testid="voice-key-test"
         >
-          {testState === "testing" ? "Testing…" : "Test playback"}
+          {test?.state === "testing" ? "Testing…" : "Test playback"}
         </Button>
-        {testMessage && (
-          <p className={`text-xs ${testState === "error" ? "text-(--color-error)" : "text-(--color-success)"}`}>
-            {testMessage}
+        {test?.message && (
+          <p className={`text-xs ${test.state === "error" ? "text-(--color-error)" : "text-(--color-success)"}`}>
+            {test.message}
           </p>
         )}
       </div>
