@@ -24,6 +24,24 @@ async function setupRepoWithRemote(tmpDir: string) {
   return { bareDir, workDir, git };
 }
 
+function pushUpstream(bareDir: string, file: string, content: string): void {
+  const tempClone = path.join(path.dirname(bareDir), "temp-clone");
+  execSync(`git clone ${bareDir} ${tempClone}`, { stdio: "pipe" });
+  fs.writeFileSync(path.join(tempClone, file), content);
+  execSync("git add -A && git commit -m 'Upstream commit'", { cwd: tempClone, stdio: "pipe" });
+  execSync("git push", { cwd: tempClone, stdio: "pipe" });
+  fs.rmSync(tempClone, { recursive: true, force: true });
+}
+
+/** Leaves the checkout on `feature-branch`, which changes `initial.txt` in another way than origin/main. */
+function createConflict(bareDir: string, workDir: string): void {
+  execSync("git checkout -b feature-branch", { cwd: workDir, stdio: "pipe" });
+  fs.writeFileSync(path.join(workDir, "initial.txt"), "feature version\n");
+  execSync("git add -A && git commit -m 'Feature change'", { cwd: workDir, stdio: "pipe" });
+  pushUpstream(bareDir, "initial.txt", "upstream version\n");
+  execSync("git fetch origin", { cwd: workDir, stdio: "pipe" });
+}
+
 async function createDivergence(bareDir: string, workDir: string) {
   execSync("git checkout -b feature-branch", { cwd: workDir, stdio: "pipe" });
 
@@ -31,14 +49,7 @@ async function createDivergence(bareDir: string, workDir: string) {
   execSync("git add -A && git commit -m 'Feature commit'", { cwd: workDir, stdio: "pipe" });
   execSync("git push -u origin feature-branch", { cwd: workDir, stdio: "pipe" });
 
-  const tempClone = path.join(path.dirname(workDir), "temp-clone");
-  fs.mkdirSync(tempClone, { recursive: true });
-  execSync(`git clone ${bareDir} .`, { cwd: tempClone, stdio: "pipe" });
-  execSync("git checkout main", { cwd: tempClone, stdio: "pipe" });
-  fs.writeFileSync(path.join(tempClone, "upstream.txt"), "upstream content\n");
-  execSync("git add -A && git commit -m 'Upstream commit'", { cwd: tempClone, stdio: "pipe" });
-  execSync("git push", { cwd: tempClone, stdio: "pipe" });
-  fs.rmSync(tempClone, { recursive: true, force: true });
+  pushUpstream(bareDir, "upstream.txt", "upstream content\n");
 
   execSync("git fetch origin", { cwd: workDir, stdio: "pipe" });
 
@@ -84,13 +95,7 @@ describe("GitManager: rebase operations", () => {
     fs.writeFileSync(path.join(workDir, "diverged.txt"), "diverged\n");
     execSync("git add -A && git commit -m 'Diverged commit'", { cwd: workDir, stdio: "pipe" });
 
-    const tempClone = path.join(tmpDir, "temp-ancestor");
-    fs.mkdirSync(tempClone, { recursive: true });
-    execSync(`git clone ${bareDir} .`, { cwd: tempClone, stdio: "pipe" });
-    fs.writeFileSync(path.join(tempClone, "main-only.txt"), "main only\n");
-    execSync("git add -A && git commit -m 'Main only commit'", { cwd: tempClone, stdio: "pipe" });
-    execSync("git push", { cwd: tempClone, stdio: "pipe" });
-    fs.rmSync(tempClone, { recursive: true, force: true });
+    pushUpstream(bareDir, "main-only.txt", "main only\n");
 
     execSync("git fetch origin", { cwd: workDir, stdio: "pipe" });
 
@@ -119,20 +124,7 @@ describe("GitManager: rebase operations", () => {
   it("rebase with conflicts returns conflict file list with markers", async () => {
     const { git, workDir, bareDir } = await setupRepoWithRemote(tmpDir);
 
-    execSync("git checkout -b feature-branch", { cwd: workDir, stdio: "pipe" });
-
-    fs.writeFileSync(path.join(workDir, "initial.txt"), "feature version\n");
-    execSync("git add -A && git commit -m 'Feature change'", { cwd: workDir, stdio: "pipe" });
-
-    const tempClone = path.join(tmpDir, "temp-clone2");
-    fs.mkdirSync(tempClone, { recursive: true });
-    execSync(`git clone ${bareDir} .`, { cwd: tempClone, stdio: "pipe" });
-    fs.writeFileSync(path.join(tempClone, "initial.txt"), "upstream version\n");
-    execSync("git add -A && git commit -m 'Upstream change'", { cwd: tempClone, stdio: "pipe" });
-    execSync("git push", { cwd: tempClone, stdio: "pipe" });
-    fs.rmSync(tempClone, { recursive: true, force: true });
-
-    execSync("git fetch origin", { cwd: workDir, stdio: "pipe" });
+    createConflict(bareDir, workDir);
 
     const result = await git.rebase("origin/main");
     expect(result.status).toBe("conflicts");
@@ -197,19 +189,7 @@ describe("GitManager: rebase operations", () => {
   it("rebase continue after resolution completes cleanly", async () => {
     const { git, workDir, bareDir } = await setupRepoWithRemote(tmpDir);
 
-    execSync("git checkout -b feature-branch", { cwd: workDir, stdio: "pipe" });
-    fs.writeFileSync(path.join(workDir, "initial.txt"), "feature version\n");
-    execSync("git add -A && git commit -m 'Feature change'", { cwd: workDir, stdio: "pipe" });
-
-    const tempClone = path.join(tmpDir, "temp-clone3");
-    fs.mkdirSync(tempClone, { recursive: true });
-    execSync(`git clone ${bareDir} .`, { cwd: tempClone, stdio: "pipe" });
-    fs.writeFileSync(path.join(tempClone, "initial.txt"), "upstream version\n");
-    execSync("git add -A && git commit -m 'Upstream change'", { cwd: tempClone, stdio: "pipe" });
-    execSync("git push", { cwd: tempClone, stdio: "pipe" });
-    fs.rmSync(tempClone, { recursive: true, force: true });
-
-    execSync("git fetch origin", { cwd: workDir, stdio: "pipe" });
+    createConflict(bareDir, workDir);
 
     const result = await git.rebase("origin/main");
     expect(result.status).toBe("conflicts");
@@ -227,20 +207,8 @@ describe("GitManager: rebase operations", () => {
   it("rebase abort restores pre-rebase state", async () => {
     const { git, workDir, bareDir } = await setupRepoWithRemote(tmpDir);
 
-    execSync("git checkout -b feature-branch", { cwd: workDir, stdio: "pipe" });
-    fs.writeFileSync(path.join(workDir, "initial.txt"), "feature version\n");
-    execSync("git add -A && git commit -m 'Feature change'", { cwd: workDir, stdio: "pipe" });
+    createConflict(bareDir, workDir);
     const preRebaseHash = execSync("git rev-parse HEAD", { cwd: workDir, encoding: "utf-8" }).trim();
-
-    const tempClone = path.join(tmpDir, "temp-clone4");
-    fs.mkdirSync(tempClone, { recursive: true });
-    execSync(`git clone ${bareDir} .`, { cwd: tempClone, stdio: "pipe" });
-    fs.writeFileSync(path.join(tempClone, "initial.txt"), "upstream version\n");
-    execSync("git add -A && git commit -m 'Upstream change'", { cwd: tempClone, stdio: "pipe" });
-    execSync("git push", { cwd: tempClone, stdio: "pipe" });
-    fs.rmSync(tempClone, { recursive: true, force: true });
-
-    execSync("git fetch origin", { cwd: workDir, stdio: "pipe" });
 
     const result = await git.rebase("origin/main");
     expect(result.status).toBe("conflicts");
@@ -257,19 +225,7 @@ describe("GitManager: rebase operations", () => {
   it("isRebaseInProgress returns true during rebase", async () => {
     const { git, workDir, bareDir } = await setupRepoWithRemote(tmpDir);
 
-    execSync("git checkout -b feature-branch", { cwd: workDir, stdio: "pipe" });
-    fs.writeFileSync(path.join(workDir, "initial.txt"), "feature version\n");
-    execSync("git add -A && git commit -m 'Feature change'", { cwd: workDir, stdio: "pipe" });
-
-    const tempClone = path.join(tmpDir, "temp-clone5");
-    fs.mkdirSync(tempClone, { recursive: true });
-    execSync(`git clone ${bareDir} .`, { cwd: tempClone, stdio: "pipe" });
-    fs.writeFileSync(path.join(tempClone, "initial.txt"), "upstream version\n");
-    execSync("git add -A && git commit -m 'Upstream change'", { cwd: tempClone, stdio: "pipe" });
-    execSync("git push", { cwd: tempClone, stdio: "pipe" });
-    fs.rmSync(tempClone, { recursive: true, force: true });
-
-    execSync("git fetch origin", { cwd: workDir, stdio: "pipe" });
+    createConflict(bareDir, workDir);
 
     expect(await git.isRebaseInProgress()).toBe(false);
 
@@ -305,13 +261,7 @@ describe("GitManager: rebase operations", () => {
   it("fetch updates remote tracking branches", async () => {
     const { git, workDir, bareDir } = await setupRepoWithRemote(tmpDir);
 
-    const tempClone = path.join(tmpDir, "temp-clone6");
-    fs.mkdirSync(tempClone, { recursive: true });
-    execSync(`git clone ${bareDir} .`, { cwd: tempClone, stdio: "pipe" });
-    fs.writeFileSync(path.join(tempClone, "new.txt"), "new content\n");
-    execSync("git add -A && git commit -m 'New commit'", { cwd: tempClone, stdio: "pipe" });
-    execSync("git push", { cwd: tempClone, stdio: "pipe" });
-    fs.rmSync(tempClone, { recursive: true, force: true });
+    pushUpstream(bareDir, "new.txt", "new content\n");
 
     const beforeFetch = execSync("git rev-parse origin/main", { cwd: workDir, encoding: "utf-8" }).trim();
 

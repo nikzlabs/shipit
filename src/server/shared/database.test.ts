@@ -35,6 +35,18 @@ const MIGRATION_21_SWEEP = `
      AND id NOT IN (SELECT review_id FROM file_review_comments);
 `;
 
+let dir: string;
+let file: string;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "shipit-migration-"));
+  file = join(dir, "test.db");
+});
+
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
 describe("Migration 21 — agent review tables + AI-draft sweep", () => {
   let dbManager: DatabaseManager;
 
@@ -185,18 +197,6 @@ describe("docs/201 — root_session_id backfill walk", () => {
 });
 
 describe("docs/254 — repo color_index backfill (real migration)", () => {
-  let file: string;
-  let dir: string;
-
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "shipit-migration-"));
-    file = join(dir, "test.db");
-  });
-
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
-  });
-
   function rewindPastColorMigration(seed: (db: DatabaseManager["db"]) => void): void {
     const m = new DatabaseManager(file);
     m.db.exec("ALTER TABLE repos DROP COLUMN color_index");
@@ -309,18 +309,6 @@ describe("docs/254 — repo color_index backfill (real migration)", () => {
 });
 
 describe("docs/252 — model-selection backfill (real migration)", () => {
-  let file: string;
-  let dir: string;
-
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "shipit-252-"));
-    file = join(dir, "test.db");
-  });
-
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
-  });
-
   interface Seed {
     id: string;
     agentId: string | null;
@@ -484,18 +472,6 @@ describe("docs/252 — model-selection backfill (real migration)", () => {
 });
 
 describe("docs/252 — usage attribution columns (real migration)", () => {
-  let file: string;
-  let dir: string;
-
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "shipit-252-usage-"));
-    file = join(dir, "test.db");
-  });
-
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
-  });
-
   const PRE_MIGRATION_COLUMNS = [
     "id",
     "session_id",
@@ -654,18 +630,6 @@ describe("docs/252 — usage attribution columns (real migration)", () => {
 });
 
 describe("planning#367 — Codex cumulative rollup repair (real migration)", () => {
-  let file: string;
-  let dir: string;
-
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "shipit-357-rollup-"));
-    file = join(dir, "test.db");
-  });
-
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
-  });
-
   interface TurnSeed {
     id: number;
     session: string;
@@ -947,18 +911,6 @@ describe("planning#324 — transcript revision triggers", () => {
 });
 
 describe("docs/299 — install-level usage rows (real migration)", () => {
-  let file: string;
-  let dir: string;
-
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "shipit-299-usage-"));
-    file = join(dir, "test.db");
-  });
-
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
-  });
-
   const PRE_MIGRATION_COLUMNS = [
     "id",
     "session_id",
@@ -1140,18 +1092,6 @@ describe("docs/299 — install-level usage rows (real migration)", () => {
 });
 
 describe("docs/193 — permission cards left pending by older builds (real migration)", () => {
-  let dir: string;
-  let file: string;
-
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "shipit-perm-mig-"));
-    file = join(dir, "shipit.db");
-  });
-
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
-  });
-
   function rewindAndSeed(prompts: (string | null)[]): void {
     const m = new DatabaseManager(file);
     const insert = m.db.prepare(
@@ -1214,18 +1154,6 @@ describe("docs/193 — permission cards left pending by older builds (real migra
 });
 
 describe("docs/323-archived-session-data-retention — the retention columns (real migration)", () => {
-  let file: string;
-  let dir: string;
-
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "shipit-migration-"));
-    file = join(dir, "test.db");
-  });
-
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
-  });
-
   it("starts the period of each older session at the migration (req 5, req 12)", () => {
     const m = new DatabaseManager(file);
     for (const column of ["archived_at", "retention_floor_at", "retained_data_bytes", "retained_data_measured_at"]) {
@@ -1268,18 +1196,6 @@ describe("docs/324-scheduled-sessions — the schedule tables (real migration)",
     "last_turn_outcome",
     "schedule_notes_grants",
   ];
-  let file: string;
-  let dir: string;
-
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "shipit-migration-"));
-    file = join(dir, "test.db");
-  });
-
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
-  });
-
   const sessionColumns = (m: DatabaseManager) =>
     (m.db.prepare("PRAGMA table_info(sessions)").all() as { name: string }[]).map((c) => c.name);
   const tables = (m: DatabaseManager) =>
@@ -1327,18 +1243,6 @@ describe("docs/324-scheduled-sessions — the schedule tables (real migration)",
 });
 
 describe("docs/324-scheduled-sessions — the schedule proposal card (real migration)", () => {
-  let dir: string;
-  let file: string;
-
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "shipit-migration-"));
-    file = join(dir, "test.db");
-  });
-
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
-  });
-
   const hasProposalColumn = (m: DatabaseManager) =>
     (m.db.prepare("PRAGMA table_info(messages)").all() as { name: string }[]).some((c) => c.name === "schedule_proposal");
 
@@ -1366,18 +1270,6 @@ describe("docs/324-scheduled-sessions — the schedule proposal card (real migra
 });
 
 describe("docs/324-scheduled-sessions — the notes access card (real migration)", () => {
-  let dir: string;
-  let file: string;
-
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "shipit-migration-"));
-    file = join(dir, "test.db");
-  });
-
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
-  });
-
   const hasCardColumn = (m: DatabaseManager) =>
     (m.db.prepare("PRAGMA table_info(messages)").all() as { name: string }[]).some((c) => c.name === "schedule_notes_access");
 
@@ -1405,18 +1297,6 @@ describe("docs/324-scheduled-sessions — the notes access card (real migration)
 });
 
 describe("docs/324-scheduled-sessions — a run's own time zone (real migration)", () => {
-  let dir: string;
-  let file: string;
-
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "shipit-migration-"));
-    file = join(dir, "test.db");
-  });
-
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
-  });
-
   const zones = (m: DatabaseManager) => ({
     run: m.db.prepare("SELECT time_zone FROM schedule_runs WHERE id = 'r1'").get(),
     session: m.db.prepare("SELECT run_time_zone FROM sessions WHERE id = 'run'").get(),
@@ -1453,18 +1333,6 @@ describe("docs/324-scheduled-sessions — a run's own time zone (real migration)
 });
 
 describe("docs/239-self-merge-wake — the self-watch gets its own column (real migration)", () => {
-  let dir: string;
-  let file: string;
-
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "shipit-migration-"));
-    file = join(dir, "test.db");
-  });
-
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
-  });
-
   const stored = (m: DatabaseManager) =>
     m.db.prepare("SELECT merge_watch, self_merge_watch FROM sessions WHERE id = 's1'").get();
 
@@ -1490,18 +1358,6 @@ describe("docs/239-self-merge-wake — the self-watch gets its own column (real 
 });
 
 describe("docs/329-tiered-model-pricing — the stored at-API-rates figure (real migration)", () => {
-  let dir: string;
-  let file: string;
-
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "shipit-migration-"));
-    file = join(dir, "test.db");
-  });
-
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
-  });
-
   const stored = (m: DatabaseManager) =>
     (m.db.prepare("SELECT id, at_api_rates_usd AS usd FROM usage_turns ORDER BY id").all() as { id: number; usd: number | null }[]);
 
@@ -1546,18 +1402,6 @@ describe("docs/329-tiered-model-pricing — the stored at-API-rates figure (real
 });
 
 describe("docs/350-issue-event-triggers — issue rules and attached sessions (real migration)", () => {
-  let dir: string;
-  let file: string;
-
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "shipit-migration-"));
-    file = join(dir, "test.db");
-  });
-
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
-  });
-
   const TABLES = [
     "agent_issue_changes", "agent_issue_comments", "issue_rule_events", "issue_rule_proposals", "issue_rule_starts",
     "issue_rules", "issue_sessions", "issue_tracker_checks",
@@ -1621,18 +1465,6 @@ describe("docs/350-issue-event-triggers — issue rules and attached sessions (r
 });
 
 describe("docs/316-done-sessions-return-memory req 12 — old questions on resolved sessions (real migration)", () => {
-  let dir: string;
-  let file: string;
-
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "shipit-migration-"));
-    file = join(dir, "test.db");
-  });
-
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
-  });
-
   it("clears the question only of an ordinary session its PR resolved, and keeps its held turns", () => {
     const m = new DatabaseManager(file);
     m.db.exec(`

@@ -167,16 +167,17 @@ describe("GitManager.push in a repository that tracks files with Git LFS", () =>
     }
   };
 
-  const commitAsset = (): void => {
-    fs.writeFileSync(path.join(workDir, "art.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]));
-    run("git add -A && git commit -q -m art", workDir);
-    expect(run("git cat-file -p HEAD:art.png", workDir)).toContain("git-lfs.github.com/spec/v1");
+  // The bytes differ per name, so that a second asset is an object the remote does not hold yet.
+  const commitAsset = (name = "art.png"): string => {
+    fs.writeFileSync(path.join(workDir, name), `\x89PNG ${name}`);
+    run(`git add -A && git commit -q -m ${name}`, workDir);
+    const pointer = run(`git cat-file -p HEAD:${name}`, workDir);
+    expect(pointer).toContain("git-lfs.github.com/spec/v1");
+    return /oid sha256:([0-9a-f]{64})/.exec(pointer)?.[1] ?? "";
   };
 
-  const commitAsset2 = (): void => {
-    fs.writeFileSync(path.join(workDir, "art2.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 4, 5, 6]));
-    run("git add -A && git commit -q -m art2", workDir);
-  };
+  const remoteHasObject = (oid: string): boolean =>
+    fs.existsSync(path.join(bareDir, "lfs", "objects", oid.slice(0, 2), oid.slice(2, 4), oid));
 
   // A committed `.lfsconfig` naming an LFS server that is not the git remote.
   const pointLfsAtDeadServer = (): void => {
@@ -217,13 +218,12 @@ describe("GitManager.push in a repository that tracks files with Git LFS", () =>
   });
 
   it("uploads the objects, then pushes the ref", async () => {
-    commitAsset();
-    const oid = /oid sha256:([0-9a-f]{64})/.exec(run("git cat-file -p HEAD:art.png", workDir))?.[1] ?? "";
+    const oid = commitAsset();
 
     await new GitManager(workDir).push("origin", "main");
 
     expect(remoteTip()).toBe(run("git rev-parse HEAD", workDir).trim());
-    expect(fs.existsSync(path.join(bareDir, "lfs", "objects", oid.slice(0, 2), oid.slice(2, 4), oid))).toBe(true);
+    expect(remoteHasObject(oid)).toBe(true);
   });
 
   it("does not push the ref when the LFS server cannot take the objects", async () => {
@@ -283,28 +283,26 @@ describe("GitManager.push in a repository that tracks files with Git LFS", () =>
   });
 
   it("uploads a pointer whose LFS declaration a later unpushed commit removed", async () => {
-    commitAsset();
-    const oid = /oid sha256:([0-9a-f]{64})/.exec(run("git cat-file -p HEAD:art.png", workDir))?.[1] ?? "";
+    const oid = commitAsset();
     fs.writeFileSync(path.join(workDir, ".gitattributes"), "*.md text\n");
     run("git add -A && git commit -q -m 'stop tracking png with LFS'", workDir);
 
     await new GitManager(workDir).push("origin", "main");
 
-    expect(fs.existsSync(path.join(bareDir, "lfs", "objects", oid.slice(0, 2), oid.slice(2, 4), oid))).toBe(true);
+    expect(remoteHasObject(oid)).toBe(true);
   });
 
   it("uploads for an rc tag on an unpublished commit, and leaves no tag behind when that fails", async () => {
-    commitAsset();
-    const oid = /oid sha256:([0-9a-f]{64})/.exec(run("git cat-file -p HEAD:art.png", workDir))?.[1] ?? "";
+    const oid = commitAsset();
     const git = new GitManager(workDir);
 
     const head = run("git rev-parse HEAD", workDir).trim();
     expect(await git.createAndPushTag("v1.0.0-rc.1", "rc")).toBe(head);
     expect(run("git tag --list", bareDir)).toContain("v1.0.0-rc.1");
-    expect(fs.existsSync(path.join(bareDir, "lfs", "objects", oid.slice(0, 2), oid.slice(2, 4), oid))).toBe(true);
+    expect(remoteHasObject(oid)).toBe(true);
 
     pointLfsAtDeadServer();
-    commitAsset2();
+    commitAsset("art2.png");
     await expect(git.createAndPushTag("v1.0.0-rc.2", "rc")).rejects.toBeInstanceOf(LfsUploadError);
     expect(run("git tag --list", bareDir)).not.toContain("v1.0.0-rc.2");
     expect(run("git tag --list", workDir)).not.toContain("v1.0.0-rc.2");

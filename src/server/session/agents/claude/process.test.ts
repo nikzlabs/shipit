@@ -59,6 +59,26 @@ function createMockChildProcess() {
   return proc;
 }
 
+/**
+ * Starts a CLI on a fake child, listening before run(). `args` and `env` are those of the spawn.
+ * It has no `error` listener, so an unexpected one still throws.
+ */
+function spawnWith(
+  opts: Parameters<ClaudeProcess["run"]>[0],
+  Process: typeof ClaudeProcess | typeof StreamingClaudeProcess = ClaudeProcess,
+) {
+  const mockProc = createMockChildProcess();
+  mockChildSpawn.mockReturnValue(mockProc);
+  const claude = new Process();
+  const events: any[] = [];
+  const logs: { source: string; text: string }[] = [];
+  claude.on("event", (e) => events.push(e));
+  claude.on("log", (source: string, text: string) => logs.push({ source, text }));
+  claude.run(opts);
+  const [, args, options] = mockChildSpawn.mock.calls.at(-1)! as unknown as [string, string[], { env: Record<string, string> }];
+  return { mockProc, claude, events, logs, args, env: options.env };
+}
+
 describe.each([
   ["ClaudeProcess", ClaudeProcess],
   ["StreamingClaudeProcess", StreamingClaudeProcess],
@@ -117,14 +137,7 @@ describe("ClaudeProcess", () => {
 
   describe("NDJSON parsing", () => {
     it("parses complete JSON lines from stdout data", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      const events: unknown[] = [];
-      claude.on("event", (e) => events.push(e));
-
-      claude.run({ prompt: "test prompt" });
+      const { mockProc, events } = spawnWith({ prompt: "test prompt" });
 
       const event = { type: "system", subtype: "init", session_id: "abc123" };
       mockProc.simulateData(`${JSON.stringify(event)  }\n`);
@@ -134,14 +147,7 @@ describe("ClaudeProcess", () => {
     });
 
     it("handles multiple events in a single chunk", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      const events: unknown[] = [];
-      claude.on("event", (e) => events.push(e));
-
-      claude.run({ prompt: "test" });
+      const { mockProc, events } = spawnWith({ prompt: "test" });
 
       const event1 = { type: "system", subtype: "init", session_id: "abc" };
       const event2 = { type: "assistant", message: { content: [{ type: "text", text: "hi" }] } };
@@ -154,14 +160,7 @@ describe("ClaudeProcess", () => {
     });
 
     it("buffers partial lines across chunks", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      const events: unknown[] = [];
-      claude.on("event", (e) => events.push(e));
-
-      claude.run({ prompt: "test" });
+      const { mockProc, events } = spawnWith({ prompt: "test" });
 
       const event = { type: "result", subtype: "success", session_id: "xyz" };
       const json = JSON.stringify(event);
@@ -176,14 +175,7 @@ describe("ClaudeProcess", () => {
     });
 
     it("skips non-JSON lines", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      const events: unknown[] = [];
-      claude.on("event", (e) => events.push(e));
-
-      claude.run({ prompt: "test" });
+      const { mockProc, events } = spawnWith({ prompt: "test" });
 
       mockProc.simulateData("some random text\n");
       mockProc.simulateData("not json either\n");
@@ -192,14 +184,7 @@ describe("ClaudeProcess", () => {
     });
 
     it("skips empty lines", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      const events: unknown[] = [];
-      claude.on("event", (e) => events.push(e));
-
-      claude.run({ prompt: "test" });
+      const { mockProc, events } = spawnWith({ prompt: "test" });
 
       const event = { type: "system", subtype: "init", session_id: "abc" };
       mockProc.simulateData(`\n\n${  JSON.stringify(event)  }\n\n`);
@@ -394,11 +379,7 @@ describe("ClaudeProcess", () => {
 
   describe("spawn arguments", () => {
     it("spawns claude over piped stdio in stream-json input mode", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "hello world", cwd: "/workspace" });
+      spawnWith({ prompt: "hello world", cwd: "/workspace" });
 
       expect(mockChildSpawn).toHaveBeenCalledWith(
         "claude",
@@ -412,14 +393,9 @@ describe("ClaudeProcess", () => {
     });
 
     it("passes the system prompt as a file, keeping it out of argv too", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
       const systemPrompt = `You are ShipIt.\n${"replay ".repeat(30_000)}`;
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "hi", systemPrompt });
+      const { mockProc, args } = spawnWith({ prompt: "hi", systemPrompt });
 
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
       expect(args).not.toContain("--append-system-prompt");
       expect(args).not.toContain(systemPrompt);
       const path = args[args.indexOf("--append-system-prompt-file") + 1] as string;
@@ -432,63 +408,35 @@ describe("ClaudeProcess", () => {
 
     // CLI 2.1.251 assumes 200K for unknown model IDs without [1m].
     it("tells the CLI a 1M model's real window on the one-shot spawn", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      new ClaudeProcess().run({ prompt: "hi", model: "claude-fable-5-1" });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
+      const { args } = spawnWith({ prompt: "hi", model: "claude-fable-5-1" });
       expect(args[args.indexOf("--model") + 1]).toBe("claude-fable-5-1[1m]");
     });
 
     it("tells the CLI a 1M model's real window on the streaming spawn", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      new StreamingClaudeProcess().run({ prompt: "hi", model: "claude-fable-5-1" });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
+      const { args } = spawnWith({ prompt: "hi", model: "claude-fable-5-1" }, StreamingClaudeProcess);
       expect(args[args.indexOf("--model") + 1]).toBe("claude-fable-5-1[1m]");
     });
 
     it("leaves a 200K model's flag alone", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      new ClaudeProcess().run({ prompt: "hi", model: "claude-haiku-4-5" });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
+      const { args } = spawnWith({ prompt: "hi", model: "claude-haiku-4-5" });
       expect(args[args.indexOf("--model") + 1]).toBe("claude-haiku-4-5");
     });
 
     it("sends the Haiku 4.5 row's vendor id, never Claude Code's `haiku` alias", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      new ClaudeProcess().run({ prompt: "hi", model: "haiku" });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
+      const { args } = spawnWith({ prompt: "hi", model: "haiku" });
       expect(args[args.indexOf("--model") + 1]).toBe("claude-haiku-4-5");
     });
 
     it("writes no system-prompt file when there is no system prompt", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "hi" });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
+      const { args } = spawnWith({ prompt: "hi" });
       expect(args).not.toContain("--append-system-prompt-file");
       expect(args).not.toContain("--exclude-dynamic-system-prompt-sections");
     });
 
     it("gives concurrent spawns their own system-prompt file", () => {
       const paths = ["a", "b"].map((tag) => {
-        const mockProc = createMockChildProcess();
-        mockChildSpawn.mockReturnValue(mockProc as any);
-        new ClaudeProcess().run({ prompt: "hi", systemPrompt: `system ${tag}` });
-        const args = mockChildSpawn.mock.calls.at(-1)![1] as string[];
+        const { args } = spawnWith({ prompt: "hi", systemPrompt: `system ${tag}` });
+
         return args[args.indexOf("--append-system-prompt-file") + 1] as string;
       });
 
@@ -500,46 +448,27 @@ describe("ClaudeProcess", () => {
 
     // docs/299 — a one-shot background run carries no tool set at all.
     it("replaces the tool allowlist with an empty tool set when toolsOff is set", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
+      const { args } = spawnWith({ prompt: "clean this up", toolsOff: true });
 
-      new ClaudeProcess().run({ prompt: "clean this up", toolsOff: true });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
       expect(args).not.toContain("--allowedTools");
       expect(args[args.indexOf("--tools") + 1]).toBe("");
       expect(args).toContain("--strict-mcp-config");
     });
 
     it("keeps the tool allowlist for an ordinary turn", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      new ClaudeProcess().run({ prompt: "hi" });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
+      const { args } = spawnWith({ prompt: "hi" });
       expect(args).toContain("--allowedTools");
       expect(args).not.toContain("--tools");
     });
 
     it("never puts the prompt in argv (MAX_ARG_STRLEN caps one argument at 128 KiB)", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "hello world", cwd: "/workspace" });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
+      const { args } = spawnWith({ prompt: "hello world", cwd: "/workspace" });
       expect(args).not.toContain("hello world");
       expect(args).not.toContain("-p");
     });
 
     it("includes --resume flag when sessionId is provided", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "hello", sessionId: "session-123" });
+      spawnWith({ prompt: "hello", sessionId: "session-123" });
 
       expect(mockChildSpawn).toHaveBeenCalledWith(
         "claude",
@@ -550,12 +479,8 @@ describe("ClaudeProcess", () => {
 
     // docs/007 req 4 — verified on 2.1.300: a new conversation from that message, the stored one untouched.
     it("forks the stored conversation at a rewind point", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
+      const { args } = spawnWith({ prompt: "hello", sessionId: "session-123", resumeAt: "msg-7" });
 
-      new ClaudeProcess().run({ prompt: "hello", sessionId: "session-123", resumeAt: "msg-7" });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
       const at = args.indexOf("--resume");
       expect(args.slice(at, at + 5)).toEqual([
         "--resume", "session-123", "--resume-session-at", "msg-7", "--fork-session",
@@ -563,33 +488,18 @@ describe("ClaudeProcess", () => {
     });
 
     it("forks nothing without a rewind point", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      new ClaudeProcess().run({ prompt: "hello", sessionId: "session-123" });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
+      const { args } = spawnWith({ prompt: "hello", sessionId: "session-123" });
       expect(args).not.toContain("--resume-session-at");
       expect(args).not.toContain("--fork-session");
     });
 
     it("does not include --resume when no sessionId", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "hello" });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
+      const { args } = spawnWith({ prompt: "hello" });
       expect(args).not.toContain("--resume");
     });
 
     it("uses provided cwd", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test", cwd: "/my/project" });
+      spawnWith({ prompt: "test", cwd: "/my/project" });
 
       expect(mockChildSpawn).toHaveBeenCalledWith(
         "claude",
@@ -599,11 +509,7 @@ describe("ClaudeProcess", () => {
     });
 
     it("includes --mcp-config flag when mcpConfigPath is provided", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test", mcpConfigPath: "/tmp/mcp-config.json" });
+      spawnWith({ prompt: "test", mcpConfigPath: "/tmp/mcp-config.json" });
 
       expect(mockChildSpawn).toHaveBeenCalledWith(
         "claude",
@@ -613,22 +519,12 @@ describe("ClaudeProcess", () => {
     });
 
     it("does not include --mcp-config when mcpConfigPath is not provided", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test" });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
+      const { args } = spawnWith({ prompt: "test" });
       expect(args).not.toContain("--mcp-config");
     });
 
     it("includes --effort when reasoningEffort is provided", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test", reasoningEffort: "xhigh" });
+      spawnWith({ prompt: "test", reasoningEffort: "xhigh" });
 
       expect(mockChildSpawn).toHaveBeenCalledWith(
         "claude",
@@ -638,22 +534,12 @@ describe("ClaudeProcess", () => {
     });
 
     it("does not include --effort when reasoningEffort is absent (CLI default)", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test" });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
+      const { args } = spawnWith({ prompt: "test" });
       expect(args).not.toContain("--effort");
     });
 
     it("includes --permission-prompt-tool when permissionPromptTool is provided (docs/193)", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test", permissionPromptTool: "mcp__shipit__permission_prompt" });
+      spawnWith({ prompt: "test", permissionPromptTool: "mcp__shipit__permission_prompt" });
 
       expect(mockChildSpawn).toHaveBeenCalledWith(
         "claude",
@@ -663,22 +549,12 @@ describe("ClaudeProcess", () => {
     });
 
     it("omits --permission-prompt-tool when not provided", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test" });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
+      const { args } = spawnWith({ prompt: "test" });
       expect(args).not.toContain("--permission-prompt-tool");
     });
 
     it("includes --settings flag when settingsPath is provided", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test", settingsPath: "/etc/shipit/managed-settings.json" });
+      spawnWith({ prompt: "test", settingsPath: "/etc/shipit/managed-settings.json" });
 
       expect(mockChildSpawn).toHaveBeenCalledWith(
         "claude",
@@ -688,36 +564,18 @@ describe("ClaudeProcess", () => {
     });
 
     it("does not include --settings when settingsPath is omitted", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test" });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
+      const { args } = spawnWith({ prompt: "test" });
       expect(args).not.toContain("--settings");
     });
 
     it("sets SHIPIT_AUTO_CREATE_PR=1 in the env when autoCreatePr is true", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test", autoCreatePr: true });
-
-      const spawnOpts = mockChildSpawn.mock.calls[0][2] as { env: Record<string, string> };
-      expect(spawnOpts.env.SHIPIT_AUTO_CREATE_PR).toBe("1");
+      const { env } = spawnWith({ prompt: "test", autoCreatePr: true });
+      expect(env.SHIPIT_AUTO_CREATE_PR).toBe("1");
     });
 
     it("does not set SHIPIT_AUTO_CREATE_PR when autoCreatePr is falsy", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test" });
-
-      const spawnOpts = mockChildSpawn.mock.calls[0][2] as { env: Record<string, string> };
-      expect(spawnOpts.env.SHIPIT_AUTO_CREATE_PR).toBeUndefined();
+      const { env } = spawnWith({ prompt: "test" });
+      expect(env.SHIPIT_AUTO_CREATE_PR).toBeUndefined();
     });
 
     it("sets SHIPIT_SESSION_STATUS_CARD only while the card setting is on", () => {
@@ -789,36 +647,18 @@ describe("ClaudeProcess", () => {
     });
 
     it("planning#267 — sets SHIPIT_GUARD_DESTRUCTIVE_GIT=1 when guardDestructiveGit is true", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test", guardDestructiveGit: true });
-
-      const spawnOpts = mockChildSpawn.mock.calls[0][2] as { env: Record<string, string> };
-      expect(spawnOpts.env.SHIPIT_GUARD_DESTRUCTIVE_GIT).toBe("1");
+      const { env } = spawnWith({ prompt: "test", guardDestructiveGit: true });
+      expect(env.SHIPIT_GUARD_DESTRUCTIVE_GIT).toBe("1");
     });
 
     it("planning#267 — does not set SHIPIT_GUARD_DESTRUCTIVE_GIT when guardDestructiveGit is falsy", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test" });
-
-      const spawnOpts = mockChildSpawn.mock.calls[0][2] as { env: Record<string, string> };
-      expect(spawnOpts.env.SHIPIT_GUARD_DESTRUCTIVE_GIT).toBeUndefined();
+      const { env } = spawnWith({ prompt: "test" });
+      expect(env.SHIPIT_GUARD_DESTRUCTIVE_GIT).toBeUndefined();
     });
 
     it("spawns with the process-global agentHome() when no resolver is given", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test" });
-
-      const spawnOpts = mockChildSpawn.mock.calls[0][2] as { env: Record<string, string> };
-      expect(spawnOpts.env.HOME).toBe(agentHome());
+      const { env } = spawnWith({ prompt: "test" });
+      expect(env.HOME).toBe(agentHome());
     });
 
     it("spawns with the resolver's home when one is given, resolved per spawn", () => {
@@ -871,49 +711,27 @@ describe("ClaudeProcess", () => {
     });
 
     it("maps guarded mode to --permission-mode auto (docs/138)", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
+      const { args } = spawnWith({ prompt: "test", permissionMode: "guarded" });
 
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test", permissionMode: "guarded" });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
       const idx = args.indexOf("--permission-mode");
       expect(idx).toBeGreaterThanOrEqual(0);
       expect(args[idx + 1]).toBe("auto");
     });
 
     it("maps plan mode to --permission-mode plan", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test", permissionMode: "plan" });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
+      const { args } = spawnWith({ prompt: "test", permissionMode: "plan" });
       const idx = args.indexOf("--permission-mode");
       expect(args[idx + 1]).toBe("plan");
     });
 
     it("passes no --permission-mode flag for auto mode", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test", permissionMode: "auto" });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
+      const { args } = spawnWith({ prompt: "test", permissionMode: "auto" });
       expect(args).not.toContain("--permission-mode");
     });
 
     it("keeps the full AUTO_TOOLS allowlist for guarded mode", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
+      const { args } = spawnWith({ prompt: "test", permissionMode: "guarded" });
 
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test", permissionMode: "guarded" });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
       const tools = args[args.indexOf("--allowedTools") + 1];
       expect(tools).toContain("Bash");
       expect(tools).toContain("Write");
@@ -923,13 +741,8 @@ describe("ClaudeProcess", () => {
       ["auto" as const, undefined],
       ["plan" as const, "plan" as const],
     ])("docs/303 req 21 — allowlists session_status, not propose_actions, in %s mode when the card is on", (_label, permissionMode) => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
+      const { args } = spawnWith({ prompt: "test", sessionStatusCard: true, ...(permissionMode ? { permissionMode } : {}) });
 
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test", sessionStatusCard: true, ...(permissionMode ? { permissionMode } : {}) });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
       const tools = args[args.indexOf("--allowedTools") + 1];
       expect(tools).toContain("mcp__shipit__session_status");
       expect(tools).not.toContain("mcp__shipit__propose_actions");
@@ -939,26 +752,16 @@ describe("ClaudeProcess", () => {
       ["auto" as const, undefined],
       ["plan" as const, "plan" as const],
     ])("keeps mcp__shipit__propose_actions in %s mode while the card is off", (_label, permissionMode) => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
+      const { args } = spawnWith({ prompt: "test", ...(permissionMode ? { permissionMode } : {}) });
 
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test", ...(permissionMode ? { permissionMode } : {}) });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
       const tools = args[args.indexOf("--allowedTools") + 1];
       expect(tools).toContain("mcp__shipit__propose_actions");
       expect(tools).not.toContain("mcp__shipit__session_status");
     });
 
     it("includes browser tools in allowed tools list", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
+      const { args } = spawnWith({ prompt: "test" });
 
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test" });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
       const toolsIdx = args.indexOf("--allowedTools");
       const tools = args[toolsIdx + 1];
       expect(tools).toContain("mcp__playwright__");
@@ -969,13 +772,8 @@ describe("ClaudeProcess", () => {
       ["plan" as const, "plan" as const],
       ["guarded" as const, "guarded" as const],
     ])("allowlists mcp__shipit__present in %s mode", (_label, permissionMode) => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
+      const { args } = spawnWith({ prompt: "test", permissionMode });
 
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test", permissionMode });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
       const tools = args[args.indexOf("--allowedTools") + 1];
       expect(tools.split(",")).toContain("mcp__shipit__present");
       expect(tools.split(",")).toContain("mcp__shipit__unpresent");
@@ -986,13 +784,7 @@ describe("ClaudeProcess", () => {
       ["plan" as const, "plan" as const],
       ["guarded" as const, "guarded" as const],
     ])("allowlists mcp__shipit__voice_note in %s mode", (_label, permissionMode) => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test", permissionMode });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
+      const { args } = spawnWith({ prompt: "test", permissionMode });
       const tools = args[args.indexOf("--allowedTools") + 1];
       expect(tools.split(",")).toContain("mcp__shipit__voice_note");
     });
@@ -1002,25 +794,14 @@ describe("ClaudeProcess", () => {
       ["plan" as const, "plan" as const],
       ["guarded" as const, "guarded" as const],
     ])("allowlists mcp__shipit__propose_actions in %s mode", (_label, permissionMode) => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test", permissionMode });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
+      const { args } = spawnWith({ prompt: "test", permissionMode });
       const tools = args[args.indexOf("--allowedTools") + 1];
       expect(tools.split(",")).toContain("mcp__shipit__propose_actions");
     });
 
     it("does NOT allowlist mcp__shipit__permission_prompt", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
+      const { args } = spawnWith({ prompt: "test" });
 
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test" });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
       const tools = args[args.indexOf("--allowedTools") + 1];
       expect(tools.split(",")).not.toContain("mcp__shipit__permission_prompt");
       expect(tools).not.toContain("mcp__shipit__*");
@@ -1030,13 +811,7 @@ describe("ClaudeProcess", () => {
       ["auto", undefined],
       ["plan", "plan"],
     ] as const)("allowlists the Skill tool in %s mode", (_label, permissionMode) => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "/my-skill", permissionMode: permissionMode as any });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
+      const { args } = spawnWith({ prompt: "/my-skill", permissionMode: permissionMode as any });
       const tools = args[args.indexOf("--allowedTools") + 1];
       expect(tools.split(",")).toContain("Skill");
     });
@@ -1046,13 +821,7 @@ describe("ClaudeProcess", () => {
       ["plan", "plan"],
       ["guarded", "guarded"],
     ] as const)("allowlists ExitPlanMode in %s mode", (_label, permissionMode) => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test", permissionMode: permissionMode as any });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
+      const { args } = spawnWith({ prompt: "test", permissionMode: permissionMode as any });
       const tools = args[args.indexOf("--allowedTools") + 1];
       expect(tools.split(",")).toContain("ExitPlanMode");
     });
@@ -1094,11 +863,7 @@ describe("ClaudeProcess", () => {
 
   describe("kill", () => {
     it("kills the running process", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test" });
+      const { claude, mockProc } = spawnWith({ prompt: "test" });
       claude.kill();
 
       expect(mockProc.kill).toHaveBeenCalled();
@@ -1110,11 +875,8 @@ describe("ClaudeProcess", () => {
     });
 
     it("tears down the whole process tree", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
+      const { claude, mockProc } = spawnWith({ prompt: "test" });
 
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test" });
       claude.kill();
 
       expect(vi.mocked(killProcessTree)).toHaveBeenCalledWith(
@@ -1267,14 +1029,8 @@ describe("ClaudeProcess", () => {
     });
 
     it("counts stderr as output for the inactivity watchdog", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
+      const { mockProc, logs } = spawnWith({ prompt: "test" });
 
-      const claude = new ClaudeProcess();
-      const logs: { source: string; text: string }[] = [];
-      claude.on("log", (source: string, text: string) => logs.push({ source, text }));
-
-      claude.run({ prompt: "test" });
       mockProc.simulateStderr("compiling…\n");
       vi.advanceTimersByTime(31_000);
 
@@ -1284,11 +1040,8 @@ describe("ClaudeProcess", () => {
 
   describe("interrupt", () => {
     it("signals SIGINT and force-kills if the process does not exit", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
+      const { claude, mockProc } = spawnWith({ prompt: "test" });
 
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test" });
       claude.interrupt();
 
       expect(mockProc.kill).toHaveBeenCalledWith("SIGINT");
@@ -1298,11 +1051,8 @@ describe("ClaudeProcess", () => {
     });
 
     it("does not force-kill when the process exits within the grace period", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
+      const { claude, mockProc } = spawnWith({ prompt: "test" });
 
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test" });
       claude.interrupt();
       mockProc.simulateExit(130);
 
@@ -1314,14 +1064,7 @@ describe("ClaudeProcess", () => {
 
   describe("log emission", () => {
     it("emits log event for non-JSON lines in stdout", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      const logs: { source: string; text: string }[] = [];
-      claude.on("log", (source: string, text: string) => logs.push({ source, text }));
-
-      claude.run({ prompt: "test" });
+      const { mockProc, logs } = spawnWith({ prompt: "test" });
 
       mockProc.simulateData("Some debug output\n");
 
@@ -1330,14 +1073,7 @@ describe("ClaudeProcess", () => {
     });
 
     it("does not emit log for valid JSON lines", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      const logs: { source: string; text: string }[] = [];
-      claude.on("log", (source: string, text: string) => logs.push({ source, text }));
-
-      claude.run({ prompt: "test" });
+      const { mockProc, logs } = spawnWith({ prompt: "test" });
 
       const event = { type: "system", subtype: "init", session_id: "abc" };
       mockProc.simulateData(`${JSON.stringify(event)  }\n`);
@@ -1348,11 +1084,7 @@ describe("ClaudeProcess", () => {
 
   describe("prompt delivery over stdin", () => {
     it("frames the prompt as a type:user NDJSON line and closes stdin", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "hello world" });
+      const { mockProc } = spawnWith({ prompt: "hello world" });
 
       expect(mockProc.stdinWrites).toHaveLength(1);
       const line = mockProc.stdinWrites[0] as string;
@@ -1382,23 +1114,15 @@ describe("ClaudeProcess", () => {
     });
 
     it("preserves special characters (quotes, newlines, unicode) via JSON escaping", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
       const prompt = 'say "hi"\nthen — 🎉 done\ttab';
-      const claude = new ClaudeProcess();
-      claude.run({ prompt });
-
+      const { mockProc } = spawnWith({ prompt });
       expect(JSON.parse((mockProc.stdinWrites[0] as string).trim()).message.content[0].text)
         .toBe(prompt);
     });
 
     it("drops a later writeStdin rather than throwing (stdin is closed by design)", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
+      const { claude, mockProc } = spawnWith({ prompt: "test" });
 
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test" });
       mockProc.stdin.writable = false;
       claude.writeStdin("answer text\n");
 
@@ -1413,14 +1137,7 @@ describe("ClaudeProcess", () => {
 
   describe("inactivity watchdog", () => {
     it("emits warning log after 30 seconds of no output", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      const logs: { source: string; text: string }[] = [];
-      claude.on("log", (source: string, text: string) => logs.push({ source, text }));
-
-      claude.run({ prompt: "test" });
+      const { logs } = spawnWith({ prompt: "test" });
 
       vi.advanceTimersByTime(30_000);
 
@@ -1430,14 +1147,7 @@ describe("ClaudeProcess", () => {
     });
 
     it("clears watchdog when data is received", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      const logs: { source: string; text: string }[] = [];
-      claude.on("log", (source: string, text: string) => logs.push({ source, text }));
-
-      claude.run({ prompt: "test" });
+      const { mockProc, logs } = spawnWith({ prompt: "test" });
 
       mockProc.simulateData("some output\n");
 
@@ -1448,14 +1158,7 @@ describe("ClaudeProcess", () => {
     });
 
     it("clears watchdog on process exit", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      const logs: { source: string; text: string }[] = [];
-      claude.on("log", (source: string, text: string) => logs.push({ source, text }));
-
-      claude.run({ prompt: "test" });
+      const { mockProc, logs } = spawnWith({ prompt: "test" });
 
       mockProc.simulateExit(0);
 
@@ -1466,14 +1169,7 @@ describe("ClaudeProcess", () => {
     });
 
     it("clears watchdog on kill", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      const logs: { source: string; text: string }[] = [];
-      claude.on("log", (source: string, text: string) => logs.push({ source, text }));
-
-      claude.run({ prompt: "test" });
+      const { claude, logs } = spawnWith({ prompt: "test" });
 
       claude.kill();
 
@@ -1496,12 +1192,8 @@ describe("StreamingClaudeProcess", () => {
   });
 
   it("forks the stored conversation at a rewind point (docs/007 req 4)", () => {
-    const mockProc = createMockChildProcess();
-    mockChildSpawn.mockReturnValue(mockProc as any);
+    const { args } = spawnWith({ prompt: "first", sessionId: "session-123", resumeAt: "msg-7" }, StreamingClaudeProcess);
 
-    new StreamingClaudeProcess().run({ prompt: "first", sessionId: "session-123", resumeAt: "msg-7" });
-
-    const args = mockChildSpawn.mock.calls[0][1] as string[];
     const at = args.indexOf("--resume");
     expect(args.slice(at, at + 5)).toEqual([
       "--resume", "session-123", "--resume-session-at", "msg-7", "--fork-session",
@@ -1639,13 +1331,8 @@ describe("StreamingClaudeProcess", () => {
     });
 
     it("passes the system prompt as a file here too", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
+      const { mockProc, args } = spawnWith({ prompt: "hi", systemPrompt: "a resident system prompt" }, StreamingClaudeProcess);
 
-      const streaming = new StreamingClaudeProcess();
-      streaming.run({ prompt: "hi", systemPrompt: "a resident system prompt" });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
       expect(args).not.toContain("--append-system-prompt");
       const path = args[args.indexOf("--append-system-prompt-file") + 1] as string;
       expect(readFileSync(path, "utf-8")).toBe("a resident system prompt");

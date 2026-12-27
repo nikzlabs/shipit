@@ -344,6 +344,21 @@ describe("git spawn coverage: hooks guard", () => {
   });
 });
 
+/** How often each source file matches, for the censuses below. Files with no match are left out. */
+function countBySourceFile(pattern: RegExp, skip?: string): Record<string, number> {
+  const found: Record<string, number> = {};
+  for (const file of ROOTS.flatMap(sourceFiles)) {
+    if (skip && file.endsWith(skip)) continue;
+    const count = [...stripComments(fs.readFileSync(file, "utf-8")).matchAll(pattern)].length;
+    if (count > 0) found[path.relative(REPO_SRC, file).split(path.sep).join("/")] = count;
+  }
+  return found;
+}
+
+function expectedCounts(census: Record<string, { count: number }>): Record<string, number> {
+  return Object.fromEntries(Object.entries(census).map(([file, { count }]) => [file, count]));
+}
+
 // E4 re-enables a project's hooks on ONE operation. Everything else keeps the override.
 describe("git spawn coverage: hooks-enabled sites are a census (docs/266-orchestrator-git-trust-boundary E4)", () => {
   const HOOKS_ENABLED: Record<string, { count: number; why: string }> = {
@@ -368,19 +383,10 @@ describe("git spawn coverage: hooks-enabled sites are a census (docs/266-orchest
   const DECLARING_FILE = path.join("shared", "git-hooks-args.ts");
 
   it("nothing enables project hooks outside the census", () => {
-    const found = new Map<string, number>();
-    for (const file of ROOTS.flatMap(sourceFiles)) {
-      if (file.endsWith(DECLARING_FILE)) continue;
-      const src = stripComments(fs.readFileSync(file, "utf-8"));
-      const count = [...src.matchAll(new RegExp(`\\b${PROJECT_HOOKS}\\s*\\(`, "g"))].length;
-      if (count > 0) found.set(path.relative(REPO_SRC, file).split(path.sep).join("/"), count);
-    }
+    const found = countBySourceFile(new RegExp(`\\b${PROJECT_HOOKS}\\s*\\(`, "g"), DECLARING_FILE);
+    const expected = expectedCounts(HOOKS_ENABLED);
 
-    const expected = Object.fromEntries(
-      Object.entries(HOOKS_ENABLED).map(([file, { count }]) => [file, count]),
-    );
-
-    expect(Object.fromEntries([...found].sort()), [
+    expect(found, [
       `\`${PROJECT_HOOKS}\` runs code the REPOSITORY controls — a \`pre-commit\` hook,`,
       "or whatever `core.hooksPath` in the repository's own config points at.",
       "docs/266-orchestrator-git-trust-boundary req 9 asks for that on ShipIt's",
@@ -512,20 +518,12 @@ describe("git spawn coverage: bare safeSimpleGit() is a census (docs/266-orchest
   });
 
   it("every bare safeSimpleGit() is a listed site with a stated owner", () => {
-    const found = new Map<string, number>();
-    for (const file of ROOTS.flatMap(sourceFiles)) {
-      const src = stripComments(fs.readFileSync(file, "utf-8"));
-      const count = [...src.matchAll(BARE_SIMPLE_GIT)].length;
-      if (count > 0) found.set(path.relative(REPO_SRC, file).split(path.sep).join("/"), count);
-    }
+    const found = countBySourceFile(BARE_SIMPLE_GIT);
+    const expected = expectedCounts(ALLOWED);
 
-    const expected = Object.fromEntries(
-      Object.entries(ALLOWED).map(([file, { count }]) => [file, count]),
-    );
+    expect(Object.keys(found)).not.toEqual([]);
 
-    expect([...found.values()].reduce((a, b) => a + b, 0)).toBeGreaterThan(0);
-
-    expect(Object.fromEntries([...found].sort()), [
+    expect(found, [
       "A bare `safeSimpleGit()` runs as ROOT and has no tree to resolve a uid from —",
       "it is the only orchestrator git shape with no ownership predicate.",
       "Its destination is left root-owned, and the next `safeSimpleGit(<destination>)`",
@@ -603,20 +601,12 @@ describe("git spawn coverage: every clone states both owners (planning#428)", ()
   });
 
   it("every `\"clone\"` argv site is censused", () => {
-    const found = new Map<string, number>();
-    for (const file of ROOTS.flatMap(sourceFiles)) {
-      const src = stripComments(fs.readFileSync(file, "utf-8"));
-      const count = [...src.matchAll(CLONE_ARGV)].length;
-      if (count > 0) found.set(path.relative(REPO_SRC, file).split(path.sep).join("/"), count);
-    }
+    const found = countBySourceFile(CLONE_ARGV);
+    const expected = expectedCounts(CLONE_SITES);
 
-    const expected = Object.fromEntries(
-      Object.entries(CLONE_SITES).map(([file, { count }]) => [file, count]),
-    );
+    expect(Object.keys(found)).not.toEqual([]);
 
-    expect([...found.values()].reduce((a, b) => a + b, 0)).toBeGreaterThan(0);
-
-    expect(Object.fromEntries([...found].sort()), [
+    expect(found, [
       "A clone spans TWO trees with two owners, and it can fail on either:",
       "  - the SOURCE, because git's ownership check tests the repository being READ",
       "    and `clone --local` can only hardlink an object file the cloning identity",

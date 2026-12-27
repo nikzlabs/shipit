@@ -54,45 +54,22 @@ describe("scanDiffForSecrets — detection", () => {
     expect(findings[0].file).toBe("src/config.ts");
   });
 
-  it("detects a GitHub PAT", () => {
-    const f = scanDiffForSecrets(addedDiff("a.txt", [FAKE.githubPat]));
-    expect(f.map((x) => x.rule)).toContain("github-pat");
+  it.each([
+    ["detects a GitHub PAT", "github-pat", [FAKE.githubPat]],
+    ["detects the 2026 stateless GitHub App / Actions token (ghs_…_JWT)", "github-app-token-stateless", [`token=${FAKE.githubAppStateless}`]],
+    ["detects an AWS access key id", "aws-access-key-id", [`AWS_KEY=${FAKE.aws}`]],
+    ["detects a Slack token", "slack-token", [FAKE.slack]],
+    ["detects a JWT", "jwt", [FAKE.jwt]],
+    ["detects a PEM private key header", "private-key-block", [FAKE.pem, "MIIE.....", "-----END RSA PRIVATE KEY-----"]],
+    ["detects a token embedded in a git remote URL", "git-credential-url", [`git remote add origin ${FAKE.credUrl}`]],
+  ])("%s", (_title, rule, lines) => {
+    expect(scanDiffForSecrets(addedDiff("a.txt", lines)).map((f) => f.rule)).toContain(rule);
   });
 
   it("detects a GitHub fine-grained PAT (github_pat_)", () => {
     const f = scanDiffForSecrets(addedDiff("a.txt", [FAKE.githubFineGrained]));
     expect(f.map((x) => x.rule)).toContain("github-fine-grained-pat");
     expect(f.map((x) => x.rule)).not.toContain("github-pat");
-  });
-
-  it("detects the 2026 stateless GitHub App / Actions token (ghs_…_JWT)", () => {
-    const f = scanDiffForSecrets(addedDiff("ci.log", [`token=${FAKE.githubAppStateless}`]));
-    expect(f.map((x) => x.rule)).toContain("github-app-token-stateless");
-  });
-
-  it("detects an AWS access key id", () => {
-    const f = scanDiffForSecrets(addedDiff("a.txt", [`AWS_KEY=${FAKE.aws}`]));
-    expect(f.map((x) => x.rule)).toContain("aws-access-key-id");
-  });
-
-  it("detects a Slack token", () => {
-    const f = scanDiffForSecrets(addedDiff("a.txt", [FAKE.slack]));
-    expect(f.map((x) => x.rule)).toContain("slack-token");
-  });
-
-  it("detects a JWT", () => {
-    const f = scanDiffForSecrets(addedDiff("a.txt", [FAKE.jwt]));
-    expect(f.map((x) => x.rule)).toContain("jwt");
-  });
-
-  it("detects a PEM private key header", () => {
-    const f = scanDiffForSecrets(addedDiff("key.pem", [FAKE.pem, "MIIE.....", "-----END RSA PRIVATE KEY-----"]));
-    expect(f.map((x) => x.rule)).toContain("private-key-block");
-  });
-
-  it("detects a token embedded in a git remote URL", () => {
-    const f = scanDiffForSecrets(addedDiff("setup.sh", [`git remote add origin ${FAKE.credUrl}`]));
-    expect(f.map((x) => x.rule)).toContain("git-credential-url");
   });
 
   it("reports the new-file line number from the hunk header", () => {

@@ -21,6 +21,11 @@ const ok = (r: ReturnType<typeof resolveIssueRef>) => {
   return r.ref;
 };
 
+const failed = <T extends { ok: boolean }>(r: T) => {
+  if (r.ok) throw new Error("expected a failure");
+  return r as Extract<T, { ok: false }>;
+};
+
 describe("resolveIssueRef — the three reference forms (req 10)", () => {
   it("resolves `name#<backend id>` on GitHub", () => {
     const ref = ok(resolveIssueRef("planning#123", [OWN, PLANNING]));
@@ -105,25 +110,19 @@ describe("resolveIssueRef — the session's own repository (req 12)", () => {
 
 describe("resolveIssueRef — fail closed (req 11)", () => {
   it("rejects a name nobody declared, naming what IS declared", () => {
-    const result = resolveIssueRef("nope#5", [OWN, PLANNING, ROADMAP]);
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
+    const result = failed(resolveIssueRef("nope#5", [OWN, PLANNING, ROADMAP]));
     expect(result.reason).toBe("undeclared");
     expect(result.message).toContain("planning");
     expect(result.message).toContain("roadmap");
   });
 
   it("rejects a canonical GitHub address for an undeclared repository", () => {
-    const result = resolveIssueRef("someone-else/private-notes#9", [OWN, PLANNING]);
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
+    const result = failed(resolveIssueRef("someone-else/private-notes#9", [OWN, PLANNING]));
     expect(result.reason).toBe("undeclared");
   });
 
   it("rejects a bare Linear key whose team nobody declared", () => {
-    const result = resolveIssueRef("OPS-3", [OWN, ROADMAP]);
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
+    const result = failed(resolveIssueRef("OPS-3", [OWN, ROADMAP]));
     expect(result.reason).toBe("undeclared");
   });
 
@@ -134,18 +133,14 @@ describe("resolveIssueRef — fail closed (req 11)", () => {
       key: "acme/planning",
       name: "alias",
     };
-    const result = resolveIssueRef("acme/planning#42", [OWN, PLANNING, alias]);
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
+    const result = failed(resolveIssueRef("acme/planning#42", [OWN, PLANNING, alias]));
     expect(result.reason).toBe("ambiguous");
     expect(result.message).toContain("planning");
     expect(result.message).toContain("alias");
   });
 
   it("rejects a string that isn't a reference at all", () => {
-    const result = resolveIssueRef("just some words", [OWN, PLANNING]);
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
+    const result = failed(resolveIssueRef("just some words", [OWN, PLANNING]));
     expect(result.reason).toBe("unrecognized");
   });
 
@@ -154,9 +149,7 @@ describe("resolveIssueRef — fail closed (req 11)", () => {
   });
 
   it("rejects a Linear-shaped suffix on a GitHub tracker", () => {
-    const result = resolveIssueRef("planning#SHI-3", [OWN, PLANNING]);
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
+    const result = failed(resolveIssueRef("planning#SHI-3", [OWN, PLANNING]));
     expect(result.reason).toBe("mismatched");
   });
 
@@ -177,9 +170,7 @@ describe("resolveIssueRef — fail closed (req 11)", () => {
   });
 
   it("declares nothing helpful when the repository declares nothing", () => {
-    const result = resolveIssueRef("planning#5", [OWN]);
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
+    const result = failed(resolveIssueRef("planning#5", [OWN]));
     expect(result.message).toContain("declares no issue trackers");
   });
 });
@@ -208,18 +199,14 @@ describe("resolveDestinationByName", () => {
   });
 
   it("fails closed on an unknown name, listing the declared ones", () => {
-    const found = resolveDestinationByName([OWN, PLANNING], "nope");
-    expect(found.ok).toBe(false);
-    if (found.ok) return;
+    const found = failed(resolveDestinationByName([OWN, PLANNING], "nope"));
     expect(found.reason).toBe("undeclared");
     expect(found.message).toContain("planning");
   });
 
   it("fails closed rather than picking one when a name is declared twice", () => {
     const dup: TrackerDestination = { ...PLANNING, id: "github:acme/other", key: "acme/other" };
-    const found = resolveDestinationByName([PLANNING, dup], "planning");
-    expect(found.ok).toBe(false);
-    if (found.ok) return;
+    const found = failed(resolveDestinationByName([PLANNING, dup], "planning"));
     expect(found.reason).toBe("ambiguous");
   });
 });
@@ -267,18 +254,14 @@ describe("plugin repository destinations (docs/262 req 25)", () => {
   });
 
   it("names plugin repositories separately from trackers when a reference fails", () => {
-    const found = resolveDestinationByName([OWN, PLANNING, TOOLS], "nope");
-    expect(found.ok).toBe(false);
-    if (found.ok) return;
+    const found = failed(resolveDestinationByName([OWN, PLANNING, TOOLS], "nope"));
     expect(found.message).toContain("Declared trackers: planning.");
     expect(found.message).toContain("plugin repositories");
     expect(found.message).toContain("tools");
   });
 
   it("still says the repository declares no trackers when it only declares plugins", () => {
-    const found = resolveDestinationByName([OWN, TOOLS], "nope");
-    expect(found.ok).toBe(false);
-    if (found.ok) return;
+    const found = failed(resolveDestinationByName([OWN, TOOLS], "nope"));
     expect(found.message).toContain("declares no issue trackers");
     expect(found.message).toContain("tools");
   });

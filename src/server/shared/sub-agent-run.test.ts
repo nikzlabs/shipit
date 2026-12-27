@@ -7,6 +7,7 @@ import {
   SUB_AGENT_FAILURE_MESSAGE_MAX_CHARS,
   SUB_AGENT_STDERR_TAIL_MAX_CHARS,
   SUB_AGENT_TRANSPORT_TIMEOUT_MS,
+  type SubAgentRunOptions,
   type SubAgentRunResult,
 } from "./sub-agent-run.js";
 import type { AgentEvent } from "./types.js";
@@ -31,10 +32,15 @@ function result(costUsd: number, durationMs: number, status: "success" | "error"
   return { type: "agent_result", status, sessionId: "s", cost: { totalUsd: costUsd }, durationMs };
 }
 
+function startRun(opts: Partial<SubAgentRunOptions> = {}) {
+  const agent = new FakeAgent();
+  const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w", ...opts }, Date.now());
+  return { agent, handle };
+}
+
 describe("runAgentToCompletion", () => {
   it("returns the last full assistant message on success (Claude one-shot shape)", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     agent.emit("event", assistant("Let me look…"));
     agent.emit("event", assistant("Final answer: 2 bugs."));
     agent.emit("event", result(0.03, 4200));
@@ -48,8 +54,7 @@ describe("runAgentToCompletion", () => {
   });
 
   it("captures the token breakdown from agent_result (docs/144 usage attribution)", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     agent.emit("event", assistant("done"));
     agent.emit("event", {
       type: "agent_result",
@@ -71,8 +76,7 @@ describe("runAgentToCompletion", () => {
   });
 
   it("carries the per-request list back for prompt-length pricing (docs/329-tiered-model-pricing)", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     const requests = [{ input: 1000, output: 40 }, { input: 200, output: 300, cacheRead: 5000 }];
     agent.emit("event", assistant("done"));
     agent.emit("event", {
@@ -87,8 +91,7 @@ describe("runAgentToCompletion", () => {
   });
 
   it("carries back the latest rate-limit snapshot (last-one-wins) for the limits pill", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     agent.emit("event", {
       type: "agent_rate_limits",
       session: { usedPct: 40, resetAt: "2026-06-13T00:00:00Z" },
@@ -110,8 +113,7 @@ describe("runAgentToCompletion", () => {
   });
 
   it("leaves rateLimits undefined when the backend pushed no snapshot", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     agent.emit("event", assistant("done"));
     agent.emit("event", result(0.01, 1000));
     agent.emit("done", 0);
@@ -120,8 +122,7 @@ describe("runAgentToCompletion", () => {
   });
 
   it("leaves token fields undefined when the backend reports no token telemetry", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     agent.emit("event", assistant("done"));
     agent.emit("event", result(0.01, 1000));
     agent.emit("done", 0);
@@ -132,8 +133,7 @@ describe("runAgentToCompletion", () => {
   });
 
   it("prefers the stream-completion text over deltas (Codex shape)", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     agent.emit("event", assistant("Fin"));
     agent.emit("event", assistant("Final streamed answer.", true));
     agent.emit("event", result(0.01, 1000));
@@ -143,8 +143,7 @@ describe("runAgentToCompletion", () => {
   });
 
   it("joins every completed message when a run answers across several (planning#247)", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     agent.emit("event", assistant("The orphan branch is viab"));
     agent.emit("event", assistant("The orphan branch is viable, but…\n\n1. digest excludes the envelope", true));
     agent.emit("event", assistant("I found nine defi"));
@@ -158,8 +157,7 @@ describe("runAgentToCompletion", () => {
   });
 
   it("does not double a completion an adapter re-emits verbatim", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     agent.emit("event", assistant("Final streamed answer.", true));
     agent.emit("event", assistant("Final streamed answer.", true));
     agent.emit("done", 0);
@@ -168,8 +166,7 @@ describe("runAgentToCompletion", () => {
   });
 
   it("ignores nested (Task tool) assistant events", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     agent.emit("event", { type: "agent_assistant", content: [{ type: "text", text: "nested noise" }], parentToolUseId: "t1" });
     agent.emit("event", assistant("top-level answer"));
     agent.emit("done", 0);
@@ -178,8 +175,7 @@ describe("runAgentToCompletion", () => {
   });
 
   it("truncates output past the char cap and flags it", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w", maxOutputChars: 10 }, Date.now());
+    const { agent, handle } = startRun({ maxOutputChars: 10 });
     agent.emit("event", assistant("0123456789ABCDEF"));
     agent.emit("done", 0);
     const res = await handle.promise;
@@ -189,8 +185,7 @@ describe("runAgentToCompletion", () => {
   });
 
   it("reports an error status when the adapter emits error", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     agent.emit("error", new Error("crashed"));
     const res = await handle.promise;
     expect(res.status).toBe("error");
@@ -198,8 +193,7 @@ describe("runAgentToCompletion", () => {
   });
 
   it("treats a non-zero exit with no result event and no output as an error, not an empty success", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     agent.emit("done", 1);
     const res = await handle.promise;
     expect(res.status).toBe("error");
@@ -209,8 +203,7 @@ describe("runAgentToCompletion", () => {
   });
 
   it("reports a crash that leaked a preamble as an error, keeping the partial text", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     agent.emit("event", assistant("Let me inspect the files…"));
     agent.emit("done", 1);
     const res = await handle.promise;
@@ -220,8 +213,7 @@ describe("runAgentToCompletion", () => {
   });
 
   it("keeps a clean exit a success", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     agent.emit("event", assistant("Here are the findings."));
     agent.emit("done", 0);
     const res = await handle.promise;
@@ -230,8 +222,7 @@ describe("runAgentToCompletion", () => {
   });
 
   it("lets the backend's own agent_result verdict stand over the exit code", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     agent.emit("event", result(0.01, 1000, "success"));
     agent.emit("done", 1);
     const res = await handle.promise;
@@ -239,8 +230,7 @@ describe("runAgentToCompletion", () => {
   });
 
   it("still reports cancelled — not error — when a cancel produces the non-zero exit", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     handle.cancel();
     agent.emit("done", 143);
     const res = await handle.promise;
@@ -248,8 +238,7 @@ describe("runAgentToCompletion", () => {
   });
 
   it("cancel() kills the agent and resolves with status cancelled", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     agent.emit("event", assistant("partial"));
     handle.cancel();
     const res = await handle.promise;
@@ -261,8 +250,7 @@ describe("runAgentToCompletion", () => {
   it("times out and kills the agent when the wall-clock cap is hit", async () => {
     vi.useFakeTimers();
     try {
-      const agent = new FakeAgent();
-      const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w", timeoutMs: 50 }, Date.now());
+      const { agent, handle } = startRun({ timeoutMs: 50 });
       agent.emit("event", assistant("slow partial"));
       vi.advanceTimersByTime(60);
       const res = await handle.promise;
@@ -279,8 +267,7 @@ describe("runAgentToCompletion", () => {
   it("bounds a spawn that names no cap of its own, at the default", async () => {
     vi.useFakeTimers();
     try {
-      const agent = new FakeAgent();
-      const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+      const { agent, handle } = startRun();
       agent.emit("event", assistant("still working"));
 
       vi.advanceTimersByTime(DEFAULT_SUB_AGENT_TIMEOUT_MS - 1);
@@ -312,8 +299,7 @@ async function settledSoon(handle: { promise: Promise<SubAgentRunResult> }): Pro
 
 describe("runAgentToCompletion — a run that fails says why", () => {
   it("ends at once when the adapter finds no credential in run() and starts no process", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     handle.start(() => { agent.emit("auth_required"); });
     const res = await settledSoon(handle);
     expect(res).toMatchObject({ status: "error", text: "" });
@@ -333,8 +319,7 @@ describe("runAgentToCompletion — a run that fails says why", () => {
   });
 
   it("lets a live process that reports a credential problem run on, and names it if the process then fails", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     handle.start(() => {});
     // The Claude adapter emits the event before it logs the line.
     agent.emit("auth_required");
@@ -350,8 +335,7 @@ describe("runAgentToCompletion — a run that fails says why", () => {
   // The Codex adapter emits the event for a stderr line with "api key" in it. The account
   // failover in the orchestrator reads the error of the result that follows.
   it("keeps the error of a result that follows a credential report from a live process", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     handle.start(() => {});
     agent.emit("log", "codex-stderr", "API key quota exceeded");
     agent.emit("auth_required");
@@ -361,8 +345,7 @@ describe("runAgentToCompletion — a run that fails says why", () => {
   });
 
   it("keeps the success of a live process that recovered", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     handle.start(() => {});
     agent.emit("auth_required");
     agent.emit("event", assistant("2 findings"));
@@ -373,8 +356,7 @@ describe("runAgentToCompletion — a run that fails says why", () => {
 
   // The Claude adapter does not pass on the result of an auth failure, and the CLI can exit with 0.
   it("fails a live process that reported a credential problem and then exited with no result", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     handle.start(() => {});
     agent.emit("auth_required");
     agent.emit("done", 0);
@@ -385,8 +367,7 @@ describe("runAgentToCompletion — a run that fails says why", () => {
 
   // The Claude and OpenCode adapters emit `error` and then `done` in one callback.
   it("keeps the exit code that follows an adapter error directly", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     agent.emit("error", new Error("write EPIPE"));
     agent.emit("done", 2);
     expect(await handle.promise).toMatchObject({ status: "error", error: "write EPIPE", exitCode: 2 });
@@ -394,8 +375,7 @@ describe("runAgentToCompletion — a run that fails says why", () => {
 
 
   it("carries the exit code and the end of the harness's stderr", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     agent.emit("log", "codex", "spawning: codex app-server | cwd: /w");
     agent.emit("log", "codex-stderr", "error: unexpected argument '--frobnicate' found");
     agent.emit("log", "stderr", "Usage: codex [OPTIONS]");
@@ -407,8 +387,7 @@ describe("runAgentToCompletion — a run that fails says why", () => {
   });
 
   it("keeps stderr that came before an adapter error", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     agent.emit("log", "codex-stderr", "thread/start failed: config.toml is not valid");
     agent.emit("error", new Error("Codex initialize timed out"));
     const res = await handle.promise;
@@ -421,8 +400,7 @@ describe("runAgentToCompletion — a run that fails says why", () => {
   });
 
   it("keeps only the end of a long stderr", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     for (let i = 0; i < 400; i += 1) agent.emit("log", "stderr", `retry ${i} of the upstream call`);
     agent.emit("log", "stderr", "fatal: the last line");
     agent.emit("done", 1);
@@ -445,8 +423,7 @@ describe("runAgentToCompletion — a run that fails says why", () => {
   });
 
   it("redacts a credential in stderr before the text leaves the run", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     agent.emit("log", "codex-stderr", `401 Unauthorized for key ${FAKE_KEY} at https://api.example.test/v1/responses`);
     agent.emit("done", 1);
     const res = await handle.promise;
@@ -457,8 +434,7 @@ describe("runAgentToCompletion — a run that fails says why", () => {
   });
 
   it("adds no stderr to a run that succeeded", async () => {
-    const agent = new FakeAgent();
-    const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w" }, Date.now());
+    const { agent, handle } = startRun();
     agent.emit("log", "stderr", "warning: a plugin took 2 s to start");
     agent.emit("event", assistant("All good."));
     agent.emit("event", result(0.01, 1000));
@@ -472,8 +448,7 @@ describe("runAgentToCompletion — a run that fails says why", () => {
   it("gives a timed-out run its stderr too", async () => {
     vi.useFakeTimers();
     try {
-      const agent = new FakeAgent();
-      const handle = runAgentToCompletion(agent as never, { prompt: "p", cwd: "/w", timeoutMs: 120_000 }, Date.now());
+      const { agent, handle } = startRun({ timeoutMs: 120_000 });
       agent.emit("log", "stderr", "stream error: retrying in 30s");
       vi.advanceTimersByTime(120_001);
       const res = await handle.promise;

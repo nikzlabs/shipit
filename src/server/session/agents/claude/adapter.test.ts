@@ -27,6 +27,25 @@ class FakeInnerProcess extends EventEmitter {
   }
 }
 
+function harness() {
+  const inner = new FakeInnerProcess();
+  const adapter = new ClaudeAdapter(inner as any);
+  const events: any[] = [];
+  adapter.on("event", (e) => events.push(e));
+  return { inner, adapter, events };
+}
+
+function runTurn(events: ClaudeEvent[]) {
+  const inner = new FakeInnerProcess();
+  const adapter = new ClaudeAdapter(inner as any);
+  const results: any[] = [];
+  adapter.on("event", (e) => {
+    if (e.type === "agent_result") results.push(e);
+  });
+  for (const e of events) inner.emit("event", e);
+  return { inner, adapter, results };
+}
+
 describe("ClaudeAdapter", () => {
   it("has agentId 'claude'", () => {
     const inner = new FakeInnerProcess();
@@ -61,11 +80,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("maps system event to agent_init", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "system",
@@ -86,11 +101,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("reports the selected catalogue id, not the [1m] the spawn appended", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, adapter, events } = harness();
     adapter.run({ prompt: "hi", cwd: "/tmp", model: "claude-fable-5-1" } as AgentRunParams);
 
     inner.emit("event", {
@@ -126,11 +137,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("maps the init event's permissionMode to agent_init (docs/138)", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "system",
@@ -145,11 +152,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("maps result.permission_denials to agent_result.permissionDenials (docs/138)", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "result",
@@ -167,11 +170,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("leaves permissionDenials undefined when there are no blocks", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "result",
@@ -183,10 +182,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("carries the turn's model calls and what the CLI answered onto agent_result (planning#222)", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: any[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "result",
@@ -203,14 +199,6 @@ describe("ClaudeAdapter", () => {
   });
 
   describe("background tasks / self-wake (docs/235)", () => {
-    function harness() {
-      const inner = new FakeInnerProcess();
-      const adapter = new ClaudeAdapter(inner as any);
-      const events: any[] = [];
-      adapter.on("event", (e) => events.push(e));
-      return { inner, events };
-    }
-
     it("maps background_tasks_changed to the normalized task list", () => {
       const { inner, events } = harness();
 
@@ -424,10 +412,7 @@ describe("ClaudeAdapter", () => {
 
   describe("compaction (docs/178)", () => {
     it("maps system/status status:'compacting' to agent_compaction_started", () => {
-      const inner = new FakeInnerProcess();
-      const adapter = new ClaudeAdapter(inner as any);
-      const events: any[] = [];
-      adapter.on("event", (e) => events.push(e));
+      const { inner, events } = harness();
 
       inner.emit("event", {
         type: "system",
@@ -440,10 +425,7 @@ describe("ClaudeAdapter", () => {
     });
 
     it("ignores non-compacting system/status events (e.g. the docs/138 'default' noise)", () => {
-      const inner = new FakeInnerProcess();
-      const adapter = new ClaudeAdapter(inner as any);
-      const events: any[] = [];
-      adapter.on("event", (e) => events.push(e));
+      const { inner, events } = harness();
 
       inner.emit("event", {
         type: "system",
@@ -455,10 +437,7 @@ describe("ClaudeAdapter", () => {
     });
 
     it("maps system/compact_boundary to agent_compacted with metadata", () => {
-      const inner = new FakeInnerProcess();
-      const adapter = new ClaudeAdapter(inner as any);
-      const events: any[] = [];
-      adapter.on("event", (e) => events.push(e));
+      const { inner, events } = harness();
 
       inner.emit("event", {
         type: "system",
@@ -482,10 +461,7 @@ describe("ClaudeAdapter", () => {
     });
 
     it("maps a compact_boundary with no metadata to a bare agent_compacted", () => {
-      const inner = new FakeInnerProcess();
-      const adapter = new ClaudeAdapter(inner as any);
-      const events: any[] = [];
-      adapter.on("event", (e) => events.push(e));
+      const { inner, events } = harness();
 
       inner.emit("event", { type: "system", subtype: "compact_boundary" } as ClaudeEvent);
 
@@ -531,11 +507,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("maps assistant event to agent_assistant", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "assistant",
@@ -558,10 +530,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("marks the CLI's own error text, so it is not taken as an answer (docs/007)", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "assistant",
@@ -573,10 +542,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("passes on the CLI's id of each message, so a rewind can fork at it (docs/007 req 5)", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", { type: "assistant", message: { content: [{ type: "text", text: "Hi" }] }, uuid: "a-1" } satisfies ClaudeEvent);
     inner.emit("event", { type: "user", message: { content: [] }, uuid: "r-1" } satisfies ClaudeEvent);
@@ -592,11 +558,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("maps user event to agent_tool_result", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     const content = [{ type: "tool_result", tool_use_id: "t1", content: "ok" }];
     inner.emit("event", {
@@ -612,11 +574,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("maps a replayed user message (isReplay) to agent_user_replay (docs/140)", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "user",
@@ -629,11 +587,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("joins multiple text blocks in a replayed user message", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "user",
@@ -645,11 +599,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("maps result event to agent_result with cost and tokens", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "result",
@@ -680,10 +630,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("extracts per-turn context from the last iteration, not the sum", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "result",
@@ -724,10 +671,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("uses the final assistant call when result iterations are absent", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "assistant",
@@ -800,17 +744,6 @@ describe("ClaudeAdapter", () => {
       },
     };
 
-    function runTurn(events: ClaudeEvent[]) {
-      const inner = new FakeInnerProcess();
-      const adapter = new ClaudeAdapter(inner as any);
-      const results: any[] = [];
-      adapter.on("event", (e) => {
-        if (e.type === "agent_result") results.push(e);
-      });
-      for (const e of events) inner.emit("event", e);
-      return { inner, adapter, results };
-    }
-
     it("lists each call once by message id, prompt side only, within the totals", () => {
       const first = call("msg_1", 9, 14_738, 7_000);
       const second = call("msg_2", 9, 21_000, 1_640);
@@ -869,39 +802,28 @@ describe("ClaudeAdapter", () => {
     });
     const result: ClaudeEvent = { type: "result", subtype: "success", session_id: "s" };
 
-    function resultsOf(events: ClaudeEvent[]) {
-      const inner = new FakeInnerProcess();
-      const adapter = new ClaudeAdapter(inner as any);
-      const results: any[] = [];
-      adapter.on("event", (e) => {
-        if (e.type === "agent_result") results.push(e);
-      });
-      for (const e of events) inner.emit("event", e);
-      return { inner, adapter, results };
-    }
-
     it("reports 1h when every main-thread write was a 1-hour entry", () => {
-      const { results } = resultsOf([call("msg_1", 0, 10_174), call("msg_2", 0, 64), result]);
+      const { results } = runTurn([call("msg_1", 0, 10_174), call("msg_2", 0, 64), result]);
       expect(results[0].cacheTtl).toBe("1h");
     });
 
     it("reports 5m when any main-thread write was a 5-minute entry", () => {
-      const { results } = resultsOf([call("msg_1", 0, 10_174), call("msg_2", 30, 0), result]);
+      const { results } = runTurn([call("msg_1", 0, 10_174), call("msg_2", 30, 0), result]);
       expect(results[0].cacheTtl).toBe("5m");
     });
 
     it("ignores a subagent's 5-minute writes", () => {
-      const { results } = resultsOf([call("msg_sub", 500, 0, "toolu_1"), call("msg_1", 0, 64), result]);
+      const { results } = runTurn([call("msg_sub", 500, 0, "toolu_1"), call("msg_1", 0, 64), result]);
       expect(results[0].cacheTtl).toBe("1h");
     });
 
     it("reports nothing for a turn that only read the cache", () => {
-      const { results } = resultsOf([call("msg_1", 0, 0), result]);
+      const { results } = runTurn([call("msg_1", 0, 0), result]);
       expect(results[0].cacheTtl).toBeUndefined();
     });
 
     it("starts each turn's reading afresh, after a result or a turn with no result", () => {
-      const { inner, adapter, results } = resultsOf([call("msg_1", 30, 0), result]);
+      const { inner, adapter, results } = runTurn([call("msg_1", 30, 0), result]);
       inner.emit("event", call("msg_2", 0, 64));
       inner.emit("event", result);
       inner.emit("event", call("msg_3", 30, 0));
@@ -913,10 +835,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("does not use nested subagent usage as the main context", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "assistant",
@@ -944,10 +863,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("clears assistant context when a new one-shot turn starts", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, adapter, events } = harness();
 
     inner.emit("event", {
       type: "assistant",
@@ -969,10 +885,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("clears assistant context when a resident process receives new input", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, adapter, events } = harness();
     adapter.on("error", () => undefined);
     inner.emit("event", {
       type: "assistant",
@@ -988,10 +901,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("clears the assistant fallback after each result", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
     inner.emit("event", {
       type: "assistant",
       message: { content: [{ type: "text", text: "first" }], usage: { input_tokens: 10, cache_read_input_tokens: 50_000 } },
@@ -1008,10 +918,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("prefers result iterations over the assistant fallback", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
     inner.emit("event", {
       type: "assistant",
       message: { content: [{ type: "text", text: "done" }], usage: { input_tokens: 10, cache_read_input_tokens: 50_000 } },
@@ -1027,10 +934,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("ignores assistant usage that has no input context fields", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
     inner.emit("event", {
       type: "assistant",
       message: { content: [{ type: "text", text: "error" }], usage: { output_tokens: 30 } },
@@ -1044,10 +948,7 @@ describe("ClaudeAdapter", () => {
 
   // Captured from glm-5.3[1m] via Z.ai's Anthropic endpoint, 2026-08-17.
   it("uses the final message_delta when a provider zeroes assistant usage", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "assistant",
@@ -1096,10 +997,7 @@ describe("ClaudeAdapter", () => {
 
   // Captured from deepseek-flash, 2026-08-17.
   it("takes the closing delta when a provider populates both sources", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "assistant",
@@ -1145,10 +1043,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("ignores message_delta frames from a subagent call", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "stream_event",
@@ -1170,10 +1065,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("ignores message_start and content deltas, which carry no final usage", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "stream_event",
@@ -1195,10 +1087,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("clears the message_delta reading after each result", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "stream_event",
@@ -1216,10 +1105,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("prefers result iterations over a message_delta reading", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "stream_event",
@@ -1237,11 +1123,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("maps error result with error message", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-
-    const events: unknown[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "result",
@@ -1302,10 +1184,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("maps rate_limit_event(five_hour) to agent_rate_limits with the session window", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: any[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "rate_limit_event",
@@ -1326,10 +1205,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("scales the CLI's 0–1 utilization fraction to a 0–100 percentage", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: any[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "rate_limit_event",
@@ -1345,10 +1221,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("passes through a utilization above 1 as an already-0–100 percentage", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: any[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "rate_limit_event",
@@ -1359,10 +1232,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("accumulates five_hour + seven_day across separate events and re-emits both", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: any[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "rate_limit_event",
@@ -1379,10 +1249,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("ignores rate_limit_event for sub-quotas (opus / sonnet / overage)", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: any[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     for (const rateLimitType of ["seven_day_opus", "seven_day_sonnet", "overage"] as const) {
       inner.emit("event", {
@@ -1395,10 +1262,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("emits rate_limit_event with usedPct=null when utilization is missing but resetsAt is present", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: any[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "rate_limit_event",
@@ -1414,10 +1278,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("drops rate_limit_event when resetsAt is missing (nothing to render)", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: any[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "rate_limit_event",
@@ -1428,10 +1289,7 @@ describe("ClaudeAdapter", () => {
   });
 
   it("clamps utilization >100 and tolerates ms-shaped resetsAt", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    const events: any[] = [];
-    adapter.on("event", (e) => events.push(e));
+    const { inner, events } = harness();
 
     inner.emit("event", {
       type: "rate_limit_event",
@@ -1653,12 +1511,23 @@ describe("ClaudeAdapter", () => {
   });
 
   describe("goals (docs/297)", () => {
-    const metaSet = (objective: string): ClaudeEvent => ({
+    const localAnswer = (text: string): ClaudeEvent => ({
       type: "assistant",
-      message: { content: [{ type: "text", text: `Goal set: ${objective}` }] },
+      message: { content: [{ type: "text", text }] },
       is_meta: true,
-      local_command_source: `<local-command-stdout>Goal set: ${objective}</local-command-stdout>`,
+      local_command_source: `<local-command-stdout>${text}</local-command-stdout>`,
     });
+
+    function residentAdapter(deps?: ConstructorParameters<typeof ClaudeAdapter>[1]) {
+      const streaming = new StreamingClaudeProcess();
+      const writes: string[] = [];
+      vi.spyOn(streaming, "writeStdin").mockImplementation((d: string) => { writes.push(d); });
+      vi.spyOn(streaming, "alive", "get").mockReturnValue(true);
+      const adapter = new ClaudeAdapter(streaming as unknown as ClaudeProcess, deps);
+      const events: any[] = [];
+      adapter.on("event", (e) => events.push(e));
+      return { streaming, adapter, writes, events };
+    }
 
     it("declares the CLI's own goal vocabulary: no pause, no resume, and a set that rides the turn", () => {
       const { capabilities } = getHarness("claude")!;
@@ -1667,12 +1536,9 @@ describe("ClaudeAdapter", () => {
     });
 
     it("reports the goal the CLI acknowledges setting, and still renders the message", () => {
-      const inner = new FakeInnerProcess();
-      const adapter = new ClaudeAdapter(inner as any);
-      const events: unknown[] = [];
-      adapter.on("event", (e) => events.push(e));
+      const { inner, events } = harness();
 
-      inner.emit("event", metaSet("ship it"));
+      inner.emit("event", localAnswer("Goal set: ship it"));
 
       expect(events).toContainEqual(
         expect.objectContaining({
@@ -1685,25 +1551,14 @@ describe("ClaudeAdapter", () => {
 
     it("asks the resident CLI, whose in-memory goal a second process cannot change", async () => {
       const runGoalControl = vi.fn(async () => ({ goal: null }));
-      const streaming = new StreamingClaudeProcess();
-      const writes: string[] = [];
-      vi.spyOn(streaming, "writeStdin").mockImplementation((d: string) => { writes.push(d); });
-      vi.spyOn(streaming, "alive", "get").mockReturnValue(true);
-      const adapter = new ClaudeAdapter(streaming as unknown as ClaudeProcess, { runGoalControl });
-      const events: unknown[] = [];
-      adapter.on("event", (e) => events.push(e));
+      const { streaming, adapter, writes, events } = residentAdapter({ runGoalControl });
 
       const answered = adapter.goalCommand!("thread-1", { action: "clear" });
       await Promise.resolve();
       expect(writes.join("")).toContain("/goal clear");
       expect(runGoalControl).not.toHaveBeenCalled();
 
-      streaming.emit("event", {
-        type: "assistant",
-        message: { content: [{ type: "text", text: "Goal cleared: ship it" }] },
-        is_meta: true,
-        local_command_source: "<local-command-stdout>Goal cleared: ship it</local-command-stdout>",
-      } as ClaudeEvent);
+      streaming.emit("event", localAnswer("Goal cleared: ship it"));
       streaming.emit("event", {
         type: "result", subtype: "success", session_id: "thread-1", num_turns: 0,
       } as ClaudeEvent);
@@ -1714,20 +1569,10 @@ describe("ClaudeAdapter", () => {
     });
 
     it("stops swallowing once its own result arrives, so the next turn still ends", async () => {
-      const streaming = new StreamingClaudeProcess();
-      vi.spyOn(streaming, "writeStdin").mockImplementation(() => undefined);
-      vi.spyOn(streaming, "alive", "get").mockReturnValue(true);
-      const adapter = new ClaudeAdapter(streaming as unknown as ClaudeProcess);
-      const events: any[] = [];
-      adapter.on("event", (e) => events.push(e));
+      const { streaming, adapter, events } = residentAdapter();
 
       const answered = adapter.goalCommand!("thread-1", { action: "get" });
-      streaming.emit("event", {
-        type: "assistant",
-        message: { content: [{ type: "text", text: "No goal set" }] },
-        is_meta: true,
-        local_command_source: "<local-command-stdout>No goal set</local-command-stdout>",
-      } as ClaudeEvent);
+      streaming.emit("event", localAnswer("No goal set"));
       streaming.emit("event", {
         type: "result", subtype: "success", session_id: "thread-1", num_turns: 0,
       } as ClaudeEvent);
@@ -1740,20 +1585,10 @@ describe("ClaudeAdapter", () => {
     });
 
     it("never swallows a model turn's result, which the CLI can emit beside the answer", async () => {
-      const streaming = new StreamingClaudeProcess();
-      vi.spyOn(streaming, "writeStdin").mockImplementation(() => undefined);
-      vi.spyOn(streaming, "alive", "get").mockReturnValue(true);
-      const adapter = new ClaudeAdapter(streaming as unknown as ClaudeProcess);
-      const events: any[] = [];
-      adapter.on("event", (e) => events.push(e));
+      const { streaming, adapter, events } = residentAdapter();
 
       const answered = adapter.goalCommand!("thread-1", { action: "get" });
-      streaming.emit("event", {
-        type: "assistant",
-        message: { content: [{ type: "text", text: "No goal set" }] },
-        is_meta: true,
-        local_command_source: "<local-command-stdout>No goal set</local-command-stdout>",
-      } as ClaudeEvent);
+      streaming.emit("event", localAnswer("No goal set"));
       await expect(answered).resolves.toEqual({ goal: null });
 
       // The CLI starts its own turns, so a real one can finish while the slot is
@@ -1790,11 +1625,7 @@ describe("ClaudeAdapter", () => {
     // the command used to be written into a working CLI, which handed it to the
     // model as "The user sent a new message while you were working: /goal".
     it("refuses a goal command during a turn the CLI started itself", async () => {
-      const streaming = new StreamingClaudeProcess();
-      const writes: string[] = [];
-      vi.spyOn(streaming, "writeStdin").mockImplementation((d: string) => { writes.push(d); });
-      vi.spyOn(streaming, "alive", "get").mockReturnValue(true);
-      const adapter = new ClaudeAdapter(streaming as unknown as ClaudeProcess);
+      const { streaming, adapter, writes } = residentAdapter();
 
       streaming.emit("event", {
         type: "assistant",
@@ -1810,12 +1641,7 @@ describe("ClaudeAdapter", () => {
       const answered = adapter.goalCommand!("thread-1", { action: "get" });
       await Promise.resolve();
       expect(writes.join("")).toContain("/goal");
-      streaming.emit("event", {
-        type: "assistant",
-        message: { content: [{ type: "text", text: "No goal set" }] },
-        is_meta: true,
-        local_command_source: "<local-command-stdout>No goal set</local-command-stdout>",
-      } as ClaudeEvent);
+      streaming.emit("event", localAnswer("No goal set"));
       await expect(answered).resolves.toEqual({ goal: null });
     });
 

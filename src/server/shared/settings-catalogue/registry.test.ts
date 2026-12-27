@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SETTING_EXCLUSIONS } from "./exclusions.js";
 import { projectSetting } from "./projection.js";
 import { ALL_SETTINGS, collectionKeyOf, findSetting, placedOnTab } from "./registry.js";
+import { SETTING_TAB_LABELS } from "./tabs.js";
 import { addressesARepository, isPayloadDeclaration } from "./types.js";
 import type { SettingTab } from "./types.js";
 
@@ -207,12 +208,8 @@ describe("the settings registry", () => {
       ...ALL_SETTINGS.map((d) => d.tab),
       ...SETTING_EXCLUSIONS.map((e) => e.tab),
     ]);
-    const tabs: SettingTab[] = [
-      "services", "roles", "schedules", "integrations", "git", "instructions", "skills", "keyboard",
-      "voice", "network", "advanced",
-      "project-deployments", "project-secrets", "project-preview", "project-appearance",
-    ];
+    const tabs = Object.keys(SETTING_TAB_LABELS) as SettingTab[];
 
-    expect([...tabs].filter((tab) => !covered.has(tab))).toEqual([]);
+    expect(tabs.filter((tab) => !covered.has(tab))).toEqual([]);
   });
 });
