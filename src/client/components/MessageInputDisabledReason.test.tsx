@@ -59,6 +59,20 @@ describe("MessageInput disabledReason (docs/257 req 3)", () => {
     expect(screen.getByLabelText("Add files")).toBeDisabled();
   });
 
+  it("shows the drop overlay after a file was dragged over the composer while it was inert", () => {
+    const { rerender, container } = render(
+      <MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} disabledReason={REASON} />,
+    );
+    const zone = container.querySelector("div.px-4")!;
+    fireEvent.dragEnter(zone, { dataTransfer: { files: [] } });
+    expect(screen.queryByText("Drop files here")).toBeNull();
+    fireEvent.dragLeave(zone, { dataTransfer: { files: [] } });
+
+    rerender(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} />);
+    fireEvent.dragEnter(zone, { dataTransfer: { files: [] } });
+    expect(screen.getByText("Drop files here")).toBeInTheDocument();
+  });
+
   it("cannot dictate — the mic is not offered", () => {
     useSettingsStore.setState({ voiceInputEnabled: true });
     const { rerender } = render(

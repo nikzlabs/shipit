@@ -2,13 +2,13 @@
  * Links bare `dir/name.ext` paths in prose and inline code. Must run after remark-gfm, so that
  * URLs are already `link` nodes, which are skipped. Requires a slash and a letter-led
  * extension, so `and/or`, `1.2.3` and a bare `package.json` do not match. Fenced code stays
- * verbatim.
+ * verbatim. A port after a host (`localhost:3000/a/b.html`) does not start a path.
  */
 
 import type { InlineCode, Link, Root, RootContent, Text } from "mdast";
 
 const PATH_RE =
-  /(?<![\w@./-])(?:\.\/)?(?:[\w.-]+\/)+[\w.-]+\.[A-Za-z][A-Za-z0-9]{0,9}(?::\d+(?::\d+)?)?(?:#L?\d+)?/g;
+  /(?<![\w@./-])(?!(?<=[\w\]]:)\d{1,5}\/)(?:\.\/)?(?:[\w.-]+\/)+[\w.-]+\.[A-Za-z][A-Za-z0-9]{0,9}(?::\d+(?::\d+)?)?(?:#L?\d+)?/g;
 
 function leaf(value: string, code: boolean): Text | InlineCode {
   return code ? { type: "inlineCode", value } : { type: "text", value };

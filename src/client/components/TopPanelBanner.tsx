@@ -28,7 +28,7 @@ export function TopPanelBanner({
   reconnectAttempt?: number;
   onReconnect?: () => void;
 }) {
-  const connection = useConnectionBannerState(status);
+  const connection = useConnectionBannerState(status, showConnection);
   const hasUpdate = useUiStore((s) => updateNoticeVisible(s.updateNotice));
   const hasHttpsWarning = useUiStore((s) => s.httpsNotice !== null);
   const compact = variant === "mobile";

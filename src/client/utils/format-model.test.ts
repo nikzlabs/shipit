@@ -21,4 +21,13 @@ describe("formatModelName", () => {
 
     expect(formatModelName("claude-sonnet-5")).toBe("Sonnet 5 (new)");
   });
+
+  it.each([
+    ["claude-sonnet-4-20250514", "Sonnet 4"],
+    ["claude-sonnet-4-6", "Sonnet 4.6"],
+    ["claude-opus-4-5-20251101", "Opus 4.5"],
+    ["claude-3-5-sonnet-20241022", "claude-3-5-sonnet-20241022"],
+  ])("names the version in %s, which left the catalogue", (id, name) => {
+    expect(formatModelName(id)).toBe(name);
+  });
 });

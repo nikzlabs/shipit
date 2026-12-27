@@ -521,6 +521,16 @@ describe("MessageList", () => {
       });
     });
 
+    it.each(["c++", "c#", "objective-c"])("parses a %s block and the prose and block after it", (language) => {
+      const segments = parseMessageSegments(`\`\`\`${language}\nint a;\n\`\`\`\nplease fix\n\`\`\`js\nb()\n\`\`\``);
+      expect(segments.map(({ type, content }) => [type, content])).toEqual([
+        ["code", "int a;\n"],
+        ["text", "\nplease fix\n"],
+        ["code", "b()\n"],
+      ]);
+      expect(segments[0]).toMatchObject({ language });
+    });
+
     it("parses multiple code blocks", () => {
       const text = "intro\n```js\na();\n```\nmiddle\n```py\nb()\n```\nend";
       const segments = parseMessageSegments(text);

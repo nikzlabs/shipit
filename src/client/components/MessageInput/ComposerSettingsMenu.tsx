@@ -359,7 +359,7 @@ export function ComposerSettingsMenu({
                 }
               />
             )}
-            {harness.locked && (
+            {onAgentChange && showParams && harness.locked && (
               <p className="px-3 pb-2 pl-10 text-xs text-(--color-text-tertiary)">
                 Fixed after the first message. Models stay switchable.
               </p>

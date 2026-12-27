@@ -322,7 +322,7 @@ function MarkdownLink({
 
 export function parseMessageSegments(text: string): MessageSegment[] {
   const segments: MessageSegment[] = [];
-  const codeBlockRegex = /```(\w*)\n([\s\S]*?)```/g;
+  const codeBlockRegex = /```([^\s`]*)[ \t]*\n([\s\S]*?)```/g;
   let lastIndex = 0;
   let match;
 

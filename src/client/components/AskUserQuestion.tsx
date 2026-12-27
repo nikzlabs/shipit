@@ -83,21 +83,19 @@ function deriveAnswersFromResult(
     if (Object.keys(lineAnswers).length > 0) return lineAnswers;
   }
 
+  if (questions.length === 1) return { "0": trimmed };
+
   const parts = trimmed.split(",").map((p) => p.trim()).filter(Boolean);
   const answers: Record<string, string> = {};
   const used = new Set<number>();
   const remaining: string[] = [];
-  // buildAnswers appends free text last; later segments can resemble option labels.
-  const stopAtFreeText = questions.length === 1;
   for (const part of parts) {
     let matched = -1;
-    if (!stopAtFreeText || remaining.length === 0) {
-      for (let q = 0; q < questions.length; q++) {
-        if (used.has(q)) continue;
-        if (questions[q].options.some((o) => o.label === part)) {
-          matched = q;
-          break;
-        }
+    for (let q = 0; q < questions.length; q++) {
+      if (used.has(q)) continue;
+      if (questions[q].options.some((o) => o.label === part)) {
+        matched = q;
+        break;
       }
     }
     if (matched >= 0) {
@@ -129,12 +127,16 @@ function splitAnsweredValue(
     return { labels: matched ? new Set([answered]) : new Set(), extra: matched ? null : answered };
   }
   const labels = new Set<string>();
-  const rest: string[] = [];
-  for (const part of answered.split(", ")) {
-    if (rest.length === 0 && q.options.some((o) => o.label === part)) labels.add(part);
-    else rest.push(part);
+  // Longest first, because one label can start another. buildAnswers appends free text last.
+  const byLength = q.options.map((o) => o.label).sort((a, b) => b.length - a.length);
+  let rest = answered;
+  while (rest) {
+    const label = byLength.find((l) => l && (rest === l || rest.startsWith(`${l}, `)));
+    if (!label) break;
+    labels.add(label);
+    rest = rest.slice(label.length + 2);
   }
-  return { labels, extra: rest.length > 0 ? rest.join(", ") : null };
+  return { labels, extra: rest || null };
 }
 
 function hasLiveSelectionIn(el: HTMLElement): boolean {

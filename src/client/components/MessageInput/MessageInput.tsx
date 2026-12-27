@@ -835,8 +835,9 @@ export function MessageInput({
     e.preventDefault();
     e.stopPropagation();
 
-    if (inert) return;
+    // Counted while inert too, because handleDragLeave always counts down.
     dragCountRef.current++;
+    if (inert) return;
     if (dragCountRef.current === 1) {
       setIsDragging(true);
     }

@@ -71,9 +71,12 @@ export function SkillAutoComplete({
   );
 
   const prevQueryRef = useRef(query);
+  const lastIndex = Math.max(matches.length - 1, 0);
   if (prevQueryRef.current !== query) {
     prevQueryRef.current = query;
     setSelectedIndex(0);
+  } else if (selectedIndex > lastIndex) {
+    setSelectedIndex(lastIndex);
   }
 
   const scrollSelectedIntoView = useCallback((index: number) => {
@@ -87,7 +90,7 @@ export function SkillAutoComplete({
       if (e.key === "ArrowDown") {
         e.preventDefault();
         setSelectedIndex((prev) => {
-          const next = Math.min(prev + 1, matches.length - 1);
+          const next = Math.min(prev + 1, lastIndex);
           scrollSelectedIntoView(next);
           return next;
         });
@@ -108,7 +111,7 @@ export function SkillAutoComplete({
         onDismiss();
       }
     },
-    [matches, selectedIndex, selectMatch, onDismiss, scrollSelectedIntoView],
+    [matches, lastIndex, selectedIndex, selectMatch, onDismiss, scrollSelectedIntoView],
   );
 
   useEventListener(window, "keydown", handleKeyDown);
