@@ -611,9 +611,13 @@ export async function registerIssueRoutes(
     }
   });
 
-  app.post("/api/trackers/linear/disconnect", async () => {
-    disconnectLinear(credentialStore);
-    return { ok: true };
+  app.post("/api/trackers/linear/disconnect", async (_request, reply) => {
+    try {
+      disconnectLinear(credentialStore);
+      return { ok: true };
+    } catch (err) {
+      reply.code(err instanceof ServiceError ? err.statusCode : 500).send({ error: getErrorMessage(err) });
+    }
   });
 
   function rejectUnnamedCreateDestination(trackerId: string): string | null {

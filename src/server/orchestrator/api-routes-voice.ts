@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import type { ApiDeps } from "./api-routes.js";
 import { getErrorMessage } from "./validation.js";
 import { ServiceError } from "./services/index.js";
+import { requireSaved } from "./services/require-saved.js";
 import { SETTINGS_CHANGED_EVENT } from "./services/settings-apply.js";
 import {
   setVoiceKey,
@@ -165,7 +166,12 @@ export async function registerVoiceRoutes(app: FastifyInstance, deps: ApiDeps): 
       }
       // The browser cannot read the token; a blank field preserves the stored value.
       const storedToken = credentialStore.getVoiceWebhook()?.token ?? "";
-      credentialStore.setVoiceWebhook(url, token || storedToken);
+      try {
+        requireSaved(credentialStore.transact(() => credentialStore.setVoiceWebhook(url, token || storedToken)).outcome);
+      } catch (err) {
+        handleError(reply, err, "Failed to save the webhook");
+        return;
+      }
       announceWebhookChange(deps);
       // Echo the stored url, which can differ from what was sent. Never the token: it is
       // `configuredOnly`, and no route may return it.
@@ -173,8 +179,13 @@ export async function registerVoiceRoutes(app: FastifyInstance, deps: ApiDeps): 
     },
   );
 
-  app.delete("/api/voice/webhook", async () => {
-    credentialStore.clearVoiceWebhook();
+  app.delete("/api/voice/webhook", async (_request, reply) => {
+    try {
+      requireSaved(credentialStore.transact(() => credentialStore.clearVoiceWebhook()).outcome);
+    } catch (err) {
+      handleError(reply, err, "Failed to clear the webhook");
+      return;
+    }
     announceWebhookChange(deps);
     return storedUrl(credentialStore);
   });

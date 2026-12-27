@@ -36,6 +36,7 @@ import {
   type PluginFeedbackRepo,
 } from "../../shared/plugin-feedback.js";
 import { ServiceError } from "./types.js";
+import { requireSaved } from "./require-saved.js";
 import {
   applyLinkChanges,
   describeLinkChanges,
@@ -968,7 +969,7 @@ export async function connectLinear(
   } catch (err) {
     throw new ServiceError(400, `Could not validate Linear token: ${err instanceof Error ? err.message : String(err)}`);
   }
-  credentialStore.setLinearToken(trimmed);
+  requireSaved(credentialStore.transact(() => credentialStore.setLinearToken(trimmed)).outcome);
   return { teams };
 }
 
@@ -986,5 +987,5 @@ export async function getLinearTeams(
 }
 
 export function disconnectLinear(credentialStore: CredentialStore): void {
-  credentialStore.clearLinear();
+  requireSaved(credentialStore.transact(() => credentialStore.clearLinear()).outcome);
 }

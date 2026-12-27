@@ -10,7 +10,7 @@ import { credentialModeKey, DEFAULT_FAILOVER_CUTOFF, DEFAULT_SELECTION_MODE, par
 import { allHarnesses, allServices, modelListField, credentialModeForStorageEnv, getMode, getModel, getService, loginIntegrationForService, nativeServiceForHarness } from "../../shared/catalogue/index.js";
 import { backgroundWorkOptions, firstEligibleNonTurnSelection, resolveNonTurnModel, runnerForNonTurnSelection } from "../non-turn-model.js";
 import { listConfiguredCredentials } from "../service-routing.js";
-import { listCredentialRoutes, upsertSingleStringCredential } from "./credential-routes.js";
+import { deleteCredentialRoute, listCredentialRoutes, upsertSingleStringCredential } from "./credential-routes.js";
 import { setGitIdentity as writeGitIdentity } from "../git-config.js";
 import { buildAgentSystemInstructions } from "../agent-instructions.js";
 import { combineOutcomes, GLOBAL_SETTINGS } from "../../shared/settings-catalogue/index.js";
@@ -22,6 +22,7 @@ import {
   writeDeclaredSetting,
 } from "./settings-derivation.js";
 import { ServiceError } from "./types.js";
+import { requireSaved } from "./require-saved.js";
 import type { AgentInfo, GlobalSettings, NonTurnModelResolved, NonTurnModelSelection, ReviewerPinPatch, ReviewerSlotView } from "./types.js";
 import type { ReviewerPin, ReviewerSlot, RoleView } from "../../shared/types/agent-types.js";
 import {
@@ -600,12 +601,12 @@ export function setAgentEnv(
   if (value.trim().length === 0) {
     throw new ServiceError(400, "Value cannot be empty");
   }
-  process.env[key] = value;
   const owner = credentialModeForStorageEnv(key);
   const route = owner
     ? upsertSingleStringCredential(credentialStore, owner.serviceId, owner.billingMode, value)
     : undefined;
-  if (!owner) credentialStore.setAgentEnv(key, value);
+  if (!owner) requireSaved(credentialStore.transact(() => credentialStore.setAgentEnv(key, value)).outcome);
+  process.env[key] = value;
   agentRegistry.refreshAuth(agentId);
   return { agentId, key, agents: listAgents(agentRegistry), ...(route ? { route } : {}) };
 }
@@ -620,7 +621,7 @@ export function setApiKey(credentialStore: CredentialStore, key: string): void {
 
 export function clearApiKey(credentialStore: CredentialStore): void {
   for (const route of credentialStore.listCredentialRoutes("anthropic", "key")) {
-    if (route.via === "string") credentialStore.deleteCredentialRoute(route.id);
+    if (route.via === "string") deleteCredentialRoute(credentialStore, route.id);
   }
   delete process.env.ANTHROPIC_API_KEY;
 }

@@ -19,6 +19,7 @@ import type { CredentialStore } from "../credential-store.js";
 import { collectServiceCredentialEnv } from "../secret-resolver.js";
 import { envRouteIdFor } from "../service-routing.js";
 import { ServiceError } from "./types.js";
+import { requireSaved } from "./require-saved.js";
 import type { SessionRunnerRegistry } from "../session-runner.js";
 
 function generatedLabel(serviceName: string, billingMode: CredentialBillingMode, taken: Set<string>): string {
@@ -111,7 +112,7 @@ export function createStringCredential(
     createdAt: now,
     updatedAt: now,
   };
-  credentialStore.upsertCredentialRouteWithSecret(route, secret);
+  requireSaved(credentialStore.transact(() => credentialStore.upsertCredentialRouteWithSecret(route, secret)).outcome);
   syncProcessEnvForMode(credentialStore, service.id, billingMode, undefined);
   return { route, routes: listCredentialRoutes(credentialStore) };
 }
@@ -127,7 +128,12 @@ export function upsertSingleStringCredential(
   const existing = credentialStore
     .listCredentialRoutes(serviceId, mode)
     .find((r) => r.via === "string");
-  if (existing) return updateStringCredential(credentialStore, existing.id, { secret }).route;
+  if (existing) {
+    const { value, outcome } = credentialStore.transact(() =>
+      updateStringCredential(credentialStore, existing.id, { secret }));
+    requireSaved(outcome);
+    return value.route;
+  }
   return createStringCredential(credentialStore, { serviceId, billingMode, secret }).route;
 }
 
@@ -226,7 +232,8 @@ export function deleteCredentialRoute(
   const envName = storageEnvFor(route.serviceId, route.billingMode);
   const adopted = envName !== undefined && routeId === envRouteIdFor(envName);
   if (envName && adopted) {
-    credentialStore.setAdoptedEnvCredential(envName, { removed: true });
+    requireSaved(credentialStore.transact(() =>
+      credentialStore.setAdoptedEnvCredential(envName, { removed: true })).outcome);
     if (process.env[envName] !== undefined) {
       // Revoke immediately even if the environment no longer matches the stored value.
       // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- keyed by a catalogue storageEnv name
@@ -235,7 +242,7 @@ export function deleteCredentialRoute(
   }
   // Delete after the removal marker: a failed write should leave a visible row,
   // not an unrecorded removal that boot can undo.
-  credentialStore.deleteCredentialRoute(routeId);
+  requireSaved(credentialStore.transact(() => credentialStore.deleteCredentialRoute(routeId)).outcome);
   syncProcessEnvForMode(credentialStore, route.serviceId, route.billingMode, before);
   return { routes: listCredentialRoutes(credentialStore) };
 }

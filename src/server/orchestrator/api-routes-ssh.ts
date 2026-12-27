@@ -16,6 +16,7 @@
 import type { FastifyInstance } from "fastify";
 import type { ApiDeps } from "./api-routes.js";
 import { ServiceError } from "./services/index.js";
+import { requireSaved } from "./services/require-saved.js";
 import { listSshIdentities, signSshRequest, grantedSshHosts } from "./services/ssh.js";
 import { emitSessionSettingsChangeCard } from "./services/session-settings.js";
 import { generateSshHostKey, isIpLiteral } from "./ssh-hosts.js";
@@ -150,7 +151,9 @@ export async function registerSshRoutes(app: FastifyInstance, deps: ApiDeps): Pr
         const user = requireUser(request.body?.user);
         const port = requirePort(request.body?.port);
         const generated = generateSshHostKey(`shipit-${label.replace(/\s+/g, "-")}`);
-        const host = credentialStore.createSshHost({ label, address, port, user }, generated);
+        const { value: host, outcome } = credentialStore.transact(() =>
+          credentialStore.createSshHost({ label, address, port, user }, generated));
+        requireSaved(outcome);
         broadcast();
         return { host };
       } catch (err) {
@@ -173,17 +176,20 @@ export async function registerSshRoutes(app: FastifyInstance, deps: ApiDeps): Pr
       if (request.body?.address !== undefined) patch.address = requireAddress(request.body.address);
       if (request.body?.user !== undefined) patch.user = requireUser(request.body.user);
       if (request.body?.port !== undefined) patch.port = requirePort(request.body.port);
-      let host = credentialStore.updateSshHost(request.params.id, patch);
+      const { value: host, outcome } = credentialStore.transact(() => {
+        const updated = credentialStore.updateSshHost(request.params.id, patch);
+        if (!updated || request.body?.forgetHostKey !== true) return updated;
+        return credentialStore.forgetSshHostKey(request.params.id) ?? updated;
+      });
       if (!host) {
         reply.code(404).send({ error: "SSH host not found" });
         return;
       }
-      if (request.body?.forgetHostKey === true) {
-        host = credentialStore.forgetSshHostKey(request.params.id) ?? host;
-      }
+      // Before the check: one of the two writes can have landed.
       reprovisionForHost(grantDeps, request.params.id);
       await reconcileGrantedSessions(grantDeps, request.params.id);
       broadcast();
+      requireSaved(outcome);
       return { host };
     } catch (err) {
       if (err instanceof ServiceError) {
@@ -196,8 +202,13 @@ export async function registerSshRoutes(app: FastifyInstance, deps: ApiDeps): Pr
 
   app.delete<{ Params: { id: string } }>("/api/ssh-hosts/:id", async (request, reply) => {
     const granted = sessionsGranted(grantDeps, request.params.id);
-    if (!credentialStore.deleteSshHost(request.params.id)) {
+    const { value: found, outcome } = credentialStore.transact(() => credentialStore.deleteSshHost(request.params.id));
+    if (!found) {
       reply.code(404).send({ error: "SSH host not found" });
+      return;
+    }
+    if (outcome.status !== "applied") {
+      reply.code(500).send({ error: outcome.detail ?? "ShipIt could not delete the SSH host" });
       return;
     }
     // Revoke the grant everywhere before reprovisioning, or a stale `Host` block
