@@ -40,24 +40,6 @@ describe("ErrorBoundary", () => {
     expect(screen.getByText("render crash")).toBeInTheDocument();
   });
 
-  it("shows Reload Page button", () => {
-    render(
-      <ErrorBoundary>
-        <ThrowingChild message="boom" />
-      </ErrorBoundary>
-    );
-    expect(screen.getByText("Reload Page")).toBeInTheDocument();
-  });
-
-  it("shows Try to Recover button", () => {
-    render(
-      <ErrorBoundary>
-        <ThrowingChild message="boom" />
-      </ErrorBoundary>
-    );
-    expect(screen.getByText("Try to Recover")).toBeInTheDocument();
-  });
-
   it("calls window.location.reload when Reload Page is clicked", () => {
     const reloadMock = vi.fn();
     Object.defineProperty(window, "location", {

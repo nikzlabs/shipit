@@ -89,12 +89,6 @@ describe("ToolResult", () => {
       expect(wrapper?.className).toContain("border-(--color-error)");
     });
 
-    it("truncates long output and shows expand button", () => {
-      const longOutput = Array.from({ length: 50 }, (_, i) => `line ${i + 1}`).join("\n");
-      render(<ToolResult tool="Bash" result={result(longOutput)} />);
-      expect(screen.getByText(/Show all 50 lines/)).toBeInTheDocument();
-    });
-
     it("does not show expand button for short output", () => {
       render(<ToolResult tool="Bash" result={result("short output")} />);
       expect(screen.queryByText(/Show all/)).toBeNull();
@@ -104,7 +98,7 @@ describe("ToolResult", () => {
       const longOutput = Array.from({ length: 50 }, (_, i) => `line ${i + 1}`).join("\n");
       render(<ToolResult tool="Bash" result={result(longOutput)} />);
 
-      fireEvent.click(screen.getByText(/Show all 50 lines/));
+      fireEvent.click(screen.getByLabelText("Show more output"));
       expect(screen.getByText("Show less")).toBeInTheDocument();
 
       expect(screen.getByText(/line 50/)).toBeInTheDocument();
@@ -118,12 +112,6 @@ describe("ToolResult", () => {
       fireEvent.click(screen.getByText("Show less"));
       expect(screen.getByText(/Show all 50 lines/)).toBeInTheDocument();
     });
-
-    it("has accessible aria-label on expand button", () => {
-      const longOutput = Array.from({ length: 50 }, (_, i) => `line ${i + 1}`).join("\n");
-      render(<ToolResult tool="Bash" result={result(longOutput)} />);
-      expect(screen.getByLabelText("Show more output")).toBeInTheDocument();
-    });
   });
 
   describe("ReadResult", () => {
@@ -134,14 +122,6 @@ describe("ToolResult", () => {
       const pre = container.querySelector("pre");
       expect(pre).not.toBeNull();
       expect(pre?.textContent).toContain("const x = 1");
-    });
-
-    it("applies syntax highlighting via hljs", () => {
-      const { container } = render(
-        <ToolResult tool="Read" result={result("const x = 42;")} />
-      );
-      const code = container.querySelector("code.hljs");
-      expect(code).not.toBeNull();
     });
 
     it("truncates at 20 lines with expand button", () => {

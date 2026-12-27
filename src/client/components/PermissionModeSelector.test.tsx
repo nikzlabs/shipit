@@ -17,13 +17,6 @@ const sonnet = { model: "sonnet", contextWindowTokens: 200000 };
 const haiku = { model: "haiku", contextWindowTokens: 200000 };
 
 describe("PermissionModeSelector", () => {
-  it("renders the trigger when the agent supports more than auto", () => {
-    render(
-      <PermissionModeSelector mode="auto" onChange={vi.fn()} agents={claudeAll} activeAgentId="claude" modelInfo={sonnet} />,
-    );
-    expect(screen.getByTestId("permission-mode-selector")).toBeInTheDocument();
-  });
-
   it("hides entirely for an agent that advertises no permission modes (Codex)", () => {
     const codex: AgentOption[] = [
       { id: "codex", name: "Codex", installed: true, hasRunnableModels: true, models: ["gpt-5"], supportsReview: false, supportedPermissionModes: [] },

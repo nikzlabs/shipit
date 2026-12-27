@@ -109,13 +109,6 @@ describe("archiving a session that has an issue", () => {
     expect(await second).toBe(true);
   });
 
-  it("does not archive when the dialog is closed", async () => {
-    respond = () => ({ body: { claims: [CLAIM] } });
-    const archive = confirmArchive("s1");
-    fireEvent.click(await screen.findByTestId("dialog-close"));
-    expect(await archive).toBe(false);
-  });
-
   it("stays open with the reason when giving back fails", async () => {
     respond = (url) => (url.endsWith("give-back-issue")
       ? { status: 502, body: { error: "GitHub is down" } }

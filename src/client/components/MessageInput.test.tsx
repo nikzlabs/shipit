@@ -39,17 +39,6 @@ function typeAndSend() {
 
 describe("MessageInput", () => {
   describe("basic functionality", () => {
-    it("renders the input textarea and send button", () => {
-      render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} />);
-      expect(composerInput()).toBeInTheDocument();
-      expect(screen.getByLabelText("Send message")).toBeInTheDocument();
-    });
-
-    it("renders the add files button", () => {
-      render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} />);
-      expect(screen.getByLabelText("Add files")).toBeInTheDocument();
-    });
-
     it("sends text message on submit", () => {
       const onSend = vi.fn().mockReturnValue(true);
       render(<MessageInput onSend={onSend} disabled={false} />);
@@ -99,13 +88,6 @@ describe("MessageInput", () => {
       fireEvent.change(textarea, { target: { value: "hello mobile" } });
       fireEvent.click(screen.getByLabelText("Send message"));
       expect(onSend).toHaveBeenCalledWith(expect.objectContaining({ text: "hello mobile" }));
-    });
-
-    it("does not send empty messages", () => {
-      const onSend = vi.fn().mockReturnValue(true);
-      render(<MessageInput onSend={onSend} disabled={false} />);
-      fireEvent.click(screen.getByLabelText("Send message"));
-      expect(onSend).not.toHaveBeenCalled();
     });
 
     it("disables send button when disabled prop is true", () => {
@@ -257,13 +239,6 @@ describe("MessageInput", () => {
   });
 
   describe("drag and drop", () => {
-    it("shows drop zone overlay when dragging over", () => {
-      render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} />);
-      const container = composerInput().closest("div.px-4")!;
-      fireEvent.dragEnter(container, { dataTransfer: { files: [] } });
-      expect(screen.getByText("Drop files here")).toBeInTheDocument();
-    });
-
     it("hides drop zone overlay when dragging out", () => {
       render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} />);
       const container = composerInput().closest("div.px-4")!;

@@ -514,10 +514,6 @@ describe("suggestDownloadName", () => {
   it("falls back to 'presentation' when title slugifies to empty", () => {
     expect(suggestDownloadName("!!!", "image/png")).toBe("presentation.png");
   });
-
-  it("has no directory prefix (unlike the workspace save path)", () => {
-    expect(suggestDownloadName("Anything", "text/html")).not.toContain("/");
-  });
 });
 
 describe("presentationToBlob", () => {

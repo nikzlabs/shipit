@@ -372,6 +372,9 @@ describe("SchedulesSettings — runs (reqs 24, 33)", () => {
 
     useSessionStore.setState({ activeRunnerSessions: new Set() });
     await waitFor(() => expect(reads()).toBe(before + 1));
+
+    useSessionStore.setState({ sessions: [session("s-going", { awaitingAnswer: true })] });
+    await waitFor(() => expect(reads()).toBe(before + 2));
   });
 
   it("reads the runs again after a Stop: an archived run's session is in no list the browser follows", async () => {
@@ -392,18 +395,5 @@ describe("SchedulesSettings — runs (reqs 24, 33)", () => {
     await userEvent.click(screen.getByTestId("schedule-toggle-a"));
     await userEvent.click(await screen.findByTestId("schedule-runs-older-a"));
     await waitFor(() => expect(calls.some((c) => c.url === "/api/schedules/a/runs?limit=100")).toBe(true));
-  });
-
-  it("reads the runs again when a run's session changes", async () => {
-    runs = [run("going", { sessionId: "s-going" })];
-    useSessionStore.setState({ sessions: [session("s-going")] });
-    render(<SchedulesSettings />);
-    await userEvent.click(screen.getByTestId("schedule-toggle-a"));
-    await screen.findByTestId("schedule-runs-a");
-    const reads = () => calls.filter((c) => c.url.includes("/runs?")).length;
-    const before = reads();
-
-    useSessionStore.setState({ sessions: [session("s-going", { awaitingAnswer: true })] });
-    await waitFor(() => expect(reads()).toBe(before + 1));
   });
 });

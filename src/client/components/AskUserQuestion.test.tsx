@@ -86,16 +86,6 @@ describe("AskUserQuestion", () => {
       expect(screen.getByTestId("option-File-based")).toBeInTheDocument();
       expect(screen.getByText(/External cache/)).toBeInTheDocument();
     });
-
-    it("renders the Other option", () => {
-      renderAsk(singleQuestion);
-      expect(screen.getByTestId("option-other")).toBeInTheDocument();
-    });
-
-    it("renders the container with data-testid", () => {
-      renderAsk(singleQuestion);
-      expect(screen.getByTestId("ask-user-question")).toBeInTheDocument();
-    });
   });
 
   describe("single-select interaction", () => {
@@ -151,11 +141,6 @@ describe("AskUserQuestion", () => {
       const { onAnswer } = renderAsk(multiSelectQuestion);
       fireEvent.click(screen.getByTestId("option-Auth"));
       expect(onAnswer).not.toHaveBeenCalled();
-    });
-
-    it("shows a submit button for multi-select", () => {
-      renderAsk(multiSelectQuestion);
-      expect(screen.getByTestId("submit-answer")).toBeInTheDocument();
     });
 
     it("submits selected options when submit is clicked", () => {
@@ -258,12 +243,6 @@ describe("AskUserQuestion", () => {
   });
 
   describe("Other option", () => {
-    it("shows text input when Other is clicked", () => {
-      renderAsk(singleQuestion);
-      fireEvent.click(screen.getByTestId("option-other"));
-      expect(screen.getByTestId("other-input")).toBeInTheDocument();
-    });
-
     it("submits other text on Enter for single question", () => {
       const { onAnswer } = renderAsk(singleQuestion);
       fireEvent.click(screen.getByTestId("option-other"));

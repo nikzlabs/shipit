@@ -89,12 +89,6 @@ function renderTerminal(props: Pick<ComponentProps<typeof InteractiveTerminal>, 
 }
 
 describe("InteractiveTerminal", () => {
-  it("mounts and calls onStart", () => {
-    const { onStart } = renderTerminal();
-
-    expect(onStart).toHaveBeenCalledOnce();
-  });
-
   it("creates an xterm Terminal and opens it", () => {
     renderTerminal();
 
@@ -145,7 +139,7 @@ describe("InteractiveTerminal", () => {
   it("calls onStart with initial cols and rows", () => {
     const { onStart } = renderTerminal();
 
-    expect(onStart).toHaveBeenCalledWith(80, 24);
+    expect(onStart).toHaveBeenCalledExactlyOnceWith(80, 24);
   });
 
   it("debounces resize observer callbacks", async () => {

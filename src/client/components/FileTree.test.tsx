@@ -59,11 +59,6 @@ describe("FileTree", () => {
     expect(screen.queryByText("components")).not.toBeInTheDocument();
   });
 
-  it("does not auto-expand nested directories", () => {
-    render(<FileTree tree={sampleTree} onRefresh={() => {}} />);
-    expect(screen.queryByText("App.tsx")).not.toBeInTheDocument();
-  });
-
   it("toggles directory expansion on click", () => {
     render(<FileTree tree={sampleTree} onRefresh={() => {}} />);
     fireEvent.click(screen.getByText("src"));
@@ -74,14 +69,6 @@ describe("FileTree", () => {
 
     fireEvent.click(screen.getByText("components"));
     expect(screen.queryByText("App.tsx")).not.toBeInTheDocument();
-  });
-
-  it("expands root directory on click", () => {
-    render(<FileTree tree={sampleTree} onRefresh={() => {}} />);
-    expect(screen.queryByText("index.ts")).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByText("src"));
-    expect(screen.getByText("index.ts")).toBeInTheDocument();
   });
 
   it("renders SVG icons for files and directories", () => {
@@ -102,16 +89,11 @@ describe("FileTree", () => {
   it("calls onFileClick when a file is clicked", () => {
     const onFileClick = vi.fn();
     render(<FileTree tree={sampleTree} onRefresh={() => {}} onFileClick={onFileClick} />);
+    fireEvent.click(screen.getByText("package.json"));
+    expect(onFileClick).toHaveBeenCalledWith("package.json");
     fireEvent.click(screen.getByText("src"));
     fireEvent.click(screen.getByText("index.ts"));
     expect(onFileClick).toHaveBeenCalledWith("src/index.ts");
-  });
-
-  it("calls onFileClick for root-level files", () => {
-    const onFileClick = vi.fn();
-    render(<FileTree tree={sampleTree} onRefresh={() => {}} onFileClick={onFileClick} />);
-    fireEvent.click(screen.getByText("package.json"));
-    expect(onFileClick).toHaveBeenCalledWith("package.json");
   });
 
   it("calls onEdit when a file edit button is clicked", () => {

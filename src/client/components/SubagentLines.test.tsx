@@ -113,7 +113,6 @@ describe("SubagentLines — the lines (docs/339 reqs 4–7)", () => {
 
     expect(screen.getAllByTestId("subagent-line")).toHaveLength(1);
     const toggle = screen.getByTestId("subagent-done-toggle");
-    expect(toggle).toHaveTextContent("Finished subagents · 2");
     expect(toggle).toHaveTextContent(/^Finished subagents · 2$/);
     expect(screen.queryByTestId("subagent-done-list")).toBeNull();
 

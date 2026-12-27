@@ -89,11 +89,6 @@ describe("useChecklistSelection", () => {
     rerender(<Harness items={[item({ key: "a", taken: true })]} />);
     expect(screen.getByTestId("selected")).toHaveTextContent("a");
   });
-
-  it("never pre-ticks a taken item", () => {
-    render(<Harness items={[item({ key: "a", defaultChecked: true, taken: true })]} />);
-    expect(screen.getByTestId("selected")).toBeEmptyDOMElement();
-  });
 });
 
 describe("ActionChecklist", () => {

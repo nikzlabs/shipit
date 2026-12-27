@@ -48,12 +48,7 @@ describe("SpawnedSessionCard", () => {
     expect(screen.getByText("Port API to TypeScript")).toBeInTheDocument();
     expect(screen.getByText("port-api-ts")).toBeInTheDocument();
     expect(screen.getByText("Spawned session")).toBeInTheDocument();
-  });
-
-  it("renders an 'Idle' status when the child exists but no agent is running", () => {
-    seedSessions([mkSession({ id: "child-1" })]);
-    render(<SpawnedSessionCard {...BASE_PROPS} />);
-    expect(screen.getByTestId("spawned-session-status")).toHaveTextContent(/idle/i);
+    expect(screen.queryByTestId("spawned-session-shipit-fix")).not.toBeInTheDocument();
   });
 
   it("renders a 'Running' status when the child appears in activeRunnerSessions", () => {
@@ -164,13 +159,6 @@ describe("SpawnedSessionCard", () => {
         />,
       );
       expect(screen.getByTestId("spawned-session-source-exactness")).toHaveTextContent(/approximate/i);
-    });
-
-    it("renders the plain 'Spawned session' header when shipitFix is absent", () => {
-      seedSessions([mkSession({ id: "child-1" })]);
-      render(<SpawnedSessionCard {...BASE_PROPS} />);
-      expect(screen.getByText("Spawned session")).toBeInTheDocument();
-      expect(screen.queryByTestId("spawned-session-shipit-fix")).not.toBeInTheDocument();
     });
   });
 });

@@ -23,20 +23,6 @@ function renderMobileTabBar(
 }
 
 describe("MobileTabBar", () => {
-  it("renders Chat and Workspace tabs", () => {
-    renderMobileTabBar();
-    expect(screen.getByText("Chat")).toBeInTheDocument();
-    expect(screen.getByText("Workspace")).toBeInTheDocument();
-  });
-
-  it("renders thumb actions alongside the primary tabs", () => {
-    renderMobileTabBar();
-    expect(screen.getByRole("button", { name: "Sessions" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "New Session" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Quick session" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Voice quick session" })).toBeInTheDocument();
-  });
-
   it("highlights the active Chat tab", () => {
     renderMobileTabBar({ activePanel: "chat" });
     const chatButton = screen.getByText("Chat").closest("button")!;

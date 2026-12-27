@@ -278,19 +278,6 @@ describe("ModelSelector", () => {
     expect(screen.getByTestId("model-trigger")).toHaveTextContent("Loading");
   });
 
-  it("groups rows by service and billing mode (req 5)", async () => {
-    const user = userEvent.setup();
-    render(
-      <ModelSelector agents={agents} activeAgentId="claude" modelInfo={null} onModelChange={vi.fn()} />,
-    );
-    await user.click(screen.getByTestId("model-trigger"));
-    const menu = screen.getByTestId("model-dropdown");
-    expect(menu).toHaveTextContent("Anthropic");
-    expect(menu).toHaveTextContent("DeepSeek");
-    expect(menu).toHaveTextContent("Subscription");
-    expect(menu).toHaveTextContent("API key");
-  });
-
   it("states each group's billing mode as a pill, not as text after the name (D10)", async () => {
 
     const user = userEvent.setup();

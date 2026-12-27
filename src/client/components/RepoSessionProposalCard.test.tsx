@@ -211,17 +211,11 @@ describe("RepoSessionProposalCard — an untrusted target", () => {
     await waitFor(() => expect(onStart).toHaveBeenCalledWith("rsp-1", { trust: true }));
   });
 
-  it("asks for the consent on a repository the click adds, which starts untrusted", () => {
-    useRepoStore.setState({ repos: [] });
-    render(<RepoSessionProposalCard card={card({ registered: false })} />);
-    expect(screen.getByTestId("repo-session-proposal-trust")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Trust and start in acme/api" })).toBeInTheDocument();
-  });
-
   it.each([
     ["proposed", {}],
     ["reloaded after a failed start", { state: "failed", errorMessage: "boom" }],
-  ] as const)("asks for it when the repository was removed after the card was written (%s)", (_when, over) => {
+    ["a repository the click adds", { registered: false }],
+  ] as const)("asks for it when ShipIt does not have the repository (%s)", (_when, over) => {
     useRepoStore.setState({ repos: [] });
     render(<RepoSessionProposalCard card={card({ registered: true, ...over })} />);
 

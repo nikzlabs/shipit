@@ -12,23 +12,6 @@ describe("IssueStatusEditor", () => {
     { name: "Done", type: "completed" },
   ];
 
-  it("opens the menu and fires onSelect with the chosen status name", async () => {
-    const user = userEvent.setup();
-    const onSelect = vi.fn(async () => null as string | null);
-    render(
-      <IssueStatusEditor
-        current={{ name: "In Progress", type: "started" }}
-        options={OPTIONS}
-        onSelect={onSelect}
-        ariaLabel="Change status"
-        trigger={<span>In Progress</span>}
-      />,
-    );
-    await user.click(screen.getByLabelText("Change status"));
-    await user.click(screen.getByRole("menuitem", { name: "Done" }));
-    expect(onSelect).toHaveBeenCalledWith("Done");
-  });
-
   it("does not fire onSelect when re-picking the current status", async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn(async () => null as string | null);

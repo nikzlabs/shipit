@@ -69,12 +69,6 @@ describe("DeviceSelector", () => {
     expect(screen.queryByLabelText(/Switch to/)).not.toBeInTheDocument();
   });
 
-  it("shows rotate button when a preset is active", () => {
-    const preset = findPresetById("iphone-16")!;
-    render(<DeviceSelector {...baseProps} activePreset={preset} />);
-    expect(screen.getByLabelText("Switch to landscape")).toBeInTheDocument();
-  });
-
   it("toggles landscape label based on isLandscape prop", () => {
     const preset = findPresetById("iphone-16")!;
     const { rerender } = render(<DeviceSelector {...baseProps} activePreset={preset} />);
