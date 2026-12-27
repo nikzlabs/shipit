@@ -2,8 +2,8 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { inferPresentMimeType } from "../shared/present-file.js";
 import os from "node:os";
 import path from "node:path";
-import Fastify from "fastify";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import Fastify, { type FastifyInstance } from "fastify";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { registerPresentFilesRoutes, renderPresentDocument, isBinaryPresentMime } from "./present-view.js";
 import { PresentRegistry } from "./present-registry.js";
 
@@ -94,12 +94,16 @@ describe("renderPresentDocument", () => {
 
 describe("registerPresentFilesRoutes", () => {
   let tmpDir: string;
+  let app: FastifyInstance;
 
   beforeAll(async () => {
     tmpDir = await mkdtemp(path.join(os.tmpdir(), "present-view-"));
   });
   afterAll(async () => {
     await rm(tmpDir, { recursive: true, force: true });
+  });
+  afterEach(async () => {
+    await app.close();
   });
 
   async function seed(presentId: string, body: string, mimeType: string): Promise<PresentRegistry> {
@@ -115,157 +119,120 @@ describe("registerPresentFilesRoutes", () => {
     return registry;
   }
 
-  async function buildApp(registry: PresentRegistry) {
-    const app = Fastify();
+  async function buildApp(registry: PresentRegistry): Promise<void> {
+    app = Fastify();
     registerPresentFilesRoutes(app, registry);
     await app.ready();
-    return app;
   }
 
   it("reads an HTML artifact from disk and serves it rendered with no-store", async () => {
-    const app = await buildApp(await seed("pres_html", "<h1>hello</h1>", "text/html"));
-    try {
-      const res = await app.inject({ method: "GET", url: "/present-files/pres_html" });
-      expect(res.statusCode).toBe(200);
-      expect(res.headers["content-type"]).toContain("text/html");
-      expect(res.headers["cache-control"]).toBe("no-store");
-      expect(res.body).toBe("<h1>hello</h1>");
-    } finally {
-      await app.close();
-    }
+    await buildApp(await seed("pres_html", "<h1>hello</h1>", "text/html"));
+    const res = await app.inject({ method: "GET", url: "/present-files/pres_html" });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["content-type"]).toContain("text/html");
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect(res.body).toBe("<h1>hello</h1>");
   });
 
   it("returns a readable 404 when the presentId is absent (gone/never existed)", async () => {
-    const app = await buildApp(new PresentRegistry());
-    try {
-      const res = await app.inject({ method: "GET", url: "/present-files/pres_missing" });
-      expect(res.statusCode).toBe(404);
-      expect(res.headers["content-type"]).toContain("text/plain");
-      expect(res.body).toContain("Re-present the artifact");
-    } finally {
-      await app.close();
-    }
+    await buildApp(new PresentRegistry());
+    const res = await app.inject({ method: "GET", url: "/present-files/pres_missing" });
+    expect(res.statusCode).toBe(404);
+    expect(res.headers["content-type"]).toContain("text/plain");
+    expect(res.body).toContain("Re-present the artifact");
   });
 
   it("serves the same entry through the multi-file wildcard variant", async () => {
-    const app = await buildApp(
+    await buildApp(
       await seed("pres_svg", "<svg xmlns='http://www.w3.org/2000/svg'></svg>", "image/svg+xml"),
     );
-    try {
-      const res = await app.inject({ method: "GET", url: "/present-files/pres_svg/index.html" });
-      expect(res.statusCode).toBe(200);
-      expect(res.headers["content-type"]).toContain("text/html");
-      expect(res.body).toContain("<svg");
-    } finally {
-      await app.close();
-    }
+    const res = await app.inject({ method: "GET", url: "/present-files/pres_svg/index.html" });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["content-type"]).toContain("text/html");
+    expect(res.body).toContain("<svg");
   });
 
   it("serves raw content + mime as JSON for the Present tab", async () => {
-    const app = await buildApp(await seed("pres_raw", "# Heading", "text/markdown"));
-    try {
-      const res = await app.inject({ method: "GET", url: "/present/pres_raw/raw" });
-      expect(res.statusCode).toBe(200);
-      expect(res.headers["cache-control"]).toBe("no-store");
-      const body = res.json() as { content: string; mimeType: string };
-      expect(body.content).toBe("# Heading");
-      expect(body.mimeType).toBe("text/markdown");
-    } finally {
-      await app.close();
-    }
+    await buildApp(await seed("pres_raw", "# Heading", "text/markdown"));
+    const res = await app.inject({ method: "GET", url: "/present/pres_raw/raw" });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["cache-control"]).toBe("no-store");
+    const body = res.json() as { content: string; mimeType: string };
+    expect(body.content).toBe("# Heading");
+    expect(body.mimeType).toBe("text/markdown");
   });
 
   it("404s the raw route for an unknown presentId", async () => {
-    const app = await buildApp(new PresentRegistry());
-    try {
-      const res = await app.inject({ method: "GET", url: "/present/pres_missing/raw" });
-      expect(res.statusCode).toBe(404);
-      expect((res.json() as { error: string }).error).toMatch(/not found/i);
-    } finally {
-      await app.close();
-    }
+    await buildApp(new PresentRegistry());
+    const res = await app.inject({ method: "GET", url: "/present/pres_missing/raw" });
+    expect(res.statusCode).toBe(404);
+    expect((res.json() as { error: string }).error).toMatch(/not found/i);
   });
 
   it("registers a presentation and then serves its raw bytes", async () => {
     const filePath = path.join(tmpDir, "reregister.html");
     await writeFile(filePath, "<h1>restored</h1>", "utf8");
-    const app = await buildApp(new PresentRegistry());
-    try {
-      expect((await app.inject({ method: "GET", url: "/present/pres_re/raw" })).statusCode).toBe(404);
+    await buildApp(new PresentRegistry());
+    expect((await app.inject({ method: "GET", url: "/present/pres_re/raw" })).statusCode).toBe(404);
 
-      const reg = await app.inject({
-        method: "POST",
-        url: "/present/register",
-        payload: {
-          presentId: "pres_re",
-          resolvedPath: filePath,
-          filePath: "docs/x.html",
-          mimeType: "text/html",
-          createdAt: "2026-06-15T00:00:00.000Z",
-          title: "Restored",
-        },
-      });
-      expect(reg.statusCode).toBe(200);
-      expect((reg.json() as { ok: boolean }).ok).toBe(true);
+    const reg = await app.inject({
+      method: "POST",
+      url: "/present/register",
+      payload: {
+        presentId: "pres_re",
+        resolvedPath: filePath,
+        filePath: "docs/x.html",
+        mimeType: "text/html",
+        createdAt: "2026-06-15T00:00:00.000Z",
+        title: "Restored",
+      },
+    });
+    expect(reg.statusCode).toBe(200);
+    expect((reg.json() as { ok: boolean }).ok).toBe(true);
 
-      const res = await app.inject({ method: "GET", url: "/present/pres_re/raw" });
-      expect(res.statusCode).toBe(200);
-      const body = res.json() as { content: string; mimeType: string; title?: string };
-      expect(body.content).toBe("<h1>restored</h1>");
-      expect(body.mimeType).toBe("text/html");
-      expect(body.title).toBe("Restored");
-    } finally {
-      await app.close();
-    }
+    const res = await app.inject({ method: "GET", url: "/present/pres_re/raw" });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { content: string; mimeType: string; title?: string };
+    expect(body.content).toBe("<h1>restored</h1>");
+    expect(body.mimeType).toBe("text/html");
+    expect(body.title).toBe("Restored");
   });
 
   it("rejects a register call missing required fields", async () => {
-    const app = await buildApp(new PresentRegistry());
-    try {
-      const res = await app.inject({
-        method: "POST",
-        url: "/present/register",
-        payload: { presentId: "pres_x" },
-      });
-      expect(res.statusCode).toBe(400);
-    } finally {
-      await app.close();
-    }
+    await buildApp(new PresentRegistry());
+    const res = await app.inject({
+      method: "POST",
+      url: "/present/register",
+      payload: { presentId: "pres_x" },
+    });
+    expect(res.statusCode).toBe(400);
   });
 
   it("does not call a file that exists but cannot be read gone", async () => {
     const registry = new PresentRegistry();
     registry.put("pres_dir", { resolvedPath: tmpDir, filePath: "x.html", mimeType: "text/html", createdAt: "2026-06-15T00:00:00.000Z" });
-    const app = await buildApp(registry);
-    try {
-      const res = await app.inject({ method: "GET", url: "/present/pres_dir/raw" });
-      expect(res.statusCode).toBe(500);
-      expect((res.json() as { error: string }).error).toMatch(/could not be read/i);
-    } finally {
-      await app.close();
-    }
+    await buildApp(registry);
+    const res = await app.inject({ method: "GET", url: "/present/pres_dir/raw" });
+    expect(res.statusCode).toBe(500);
+    expect((res.json() as { error: string }).error).toMatch(/could not be read/i);
   });
 
   it("404s after register when the persisted file is gone from disk", async () => {
-    const app = await buildApp(new PresentRegistry());
-    try {
-      const reg = await app.inject({
-        method: "POST",
-        url: "/present/register",
-        payload: {
-          presentId: "pres_gone",
-          resolvedPath: path.join(tmpDir, "never-written.html"),
-          filePath: "/tmp/never-written.html",
-          mimeType: "text/html",
-          createdAt: "2026-06-15T00:00:00.000Z",
-        },
-      });
-      expect(reg.statusCode).toBe(200);
-      const res = await app.inject({ method: "GET", url: "/present/pres_gone/raw" });
-      expect(res.statusCode).toBe(404);
-      expect((res.json() as { error: string }).error).toMatch(/no longer on disk/i);
-    } finally {
-      await app.close();
-    }
+    await buildApp(new PresentRegistry());
+    const reg = await app.inject({
+      method: "POST",
+      url: "/present/register",
+      payload: {
+        presentId: "pres_gone",
+        resolvedPath: path.join(tmpDir, "never-written.html"),
+        filePath: "/tmp/never-written.html",
+        mimeType: "text/html",
+        createdAt: "2026-06-15T00:00:00.000Z",
+      },
+    });
+    expect(reg.statusCode).toBe(200);
+    const res = await app.inject({ method: "GET", url: "/present/pres_gone/raw" });
+    expect(res.statusCode).toBe(404);
+    expect((res.json() as { error: string }).error).toMatch(/no longer on disk/i);
   });
 });

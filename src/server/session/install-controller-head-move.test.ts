@@ -4,8 +4,8 @@ import type { FastifyInstance } from "fastify";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import { InstallController } from "./install-controller.js";
+import { git } from "./install-controller-test-helpers.js";
 import type { McpConfigController } from "./mcp-config-controller.js";
 import { runtimeKey } from "./install-runtime.js";
 import { makeMarker, serializeMarker } from "../shared/install-marker.js";
@@ -22,14 +22,6 @@ import { INSTALL_MARKER_FILE } from "../shared/fs-constants.js";
  */
 const COMMANDS = ["pip install -r requirements.txt"];
 const REQUIREMENTS = "./missing-local-package\n";
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync(
-    "git",
-    ["-c", "user.email=test@example.com", "-c", "user.name=test", "-c", "commit.gpgsign=false", ...args],
-    { cwd, encoding: "utf8" },
-  ).trim();
-}
 
 describe("install marker after a claim moves HEAD", () => {
   let app: FastifyInstance | undefined;

@@ -1,58 +1,9 @@
 
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { PassThrough, Readable } from "node:stream";
-import { runShim, type ShimIO } from "./shipit.js";
+import { makeRunner as makeShimRunner, type MockResponse, type RecordedCall } from "./shim-test-helpers.js";
 
-interface RecordedCall {
-  method: string;
-  path: string;
-  body: unknown;
-  timeoutMs?: number;
-}
-
-function makeRunner() {
-  let stdout = "";
-  let stderr = "";
-  let exitCode: number | null = null;
-  const calls: RecordedCall[] = [];
-
-  const io: ShimIO = {
-    stdout: (text) => { stdout += text; },
-    stderr: (text) => { stderr += text; },
-    exit: (code) => {
-      exitCode = code;
-      throw new Error("__shim_exit__");
-    },
-  };
-
-  async function run(
-    argv: string[],
-    responses: Record<string, BrokerResponse | (() => BrokerResponse | Promise<BrokerResponse>)> = {},
-    timing?: { sleep?: (ms: number) => Promise<void> },
-  ) {
-    stdout = ""; stderr = ""; exitCode = null; calls.length = 0;
-    const fakeCall = async (
-      method: string, path: string, body: unknown, _env: unknown, timeoutMs?: number,
-    ) => {
-      calls.push({ method, path, body, timeoutMs });
-      const response = responses[`${method} ${path.split("?")[0]}`] ?? { status: 200, body: { rows: [] } };
-      return typeof response === "function" ? response() : response;
-    };
-    try {
-      await runShim(argv, io, {}, fakeCall as never, timing);
-    } catch (err) {
-      if (err instanceof Error && err.message !== "__shim_exit__") throw err;
-    }
-    return { stdout, stderr, exitCode, calls: [...calls] };
-  }
-
-  return { run, calls };
-}
-
-interface BrokerResponse {
-  status: number;
-  body: Record<string, unknown>;
-}
+const makeRunner = () => makeShimRunner({ rows: [] });
 
 const REFRESH = "POST /agent-ops/plugin/refresh";
 const MOVED = {
@@ -274,14 +225,14 @@ describe("shipit plugin exec", () => {
   });
 
   const ARGV = ["plugin", "exec", "--alias", "reqs", "--command", "reqs", "--"];
-  const DONE: BrokerResponse = { status: 200, body: { exitCode: 0, stdout: "", stderr: "" } };
-  const ACCEPTED: BrokerResponse = { status: 200, body: { accepted: true } };
+  const DONE: MockResponse = { status: 200, body: { exitCode: 0, stdout: "", stderr: "" } };
+  const ACCEPTED: MockResponse = { status: 200, body: { accepted: true } };
   const noWait = { sleep: () => Promise.resolve() };
 
   // A call that does not finish before the test says so, as a command that runs for a while.
-  function pendingExec(): { response: () => Promise<BrokerResponse>; finish: () => void } {
+  function pendingExec(): { response: () => Promise<MockResponse>; finish: () => void } {
     let finish: () => void = () => undefined;
-    const done = new Promise<BrokerResponse>((resolve) => { finish = () => resolve(DONE); });
+    const done = new Promise<MockResponse>((resolve) => { finish = () => resolve(DONE); });
     return { response: () => done, finish: () => finish() };
   }
 
@@ -410,7 +361,7 @@ describe("shipit plugin exec", () => {
     const { run, calls } = makeRunner();
     const exec = pendingExec();
     let answer: () => void = () => undefined;
-    const held = new Promise<BrokerResponse>((resolve) => { answer = () => resolve(ACCEPTED); });
+    const held = new Promise<MockResponse>((resolve) => { answer = () => resolve(ACCEPTED); });
 
     const running = run(ARGV, { [EXEC]: exec.response, [EXEC_STDIN]: () => held }, noWait);
     await vi.waitFor(() => { expect(calls).toHaveLength(1); });
