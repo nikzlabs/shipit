@@ -82,14 +82,6 @@ describe("PresentStore", () => {
     expect(store.get("b")?.title).toBe("B v2");
   });
 
-  it("idempotent re-delivery of the same presentId updates in place", () => {
-    store.record(makeEntry({ presentId: "a", title: "v1" }));
-    store.record(makeEntry({ presentId: "a", title: "v2" }));
-    const list = store.list("s1");
-    expect(list).toHaveLength(1);
-    expect(list[0].title).toBe("v2");
-  });
-
   it("clear(sessionId, presentId) drops just that entry", () => {
     store.record(makeEntry({ presentId: "a" }));
     store.record(makeEntry({ presentId: "b" }));

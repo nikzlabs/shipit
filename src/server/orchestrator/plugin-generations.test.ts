@@ -201,11 +201,6 @@ describe("phase-2 selector validation (plan §1a)", () => {
     expect(generations).toEqual([]);
   });
 
-  it("a selected export present in the manifest activates", async () => {
-    const outcome = await activateGeneration(repo({ branch: "main" }), deps(["probe"]));
-    expect(outcome.status).toBe("activated");
-  });
-
   it("a new commit that drops a selected export keeps the prior generation live", async () => {
     await activateGeneration(repo({ branch: "main" }), deps(["probe"]));
     const good = readActiveGeneration(stateDir, "tools", TOOLS_SOURCE)!.commit;
@@ -861,6 +856,7 @@ describe("consumer lease over a superseded generation (req 15)", () => {
   it("forces a re-install beside a version a consumer holds, clearing nothing", async () => {
     const held = lease();
     await activateGeneration(repo({ branch: "main" }), { ...deps(), beginGenerationDeletion: held.begin });
+    expect(held.claimed.size).toBe(0);
     const live = readActiveGeneration(stateDir, "tools", TOOLS_SOURCE)!.commit;
     seedWorkLayer(live);
     fs.writeFileSync(path.join(workDir(live), "upper", "installed.txt"), "from the running version");
@@ -880,35 +876,12 @@ describe("consumer lease over a superseded generation (req 15)", () => {
     expect(outcome.status).toBe("activated");
     const rebuilt = readActiveGeneration(stateDir, "tools", TOOLS_SOURCE)!;
     expect(rebuilt.commit).toBe(live);
-    expect(rebuilt.id).not.toBe(live);
+    expect(rebuilt.id).toMatch(new RegExp(`^${live}\\.[0-9a-f]{8}$`));
     expect(installed).toEqual([rebuilt.id]);
+    expect(fs.existsSync(path.join(generationsDir(), live))).toBe(true);
+    expect(fs.realpathSync(activeLinkPath(stateDir, "tools"))).toBe(path.join(generationsDir(), rebuilt.id!));
     expect(fs.existsSync(path.join(workDir(live), "upper", "installed.txt"))).toBe(true);
     expect(fs.readdirSync(generationsDir()).filter((n) => n.includes(".staging-"))).toEqual([]);
-  });
-
-  it("leaves the version live when a forced re-install fails", async () => {
-    await activateGeneration(repo({ branch: "main" }), deps(["probe"]));
-    const live = readActiveGeneration(stateDir, "tools", TOOLS_SOURCE)!.commit;
-
-    const outcome = await activateGeneration(repo({ branch: "main" }), {
-      ...deps(["probe"]),
-      runInstall: async () => ({ ok: false, reason: "install for `probe` exited 1" }),
-      force: true,
-    });
-
-    expect(outcome.status).toBe("failed");
-    expect(outcome.status === "failed" && outcome.reason).toContain("exited 1");
-    expect(readActiveGeneration(stateDir, "tools", TOOLS_SOURCE)?.commit).toBe(live);
-    expect(fs.readdirSync(generationsDir()).filter((n) => n.includes(".staging-"))).toEqual([]);
-  });
-
-  it("releases the lease on the ordinary path, so a later prune is never wedged", async () => {
-    const clean = lease();
-    await activateGeneration(repo({ branch: "main" }), { ...deps(), beginGenerationDeletion: clean.begin });
-    await commitFiles({ "new.txt": "x" }, "second");
-    await activateGeneration(repo({ branch: "main" }), { ...deps(), beginGenerationDeletion: clean.begin });
-
-    expect(clean.claimed.size).toBe(0);
   });
 
   it("retires a re-pointed declaration's link but not a tree somebody is running", async () => {
@@ -1002,29 +975,6 @@ describe("rebuilding a live generation (docs/273-plugin-generation-rebuild)", ()
     expect(outcome.status).toBe("unchanged");
   });
 
-  it("builds beside a version a consumer is holding instead of refusing", async () => {
-    const installs: string[] = [];
-    const runInstall = recordingInstall(installs);
-    await activateGeneration(repo({ branch: "main" }), { ...deps(["probe"]), runInstall });
-    const commit = readActiveGeneration(stateDir, "tools", TOOLS_SOURCE)!.commit;
-
-    const held = lease([commit]);
-    const forced = await activateGeneration(repo({ branch: "main" }), {
-      ...deps(["probe"]),
-      runInstall,
-      beginGenerationDeletion: held.begin,
-      force: true,
-    });
-
-    expect(forced.status).toBe("activated");
-    const live = readActiveGeneration(stateDir, "tools", TOOLS_SOURCE)!;
-    expect(live.commit).toBe(commit);
-    expect(live.id).toMatch(new RegExp(`^${commit}\\.[0-9a-f]{8}$`));
-    expect(installs[1]).toBe(`${live.id}:probe`);
-    expect(fs.existsSync(path.join(generationsDir(), commit))).toBe(true);
-    expect(fs.realpathSync(activeLinkPath(stateDir, "tools"))).toBe(path.join(generationsDir(), live.id!));
-  });
-
   it("forks the id for a live version even when the lease would allow reuse", async () => {
     const installs: string[] = [];
     const runInstall = recordingInstall(installs);
@@ -1071,6 +1021,7 @@ describe("rebuilding a live generation (docs/273-plugin-generation-rebuild)", ()
     });
 
     expect(outcome.status).toBe("failed");
+    expect(outcome.status === "failed" && outcome.reason).toContain("exited 1");
     const after = readActiveGeneration(stateDir, "tools", TOOLS_SOURCE)!;
     expect(after.id).toBe(before.id);
     expect(after.installedFor).toEqual(["probe"]);

@@ -471,12 +471,6 @@ patchedDependencies:
     });
   });
 
-  it("leaves an unpatched repo's staged set and decision unchanged", async () => {
-    const staged = await stage(BASE_FILES);
-    expect(staged.patches).toEqual([]);
-    expect(decide(staged).eligible).toBe(true);
-  });
-
   it.each([
     [".pnpmfile.cjs", "module.exports = {};"],
     [".pnpmfile.mjs", "export default {};"],

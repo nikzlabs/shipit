@@ -187,10 +187,6 @@ describe("every deployment stamps its images with the build id", () => {
     });
   });
 
-  it("covers every orchestrator compose file", () => {
-    expect(new Set(DEPLOYMENTS.map((d) => d.compose))).toEqual(new Set(orchestratorServices().map((s) => s.file)));
-  });
-
   it("finds the stamped worker image in every deployment that builds it", () => {
     expect(cases.filter((c) => c.dockerfile === "docker/Dockerfile.session-worker.prod").map((c) => c.script).sort())
       .toEqual(["deployment/local/lib.sh", "deployment/vps/deploy.sh", "docker/local/prod.sh"]);

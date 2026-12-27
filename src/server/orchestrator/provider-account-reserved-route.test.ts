@@ -82,13 +82,4 @@ describe("reserved routes never become subscription accounts (req 12)", () => {
     expect(sel.ok).toBe(true);
     if (sel.ok) expect(sel.route.id).toBe("claude-env-oauth");
   });
-
-  it("reports auth_required when there is neither an account nor a reserved route", () => {
-    const mgr = new ProviderAccountManager({ credentialsDir: root, credentialStore: store });
-
-    const sel = mgr.selectAccountForTurn("anthropic");
-
-    expect(sel.ok).toBe(false);
-    if (!sel.ok) expect(sel.reason).toBe("auth_required");
-  });
 });

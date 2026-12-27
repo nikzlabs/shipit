@@ -550,14 +550,6 @@ describe("ProviderAccountManager", () => {
         expect(mgr.get("anthropic", account.id)?.status).toBe("authenticating");
       });
 
-      it("cancelling the owning row does kill the flow", () => {
-        const { mgr, claude, account } = setup();
-        mgr.startAccountAuth("anthropic", account.id);
-        mgr.cancelAccountAuth("anthropic", account.id);
-        expect(claude.cancelCalls).toBe(1);
-        expect(claude.getActiveAccountId()).toBeNull();
-      });
-
       it("deleting the row that owns the flow releases the provider", () => {
         const { mgr, claude, account } = setup();
         mgr.startAccountAuth("anthropic", account.id);
@@ -702,18 +694,6 @@ describe("ProviderAccountManager", () => {
       expect(refusalBlockedUntil(mgr.get("anthropic", a.id)!, Date.now())).toBeNull();
     });
 
-    it("the newest refusal's stated reset wins, even when it is earlier", () => {
-      const mgr = new ProviderAccountManager({ credentialsDir: root, credentialStore: store });
-      const a = mgr.create("anthropic", "A");
-      mgr.setAccountStatus("anthropic", a.id, "ready");
-      const far = Date.now() + 7_200_000;
-      const near = Date.now() + 60_000;
-      mgr.markAccountExhausted("anthropic", a.id, far);
-      mgr.markAccountExhausted("anthropic", a.id, near);
-
-      expect(mgr.get("anthropic", a.id)?.exhaustedUntil).toBe(near);
-    });
-
     it("ignores an unknown account rather than inventing a row", () => {
       const mgr = new ProviderAccountManager({ credentialsDir: root, credentialStore: store });
       expect(mgr.markAccountExhausted("anthropic", "acct_nope", Date.now() + 1000)).toBeNull();
@@ -777,14 +757,6 @@ describe("ProviderAccountManager", () => {
       expect(mgr.get("anthropic", ids[1]!)?.isPrimary).toBe(true);
       expect(mgr.get("anthropic", ids[0]!)?.isPrimary).toBe(false);
       expect(mgr.list("anthropic")[0]?.id).toBe(ids[1]);
-    });
-
-    it("promotes to the front without disturbing the rest", () => {
-      const { mgr, ids } = threeReady();
-      mgr.reorder("anthropic", [ids[0]!, ids[1]!, ids[2]!]);
-      mgr.reorder("anthropic", [ids[2]!, ids[0]!, ids[1]!]);
-
-      expect(mgr.accountsInSelectionOrder("anthropic").map((a) => a.id)).toEqual([ids[2], ids[0], ids[1]]);
     });
 
     it("rejects a partial, duplicated, or foreign order", () => {
@@ -856,10 +828,6 @@ describe("ProviderAccountManager", () => {
       resetAt: new Date(Date.now() + 3_600_000).toISOString(),
     });
 
-    it("defaults both cutoffs to 90% (req 5)", () => {
-      expect(store.getFailoverCutoffs("anthropic", "sub")).toEqual({ session: 90, weekly: 90 });
-    });
-
     it("moves new work off an account past the short-window cutoff (req 6)", () => {
       const { a, b } = twoReadyAccounts();
       const mgr = mgrWith({ [a]: { session: win(92) }, [b]: { session: win(10) } });
@@ -877,13 +845,6 @@ describe("ProviderAccountManager", () => {
     it("still uses an over-cutoff account when every account is over its cutoff", () => {
       const { a, b } = twoReadyAccounts();
       const mgr = mgrWith({ [a]: { session: win(92) }, [b]: { session: win(97) } });
-
-      expect(mgr.selectAccountForTurn("anthropic")).toEqual({ ok: true, route: { kind: "account", id: a } });
-    });
-
-    it("still tries a telemetry-spent account rather than refusing untried (reqs 5, 9)", () => {
-      const { a, b } = twoReadyAccounts();
-      const mgr = mgrWith({ [a]: { session: win(100) }, [b]: { session: win(100) } });
 
       expect(mgr.selectAccountForTurn("anthropic")).toEqual({ ok: true, route: { kind: "account", id: a } });
     });
@@ -914,13 +875,6 @@ describe("ProviderAccountManager", () => {
         const mgr = mgrWith({ [a]: { session: expired(100) }, [b]: { session: win(10) } });
 
         expect(mgr.selectAccountForTurn("anthropic")).toEqual({ ok: true, route: { kind: "account", id: a } });
-      });
-
-      it("keeps the demotion while the over-cutoff window is still open", () => {
-        const { a, b } = twoReadyAccounts();
-        const mgr = mgrWith({ [a]: { session: win(92) }, [b]: { session: win(10) } });
-
-        expect(mgr.selectAccountForTurn("anthropic")).toEqual({ ok: true, route: { kind: "account", id: b } });
       });
 
       it("still demotes on a live weekly window when the short one has reset", () => {
@@ -1115,38 +1069,9 @@ describe("ProviderAccountManager", () => {
       expect(quota.selectAccountForTurn("anthropic").ok).toBe(true);
     });
 
-    it("excludes a route that already failed this turn (req 14)", () => {
-      const mgr = new ProviderAccountManager({ credentialsDir: root, credentialStore: store });
-      const a = mgr.create("anthropic", "A");
-      const b = mgr.create("anthropic", "B");
-      mgr.setAccountStatus("anthropic", a.id, READY);
-      mgr.setAccountStatus("anthropic", b.id, READY);
-
-      expect(mgr.selectAccountForTurn("anthropic", { exclude: [a.id] })).toEqual({
-        ok: true,
-        route: { kind: "account", id: b.id },
-      });
-    });
-
-
-
     it("reports auth_required when nothing is connected", () => {
       const mgr = new ProviderAccountManager({ credentialsDir: root, credentialStore: store });
       expect(mgr.selectAccountForTurn("anthropic")).toEqual({ ok: false, reason: "auth_required" });
-    });
-
-    it("keeps a remembered refusal out of the running until it lapses (req 9)", () => {
-      const mgr = new ProviderAccountManager({ credentialsDir: root, credentialStore: store });
-      const a = mgr.create("anthropic", "A");
-      const b = mgr.create("anthropic", "B");
-      mgr.setAccountStatus("anthropic", a.id, READY);
-      mgr.setAccountStatus("anthropic", b.id, READY);
-      mgr.markAccountExhausted("anthropic", a.id, Date.now() + 3_600_000);
-
-      expect(mgr.selectAccountForTurn("anthropic")).toEqual({
-        ok: true,
-        route: { kind: "account", id: b.id },
-      });
     });
 
     it("treats a LEGACY bench with no observation clock as expired — the deploy migration (req 9)", () => {

@@ -214,6 +214,8 @@ describe("stageVerifiedRegistry", () => {
     reg.publishedIntegrity.set("left-pad@1.3.0", sha512Integrity(Buffer.from("real bytes")));
     const result = await stage(reg, [requestFor(LEFT_PAD)]);
     expect(result).toMatchObject({ ok: false, failedPackage: "left-pad@1.3.0" });
+    // The two outcomes differ for the user: unverified bytes are a warning, no base is routine.
+    expect("ineligible" in result).toBe(false);
     expect(fs.existsSync(path.join(destDir, "index.json"))).toBe(false);
   });
 
@@ -304,15 +306,6 @@ describe("stageVerifiedRegistry", () => {
     const reg = fakeRegistry([LEFT_PAD]);
     const result = await stage(reg, [requestFor(LEFT_PAD)]);
     expect(result).toMatchObject({ ok: false, ineligible: { code: "unreadable-input" } });
-  });
-
-  it("reports a digest mismatch as a verification failure, never as ineligible", async () => {
-    // The two outcomes differ for the user: unverified bytes are a warning, no base is routine.
-    const reg = fakeRegistry([LEFT_PAD]);
-    reg.publishedIntegrity.set("left-pad@1.3.0", sha512Integrity(Buffer.from("other bytes")));
-    const result = await stage(reg, [requestFor(LEFT_PAD)]);
-    expect(result).toMatchObject({ ok: false, failedPackage: "left-pad@1.3.0" });
-    expect("ineligible" in result).toBe(false);
   });
 
   it("fetches each package's packument once however many versions it pins", async () => {

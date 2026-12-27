@@ -50,22 +50,12 @@ describe("git-lfs-store", () => {
       expect(lfsSharedStoreEnabled()).toBe(true);
     });
 
-    it("is ON for an empty value", () => {
-      process.env.SHIPIT_GIT_LFS_SHARED_STORE = "";
-      expect(lfsSharedStoreEnabled()).toBe(true);
-    });
-
     it.each(["0", "off", "OFF", " off ", "false", "no"])("is off for %j", (value) => {
       process.env.SHIPIT_GIT_LFS_SHARED_STORE = value;
       expect(lfsSharedStoreEnabled()).toBe(false);
     });
 
-    it.each(["1", "true", "on", "ON", " true "])("stays on for the old opt-in value %j", (value) => {
-      process.env.SHIPIT_GIT_LFS_SHARED_STORE = value;
-      expect(lfsSharedStoreEnabled()).toBe(true);
-    });
-
-    it.each(["yes", "enabled", "please"])("treats an unrecognized value %j as the default (on)", (value) => {
+    it.each(["", "1", "true", "on", "ON", " true ", "yes", "enabled", "please"])("stays on for %j", (value) => {
       process.env.SHIPIT_GIT_LFS_SHARED_STORE = value;
       expect(lfsSharedStoreEnabled()).toBe(true);
     });

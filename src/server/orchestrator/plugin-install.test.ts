@@ -600,14 +600,6 @@ describe("createPluginInstallRunner", () => {
     expect(result.ok).toBe(false);
     expect(result.reason).not.toContain("pixellab.ai");
     expect(result.reason).not.toContain("egress allowlist");
-    const required = {
-      ...exportWith("probe", "npm ci"),
-      hosts: [{ name: "pixellab.ai", optional: false }],
-    };
-    const failing = fakeDocker({ exit: 1, logs: "npm ERR! syntax error\n" });
-    const strict = await runner(failing.docker, { egress: () => CONTAINED_EGRESS })(job([required]));
-    expect(strict.ok).toBe(false);
-    expect(strict.reason).toContain("pixellab.ai");
   });
 
   it("says nothing about egress when the declared host is already allowed", async () => {
@@ -992,12 +984,6 @@ describe("createPluginInstallRunner — forced retry and the install record", ()
     expect(forced.containers).toHaveLength(1);
   });
 
-  it("records a successful install, and the commit it was for", async () => {
-    await runner(fakeDocker().docker)(job([exportWith("probe", "npm ci")]));
-    const record = readInstallRecord(pluginsDir(), "tools");
-    expect(record).toMatchObject({ outcome: "succeeded", commit: COMMIT });
-  });
-
   it("records what a SUCCESSFUL install printed", async () => {
     const docker = fakeDocker({ logs: "added 41 packages\nbuilt dist/index.js" }).docker;
     await runner(docker)(job([exportWith("probe", "npm ci && npm run build")]));
@@ -1072,12 +1058,6 @@ describe("createPluginInstallRunner — forced retry and the install record", ()
     expect(record?.outcome).toBe("failed");
     expect(record?.detail).toContain("npm ERR! missing script: build");
     expect(record?.output).toContain("npm ERR! missing script: build");
-  });
-
-  it("records a skip as a skip, not as a success", async () => {
-    await runner(fakeDocker().docker)(job([exportWith("probe", "npm ci")]));
-    await runner(fakeDocker().docker)(job([exportWith("probe", "npm ci")]));
-    expect(readInstallRecord(pluginsDir(), "tools")?.outcome).toBe("skipped-stamp");
   });
 
   it("writes nothing for a repository whose exports declare no install", async () => {

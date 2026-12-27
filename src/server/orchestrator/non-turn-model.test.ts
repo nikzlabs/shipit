@@ -119,42 +119,6 @@ describe("resolveNonTurnModel", () => {
     expect(result.target.harnessId).toBe("claude");
   });
 
-  it("reports a pinned selection whose credential is gone as pin_unavailable", async () => {
-    installAll();
-    const { resolveNonTurnModel } = await import("./non-turn-model.js");
-    const result = resolveNonTurnModel({
-      credentialStore: storeWith([], {
-        serviceId: "openai",
-        billingMode: "key",
-        modelId: "gpt-6-luna",
-      }),
-      env: {},
-    });
-
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.reason).toBe("pin_unavailable");
-    if (result.reason !== "pin_unavailable") return;
-    expect(result.serviceName).toBe("OpenAI");
-  });
-
-  it("follows a retired pin onto its successor", async () => {
-    installAll();
-    const { resolveNonTurnModel } = await import("./non-turn-model.js");
-    const result = resolveNonTurnModel({
-      credentialStore: storeWith([route({ serviceId: "openai", billingMode: "key" })], {
-        serviceId: "openai",
-        billingMode: "key",
-        modelId: "gpt-5.6",
-      }),
-      env: {},
-    });
-
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.target.selection.modelId).toBe("gpt-6.1-sol");
-  });
-
   it("counts a deployment-supplied environment credential", async () => {
     installAll();
     const { resolveNonTurnModel } = await import("./non-turn-model.js");
@@ -218,6 +182,7 @@ describe("resolveNonTurnModel — why a pin cannot run background work", () => {
 
     if (result.ok || result.reason !== "pin_unavailable") throw new Error("expected pin_unavailable");
     expect(result.cause).toBe("credential_gone");
+    expect(result.serviceName).toBe("OpenAI");
   });
 
   /**

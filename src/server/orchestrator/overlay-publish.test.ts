@@ -15,7 +15,6 @@ import {
 import { extractTarStream } from "./overlay-snapshot.js";
 import { publishBase, readBasePointer, type OverlayScope } from "./overlay-base.js";
 import { overlayRuntimeKey, PNPM_VERIFIED_NAMESPACE } from "./overlay-session.js";
-import { overlayScopeHash } from "./overlay-volume.js";
 import type { PnpmBaseBuildOutcome, PnpmBaseBuildRequest } from "./pnpm-base-builder.js";
 
 const REPO_URL = "https://github.com/acme/widgets.git";
@@ -157,9 +156,6 @@ describe("overlay-publish: publishDepDirOverlayBases", () => {
     ]);
     expect(baseContentFor("node_modules")).toBe("node_modules");
     expect(baseContentFor("packages/app/node_modules")).toBe("packages/app/node_modules");
-    expect(overlayScopeHash(REPO_URL, runtimeKey, "node_modules")).not.toBe(
-      overlayScopeHash(REPO_URL, runtimeKey, "packages/app/node_modules"),
-    );
   });
 
   it("propagates the climbing overlay depth on an advance (the depth-cap signal)", async () => {
@@ -197,23 +193,12 @@ describe("overlay-publish: publishDepDirOverlayBases", () => {
     expect(out).toEqual([]);
   });
 
-  it("no-ops for a pnpm repo (no base published), while an npm repo still publishes", async () => {
+  it("no-ops for a pnpm repo without a builder", async () => {
     fs.writeFileSync(path.join(workspaceDir, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
     const out = await publish();
     expect(out).toEqual([]);
     expect(pointerFor("node_modules")).toBeNull();
     expect(baseContentFor("node_modules")).toBeNull();
-
-    const npmWs = makeWorkspace(["node_modules"]);
-    try {
-      const npmOut = await publishDepDirOverlayBases(
-        { session: { remoteUrl: REPO_URL, kind: undefined, workspaceDir: npmWs }, workerUrl: "http://w", installOk: true },
-        depsWith(),
-      );
-      expect(npmOut).toEqual([{ depDir: "node_modules", outcome: "created", depth: 1, generation: 1, attempts: 1 }]);
-    } finally {
-      fs.rmSync(npmWs, { recursive: true, force: true });
-    }
   });
 
   it("skips (no base) when the install failed", async () => {

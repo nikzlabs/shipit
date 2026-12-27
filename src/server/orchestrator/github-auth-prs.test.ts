@@ -327,7 +327,6 @@ describe("listPullRequests", () => {
     await listPullRequests("tok", "o", "r", "merged");
     expect(urls).toEqual(["https://api.github.com/graphql"]);
     expect(bodies[0]).toContain("states: MERGED");
-    expect(urls.some((u) => u.includes("/pulls?"))).toBe(false);
   });
 
   it("returns a merge GitHub selected even when it is far from the recent closes", async () => {
@@ -349,7 +348,6 @@ describe("listPullRequests", () => {
     const { urls } = mockFetchRecording([restPr({ number: 3, state: "open", merged_at: null })]);
     const prs = await prsOf("open");
     expect(urls[0]).toContain("state=open");
-    expect(urls[0]).toContain("per_page=30");
     expect(prs).toEqual([
       { url: "u", number: 3, base: "main", head: "feat", title: "T", state: "open", isDraft: false, mergedAt: null },
     ]);

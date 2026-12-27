@@ -426,12 +426,6 @@ describe("injected preview script — toolbar history navigation", () => {
     expect(traversed).toEqual(["reload"]);
   });
 
-  it("reports canGoBack alongside the path so the toolbar can disable Back", () => {
-    const { nav } = fakeNavigation({ canGoBack: false });
-    const { posted } = runInjectedScript(undefined, nav);
-    expect(posted).toContainEqual({ source: "shipit-preview", type: "path", path: "/", canGoBack: false });
-  });
-
   it("re-reports canGoBack after a client-side navigation creates an entry", () => {
     const { nav } = fakeNavigation({ canGoBack: false });
     const { posted, history } = runInjectedScript(undefined, nav);

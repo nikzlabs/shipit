@@ -134,10 +134,6 @@ describe("verifyExplicitSelection — honoured or refused, never re-resolved", (
     expect(noMode?.ok).toBe(false);
     expect(noService?.ok).toBe(false);
   });
-
-  it("treats NEITHER field as the legacy shape, not as an error", () => {
-    expect(modelSelectionFrom("x", undefined, undefined)).toBeUndefined();
-  });
 });
 
 describe("conformSelectionToAgent — what a harness switch moves", () => {

@@ -96,23 +96,14 @@ describe("GitHubAuthManager", () => {
   });
 
   describe("setToken", () => {
-    it("rejects empty token", async () => {
+    it.each(["", "   "])("rejects the blank token %j", async (token) => {
       const mgr = new GitHubAuthManager(tmpDir, credentialStore);
       const failedHandler = vi.fn();
       mgr.on("auth_failed", failedHandler);
 
-      const result = await mgr.setToken("");
+      const result = await mgr.setToken(token);
       expect(result).toBe(false);
       expect(failedHandler).toHaveBeenCalledWith("Token cannot be empty");
-    });
-
-    it("rejects whitespace-only token", async () => {
-      const mgr = new GitHubAuthManager(tmpDir, credentialStore);
-      const failedHandler = vi.fn();
-      mgr.on("auth_failed", failedHandler);
-
-      const result = await mgr.setToken("   ");
-      expect(result).toBe(false);
     });
 
     it("sets global git identity with display name on success", async () => {
