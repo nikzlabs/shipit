@@ -168,6 +168,16 @@ export function workflowAppliesToPr(
   );
 }
 
+/** GitHub's rule for `branches` and `paths`: the last pattern that matches decides, and `!` excludes. */
+export function patternsInclude(patterns: string[], matches: (pattern: string) => boolean): boolean {
+  let included = false;
+  for (const pattern of patterns) {
+    const negated = pattern.startsWith("!");
+    if (matches(negated ? pattern.slice(1) : pattern)) included = !negated;
+  }
+  return included;
+}
+
 function eventBranchApplies(event: ParsedWorkflowEvent, ctx: PrTriggerContext): boolean {
   if (event.tagsOnly) return false;
 
@@ -175,7 +185,7 @@ function eventBranchApplies(event: ParsedWorkflowEvent, ctx: PrTriggerContext): 
   if (!ref) return true;
 
   if (event.branchesInclude.length > 0) {
-    if (!event.branchesInclude.some((p) => globToRegex(p).test(ref))) return false;
+    if (!patternsInclude(event.branchesInclude, (p) => globToRegex(p).test(ref))) return false;
   }
   if (event.branchesIgnore.length > 0) {
     if (event.branchesIgnore.some((p) => globToRegex(p).test(ref))) return false;
@@ -187,11 +197,10 @@ function eventPathsApply(event: ParsedWorkflowEvent, files: string[]): boolean {
   if (event.pathsInclude.length === 0 && event.pathsIgnore.length === 0) return true;
   if (files.length === 0) return true;
 
-  const includeRegexes = event.pathsInclude.map(globToRegex);
   const ignoreRegexes = event.pathsIgnore.map(globToRegex);
   for (const file of files) {
     const matchesInclude =
-      includeRegexes.length === 0 || includeRegexes.some((r) => r.test(file));
+      event.pathsInclude.length === 0 || patternsInclude(event.pathsInclude, (p) => globToRegex(p).test(file));
     if (!matchesInclude) continue;
     if (ignoreRegexes.some((r) => r.test(file))) continue;
     return true;

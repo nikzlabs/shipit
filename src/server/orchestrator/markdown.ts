@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { parse as parseYaml } from "yaml";
 
 import { parseIssuePointers } from "../shared/doc-issue-pointers.js";
 import { compareDocsByRecency } from "../shared/doc-sort.js";
@@ -28,20 +29,22 @@ function parseFrontmatterFields(
 
   const issues = parseIssuePointers(fm);
 
-  let title: string | undefined;
-  const titleMatch = /^title:\s*(.+)$/m.exec(fm);
-  if (titleMatch) {
-    title = titleMatch[1].trim();
-  }
+  return {
+    issues: issues.length > 0 ? issues : undefined,
+    title: textField(/^title:(.*)$/m.exec(fm)?.[1]),
+    description: textField(/^description:(.*)$/m.exec(fm)?.[1]),
+  };
+}
 
-  let description: string | undefined;
-  const descriptionMatch = /^description:\s*(.+)$/m.exec(fm);
-  if (descriptionMatch) {
-    const raw = descriptionMatch[1].trim();
-    if (raw.length > 0) description = raw;
+function textField(raw = ""): string | undefined {
+  const value = raw.trim();
+  if (!/^["']/.test(value)) return value || undefined;
+  try {
+    const parsed: unknown = parseYaml(value);
+    return typeof parsed === "string" ? parsed.trim() || undefined : value;
+  } catch {
+    return value;
   }
-
-  return { issues: issues.length > 0 ? issues : undefined, title, description };
 }
 
 const GENERIC_FILENAMES = new Set(["plan", "checklist", "readme", "index"]);

@@ -1,5 +1,6 @@
 import { parse as parseYaml } from "yaml";
 import type { GitManager } from "../shared/git.js";
+import { globToRegex, patternsInclude } from "./workflow-loader.js";
 
 const WORKFLOW_PATH = ".github/workflows/release.yml";
 
@@ -29,8 +30,8 @@ function pushFiresForBranch(onNode: unknown, branch: string): boolean {
   const p = push as Record<string, unknown>;
   const branches = normalizePatterns(p.branches);
   const branchesIgnore = normalizePatterns(p["branches-ignore"]);
-  if (branches) return branches.some((pat) => matchRef(pat, branch));
-  if (branchesIgnore) return !branchesIgnore.some((pat) => matchRef(pat, branch));
+  if (branches) return patternsInclude(branches, (pat) => globToRegex(pat).test(branch));
+  if (branchesIgnore) return !branchesIgnore.some((pat) => globToRegex(pat).test(branch));
   // A tag filter without a branch filter excludes branch pushes.
   if ("tags" in p || "tags-ignore" in p) return false;
   return true;
@@ -40,32 +41,6 @@ function normalizePatterns(v: unknown): string[] | null {
   if (typeof v === "string") return [v];
   if (Array.isArray(v)) return v.filter((x): x is string => typeof x === "string");
   return null;
-}
-
-function matchRef(pattern: string, ref: string): boolean {
-  if (pattern === ref) return true;
-  if (!/[*?]/.test(pattern)) return false;
-  return globToRegExp(pattern).test(ref);
-}
-
-function globToRegExp(pattern: string): RegExp {
-  let out = "";
-  for (let i = 0; i < pattern.length; i++) {
-    const c = pattern[i];
-    if (c === "*") {
-      if (pattern[i + 1] === "*") {
-        out += ".*";
-        i++;
-      } else {
-        out += "[^/]*";
-      }
-    } else if (c === "?") {
-      out += "[^/]";
-    } else {
-      out += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-    }
-  }
-  return new RegExp(`^${out}$`);
 }
 
 /** The warning when a merge will not publish, else null. The caller must fetch first: Actions uses the pushed branch's workflow. */
@@ -93,7 +68,7 @@ export function yamlPublishesAuthoredNotes(yamlText: string | null): boolean {
 
 function buildWarning(branch: string, workflowPresent: boolean): string {
   const cause = workflowPresent
-    ? `the \`.github/workflows/release.yml\` on \`${branch}\` has no \`push\` trigger for \`${branch}\` (it's the legacy tag-triggered workflow)`
+    ? `the \`.github/workflows/release.yml\` on \`${branch}\` has no \`push\` trigger for \`${branch}\` (it's the legacy tag-triggered workflow, or its branch filter leaves the branch out)`
     : `\`${branch}\` has no \`.github/workflows/release.yml\``;
   return [
     `⚠ Merging into \`${branch}\` will NOT auto-publish a release: ${cause}.`,

@@ -441,6 +441,12 @@ describe("prStatusEqual conversation comparison (docs/133)", () => {
     expect(prStatusEqual(ready, draft)).toBe(false);
   });
 
+  it("detects a change of the base branch", () => {
+    const onMain = parsePrNode(makeGraphQLPrNode({ baseRefName: "main" }) as never, "s1");
+    const onRelease = parsePrNode(makeGraphQLPrNode({ baseRefName: "release" }) as never, "s1");
+    expect(prStatusEqual(onMain, onRelease)).toBe(false);
+  });
+
   it("treats both-undefined conversation as equal", () => {
     const a = parsePrNode(makeGraphQLPrNode() as never, "s1");
     const b = parsePrNode(makeGraphQLPrNode() as never, "s1");

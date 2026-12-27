@@ -55,7 +55,13 @@ export function buildAgentRuntime(deps: BuildAgentRuntimeDeps): AgentRuntime {
           }
         : {}),
     })],
-    ["codex", new codex.CodexLimitsProvider({ codexAuthManager: deps.codexAuthManager })],
+    ["codex", new codex.CodexLimitsProvider({
+      codexAuthManager: deps.codexAuthManager,
+      credentialDirForRoute: (routeId) =>
+        deps.providerAccountManager?.get("openai", routeId)
+          ? deps.providerAccountManager.resolveCredentialRoot("codex", routeId)
+          : undefined,
+    })],
   ]);
 
   const runParamsPreps = new Map<AgentId, PrepareRunParamsFn>([

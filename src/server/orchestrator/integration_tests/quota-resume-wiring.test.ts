@@ -27,6 +27,7 @@ const captured = vi.hoisted(() => ({
   jobs: [] as { quotaContinuation?: unknown }[],
   consult: [] as { quotaContinuation?: unknown }[],
   started: [] as unknown[],
+  spawn: [] as { ensureAgentTokenFresh?: unknown }[],
 }));
 
 vi.mock("../turn-executor.js", async () => {
@@ -88,9 +89,10 @@ vi.mock("../services/sub-agent.js", async () => {
   return {
     ...real,
     runSubAgent: async (
-      deps: { deliverConsultResult?: (req: unknown) => Promise<unknown> },
+      deps: { deliverConsultResult?: (req: unknown) => Promise<unknown>; ensureAgentTokenFresh?: unknown },
       sessionId: string,
     ) => {
+      captured.spawn.push(deps);
       const card = { cardId: "c1", spawnId: "s1", subAgentId: "codex", status: "success", createdAt: "" };
       await deps.deliverConsultResult?.({ sessionId, card: card as SubAgentConsultCard, originatingTurnEpoch: 0 });
       return { ok: true };
@@ -188,5 +190,16 @@ describe("Integration: every automatic wake can hand a quota refusal to the quot
     expect(captured.consult.at(-1)?.quotaContinuation).toBe(manager);
 
     turn.finish("turn-one");
+  });
+
+  // Optional in the same way: without it, a consult on an expired account token fails instead of renewing it.
+  it("passes the token renewal to a one-shot consult", async () => {
+    const spawn = await app.inject({
+      method: "POST",
+      url: "/api/sessions/any-session/agent/spawn",
+      payload: { role: "reviewer", prompt: "review this", depth: 0 },
+    });
+    expect(spawn.statusCode).toBe(200);
+    expect(captured.spawn.at(-1)?.ensureAgentTokenFresh).toBeTypeOf("function");
   });
 });

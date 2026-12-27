@@ -201,6 +201,17 @@ describe("adoptEnvCredentials", () => {
       expect(next.listCredentialRoutes("anthropic", "sub").map((r) => r.id)).toEqual(["cred_seeded"]);
     });
 
+    it("adopts a rotated value although a stored credential holds the previous one", () => {
+      adoptEnvCredentials(store, { ANTHROPIC_AUTH_TOKEN: "old" });
+      storeRoute("mine", "sub", "old");
+
+      const result = adoptEnvCredentials(store, { ANTHROPIC_AUTH_TOKEN: "new" });
+
+      expect(result).toMatchObject({ rotated: ["ANTHROPIC_AUTH_TOKEN"], alreadyStored: [] });
+      expect(store.getCredentialSecret("claude-env-oauth")).toBe("new");
+      expect(store.getCredentialSecret("mine")).toBe("old");
+    });
+
     it("keeps a duplicate the user has renamed, because it is theirs now", () => {
       adoptEnvCredentials(store, { ANTHROPIC_AUTH_TOKEN: "token-shared" });
       const adoptedRow = store.getCredentialRoute("claude-env-oauth")!;

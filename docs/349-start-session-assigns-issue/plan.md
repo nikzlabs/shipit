@@ -79,8 +79,7 @@ coordinates others can be attached to issues that it does not work on. The start
 give-back record their comments with `noteAgentComment`, so that they wake no session;
 `IssueLifecycleDeps.issueTriggers` is not optional, so that no caller can leave it out.
 
-Not covered: removing a repository archives its sessions without the question, and a
-GitHub issue that was closed as not planned comes back closed as completed.
+Not covered: removing a repository archives its sessions without the question.
 
 ## Setting (req 6)
 

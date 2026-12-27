@@ -185,6 +185,18 @@ describe("the flow's terminal states", () => {
     expect(mgr2.getActiveAccountId()).toBeNull();
   });
 
+  it("reports a spawn that fails once, with its cause", () => {
+    const { proc, spawnFn } = makeSpawn();
+    const mgr = new XaiAuthManager({ spawn: spawnFn });
+    const failed = vi.fn();
+    mgr.on("failed", failed);
+    mgr.start({ accountId: "acct_1", credentialDir: "/nonexistent" });
+    proc.emit("error", new Error("spawn ENOENT"));
+    proc.emit("close", -2);
+    expect(failed.mock.calls).toEqual([[{ reason: "error", message: "spawn ENOENT" }]]);
+    expect(mgr.getActiveAccountId()).toBeNull();
+  });
+
   it("times out and kills the CLI so it cannot poll forever", async () => {
     vi.useFakeTimers();
     const { proc, spawnFn } = makeSpawn();

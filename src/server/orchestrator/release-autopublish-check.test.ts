@@ -59,6 +59,13 @@ describe("workflowAutoPublishesOnMerge (pure)", () => {
     expect(workflowAutoPublishesOnMerge(wf, "release/1.0.0/extra")).toBe(true);
   });
 
+  it("honors a ! pattern that excludes the branch", () => {
+    const wf = "on:\n  push:\n    branches: ['**', '!stable', '!release/[0-9]+']\njobs: {}\n";
+    expect(workflowAutoPublishesOnMerge(wf, "stable")).toBe(false);
+    expect(workflowAutoPublishesOnMerge(wf, "release/12")).toBe(false);
+    expect(workflowAutoPublishesOnMerge(wf, "main")).toBe(true);
+  });
+
   it("honors branches-ignore", () => {
     const wf = "on:\n  push:\n    branches-ignore: ['dev']\njobs: {}\n";
     expect(workflowAutoPublishesOnMerge(wf, "stable")).toBe(true);

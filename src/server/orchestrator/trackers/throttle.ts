@@ -15,6 +15,7 @@ export function secondsUntilEpoch(epochSeconds: number | null): number | null {
 
 export function waitPhrase(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined || seconds <= 0) return "a few minutes";
+  if (seconds <= 1) return "1 second";
   if (seconds < 90) return `${Math.ceil(seconds)} seconds`;
   return `${Math.ceil(seconds / 60)} minutes`;
 }

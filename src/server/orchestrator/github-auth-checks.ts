@@ -40,7 +40,7 @@ export async function getCheckStatus(
 ): Promise<{ state: "pending" | "success" | "failure" | "none"; total: number; passed: number; failed: number; pending: number }> {
   let passed = 0, failed = 0, pending = 0;
 
-  const commitUrl = `https://api.github.com/repos/${owner}/${repo}/commits/${ref}`;
+  const commitUrl = `https://api.github.com/repos/${owner}/${repo}/commits/${encodeURIComponent(ref)}`;
   const statuses = await readCheckPages(
     `${commitUrl}/status`, token,
     (body) => (body as { statuses: { state: string }[] }).statuses,

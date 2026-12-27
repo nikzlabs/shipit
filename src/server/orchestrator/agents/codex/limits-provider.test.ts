@@ -1,6 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
 import { CodexLimitsProvider } from "./limits-provider.js";
 import type { CodexAuthManager } from "./auth-manager.js";
+import type { AuthManager } from "../claude/auth-manager.js";
+import type { ProviderAccountManager } from "../../provider-account-manager.js";
+import { buildAgentRuntime } from "../index.js";
 
 const ROUTE = "acct-test";
 
@@ -35,6 +38,24 @@ describe("CodexLimitsProvider (event-fed)", () => {
       weekly: WEEKLY,
       fetchedAt: 42,
     });
+  });
+
+  it("reads the plan of the account whose limits it shows", async () => {
+    const codexAuthManager = {
+      getAccessToken: vi.fn(async (dir?: string) =>
+        ({ token: "tok", source: "file" as const, expiresAt: null, plan: dir === "/accounts/codex/acct-test" ? "Pro" : "Plus" })),
+    };
+    const { limitsProviders } = buildAgentRuntime({
+      authManager: {} as AuthManager,
+      codexAuthManager: codexAuthManager as unknown as CodexAuthManager,
+      providerAccountManager: {
+        get: (serviceId: string, id: string) => (serviceId === "openai" && id === ROUTE ? {} : undefined),
+        resolveCredentialRoot: (agentId: string, id: string) => `/accounts/${agentId}/${id}`,
+      } as unknown as ProviderAccountManager,
+    });
+    const provider = limitsProviders.get("codex") as CodexLimitsProvider;
+    provider.setRateLimits(WINDOW, WEEKLY, ROUTE);
+    expect((await provider.fetch(ROUTE))?.plan).toBe("Pro");
   });
 
   it("renders usage without a plan tier when the token is gone", async () => {

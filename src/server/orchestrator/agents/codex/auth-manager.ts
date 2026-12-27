@@ -381,12 +381,15 @@ export class CodexAuthManager extends EventEmitter<AgentAuthManagerEvents> imple
     proc.stdout?.on("data", (chunk: Buffer) => consume("cli_stdout", chunk));
     proc.stderr?.on("data", (chunk: Buffer) => consume("cli_stderr", chunk));
 
+    // A spawn that fails emits `error` and then `close`; the first one names the cause.
+    let failureReported = false;
     proc.on("error", (err: Error) => {
       if (this.proc !== proc) return;
       const message = this.redacted(err.message);
       console.warn("[codex-auth] Process error:", message);
       this.emitDiagnosticLog("error", "shipit", `The Codex CLI could not be run: ${message}`);
       this.failOnce("error", message);
+      failureReported = true;
     });
 
     proc.on("close", (code) => {
@@ -421,7 +424,7 @@ export class CodexAuthManager extends EventEmitter<AgentAuthManagerEvents> imple
       }
 
       const failMessage = code === 0 ? "credentials file not written" : `codex login exited with code ${code ?? "null"}`;
-      this.emit("failed", { reason: "error", message: failMessage });
+      if (!failureReported) this.emit("failed", { reason: "error", message: failMessage });
       this.clearActiveScope();
     });
 

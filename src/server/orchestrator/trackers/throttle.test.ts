@@ -41,6 +41,7 @@ describe("secondsUntilEpoch", () => {
 
 describe("waitPhrase", () => {
   it("renders seconds below 90 and rounds up to minutes above", () => {
+    expect(waitPhrase(1)).toBe("1 second");
     expect(waitPhrase(45)).toBe("45 seconds");
     expect(waitPhrase(89)).toBe("89 seconds");
     expect(waitPhrase(90)).toBe("2 minutes");

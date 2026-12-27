@@ -1088,6 +1088,17 @@ describe("issue write services (docs/177)", () => {
     expect(out.content?.status?.to).toBeTruthy();
   });
 
+  it("status: undo closes a GitHub issue as not planned again", async () => {
+    const reopen = ghFetch({ issue: { state: "closed", state_reason: "not_planned" } });
+    const { undo } = await setIssueStatusForTracker(store, "github", "42", "open", reopen, GH);
+    expect(undo).toMatchObject({ kind: "status", previousStatus: "Closed" });
+
+    const fetchImpl = ghFetch();
+    await undoIssueWrite(store, { tracker: "github", issueId: "42", undo }, fetchImpl, GH);
+    const patch = fetchImpl.mock.calls.find(([, i]) => i?.method === "PATCH")!;
+    expect(JSON.parse(patch[1]?.body as string)).toEqual({ state: "closed", state_reason: "not_planned" });
+  });
+
   it("assignee: snapshots the prior internal id (login), not the display name", async () => {
     const out = await setIssueAssigneeForTracker(store, "github", "42", "bob", ghFetch(), GH);
     expect(out.undo).toEqual({ kind: "assignee", previousAssigneeId: "alice" });

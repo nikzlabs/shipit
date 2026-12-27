@@ -89,7 +89,7 @@ export function adoptEnvCredentials(
       const twin = credentialStore
         .listCredentialRoutes(mode.serviceId, mode.billingMode)
         .find((r) => r.id !== routeId && r.via === "string"
-          && credentialStore.getCredentialSecret(r.id) === stored);
+          && credentialStore.getCredentialSecret(r.id) === value);
       if (twin) {
         credentialStore.deleteCredentialRoute(routeId);
         result.alreadyStored.push(mode.storageEnv);

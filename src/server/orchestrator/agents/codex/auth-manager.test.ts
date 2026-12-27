@@ -215,6 +215,18 @@ describe("CodexAuthManager / startDeviceFlow", () => {
     expect(events[0]?.message).toBe("ENOENT");
   });
 
+  it("reports a spawn that fails once, with its cause", () => {
+    const { proc, spawnFn } = makeSpawn();
+    const mgr = new CodexAuthManager({ spawn: spawnFn, checkAuthFile: () => false });
+    const failed = vi.fn();
+    mgr.on("failed", failed);
+    mgr.start({ accountId: "acct_1", credentialDir: "/nonexistent" });
+    proc.emit("error", new Error("spawn ENOENT"));
+    proc.emit("close", -2);
+    expect(failed.mock.calls).toEqual([[{ reason: "error", message: "spawn ENOENT" }]]);
+    expect(mgr.getActiveAccountId()).toBeNull();
+  });
+
   it("does nothing when called twice in a row", () => {
     const { spawnFn, calls } = makeSpawn();
     const mgr = new CodexAuthManager({ spawn: spawnFn, checkAuthFile: () => false });

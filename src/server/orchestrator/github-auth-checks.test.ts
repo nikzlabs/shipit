@@ -28,6 +28,16 @@ const read = () => getCheckStatus("token", "owner", "repo", "sha");
 afterEach(() => vi.unstubAllGlobals());
 
 describe("getCheckStatus", () => {
+  it("asks for the whole branch name when it has a # in it", async () => {
+    const fetchMock = mockGitHub({ checks: [PASSED] });
+    await getCheckStatus("token", "owner", "repo", "fix#123");
+    const paths = fetchMock.mock.calls.map(([input]) => new URL(input instanceof Request ? input.url : input).pathname);
+    expect(paths).toEqual([
+      "/repos/owner/repo/commits/fix%23123/status",
+      "/repos/owner/repo/commits/fix%23123/check-runs",
+    ]);
+  });
+
   it("counts a check run that fails on a later page", async () => {
     mockGitHub({ checks: [...Array<Check>(130).fill(PASSED), { status: "completed", conclusion: "failure" }] });
     expect(await read()).toEqual({ state: "failure", total: 131, passed: 130, failed: 1, pending: 0 });
