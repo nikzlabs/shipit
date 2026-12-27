@@ -597,9 +597,6 @@ export function serverErrorMessage(
 
 /** ShipIt's own footnote for the statuses that have one. */
 export function serverErrorNote(status: number): string | undefined {
-  if (status === 429) {
-    return "This session has reached its per-turn or per-parent spawn cap. See /shipit-docs/sessions.md.";
-  }
   if (status === 401) {
     return "ShipIt was unable to authenticate the request against the orchestrator.";
   }

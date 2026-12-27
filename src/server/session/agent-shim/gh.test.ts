@@ -169,6 +169,8 @@ describe("runShim — allowlist", () => {
     const out = await run(["pr", "checkout"]);
     expect(out.exitCode).not.toBe(0);
     expect(out.stderr).toContain("Unsupported gh pr subcommand");
+    expect((await run(["pr", "constructor"])).stderr).toContain("Unsupported gh pr subcommand");
+    expect((await run(["constructor", "x"])).stderr).toContain("Unknown gh subcommand");
   });
 
   it("rejects --web on pr create and pr view", async () => {
@@ -970,6 +972,17 @@ describe("gh pr list", () => {
   });
 });
 
+describe("PR number of the current branch", () => {
+  it("reports why the lookup failed instead of saying there is no PR", async () => {
+    const out = await run(["pr", "merge"], {
+      "GET /agent-ops/pr/status": { status: 500, body: { error: "orchestrator restarting" } },
+    });
+    expect(out.exitCode).toBe(1);
+    expect(out.stderr).toContain("orchestrator restarting");
+    expect(out.stderr).not.toContain("No open PR");
+  });
+});
+
 describe("gh pr status", () => {
   it("reports 'No PR' when broker returns null", async () => {
     const out = await run(["pr", "status"], {
@@ -1317,6 +1330,12 @@ describe("gh run rerun", () => {
     const job = await run(["run", "rerun", "42", "--job", "build"]);
     expect(job.exitCode).not.toBe(0);
     expect(job.stderr).toContain("--failed");
+    for (const flag of ["--job=false", "--job=123"]) {
+      const valued = await run(["run", "rerun", "42", flag]);
+      expect(valued.exitCode).toBe(2);
+      expect(valued.stderr).toContain("--failed");
+      expect(valued.calls).toEqual([]);
+    }
     const debug = await run(["run", "rerun", "42", "--debug"]);
     expect(debug.exitCode).not.toBe(0);
     expect(debug.stderr).toContain("--log-failed");

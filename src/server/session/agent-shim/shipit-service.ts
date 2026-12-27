@@ -217,7 +217,9 @@ async function runLongMutation(
 
   const row = toRow({ ...res.body, name: asString(res.body.name) || name });
   if (parsed.booleans.has("json")) {
-    success(deps.io, JSON.stringify(row, null, 2));
+    deps.io.stdout(`${JSON.stringify(row, null, 2)}\n`);
+    deps.io.exit(row.status === "error" ? 2 : 0);
+    return;
   }
   if (row.status === "error") {
     fail(
@@ -281,6 +283,7 @@ export async function handleServiceLogs(args: string[], deps: RunDeps): Promise<
   const logs = asString(res.body.logs);
   if (parsed.booleans.has("json")) {
     success(deps.io, JSON.stringify({ name, logs }, null, 2));
+    return;
   }
   success(deps.io, logs.trim().length > 0 ? logs : `(no logs for ${name})`);
 }

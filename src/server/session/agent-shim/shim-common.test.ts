@@ -191,6 +191,7 @@ describe("applyJq", () => {
 
   it("renders missing fields, null, and containers like jq -r", () => {
     expect(jqValues({ a: 1 }, ".missing")).toEqual(["null"]);
+    expect(jqValues({ a: 1 }, ".constructor")).toEqual(["null"]);
     expect(jqValues({ a: null }, ".a")).toEqual(["null"]);
     expect(jqValues({ a: { b: 1 } }, ".a")).toEqual([`{"b":1}`]);
   });

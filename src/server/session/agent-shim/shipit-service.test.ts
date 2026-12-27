@@ -1,6 +1,7 @@
 
 import { describe, it, expect } from "vitest";
 import { makeRunner, type MockResponse } from "./shim-test-helpers.js";
+import { runShim } from "./shipit.js";
 
 const LIST_RESPONSE: MockResponse = {
   status: 200,
@@ -295,6 +296,27 @@ describe("shipit service start", () => {
   });
 });
 
+
+describe("shipit service --json", () => {
+  // The real exit returns before the process ends, so a missing `return` prints twice.
+  it.each([
+    { args: ["start", "web"], body: { name: "web", status: "running" }, code: 0 },
+    { args: ["restart", "web"], body: { name: "web", status: "error", error: "exit 127" }, code: 2 },
+    { args: ["logs", "web"], body: { name: "web", logs: "line" }, code: 0 },
+  ])("prints one JSON document and exits once: $args.0", async ({ args, body, code }) => {
+    let stdout = "";
+    let stderr = "";
+    const exits: number[] = [];
+    await runShim(["service", ...args, "--json"], {
+      stdout: (text) => { stdout += text; },
+      stderr: (text) => { stderr += text; },
+      exit: (exitCode) => { exits.push(exitCode); },
+    }, {}, async () => ({ status: 200, body }));
+    expect(JSON.parse(stdout)).toMatchObject(body);
+    expect(stderr).toBe("");
+    expect(exits).toEqual([code]);
+  });
+});
 
 describe("shipit service stop", () => {
   it("stops a service on the bounded transport", async () => {

@@ -723,6 +723,9 @@ async function resolvePrNumber(
     fail(deps.io, "PR number is required.");
   }
   const res = await deps.call("GET", `/agent-ops/pr/status${targetQuery(deps, opts.repo)}`, undefined, deps.env);
+  if (res.status < 200 || res.status >= 300) {
+    fail(deps.io, formatError(res, "Failed to look up the PR for the current branch"), 1);
+  }
   const pr = res.body.pr as Record<string, unknown> | null;
   if (!pr || typeof pr.number !== "number") {
     fail(deps.io, "No open PR for the current branch — pass a PR number explicitly.");
@@ -875,14 +878,15 @@ async function handleRunRerun(args: string[], deps: RunDeps): Promise<void> {
       "-j": "job", "--job": "job",
     },
   });
+  // Read from the arguments: `--job=false` leaves the switch off, and would re-run every job.
+  if (parsed.booleans.has("job") || args.some((arg) => arg.startsWith("--job="))) {
+    fail(deps.io, "ShipIt's gh shim does not support --job. Use --failed to re-run the failed jobs, or omit it to re-run the whole run.");
+  }
   if (parsed.unsupported.length > 0) {
     fail(deps.io, `Unsupported flag for gh run rerun: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
   }
   if (parsed.booleans.has("debug")) {
     fail(deps.io, "ShipIt's gh shim does not support --debug (re-run with debug logging). Re-run without it and read the logs with gh run view --log-failed.");
-  }
-  if (parsed.booleans.has("job")) {
-    fail(deps.io, "ShipIt's gh shim does not support --job. Use --failed to re-run the failed jobs, or omit it to re-run the whole run.");
   }
 
   if (parsed.positional.length > 1) {
@@ -1071,7 +1075,7 @@ export async function runShim(
     fail(io, `${SHIM_NAME} only supports a subset of pull-request and workflow-run operations.\nTried: gh ${command}\nSee /shipit-docs/github.md for the full list.`);
   }
 
-  const group = COMMAND_GROUPS[command];
+  const group = Object.hasOwn(COMMAND_GROUPS, command) ? COMMAND_GROUPS[command] : undefined;
   if (!group) {
     fail(io, `Unknown gh subcommand: ${command}\n${REJECTED_HELP}`);
   }
@@ -1082,7 +1086,7 @@ export async function runShim(
     return;
   }
 
-  const handler = group[sub];
+  const handler = Object.hasOwn(group, sub) ? group[sub] : undefined;
   if (!handler) {
     fail(io, `Unsupported gh ${command} subcommand: ${sub}\n${REJECTED_HELP}`);
   }

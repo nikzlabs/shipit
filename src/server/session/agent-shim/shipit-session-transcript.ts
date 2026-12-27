@@ -16,13 +16,13 @@ const RENDERED_FIELDS = new Set([
 
 // A line break that is not `\n`, a terminal control code, or a text-direction mark can make
 // text look as if it were at another place than where it is printed.
-function visible(text: string): string {
+export function visible(text: string): string {
   return text
     .replace(/\r\n?|[\u0085\u2028\u2029]/g, "\n")
     .replace(/[^\P{Cc}\n\t]|[\u202a-\u202e\u2066-\u2069]/gu, (c) => `\\u{${c.codePointAt(0)?.toString(16) ?? "?"}}`);
 }
 
-function oneLine(text: string): string {
+export function oneLine(text: string): string {
   return visible(text).replace(/\s+/g, " ").trim();
 }
 

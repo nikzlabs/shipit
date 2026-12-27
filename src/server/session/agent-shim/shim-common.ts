@@ -43,7 +43,8 @@ export function parseFlags(args: string[], spec: FlagSpec): ParsedFlags {
       token = token.slice(0, eq);
     }
 
-    if (token in valueSpec) {
+    // Not `in`: a word such as "constructor" is a key of every plain object.
+    if (Object.hasOwn(valueSpec, token)) {
       const key = valueSpec[token];
       if (inlineValue !== undefined) {
         out.values[key] = inlineValue;
@@ -59,7 +60,7 @@ export function parseFlags(args: string[], spec: FlagSpec): ParsedFlags {
       continue;
     }
 
-    if (token in arraySpec) {
+    if (Object.hasOwn(arraySpec, token)) {
       const key = arraySpec[token];
       const target = (out.arrays[key] ??= []);
       if (inlineValue !== undefined) {
@@ -76,8 +77,10 @@ export function parseFlags(args: string[], spec: FlagSpec): ParsedFlags {
       continue;
     }
 
-    if (token in booleanSpec) {
-      out.booleans.add(booleanSpec[token]);
+    if (Object.hasOwn(booleanSpec, token)) {
+      if (inlineValue === undefined || inlineValue === "true") out.booleans.add(booleanSpec[token]);
+      else if (inlineValue === "false") out.booleans.delete(booleanSpec[token]);
+      else out.unsupported.push(arg);
       continue;
     }
 
@@ -314,7 +317,7 @@ export function applyJq(value: unknown, expr: string): JqResult {
         if (Array.isArray(v) || typeof v !== "object") {
           return { ok: false, kind: "evaluation", message: `cannot index ${jqTypeName(v)} with "${step.name}"` };
         }
-        next.push((v as Record<string, unknown>)[step.name] ?? null);
+        next.push(Object.hasOwn(v, step.name) ? (v as Record<string, unknown>)[step.name] ?? null : null);
       } else if (step.kind === "index") {
         if (v === null || v === undefined) { next.push(null); continue; }
         if (!Array.isArray(v)) {
