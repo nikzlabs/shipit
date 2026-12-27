@@ -20,8 +20,19 @@ function git(cwd: string, args: string): string {
     .trim();
 }
 
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
+
+function makeTempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  dirs.push(dir);
+  return dir;
+}
+
 function makeRepo(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-lfs-"));
+  const dir = makeTempDir("shipit-lfs-");
   git(dir, "init --initial-branch=main");
   git(dir, 'config user.email "t@example.com"');
   git(dir, 'config user.name "Test"');
@@ -42,24 +53,15 @@ function writeFile(dir: string, relPath: string, content: string): void {
 const LFS_ATTRS = "*.png filter=lfs diff=lfs merge=lfs -text\n";
 
 describe("repoDeclaresLfs", () => {
-  const dirs: string[] = [];
-  function track(d: string): string {
-    dirs.push(d);
-    return d;
-  }
-  afterEach(() => {
-    for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
-  });
-
   it("detects LFS filters in a root .gitattributes", async () => {
-    const dir = track(makeRepo());
+    const dir = makeRepo();
     writeFile(dir, ".gitattributes", LFS_ATTRS);
     commitAll(dir, "add lfs attrs");
     expect(await repoDeclaresLfs(dir)).toBe(true);
   });
 
   it("detects LFS filters in a nested .gitattributes", async () => {
-    const dir = track(makeRepo());
+    const dir = makeRepo();
     writeFile(dir, "README.md", "# root\n");
     writeFile(dir, "packages/ui/.gitattributes", LFS_ATTRS);
     commitAll(dir, "add nested lfs attrs");
@@ -67,36 +69,31 @@ describe("repoDeclaresLfs", () => {
   });
 
   it("returns false for a .gitattributes with no LFS filters", async () => {
-    const dir = track(makeRepo());
+    const dir = makeRepo();
     writeFile(dir, ".gitattributes", "* text=auto\n*.sh eol=lf\n");
     commitAll(dir, "add plain attrs");
     expect(await repoDeclaresLfs(dir)).toBe(false);
   });
 
   it("returns false for a repo with no .gitattributes at all", async () => {
-    const dir = track(makeRepo());
+    const dir = makeRepo();
     writeFile(dir, "index.js", "console.log(1);\n");
     commitAll(dir, "initial");
     expect(await repoDeclaresLfs(dir)).toBe(false);
   });
 
   it("returns false (not a throw) on an unborn HEAD", async () => {
-    const dir = track(makeRepo());
+    const dir = makeRepo();
     await expect(repoDeclaresLfs(dir)).resolves.toBe(false);
   });
 
   it("returns false (not a throw) outside a git repo", async () => {
-    const dir = track(fs.mkdtempSync(path.join(os.tmpdir(), "shipit-lfs-plain-")));
+    const dir = makeTempDir("shipit-lfs-plain-");
     await expect(repoDeclaresLfs(dir)).resolves.toBe(false);
   });
 });
 
 describe("materializeLfsContent", () => {
-  const dirs: string[] = [];
-  function track(d: string): string {
-    dirs.push(d);
-    return d;
-  }
   let savedMode: string | undefined;
 
   beforeEach(() => {
@@ -106,18 +103,17 @@ describe("materializeLfsContent", () => {
   afterEach(() => {
     if (savedMode === undefined) delete process.env.SHIPIT_GIT_LFS;
     else process.env.SHIPIT_GIT_LFS = savedMode;
-    for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
   });
 
   function lfsRepo(): string {
-    const dir = track(makeRepo());
+    const dir = makeRepo();
     writeFile(dir, ".gitattributes", LFS_ATTRS);
     commitAll(dir, "add lfs attrs");
     return dir;
   }
 
   it("short-circuits on a non-LFS repo without touching git-lfs", async () => {
-    const dir = track(makeRepo());
+    const dir = makeRepo();
     writeFile(dir, "index.js", "console.log(1);\n");
     commitAll(dir, "initial");
     const result = await materializeLfsContent(dir, {
@@ -318,17 +314,8 @@ describe("buildLfsUnresolvedAgentNotice", () => {
 });
 
 describe("materializeLfsWithWarning", () => {
-  const dirs: string[] = [];
-  function track(d: string): string {
-    dirs.push(d);
-    return d;
-  }
-  afterEach(() => {
-    for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
-  });
-
   it("forwards the warning prefixed with the repo label", async () => {
-    const dir = track(makeRepo());
+    const dir = makeRepo();
     writeFile(dir, ".gitattributes", LFS_ATTRS);
     commitAll(dir, "add lfs attrs");
     const warnings: string[] = [];
@@ -342,7 +329,7 @@ describe("materializeLfsWithWarning", () => {
   });
 
   it("stays silent when there is nothing to warn about", async () => {
-    const dir = track(makeRepo());
+    const dir = makeRepo();
     writeFile(dir, "index.js", "console.log(1);\n");
     commitAll(dir, "initial");
     const warnings: string[] = [];
@@ -364,12 +351,7 @@ describe("materializeLfsWithWarning", () => {
 });
 
 describe("restoreLfsAfterTreeRewrite (nikzlabs/shipit#2349)", () => {
-  const dirs: string[] = [];
-  afterEach(() => {
-    for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
-    dirs.length = 0;
-    resetGitLfsAvailabilityCache();
-  });
+  afterEach(() => resetGitLfsAvailabilityCache());
 
   const ASSET_V1 = "A".repeat(4096);
   const ASSET_V2 = "B".repeat(8192);
@@ -377,7 +359,6 @@ describe("restoreLfsAfterTreeRewrite (nikzlabs/shipit#2349)", () => {
 
   function makeLfsOrigin(): string {
     const dir = makeRepo();
-    dirs.push(dir);
     git(dir, "lfs install --local");
     writeFile(dir, ".gitattributes", "*.bin filter=lfs diff=lfs merge=lfs -text\n");
     writeFile(dir, "asset.bin", ASSET_V1);
@@ -389,8 +370,7 @@ describe("restoreLfsAfterTreeRewrite (nikzlabs/shipit#2349)", () => {
   }
 
   function makeSkipSmudgeClone(origin: string): string {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-lfs-clone-"));
-    dirs.push(dir);
+    const dir = makeTempDir("shipit-lfs-clone-");
     const skipSmudge = `-c filter.lfs.smudge="git-lfs smudge --skip -- %f" -c filter.lfs.process="git-lfs filter-process --skip"`;
     execSync(`git ${skipSmudge} clone --quiet --local ${origin} ${dir}`, { stdio: ["ignore", "pipe", "ignore"] });
     git(dir, 'config user.email "t@example.com"');
@@ -517,7 +497,6 @@ describe("restoreLfsAfterTreeRewrite (nikzlabs/shipit#2349)", () => {
 
   it("costs one grep and says nothing on a repo that doesn't use LFS", async () => {
     const dir = makeRepo();
-    dirs.push(dir);
     writeFile(dir, "index.js", "console.log(1);\n");
     commitAll(dir, "initial");
     const warnings: string[] = [];

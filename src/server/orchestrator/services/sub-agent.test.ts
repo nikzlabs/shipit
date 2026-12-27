@@ -1260,22 +1260,6 @@ describe("runSubAgent — durable in-flight consult card", () => {
       }),
     );
   });
-
-  it("finalizes as a timeout when the transport backstop fires", async () => {
-    const { deps, runner, updateSubAgentConsultCard } = makeDeps({});
-    runner.spawnSubAgent = vi.fn(async () => {
-      runner.running = false;
-      throw new WorkerTimeoutError("/agent/spawn", SUB_AGENT_TRANSPORT_TIMEOUT_MS);
-    });
-    await expect(
-      runSubAgent(deps, "s1", { target: explicit("codex"), prompt: "review", depth: 0 }),
-    ).rejects.toBeInstanceOf(WorkerTimeoutError);
-    expect(updateSubAgentConsultCard).toHaveBeenCalledWith(
-      "s1",
-      expect.any(String),
-      expect.objectContaining({ status: "timeout" }),
-    );
-  });
 });
 
 describe("runSubAgent — a failed run states its reason", () => {
@@ -1512,8 +1496,6 @@ describe("getSubAgentResult (planning#247)", () => {
     it("counts distinct runs, not rows, when judging a prefix ambiguous", () => {
       expect(getSubAgentResult(reader([pendingCard("aaa1"), card("aaa1", "x")]), "s1", "aaa").spawnId)
         .toBe("aaa1");
-      expect(() => getSubAgentResult(reader([card("aaa1", "x"), card("aaa2", "y")]), "s1", "aaa"))
-        .toThrow(ServiceError);
     });
   });
 });

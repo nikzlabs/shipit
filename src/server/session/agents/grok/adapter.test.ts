@@ -383,13 +383,6 @@ describe("GrokAdapter — the paths a capture cannot show", () => {
     expect(h.events.filter((e) => e.type === "agent_result")).toHaveLength(0);
   });
 
-  it("does not emit a second result when the CLI exits after one", () => {
-    const h = makeHarness();
-    h.child.emitStdout(capture("tool-tour-grok-4.6.ndjson"));
-    h.child.close(0);
-    expect(h.events.filter((e) => e.type === "agent_result")).toHaveLength(1);
-  });
-
   it("tolerates interleaved non-JSON output without losing the turn", () => {
     const h = makeHarness();
     const lines = capture("tool-tour-grok-4.6.ndjson");
@@ -1024,6 +1017,7 @@ describe("GrokAdapter — compaction (docs/276)", () => {
     });
     expect(compacted[0]).not.toHaveProperty("postTokens");
     expect(compacted[0]).not.toHaveProperty("durationMs");
+    expect(h.events.filter((e) => e.type === "agent_init")).toHaveLength(1);
   });
 
   it("labels an UNSOLICITED mid-turn compaction as auto", () => {
@@ -1035,13 +1029,6 @@ describe("GrokAdapter — compaction (docs/276)", () => {
     expect(compacted).toHaveLength(1);
     expect(compacted[0]).toMatchObject({ trigger: "auto" });
     expect(h.events).not.toContainEqual({ type: "agent_compaction_started", trigger: "manual" });
-  });
-
-  it("still emits agent_init from the same stream — the boundary is not swallowing it", () => {
-    const h = makeHarness({ prompt: "/compact", sessionId: "s-1", compact: true });
-    h.child.emitStdout(capture("compact-boundary-grok-4.20.ndjson"));
-    h.child.close(0);
-    expect(h.events.filter((e) => e.type === "agent_init")).toHaveLength(1);
   });
 
   it("no-ops a mid-turn compact() instead of throwing — there is no resident process", () => {

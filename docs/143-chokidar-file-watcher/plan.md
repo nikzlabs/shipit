@@ -62,8 +62,8 @@ unchanged — `file-tree.ts` and the markdown scanner still import them.
 
 - `src/server/session/file-watcher.ts` — the rewrite.
 - `src/server/session/file-watcher.test.ts` — covers create / modify /
-  delete, debounce + dedup, ignored top-level dirs (`node_modules`, `.git`,
-  `.vibe-chat-history`), ignored files (`.shipit-usage.json`), nested
+  delete, debounce + dedup, ignored top-level dirs (`node_modules`, `.git`),
+  ignored files (`.shipit-usage.json`), nested
   ignored dirs (`packages/app/node_modules`), `stop()` cleanup, idempotent
   `start()`, and subdirectory path reporting.
 - `src/server/session/session-worker.ts` — consumer, unchanged.

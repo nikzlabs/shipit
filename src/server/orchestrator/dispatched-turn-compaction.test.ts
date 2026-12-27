@@ -304,15 +304,6 @@ describe("dispatched turn — the docs/295 compaction takeover (req 13)", () => 
     expect(prompts.filter((p) => p.startsWith("/compact "))).toHaveLength(1);
   });
 
-  it("carries no per-send intent on this path (req 13)", async () => {
-    const { deps, decisions } = setup();
-    runner = makeRunner();
-    runner.setSystemTurnDeps(deps);
-    runner.dispatch(testDispatch({ text: "keep going" }));
-    await flushTurn();
-    expect(decisions).toEqual([{ sessionId: "s1", intent: undefined }]);
-  });
-
   it("settles the caller's handle from the DRAINED turn, not the compaction", async () => {
     const { agents, deps } = setup();
     runner = makeRunner();

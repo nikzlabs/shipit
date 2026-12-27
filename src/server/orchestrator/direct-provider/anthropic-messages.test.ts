@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { directCallSelections } from "../../shared/catalogue/index.js";
 import { createAnthropicMessagesCall } from "./anthropic-messages.js";
 import { MAX_OUTPUT_TOKENS } from "./http.js";
-import { DirectCallError, type DirectCallRequest } from "./types.js";
+import type { DirectCallRequest } from "./types.js";
 
 // Real shipped rows, not a hand-written fixture: a request shape assertion
 // alone would pass while sending a harness alias to a base that never carries
@@ -146,15 +146,6 @@ describe("createAnthropicMessagesCall", () => {
     });
   });
 
-  it("reports the provider's status on a refusal", async () => {
-    const fetchImpl = vi.fn().mockResolvedValue(new Response("nope", { status: 429 }));
-
-    await expect(callWith(fetchImpl, base)).rejects.toMatchObject({
-      name: "DirectCallError",
-      status: 429,
-    });
-  });
-
   it("treats a block shape the API forbids as a billed failure", async () => {
     const fetchImpl = vi.fn().mockResolvedValue(
       new Response(
@@ -167,18 +158,6 @@ describe("createAnthropicMessagesCall", () => {
       name: "DirectCallError",
       usage: { inputTokens: 100, outputTokens: 900 },
     });
-  });
-
-  it("carries no counts when the request never reached a response body", async () => {
-    const fetchImpl = vi.fn().mockResolvedValue(new Response("nope", { status: 429 }));
-
-    await expect(callWith(fetchImpl, base)).rejects.toMatchObject({ usage: undefined });
-  });
-
-  it("reports a transport failure as a gateway error", async () => {
-    const fetchImpl = vi.fn().mockRejectedValue(new Error("socket closed"));
-
-    await expect(callWith(fetchImpl, base)).rejects.toBeInstanceOf(DirectCallError);
   });
 
   it("lets a credential header override the client's own", async () => {

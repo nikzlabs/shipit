@@ -208,14 +208,6 @@ describe("parseSpawnTarget — the role path with overrides (docs/264-agent-role
     });
   }
 
-  it("passes an unknown role name through rather than rejecting it locally", () => {
-    expect(parseSubAgentSpawnTarget({ role: "deep dive, please" })).toEqual({
-      kind: "role",
-      role: "deep dive, please",
-      overrides: {},
-    });
-  });
-
   for (const [field, flag] of [
     ["agentId", "--agent"],
     ["serviceId", "--service"],
@@ -233,7 +225,7 @@ describe("parseSpawnTarget — the role path with overrides (docs/264-agent-role
   }
 
   it("passes a role name through exactly as typed, spaces included (req 18)", () => {
-    for (const name of [" reviewer ", " deep dive ", "deep dive "]) {
+    for (const name of [" reviewer ", " deep dive ", "deep dive ", "deep dive, please"]) {
       expect(parseSubAgentSpawnTarget({ role: name })).toEqual({
         kind: "role",
         role: name,
@@ -304,10 +296,6 @@ describe("parseSpawnTarget — the parent base (req 16)", () => {
         overrides: { modelId: "gpt-6.1-sol" },
         noRole: true,
       });
-    });
-
-    it("leaves the flag off the target when it was not asked for", () => {
-      expect(parseSpawnTarget({}, { parentBase: true })).toEqual({ kind: "inherit", overrides: {} });
     });
 
     it("refuses --no-role together with --role rather than picking one", () => {

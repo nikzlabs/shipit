@@ -19,6 +19,12 @@ describe("findMarkdownFiles", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  function writeDoc(rel: string, content: string): void {
+    const file = path.join(tmpDir, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  }
+
   it("returns an empty array for an empty directory", async () => {
     const docs = await findMarkdownFiles(tmpDir);
     expect(docs).toEqual([]);
@@ -59,18 +65,15 @@ describe("findMarkdownFiles", () => {
   });
 
   it("finds .md files in nested directories", async () => {
-    fs.mkdirSync(path.join(tmpDir, "docs"));
-    fs.writeFileSync(path.join(tmpDir, "docs", "setup.md"), "# Setup");
-    fs.mkdirSync(path.join(tmpDir, "docs", "guides"));
-    fs.writeFileSync(path.join(tmpDir, "docs", "guides", "intro.md"), "# Intro");
+    writeDoc("docs/setup.md", "# Setup");
+    writeDoc("docs/guides/intro.md", "# Intro");
 
     const docs = await findMarkdownFiles(tmpDir);
     expect(docs.map((d) => d.path)).toEqual(["docs/guides/intro.md", "docs/setup.md"]);
   });
 
   it("skips node_modules directory", async () => {
-    fs.mkdirSync(path.join(tmpDir, "node_modules", "some-pkg"), { recursive: true });
-    fs.writeFileSync(path.join(tmpDir, "node_modules", "some-pkg", "README.md"), "# pkg");
+    writeDoc("node_modules/some-pkg/README.md", "# pkg");
     fs.writeFileSync(path.join(tmpDir, "README.md"), "# Main");
 
     const docs = await findMarkdownFiles(tmpDir);
@@ -78,8 +81,7 @@ describe("findMarkdownFiles", () => {
   });
 
   it("skips .git directory", async () => {
-    fs.mkdirSync(path.join(tmpDir, ".git", "refs"), { recursive: true });
-    fs.writeFileSync(path.join(tmpDir, ".git", "description.md"), "# Git");
+    writeDoc(".git/description.md", "# Git");
     fs.writeFileSync(path.join(tmpDir, "README.md"), "# Main");
 
     const docs = await findMarkdownFiles(tmpDir);
@@ -96,11 +98,9 @@ describe("findMarkdownFiles", () => {
   });
 
   it("orders numbered feature dirs newest-first, prose docs last", async () => {
-    fs.mkdirSync(path.join(tmpDir, "docs", "99-old"), { recursive: true });
-    fs.writeFileSync(path.join(tmpDir, "docs", "99-old", "plan.md"), "# old");
-    fs.mkdirSync(path.join(tmpDir, "docs", "100-new"), { recursive: true });
-    fs.writeFileSync(path.join(tmpDir, "docs", "100-new", "plan.md"), "# new");
-    fs.writeFileSync(path.join(tmpDir, "docs", "architecture.md"), "# arch");
+    writeDoc("docs/99-old/plan.md", "# old");
+    writeDoc("docs/100-new/plan.md", "# new");
+    writeDoc("docs/architecture.md", "# arch");
 
     const docs = await findMarkdownFiles(tmpDir);
     expect(docs.map((d) => d.path)).toEqual([
@@ -175,19 +175,14 @@ describe("findMarkdownFiles", () => {
   });
 
   it("derives title from parent directory for generic filenames like plan.md", async () => {
-    fs.mkdirSync(path.join(tmpDir, "docs", "042-cool-feature"), { recursive: true });
-    fs.writeFileSync(
-      path.join(tmpDir, "docs", "042-cool-feature", "plan.md"),
-      "# Plan",
-    );
+    writeDoc("docs/042-cool-feature/plan.md", "# Plan");
 
     const docs = await findMarkdownFiles(tmpDir);
     expect(docs[0].title).toBe("Cool Feature");
   });
 
   it("strips leading numeric prefix from directory names in title", async () => {
-    fs.mkdirSync(path.join(tmpDir, "001-auth"), { recursive: true });
-    fs.writeFileSync(path.join(tmpDir, "001-auth", "checklist.md"), "- [ ] task");
+    writeDoc("001-auth/checklist.md", "- [ ] task");
 
     const docs = await findMarkdownFiles(tmpDir);
     expect(docs[0].title).toBe("Auth");
@@ -225,11 +220,7 @@ describe("findMarkdownFiles", () => {
     });
 
     it("reads description from a checklist.md (full-read path)", async () => {
-      fs.mkdirSync(path.join(tmpDir, "docs", "001-feature"), { recursive: true });
-      fs.writeFileSync(
-        path.join(tmpDir, "docs", "001-feature", "checklist.md"),
-        "---\ndescription: Checklist summary.\n---\n- [ ] one",
-      );
+      writeDoc("docs/001-feature/checklist.md", "---\ndescription: Checklist summary.\n---\n- [ ] one");
       const docs = await findMarkdownFiles(tmpDir);
       expect(docs[0].description).toBe("Checklist summary.");
     });
@@ -292,11 +283,7 @@ describe("findMarkdownFiles", () => {
     });
 
     it("reads issue from a checklist.md (full-read path)", async () => {
-      fs.mkdirSync(path.join(tmpDir, "docs", "001-feature"), { recursive: true });
-      fs.writeFileSync(
-        path.join(tmpDir, "docs", "001-feature", "checklist.md"),
-        "---\nissue: octocat/hello-world#9\n---\n- [ ] one",
-      );
+      writeDoc("docs/001-feature/checklist.md", "---\nissue: octocat/hello-world#9\n---\n- [ ] one");
       const docs = await findMarkdownFiles(tmpDir);
       expect(docs[0].issues).toEqual(["octocat/hello-world#9"]);
     });
@@ -315,82 +302,45 @@ describe("findMarkdownFiles", () => {
 
   describe("checklist progress", () => {
     it("attaches sibling checklist progress to plan.md", async () => {
-      fs.mkdirSync(path.join(tmpDir, "docs", "001-feature"), { recursive: true });
-      fs.writeFileSync(
-        path.join(tmpDir, "docs", "001-feature", "plan.md"),
-        "# Plan",
-      );
-      fs.writeFileSync(
-        path.join(tmpDir, "docs", "001-feature", "checklist.md"),
-        "- [x] one\n- [x] two\n- [ ] three\n- [ ] four",
-      );
+      writeDoc("docs/001-feature/plan.md", "# Plan");
+      writeDoc("docs/001-feature/checklist.md", "- [x] one\n- [x] two\n- [ ] three\n- [ ] four");
       const docs = await findMarkdownFiles(tmpDir);
       const plan = docs.find((d) => d.path === "docs/001-feature/plan.md");
       expect(plan?.checklist).toEqual({ total: 4, done: 2 });
     });
 
     it("counts checkboxes at any indentation level", async () => {
-      fs.mkdirSync(path.join(tmpDir, "docs", "001-feature"), { recursive: true });
-      fs.writeFileSync(
-        path.join(tmpDir, "docs", "001-feature", "plan.md"),
-        "# Plan",
-      );
-      fs.writeFileSync(
-        path.join(tmpDir, "docs", "001-feature", "checklist.md"),
-        "## Phase 1\n- [x] top\n  - [ ] nested\n- [X] uppercase\n* [ ] asterisk",
-      );
+      writeDoc("docs/001-feature/plan.md", "# Plan");
+      writeDoc("docs/001-feature/checklist.md", "## Phase 1\n- [x] top\n  - [ ] nested\n- [X] uppercase\n* [ ] asterisk");
       const docs = await findMarkdownFiles(tmpDir);
       const plan = docs.find((d) => d.path === "docs/001-feature/plan.md");
       expect(plan?.checklist).toEqual({ total: 4, done: 2 });
     });
 
     it("leaves plan.md without checklist when there's no sibling checklist", async () => {
-      fs.mkdirSync(path.join(tmpDir, "docs", "001-feature"), { recursive: true });
-      fs.writeFileSync(
-        path.join(tmpDir, "docs", "001-feature", "plan.md"),
-        "# Plan",
-      );
+      writeDoc("docs/001-feature/plan.md", "# Plan");
       const docs = await findMarkdownFiles(tmpDir);
       expect(docs[0].checklist).toBeUndefined();
     });
 
     it("an orphan checklist (no plan sibling) keeps its own checklist field", async () => {
-      fs.mkdirSync(path.join(tmpDir, "docs", "001-feature"), { recursive: true });
-      fs.writeFileSync(
-        path.join(tmpDir, "docs", "001-feature", "checklist.md"),
-        "- [x] done\n- [ ] todo",
-      );
+      writeDoc("docs/001-feature/checklist.md", "- [x] done\n- [ ] todo");
       const docs = await findMarkdownFiles(tmpDir);
       expect(docs).toHaveLength(1);
       expect(docs[0].checklist).toEqual({ total: 2, done: 1 });
     });
 
     it("does not attach across directories", async () => {
-      fs.mkdirSync(path.join(tmpDir, "docs", "001-a"), { recursive: true });
-      fs.mkdirSync(path.join(tmpDir, "docs", "002-b"), { recursive: true });
-      fs.writeFileSync(
-        path.join(tmpDir, "docs", "001-a", "plan.md"),
-        "# Plan",
-      );
-      fs.writeFileSync(
-        path.join(tmpDir, "docs", "002-b", "checklist.md"),
-        "- [x] one\n- [ ] two",
-      );
+      writeDoc("docs/001-a/plan.md", "# Plan");
+      writeDoc("docs/002-b/checklist.md", "- [x] one\n- [ ] two");
       const docs = await findMarkdownFiles(tmpDir);
       const plan = docs.find((d) => d.path === "docs/001-a/plan.md");
       expect(plan?.checklist).toBeUndefined();
     });
 
     it("omits checklist on a checklist file with zero items", async () => {
-      fs.mkdirSync(path.join(tmpDir, "docs", "001-feature"), { recursive: true });
-      fs.writeFileSync(
-        path.join(tmpDir, "docs", "001-feature", "plan.md"),
-        "# Plan",
-      );
-      fs.writeFileSync(
-        path.join(tmpDir, "docs", "001-feature", "checklist.md"),
-        "# Just headings\nNo checkboxes here.",
-      );
+      writeDoc("docs/001-feature/plan.md", "# Plan");
+      writeDoc("docs/001-feature/checklist.md", "# Just headings\nNo checkboxes here.");
       const docs = await findMarkdownFiles(tmpDir);
       for (const doc of docs) {
         expect(doc.checklist).toBeUndefined();

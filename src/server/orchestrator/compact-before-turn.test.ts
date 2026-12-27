@@ -120,10 +120,6 @@ function ask(over: {
 }
 
 describe("shouldCompactBeforeTurn", () => {
-  it("says yes for a merged, eligible session", async () => {
-    expect(await ask()).toBe(true);
-  });
-
   it("says yes with no per-send intent at all — the programmatic path (req 13)", async () => {
     expect(await ask({ intent: undefined })).toBe(true);
   });

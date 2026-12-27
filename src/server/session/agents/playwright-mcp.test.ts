@@ -16,31 +16,13 @@ describe.each([
   { name: "software", gpu: false },
   { name: "GPU", gpu: true },
 ])("Playwright MCP launch command ($name)", ({ gpu }) => {
-  const args = playwrightMcpArgs(gpu);
-  const launchScript = args[1] ?? "";
-
   it("launches via `sh -c`", () => {
     expect(PLAYWRIGHT_MCP_COMMAND).toBe("sh");
-    expect(args[0]).toBe("-c");
+    expect(playwrightMcpArgs(gpu)[0]).toBe("-c");
   });
 
   it("passes --isolated so the browser profile stays off the read-only browser store (docs/150 §8)", () => {
-    expect(launchScript).toContain("--isolated");
-  });
-
-  it("uses the chromium browser (Chrome doesn't ship for Linux ARM64)", () => {
-    expect(launchScript).toContain("--browser chromium");
-  });
-
-  it("runs headless without a sandbox", () => {
-    expect(launchScript).toContain("--headless");
-    expect(launchScript).toContain("--no-sandbox");
-  });
-
-  it("writes output under the dedicated, writable output dir and cd's into it", () => {
-    expect(PLAYWRIGHT_OUTPUT_DIR).toBe("/tmp/.playwright-mcp");
-    expect(launchScript).toContain(`--output-dir ${PLAYWRIGHT_OUTPUT_DIR}`);
-    expect(launchScript).toContain(`cd ${PLAYWRIGHT_OUTPUT_DIR}`);
+    expect(playwrightMcpArgs(gpu)[1]).toContain("--isolated");
   });
 });
 

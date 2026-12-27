@@ -40,6 +40,7 @@ describe("ClaudeLimitsProvider", () => {
     expect(snap?.plan).toBe("Max 20x");
     expect(snap?.session?.usedPct).toBe(30);
     expect(snap?.weekly?.usedPct).toBe(12);
+    expect(snap?.availableWindows).toBeUndefined();
   });
 
   it("derives plan tier from the auth manager and tolerates a missing token", async () => {
@@ -377,16 +378,6 @@ describe("ClaudeLimitsProvider account routing", () => {
 
 describe("ClaudeLimitsProvider and the windows it declines to declare", () => {
   const auth = () => makeAuthStub({ token: "tok", source: "file", expiresAt: null, plan: "Max 20x" });
-
-  it("omits availableWindows when both windows have been seen", async () => {
-    const provider = new ClaudeLimitsProvider({ authManager: auth() });
-    provider.setRateLimits(
-      { usedPct: 30, resetAt: "2026-06-01T00:00:00Z" },
-      { usedPct: 12, resetAt: "2026-06-07T00:00:00Z" },
-      ROUTE,
-    );
-    expect((await provider.fetch(ROUTE))?.availableWindows).toBeUndefined();
-  });
 
   it("omits it for a one-window event, which is a first turn and not a one-window plan", async () => {
     const provider = new ClaudeLimitsProvider({ authManager: auth() });

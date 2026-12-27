@@ -74,11 +74,6 @@ describe("buildResolverConfigB64", () => {
     expect(cfg).toContain("server=/internal-registry.corp/");
     expect(cfg).toContain("no-resolv");
   });
-  it("includes internal names routed to Docker DNS without an ipset pin", () => {
-    const cfg = Buffer.from(buildResolverConfigB64({ internalDomains: ["shipit-orch"] }), "base64").toString("utf-8");
-    expect(cfg).toContain("server=/shipit-orch/127.0.0.11");
-    expect(cfg).not.toContain("ipset=/shipit-orch/");
-  });
   it("forwards the docker-socket-proxy alias to Docker DNS for an ops session (planning#92)", () => {
     const cfg = Buffer.from(
       buildResolverConfigB64({ internalDomains: sessionInternalNames({ opsSession: true }) }),

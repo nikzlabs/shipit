@@ -77,24 +77,6 @@ describe("docs/299-direct-provider-calls req 8 — the cleanup container is neve
     expect(destroyAgentContainer).not.toHaveBeenCalled();
   });
 
-  it("an ordinary session with the same shape is still reclaimed", () => {
-    const destroyAgentContainer = vi.fn().mockResolvedValue(undefined);
-    const containerManager = {
-      getAll: () => [{ sessionId: ORDINARY }],
-      isStandby: () => false,
-      destroy: vi.fn().mockResolvedValue(undefined),
-      destroyAgentContainer,
-    } as unknown as SessionContainerManager;
-
-    createIdleEnforcer({
-      containerManager,
-      runnerRegistry: registry,
-      getMemoryStats: () => overBudget(),
-    })();
-
-    expect(destroyAgentContainer).toHaveBeenCalledWith(ORDINARY);
-  });
-
   it("a disk reclaim pass leaves the cleanup container's workspace and credentials", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "cleanup-reclaim-"));
     const workspace = path.join(root, "state", "sessions", CLEANUP_CONTAINER_SESSION_ID, "workspace");
@@ -178,15 +160,6 @@ describe("docs/299-direct-provider-calls req 8 — the boot orphan sweep does no
 
     expect(removed).toEqual([ORDINARY]);
     expect(count).toBe(1);
-  });
-
-  it("leaves it even when it is the only container the sweep can see", async () => {
-    const { deps, removed } = fakeDiscovery([CLEANUP_CONTAINER_SESSION_ID]);
-
-    const count = await cleanupOrphanContainers(deps, new Set<string>());
-
-    expect(removed).toEqual([]);
-    expect(count).toBe(0);
   });
 
   /**

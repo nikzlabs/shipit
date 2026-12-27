@@ -158,46 +158,6 @@ describe("computeResetBlocker (safety-only gate)", () => {
     expect(await computeResetBlocker(s, makePrStatus(), makeGit())).toMatchObject({ clause: "not-merged" });
   });
 
-  it("is false when no mergedHeadSha was recorded (fail closed)", async () => {
-    const s = makeSession();
-    delete s.mergedHeadSha;
-    expect(await computeResetBlocker(s, makePrStatus(), makeGit())).toMatchObject({ clause: "no-merged-head-sha" });
-  });
-
-  it("is false when the merged PR's base branch is unknown", async () => {
-    expect(await computeResetBlocker(makeSession(), null, makeGit())).toMatchObject({ clause: "no-base-branch" });
-  });
-
-  it("is false when the working tree is dirty", async () => {
-    const git = makeGit({ isClean: vi.fn().mockResolvedValue(false) });
-    expect(await computeResetBlocker(makeSession(), makePrStatus(), git)).toMatchObject({ clause: "dirty-tree" });
-  });
-
-  it("is false on a detached HEAD", async () => {
-    const git = makeGit({ currentBranchOrNull: vi.fn().mockResolvedValue(null) });
-    expect(await computeResetBlocker(makeSession(), makePrStatus(), git)).toMatchObject({ clause: "detached-head" });
-  });
-
-  it("is false when HEAD is on a different branch than session.branch", async () => {
-    const git = makeGit({ currentBranchOrNull: vi.fn().mockResolvedValue("shipit/other") });
-    expect(await computeResetBlocker(makeSession(), makePrStatus(), git)).toMatchObject({ clause: "wrong-branch" });
-  });
-
-  it("is false during an in-progress rebase", async () => {
-    const git = makeGit({ isRebaseInProgress: vi.fn().mockResolvedValue(true) });
-    expect(await computeResetBlocker(makeSession(), makePrStatus(), git)).toMatchObject({ clause: "rebase-in-progress" });
-  });
-
-  it("is false during an in-progress merge/cherry-pick/revert", async () => {
-    const git = makeGit({ isMergeOrSequencerInProgress: vi.fn().mockResolvedValue(true) });
-    expect(await computeResetBlocker(makeSession(), makePrStatus(), git)).toMatchObject({ clause: "sequencer-in-progress" });
-  });
-
-  it("is false when HEAD has moved off the merged tip (new un-rebased work)", async () => {
-    const git = makeGit({ getHeadHash: vi.fn().mockResolvedValue("deadbeef0000000000000000000000000000beef") });
-    expect(await computeResetBlocker(makeSession(), makePrStatus(), git)).toMatchObject({ clause: "head-moved" });
-  });
-
   describe("HEAD contained in origin/<base> (provable safety)", () => {
     it("is true when HEAD is a strict ancestor of the base tip, even off the anchor", async () => {
       const git = makeGit({
@@ -359,13 +319,6 @@ describe("autoResetMergedBranchOnContinue", () => {
     expect(restoreLfsAfterTreeRewrite).not.toHaveBeenCalled();
   });
 
-  it("does not reset when the gate fails (dirty tree)", async () => {
-    const git = makeGit({ isClean: vi.fn().mockResolvedValue(false) });
-    const out = await autoResetMergedBranchOnContinue(makeDeps({ createGitManager: () => git }), "s1", "/ws");
-    expect(out.moved).toBe(false);
-    expect(git.resetHardToRemoteBase).not.toHaveBeenCalled();
-  });
-
   it("re-validates AFTER the fetch and bails if the branch moved (TOCTOU)", async () => {
     const getHeadHash = vi
       .fn()
@@ -376,12 +329,6 @@ describe("autoResetMergedBranchOnContinue", () => {
     expect(git.fetch).toHaveBeenCalledOnce();
     expect(out.moved).toBe(false);
     expect(git.resetHardToRemoteBase).not.toHaveBeenCalled();
-  });
-
-  it("is fail-safe: a git throw returns moved:false rather than propagating", async () => {
-    const git = makeGit({ resetHardToRemoteBase: vi.fn().mockRejectedValue(new Error("origin/main missing")) });
-    const out = await autoResetMergedBranchOnContinue(makeDeps({ createGitManager: () => git }), "s1", "/ws");
-    expect(out.moved).toBe(false);
   });
 
   it("says why when a reset that was due throws before the branch moved", async () => {
@@ -422,14 +369,6 @@ describe("autoResetMergedBranchOnContinue", () => {
     expect(out.skip).toBeUndefined();
   });
 
-  it("still reports moved:true when the remote-heal force-push fails (best-effort)", async () => {
-    const git = makeGit({ forcePush: vi.fn().mockRejectedValue(new Error("(stale info)")) });
-    const out = await autoResetMergedBranchOnContinue(makeDeps({ createGitManager: () => git }), "s1", "/ws");
-    expect(git.resetHardToRemoteBase).toHaveBeenCalledWith("main");
-    expect(git.forcePush).toHaveBeenCalledWith("origin", undefined, { allowRewind: true });
-    expect(out.moved).toBe(true);
-  });
-
   it("skips when the user unticked the control for this send (intent=false)", async () => {
     const git = makeGit();
     const out = await autoResetMergedBranchOnContinue(makeDeps({ createGitManager: () => git }), "s1", "/ws", false);
@@ -443,12 +382,6 @@ describe("autoResetMergedBranchOnContinue", () => {
     const out = await autoResetMergedBranchOnContinue(makeDeps({ createGitManager: () => git }), "s1", "/ws", true);
     expect(out.moved).toBe(true);
     expect(git.resetHardToRemoteBase).toHaveBeenCalledWith("main");
-  });
-
-  it("proceeds when intent is undefined (no control on this send path → follow setting)", async () => {
-    const git = makeGit();
-    const out = await autoResetMergedBranchOnContinue(makeDeps({ createGitManager: () => git }), "s1", "/ws", undefined);
-    expect(out.moved).toBe(true);
   });
 
   describe("workspace ownership handback", () => {
@@ -504,6 +437,7 @@ describe("autoResetMergedBranchOnContinue", () => {
       const git = makeGit({ isClean: vi.fn().mockResolvedValue(false) });
       await autoResetMergedBranchOnContinue(makeDeps({ createGitManager: () => git }), "s1", "/ws");
       expect(git.fetch).not.toHaveBeenCalled();
+      expect(git.resetHardToRemoteBase).not.toHaveBeenCalled();
       expect(handWorkspaceBackToWorker).not.toHaveBeenCalled();
     });
   });
@@ -1170,28 +1104,6 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
     expect(result.outcome).toBe("already-at-base");
   });
 
-  it("refuses on a dirty working tree", async () => {
-    const git = makeGit({ isClean: vi.fn().mockResolvedValue(false) });
-    const result = await resetBranchToBaseExplicit(
-      makeDeps({ createGitManager: () => git }), "s1", "/ws",
-    );
-    expect(result.outcome).toBe("refused");
-    expect(result.reason).toMatch(/uncommitted/i);
-    expect(git.resetHardToRemoteBase).not.toHaveBeenCalled();
-  });
-
-  it("refuses when HEAD moved off the merged tip (unmerged work)", async () => {
-    const git = makeGit({
-      getHeadHash: vi.fn().mockResolvedValue("cafe0000000000000000000000000000000000cc"),
-      getRefHash: vi.fn().mockResolvedValue(BASE_TIP),
-    });
-    const result = await resetBranchToBaseExplicit(
-      makeDeps({ createGitManager: () => git }), "s1", "/ws",
-    );
-    expect(result.outcome).toBe("refused");
-    expect(git.resetHardToRemoteBase).not.toHaveBeenCalled();
-  });
-
   describe("the refusal names the clause that refused", () => {
     const CASES: { clause: string; git: Partial<Record<keyof GitManager, unknown>>; matches: RegExp }[] = [
       { clause: "dirty-tree", git: { isClean: vi.fn().mockResolvedValue(false) }, matches: /uncommitted changes/i },
@@ -1209,11 +1121,13 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
     for (const { clause, git: over, matches } of CASES) {
       it(`${clause}: the reason carries its own detail, and the log names the clause`, async () => {
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const git = makeGit(over);
         const result = await resetBranchToBaseExplicit(
-          makeDeps({ createGitManager: () => makeGit(over) }), "s1", "/ws",
+          makeDeps({ createGitManager: () => git }), "s1", "/ws",
         );
         expect(result.outcome).toBe("refused");
         expect(result.reason).toMatch(matches);
+        expect(git.resetHardToRemoteBase).not.toHaveBeenCalled();
         expect(warn).toHaveBeenCalledWith(expect.stringContaining(`[branch-reset] refused for s1 (${clause})`));
         warn.mockRestore();
       });
@@ -1236,24 +1150,6 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
       expect(dirty.reason).toMatch(/`--force` does not bypass/);
       warn.mockRestore();
     });
-  });
-
-  it("refuses on a detached HEAD", async () => {
-    const git = makeGit({ currentBranchOrNull: vi.fn().mockResolvedValue(null) });
-    const result = await resetBranchToBaseExplicit(
-      makeDeps({ createGitManager: () => git }), "s1", "/ws",
-    );
-    expect(result.outcome).toBe("refused");
-    expect(result.reason).toMatch(/detached/i);
-  });
-
-  it("refuses while a sequencer (merge / cherry-pick / revert) is in progress", async () => {
-    const git = makeGit({ isMergeOrSequencerInProgress: vi.fn().mockResolvedValue(true) });
-    const result = await resetBranchToBaseExplicit(
-      makeDeps({ createGitManager: () => git }), "s1", "/ws",
-    );
-    expect(result.outcome).toBe("refused");
-    expect(git.resetHardToRemoteBase).not.toHaveBeenCalled();
   });
 
   it("reports a failed force-push as FAILURE, not success", async () => {

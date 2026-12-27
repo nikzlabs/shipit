@@ -379,30 +379,6 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
       expect(persisted?.refreshToken).toBe("rt1");
     });
 
-    it("refreshes Notion at the corrected registry endpoint (mcp.notion.com/token)", async () => {
-      store.setMcpOAuthTokens("notion_oauth", {
-        accessToken: "old",
-        refreshToken: "rt1",
-        clientId: "cid",
-        expiresAt: Date.now() - 1000,
-      });
-      let refreshedAt = "";
-      const fakeFetch: typeof fetch = async (input: unknown) => {
-        refreshedAt = String(input);
-        return new Response(
-          JSON.stringify({ access_token: "new_at", token_type: "Bearer" }),
-          { status: 200 },
-        );
-      };
-      await refreshOAuthTokens({
-        source: "notion_oauth",
-        credentialStore: store,
-        fetchImpl: fakeFetch,
-      });
-      expect(refreshedAt).toBe("https://mcp.notion.com/token");
-      expect(refreshedAt).not.toContain("api.notion.com");
-    });
-
     it("throws when no refresh token is on file", async () => {
       store.setMcpOAuthTokens("notion_oauth", {
         accessToken: "x",

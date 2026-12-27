@@ -116,17 +116,10 @@ describe("prepareRelease — content-free guard (docs/214)", () => {
     ).rejects.toMatchObject({ statusCode: 400 });
     await expect(
       prepareRelease(git, githubAuth, { dir, bump: "patch", releaseBranch: "stable" }),
-    ).rejects.toThrow(/no changes/i);
+    ).rejects.toThrow(/[Nn]o changes.*--from <branch>.*--allow-empty/s);
     expect(calls.commitPaths).not.toHaveBeenCalled();
     expect(calls.forcePush).not.toHaveBeenCalled();
     expect(agentCreatePrMock).not.toHaveBeenCalled();
-  });
-
-  it("names the fix (--from / --allow-empty) in the error", async () => {
-    const { git } = makeGit({ commitsAhead: 0 });
-    await expect(
-      prepareRelease(git, githubAuth, { dir, bump: "patch", releaseBranch: "stable" }),
-    ).rejects.toThrow(/--from <branch>.*--allow-empty/s);
   });
 
   it("--from overrides with the incoming tree (no merge, conflict-proof) and opens the PR", async () => {
@@ -237,9 +230,9 @@ describe("prepareRelease — only an OPEN release PR may be reported", () => {
 
   it("says merged, names the PR and its base, and cannot be reopened", async () => {
     agentCreatePrMock.mockResolvedValue(deadPr("merged-not-progressed", "base-not-contained"));
-    await expect(prepareAgainstOtherBase()).rejects.toThrow(
-      /merged pull request \(#12 into "stable"\), which GitHub cannot reopen/,
-    );
+    const message = await refusalMessage();
+    expect(message).toMatch(/merged pull request \(#12 into "stable"\), which GitHub cannot reopen/);
+    expect(message).toMatch(/--release-branch stable,/);
   });
 
   it("says a CLOSED PR is one ShipIt won't reuse, not one GitHub can't reopen", async () => {
@@ -247,11 +240,6 @@ describe("prepareRelease — only an OPEN release PR may be reported", () => {
     const message = await refusalMessage();
     expect(message).toMatch(/closed pull request \(#12 into "stable"\), which ShipIt won't reuse/);
     expect(message).not.toMatch(/GitHub cannot reopen/);
-  });
-
-  it("base-not-contained points at the release branch the dead PR targeted", async () => {
-    agentCreatePrMock.mockResolvedValue(deadPr("merged-not-progressed", "base-not-contained"));
-    await expect(prepareAgainstOtherBase()).rejects.toThrow(/--release-branch stable/);
   });
 
   it("no-new-work asks for content rather than a re-run against the same base", async () => {
@@ -721,36 +709,20 @@ describe("prepareRelease — authored release notes (docs/309)", () => {
   it("refuses a release with no notes rather than publishing the generated list", async () => {
     fs.rmSync(draft());
     const { git, calls } = makeGit({ diffFiles: 4 });
-
-    await expect(
-      prepareRelease(git, githubAuth, { dir, bump: "patch", releaseBranch: "stable", from: "main" }),
-    ).rejects.toMatchObject({ statusCode: 400 });
-
-    expect(calls.commitPaths).not.toHaveBeenCalled();
-    expect(agentCreatePrMock).not.toHaveBeenCalled();
-  });
-
-  it("refuses before rewriting the tree, so a fixable mistake costs no checkout", async () => {
-    fs.rmSync(draft());
-    const { git, calls } = makeGit({ diffFiles: 4 });
     const onTreeRewrite = vi.fn();
 
-    await expect(
-      prepareRelease(git, githubAuth, { dir, bump: "patch", releaseBranch: "stable", from: "main", onTreeRewrite }),
-    ).rejects.toThrow(/no notes/i);
+    const err = await prepareRelease(git, githubAuth, {
+      dir, bump: "patch", releaseBranch: "stable", from: "main", onTreeRewrite,
+    }).catch((e: unknown) => e);
 
+    expect(err).toMatchObject({ statusCode: 400 });
+    expect((err as Error).message).toMatch(/no notes.*RELEASE_NOTES\.draft\.md/s);
+    // Refused before the tree is rewritten, so a fixable mistake costs no checkout.
     expect(calls.createBranchFrom).not.toHaveBeenCalled();
     expect(calls.mergeOverride).not.toHaveBeenCalled();
     expect(onTreeRewrite).not.toHaveBeenCalled();
-  });
-
-  it("names the draft file in the refusal, so the fix is one write away", async () => {
-    fs.rmSync(draft());
-    const { git } = makeGit({ diffFiles: 4 });
-
-    await expect(
-      prepareRelease(git, githubAuth, { dir, bump: "patch", releaseBranch: "stable", from: "main" }),
-    ).rejects.toThrow(/RELEASE_NOTES\.draft\.md/);
+    expect(calls.commitPaths).not.toHaveBeenCalled();
+    expect(agentCreatePrMock).not.toHaveBeenCalled();
   });
 
   it("treats a whitespace-only draft as no draft", async () => {

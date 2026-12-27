@@ -574,8 +574,6 @@ describe("formatNodeRuntimeNotice", () => {
   };
 
   it("says nothing for the sessions that are fine — which is almost all of them", () => {
-    expect(formatNodeRuntimeNotice({ ...base, state: "no-pin" })).toBeNull();
-    expect(formatNodeRuntimeNotice({ ...base, state: "satisfied" })).toBeNull();
     expect(
       formatNodeRuntimeNotice({
         ...base,

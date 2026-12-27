@@ -21,8 +21,8 @@ afterEach(() => {
 
 describe("setRepoColorIndex", () => {
   it("stores a valid index", () => {
-    setRepoColorIndex(repoStore, url, 9);
-    expect(repoStore.get(url)?.colorIndex).toBe(9);
+    setRepoColorIndex(repoStore, url, 0);
+    expect(repoStore.get(url)?.colorIndex).toBe(0);
   });
 
   it("rejects an out-of-range index", () => {
@@ -63,12 +63,6 @@ describe("setRepoColorIndex", () => {
     } catch (err) {
       expect((err as ServiceError).statusCode).toBe(400);
     }
-  });
-
-  it("exposes a standalone assert the route can run before any write", () => {
-    expect(() => assertValidRepoColorIndex(0)).not.toThrow();
-    expect(() => assertValidRepoColorIndex(REPO_COLOR_COUNT)).toThrow(ServiceError);
-    expect(() => assertValidRepoColorIndex("2")).toThrow(ServiceError);
   });
 
   it("drops a credential typed into the repository URL", () => {

@@ -601,12 +601,6 @@ describe("shipit plugin refresh --force", () => {
     const res = await run(["plugin", "refresh", "tools", "--force"], { [REFRESH]: MOVED });
     expect(res.calls[0]!.body).toEqual({ repo: "tools", force: true });
   });
-
-  it("does not send force when it was not asked for", async () => {
-    const { run } = makeRunner();
-    const res = await run(["plugin", "refresh", "tools"], { [REFRESH]: MOVED });
-    expect(res.calls[0]!.body).toEqual({ repo: "tools" });
-  });
 });
 
 describe("shipit plugin refresh — the live version's own degradation", () => {

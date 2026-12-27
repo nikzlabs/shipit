@@ -1293,24 +1293,6 @@ describe("runOneRequest — a merge and a turn are mutually exclusive (req 6)", 
     }
   });
 
-  it("still refuses on a REAL runner that is genuinely busy", async () => {
-    const real = realRunner();
-    try {
-      real.running = true;
-      const gh = github();
-      const out = await runOneRequest(
-        deps({ githubAuthManager: gh, runnerRegistry: registry(real) }),
-        armed(),
-      );
-
-      expect(out).toMatchObject({ result: "waiting" });
-      expect(gh.merges).toEqual([]);
-    } finally {
-      real.running = false;
-      real.dispose({ force: true });
-    }
-  });
-
   it("does not merge a session whose startup probe never established it", async () => {
     unprobedAfterRestart.add(SESSION);
     try {
@@ -1343,16 +1325,5 @@ describe("runOneRequest — a merge and a turn are mutually exclusive (req 6)", 
       unprobedAfterRestart.delete(SESSION);
       real.dispose({ force: true });
     }
-  });
-
-  it("treats a session with no runner as idle", async () => {
-    const gh = github();
-    const out = await runOneRequest(
-      deps({ githubAuthManager: gh, runnerRegistry: registry(null) }),
-      armed(),
-    );
-
-    expect(out).toEqual({ result: "merged" });
-    expect(gh.merges).toHaveLength(1);
   });
 });

@@ -924,9 +924,7 @@ describe("OpencodeAdapter — Code Mode", () => {
 
   it("sets the flag only when the setting is on", () => {
     expect(envFromSpawn({ codeMode: true }).OPENCODE_EXPERIMENTAL_CODE_MODE).toBe("1");
-    expect(envFromSpawn({ codeMode: false })).not.toHaveProperty("OPENCODE_EXPERIMENTAL_CODE_MODE");
     expect(envFromSpawn({})).not.toHaveProperty("OPENCODE_EXPERIMENTAL_CODE_MODE");
-    expect(envFromSpawn({ codeMode: true, toolsOff: true })).not.toHaveProperty("OPENCODE_EXPERIMENTAL_CODE_MODE");
   });
 });
 

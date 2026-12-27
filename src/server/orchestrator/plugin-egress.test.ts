@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type Docker from "dockerode";
 
 const { installFirewall, launchResolver, launchProxy } = vi.hoisted(() => ({
@@ -400,6 +400,14 @@ describe("unreachableDeclaredHosts", () => {
 });
 
 describe("preparePluginNetns — failing closed", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function warnLine(warn: { mock: { calls: unknown[][] } }, text: string): string | undefined {
+    return warn.mock.calls.map((c) => c.join(" ")).find((c) => c.includes(text));
+  }
+
   it("refuses when the deployment has no egress sidecar image", async () => {
     const fake = fakeDocker();
 
@@ -464,17 +472,13 @@ describe("preparePluginNetns — failing closed", () => {
     fake.failHolderRemove(holderId, () => true);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
-    try {
-      await expect(netns.release()).resolves.toBeUndefined();
+    await expect(netns.release()).resolves.toBeUndefined();
 
-      expect(fake.removed).not.toContain(holderId);
-      const line = warn.mock.calls.map((c) => c.join(" ")).find((c) => c.includes(holderId));
-      expect(line).toBeDefined();
-      expect(line).toContain(SESSION);
-      expect(line).toContain("cannot remove");
-    } finally {
-      warn.mockRestore();
-    }
+    expect(fake.removed).not.toContain(holderId);
+    const line = warnLine(warn, holderId);
+    expect(line).toBeDefined();
+    expect(line).toContain(SESSION);
+    expect(line).toContain("cannot remove");
   });
 
   it("logs a sidecar sweep the daemon would not answer", async () => {
@@ -483,15 +487,11 @@ describe("preparePluginNetns — failing closed", () => {
     fake.failListing("daemon is not responding");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
-    try {
-      await netns.release();
+    await netns.release();
 
-      const line = warn.mock.calls.map((c) => c.join(" ")).find((c) => c.includes("daemon is not responding"));
-      expect(line).toBeDefined();
-      expect(line).toContain(SESSION);
-    } finally {
-      warn.mockRestore();
-    }
+    const line = warnLine(warn, "daemon is not responding");
+    expect(line).toBeDefined();
+    expect(line).toContain(SESSION);
   });
 
   it("logs a sidecar it could not remove", async () => {
@@ -503,15 +503,11 @@ describe("preparePluginNetns — failing closed", () => {
     fake.failSidecarRemove("removal already in progress");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
-    try {
-      await netns.release();
+    await netns.release();
 
-      const line = warn.mock.calls.map((c) => c.join(" ")).find((c) => c.includes("resolver-1"));
-      expect(line).toBeDefined();
-      expect(line).toContain("removal already in progress");
-    } finally {
-      warn.mockRestore();
-    }
+    const line = warnLine(warn, "resolver-1");
+    expect(line).toBeDefined();
+    expect(line).toContain("removal already in progress");
   });
 
   it("says nothing when the holder comes down cleanly", async () => {
@@ -519,14 +515,10 @@ describe("preparePluginNetns — failing closed", () => {
     const netns = await prepare(fake.docker, contained());
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
-    try {
-      await netns.release();
+    await netns.release();
 
-      expect(fake.removed).toContain(fake.created[0].id);
-      expect(warn).not.toHaveBeenCalled();
-    } finally {
-      warn.mockRestore();
-    }
+    expect(fake.removed).toContain(fake.created[0].id);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it("tears the holder down and throws when a tier cannot be installed", async () => {

@@ -226,16 +226,6 @@ describe("buildReviewPrompt (code)", () => {
     expect(prompt).toContain("→ 1 │ a");
     expect(prompt).not.toContain(" 0 │");
   });
-
-  it("ends with instruction to address each comment", () => {
-    const prompt = buildReviewPrompt(
-      "src/foo.ts",
-      "code",
-      [lineComment({ line: 1, text: "fix" })],
-      "x",
-    );
-    expect(prompt).toContain("Please address each comment.");
-  });
 });
 
 describe("buildReviewPrompt (note)", () => {
@@ -272,10 +262,10 @@ describe("buildReviewPrompt (note)", () => {
   });
 
   it("keeps the closing instruction last", () => {
-    const prompt = buildReviewPrompt(
-      "src/foo.ts", "code", CODE_COMMENTS, "x", "A note.",
-    );
-    expect(prompt.endsWith("Please address each comment.")).toBe(true);
+    for (const note of [undefined, "A note."]) {
+      const prompt = buildReviewPrompt("src/foo.ts", "code", CODE_COMMENTS, "x", note);
+      expect(prompt.endsWith("Please address each comment.")).toBe(true);
+    }
   });
 
   it("leaves the prompt byte-identical when there is no note", () => {

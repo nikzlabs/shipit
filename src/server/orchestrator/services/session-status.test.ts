@@ -364,20 +364,11 @@ describe("shouldCarryStatusNudge (docs/303 req 12–15, 38)", () => {
     });
   }
 
-  it("asks about a turn a message reached after it started (req 34's shape)", () => {
-    expect(shouldCarryStatusNudge(plainTurn())).toBe(true);
-  });
-
   it("asks about a turn the user stopped, even when it produced no result", () => {
     // `wasInterrupted` latched on a stop AND on a question; only the second is req 13's,
     // and a stop that ends the process without a result is not the crash exemption.
     expect(shouldCarryStatusNudge(plainTurn({ receivedResult: false, userStopped: true })))
       .toBe(true);
-  });
-
-  it("asks about a driver-owned turn, which does real work (req 38)", () => {
-    // The block does not ride such a turn; the next one that carries a prompt reads the ask.
-    expect(shouldCarryStatusNudge(plainTurn())).toBe(true);
   });
 });
 

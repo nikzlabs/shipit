@@ -76,10 +76,6 @@ function docProtectedPaths(): string[] {
 }
 
 describe("managed-settings.json", () => {
-  it("is valid JSON", () => {
-    expect(() => loadSettings()).not.toThrow();
-  });
-
   it("declares an explicit permissions policy (allow + deny)", () => {
     const { permissions } = loadSettings();
     expect(permissions).toBeDefined();

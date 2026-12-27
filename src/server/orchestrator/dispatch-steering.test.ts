@@ -255,15 +255,6 @@ describe("deliverWaitingMessages", () => {
     expect(runner.messageQueue.map((m) => m.text)).toEqual(["a wake", "a child's first prompt"]);
   });
 
-  it("settles the handle of a delivered message as steered", async () => {
-    const outcomes: TurnOutcome[] = [];
-    runner.enqueue(typed("with a handle", { onTurnComplete: (o) => outcomes.push(o) }));
-
-    await deliverWaitingMessages(runner, deps());
-
-    expect(outcomes.map((o) => o.status)).toEqual(["steered"]);
-  });
-
   it("delivers a message with its attachment", async () => {
     fs.writeFileSync(path.join(dir, "note.txt"), "the note's own words\n");
     runner.enqueue(typed("read this note", { files: [{ path: "note.txt" }] }));

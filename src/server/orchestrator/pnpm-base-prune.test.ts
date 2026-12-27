@@ -123,6 +123,13 @@ const SIMPLE_LOCK = {
   snapshots: { "better-sqlite3@11.0.0": {}, "semver@7.6.3": {} },
 };
 
+const SEMVER_ONLY_LOCK = {
+  lockfileVersion: "9.0",
+  importers: { ".": { dependencies: { semver: { specifier: "7.6.3", version: "7.6.3" } } } },
+  packages: { "semver@7.6.3": {} },
+  snapshots: { "semver@7.6.3": {} },
+};
+
 const SQLITE = { name: "better-sqlite3", version: "11.0.0" };
 
 describe("prunePnpmBase", () => {
@@ -351,12 +358,7 @@ describe("prunePnpmBase", () => {
   it("removes nothing when a build-bearing package's version is not the one installed", () => {
     const depDir = writeTree(
       [{ dir: "semver@7.6.3", name: "semver", version: "7.6.3", links: ["semver"] }],
-      {
-        lockfileVersion: "9.0",
-        importers: { ".": { dependencies: { semver: { specifier: "7.6.3", version: "7.6.3" } } } },
-        packages: { "semver@7.6.3": {} },
-        snapshots: { "semver@7.6.3": {} },
-      },
+      SEMVER_ONLY_LOCK,
     );
 
     expect(
@@ -462,12 +464,7 @@ describe("findPruneRemnants", () => {
         { dir: "better-sqlite3@11.0.0", name: "better-sqlite3", version: "11.0.0" },
         { dir: "semver@7.6.3", name: "semver", version: "7.6.3" },
       ],
-      {
-        lockfileVersion: "9.0",
-        importers: { ".": { dependencies: { semver: { specifier: "7.6.3", version: "7.6.3" } } } },
-        packages: { "semver@7.6.3": {} },
-        snapshots: { "semver@7.6.3": {} },
-      },
+      SEMVER_ONLY_LOCK,
     );
     fs.rmSync(path.join(depDir, ".pnpm-workspace-state-v1.json"));
 
@@ -477,12 +474,7 @@ describe("findPruneRemnants", () => {
   it("names carried install state, which hides the prune before the lockfile is read", () => {
     const depDir = writeTree(
       [{ dir: "semver@7.6.3", name: "semver", version: "7.6.3" }],
-      {
-        lockfileVersion: "9.0",
-        importers: { ".": { dependencies: { semver: { specifier: "7.6.3", version: "7.6.3" } } } },
-        packages: { "semver@7.6.3": {} },
-        snapshots: { "semver@7.6.3": {} },
-      },
+      SEMVER_ONLY_LOCK,
     );
 
     expect(findPruneRemnants(depDir, [SQLITE])).toContain(".pnpm-workspace-state-v1.json");
@@ -491,12 +483,7 @@ describe("findPruneRemnants", () => {
   it("passes on a consistent tree, so the checks above are not vacuous", () => {
     const depDir = writeTree(
       [{ dir: "semver@7.6.3", name: "semver", version: "7.6.3" }],
-      {
-        lockfileVersion: "9.0",
-        importers: { ".": { dependencies: { semver: { specifier: "7.6.3", version: "7.6.3" } } } },
-        packages: { "semver@7.6.3": {} },
-        snapshots: { "semver@7.6.3": {} },
-      },
+      SEMVER_ONLY_LOCK,
     );
     fs.rmSync(path.join(depDir, ".pnpm-workspace-state-v1.json"));
 

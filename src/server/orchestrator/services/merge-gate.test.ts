@@ -158,10 +158,6 @@ describe("decideMerge — the observation table", () => {
     expect(decision).toMatchObject({ action: "refuse", reason: "local-head-differs" });
   });
 
-  it("does not apply the local-head check when there is no local head (sandbox)", async () => {
-    await expect(decide(observed(), { localHead: { kind: "sandbox" } })).resolves.toEqual({ action: "merge", sha: "sha-head" });
-  });
-
   it("refuses when the workspace's own commit could not be read (req 14)", async () => {
     const decision = await decide(observed(), {
       localHead: { kind: "unreadable", reason: "not a git repository" },

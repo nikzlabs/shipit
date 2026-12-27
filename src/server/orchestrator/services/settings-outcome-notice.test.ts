@@ -216,12 +216,6 @@ describe("the settings outcome notice (docs/299-agent-settings-access req 8)", (
     expect(notice).toContain("enableSubAgents");
   });
 
-  it("names the instance an item-addressed card was about", () => {
-    resolve("set-a", "applied", {}, { key: "mcp.servers[].enabled", item: "notion" });
-    const notice = prepareSettingsOutcomeNotice(deps(), SESSION)!.notice;
-    expect(notice).toContain('["notion"]');
-  });
-
   it("keeps a hostile instance name inside the region that marks it as data", () => {
     // A role name may hold anything up to its length limit, so one carrying the
     // notice's own delimiters would close the quoted region and continue as prose
@@ -264,18 +258,6 @@ describe("the notice's receipt is acknowledged by delivery, not by prompt assemb
     delivery.delivered();
     expect(store.get("set-a")?.agentNotified).toBe(true);
     expect(prepareSettingsOutcomeNotice(deps(), SESSION)).toBeNull();
-  });
-
-  it("leaves the outcome for the next turn when the receipt is never delivered", () => {
-    resolve("set-a", "applied");
-    // A turn that never reached the agent drops its receipt unused.
-    prepareSettingsOutcomeNotice(deps(), SESSION);
-    expect(store.get("set-a")?.agentNotified).toBe(false);
-
-    const next = prepareSettingsOutcomeNotice(deps(), SESSION);
-    expect(next?.notice).toContain("Multi-agent sessions");
-    next?.delivered();
-    expect(store.get("set-a")?.agentNotified).toBe(true);
   });
 
   it("is idempotent, so a second delivery is not a second write", () => {

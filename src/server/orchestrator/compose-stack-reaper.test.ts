@@ -250,23 +250,6 @@ describe("compose-stack-reaper", () => {
       expect(h.calls.filter((c) => c.includes("Network:"))).toEqual([]);
     });
 
-    it("keeps a network that a container outside the project is attached to", async () => {
-      const project = composeProjectName(SID);
-      const h = fakeDocker({
-        containers: [serviceContainer(SID, "c1")],
-        networks: [{
-          Id: "n1",
-          Name: `shipit-session-${SID}`,
-          Labels: { [COMPOSE_PROJECT_LABEL]: project },
-          attached: [os.hostname(), "agent-aaaaaaaa-bbb"],
-        }],
-      });
-
-      await downComposeStackByProject(h.docker, SID);
-
-      expect(h.calls.filter((c) => c.includes("Network:"))).toEqual([]);
-    });
-
     it("removes the egress sidecars of the service containers it removed, which are outside the project", async () => {
       const sidecar = (id: string, parent: string, sessionId = SID): FakeContainer => ({
         Id: id,

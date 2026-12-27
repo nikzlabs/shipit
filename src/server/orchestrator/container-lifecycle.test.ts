@@ -1629,8 +1629,10 @@ describe("selfHealWorkspaceOwnership", () => {
 
   it("skips entirely in dev bind-mount mode (no workspaceVolume) — never chowns the host source", () => {
     const handBack = vi.fn();
-    selfHealWorkspaceOwnership({ workspaceDir: WS_DIR }, undefined, handBack);
+    const reconcile = vi.fn();
+    selfHealWorkspaceOwnership({ workspaceDir: WS_DIR }, undefined, handBack, reconcile);
     expect(handBack).not.toHaveBeenCalled();
+    expect(reconcile).not.toHaveBeenCalled();
   });
 
   it("reconciles the workspace dep dirs on a non-overlay session", () => {
@@ -1650,13 +1652,6 @@ describe("selfHealWorkspaceOwnership", () => {
     expect(reconcile).toHaveBeenCalledTimes(1);
     expect(reconcile).toHaveBeenCalledWith("/o/upper");
     expect(reconcile).not.toHaveBeenCalledWith(`${WS_DIR}/node_modules`);
-  });
-
-  it("does not reconcile dep dirs in dev bind-mount mode (no workspaceVolume)", () => {
-    const handBack = vi.fn();
-    const reconcile = vi.fn();
-    selfHealWorkspaceOwnership({ workspaceDir: WS_DIR }, undefined, handBack, reconcile);
-    expect(reconcile).not.toHaveBeenCalled();
   });
 });
 

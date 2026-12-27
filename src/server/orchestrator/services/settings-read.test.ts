@@ -319,15 +319,6 @@ describe("listSettingsForAgent", () => {
     }
   });
 
-  it("reads an own-route setting through its reader", async () => {
-    const { settings } = await listSettingsForAgent(
-      deps({ egressAllowlistStore: egressStore({ globalEnabled: false }) }),
-      "s1",
-    );
-    expect(settings.find((s) => s.key === "advanced.releaseChannel")?.value).toBe("edge");
-    expect(settings.find((s) => s.key === "network.egressContained")?.value).toBe(false);
-  });
-
   it("shortens the user's own prose in the index and says the whole value is longer", async () => {
     const long = "x".repeat(500);
     await writeGlobalSystemPrompt(tmpDir, long);

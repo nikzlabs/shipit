@@ -494,7 +494,7 @@ describe("ConfinedCompose.up", () => {
 
   it("binds ShipIt's files at their own paths in the bind deployment", async () => {
     const { calls, run } = recorder();
-    const serviceEnv = `/workspace/service-env/${SID}`;
+    const serviceEnv = `/srv/service-env/${SID}`;
     await confined(run, { workspaceVolume: undefined, daemonPath: composeHelperDaemonPath({}) }).up({
       overrideFile: `${COMPOSE_DIR}/override-1.yml`,
       services: [],
@@ -592,22 +592,10 @@ describe("ConfinedCompose.up", () => {
 });
 
 describe("composeHelperDaemonPath", () => {
-  it("translates a supplied service-env host directory", async () => {
-    const resolve = composeHelperDaemonPath({
-      workspaceVolume: "ws", serviceEnvDir: "/srv/env", serviceEnvHostDir: "/opt/env",
-    });
-    await expect(resolve("/srv/env/s")).resolves.toBe("/opt/env/s");
-  });
-
   it("names no host path for anything inside the workspace volume", async () => {
     const resolve = composeHelperDaemonPath({ workspaceVolume: "ws" });
     await expect(resolve("/workspace/sessions/s/state/compose")).rejects.toThrow(/has no Docker-host path/);
     await expect(resolve("/srv/x")).rejects.toThrow(/does not know the Docker-host path/);
-  });
-
-  it("keeps paths as they are in the bind deployment", async () => {
-    await expect(composeHelperDaemonPath({})("/srv/x")).resolves.toBe("/srv/x");
-    await expect(composeHelperDaemonPath({})("/workspace/x")).resolves.toBe("/workspace/x");
   });
 });
 

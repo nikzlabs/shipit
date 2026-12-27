@@ -30,6 +30,11 @@ const underBudget: DockerMemoryStats = { usedBytes: 10, totalBytes: 100, budgetB
 
 type FakeRunner = Partial<SessionRunnerInterface>;
 
+const idleRunner = (over: { viewerCount?: number; agentBusy?: boolean; running?: boolean } = {}) => ({
+  viewerCount: 0, agentBusy: false, running: false, backgroundWorkDescriptions: [] as string[],
+  disposed: false, queueLength: 0, lastViewerDetachAt: 0, ...over,
+});
+
 function harness(
   sessions: SessionInfo[],
   runner?: FakeRunner | (() => FakeRunner | undefined),
@@ -135,7 +140,7 @@ describe("docs/316-done-sessions-return-memory — done sessions return their me
   });
 
   it("stops a done session the user has open, 10 minutes after it became done (req 8)", () => {
-    const runner = { viewerCount: 1, agentBusy: false, running: false, backgroundWorkDescriptions: [] as string[], disposed: false, queueLength: 0, lastViewerDetachAt: 0 };
+    const runner = idleRunner({ viewerCount: 1 });
     const { enforce, destroy, dispose } = harness([session()], runner);
     enforce();
     vi.advanceTimersByTime(WAIT - 60_000);
@@ -149,24 +154,21 @@ describe("docs/316-done-sessions-return-memory — done sessions return their me
   });
 
   it("leaves an open session with memory below the budget when it is not done", () => {
-    const runner = { viewerCount: 1, agentBusy: false, running: false, backgroundWorkDescriptions: [] as string[], disposed: false, queueLength: 0, lastViewerDetachAt: 0 };
+    const runner = idleRunner({ viewerCount: 1 });
     const { enforce, destroy } = harness([session({ mergedAt: undefined })], runner);
     afterWait(enforce);
     expect(destroy).not.toHaveBeenCalled();
   });
 
   it("leaves a done session whose agent is busy", () => {
-    const runner = { viewerCount: 0, agentBusy: true, running: false, backgroundWorkDescriptions: [] as string[], disposed: false, queueLength: 0, lastViewerDetachAt: 0 };
+    const runner = idleRunner({ agentBusy: true });
     const { enforce, destroy } = harness([session()], runner);
     afterWait(enforce);
     expect(destroy).not.toHaveBeenCalled();
   });
 
   it("starts the wait when the agent stops, not at a merge during its turn (reqs 4, 11)", () => {
-    const runner = {
-      viewerCount: 0, agentBusy: true, running: true, backgroundWorkDescriptions: [] as string[],
-      disposed: false, queueLength: 0, lastViewerDetachAt: 0,
-    };
+    const runner = idleRunner({ agentBusy: true, running: true });
     const { enforce, destroy } = harness([session()], runner);
     afterWait(enforce);
     runner.running = false;
@@ -199,7 +201,6 @@ describe("abandoned warm drafts return their memory", () => {
 
   const draft = (overrides: Partial<SessionInfo> = {}) =>
     session({ title: "Warm session", warm: true, mergedAt: undefined, ...overrides });
-  const unviewed = () => ({ viewerCount: 0, agentBusy: false, running: false, backgroundWorkDescriptions: [] as string[], disposed: false, queueLength: 0, lastViewerDetachAt: 0 });
 
   function afterWait(enforce: () => void): void {
     enforce();
@@ -224,7 +225,7 @@ describe("abandoned warm drafts return their memory", () => {
   });
 
   it("stops a draft the user opened and then left", () => {
-    const runner = unviewed();
+    const runner = idleRunner();
     const { enforce, destroy, dispose } = harness([draft()], runner);
     afterWait(enforce);
     expect(dispose).toHaveBeenCalledWith(ID);
@@ -232,7 +233,7 @@ describe("abandoned warm drafts return their memory", () => {
   });
 
   it("restarts the wait when the user looks at the draft between two passes", () => {
-    const runner = unviewed();
+    const runner = idleRunner();
     const { enforce, destroy } = harness([draft()], runner);
     enforce();
     vi.advanceTimersByTime(ABANDONED_DRAFT_RECLAIM_AFTER_MS - 60_000);
@@ -253,19 +254,19 @@ describe("abandoned warm drafts return their memory", () => {
   });
 
   it("leaves a draft the user has open", () => {
-    const { enforce, destroy } = harness([draft()], { ...unviewed(), viewerCount: 1 });
+    const { enforce, destroy } = harness([draft()], idleRunner({ viewerCount: 1 }));
     afterWait(enforce);
     expect(destroy).not.toHaveBeenCalled();
   });
 
   it("leaves a draft whose agent is busy", () => {
-    const { enforce, destroy } = harness([draft()], { ...unviewed(), agentBusy: true });
+    const { enforce, destroy } = harness([draft()], idleRunner({ agentBusy: true }));
     afterWait(enforce);
     expect(destroy).not.toHaveBeenCalled();
   });
 
   it("leaves the container and stack of a draft whose runner declines disposal", () => {
-    const { enforce, dispose, destroy, stopServices } = harness([draft()], unviewed(), { declineDispose: true });
+    const { enforce, dispose, destroy, stopServices } = harness([draft()], idleRunner(), { declineDispose: true });
     afterWait(enforce);
     expect(dispose).toHaveBeenCalledWith(ID);
     expect(destroy).not.toHaveBeenCalled();
@@ -280,7 +281,7 @@ describe("abandoned warm drafts return their memory", () => {
   });
 
   it("leaves an idle session after its first message while memory is below the budget", () => {
-    const { enforce, destroy } = harness([draft({ warm: false })], unviewed());
+    const { enforce, destroy } = harness([draft({ warm: false })], idleRunner());
     afterWait(enforce);
     expect(destroy).not.toHaveBeenCalled();
   });
