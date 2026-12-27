@@ -120,7 +120,7 @@ export function SessionMessageProposalCard({
         </div>
         <div
           ref={bodyRef}
-          className={`text-(--color-text-secondary) whitespace-pre-wrap ${expanded ? "" : "line-clamp-6"}`}
+          className={`text-(--color-text-secondary) whitespace-pre-wrap wrap-anywhere ${expanded ? "" : "line-clamp-6"}`}
           data-testid="session-message-proposal-body"
         >
           {card.message}

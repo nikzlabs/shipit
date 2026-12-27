@@ -1,8 +1,10 @@
 import type { WsContainerRestarting } from "../../../server/shared/types.js";
 import { useSessionStore } from "../../stores/session-store.js";
+import { isForeignSession } from "./session-scope.js";
 import type { Handler } from "./types.js";
 
 export const handleContainerRestarting: Handler<WsContainerRestarting> = (_ctx, data) => {
+  if (isForeignSession(data.sessionId)) return;
   const session = useSessionStore.getState();
 
   const prev = useSessionStore.getState().rescueState;

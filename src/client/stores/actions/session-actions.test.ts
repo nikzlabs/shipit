@@ -396,7 +396,7 @@ describe("resumeSessionInternal — a first message still held for delivery", ()
   it("tells the user when a new session drops the message", () => {
     resetSessionState("https://github.com/acme/app.git");
     expect(useSessionStore.getState().pendingWsMessage).toBeUndefined();
-    expect(useUiStore.getState().toast?.message).toMatch(/wasn't sent/);
+    expect(useUiStore.getState().toast).toMatchObject({ message: expect.stringMatching(/wasn't sent/), variant: "error" });
   });
 
   it("keeps the message when the session resumes ITSELF", () => {

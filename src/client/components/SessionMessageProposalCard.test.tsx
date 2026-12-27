@@ -83,17 +83,17 @@ describe("SessionMessageProposalCard", () => {
   });
 
   it("offers the expander when a resize starts to clip the message", () => {
-    let resized = (): void => {};
+    const observed = new Map<Element, () => void>();
     vi.stubGlobal("ResizeObserver", class {
-      constructor(callback: () => void) { resized = callback; }
-      observe() {}
+      constructor(private callback: () => void) {}
+      observe(el: Element) { observed.set(el, this.callback); }
       disconnect() {}
     });
     render(<SessionMessageProposalCard card={card()} />);
     expect(screen.queryByRole("button", { name: /Show the whole message/ })).not.toBeInTheDocument();
 
     setBodyOverflow(true);
-    act(() => resized());
+    act(() => observed.get(screen.getByTestId("session-message-proposal-body"))?.());
 
     expect(screen.getByRole("button", { name: /Show the whole message/ })).toBeInTheDocument();
     vi.unstubAllGlobals();

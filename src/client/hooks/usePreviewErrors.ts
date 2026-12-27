@@ -47,7 +47,7 @@ export function usePreviewErrors() {
     const originSessionId = extractSessionIdFromOrigin(event.origin);
     if (originSessionId) {
       const activeSessionId = useSessionStore.getState().sessionId;
-      if (activeSessionId && originSessionId !== activeSessionId) return;
+      if (originSessionId !== activeSessionId) return;
     }
 
     let errorEntry: PreviewError | null = null;

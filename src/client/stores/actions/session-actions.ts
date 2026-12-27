@@ -114,6 +114,15 @@ export function resumeSessionInternal(sessionId: string) {
 
   // The incoming session's socket sends its own; an older copy may be out of date.
   useSessionStore.setState({ subAgentSpawns: {}, armedItems: [], sessionDetails: {} });
+  // Notices of the outgoing session. The health strip clears its own only while it is mounted.
+  useSessionStore.setState({
+    rescueState: null,
+    recoveryActionError: null,
+    interruptError: null,
+    pauseNotice: null,
+    memoryExhausted: null,
+    secretBlock: null,
+  });
   useUiStore.getState().setShowTemplates(false);
 
   useFileStore.getState().reset();

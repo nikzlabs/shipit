@@ -12,6 +12,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
 
   useSessionStore.setState({
+    sessionId: "sess-1",
     rescueState: null,
     recoveryActionError: null,
     interruptError: null,
@@ -269,6 +270,19 @@ describe("SessionHealthStrip", () => {
         expect(rs!.startedAt!).toBeGreaterThan(0);
       });
     });
+  });
+
+  it("does not apply a health answer to the session the user switched to with the strip closed", async () => {
+    let answer: (value: Response) => void = () => {};
+    fetchMock.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    const { unmount } = render(<SessionHealthStrip sessionId="sess-1" onReconnectWs={() => {}} />);
+    unmount();
+
+    useSessionStore.setState({ sessionId: "sess-2" });
+    useSessionStore.getState().setRescueState({ phase: "restarting_agent", startedAt: 1 });
+    await act(async () => answer(new Response(JSON.stringify(healthRunning), { headers: { "Content-Type": "application/json" } })));
+
+    expect(useSessionStore.getState().rescueState?.phase).toBe("restarting_agent");
   });
 
   it.each(["Restart all", "Restart agent container"])("does not report a failed %s in the session the user switched to", async (name) => {

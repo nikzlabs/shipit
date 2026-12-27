@@ -683,10 +683,10 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
     // From `viewportMemory`, not the snapshot: a snapshot can hold only defaults.
     const viewport = viewportStateFromEntry(get().viewportMemory[sessionId]);
 
+    resetDedupState();
     if (snap) {
       set({ ...snap, ...viewport, selectedPort: null, previewLinkIntent: null });
     } else {
-      resetDedupState();
       set({ ...initialSessionState, ...viewport, selectedPort: null, previewLinkIntent: null });
     }
 

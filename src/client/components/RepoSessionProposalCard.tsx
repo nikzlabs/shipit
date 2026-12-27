@@ -126,7 +126,7 @@ export function RepoSessionProposalCard({
         <div className="font-mono text-(--color-text-secondary)">{card.repo}</div>
         <div
           ref={promptRef}
-          className={`text-(--color-text-secondary) whitespace-pre-wrap ${promptExpanded ? "" : "line-clamp-6"}`}
+          className={`text-(--color-text-secondary) whitespace-pre-wrap wrap-anywhere ${promptExpanded ? "" : "line-clamp-6"}`}
           data-testid="repo-session-proposal-prompt"
         >
           {card.prompt}

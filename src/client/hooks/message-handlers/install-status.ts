@@ -4,6 +4,7 @@ import { isForeignSession } from "./session-scope.js";
 import type { Handler } from "./types.js";
 
 export const handleInstallStatus: Handler<WsInstallStatus> = (_ctx, data) => {
+  if (isForeignSession(data.sessionId)) return;
   const preview = usePreviewStore.getState();
   const stepStatus = data.status === "complete" || data.status === "skipped"
     ? "complete" as const

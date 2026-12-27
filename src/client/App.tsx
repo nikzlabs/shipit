@@ -1783,6 +1783,7 @@ export default function App() {
             )}
             {wsSessionId && (
               <StaleContainerBanner
+                key={`stale-${wsSessionId}`}
                 sessionId={wsSessionId}
                 agentRestartRebuildsServices={composerNetworkState.agentRestartRebuildsServices}
               />

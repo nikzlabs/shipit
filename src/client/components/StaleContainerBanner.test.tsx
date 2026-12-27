@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StaleContainerBanner } from "./StaleContainerBanner.js";
+import { resumeSessionInternal } from "../stores/actions/session-actions.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useUiStore } from "../stores/ui-store.js";
 
@@ -213,14 +214,13 @@ describe("StaleContainerBanner", () => {
     render(<StaleContainerBanner sessionId="s1" />);
     fireEvent.click(screen.getByRole("button", { name: "Restart agent container" }));
 
-    // As the switch does: the next session starts with no recovery state.
-    useSessionStore.getState().setSessionId("s2");
-    useSessionStore.getState().setRescueState(null);
+    resumeSessionInternal("s2");
+    useSessionStore.getState().setContainerFreshness(STALE);
     fail(new Error("network down"));
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Restart agent container" })).toBeEnabled());
     expect(useSessionStore.getState().recoveryActionError).toBeNull();
     expect(useSessionStore.getState().rescueState).toBeNull();
-    expect(useUiStore.getState().toast?.message).toContain("network down");
+    expect(useUiStore.getState().toast).toMatchObject({ message: expect.stringContaining("network down"), variant: "error" });
   });
 });
