@@ -68,16 +68,17 @@ function deriveAnswersFromResult(
 
   if (questions.length > 1 && trimmed.startsWith("- ")) {
     const lineAnswers: Record<string, string> = {};
-    let last: string | undefined;
-    for (const line of trimmed.split("\n")) {
-      const q = questions.findIndex(({ question }) => line.startsWith(`- ${question}: `));
-      if (q >= 0) {
-        last = String(q);
-        lineAnswers[last] = line.slice(`- ${questions[q].question}: `.length);
-      } else if (last !== undefined) {
-        lineAnswers[last] += `\n${line}`;
-      }
+    // In order, so that the same question asked twice keeps two answers.
+    const text = `\n${trimmed}`;
+    let last: { q: string; from: number } | undefined;
+    for (const [q, { question }] of questions.entries()) {
+      const marker = `\n- ${question}: `;
+      const at = text.indexOf(marker, last?.from);
+      if (at < 0) continue;
+      if (last) lineAnswers[last.q] = text.slice(last.from, at);
+      last = { q: String(q), from: at + marker.length };
     }
+    if (last) lineAnswers[last.q] = text.slice(last.from);
     if (Object.keys(lineAnswers).length > 0) return lineAnswers;
   }
 

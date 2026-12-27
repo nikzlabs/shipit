@@ -55,8 +55,8 @@ itself, so the question's saved row holds no answer. The answer is the user's ne
 message, and its `clientRequestId` names the question (`answer:<toolUseId>:<id>`).
 That id already goes with the message through the queue, a steer, the echo and the
 saved row. `withQuestionAnswers` (`src/client/utils/question-answers.ts`) reads it and
-gives the card the answer as its result, on every device. An answer that never reached
-the agent, or that a rewind or fork left out, has no row, so the question waits again.
+gives the card the answer as its result, on every device. An answer taken back from the
+queue, or left out by a rewind or fork, has no row, so the question waits again.
 
 ## Key files
 
