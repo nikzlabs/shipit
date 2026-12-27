@@ -18,12 +18,12 @@ import type {
   AgentProcess,
   AgentProcessEvents,
   AgentRunParams,
-  WsServerMessage,
 } from "../../shared/types.js";
 import {
   TestClient,
   StubAuthManager,
   FakeClaudeProcess,
+  waitFor,
   waitForClaude,
   createTestCredentialStore,
   createTestDatabaseManager,
@@ -53,13 +53,20 @@ class FakeGoalClaude extends FakeClaudeProcess {
   }
 }
 
-class FakeGoalCodex extends EventEmitter<AgentProcessEvents> implements AgentProcess {
-  readonly agentId: AgentId = "codex";
+/** docs/298 — Grok's real catalogue entry decides the gate; this only records what reached the agent. */
+class FakeGoalAgent extends EventEmitter<AgentProcessEvents> implements AgentProcess {
   readonly isStreaming = false;
   runCalled = false;
   lastParams: AgentRunParams | null = null;
   goalCalls: { threadId: string; command: AgentGoalCommand }[] = [];
 
+  constructor(readonly agentId: AgentId) {
+    super();
+  }
+
+  get lastPrompt(): string | null {
+    return this.lastParams?.prompt ?? null;
+  }
   run(params: AgentRunParams): void {
     this.runCalled = true;
     this.lastParams = params;
@@ -81,52 +88,8 @@ class FakeGoalCodex extends EventEmitter<AgentProcessEvents> implements AgentPro
   }
 }
 
-async function waitUntil(check: () => boolean, timeoutMs = 3000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error("waitUntil timed out");
-    await new Promise((r) => setTimeout(r, 10));
-  }
-}
-
-async function receiveError(client: TestClient, timeoutMs = 3000): Promise<string> {
-  const deadline = Date.now() + timeoutMs;
-  while (true) {
-    const msg = await client.receive(Math.max(1, deadline - Date.now())) as WsServerMessage;
-    if (msg.type === "error") return msg.message;
-  }
-}
-
-async function receiveNotice(client: TestClient, timeoutMs = 3000): Promise<string> {
-  const deadline = Date.now() + timeoutMs;
-  while (true) {
-    const msg = await client.receive(Math.max(1, deadline - Date.now())) as WsServerMessage;
-    if (msg.type === "system_notice") return msg.message;
-  }
-}
-
-/** docs/298 — Grok's real catalogue entry decides the gate; this only records what reached the agent. */
-class FakeGoalGrok extends EventEmitter<AgentProcessEvents> implements AgentProcess {
-  readonly agentId: AgentId = "grok";
-  readonly isStreaming = false;
-  lastPrompt: string | null = null;
-  goalCalls: AgentGoalCommand[] = [];
-
-  run(params: AgentRunParams): void {
-    this.lastPrompt = params.prompt;
-  }
-  writeStdin(): void {}
-  sendUserMessage(): void {}
-  interrupt(): void {}
-  kill(): void {}
-  writeMcpConfig(): Record<string, never> {
-    return {};
-  }
-  goalCommand(_threadId: string, command: AgentGoalCommand): Promise<AgentGoalCommandResult> {
-    this.goalCalls.push(command);
-    return Promise.resolve(goalAnswer);
-  }
-}
+const receiveText = async (client: TestClient, type: "error" | "system_notice"): Promise<string> =>
+  ((await client.receiveType(type)) as { message: string }).message;
 
 describe("Integration: /goal (docs/154)", () => {
   let app: FastifyInstance;
@@ -135,8 +98,8 @@ describe("Integration: /goal (docs/154)", () => {
   let dbManager: DatabaseManager;
   let sessions: SessionManager;
   let chatHistory: ChatHistoryManager;
-  let codexes: FakeGoalCodex[];
-  let groks: FakeGoalGrok[];
+  let codexes: FakeGoalAgent[];
+  let groks: FakeGoalAgent[];
   let lastClaude: FakeClaudeProcess | null;
   let savedOpenAIKey: string | undefined;
   let savedXaiKey: string | undefined;
@@ -180,12 +143,12 @@ describe("Integration: /goal (docs/154)", () => {
       agentRegistry: registry,
       agentFactory: (agentId: AgentId) => {
         if (agentId === "codex") {
-          const codex = new FakeGoalCodex();
+          const codex = new FakeGoalAgent("codex");
           codexes.push(codex);
           return codex;
         }
         if (agentId === "grok") {
-          const grok = new FakeGoalGrok();
+          const grok = new FakeGoalAgent("grok");
           groks.push(grok);
           return grok;
         }
@@ -214,23 +177,23 @@ describe("Integration: /goal (docs/154)", () => {
   });
 
   /** One ordinary turn, so the session has a Codex thread to hold a goal. */
-  async function runTurn(client: TestClient, during?: (turn: FakeGoalCodex) => void): Promise<void> {
+  async function runTurn(client: TestClient, during?: (turn: FakeGoalAgent) => void): Promise<void> {
     client.send({ type: "send_message", text: "Work on it" });
-    await waitUntil(() => codexes.some((c) => c.runCalled));
+    await waitFor(() => codexes.some((c) => c.runCalled));
     const turn = codexes.find((c) => c.runCalled)!;
     during?.(turn);
     turn.finish("thread-1");
-    await waitUntil(() => sessions.get(client.sessionId)?.agentSessionId === "thread-1");
+    await waitFor(() => sessions.get(client.sessionId)?.agentSessionId === "thread-1");
   }
 
   it("shows a goal the model created, then clears it without a turn (reqs 1, 2, 4)", async () => {
     const client = await TestClient.connect(port);
     await client.receive();
     await runTurn(client, (turn) => { turn.emit("event", { type: "agent_goal_updated", goal: GOAL }); });
-    await waitUntil(() => sessions.get(client.sessionId)?.agentGoal?.objective === GOAL.objective);
+    await waitFor(() => sessions.get(client.sessionId)?.agentGoal?.objective === GOAL.objective);
 
     client.send({ type: "send_message", text: "/goal clear" });
-    expect(await receiveNotice(client)).toBe("Goal cleared.");
+    expect(await receiveText(client, "system_notice")).toBe("Goal cleared.");
 
     const answered = codexes.filter((c) => c.goalCalls.length > 0);
     expect(answered).toHaveLength(1);
@@ -238,7 +201,7 @@ describe("Integration: /goal (docs/154)", () => {
     expect(codexes.filter((c) => c.runCalled)).toHaveLength(1);
     expect(sessions.get(client.sessionId)?.agentGoal).toBeUndefined();
     // The command has no bubble; its notice is what a reload shows.
-    await waitUntil(() => chatHistory.load(client.sessionId).some((m) => m.notice && m.text === "Goal cleared."));
+    await waitFor(() => chatHistory.load(client.sessionId).some((m) => m.notice && m.text === "Goal cleared."));
     client.close();
   });
 
@@ -253,7 +216,7 @@ describe("Integration: /goal (docs/154)", () => {
 
     const client = await TestClient.connect(port, sessionId);
     await client.receive();
-    await waitUntil(() => sessions.get(sessionId)?.agentGoal?.objective === GOAL.objective);
+    await waitFor(() => sessions.get(sessionId)?.agentGoal?.objective === GOAL.objective);
     expect(codexes.flatMap((c) => c.goalCalls)).toEqual([{ threadId: "thread-old", command: { action: "get" } }]);
     expect(codexes.some((c) => c.runCalled)).toBe(false);
     client.close();
@@ -272,7 +235,7 @@ describe("Integration: /goal (docs/154)", () => {
 
     goalAnswer = { goal: GOAL };
     client.send({ type: "send_message", text: "/goal Make the suite green" });
-    expect(await receiveNotice(client)).toBe("Goal set: Make the suite green");
+    expect(await receiveText(client, "system_notice")).toBe("Goal set: Make the suite green");
     expect(codexes.flatMap((c) => c.goalCalls)).toEqual([
       { threadId: "thread-1", command: { action: "set", objective: "Make the suite green" } },
     ]);
@@ -285,7 +248,7 @@ describe("Integration: /goal (docs/154)", () => {
     await client.receive();
 
     client.send({ type: "send_message", text: "/goal ship it" });
-    expect(await receiveNotice(client)).toMatch(/first message/);
+    expect(await receiveText(client, "system_notice")).toMatch(/first message/);
     expect(codexes).toHaveLength(0);
     client.close();
   });
@@ -298,7 +261,7 @@ describe("Integration: /goal (docs/154)", () => {
     goalAnswer = { goal: GOAL };
     for (const text of ["/goal", "/goal pause", "/goal resume"]) {
       client.send({ type: "send_message", text });
-      await receiveNotice(client);
+      await receiveText(client, "system_notice");
     }
     expect(codexes.flatMap((c) => c.goalCalls).map((c) => c.command.action))
       .toEqual(["get", "pause", "resume"]);
@@ -316,7 +279,7 @@ describe("Integration: /goal (docs/154)", () => {
       await client.receive();
 
       client.send({ type: "send_message", text });
-      await waitUntil(() => groks.some((g) => g.lastPrompt !== null));
+      await waitFor(() => groks.some((g) => g.lastPrompt !== null));
       expect(groks.find((g) => g.lastPrompt !== null)?.lastPrompt).toContain(text);
       expect(groks.flatMap((g) => g.goalCalls)).toEqual([]);
       client.close();
@@ -335,7 +298,7 @@ describe("Integration: /goal (docs/154)", () => {
       text: "/goal ship it",
       files: [{ path: "src/a.ts" }],
     });
-    expect(await receiveError(client)).toMatch(/cannot carry attachments/);
+    expect(await receiveText(client, "error")).toMatch(/cannot carry attachments/);
     expect(groks.flatMap((g) => (g.lastPrompt === null ? [] : [g.lastPrompt]))).toEqual([]);
     client.close();
   });
@@ -349,7 +312,7 @@ describe("Integration: /goal (docs/154)", () => {
     sessions.setPendingAgentNotice(client.sessionId, "The branch was reset.");
 
     client.send({ type: "send_message", text: "/goal Make the suite green" });
-    await waitUntil(() => groks.some((g) => g.lastPrompt !== null));
+    await waitFor(() => groks.some((g) => g.lastPrompt !== null));
     expect(groks.find((g) => g.lastPrompt !== null)?.lastPrompt).toBe("/goal Make the suite green");
     expect(sessions.consumePendingAgentNotice(client.sessionId)).toBe("The branch was reset.");
     client.close();
@@ -363,7 +326,7 @@ describe("Integration: /goal (docs/154)", () => {
     sessions.setRoleName(client.sessionId, "GrokSub");
 
     client.send({ type: "send_message", text: "/goal Make the suite green" });
-    await waitUntil(() => groks.some((g) => g.lastPrompt !== null));
+    await waitFor(() => groks.some((g) => g.lastPrompt !== null));
     expect(groks.find((g) => g.lastPrompt !== null)?.lastPrompt).toBe("/goal Make the suite green");
     expect(sessions.get(client.sessionId)?.originRoleName).toBeUndefined();
     client.close();
@@ -374,16 +337,16 @@ describe("Integration: /goal (docs/154)", () => {
     await client.receive();
 
     client.send({ type: "send_message", text: "Work on it" });
-    await waitUntil(() => groks.some((g) => g.lastPrompt !== null));
+    await waitFor(() => groks.some((g) => g.lastPrompt !== null));
     const turn = groks.find((g) => g.lastPrompt !== null)!;
     turn.emit("event", { type: "agent_result", status: "success", sessionId: "grok-thread" });
     turn.emit("done", 0);
-    await waitUntil(() => sessions.get(client.sessionId)?.agentSessionId === "grok-thread");
+    await waitFor(() => sessions.get(client.sessionId)?.agentSessionId === "grok-thread");
 
     goalAnswer = { goal: { ...GOAL, status: "user_paused" } };
     client.send({ type: "send_message", text: "/goal status" });
-    expect(await receiveNotice(client)).toBe("Goal (paused): Make the suite green");
-    expect(groks.flatMap((g) => g.goalCalls)).toEqual([{ action: "get" }]);
+    expect(await receiveText(client, "system_notice")).toBe("Goal (paused): Make the suite green");
+    expect(groks.flatMap((g) => g.goalCalls).map((c) => c.command)).toEqual([{ action: "get" }]);
     client.close();
   });
 
@@ -396,7 +359,7 @@ describe("Integration: /goal (docs/154)", () => {
       const claude = await waitForClaude(() => lastClaude);
       claude.emit("event", { type: "result", subtype: "success", session_id: "claude-thread" });
       claude.emit("done", 0);
-      await waitUntil(() => sessions.get(client.sessionId)?.agentSessionId === "claude-thread");
+      await waitFor(() => sessions.get(client.sessionId)?.agentSessionId === "claude-thread");
       return client;
     }
 
@@ -432,14 +395,14 @@ describe("Integration: /goal (docs/154)", () => {
         type: "agent_goal_updated",
         goal: { ...GOAL, objective: "the suite is green" },
       });
-      await waitUntil(() => sessions.get(client.sessionId)?.agentGoal?.objective === "the suite is green");
+      await waitFor(() => sessions.get(client.sessionId)?.agentGoal?.objective === "the suite is green");
 
       // The turn ends with the condition met, which the CLI clears without a word.
       claudeGoalAnswer = { goal: null };
       claude.emit("event", { type: "result", subtype: "success", session_id: "claude-thread" });
       claude.emit("done", 0);
 
-      await waitUntil(() => sessions.get(client.sessionId)?.agentGoal === undefined, 8000);
+      await waitFor(() => sessions.get(client.sessionId)?.agentGoal === undefined, "the goal cleared", 8000);
       expect(claudeGoalCalls.map((c) => c.command.action)).toContain("get");
       client.close();
     });
@@ -449,11 +412,11 @@ describe("Integration: /goal (docs/154)", () => {
       claudeGoalAnswer = { goal: GOAL };
 
       client.send({ type: "send_message", text: "/goal" });
-      expect(await receiveNotice(client)).toBe("Goal (active): Make the suite green");
+      expect(await receiveText(client, "system_notice")).toBe("Goal (active): Make the suite green");
 
       claudeGoalAnswer = { goal: null };
       client.send({ type: "send_message", text: "/goal clear" });
-      expect(await receiveNotice(client)).toBe("Goal cleared.");
+      expect(await receiveText(client, "system_notice")).toBe("Goal cleared.");
 
       expect(claudeGoalCalls.map((c) => c.command)).toEqual([{ action: "get" }, { action: "clear" }]);
       client.close();
@@ -468,7 +431,7 @@ describe("Integration: /goal (docs/154)", () => {
         text: "/goal the suite is green",
         images: [{ data: "aGk=", mediaType: "image/png" }],
       });
-      expect(await receiveError(client)).toMatch(/cannot carry attachments/);
+      expect(await receiveText(client, "error")).toMatch(/cannot carry attachments/);
 
       // Measured: an appended context block lands inside the condition, so the
       // message must not reach the CLI at all.
@@ -481,7 +444,7 @@ describe("Integration: /goal (docs/154)", () => {
       const first = lastClaude;
 
       client.send({ type: "send_message", text: "/goal pause" });
-      expect(await receiveNotice(client)).toBe(
+      expect(await receiveText(client, "system_notice")).toBe(
         "Claude Code has no goal pause. Use `/goal clear` to remove the goal.",
       );
 

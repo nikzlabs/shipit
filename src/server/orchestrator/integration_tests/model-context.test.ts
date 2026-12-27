@@ -110,17 +110,8 @@ describe("Integration: Model context & token tracking", () => {
     });
     lastClaude.emit("done", 0);
 
-    await new Promise((r) => setTimeout(r, 200));
-
-    const allMessages: any[] = [];
-    try {
-      for (let i = 0; i < 20; i++) {
-        allMessages.push(await client.receive(200));
-      }
-    } catch {
-      // timeout is expected when no more messages
-    }
-    expect(allMessages.every((m: any) => m.type !== "model_info")).toBe(true);
+    const allMessages = await client.drain({ quietMs: 400, maxMs: 10_000 });
+    expect(allMessages.every((m) => m.type !== "model_info")).toBe(true);
 
     client.close();
   });

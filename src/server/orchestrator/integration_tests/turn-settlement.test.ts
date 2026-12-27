@@ -18,14 +18,19 @@ function newRunner(): SessionRunner {
   return new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
 }
 
+function setupRunner() {
+  const runner = newRunner();
+  const agents: FakeAgent[] = [];
+  const { deps } = makeDispatchTurnDeps(agents, []);
+  runner.setSystemTurnDeps(deps);
+  return { runner, agents, deps };
+}
+
 describe("dispatched-turn settlement (docs/240 Fix B)", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it("planning#262: a no-result retry that SUCCEEDS settles exactly once, with success", async () => {
-    const runner = newRunner();
-    const agents: FakeAgent[] = [];
-    const { deps } = makeDispatchTurnDeps(agents, []);
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents } = setupRunner();
 
     const outcomes: TurnOutcome[] = [];
     const handle = runner.dispatch(testDispatch({
@@ -57,10 +62,7 @@ describe("dispatched-turn settlement (docs/240 Fix B)", () => {
   });
 
   it("planning#262: a turn whose no-result retries are EXHAUSTED settles exactly once, with failure", async () => {
-    const runner = newRunner();
-    const agents: FakeAgent[] = [];
-    const { deps } = makeDispatchTurnDeps(agents, []);
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents } = setupRunner();
 
     const outcomes: TurnOutcome[] = [];
     runner.dispatch(testDispatch({ text: "do work", onTurnComplete: (o) => outcomes.push(o) }));
@@ -82,10 +84,7 @@ describe("dispatched-turn settlement (docs/240 Fix B)", () => {
   });
 
   it("an errored turn settles with the ERROR outcome, not a success", async () => {
-    const runner = newRunner();
-    const agents: FakeAgent[] = [];
-    const { deps } = makeDispatchTurnDeps(agents, []);
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents } = setupRunner();
 
     const outcomes: TurnOutcome[] = [];
     const handle = runner.dispatch(testDispatch({ text: "do work", onTurnComplete: (o) => outcomes.push(o) }));
@@ -103,10 +102,7 @@ describe("dispatched-turn settlement (docs/240 Fix B)", () => {
   });
 
   it("a queued turn that is discarded settles as `dropped` rather than stranding its consumer", async () => {
-    const runner = newRunner();
-    const agents: FakeAgent[] = [];
-    const { deps } = makeDispatchTurnDeps(agents, []);
-    runner.setSystemTurnDeps(deps);
+    const { runner } = setupRunner();
     runner.running = true;
 
     const handle = runner.dispatch(testDispatch({ text: "queued behind a turn", automatic: true }));
@@ -123,10 +119,7 @@ describe("dispatched-turn settlement (docs/240 Fix B)", () => {
   });
 
   it("planning#261: a callback-bearing system turn queued behind an ADOPTED turn runs as a system turn and settles", async () => {
-    const runner = newRunner();
-    const agents: FakeAgent[] = [];
-    const { deps } = makeDispatchTurnDeps(agents, []);
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents, deps } = setupRunner();
 
     const adopted = makeFakeAgent();
     runner.setAgent(adopted as unknown as AgentProcess);
@@ -163,10 +156,7 @@ describe("dispatched-turn settlement (docs/240 Fix B)", () => {
   });
 
   it("does not drain the queue under a session hold when an adopted turn ends", async () => {
-    const runner = newRunner();
-    const agents: FakeAgent[] = [];
-    const { deps } = makeDispatchTurnDeps(agents, []);
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents, deps } = setupRunner();
     const adopted = makeFakeAgent();
     runner.setAgent(adopted as unknown as AgentProcess);
     await adoptInFlightTurn(runner, deps, adopted as unknown as AgentProcess, {
@@ -190,10 +180,7 @@ describe("dispatched-turn settlement (docs/240 Fix B)", () => {
   // docs/329-user-steers-every-turn — a wake is an ordinary turn: it enters the resident and
   // leaves its background work alone, where a system turn once waited to replace it (planning#562).
   it("runs a wake queued behind an adopted turn on the resident, and leaves its background work", async () => {
-    const runner = newRunner();
-    const agents: FakeAgent[] = [];
-    const { deps } = makeDispatchTurnDeps(agents, []);
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents, deps } = setupRunner();
 
     const adopted = makeFakeAgent();
     runner.setAgent(adopted as unknown as AgentProcess);
@@ -225,10 +212,7 @@ describe("dispatched-turn settlement (docs/240 Fix B)", () => {
   });
 
   it("publishes the delivery for the whole turn and clears it BEFORE the consumer is told", async () => {
-    const runner = newRunner();
-    const agents: FakeAgent[] = [];
-    const { deps } = makeDispatchTurnDeps(agents, []);
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents } = setupRunner();
 
     const liveAtSettlement: boolean[] = [];
     runner.dispatch(testDispatch({
@@ -255,10 +239,7 @@ describe("dispatched-turn settlement (docs/240 Fix B)", () => {
   });
 
   it("a delivery QUEUED behind a running turn is live for the whole wait, then through its own turn", async () => {
-    const runner = newRunner();
-    const agents: FakeAgent[] = [];
-    const { deps } = makeDispatchTurnDeps(agents, []);
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents } = setupRunner();
 
     runner.dispatch(testDispatch({ text: "user turn" }));
     await waitForTurn(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first turn");
@@ -288,10 +269,7 @@ describe("dispatched-turn settlement (docs/240 Fix B)", () => {
   });
 
   it("a wake-turn that ERRORS with work queued behind it does not leave its dead delivery reading as live", async () => {
-    const runner = newRunner();
-    const agents: FakeAgent[] = [];
-    const { deps } = makeDispatchTurnDeps(agents, []);
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents } = setupRunner();
 
     const outcomes: TurnOutcome[] = [];
     runner.dispatch(testDispatch({
@@ -316,10 +294,7 @@ describe("dispatched-turn settlement (docs/240 Fix B)", () => {
   });
 
   it("a runner disposed mid-turn settles the IN-FLIGHT dispatched turn as `dropped`", async () => {
-    const runner = newRunner();
-    const agents: FakeAgent[] = [];
-    const { deps } = makeDispatchTurnDeps(agents, []);
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents } = setupRunner();
 
     const outcomes: TurnOutcome[] = [];
     const handle = runner.dispatch(testDispatch({
@@ -344,10 +319,7 @@ describe("dispatched-turn settlement (docs/240 Fix B)", () => {
   });
 
   it("a completed turn disposed inside its post-turn window is NOT reported as never-run", async () => {
-    const runner = newRunner();
-    const agents: FakeAgent[] = [];
-    const { deps } = makeDispatchTurnDeps(agents, []);
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents } = setupRunner();
 
     const outcomes: TurnOutcome[] = [];
     const handle = runner.dispatch(testDispatch({
@@ -513,10 +485,7 @@ describe("dispatched-turn settlement (docs/240 Fix B)", () => {
   });
 
   it("the runner stays busy across the post-turn window, so idle reclaim can't take it", async () => {
-    const runner = newRunner();
-    const agents: FakeAgent[] = [];
-    const { deps } = makeDispatchTurnDeps(agents, []);
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents } = setupRunner();
 
     runner.dispatch(testDispatch({ text: "CI is red — fix it", automatic: true }));
     await waitForTurn(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "fix turn start");
@@ -564,10 +533,7 @@ describe("dispatched-turn settlement (docs/240 Fix B)", () => {
   });
 
   it("a superseded turn gives up its post-turn hold instead of leaking it", async () => {
-    const runner = newRunner();
-    const agents: FakeAgent[] = [];
-    const { deps } = makeDispatchTurnDeps(agents, []);
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents } = setupRunner();
 
     runner.dispatch(testDispatch({ text: "CI is red — fix it", automatic: true }));
     await waitForTurn(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "fix turn start");
@@ -584,10 +550,7 @@ describe("dispatched-turn settlement (docs/240 Fix B)", () => {
   });
 
   it("a turn that completes normally is NOT re-settled when its runner is later disposed", async () => {
-    const runner = newRunner();
-    const agents: FakeAgent[] = [];
-    const { deps } = makeDispatchTurnDeps(agents, []);
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents } = setupRunner();
 
     const outcomes: TurnOutcome[] = [];
     runner.dispatch(testDispatch({

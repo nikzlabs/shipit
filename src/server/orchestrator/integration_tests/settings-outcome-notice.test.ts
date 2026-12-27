@@ -412,55 +412,21 @@ describe("a resident streaming turn, which settles no turn of its own", () => {
     // resident CLI can complete a turn of its own in that gap. Acknowledging on
     // any result from the process loses the outcome for good when preparation
     // then fails and the prompt is never sent.
-    postAndResolve("set-a", "applied");
-
-    runner.dispatch(testDispatch({ text: "first" }));
-    await waitForTurn(
-      () => agents.length > 0 && agents[0]!.run.mock.calls.length > 0,
-      "resident agent running",
-    );
-    agents[0]!.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
-    await waitForTurn(
-      () => proposals.listUnnotifiedResolved(SESSION).length === 0,
-      "the first outcome acknowledged",
-    );
-
-    // A second card, and a second turn whose environment preparation hangs.
-    postAndResolve("set-b", "dismissed");
-    let releasePrep: () => void = () => {};
-    const prepBegan = { count: 0 };
-    (deps.prepareAgentEnv as unknown) = vi.fn(async () => {
-      prepBegan.count += 1;
-      await new Promise<void>((resolve) => { releasePrep = resolve; });
-      return undefined;
-    });
-
-    runner.dispatch(testDispatch({ text: "second" }));
-    await waitForTurn(() => prepBegan.count === 1, "the second turn's env preparation");
+    const { release } = await dispatchIntoPreparationWindow();
     expect(agents[0]!.sendUserMessage.mock.calls).toHaveLength(0);
 
     agents[0]!.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
     await settleHandlers();
     expect(proposals.listUnnotifiedResolved(SESSION).map((r) => r.target.key)).toEqual([KEY]);
 
-    releasePrep();
+    release();
     await waitForTurn(() => agents[0]!.sendUserMessage.mock.calls.length > 0, "the prompt sent");
   });
 
   it("acknowledges on a reused process once its submission is confirmed", async () => {
     // The false side of `promptSubmitted` is covered above; this is the true
     // side on the reuse path, where the flag is set from `sendUserMessage`.
-    postAndResolve("set-a", "applied");
-    runner.dispatch(testDispatch({ text: "first" }));
-    await waitForTurn(
-      () => agents.length > 0 && agents[0]!.run.mock.calls.length > 0,
-      "resident agent running",
-    );
-    agents[0]!.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
-    await waitForTurn(
-      () => proposals.listUnnotifiedResolved(SESSION).length === 0,
-      "the first outcome acknowledged",
-    );
+    await acknowledgeFirstTurn();
 
     postAndResolve("set-b", "dismissed");
     runner.dispatch(testDispatch({ text: "second" }));
@@ -515,12 +481,7 @@ describe("a resident streaming turn, which settles no turn of its own", () => {
       .toContain("[ShipIt] Since your last turn");
   });
 
-  /**
-   * Set up a resident process whose first turn has already been acknowledged,
-   * then dispatch a second turn that carries a fresh outcome and park it inside
-   * environment preparation. `release()` lets the prompt be sent.
-   */
-  async function dispatchIntoPreparationWindow(): Promise<{ release: () => void }> {
+  async function acknowledgeFirstTurn(): Promise<void> {
     postAndResolve("set-a", "applied");
     runner.dispatch(testDispatch({ text: "first" }));
     await waitForTurn(
@@ -532,6 +493,28 @@ describe("a resident streaming turn, which settles no turn of its own", () => {
       () => proposals.listUnnotifiedResolved(SESSION).length === 0,
       "the first outcome acknowledged",
     );
+  }
+
+  /** Send a second turn on the resident process and leave the worker's answer to its submission open. */
+  async function dispatchWithOpenSubmission(): Promise<{ accept: () => void; steered: string }> {
+    postAndResolve("set-b", "dismissed");
+    let accept: () => void = () => {};
+    const submission = new Promise<void>((resolve) => { accept = resolve; });
+    (agents[0]! as unknown as { submissionSettled(): Promise<unknown> }).submissionSettled =
+      () => submission;
+
+    runner.dispatch(testDispatch({ text: "second" }));
+    await waitForTurn(() => agents[0]!.sendUserMessage.mock.calls.length > 0, "the steered prompt");
+    return { accept, steered: String(agents[0]!.sendUserMessage.mock.calls[0]?.[0]) };
+  }
+
+  /**
+   * Set up a resident process whose first turn has already been acknowledged,
+   * then dispatch a second turn that carries a fresh outcome and park it inside
+   * environment preparation. `release()` lets the prompt be sent.
+   */
+  async function dispatchIntoPreparationWindow(): Promise<{ release: () => void }> {
+    await acknowledgeFirstTurn();
 
     postAndResolve("set-b", "dismissed");
     let releasePrep: () => void = () => {};
@@ -783,27 +766,9 @@ describe("a resident streaming turn, which settles no turn of its own", () => {
     // separately, so a confirmation can land after the result it confirms. The
     // prompt ran and failed; re-arming it on the confirmation would hand its
     // receipt to whatever the CLI does next.
-    postAndResolve("set-a", "applied");
-    runner.dispatch(testDispatch({ text: "first" }));
-    await waitForTurn(
-      () => agents.length > 0 && agents[0]!.run.mock.calls.length > 0,
-      "resident agent running",
-    );
-    agents[0]!.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
-    await waitForTurn(
-      () => proposals.listUnnotifiedResolved(SESSION).length === 0,
-      "the first outcome acknowledged",
-    );
+    await acknowledgeFirstTurn();
 
-    postAndResolve("set-b", "dismissed");
-    let acceptSubmission: () => void = () => {};
-    const submission = new Promise<void>((resolve) => { acceptSubmission = resolve; });
-    (agents[0]! as unknown as { submissionSettled(): Promise<unknown> }).submissionSettled =
-      () => submission;
-
-    runner.dispatch(testDispatch({ text: "second" }));
-    await waitForTurn(() => agents[0]!.sendUserMessage.mock.calls.length > 0, "the steered prompt");
-    const steered = String(agents[0]!.sendUserMessage.mock.calls[0]?.[0]);
+    const { accept, steered } = await dispatchWithOpenSubmission();
 
     // The CLI reads the prompt and its turn fails, all before the worker answers.
     const autoCommit = deps.autoCommit as unknown as ReturnType<typeof vi.fn>;
@@ -814,7 +779,7 @@ describe("a resident streaming turn, which settles no turn of its own", () => {
       () => autoCommit.mock.calls.length === commitsBefore + 1,
       "the failed turn's post-turn flow",
     );
-    acceptSubmission();
+    accept();
     await settleHandlers();
 
     // The prompt ran and its turn ended, so whatever the CLI does next is a turn
@@ -837,28 +802,10 @@ describe("a resident streaming turn, which settles no turn of its own", () => {
     // A result passed while the worker's answer was in flight, so the prompt did
     // not necessarily reach a turn of its own — it waits rather than claiming
     // the CLI's attention, and a later wake is still a turn in its own right.
-    postAndResolve("set-a", "applied");
     const autoCommit = deps.autoCommit as unknown as ReturnType<typeof vi.fn>;
+    await acknowledgeFirstTurn();
 
-    runner.dispatch(testDispatch({ text: "first" }));
-    await waitForTurn(
-      () => agents.length > 0 && agents[0]!.run.mock.calls.length > 0,
-      "resident agent running",
-    );
-    agents[0]!.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
-    await waitForTurn(
-      () => proposals.listUnnotifiedResolved(SESSION).length === 0,
-      "the first outcome acknowledged",
-    );
-
-    postAndResolve("set-b", "dismissed");
-    let acceptSubmission: () => void = () => {};
-    const submission = new Promise<void>((resolve) => { acceptSubmission = resolve; });
-    (agents[0]! as unknown as { submissionSettled(): Promise<unknown> }).submissionSettled =
-      () => submission;
-
-    runner.dispatch(testDispatch({ text: "second" }));
-    await waitForTurn(() => agents[0]!.sendUserMessage.mock.calls.length > 0, "the steered prompt");
+    const { accept } = await dispatchWithOpenSubmission();
     const commitsBefore = autoCommit.mock.calls.length;
 
     agents[0]!.emit("event", { type: "agent_result", status: "error", sessionId: "agent-sid" });
@@ -866,7 +813,7 @@ describe("a resident streaming turn, which settles no turn of its own", () => {
       () => autoCommit.mock.calls.length === commitsBefore + 1,
       "the failed turn's post-turn flow",
     );
-    acceptSubmission();
+    accept();
     await settleHandlers();
 
     agents[0]!.emit("event", { type: "agent_self_wake", taskId: "bg-1", status: "completed" });
@@ -884,33 +831,15 @@ describe("a resident streaming turn, which settles no turn of its own", () => {
     // it was in flight and the CLI then replayed the prompt: the replay is proof
     // the prompt is the running turn, and the confirmation must not walk it back
     // to one that can never acknowledge.
-    postAndResolve("set-a", "applied");
-    runner.dispatch(testDispatch({ text: "first" }));
-    await waitForTurn(
-      () => agents.length > 0 && agents[0]!.run.mock.calls.length > 0,
-      "resident agent running",
-    );
-    agents[0]!.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
-    await waitForTurn(
-      () => proposals.listUnnotifiedResolved(SESSION).length === 0,
-      "the first outcome acknowledged",
-    );
+    await acknowledgeFirstTurn();
 
-    postAndResolve("set-b", "dismissed");
-    let acceptSubmission: () => void = () => {};
-    const submission = new Promise<void>((resolve) => { acceptSubmission = resolve; });
-    (agents[0]! as unknown as { submissionSettled(): Promise<unknown> }).submissionSettled =
-      () => submission;
-
-    runner.dispatch(testDispatch({ text: "second" }));
-    await waitForTurn(() => agents[0]!.sendUserMessage.mock.calls.length > 0, "the steered prompt");
-    const steered = String(agents[0]!.sendUserMessage.mock.calls[0]?.[0]);
+    const { accept, steered } = await dispatchWithOpenSubmission();
 
     // A turn the CLI had already been running ends, then it takes the prompt.
     agents[0]!.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
     await settleHandlers();
     agents[0]!.emit("event", { type: "agent_user_replay", text: steered });
-    acceptSubmission();
+    accept();
     await settleHandlers();
 
     agents[0]!.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });

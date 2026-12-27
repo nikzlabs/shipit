@@ -67,15 +67,21 @@ describe("Integration: Subagent transparency (109)", () => {
     }
   });
 
-  it("forwards parentToolUseId on nested subagent events to the WS client", async () => {
+  async function startTurn(text: string, agentSessionId: string) {
     const client = await TestClient.connect(port);
     await client.receive();
 
-    client.send({ type: "send_message", text: "Audit the review feature" });
+    client.send({ type: "send_message", text });
     await waitForClaude(() => lastClaude);
 
-    lastClaude.emit("event", { type: "system", subtype: "init", session_id: "subagent-session-1" });
-    await client.receiveType("session_started");
+    lastClaude.emit("event", { type: "system", subtype: "init", session_id: agentSessionId });
+    const sessionStarted = await client.receiveType("session_started");
+    const appSessionId = (sessionStarted as { session: { id: string } }).session.id;
+    return { client, appSessionId };
+  }
+
+  it("forwards parentToolUseId on nested subagent events to the WS client", async () => {
+    const { client } = await startTurn("Audit the review feature", "subagent-session-1");
 
     lastClaude.emit("event", {
       type: "assistant",
@@ -125,15 +131,7 @@ describe("Integration: Subagent transparency (109)", () => {
   });
 
   it("persists subagent events on the parent message in chat history", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "Spawn a subagent" });
-    await waitForClaude(() => lastClaude);
-
-    lastClaude.emit("event", { type: "system", subtype: "init", session_id: "subagent-session-2" });
-    const sessionStarted = await client.receiveType("session_started");
-    const appSessionId = (sessionStarted as { session: { id: string } }).session.id;
+    const { client, appSessionId } = await startTurn("Spawn a subagent", "subagent-session-2");
 
     lastClaude.emit("event", {
       type: "assistant",
@@ -183,7 +181,7 @@ describe("Integration: Subagent transparency (109)", () => {
     });
 
     lastClaude.finish("subagent-session-2");
-    try { for (let i = 0; i < 20; i++) await client.receive(300); } catch { /* drain */ }
+    await client.drain({ quietMs: 300 });
 
     const messages = chatHistoryManager.load(appSessionId);
     const assistantMsg = messages.find((m) => m.role === "assistant" && m.toolUse?.some((t) => t.name === "Agent"));
@@ -206,15 +204,7 @@ describe("Integration: Subagent transparency (109)", () => {
   });
 
   it("does not pollute the main message stream with nested subagent tool calls", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "Spawn subagent" });
-    await waitForClaude(() => lastClaude);
-
-    lastClaude.emit("event", { type: "system", subtype: "init", session_id: "subagent-session-3" });
-    const sessionStarted = await client.receiveType("session_started");
-    const appSessionId = (sessionStarted as { session: { id: string } }).session.id;
+    const { client, appSessionId } = await startTurn("Spawn subagent", "subagent-session-3");
 
     lastClaude.emit("event", {
       type: "assistant",
@@ -249,7 +239,7 @@ describe("Integration: Subagent transparency (109)", () => {
       },
     });
     lastClaude.finish("subagent-session-3");
-    try { for (let i = 0; i < 20; i++) await client.receive(300); } catch { /* drain */ }
+    await client.drain({ quietMs: 300 });
 
     const messages = chatHistoryManager.load(appSessionId);
     const assistantMsg = messages.find((m) => m.role === "assistant" && m.toolUse?.some((t) => t.name === "Agent"));
@@ -267,15 +257,7 @@ describe("Integration: Subagent transparency (109)", () => {
   });
 
   it("separates multiple text blocks in a single subagent assistant event with paragraph breaks", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "Spawn a chatty subagent" });
-    await waitForClaude(() => lastClaude);
-
-    lastClaude.emit("event", { type: "system", subtype: "init", session_id: "subagent-session-4" });
-    const sessionStarted = await client.receiveType("session_started");
-    const appSessionId = (sessionStarted as { session: { id: string } }).session.id;
+    const { client, appSessionId } = await startTurn("Spawn a chatty subagent", "subagent-session-4");
 
     lastClaude.emit("event", {
       type: "assistant",
@@ -308,7 +290,7 @@ describe("Integration: Subagent transparency (109)", () => {
       },
     });
     lastClaude.finish("subagent-session-4");
-    try { for (let i = 0; i < 20; i++) await client.receive(300); } catch { /* drain */ }
+    await client.drain({ quietMs: 300 });
 
     const messages = chatHistoryManager.load(appSessionId);
     const assistantMsg = messages.find((m) => m.role === "assistant" && m.toolUse?.some((t) => t.name === "Agent"));
@@ -327,14 +309,7 @@ describe("Integration: Subagent transparency (109)", () => {
   // OpenCode 2 reads a child session after the fact, so its last work can arrive after the
   // launching call's result and after the parent has moved on to a new message.
   it("files late subagent events under the launching call, not the newest message", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "Spawn a subagent" });
-    await waitForClaude(() => lastClaude);
-    lastClaude.emit("event", { type: "system", subtype: "init", session_id: "subagent-session-late" });
-    const sessionStarted = await client.receiveType("session_started");
-    const appSessionId = (sessionStarted as { session: { id: string } }).session.id;
+    const { client, appSessionId } = await startTurn("Spawn a subagent", "subagent-session-late");
 
     lastClaude.emit("event", {
       type: "assistant",
@@ -362,7 +337,7 @@ describe("Integration: Subagent transparency (109)", () => {
     });
 
     lastClaude.finish("subagent-session-late");
-    try { for (let i = 0; i < 20; i++) await client.receive(300); } catch { /* drain */ }
+    await client.drain({ quietMs: 300 });
 
     const messages = chatHistoryManager.load(appSessionId);
     const launcher = messages.find((m) => m.toolUse?.some((t) => t.id === "task-late"));

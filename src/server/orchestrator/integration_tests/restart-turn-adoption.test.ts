@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { EventEmitter } from "node:events";
 import { SessionWorker } from "../../session/session-worker.js";
 import { ContainerSessionRunner, PLACEHOLDER_WORKER_URL } from "../container-session-runner.js";
 import { SessionManager } from "../sessions.js";
@@ -7,52 +6,19 @@ import { ChatHistoryManager, type PersistedMessage } from "../chat-history.js";
 import { UsageManager } from "../usage.js";
 import { DatabaseManager } from "../../shared/database.js";
 import { resetRunnerTurnState } from "../session-runner.js";
-import type { SessionRunnerRegistry, SubagentEvent, SystemTurnDeps } from "../session-runner.js";
+import type { SessionRunnerRegistry, SubagentEvent } from "../session-runner.js";
 import type { SessionContainerManager } from "../session-container.js";
 import { reattachInFlightTurns } from "../restart-turn-reattach.js";
 import { emitNoticeInTurn } from "../chat-card-persistence.js";
 import { recordSteeredMessage } from "../ws-handlers/agent-message-builder.js";
 import { handleContainerExited } from "../startup-tasks.js";
 import { testDispatch } from "./dispatch-test-helpers.js";
+import { FakeWorkerAgent, restartTurnDeps, waitFor } from "./container-test-helpers.js";
 import type {
-  AgentProcess,
-  AgentProcessEvents,
-  AgentId,
-  AgentRunParams,
   PermissionMode,
   SubAgentConsultCard,
   WorkerAgentStatus,
 } from "../../shared/types.js";
-
-class FakeWorkerAgent extends EventEmitter<AgentProcessEvents> implements AgentProcess {
-  readonly agentId: AgentId = "claude";
-  runCalled = false;
-  lastParams: AgentRunParams | null = null;
-  sentMessages: string[] = [];
-  killed = false;
-  readonly isStreaming = true;
-
-  run(params: AgentRunParams): void {
-    this.runCalled = true;
-    this.lastParams = params;
-  }
-  writeStdin(_data: string): void {}
-  sendUserMessage(text: string): void { this.sentMessages.push(text); }
-  interrupt(): void {}
-  kill(): void { this.killed = true; }
-  writeMcpConfig(): { mcpConfigPath?: string; runtimeEnv?: Record<string, string>; cleanup?: () => void } {
-    return {};
-  }
-}
-
-async function waitFor(fn: () => boolean, timeoutMs = 3000, label = "condition"): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fn()) return;
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  throw new Error(`waitFor(${label}) timed out after ${timeoutMs}ms`);
-}
 
 const SESSION_ID = "restart-session";
 
@@ -81,7 +47,7 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
     sseEvents = [];
     worker = new SessionWorker({
       agentFactory: () => {
-        lastAgent = new FakeWorkerAgent();
+        lastAgent = new FakeWorkerAgent({ isStreaming: true });
         allAgents.push(lastAgent);
         return lastAgent;
       },
@@ -115,29 +81,24 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
       defaultAgentId: "claude",
       workerUrl: url,
     });
-    const deps: SystemTurnDeps = {
-      agentFactory: (agentId) => runner.createAgent(agentId),
-      autoCommit: async () => ({
-        commitHash: null, parentHash: null, conflictedFiles: [], rebaseInProgress: false, secretFindings: [], unreadable: null, hookFailure: null,
-      }),
-      scheduleAutoPush: (dir) => { pushes.push(dir); },
-      commitTurn: async ({ sessionDir }) => {
-        commits++;
-        pushes.push(sessionDir);
-        return "commit-hash-1";
-      },
-      buildRunParams: async (_sessionId, _agentId, prompt) => ({ prompt, cwd: "/workspace" }),
-      statusCardEnabled: () => statusCard,
-      listenerDeps: {
+    runner.setSystemTurnDeps(restartTurnDeps(
+      runner,
+      {
         sessionManager,
         chatHistoryManager,
         usageManager,
         sseBroadcast: (event, data) => { sseEvents.push({ event, data }); },
-        broadcastLog: () => {},
-        getSelectedModel: () => undefined,
       },
-    };
-    runner.setSystemTurnDeps(deps);
+      {
+        scheduleAutoPush: (dir) => { pushes.push(dir); },
+        commitTurn: async ({ sessionDir }) => {
+          commits++;
+          pushes.push(sessionDir);
+          return "commit-hash-1";
+        },
+        statusCardEnabled: () => statusCard,
+      },
+    ));
     runners.push(runner);
     return runner;
   }

@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { EventEmitter } from "node:events";
 import { SessionWorker } from "../../session/session-worker.js";
 import { ContainerSessionRunner } from "../container-session-runner.js";
 import { SessionManager } from "../sessions.js";
@@ -8,45 +7,11 @@ import { UsageManager } from "../usage.js";
 import { MergeWatchManager } from "../merge-watch.js";
 import { storeOnlyInbox } from "../session-inbox-test-helpers.js";
 import { DatabaseManager } from "../../shared/database.js";
-import type { SessionRunnerInterface, SessionRunnerRegistry, SystemTurnDeps } from "../session-runner.js";
+import type { SessionRunnerInterface, SessionRunnerRegistry } from "../session-runner.js";
 import type { PrStatusSummary } from "../../shared/types/github-types.js";
 import { testDispatch } from "./dispatch-test-helpers.js";
-import type {
-  AgentProcess,
-  AgentProcessEvents,
-  AgentId,
-  AgentRunParams,
-  WorkerAgentStatus,
-} from "../../shared/types.js";
-
-class FakeWorkerAgent extends EventEmitter<AgentProcessEvents> implements AgentProcess {
-  readonly agentId: AgentId = "claude";
-  runCalled = false;
-  lastParams: AgentRunParams | null = null;
-  readonly isStreaming = false;
-  readonly messages: string[] = [];
-
-  run(params: AgentRunParams): void {
-    this.runCalled = true;
-    this.lastParams = params;
-  }
-  writeStdin(): void {}
-  sendUserMessage(text: string): void { this.messages.push(text); }
-  interrupt(): void {}
-  kill(): void {}
-  writeMcpConfig(): { mcpConfigPath?: string; runtimeEnv?: Record<string, string>; cleanup?: () => void } {
-    return {};
-  }
-}
-
-async function waitFor(fn: () => boolean, timeoutMs = 3000, label = "condition"): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fn()) return;
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  throw new Error(`waitFor(${label}) timed out after ${timeoutMs}ms`);
-}
+import { FakeWorkerAgent, restartTurnDeps, waitFor } from "./container-test-helpers.js";
+import type { WorkerAgentStatus } from "../../shared/types.js";
 
 const WOKEN_ID = "woken-session";
 const CHILD_ID = "child-session";
@@ -143,25 +108,10 @@ describe("Integration: durable delivery identity across a restart (planning#266)
       defaultAgentId: "claude",
       workerUrl,
     });
-    const deps: SystemTurnDeps = {
-      agentFactory: (agentId) => runner.createAgent(agentId),
-      autoCommit: async () => ({
-        commitHash: null, parentHash: null, conflictedFiles: [], rebaseInProgress: false, secretFindings: [], unreadable: null, hookFailure: null,
-      }),
-      scheduleAutoPush: () => {},
-      buildRunParams: async (_sessionId, _agentId, prompt) => ({ prompt, cwd: "/workspace" }),
+    runner.setSystemTurnDeps(restartTurnDeps(runner, { sessionManager, chatHistoryManager, usageManager }, {
       rebindDelivery: (deliveryId) => manager.rebindDelivery(deliveryId),
       ...(opts.steering ? { steerInputs: () => ({ liveSteering: true, steeringCapable: true }) } : {}),
-      listenerDeps: {
-        sessionManager,
-        chatHistoryManager,
-        usageManager,
-        sseBroadcast: () => {},
-        broadcastLog: () => {},
-        getSelectedModel: () => undefined,
-      },
-    };
-    runner.setSystemTurnDeps(deps);
+    }));
     runners.push(runner);
     currentRunner = runner;
     return runner;
@@ -322,12 +272,12 @@ describe("Integration: durable delivery identity across a restart (planning#266)
         onTurnComplete: (o) => outcomes.push(o.status),
       }));
 
-      await waitFor(() => lastAgent.messages.length === 1, 2000, "the wake reached the resident process");
+      await waitFor(() => lastAgent.sentMessages.length === 1, 2000, "the wake reached the resident process");
       expect(spawnCount).toBe(1);
       expect((await status()).deliveryId).toBe(DELIVERY_ID);
 
       // No process exit: the turn settles at the result of its own prompt.
-      lastAgent.emit("event", { type: "agent_user_replay", text: lastAgent.messages[0]! });
+      lastAgent.emit("event", { type: "agent_user_replay", text: lastAgent.sentMessages[0]! });
       lastAgent.emit("event", { type: "agent_result", status: "success", sessionId: "cli-session-1" });
       await waitFor(() => outcomes.length === 1, 2000, "the wake settled");
       expect(outcomes).toEqual(["completed"]);

@@ -211,17 +211,7 @@ describe("Integration: Interrupt and Redirect", () => {
 
     await new Promise((r) => setTimeout(r, 200));
 
-    const remaining: WsServerMessage[] = [];
-    try {
-      while (true) {
-        const msg = await client.receiveSkipLogs(500);
-        remaining.push(msg);
-      }
-    } catch {
-      // Expected timeout — no more messages
-    }
-
-    const errors = remaining.filter((m) => m.type === "error");
+    const errors = (await client.drain({ quietMs: 500, maxMs: 10_000 })).filter((m) => m.type === "error");
     expect(errors).toHaveLength(0);
 
     client.close();

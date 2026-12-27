@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { EventEmitter } from "node:events";
 import { SessionRunner } from "../session-runner.js";
 import type { SystemTurnDeps } from "../session-runner.js";
 import { executeAgentTurn } from "../turn-executor.js";
@@ -11,15 +10,7 @@ import type { DatabaseManager } from "../../shared/database.js";
 import type { AgentId } from "../../shared/types.js";
 import type { TurnOutcome } from "../turn-settlement.js";
 import { createTestDatabaseManager } from "./test-helpers.js";
-import { testDispatch } from "./dispatch-test-helpers.js";
-
-type FakeAgent = EventEmitter & Record<"run" | "kill" | "setPermissionMode" | "sendUserMessage", ReturnType<typeof vi.fn>>;
-
-function fakeAgent(): FakeAgent {
-  return Object.assign(new EventEmitter(), {
-    run: vi.fn(), kill: vi.fn(), setPermissionMode: vi.fn(), sendUserMessage: vi.fn(),
-  }) as unknown as FakeAgent;
-}
+import { makeFakeAgent, testDispatch, type FakeAgent } from "./dispatch-test-helpers.js";
 
 async function settle(): Promise<void> {
   for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
@@ -44,7 +35,7 @@ describe("a disposed runner starts no further attempt of its turn", () => {
     outcomes = [];
     deps = {
       agentFactory: () => {
-        const agent = fakeAgent();
+        const agent = makeFakeAgent();
         agents.push(agent);
         return agent as never;
       },

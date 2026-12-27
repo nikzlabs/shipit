@@ -73,19 +73,6 @@ describe("Integration: a send cannot be overtaken by the send after it (planning
   const sessionDirOf = (client: TestClient) =>
     path.join(tmpDir, "sessions", client.sessionId, "workspace");
 
-  async function drainUntil(
-    client: TestClient,
-    predicate: (m: AnyMsg) => boolean,
-    maxMsgs = 40,
-    timeoutMs = 3000,
-  ): Promise<AnyMsg | null> {
-    for (let i = 0; i < maxMsgs; i++) {
-      const msg = (await client.receive(timeoutMs)) as AnyMsg;
-      if (predicate(msg)) return msg;
-    }
-    return null;
-  }
-
   /** The maximum a message may carry, so the window is as wide as the product allows. */
   function attachTenFiles(client: TestClient): { path: string }[] {
     const dir = sessionDirOf(client);
@@ -110,7 +97,7 @@ describe("Integration: a send cannot be overtaken by the send after it (planning
     expect(turn.lastPrompt).toContain("first");
     expect(turn.lastPrompt).not.toContain("second");
 
-    const queued = await drainUntil(client, (m) => m.type === "message_queued");
+    const queued = await client.receiveType("message_queued", 5000);
     expect(queued).toMatchObject({ type: "message_queued", text: "second" });
     expect(allClaudes).toHaveLength(1);
 

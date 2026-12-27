@@ -40,24 +40,12 @@ export class TestClient {
 
   static async connect(port: number, sessionId?: string, query?: Record<string, string>): Promise<TestClient> {
     if (!sessionId) {
-      const http = await import("node:http");
-      const body = JSON.stringify({ title: "Test session" });
-      const data = await new Promise<string>((resolve, reject) => {
-        const req = http.request(
-          `http://127.0.0.1:${port}/api/_test/sessions`,
-          { method: "POST", headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) } },
-          (res) => {
-            let buf = "";
-            res.on("data", (chunk: Buffer) => { buf += chunk.toString(); });
-            res.on("end", () => resolve(buf));
-          },
-        );
-        req.on("error", reject);
-        req.write(body);
-        req.end();
+      const res = await fetch(`http://127.0.0.1:${port}/api/_test/sessions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Test session" }),
       });
-      const parsed = JSON.parse(data) as { sessionId: string };
-      sessionId = parsed.sessionId;
+      sessionId = ((await res.json()) as { sessionId: string }).sessionId;
     }
     const qs = query && Object.keys(query).length ? `?${new URLSearchParams(query).toString()}` : "";
     return new Promise((resolve, reject) => {
@@ -102,7 +90,15 @@ export class TestClient {
     }
   }
 
-  async receiveType(type: string, timeoutMs = 3000): Promise<WsServerMessage> {
+  receiveType(type: string, timeoutMs = 3000): Promise<WsServerMessage> {
+    return this.receiveUntil((msg) => msg.type === type, timeoutMs, `receiveType("${type}")`);
+  }
+
+  async receiveUntil(
+    predicate: (msg: WsServerMessage) => boolean,
+    timeoutMs = 3000,
+    label = "receiveUntil()",
+  ): Promise<WsServerMessage> {
     const deadline = Date.now() + timeoutMs;
     // A skipped `error` is usually the answer the caller was waiting for (planning#635).
     const skipped: string[] = [];
@@ -111,10 +107,10 @@ export class TestClient {
       const msg = remaining > 0 ? await this.receive(remaining).catch(() => null) : null;
       if (!msg) {
         throw new Error(
-          `receiveType("${type}") timed out after ${timeoutMs}ms; skipped: ${skipped.join(", ") || "nothing"}`,
+          `${label} timed out after ${timeoutMs}ms; skipped: ${skipped.join(", ") || "nothing"}`,
         );
       }
-      if (msg.type === type) return msg;
+      if (predicate(msg)) return msg;
       skipped.push(msg.type === "error" ? `error(${JSON.stringify(msg.message)})` : msg.type);
     }
   }

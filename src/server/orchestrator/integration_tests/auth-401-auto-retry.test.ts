@@ -13,7 +13,14 @@ import { deliverWaitingMessages } from "../dispatch-steering.js";
 import { noteTurnReady } from "../turn-stop-request.js";
 import { recordSteeredMessage } from "../ws-handlers/agent-message-builder.js";
 import { noteUserStop } from "../turn-stop-request.js";
-import { testDispatch } from "./dispatch-test-helpers.js";
+import {
+  flushTurn as flush,
+  makeDispatchTurnDeps,
+  makeFakeAgent,
+  testDispatch,
+  waitForTurn as waitFor,
+  type FakeAgent,
+} from "./dispatch-test-helpers.js";
 import { buildAccountFailoverNote } from "../account-failover-note.js";
 
 vi.mock("node:child_process", async () => {
@@ -64,20 +71,6 @@ function feedRealCliOutput(agent: FakeAgent): (raw: string) => void {
   return (raw: string) => stdout.emit("data", Buffer.from(raw));
 }
 
-interface FakeAgent extends EventEmitter {
-  run: ReturnType<typeof vi.fn>;
-  kill: ReturnType<typeof vi.fn>;
-  setPermissionMode: ReturnType<typeof vi.fn>;
-}
-
-function makeFakeAgent(): FakeAgent {
-  const agent = new EventEmitter() as FakeAgent;
-  agent.run = vi.fn();
-  agent.kill = vi.fn();
-  agent.setPermissionMode = vi.fn();
-  return agent;
-}
-
 function makeDeps(
   agents: FakeAgent[],
   ensureAgentTokenFresh: SystemTurnDeps["ensureAgentTokenFresh"],
@@ -89,66 +82,28 @@ function makeDeps(
   persistUserRow: ReturnType<typeof vi.fn>;
   onAgentAuthRequired: ReturnType<typeof vi.fn>;
 } {
-  const sseBroadcast = vi.fn();
+  const { deps, sseBroadcast } = makeDispatchTurnDeps(agents, []);
   const startOAuthFlow = vi.fn();
   const persistUserRow = vi.fn();
   const onAgentAuthRequired = vi.fn();
-  const deps: SystemTurnDeps = {
-    agentFactory: () => {
-      const a = makeFakeAgent();
-      agents.push(a);
-      return a as unknown as ReturnType<SystemTurnDeps["agentFactory"]>;
-    },
-    ...(ensureAgentTokenFresh ? { ensureAgentTokenFresh } : {}),
-    ...(turnRoute ? { prepareAgentEnv: async () => ({ turnRoute }) } : {}),
-    autoCommit: vi.fn().mockResolvedValue({
-      commitHash: null,
-      parentHash: null,
-      conflictedFiles: [],
-      rebaseInProgress: false,
-      secretFindings: [],
-    }),
-    scheduleAutoPush: vi.fn(),
-    listenerDeps: {
-      sessionManager: {
-        setAgentSessionId: vi.fn(),
-        setLastTurnErrored: vi.fn(),
-        get: vi.fn(),
-        track: vi.fn(),
-        touchUnlessResolved: vi.fn(),
-        setMuted: vi.fn(),
-        list: vi.fn().mockReturnValue([]),
-      } as never,
-      chatHistoryManager: {
-        replaceInProgress: vi.fn(),
-        finalizeInProgress: vi.fn(),
-        append: persistUserRow,
-        updateLastMessage: vi.fn().mockReturnValue(null),
-        indexOfMessageId: vi.fn().mockReturnValue(-1),
-      } as never,
-      usageManager: { record: vi.fn(), getSessionUsage: vi.fn(), getSessionTokenTotals: vi.fn() } as never,
-      sseBroadcast,
-      broadcastLog: vi.fn(),
-      getSelectedModel: () => undefined,
-      onAgentAuthRequired,
-    },
-    buildRunParams: vi.fn().mockResolvedValue({ prompt: "do work", cwd: "/tmp/s1" }),
-  };
+  if (ensureAgentTokenFresh) deps.ensureAgentTokenFresh = ensureAgentTokenFresh;
+  if (turnRoute) deps.prepareAgentEnv = async () => ({ turnRoute });
+  deps.listenerDeps.chatHistoryManager.append = persistUserRow;
+  deps.listenerDeps.onAgentAuthRequired = onAgentAuthRequired;
   return { deps, sseBroadcast, startOAuthFlow, persistUserRow, onAgentAuthRequired };
 }
 
-async function flush(): Promise<void> {
-  await new Promise((r) => setImmediate(r));
-  await new Promise((r) => setTimeout(r, 0));
-}
-
-async function waitFor(fn: () => boolean, label = "condition", timeoutMs = 2000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fn()) return;
-    await flush();
-  }
-  throw new Error(`Timed out waiting for ${label}`);
+function recordDurableHistory(deps: SystemTurnDeps): () => any[] {
+  let rows: any[] = [];
+  const history = deps.listenerDeps.chatHistoryManager as any;
+  history.replaceInProgress = vi.fn((_sid: string, messages: any[]) => {
+    rows = [...rows.filter((m) => !m.inProgress), ...messages];
+  });
+  history.finalizeInProgress = vi.fn(() => {
+    rows = rows.map((m) => ({ ...m, inProgress: false }));
+  });
+  history.append = vi.fn((_sid: string, message: any) => { rows.push(message); });
+  return () => rows;
 }
 
 describe("a turn whose sign-in is under repair keeps to itself (docs/179)", () => {
@@ -268,7 +223,6 @@ describe("a turn whose sign-in is under repair keeps to itself (docs/179)", () =
 
   it.each(["typed while the agent was busy", "sent to a turn by dispatch"])("an unread message %s keeps its permission mode", async (how) => {
     const t = await startHeal({ beforeFailure: async (runner, deps) => {
-      Object.assign(runner.getAgent()!, { sendUserMessage: vi.fn() });
       noteTurnReady(runner);
       const message = { text: "unread", permissionMode: "plan", execution: "interactive" } as const;
       if (how.startsWith("typed")) {
@@ -489,17 +443,25 @@ describe("a turn that a background job starts after the result, and that fails s
 describe("runtime-401 auto-retry (docs/179)", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("heals the token and silently re-dispatches the turn (no sign-in card) on a transient 401", async () => {
+  async function startTurn(
+    ensureAgentTokenFresh: SystemTurnDeps["ensureAgentTokenFresh"],
+    turnRoute?: { kind: "account" | "reserved"; id: string },
+  ) {
     const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
     const agents: FakeAgent[] = [];
     const messages: { type: string; [k: string]: unknown }[] = [];
     runner.on("message", (m) => messages.push(m as never));
-    const ensureAgentTokenFresh = vi.fn().mockResolvedValue(true);
-    const { deps, startOAuthFlow } = makeDeps(agents, ensureAgentTokenFresh);
-    runner.setSystemTurnDeps(deps);
+    const made = makeDeps(agents, ensureAgentTokenFresh, turnRoute);
+    runner.setSystemTurnDeps(made.deps);
 
     runner.dispatch(testDispatch({ text: "do work" }));
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");
+    return { runner, agents, messages, ...made };
+  }
+
+  it("heals the token and silently re-dispatches the turn (no sign-in card) on a transient 401", async () => {
+    const ensureAgentTokenFresh = vi.fn().mockResolvedValue(true);
+    const { runner, agents, messages, startOAuthFlow } = await startTurn(ensureAgentTokenFresh);
 
     agents[0]!.emit("auth_required");
     agents[0]!.emit("done", 0);
@@ -520,16 +482,8 @@ describe("runtime-401 auto-retry (docs/179)", () => {
   });
 
   it("runs the turn exactly once when the real CLI reports one failure as two events", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const messages: { type: string; [k: string]: unknown }[] = [];
-    runner.on("message", (m) => messages.push(m as never));
     const ensureAgentTokenFresh = vi.fn().mockResolvedValue(true);
-    const { deps, startOAuthFlow } = makeDeps(agents, ensureAgentTokenFresh);
-    runner.setSystemTurnDeps(deps);
-
-    runner.dispatch(testDispatch({ text: "do work" }));
-    await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");
+    const { runner, agents, messages, startOAuthFlow } = await startTurn(ensureAgentTokenFresh);
 
     const feed = feedRealCliOutput(agents[0]!);
     feed(REAL_AUTH_FAILURE_NDJSON);
@@ -554,16 +508,8 @@ describe("runtime-401 auto-retry (docs/179)", () => {
   });
 
   it("surfaces a re-auth error pointing to Settings (no re-dispatch, no OAuth popup) when the heal fails — token revoked / rate-limited", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const messages: { type: string; [k: string]: unknown }[] = [];
-    runner.on("message", (m) => messages.push(m as never));
     const ensureAgentTokenFresh = vi.fn().mockResolvedValue(false);
-    const { deps, sseBroadcast, startOAuthFlow } = makeDeps(agents, ensureAgentTokenFresh);
-    runner.setSystemTurnDeps(deps);
-
-    runner.dispatch(testDispatch({ text: "do work" }));
-    await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");
+    const { runner, agents, messages, sseBroadcast, startOAuthFlow } = await startTurn(ensureAgentTokenFresh);
 
     agents[0]!.emit("auth_required");
     agents[0]!.emit("done", 0);
@@ -650,12 +596,10 @@ describe("runtime-401 auto-retry (docs/179)", () => {
   });
 
   it("ends the turn and runs the queue when recovery throws after the killed agent reported an error", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const { deps, persistUserRow } = makeDeps(agents, vi.fn().mockResolvedValue(false), { kind: "account", id: "acct-a" });
-    runner.setSystemTurnDeps(deps);
-    runner.dispatch(testDispatch({ text: "do work" }));
-    await waitFor(() => agents[0]?.run.mock.calls.length === 1, "first agent run");
+    const { runner, agents, deps, persistUserRow } = await startTurn(
+      vi.fn().mockResolvedValue(false),
+      { kind: "account", id: "acct-a" },
+    );
     runner.dispatch(testDispatch({ text: "next message" }));
     deps.routeProfile = vi.fn().mockReturnValueOnce({ serviceId: "anthropic", billingMode: "sub" })
       .mockImplementationOnce(() => { throw new Error("route lookup failed"); })
@@ -827,16 +771,8 @@ describe("runtime-401 auto-retry (docs/179)", () => {
   });
 
   it("does not loop: a second auth_required on the re-dispatched turn surfaces the card instead of healing again", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const messages: { type: string; [k: string]: unknown }[] = [];
-    runner.on("message", (m) => messages.push(m as never));
     const ensureAgentTokenFresh = vi.fn().mockResolvedValue(true);
-    const { deps, startOAuthFlow } = makeDeps(agents, ensureAgentTokenFresh);
-    runner.setSystemTurnDeps(deps);
-
-    runner.dispatch(testDispatch({ text: "do work" }));
-    await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");
+    const { runner, agents, messages, startOAuthFlow } = await startTurn(ensureAgentTokenFresh);
 
     agents[0]!.emit("auth_required");
     agents[0]!.emit("done", 0);
@@ -859,15 +795,7 @@ describe("runtime-401 auto-retry (docs/179)", () => {
     const agents: FakeAgent[] = [];
     const ensureAgentTokenFresh = vi.fn().mockResolvedValue(true);
     const { deps } = makeDeps(agents, ensureAgentTokenFresh);
-    let durableHistory: any[] = [];
-    const history = deps.listenerDeps.chatHistoryManager as any;
-    history.replaceInProgress = vi.fn((_sid: string, messages: any[]) => {
-      durableHistory = [...durableHistory.filter((m) => !m.inProgress), ...messages];
-    });
-    history.finalizeInProgress = vi.fn(() => {
-      durableHistory = durableHistory.map((m) => ({ ...m, inProgress: false }));
-    });
-    history.append = vi.fn((_sid: string, message: any) => { durableHistory.push(message); });
+    const durableHistory = recordDurableHistory(deps);
     runner.setSystemTurnDeps(deps);
 
     runner.dispatch(testDispatch({ text: "do work" }));
@@ -878,23 +806,17 @@ describe("runtime-401 auto-retry (docs/179)", () => {
     await waitFor(() => agents.length === 2 && agents[1]!.run.mock.calls.length === 1, "healed retry");
 
     agents[1]!.emit("error", new Error("retry spawn failed"));
-    await waitFor(() => durableHistory.some((m) => m.isError), "durable retry error");
-    expect(durableHistory.map((m) => m.text)).toContain("Visible before auth failed");
-    expect(durableHistory.some((m) => String(m.text).includes("retry spawn failed"))).toBe(true);
-    expect(durableHistory.every((m) => !m.inProgress)).toBe(true);
+    await waitFor(() => durableHistory().some((m) => m.isError), "durable retry error");
+    expect(durableHistory().map((m) => m.text)).toContain("Visible before auth failed");
+    expect(durableHistory().some((m) => String(m.text).includes("retry spawn failed"))).toBe(true);
+    expect(durableHistory().every((m) => !m.inProgress)).toBe(true);
 
     runner.dispose({ force: true });
   });
 
   it("forces the heal rather than letting it short-circuit on source expiry", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
     const ensureAgentTokenFresh = vi.fn().mockResolvedValue(true);
-    const { deps } = makeDeps(agents, ensureAgentTokenFresh);
-    runner.setSystemTurnDeps(deps);
-
-    runner.dispatch(testDispatch({ text: "do work" }));
-    await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");
+    const { runner, agents } = await startTurn(ensureAgentTokenFresh);
 
     agents[0]!.emit("auth_required");
     agents[0]!.emit("done", 0);
@@ -954,15 +876,7 @@ describe("runtime-401 auto-retry (docs/179)", () => {
     const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
     const agents: FakeAgent[] = [];
     const { deps } = makeDeps(agents, vi.fn().mockResolvedValue(false));
-    let durableHistory: any[] = [];
-    const history = deps.listenerDeps.chatHistoryManager as any;
-    history.replaceInProgress = vi.fn((_sid: string, messages: any[]) => {
-      durableHistory = [...durableHistory.filter((m) => !m.inProgress), ...messages];
-    });
-    history.finalizeInProgress = vi.fn(() => {
-      durableHistory = durableHistory.map((m) => ({ ...m, inProgress: false }));
-    });
-    history.append = vi.fn((_sid: string, message: any) => { durableHistory.push(message); });
+    const durableHistory = recordDurableHistory(deps);
     runner.setSystemTurnDeps(deps);
 
     runner.dispatch(testDispatch({ text: "do work" }));
@@ -970,31 +884,24 @@ describe("runtime-401 auto-retry (docs/179)", () => {
 
     agents[0]!.emit("auth_required");
     agents[0]!.emit("done", 0);
-    await waitFor(() => durableHistory.some((m) => m.isError), "durable sign-in notice");
+    await waitFor(() => durableHistory().some((m) => m.isError), "durable sign-in notice");
 
-    const notice = durableHistory.find((m) => m.isError);
+    const notice = durableHistory().find((m) => m.isError);
     expect(String(notice.text)).toContain("Settings → Model providers");
-    expect(durableHistory.every((m) => !m.inProgress)).toBe(true);
-    expect(durableHistory.filter((m) => m.isError)).toHaveLength(1);
+    expect(durableHistory().every((m) => !m.inProgress)).toBe(true);
+    expect(durableHistory().filter((m) => m.isError)).toHaveLength(1);
 
     runner.dispose({ force: true });
   });
 
   it("heals the account the turn ran on, not the whole provider", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
     const ensureAgentTokenFresh = vi.fn(
       async (_agentId: AgentId, accountId?: string) => accountId === "acct_healthy",
     );
-    const { deps, startOAuthFlow } = makeDeps(
-      agents,
+    const { runner, agents, startOAuthFlow } = await startTurn(
       ensureAgentTokenFresh as unknown as SystemTurnDeps["ensureAgentTokenFresh"],
       { kind: "account", id: "acct_healthy" },
     );
-    runner.setSystemTurnDeps(deps);
-
-    runner.dispatch(testDispatch({ text: "do work" }));
-    await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");
 
     agents[0]!.emit("auth_required");
     agents[0]!.emit("done", 0);
@@ -1007,20 +914,8 @@ describe("runtime-401 auto-retry (docs/179)", () => {
   });
 
   it("does not heal a reserved-route turn off other accounts' tokens", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const messages: { type: string; [k: string]: unknown }[] = [];
-    runner.on("message", (m) => messages.push(m as never));
     const ensureAgentTokenFresh = vi.fn().mockResolvedValue(true);
-    const { deps } = makeDeps(
-      agents,
-      ensureAgentTokenFresh,
-      { kind: "reserved", id: "claude-api-key" },
-    );
-    runner.setSystemTurnDeps(deps);
-
-    runner.dispatch(testDispatch({ text: "do work" }));
-    await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");
+    const { runner, agents, messages } = await startTurn(ensureAgentTokenFresh, { kind: "reserved", id: "claude-api-key" });
 
     agents[0]!.emit("auth_required");
     agents[0]!.emit("done", 0);
@@ -1074,17 +969,9 @@ describe("runtime-401 auto-retry (docs/179)", () => {
     const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
     const agents: FakeAgent[] = [];
     const { deps } = makeDeps(agents, undefined);
-    let durableHistory: any[] = [];
     const sessionManager = deps.listenerDeps.sessionManager as any;
     sessionManager.get = vi.fn(() => ({ id: "s1", agentId: "claude", agentSessionId: "rejected-resume-id" }));
-    const history = deps.listenerDeps.chatHistoryManager as any;
-    history.replaceInProgress = vi.fn((_sid: string, messages: any[]) => {
-      durableHistory = [...durableHistory.filter((m) => !m.inProgress), ...messages];
-    });
-    history.finalizeInProgress = vi.fn(() => {
-      durableHistory = durableHistory.map((m) => ({ ...m, inProgress: false }));
-    });
-    history.append = vi.fn((_sid: string, message: any) => { durableHistory.push(message); });
+    const durableHistory = recordDurableHistory(deps);
     runner.setSystemTurnDeps(deps);
 
     runner.dispatch(testDispatch({ text: "do work" }));
@@ -1095,9 +982,9 @@ describe("runtime-401 auto-retry (docs/179)", () => {
     await waitFor(() => !runner.running, "the turn ended");
     await flush();
 
-    expect(durableHistory.map((m) => m.text)).toContain("Work already shown");
-    expect(durableHistory.some((m) => m.isError && String(m.text).includes("fork the session"))).toBe(true);
-    expect(durableHistory.every((m) => !m.inProgress)).toBe(true);
+    expect(durableHistory().map((m) => m.text)).toContain("Work already shown");
+    expect(durableHistory().some((m) => m.isError && String(m.text).includes("fork the session"))).toBe(true);
+    expect(durableHistory().every((m) => !m.inProgress)).toBe(true);
     expect(agents).toHaveLength(1);
 
     runner.dispose({ force: true });

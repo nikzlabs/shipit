@@ -15,6 +15,7 @@ import {
   StubAuthManager,
   FakeClaudeProcess,
   waitForClaude,
+  waitFor,
   createTestCredentialStore,
   createTestDatabaseManager,
 } from "./test-helpers.js";
@@ -85,22 +86,6 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
     } catch { /* ignore cleanup errors */ }
   });
 
-  async function drainUntil(client: TestClient, predicate: (m: AnyMsg) => boolean, maxMsgs = 30, timeoutMs = 2000): Promise<AnyMsg> {
-    for (let i = 0; i < maxMsgs; i++) {
-      const msg: AnyMsg = await client.receive(timeoutMs);
-      if (predicate(msg)) return msg;
-    }
-    return null;
-  }
-
-  async function waitUntil(predicate: () => boolean, label: string, timeoutMs = 3000): Promise<void> {
-    const deadline = Date.now() + timeoutMs;
-    while (!predicate()) {
-      if (Date.now() > deadline) throw new Error(`waitUntil("${label}") timed out`);
-      await new Promise((r) => setTimeout(r, 10));
-    }
-  }
-
   function runnerFor(sessionId: string): SessionRunnerInterface {
     return (app as any).runnerRegistry.get(sessionId) as SessionRunnerInterface;
   }
@@ -117,7 +102,7 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
     expect(userTurn.lastUseStreaming).toBe(true);
 
     const runner = runnerFor(client.sessionId);
-    await waitUntil(() => runner.running && runner.isStreamingActive, "user turn running + streaming");
+    await waitFor(() => runner.running && runner.isStreamingActive, "user turn running + streaming");
 
     const completions: { errored: boolean }[] = [];
     runner.dispatch(testDispatch({
@@ -127,7 +112,7 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
       onTurnComplete: (outcome) => completions.push(outcome),
     }), { whenBusy: "queue" });
 
-    const queued = await drainUntil(client, (m) => m.type === "message_queued");
+    const queued = await client.receiveType("message_queued");
     expect(queued).toMatchObject({ type: "message_queued", text: WAKE_TEXT });
     expect(runner.queueLength).toBe(1);
     expect(userTurn.stdinData.join("")).not.toContain("MERGED");
@@ -138,7 +123,7 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
     expect(wakeTurn.lastPrompt).toContain("merged");
 
     wakeTurn.finish("wake-turn-session");
-    await waitUntil(() => completions.length > 0, "onTurnComplete fired");
+    await waitFor(() => completions.length > 0, "onTurnComplete fired");
     expect(completions).toEqual([TURN_COMPLETED]);
 
     client.close();
@@ -153,7 +138,7 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
     userTurn.initSession("user-turn-session");
 
     const runner = runnerFor(client.sessionId);
-    await waitUntil(() => runner.running, "user turn running");
+    await waitFor(() => runner.running, "user turn running");
 
     const completions: { errored: boolean }[] = [];
     runner.dispatch(testDispatch({
@@ -162,7 +147,7 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
       automatic: true,
       onTurnComplete: (outcome) => completions.push(outcome),
     }), { whenBusy: "queue" });
-    await drainUntil(client, (m) => m.type === "message_queued");
+    await client.receiveType("message_queued");
     expect(runner.queueLength).toBe(1);
 
     userTurn.finish("user-turn-session");
@@ -170,7 +155,7 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
     expect(wakeTurn.lastPrompt).toContain("merged");
 
     wakeTurn.finish("wake-turn-session");
-    await waitUntil(() => completions.length > 0, "onTurnComplete fired");
+    await waitFor(() => completions.length > 0, "onTurnComplete fired");
     expect(completions).toEqual([TURN_COMPLETED]);
 
     client.close();
@@ -186,12 +171,12 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
     first.finish("first-session");
     const runner = runnerFor(client.sessionId);
     // The release below declines while the first turn's commit is still pending.
-    await waitUntil(() => !runner.running && !runner.turnCommitPending, "first turn finished and committed");
+    await waitFor(() => !runner.running && !runner.turnCommitPending, "first turn finished and committed");
 
     runner.mergeHold = true;
     const before = lastClaude;
     client.send({ type: "send_message", text: "typed during the merge" });
-    await drainUntil(client, (m) => m.type === "message_queued");
+    await client.receiveType("message_queued");
     expect(runner.running).toBe(false);
     expect(runner.queueLength).toBe(1);
     expect(lastClaude).toBe(before);
@@ -221,7 +206,7 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
     claims.markMergeInFlight(client.sessionId);
     const before = lastClaude;
     client.send({ type: "send_message", text: "typed as the merge began" });
-    await drainUntil(client, (m) => m.type === "message_queued");
+    await client.receiveType("message_queued");
 
     const runner = runnerFor(client.sessionId);
     expect(runner.mergeHold).toBe(true);
@@ -242,7 +227,7 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
     first.initSession("first-session");
     first.finish("first-session");
     const runner = runnerFor(client.sessionId);
-    await waitUntil(() => !runner.running, "first turn finished");
+    await waitFor(() => !runner.running, "first turn finished");
     // Restore residency explicitly because finish() clears the fake agent.
     runner.isStreamingActive = true;
     runner.setAgent(first as never);
@@ -251,7 +236,7 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
 
     runner.mergeHold = true;
     client.send({ type: "send_message", text: "steer me mid-merge" });
-    await drainUntil(client, (m) => m.type === "message_queued");
+    await client.receiveType("message_queued");
 
     expect(first.stdinData).toEqual([]);
     expect(runner.queueLength).toBe(1);
@@ -269,7 +254,7 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
     first.initSession("first-session");
     first.finish("first-session");
     const runner = runnerFor(client.sessionId);
-    await waitUntil(() => !runner.running, "first turn finished");
+    await waitFor(() => !runner.running, "first turn finished");
 
     runner.mergeHold = true;
     const before = lastClaude;
@@ -277,7 +262,7 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
       type: "answer_question", toolUseId: "tu1", answers: { q: "yes" }, text: "yes",
       permissionMode: "plan",
     });
-    await drainUntil(client, (m) => m.type === "message_queued");
+    await client.receiveType("message_queued");
     expect(runner.running).toBe(false);
     expect(runner.queueLength).toBe(1);
     expect(lastClaude).toBe(before);
@@ -302,7 +287,7 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
     first.initSession("first-session");
     first.finish("first-session");
     const runner = runnerFor(client.sessionId);
-    await waitUntil(() => commitsStarted === 1, "first turn's commit started");
+    await waitFor(() => commitsStarted === 1, "first turn's commit started");
     expect([runner.running, runner.turnCommitPending]).toEqual([false, true]);
     return { first, runner, landCommit: () => { commitGate = null; land(); } };
   }
@@ -310,7 +295,7 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
   // The send gate is held from the handler's entry to its claim, so a count of one says the
   // frame arrived; the pause after it is what an unguarded handler needs to reach the claim.
   async function sendHandlerIsWaiting(): Promise<void> {
-    await waitUntil(() => turnClaimGateKeyCount() === 1, "the send handler holds its gate");
+    await waitFor(() => turnClaimGateKeyCount() === 1, "the send handler holds its gate");
     await new Promise((r) => setTimeout(r, 150));
   }
 
@@ -330,7 +315,7 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
     expect(resumed.lastPrompt).toContain("typed during the commit");
     expect(runner.turnCommitPending).toBe(false);
     resumed.finish("resumed-session");
-    await waitUntil(() => !runner.running && !runner.postTurnWorkInFlight, "second turn finished");
+    await waitFor(() => !runner.running && !runner.postTurnWorkInFlight, "second turn finished");
 
     client.close();
   });
@@ -341,7 +326,7 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
     const { first, runner, landCommit } = await endFirstTurnWithItsCommitHeld(client);
 
     client.send({ type: "answer_question", toolUseId: "tu1", answers: { q: "x" }, text: "answered during the commit" });
-    await drainUntil(client, (m) => m.type === "message_queued");
+    await client.receiveType("message_queued");
     expect([runner.running, runner.queueLength]).toEqual([false, 1]);
     expect(lastClaude).toBe(first);
 
@@ -350,7 +335,7 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
     expect(resumed.lastPrompt).toContain("answered during the commit");
     expect(runner.queueLength).toBe(0);
     resumed.finish("resumed-session");
-    await waitUntil(() => !runner.running && !runner.postTurnWorkInFlight, "second turn finished");
+    await waitFor(() => !runner.running && !runner.postTurnWorkInFlight, "second turn finished");
 
     client.close();
   });
@@ -369,12 +354,12 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
     landCommit();
     const wakeTurn = await waitForClaude(() => lastClaude, first);
     expect(wakeTurn.lastPrompt).toContain("merged");
-    await waitUntil(() => runner.queueLength === 1, "the typed message queued behind the wake");
+    await waitFor(() => runner.queueLength === 1, "the typed message queued behind the wake");
     wakeTurn.finish("wake-session");
     const typedTurn = await waitForClaude(() => lastClaude, wakeTurn);
     expect(typedTurn.lastPrompt).toContain("typed during the commit");
     typedTurn.finish("typed-session");
-    await waitUntil(() => !runner.running && !runner.postTurnWorkInFlight, "all turns finished");
+    await waitFor(() => !runner.running && !runner.postTurnWorkInFlight, "all turns finished");
 
     client.close();
   });
@@ -396,7 +381,7 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
       }
       const userTurn = await waitForClaude(() => lastClaude);
       userTurn.initSession("user-turn-session");
-      await waitUntil(
+      await waitFor(
         () => runner.running && runner.isStreamingActive && runner.getAgent() !== null,
         "resident streaming turn",
       );
@@ -410,13 +395,13 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
         automatic: true,
         onTurnComplete: (outcome) => completions.push(outcome),
       }), { whenBusy: "queue" });
-      await drainUntil(client, (m) => m.type === "message_queued");
+      await client.receiveType("message_queued");
       expect(runner.queueLength).toBe(1);
 
       // Settle the turn without exiting the process: the CLI stays resident, as it does
       // in production while its backgrounded work runs.
       userTurn.emit("event", { type: "result", subtype: "success", session_id: "user-turn-session" });
-      await waitUntil(() => userTurn.stdinData.some((d) => d.includes("merged")), "the wake entered the resident");
+      await waitFor(() => userTurn.stdinData.some((d) => d.includes("merged")), "the wake entered the resident");
 
       expect(runner.queueLength).toBe(0);
       expect(userTurn.killed).toBe(false);
@@ -425,7 +410,7 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
       expect(runner.backgroundWorkDescriptions).toEqual(["Codex consult"]);
 
       userTurn.emit("event", { type: "result", subtype: "success", session_id: "user-turn-session" });
-      await waitUntil(() => completions.length > 0, "onTurnComplete fired");
+      await waitFor(() => completions.length > 0, "onTurnComplete fired");
       expect(completions).toEqual([TURN_COMPLETED]);
 
       client.close();
@@ -441,18 +426,18 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
     const first = await waitForClaude(() => lastClaude);
     first.initSession("first-session");
     client.send({ type: "send_message", text: "Second" });
-    await drainUntil(client, (m) => m.type === "message_queued");
+    await client.receiveType("message_queued");
     const runner = runnerFor(client.sessionId);
 
     let landCommit = (): void => {};
     commitGate = new Promise<void>((resolve) => { landCommit = resolve; });
     first.emit("event", { type: "result", subtype: "success", session_id: "first-session" });
-    await waitUntil(() => commitsStarted === 1, "the turn's commit started");
+    await waitFor(() => commitsStarted === 1, "the turn's commit started");
 
     const hold = takeSessionHold(runner);
     commitGate = null;
     landCommit();
-    await waitUntil(() => !runner.turnCommitPending, "the commit landed");
+    await waitFor(() => !runner.turnCommitPending, "the commit landed");
     await new Promise((r) => setTimeout(r, 150));
 
     expect(lastClaude).toBe(first);
@@ -477,7 +462,7 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
     first.initSession("first-session");
 
     client.send({ type: "send_message", text: "Second", requestId: "r-second" });
-    await drainUntil(client, (m) => m.type === "message_queued");
+    await client.receiveType("message_queued");
 
     const echoes: AnyMsg[] = [];
     const dequeued: AnyMsg[] = [];

@@ -155,10 +155,7 @@ describe("Integration: lazy bodies on a live turn (planning#269)", () => {
     await new Promise((r) => setTimeout(r, 100));
 
     const back = await TestClient.connect(port, sessionId);
-    const replayed: Record<string, unknown>[] = [];
-    try {
-      for (let i = 0; i < 40; i++) replayed.push(await back.receive(300) as unknown as Record<string, unknown>);
-    } catch { /* drained */ }
+    const replayed = await back.drain({ quietMs: 300 }) as unknown as Record<string, unknown>[];
 
     const snapshot = replayed.find((m) => m.type === "turn_snapshot") as unknown as {
       messages: { toolUse?: { id: string; input: Record<string, unknown>; bodyTruncated?: true }[] }[];

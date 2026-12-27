@@ -5,7 +5,7 @@ import type { SystemTurnDeps } from "../session-runner.js";
 import type { AgentId, LastTurnOutcome } from "../../shared/types.js";
 import type { PersistedMessage } from "../chat-history.js";
 import type { EmptyTurnReason } from "../turn-settlement.js";
-import { testDispatch } from "./dispatch-test-helpers.js";
+import { testDispatch, waitForTurn } from "./dispatch-test-helpers.js";
 import { UNREAD_PROMPT_NOTICE_DELAY_MS } from "../turn-executor.js";
 
 /** planning#222 — a successful turn that left no reply and no tool call is told and recorded. */
@@ -77,22 +77,8 @@ function setup(opts: { inboxDelivered?: () => void; prompt?: string } = {}) {
   return { runner, agents, ends, notices };
 }
 
-async function flush(): Promise<void> {
-  await new Promise((r) => setImmediate(r));
-  await new Promise((r) => setTimeout(r, 0));
-}
-
-async function waitFor(fn: () => boolean, label: string): Promise<void> {
-  const deadline = Date.now() + 2000;
-  while (Date.now() < deadline) {
-    if (fn()) return;
-    await flush();
-  }
-  throw new Error(`Timed out waiting for ${label}`);
-}
-
 async function nextAgent(agents: FakeAgent[], count: number): Promise<FakeAgent> {
-  await waitFor(() => agents.length === count && agents[count - 1]!.run.mock.calls.length === 1, `agent ${count} run`);
+  await waitForTurn(() => agents.length === count && agents[count - 1]!.run.mock.calls.length === 1, `agent ${count} run`);
   return agents[count - 1]!;
 }
 
@@ -123,7 +109,7 @@ describe("a turn that ends with no reply and no tool call (planning#222)", () =>
     const agent = await nextAgent(agents, 1);
     echo(agent);
     result(agent, { numTurns: 1 });
-    await waitFor(() => !runner.running && ends.length > 0, "turn end");
+    await waitForTurn(() => !runner.running && ends.length > 0, "turn end");
 
     expect(notices()).toEqual([expect.stringContaining("The model ended this turn with no reply and no tool call")]);
     expect(ends).toEqual([{ outcome: "ok", emptyReason: "model-returned-nothing" }]);
@@ -137,7 +123,7 @@ describe("a turn that ends with no reply and no tool call (planning#222)", () =>
     const agent = await nextAgent(agents, 1);
     echo(agent);
     result(agent, { numTurns: 0 });
-    await waitFor(() => !runner.running && ends.length > 0, "turn end");
+    await waitForTurn(() => !runner.running && ends.length > 0, "turn end");
 
     expect(notices()).toEqual([expect.stringContaining("without a call to the model")]);
     expect(ends).toEqual([{ outcome: "ok", emptyReason: "no-model-call" }]);
@@ -151,7 +137,7 @@ describe("a turn that ends with no reply and no tool call (planning#222)", () =>
     runner.dispatch(testDispatch({ text: "do work" }));
     // The stale-notice shape: a zero-turn result that answered a task notification.
     result(await nextAgent(agents, 1), { numTurns: 0, origin: "task-notification" });
-    await waitFor(() => !runner.running && ends.length > 0, "turn end");
+    await waitForTurn(() => !runner.running && ends.length > 0, "turn end");
 
     expect(ends).toEqual([{ outcome: "ok", emptyReason: "prompt-not-echoed" }]);
     // A notice that rode a prompt the CLI never read was not delivered.
@@ -170,7 +156,7 @@ describe("a turn that ends with no reply and no tool call (planning#222)", () =>
     runner.dispatch(testDispatch({ text: "do work" }));
     const agent = await nextAgent(agents, 1);
     agent.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid", numTurns: 0 });
-    await waitFor(() => !runner.running && ends.length > 0, "turn end");
+    await waitForTurn(() => !runner.running && ends.length > 0, "turn end");
     echo(agent);
 
     unreadPromptCheck(timers)();
@@ -183,7 +169,7 @@ describe("a turn that ends with no reply and no tool call (planning#222)", () =>
     const { runner, agents, ends, notices } = setup();
     runner.dispatch(testDispatch({ text: "do work" }));
     result(await nextAgent(agents, 1), { numTurns: 0 });
-    await waitFor(() => !runner.running && ends.length > 0, "turn end");
+    await waitForTurn(() => !runner.running && ends.length > 0, "turn end");
     runner.dispatch(testDispatch({ text: "are you there?" }));
     await nextAgent(agents, 2);
 
@@ -199,7 +185,7 @@ describe("a turn that ends with no reply and no tool call (planning#222)", () =>
     const { runner, agents, ends, notices } = setup();
     runner.dispatch(testDispatch({ text: "do work" }));
     result(await nextAgent(agents, 1), { numTurns: 0 });
-    await waitFor(() => !runner.running && ends.length > 0, "turn end");
+    await waitForTurn(() => !runner.running && ends.length > 0, "turn end");
     runner.dispose({ force: true });
 
     unreadPromptCheck(timers)();
@@ -214,7 +200,7 @@ describe("a turn that ends with no reply and no tool call (planning#222)", () =>
     const agent = await nextAgent(agents, 1);
     echo(agent);
     result(agent, { numTurns: 1 });
-    await waitFor(() => !runner.running && ends.length > 0, "turn end");
+    await waitForTurn(() => !runner.running && ends.length > 0, "turn end");
 
     expect(delivered).toHaveBeenCalledTimes(1);
     runner.dispose({ force: true });
@@ -227,7 +213,7 @@ describe("a turn that ends with no reply and no tool call (planning#222)", () =>
     const agent = await nextAgent(agents, 1);
     echo(agent);
     result(agent, { numTurns: 0 });
-    await waitFor(() => !runner.running && ends.length > 0, "turn end");
+    await waitForTurn(() => !runner.running && ends.length > 0, "turn end");
 
     expect(ends).toEqual([{ outcome: "ok", emptyReason: "no-model-call" }]);
     expect(delivered).not.toHaveBeenCalled();
@@ -241,7 +227,7 @@ describe("a turn that ends with no reply and no tool call (planning#222)", () =>
     echo(agent);
     runner.wasInterrupted = true;
     result(agent, { numTurns: 1 });
-    await waitFor(() => !runner.running && ends.length > 0, "turn end");
+    await waitForTurn(() => !runner.running && ends.length > 0, "turn end");
 
     expect(notices()).toEqual([]);
     expect(ends).toEqual([{ outcome: "ok", emptyReason: "stopped" }]);
@@ -253,7 +239,7 @@ describe("a turn that ends with no reply and no tool call (planning#222)", () =>
     runner.dispatch(testDispatch({ text: "/cost" }));
     // No echo: the CLI need not echo a command it answers by itself.
     result(await nextAgent(agents, 1), { numTurns: 0 });
-    await waitFor(() => !runner.running && ends.length > 0, "turn end");
+    await waitForTurn(() => !runner.running && ends.length > 0, "turn end");
 
     expect(agents).toHaveLength(1);
     expect(notices()).toEqual([]);
@@ -267,7 +253,7 @@ describe("a turn that ends with no reply and no tool call (planning#222)", () =>
     echo(agent);
     agent.emit("event", { type: "agent_assistant", content: [{ type: "text", text: "Done." }] });
     result(agent, { numTurns: 1 });
-    await waitFor(() => !runner.running && ends.length > 0, "turn end");
+    await waitForTurn(() => !runner.running && ends.length > 0, "turn end");
 
     expect(notices()).toEqual([]);
     expect(ends).toEqual([{ outcome: "ok", emptyReason: null }]);
@@ -278,7 +264,7 @@ describe("a turn that ends with no reply and no tool call (planning#222)", () =>
     const { runner, agents, ends, notices } = setup();
     runner.dispatch(testDispatch({ text: "do work" }));
     result(await nextAgent(agents, 1));
-    await waitFor(() => !runner.running && ends.length > 0, "turn end");
+    await waitForTurn(() => !runner.running && ends.length > 0, "turn end");
 
     expect(agents).toHaveLength(1);
     expect(notices()).toEqual([]);

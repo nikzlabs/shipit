@@ -67,6 +67,16 @@ function dispatch(text: string): void {
   runner.dispatch(testDispatch({ text, onTurnComplete: (outcome) => { settled.push(outcome); } }));
 }
 
+async function startResident(ended = () => settled.length === 1): Promise<FakeAgent> {
+  deps.steerInputs = () => ({ liveSteering: true, steeringCapable: true });
+  dispatch("first");
+  await waitForTurn(() => agents[0]?.run.mock.calls.length === 1, "resident agent running");
+  const resident = agents[0]!;
+  resident.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
+  await waitForTurn(ended, "first turn ended");
+  return resident;
+}
+
 describe("Stop during turn setup", () => {
   it("never spawns the agent and settles the turn as interrupted", async () => {
     const setup = holdSetup();
@@ -85,12 +95,7 @@ describe("Stop during turn setup", () => {
   });
 
   it("does not send to a resident process, and ends it", async () => {
-    deps.steerInputs = () => ({ liveSteering: true, steeringCapable: true });
-    dispatch("first");
-    await waitForTurn(() => agents[0]?.run.mock.calls.length === 1, "resident agent running");
-    const resident = agents[0]!;
-    resident.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
-    await waitForTurn(() => !runner.running, "first turn finished");
+    const resident = await startResident(() => !runner.running);
 
     const setup = holdSetup();
     dispatch("second");
@@ -171,12 +176,7 @@ describe("Stop during turn setup", () => {
 // process or its slot when it resumes. Its prompt would then run beside that turn.
 describe("a turn that a newer one displaces during setup", () => {
   it("does not write its prompt to a process that a newer turn took", async () => {
-    deps.steerInputs = () => ({ liveSteering: true, steeringCapable: true });
-    dispatch("first");
-    await waitForTurn(() => agents[0]?.run.mock.calls.length === 1, "resident agent running");
-    const resident = agents[0]!;
-    resident.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
-    await waitForTurn(() => settled.length === 1, "first turn settled");
+    const resident = await startResident();
 
     const setup = holdSetup();
     dispatch("second");
@@ -209,12 +209,7 @@ describe("a turn that a newer one displaces during setup", () => {
   });
 
   it("still submits when the CLI's own turn took and gave back the runner during the setup", async () => {
-    deps.steerInputs = () => ({ liveSteering: true, steeringCapable: true });
-    dispatch("first");
-    await waitForTurn(() => agents[0]?.run.mock.calls.length === 1, "resident agent running");
-    const resident = agents[0]!;
-    resident.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
-    await waitForTurn(() => settled.length === 1, "first turn settled");
+    const resident = await startResident();
 
     const setup = holdSetup();
     dispatch("second");
