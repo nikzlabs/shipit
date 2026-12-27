@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
+import semver from "semver";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, "..");
@@ -26,22 +27,6 @@ function git(args: string[], opts: { capture?: boolean } = {}): string {
   });
 }
 
-function core(version: string): [number, number, number] {
-  const [maj, min, patch] = version.split("+")[0].split("-")[0].split(".").map(Number);
-  return [maj, min, patch];
-}
-
-function isDowngrade(current: string, next: string): boolean {
-  const [a, b, c] = core(current);
-  const [x, y, z] = core(next);
-  if (x !== a) return x < a;
-  if (y !== b) return y < b;
-  if (z !== c) return z < c;
-  const curPre = current.includes("-");
-  const nextPre = next.includes("-");
-  return !curPre && nextPre;
-}
-
 const rawArg = process.argv[2];
 if (!rawArg) {
   fail("usage: npm run release -- <version>   (e.g. 0.2.0 or 0.2.0-rc.1)");
@@ -60,7 +45,7 @@ const current = pkg.version;
 if (version === current) {
   fail(`package.json is already at ${current}.`);
 }
-if (isDowngrade(current, version)) {
+if (semver.lt(version, current)) {
   fail(`${version} is older than the current ${current} — refusing to downgrade.`);
 }
 

@@ -518,6 +518,27 @@ describe("deployment/local/lib.sh — shipit_sync_checkout untracked files (docs
     expect(fs.existsSync(path.join(home, ".shipit.env"))).toBe(true);
   });
 
+  it("puts stable on the latest final release, and refuses when there is none", () => {
+    fs.writeFileSync(path.join(home, ".release-channel"), "stable\n");
+    const release = (file: string, ...tags: string[]): string => {
+      fs.writeFileSync(path.join(home, "tracked.txt"), file);
+      git(["commit", "-qam", file], home);
+      for (const tag of tags) git(["tag", tag], home);
+      git(["push", "-q", "origin", "HEAD:stable", "--tags"], home);
+      return git(["rev-parse", "HEAD"], home);
+    };
+    const untagged = release("candidate", "v2.0.0-rc.1");
+    const none = sync();
+    expect(none.ok).toBe(false);
+    expect(none.stderr).toContain("No final release tag");
+    expect(git(["rev-parse", "HEAD"], home)).toBe(untagged);
+
+    const released = release("released", "v1.9.0", "v1.10.0");
+    release("merged, not published");
+    expect(sync().ok).toBe(true);
+    expect(git(["rev-parse", "HEAD"], home)).toBe(released);
+  });
+
   it("still refuses when tracked files are modified, which reset --hard WOULD discard", () => {
     fs.writeFileSync(path.join(home, "tracked.txt"), "local edit\n");
 
@@ -658,7 +679,8 @@ describe("deployment/local/setup.sh — a fresh install builds with the synced l
     );
     git(["add", "-A"], seed);
     git(["commit", "-qm", "stable"], seed);
-    git(["push", "-q", "origin", "stable"], seed);
+    git(["tag", "v1.0.0"], seed);
+    git(["push", "-q", "origin", "stable", "--tags"], seed);
 
     stub(
       "docker",

@@ -3,11 +3,31 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFileSync, execSync, spawn } from "node:child_process";
+import { execFileSync, execSync, spawn, spawnSync } from "node:child_process";
 
 const UPDATE_SCRIPT = fileURLToPath(
   new URL("../../../../deployment/vps/update.sh", import.meta.url),
 );
+const SETUP_SCRIPT = fileURLToPath(
+  new URL("../../../../deployment/vps/setup.sh", import.meta.url),
+);
+
+/** Runs one part of setup.sh: the rest of it changes the host. */
+function runSetupPart(from: string, to: string, shipitDir: string, prelude = "") {
+  const source = fs.readFileSync(SETUP_SCRIPT, "utf8");
+  const start = source.indexOf(from);
+  const end = source.indexOf(to, start);
+  expect(start, from).toBeGreaterThan(0);
+  expect(end, to).toBeGreaterThan(start);
+  const script = ["set -euo pipefail", prelude, source.slice(start, end)].join("\n").replaceAll("/opt/shipit", shipitDir);
+  return spawnSync("bash", ["-c", script], { encoding: "utf8" });
+}
+
+it("vps setup.sh says why it stops when Docker has no Compose plugin", () => {
+  const r = runSetupPart("compose_version=", "docker_api_version=", "/nonexistent", "docker() { return 1; }");
+  expect(r.status).toBe(1);
+  expect(r.stderr).toContain("Docker Compose 2.24.4 or newer is required");
+});
 
 describe("deployment/vps/update.sh (host self-updater)", () => {
   let root: string;
@@ -248,11 +268,52 @@ exec ${realGit} "$@"
     run("git tag v3.0.0-rc.1 && git push origin stable --tags", seedDir);
     const before = head(shipitDir);
 
-    const { code } = runUpdate("stable");
+    const { code, stdout } = runUpdate("stable");
 
     expect(code).not.toBe(0);
+    expect(stdout).toContain("No final release tag reachable from origin/stable");
     expect(head(shipitDir)).toBe(before);
     expect(fs.existsSync(deployMarker)).toBe(false);
+  });
+
+  describe("setup.sh picks the same commit", () => {
+    const syncCheckout = (channel: string) => {
+      fs.writeFileSync(path.join(shipitDir, ".release-channel"), channel);
+      return runSetupPart('CHANNEL_FILE="/opt/shipit', "if command -v docker", shipitDir);
+    };
+    const pushStable = (...tags: string[]): string => {
+      run("git checkout -B stable", seedDir);
+      fs.appendFileSync(path.join(seedDir, "v.txt"), "stable\n");
+      run(["git add -A", "git commit -m stable", ...tags.map((t) => `git tag ${t}`), "git push origin stable --tags"].join(" && "), seedDir);
+      return head(seedDir);
+    };
+
+    it("stable: the latest final release, not the branch tip", () => {
+      const released = pushStable("v1.9.0", "v1.10.0", "v2.0.0-rc.1");
+      pushStable();
+      const r = syncCheckout("stable");
+      expect(r.status, r.stderr).toBe(0);
+      expect(head(shipitDir)).toBe(released);
+    });
+
+    it("stable without a final release: stops with a reason and moves nothing", () => {
+      pushStable("v3.0.0-rc.1");
+      const before = head(shipitDir);
+      const r = syncCheckout("stable");
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("No final release tag");
+      expect(head(shipitDir)).toBe(before);
+    });
+
+    it("edge, and a repository without a stable branch: the tip of main", () => {
+      const target = pushToMain("setup-edge");
+      for (const channel of ["edge", "stable"]) {
+        run("git reset --hard HEAD~1 || true", shipitDir);
+        const r = syncCheckout(channel);
+        expect(r.status, r.stderr).toBe(0);
+        expect(head(shipitDir)).toBe(target);
+      }
+    });
   });
 
   it("edge channel advances to the origin/main tip", () => {

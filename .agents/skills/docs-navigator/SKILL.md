@@ -1,6 +1,6 @@
 ---
 name: docs-navigator
-description: "Feature docs index, navigation, and authoring: find how a feature was implemented, check what's planned/in-progress, and get the docs/NNN-* folder layout, frontmatter schema (issue/title/description), issue-pointer syntax, and committed-prototype conventions. Load when reading or writing any docs/ feature doc. Not needed for pure architecture questions (use the architecture skills instead)."
+description: "Feature docs index, navigation, and authoring: find how a feature was implemented, check which ones have open work, and get the docs/NNN-* folder layout, frontmatter schema (issue/title/description), issue-pointer syntax, and committed-prototype conventions. Load when reading or writing any docs/ feature doc. Not needed for pure architecture questions (use the architecture skills instead)."
 user-invocable: true
 ---
 
@@ -10,7 +10,7 @@ ShipIt has feature docs in `docs/NNN-feature-name/plan.md`. Each describes how a
 
 ## How to use
 
-1. Run the index script to get the current list of docs with their status and title:
+1. Run the index script to get the current list of docs with their state and title:
    ```bash
    bash .agents/skills/docs-navigator/index.sh
    ```
@@ -18,19 +18,20 @@ ShipIt has feature docs in `docs/NNN-feature-name/plan.md`. Each describes how a
 3. Read its `plan.md` for design details
 4. Check `checklist.md` if it exists — it tracks remaining work
 
-## Status key
+## State key
 
-- **done** — implemented and shipped
-- **in-progress** — actively being worked on
-- **planned** — designed but not yet started
-- **paused** — designed but not currently scheduled
+The state comes from the folder's `checklist.md`:
+
+- **N of M open** — items remain
+- **done** — every item is checked off
+- **no checklist** — the folder has none with items, so the state is not recorded there
 
 ## Filtering
 
 The index script accepts an optional filter argument to narrow results:
 
 ```bash
-# Show only planned/in-progress docs
+# Show only docs with open checklist items
 bash .agents/skills/docs-navigator/index.sh active
 
 # Show only docs matching a keyword

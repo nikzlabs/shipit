@@ -18,6 +18,7 @@ beforeEach(() => {
   const pkg = { name: "x", version: "0.8.0", type: "module" };
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify(pkg));
   fs.writeFileSync(path.join(dir, "package-lock.json"), JSON.stringify({ ...pkg, lockfileVersion: 3, packages: { "": pkg } }));
+  fs.symlinkSync(path.join(repoRoot, "node_modules"), path.join(dir, "node_modules"));
   git("init", "-q");
   git("config", "user.name", "Test");
   git("config", "user.email", "test@example.com");
@@ -47,5 +48,12 @@ describe("npm run release", () => {
   it("tags a release candidate, which is published from its tag", () => {
     expect(release("0.9.0-rc.1")).toContain("git push origin v0.9.0-rc.1");
     expect(git("tag").trim()).toBe("v0.9.0-rc.1");
+  });
+
+  it("refuses an older release candidate of the same version", () => {
+    release("0.9.0-rc.10");
+    expect(() => release("0.9.0-rc.9")).toThrow("refusing to downgrade");
+    expect(release("0.9.0-rc.11")).toContain("v0.9.0-rc.11");
+    expect(release("0.9.0")).toContain("Release v0.9.0");
   });
 });

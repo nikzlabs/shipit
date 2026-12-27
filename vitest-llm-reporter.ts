@@ -47,7 +47,7 @@ function getCodeContext(
       result.push(`    ${marker} ${lineNum} | ${lines[i]}`);
       if (i === line - 1 && column > 0) {
         const padding = " ".repeat(gutterWidth + column);
-        result.push(`      ${padding}^`);
+        result.push(`        ${padding}^`);
       }
     }
     return result.join("\n");
@@ -165,7 +165,8 @@ export default class LLMReporter {
       output.push("");
     }
 
-    const status = totalFailed > 0 || reason === "failed" ? "FAIL" : "PASS";
+    const status =
+      totalFailed > 0 || reason === "failed" ? "FAIL" : reason === "interrupted" ? "INTERRUPTED" : "PASS";
     const parts = [`${totalPassed} passed`];
     if (totalFailed > 0) parts.push(`${totalFailed} failed`);
     if (totalSkipped > 0) parts.push(`${totalSkipped} skipped`);

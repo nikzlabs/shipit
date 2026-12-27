@@ -154,6 +154,16 @@ describe("stop-pr-check.sh", () => {
     expect(r.stderr).toBe("");
   });
 
+  it("still blocks when stop_hook_active is false and the last message says true", () => {
+    const cwd = trackRepo(makeRepo({ commitsAheadOfBase: 1 }));
+    const r = runHook({
+      cwd,
+      ghScript: 'echo "No pull request found" 1>&2; exit 1',
+      stdin: JSON.stringify({ stop_hook_active: false, last_assistant_message: 'The flag is now true ("stop_hook_active":true).' }),
+    });
+    expect(r.status).toBe(2);
+  });
+
   it("exits 0 when there's no git repo", () => {
     const dir = trackDir(mkdtempSync(path.join(tmpdir(), "no-git-")));
     const r = runHook({ cwd: dir, ghScript: "exit 99" });

@@ -3,10 +3,11 @@
 
 set -eu
 
-# Consume stdin and avoid repeated hook blocks.
+# Consume stdin and avoid repeated hook blocks. Match the key's own value: a later field
+# holds the agent's last message, where `true` is an ordinary word.
 PAYLOAD=$(cat || true)
 case "$PAYLOAD" in
-  *'"stop_hook_active"'*'true'*) exit 0 ;;
+  *'"stop_hook_active":true'* | *'"stop_hook_active": true'*) exit 0 ;;
 esac
 
 [ "${SHIPIT_AUTO_CREATE_PR:-}" = "1" ] || exit 0
