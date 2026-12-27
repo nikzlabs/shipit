@@ -228,7 +228,8 @@ describe("useVoiceInput", () => {
   });
 
   it("does not offer a transcription retry when capture never started (mic permission)", async () => {
-    startCaptureImpl = () => Promise.reject(new MicPermissionError("denied"));
+    startCaptureImpl = () =>
+      Promise.reject(new MicPermissionError("Microphone access denied — enable it"));
     const { result } = renderHook(() => useVoiceInput({ enabled: true }));
 
     act(() => { result.current.startRecording(); });

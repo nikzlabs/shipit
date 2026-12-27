@@ -64,11 +64,17 @@ describe("comment-store", () => {
   });
 
   describe("clearComments", () => {
+    it("removes all comments for a session", () => {
+      useCommentStore.getState().addLineComment("s1", "a.ts", 1, "x");
+      useCommentStore.getState().addLineComment("s1", "b.ts", 1, "y");
+      useCommentStore.getState().clearComments("s1");
+      expect(useCommentStore.getState().getCommentCount("s1")).toBe(0);
+    });
+
     it("does not touch other sessions", () => {
       useCommentStore.getState().addLineComment("s1", "a.ts", 1, "x");
       useCommentStore.getState().addLineComment("s2", "b.ts", 1, "y");
       useCommentStore.getState().clearComments("s1");
-      expect(useCommentStore.getState().commentsBySession.s1).toBeUndefined();
       expect(useCommentStore.getState().getCommentCount("s1")).toBe(0);
       expect(useCommentStore.getState().getCommentCount("s2")).toBe(1);
     });

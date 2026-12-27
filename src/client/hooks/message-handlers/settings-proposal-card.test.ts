@@ -57,12 +57,19 @@ describe("handleSettingsProposalCard (docs/299-agent-settings-access)", () => {
    * the turn-event buffer replays the card message over it. Two rows here would
    * show the user one proposal twice, each with its own Apply.
    */
+  it("does not duplicate a card the history load already installed", () => {
+    useSessionStore.setState({
+      messages: [{ role: "assistant", text: "", settingsProposal: card() }],
+    });
+    handleSettingsProposalCard(ctx, event());
+    expect(useSessionStore.getState().messages).toHaveLength(1);
+  });
+
   it("keeps the resolved phase from history when the replay carries the pending one", () => {
     useSessionStore.setState({
       messages: [{ role: "assistant", text: "", settingsProposal: card({ phase: "applied" }) }],
     });
     handleSettingsProposalCard(ctx, event({ phase: "pending" }));
-    expect(useSessionStore.getState().messages).toHaveLength(1);
     expect(useSessionStore.getState().messages[0].settingsProposal?.phase).toBe("applied");
   });
 

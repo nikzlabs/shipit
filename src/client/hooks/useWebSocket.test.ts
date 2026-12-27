@@ -263,8 +263,9 @@ describe("useWebSocket", () => {
     renderHook(() => useWebSocket("ws://test"));
     act(() => latestWs().simulateOpen());
 
-    act(() => latestWs().simulateClose());
     const count1 = FakeWebSocket.instances.length;
+    act(() => latestWs().simulateClose());
+    expect(FakeWebSocket.instances.length).toBe(count1);
     void act(() => vi.advanceTimersByTime(2000));
     expect(FakeWebSocket.instances.length).toBe(count1 + 1);
 
