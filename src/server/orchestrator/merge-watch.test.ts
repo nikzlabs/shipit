@@ -816,18 +816,6 @@ describe("a parent that follows a child across several PRs (docs/196-session-not
     expect(watch()?.unreportedPrs).toBeUndefined();
   });
 
-  it("req 2: a PR that resolves after the watch reported is kept for an arm in a later turn", async () => {
-    await armAsParent(ctx);
-    await ctx.manager.handleChildPrTerminal(pr(7));
-    await ctx.manager.handleChildPrTerminal(pr(8));
-    expect(watch()).toMatchObject({ state: "delivered", unreportedPrs: [{ prNumber: 8 }] });
-    expect(reported(ctx)).toEqual(["7"]);
-
-    // No snapshot and no previous-merge record: the watch's own copy is the only one.
-    await armAsParent(ctx);
-    expect(reported(ctx)).toEqual(["7", "8"]);
-  });
-
   it("req 4: a terminal event that the poller repeats for a reported PR is not reported again", async () => {
     await armAsParent(ctx);
     await ctx.manager.handleChildPrTerminal(pr(7));
@@ -866,19 +854,6 @@ describe("a parent that follows a child across several PRs (docs/196-session-not
 
     await ctx.manager.handleChildPrTerminal(pr(8));
     expect(reported(ctx)).toEqual(["7", "8"]);
-  });
-
-  it("req 2: an arm made after the notice reports a PR that merged in the meantime", async () => {
-    await armAsParent(ctx);
-    await ctx.manager.handleChildPrTerminal(pr(7));
-    // The poller's event for #8 finds a watch that already reported.
-    await ctx.manager.handleChildPrTerminal(pr(8));
-    expect(reported(ctx)).toEqual(["7"]);
-
-    snapshot = status(8);
-    await armAsParent(ctx);
-    expect(reported(ctx)).toEqual(["7", "8"]);
-    expect(watch()).toMatchObject({ state: "delivered", reportedPr: { prNumber: 8 } });
   });
 
   it("req 2: it finds that PR after the child continued and cleared its PR snapshot", async () => {

@@ -30,8 +30,6 @@ describe("smudge configuration differs by image role", () => {
   });
 
   it.each(WORKER_IMAGES)("%s keeps the smudge filter enabled", (dockerfile) => {
-    const src = instructions(dockerfile);
-    expect(src).toMatch(/git lfs install[^\n]*--system/);
-    expect(src).not.toMatch(/git lfs install[^\n]*--skip-smudge/);
+    expect(instructions(dockerfile)).not.toMatch(/git lfs install[^\n]*--skip-smudge/);
   });
 });

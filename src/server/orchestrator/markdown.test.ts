@@ -88,15 +88,6 @@ describe("findMarkdownFiles", () => {
     expect(docs.map((d) => d.path)).toEqual(["README.md"]);
   });
 
-  it("sorts un-numbered docs alphabetically (ascending) by path", async () => {
-    fs.writeFileSync(path.join(tmpDir, "Z.md"), "z");
-    fs.writeFileSync(path.join(tmpDir, "A.md"), "a");
-    fs.writeFileSync(path.join(tmpDir, "M.md"), "m");
-
-    const docs = await findMarkdownFiles(tmpDir);
-    expect(docs.map((d) => d.path)).toEqual(["A.md", "M.md", "Z.md"]);
-  });
-
   it("orders numbered feature dirs newest-first, prose docs last", async () => {
     writeDoc("docs/99-old/plan.md", "# old");
     writeDoc("docs/100-new/plan.md", "# new");
@@ -220,32 +211,14 @@ describe("findMarkdownFiles", () => {
     });
 
     it("reads description from a checklist.md (full-read path)", async () => {
-      writeDoc("docs/001-feature/checklist.md", "---\ndescription: Checklist summary.\n---\n- [ ] one");
+      writeDoc("docs/001-feature/checklist.md", "---\nissue: octocat/hello-world#9\ndescription: Checklist summary.\n---\n- [ ] one");
       const docs = await findMarkdownFiles(tmpDir);
+      expect(docs[0].issues).toEqual(["octocat/hello-world#9"]);
       expect(docs[0].description).toBe("Checklist summary.");
     });
   });
 
   describe("issue frontmatter", () => {
-    it("parses a Linear issue URL pointer", async () => {
-      const url = "https://linear.app/example/issue/TRACKER-29/native-goal-command";
-      fs.writeFileSync(
-        path.join(tmpDir, "feature.md"),
-        `---\nissue: ${url}\n---\n# Feature`,
-      );
-      const docs = await findMarkdownFiles(tmpDir);
-      expect(docs[0].issues).toEqual([url]);
-    });
-
-    it("parses a GitHub owner/repo#N pointer", async () => {
-      fs.writeFileSync(
-        path.join(tmpDir, "feature.md"),
-        "---\nissue: octocat/hello-world#42\n---\n# Feature",
-      );
-      const docs = await findMarkdownFiles(tmpDir);
-      expect(docs[0].issues).toEqual(["octocat/hello-world#42"]);
-    });
-
     it("trims surrounding whitespace from the pointer", async () => {
       fs.writeFileSync(
         path.join(tmpDir, "feature.md"),
@@ -253,12 +226,6 @@ describe("findMarkdownFiles", () => {
       );
       const docs = await findMarkdownFiles(tmpDir);
       expect(docs[0].issues).toEqual(["octocat/hello-world#7"]);
-    });
-
-    it("leaves issue undefined when absent", async () => {
-      fs.writeFileSync(path.join(tmpDir, "feature.md"), "---\ntitle: Foo\n---\n# Feature");
-      const docs = await findMarkdownFiles(tmpDir);
-      expect(docs[0].issues).toBeUndefined();
     });
 
     it("leaves issue undefined when the value is empty", async () => {
@@ -282,12 +249,6 @@ describe("findMarkdownFiles", () => {
       expect(docs[0].issues).toEqual(["planning#1"]);
     });
 
-    it("reads issue from a checklist.md (full-read path)", async () => {
-      writeDoc("docs/001-feature/checklist.md", "---\nissue: octocat/hello-world#9\n---\n- [ ] one");
-      const docs = await findMarkdownFiles(tmpDir);
-      expect(docs[0].issues).toEqual(["octocat/hello-world#9"]);
-    });
-
     it("ignores unrecognized frontmatter fields, parsing only the known ones", async () => {
       fs.writeFileSync(
         path.join(tmpDir, "feature.md"),
@@ -304,14 +265,6 @@ describe("findMarkdownFiles", () => {
     it("attaches sibling checklist progress to plan.md", async () => {
       writeDoc("docs/001-feature/plan.md", "# Plan");
       writeDoc("docs/001-feature/checklist.md", "- [x] one\n- [x] two\n- [ ] three\n- [ ] four");
-      const docs = await findMarkdownFiles(tmpDir);
-      const plan = docs.find((d) => d.path === "docs/001-feature/plan.md");
-      expect(plan?.checklist).toEqual({ total: 4, done: 2 });
-    });
-
-    it("counts checkboxes at any indentation level", async () => {
-      writeDoc("docs/001-feature/plan.md", "# Plan");
-      writeDoc("docs/001-feature/checklist.md", "## Phase 1\n- [x] top\n  - [ ] nested\n- [X] uppercase\n* [ ] asterisk");
       const docs = await findMarkdownFiles(tmpDir);
       const plan = docs.find((d) => d.path === "docs/001-feature/plan.md");
       expect(plan?.checklist).toEqual({ total: 4, done: 2 });

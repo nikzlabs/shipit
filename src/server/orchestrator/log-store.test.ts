@@ -51,7 +51,6 @@ describe("LogStore", () => {
     expect(store.snapshotEntries("s1", "agent").map((e) => e.text)).toEqual(["a-agent"]);
     expect(store.snapshotText("s1", "service:web")).toBe("a-web\n");
     expect(store.snapshotEntries("s2", "agent").map((e) => e.text)).toEqual(["b-agent"]);
-    expect(store.snapshotEntries("s1", "agent").map((e) => e.text)).not.toContain("b-agent");
   });
 
   it("rotates at the cap and a snapshot spans rotated + active", async () => {

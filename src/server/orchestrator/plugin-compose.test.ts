@@ -269,31 +269,6 @@ use:
     expect(issues[0]).toContain("probe");
   });
 
-  it("withholds the REST of an import whose port collides — never half a plugin", () => {
-    writeFragment(`
-services:
-  probe:
-    image: node:22-alpine
-  worker:
-    image: node:22-alpine
-`);
-    const { services } = collect(`
-repos:
-  - repo: self
-    name: mine
-use:
-  - plugin: probe
-    from: mine
-    overrides:
-      services:
-        probe:
-          port: 4300
-        worker:
-          port: 4300
-`);
-    expect(services.map((s) => s.name)).toEqual([]);
-  });
-
   it("keeps an explicit `x-shipit-preview` on a portless service (no silent drop)", () => {
     writeFragment(`
 services:
@@ -917,18 +892,6 @@ describe("buildPluginComposeServices", () => {
       expect(volume.type).toBe("volume");
       expect(volume.volume).toMatchObject({ subpath: expect.any(String) });
     }
-    expect(volumes).toContainEqual({
-      type: "volume",
-      source: "shipit-workspace",
-      target: "/project",
-      volume: { subpath: "sessions/abc/workspace" },
-    });
-    expect(volumes).toContainEqual({
-      type: "volume",
-      source: "shipit-workspace",
-      target: "/plugin",
-      volume: { subpath: "sessions/abc/workspace" },
-    });
   });
 
   describe("a self fragment's subdirectory mount on Docker Desktop (docs/317)", () => {

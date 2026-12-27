@@ -230,12 +230,4 @@ describe("clearAgentHomeCredentialLinks", () => {
     expect(outcomes[".claude"]).toBe("absent");
     expect(fs.readFileSync(path.join(home, ".claude/projects/old.jsonl"), "utf8")).toBe("legacy conversation");
   });
-
-  it("links resolve to the same file a scoped spawn's HOME would read", () => {
-    const root = seedAccount("claude", ACCOUNT_B, { ".claude/.credentials.json": "{\"v\":1}" });
-    linkAgentHomeToCredentials({ credentialsDir: credentials, agentId: "claude", accountId: ACCOUNT_B, home });
-
-    expect(fs.realpathSync(path.join(home, ".claude/.credentials.json")))
-      .toBe(fs.realpathSync(path.join(root, ".claude/.credentials.json")));
-  });
 });

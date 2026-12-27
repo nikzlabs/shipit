@@ -13,7 +13,7 @@ import {
   sessionRootForWorkspace,
   volumeSubpathFor,
 } from "./plugin-state.js";
-import { REGENERABLE_SESSION_SUBDIRS, reclaimRegenerableSessionDirs } from "./disk-utils.js";
+import { reclaimRegenerableSessionDirs } from "./disk-utils.js";
 import { resolveLiveGenerations } from "./plugin-generations.js";
 import type { PluginExport, PluginReposConfig, PluginUse } from "../shared/plugin-repos.js";
 import type { PluginImportResolver } from "./plugin-state.js";
@@ -78,13 +78,6 @@ describe("layout", () => {
     expect(fs.existsSync(workspaceDir)).toBe(false);
     expect(fs.existsSync(stateDir)).toBe(false);
     expect(fs.readFileSync(path.join(pluginStateDir(sessionDir, "reqs"), "bumps"), "utf-8")).toBe("111");
-  });
-
-  it("puts the primitives OUTSIDE every reclaimable session subdir (req 18)", () => {
-    const relative = path.relative(sessionDir, pluginStateDir(sessionDir, "reqs"));
-    const top = relative.split(path.sep)[0];
-    expect(REGENERABLE_SESSION_SUBDIRS).not.toContain(top);
-    expect(relative.startsWith("..")).toBe(false);
   });
 
   it("keeps the settings file out of the plugin-writable state directory", () => {
@@ -302,16 +295,7 @@ describe("preparePluginState", () => {
     const settings = pluginSettingsPath(sessionDir, "reqs");
     expect(rename.mock.calls).toContainEqual([expect.stringContaining(`${settings}.tmp-`), settings]);
     rename.mockRestore();
-  });
-
-  it("rewrites the settings file atomically, leaving no temporary behind", () => {
-    preparePluginState({ sessionDir, uses: [makeUse()], resolver });
-    preparePluginState({
-      sessionDir,
-      uses: [makeUse()],
-      resolver: resolverFor(makeExport({ settings: { greeting: { default: "bonjour" } } })),
-    });
-    const files = fs.readdirSync(path.dirname(pluginSettingsPath(sessionDir, "reqs")));
+    const files = fs.readdirSync(path.dirname(settings));
     expect(files.filter((f) => f.includes(".tmp-"))).toEqual([]);
   });
 

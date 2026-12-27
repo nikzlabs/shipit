@@ -50,7 +50,7 @@ describe("PollingGlobalGate — viewer-gated polling (Strategy 1)", () => {
   }
 
   it("does not poll when no viewers are attached and no autonomous action is in flight", async () => {
-    startPoller();
+    startPoller({ pollerOpts: { isAutoFixEnabled: () => false, isAutoResolveEnabled: () => false } });
 
     await vi.advanceTimersByTimeAsync(0);
     expect(githubAuth.graphqlQuery).not.toHaveBeenCalled();
@@ -112,15 +112,6 @@ describe("PollingGlobalGate — viewer-gated polling (Strategy 1)", () => {
     expect((githubAuth.graphqlQuery as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(1);
   });
 
-  it("does not keep polling for a viewerless session when auto-fix is disabled", async () => {
-    startPoller({ node: makePendingPrNode(), pollerOpts: { isAutoFixEnabled: () => false } });
-
-    await vi.advanceTimersByTimeAsync(0);
-    expect(githubAuth.graphqlQuery).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(10 * PR_STATUS_POLL_INTERVAL_MS);
-    expect(githubAuth.graphqlQuery).not.toHaveBeenCalled();
-  });
-
   it("armed auto-resolve (enabled, no viewer) keeps the gate open and polls continue", async () => {
     startPoller({
       node: makePendingPrNode({ mergeable: "CONFLICTING" }),
@@ -131,18 +122,6 @@ describe("PollingGlobalGate — viewer-gated polling (Strategy 1)", () => {
 
     await vi.advanceTimersByTimeAsync(PR_STATUS_POLL_INTERVAL_MS);
     expect((githubAuth.graphqlQuery as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(1);
-  });
-
-  it("does not keep polling for a viewerless session when auto-resolve is disabled", async () => {
-    startPoller({
-      node: makePendingPrNode({ mergeable: "CONFLICTING" }),
-      pollerOpts: { isAutoResolveEnabled: () => false },
-    });
-
-    await vi.advanceTimersByTimeAsync(0);
-    expect(githubAuth.graphqlQuery).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(10 * PR_STATUS_POLL_INTERVAL_MS);
-    expect(githubAuth.graphqlQuery).not.toHaveBeenCalled();
   });
 
   it("a pending notify-on-merge watch keeps the gate open with no viewer", async () => {

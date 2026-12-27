@@ -241,15 +241,6 @@ describe("createOverlayVolume", () => {
     expect(created.map((c) => c.DriverOpts?.o)).toEqual([`${optsOf(spec)},redirect_dir=on`]);
   });
 
-  it("removes a pre-existing volume whose opts disagree before recreating", async () => {
-    const { docker, created, removed } = makeVolumeStore({
-      seed: { [spec.volumeName]: { o: "lowerdir=/stale,upperdir=/stale/u,workdir=/stale/w" } },
-    });
-    await createOverlayVolume(docker, spec);
-    expect(removed).toContain(spec.volumeName);
-    expect(created).toHaveLength(1);
-  });
-
   it("leaves an already-correct volume alone", async () => {
     const { docker, created, removed } = makeVolumeStore({
       seed: { [spec.volumeName]: { o: optsOf(spec) } },

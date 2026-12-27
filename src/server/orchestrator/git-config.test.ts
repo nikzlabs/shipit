@@ -44,13 +44,7 @@ describe("git-config: initGlobalGitConfig", () => {
     expect(process.env.GIT_OPTIONAL_LOCKS).toBe("0");
   });
 
-  it("pins LC_ALL=C so git's messages stay matchable", () => {
-    process.env.LC_ALL = "fr_FR.UTF-8";
-    initGlobalGitConfig(tmpDir);
-    expect(process.env.LC_ALL).toBe("C");
-  });
-
-  it("reaches a child spawned with no explicit env — the way git is spawned", () => {
+  it("pins LC_ALL=C, also for a child spawned with no explicit env — the way git is spawned", () => {
     // English output alone would pass on images without translations.
     process.env.LC_ALL = "fr_FR.UTF-8";
     initGlobalGitConfig(tmpDir);

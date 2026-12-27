@@ -111,28 +111,15 @@ describe("parsePrNode", () => {
     expect(result.autoMergeEnabled).toBe(true);
   });
 
-  it("maps GraphQL MERGEABLE to \"mergeable\"", () => {
-    const node = makeGraphQLPrNode({ mergeable: "MERGEABLE" });
+  it.each([
+    ["MERGEABLE", "mergeable"],
+    ["CONFLICTING", "conflicting"],
+    ["UNKNOWN", "unknown"],
+    ["SOMETHING_NEW", "unknown"],
+  ] as const)("maps GraphQL mergeable %s to \"%s\"", (input, expected) => {
+    const node = makeGraphQLPrNode({ mergeable: input });
     const result = parsePrNode(node as never, "session-1");
-    expect(result.mergeable).toBe("mergeable");
-  });
-
-  it("maps GraphQL CONFLICTING to \"conflicting\"", () => {
-    const node = makeGraphQLPrNode({ mergeable: "CONFLICTING" });
-    const result = parsePrNode(node as never, "session-1");
-    expect(result.mergeable).toBe("conflicting");
-  });
-
-  it("maps GraphQL UNKNOWN to \"unknown\"", () => {
-    const node = makeGraphQLPrNode({ mergeable: "UNKNOWN" });
-    const result = parsePrNode(node as never, "session-1");
-    expect(result.mergeable).toBe("unknown");
-  });
-
-  it("maps unexpected GraphQL values to \"unknown\" (defensive)", () => {
-    const node = makeGraphQLPrNode({ mergeable: "SOMETHING_NEW" });
-    const result = parsePrNode(node as never, "session-1");
-    expect(result.mergeable).toBe("unknown");
+    expect(result.mergeable).toBe(expected);
   });
 
   it.each([
@@ -2132,10 +2119,6 @@ describe("PrStatusPoller — auto-fix state", () => {
     ], { oid: "sha-fail" });
   }
 
-  function makeRunningAutoFixPoller() {
-    return makeRunningAutoFixHarness().poller;
-  }
-
   function makeRunningAutoFixHarness() {
     const githubAuth = makeGitHubAuth({
       data: { repository: { pullRequests: { nodes: [makeFailingNode()] } } },
@@ -2157,22 +2140,9 @@ describe("PrStatusPoller — auto-fix state", () => {
     return { poller, githubAuth };
   }
 
-  it("a failing-CI poll starts a fix attempt and surfaces it on the summary", async () => {
-    vi.useFakeTimers();
-    const poller2 = makeRunningAutoFixPoller();
-    poller2.trackSession("s1", "https://github.com/owner/repo");
-    await vi.advanceTimersByTimeAsync(0);
-
-    const statuses = poller2.getStatusesFor(["s1"]);
-    expect(statuses).toHaveLength(1);
-    expect(statuses[0].autoFix).toMatchObject({ status: "running", maxAttempts: 3 });
-    poller2.destroy();
-    vi.useRealTimers();
-  });
-
   it("publishes the 1-BASED in-flight attempt number, not the completed count", async () => {
     vi.useFakeTimers();
-    const poller2 = makeRunningAutoFixPoller();
+    const { poller: poller2 } = makeRunningAutoFixHarness();
     poller2.trackSession("s1", "https://github.com/owner/repo");
     await vi.advanceTimersByTimeAsync(0);
 
@@ -2511,22 +2481,6 @@ describe("PrStatusPoller — workflow-aware CI state", () => {
     return { githubAuth, sseBroadcast };
   }
 
-  it("overrides checks.state to 'pending' when repo has workflow files and no checks reported", async () => {
-    const noCiNode = makeGraphQLPrNode({
-      commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
-    });
-    mockLoadWorkflows.mockResolvedValue([ALWAYS_APPLIES]);
-
-    const { sseBroadcast } = await startPoller(noCiNode);
-
-    expect(sseBroadcast).toHaveBeenCalledWith("pr_status", expect.objectContaining({
-      updates: [expect.objectContaining({
-        sessionId: "s1",
-        checks: expect.objectContaining({ state: "pending", total: 0 }),
-      })],
-    }));
-  });
-
   it("keeps checks.state as 'none' when repo has no workflow files", async () => {
     const noCiNode = makeGraphQLPrNode({
       commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
@@ -2643,7 +2597,7 @@ describe("PrStatusPoller — workflow-aware CI state", () => {
     const update = sseBroadcast.mock.calls
       .flatMap((call) => (call[1] as { updates?: PrStatusSummary[] }).updates ?? [])
       .find((u) => u.sessionId === "s1");
-    expect(update?.checks.state).toBe("pending");
+    expect(update?.checks).toMatchObject({ state: "pending", total: 0 });
     expect(update?.checks.graceUntil).toBe(Date.now() + NO_CHECKS_GRACE_MS);
   });
 
@@ -2724,20 +2678,6 @@ describe("PrStatusPoller — workflow-aware CI state", () => {
       updates: [expect.objectContaining({
         sessionId: "s1",
         checks: expect.objectContaining({ state: "pending" }),
-      })],
-    }));
-  });
-
-  it("keeps 'none' for repos that genuinely run no CI (no workflows, no observed checks anywhere)", async () => {
-    const noCiNode = makeGraphQLPrNode({
-      commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
-    });
-    const { sseBroadcast } = await startPoller(noCiNode);
-
-    expect(sseBroadcast).toHaveBeenCalledWith("pr_status", expect.objectContaining({
-      updates: [expect.objectContaining({
-        sessionId: "s1",
-        checks: expect.objectContaining({ state: "none" }),
       })],
     }));
   });

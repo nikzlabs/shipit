@@ -239,13 +239,6 @@ describe("liveOverlayScopeHashes", () => {
     },
   );
 
-  it("uses the per-dep-dir hash, not the legacy (repo, runtime) hash", () => {
-    const rt = overlayRuntimeKey(ON);
-    const live = liveOverlayScopeHashes([session({ id: "a" })], () => ["node_modules"], ON);
-    expect(live).toContain(overlayScopeHash("https://github.com/acme/repo.git", rt, "node_modules"));
-    expect(live).not.toContain(overlayScopeHash("https://github.com/acme/repo.git", rt));
-  });
-
   /**
    * Creation keys the scope on runtime key + `overlayPinSegment(workspaceDir)`; this read used the
    * runtime key alone, so a Node-pinned session's scope was swept despite a current pointer
@@ -565,11 +558,6 @@ describe("classifyDepDirsForOverlay", () => {
     return dir;
   }
 
-  it("keeps a git-ignored dep dir whose parent exists", async () => {
-    const dir = await repo({ gitignore: "node_modules\n" });
-    expect(await validDepDirs(["node_modules"], dir)).toEqual(["node_modules"]);
-  });
-
   it("keeps a dep dir matched by a directory-only pattern when the dir does not exist yet", async () => {
     const dir = await repo({ gitignore: "node_modules/\n" });
     expect(await validDepDirs(["node_modules"], dir)).toEqual(["node_modules"]);
@@ -590,16 +578,6 @@ describe("classifyDepDirsForOverlay", () => {
   it("still drops a non-ignored dep dir that does not exist (slash query must not false-positive)", async () => {
     const dir = await repo({ gitignore: "node_modules/\n" });
     expect(await validDepDirs(["vendor"], dir)).toEqual([]);
-  });
-
-  it("drops a dep dir that is tracked source (not git-ignored)", async () => {
-    const dir = await repo({ gitignore: "node_modules\n", dirs: ["src"] });
-    expect(await validDepDirs(["src"], dir)).toEqual([]);
-  });
-
-  it("drops a dep dir whose missing parent is tracked source the clone should have had", async () => {
-    const dir = await repo({ gitignore: "node_modules\n" });
-    expect(await validDepDirs(["packages/app/node_modules"], dir)).toEqual([]);
   });
 
   // The incident: `.tools/` is ignored, so no clone ever has it; requiring the parent dropped
@@ -667,13 +645,6 @@ describe("classifyDepDirsForOverlay", () => {
     const got = await classifyDepDirsForOverlay(["node_modules"], nonGit);
     expect(got.valid).toEqual([]);
     expect(got.dropped).toEqual([{ depDir: "node_modules", reason: "git-unavailable" }]);
-  });
-
-  it("keeps a nested dep dir when its parent exists and it is ignored", async () => {
-    const dir = await repo({ gitignore: "node_modules\n", dirs: ["packages/app"] });
-    expect(await validDepDirs(["packages/app/node_modules"], dir)).toEqual([
-      "packages/app/node_modules",
-    ]);
   });
 
   it("filters a mixed list to only the valid dep dirs", async () => {

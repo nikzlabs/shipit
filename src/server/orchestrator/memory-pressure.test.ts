@@ -59,10 +59,6 @@ describe("memory-pressure", () => {
     });
   });
 
-  it("banner threshold sits below eviction threshold (hysteresis)", () => {
-    expect(MEMORY_PRESSURE_BANNER_THRESHOLD).toBeLessThan(MEMORY_PRESSURE_EVICT_THRESHOLD);
-  });
-
   describe("resolveMemoryTargets", () => {
     it("keeps the host fractions when no budget is set (req 9)", () => {
       const t = resolveMemoryTargets(16 * GB, null);

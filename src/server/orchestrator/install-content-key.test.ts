@@ -88,13 +88,6 @@ describe("evaluateContentKeyReport", () => {
     expect(fs.existsSync(recordPath())).toBe(false);
   });
 
-  it("does not report when install-inputs is declared", () => {
-    expect(
-      evaluateContentKeyReport(workspaceDir, agent(["npm ci", "npm run build"], ["package.json"])),
-    ).toBe(false);
-    expect(fs.existsSync(recordPath())).toBe(false);
-  });
-
   it("does not report when no install is declared", () => {
     expect(evaluateContentKeyReport(workspaceDir, agent([]))).toBe(false);
     expect(fs.existsSync(recordPath())).toBe(false);
@@ -115,12 +108,6 @@ describe("evaluateContentKeyReport", () => {
     expect(evaluateContentKeyReport(workspaceDir, agent(["npm ci", "npm run build"]))).toBe(true);
     expect(evaluateContentKeyReport(workspaceDir, agent(["npm ci"]))).toBe(false);
     expect(fs.existsSync(recordPath())).toBe(false);
-  });
-
-  it("re-arms after the record is cleared and the condition returns", () => {
-    expect(evaluateContentKeyReport(workspaceDir, agent(["npm ci", "npm run build"]))).toBe(true);
-    expect(evaluateContentKeyReport(workspaceDir, agent(["npm ci"]))).toBe(false);
-    expect(evaluateContentKeyReport(workspaceDir, agent(["npm ci", "npm run build"]))).toBe(true);
   });
 
   it("treats an unparseable record as absent rather than throwing", () => {

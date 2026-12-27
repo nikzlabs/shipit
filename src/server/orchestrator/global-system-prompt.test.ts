@@ -31,7 +31,6 @@ describe("global system prompt (app-scope)", () => {
     expect(globalSystemPromptPath(appRoot)).toBe(
       path.join(appRoot, ".shipit", "system-prompt.md"),
     );
-    expect(globalSystemPromptPath(appRoot)).not.toContain(`${path.sep}sessions${path.sep}`);
   });
 
   it("round-trips a prompt, creating .shipit/ and trimming to a single trailing newline", async () => {

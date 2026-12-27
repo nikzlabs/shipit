@@ -22,9 +22,12 @@ afterEach(() => {
 
 const RECORD: PluginInstallRecord = {
   commit: "a".repeat(40),
+  generationId: `${"a".repeat(40)}.a1b2c3d4`,
   at: "2026-08-16T10:00:00.000Z",
   outcome: "failed",
   detail: "install for `web` exited 1\nnpm ERR! missing script: build",
+  output: "npm ERR! missing script: build",
+  depStoreReason: "Dependencies are installed from scratch in every session and never shared: …",
 };
 
 describe("plugin install record", () => {
@@ -72,18 +75,6 @@ describe("plugin install record", () => {
     };
     writeInstallRecord(dir, "tools", succeeded);
     expect(readInstallRecord(dir, "tools")).toEqual(succeeded);
-  });
-
-  it("round-trips the reason an install shared nothing, without touching its outcome", async () => {
-    const shared: PluginInstallRecord = {
-      commit: "b".repeat(40),
-      generationId: `${"b".repeat(40)}.a1b2c3d4`,
-      at: "2026-09-05T10:00:00.000Z",
-      outcome: "succeeded",
-      depStoreReason: "Dependencies are installed from scratch in every session and never shared: …",
-    };
-    writeInstallRecord(dir, "tools", shared);
-    expect(readInstallRecord(dir, "tools")).toEqual(shared);
   });
 
   it("drops a depStoreReason that is not a string", async () => {
