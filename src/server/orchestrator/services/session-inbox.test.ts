@@ -18,7 +18,7 @@ import {
   INBOX_TURN_TEXT,
   prepareInboxNotice,
 } from "./session-inbox-notice.js";
-import { SessionInbox } from "./session-inbox.js";
+import { SessionInbox, type SessionInboxDeps } from "./session-inbox.js";
 import { noteTurnReady } from "../turn-stop-request.js";
 
 const CHILD = { sessionId: "child", sessionTitle: "Child", relation: "child" as const };
@@ -62,13 +62,7 @@ describe("SessionInbox (docs/328-session-message-inbox)", () => {
       onRunnerCreated: (runner) => runner.setSystemTurnDeps(deps),
       onRunnerIdle: (sessionId) => inbox.onRunnerIdle(sessionId),
     });
-    inbox = new SessionInbox({
-      store,
-      sessionManager,
-      runnerRegistry: registry,
-      defaultAgentId: "claude",
-      probeLiveWork: async () => liveWork,
-    });
+    inbox = makeInbox({ probeLiveWork: async () => liveWork });
   });
 
   afterEach(() => {
@@ -76,6 +70,9 @@ describe("SessionInbox (docs/328-session-message-inbox)", () => {
     dbManager.close();
     vi.restoreAllMocks();
   });
+
+  const makeInbox = (over: Partial<SessionInboxDeps> = {}) =>
+    new SessionInbox({ store, sessionManager, runnerRegistry: registry, defaultAgentId: "claude", ...over });
 
   const parent = () => sessionManager.get("parent")!;
   const ran = () => agents.filter((a) => a.run.mock.calls.length > 0);
@@ -96,6 +93,16 @@ describe("SessionInbox (docs/328-session-message-inbox)", () => {
     await Promise.race([idle, waitForTurn(() => ran().length > turns, "the next turn")]);
     // The idle trigger tells in the background; let it finish before the test reads.
     await flushTurn();
+  }
+
+  async function postTwoDuringSlowProbe(): Promise<string[]> {
+    let release!: (working: boolean) => void;
+    const probing = new Promise<boolean>((resolve) => { release = resolve; });
+    const slow = makeInbox({ probeLiveWork: () => probing });
+    const first = slow.post(parent(), { origin: CHILD, body: "one" });
+    const second = slow.post(parent(), { origin: CHILD, body: "two" });
+    release(false);
+    return [(await first).told, (await second).told].sort();
   }
 
   /** A runner in a streaming turn that can take a steer, as `session-runner.test.ts` builds one. */
@@ -361,21 +368,7 @@ describe("SessionInbox (docs/328-session-message-inbox)", () => {
   });
 
   it("starts the session one time when two messages arrive together", async () => {
-    let release!: (working: boolean) => void;
-    const probing = new Promise<boolean>((resolve) => { release = resolve; });
-    const slow = new SessionInbox({
-      store,
-      sessionManager,
-      runnerRegistry: registry,
-      defaultAgentId: "claude",
-      probeLiveWork: () => probing,
-    });
-
-    const first = slow.post(parent(), { origin: CHILD, body: "one" });
-    const second = slow.post(parent(), { origin: CHILD, body: "two" });
-    release(false);
-
-    expect([(await first).told, (await second).told].sort()).toEqual(["later", "started"]);
+    expect(await postTwoDuringSlowProbe()).toEqual(["later", "started"]);
     expect(await nextRun(1)).toContain(buildInboxNotice(2));
     expect(ran()).toHaveLength(1);
   });
@@ -383,22 +376,9 @@ describe("SessionInbox (docs/328-session-message-inbox)", () => {
   it("counts one failure when two messages meet a session that cannot start", async () => {
     dbManager.db.prepare("UPDATE sessions SET workspace_dir = NULL WHERE id = ?").run("parent");
     vi.spyOn(console, "error").mockImplementation(() => {});
-    let release!: (working: boolean) => void;
-    const probing = new Promise<boolean>((resolve) => { release = resolve; });
-    const slow = new SessionInbox({
-      store,
-      sessionManager,
-      runnerRegistry: registry,
-      defaultAgentId: "claude",
-      probeLiveWork: () => probing,
-    });
-
-    const first = slow.post(parent(), { origin: CHILD, body: "one" });
-    const second = slow.post(parent(), { origin: CHILD, body: "two" });
-    release(false);
 
     // One attempt, so one failure: two would double the wait for a single fault.
-    expect([(await first).told, (await second).told].sort()).toEqual(["failed", "later"]);
+    expect(await postTwoDuringSlowProbe()).toEqual(["failed", "later"]);
   });
 
   describe("a container that is older than the running ShipIt", () => {
@@ -431,13 +411,7 @@ describe("SessionInbox (docs/328-session-message-inbox)", () => {
 
     it("gets no steered notice: its agent cannot run the command, and a steer has no receipt", async () => {
       const { sent } = inStreamingTurn();
-      const old = new SessionInbox({
-        store,
-        sessionManager,
-        runnerRegistry: registry,
-        defaultAgentId: "claude",
-        containerManager: OLD,
-      });
+      const old = makeInbox({ containerManager: OLD });
 
       expect((await old.post(parent(), { origin: CHILD, body: "a report" })).told).toBe("later");
       expect(sent).toEqual([]);
@@ -460,13 +434,7 @@ describe("SessionInbox (docs/328-session-message-inbox)", () => {
   it("starts the session when its runner says running but its container is gone", async () => {
     const stale = registry.getOrCreate("parent", "/tmp/parent", "claude");
     stale.running = true;
-    const withContainers = new SessionInbox({
-      store,
-      sessionManager,
-      runnerRegistry: registry,
-      defaultAgentId: "claude",
-      containerManager: { get: () => undefined } as never,
-    });
+    const withContainers = makeInbox({ containerManager: { get: () => undefined } as never });
 
     expect((await withContainers.post(parent(), { origin: CHILD, body: "a report" })).told).toBe("started");
     expect(stale.disposed).toBe(true);
@@ -500,7 +468,7 @@ describe("SessionInbox (docs/328-session-message-inbox)", () => {
     vi.spyOn(Date, "now").mockImplementation(() => realNow() + 2 * 60 * 60_000);
     await inbox.sweep();
     // A restart forgets what the class kept in memory; the told batch is saved.
-    inbox = new SessionInbox({ store, sessionManager, runnerRegistry: registry, defaultAgentId: "claude" });
+    inbox = makeInbox();
     await inbox.sweep();
     expect(ran()).toHaveLength(1);
 
@@ -524,11 +492,7 @@ describe("SessionInbox (docs/328-session-message-inbox)", () => {
   it("tells again as the user's response when they approve a message while the session boots (docs/322 req 6)", async () => {
     sessionManager.setAwaitingAnswer("parent", true);
     let approve: (() => void) | undefined = () => store.add("parent", { origin: APPROVED, body: "approved" });
-    inbox = new SessionInbox({
-      store,
-      sessionManager,
-      runnerRegistry: registry,
-      defaultAgentId: "claude",
+    inbox = makeInbox({
       restoreWorkspace: async () => {
         approve?.();
         approve = undefined;

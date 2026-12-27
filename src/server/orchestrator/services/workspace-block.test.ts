@@ -7,18 +7,8 @@ import type { SessionInfo, WorkspaceBlockKind } from "../../shared/types.js";
 import { refreshWorkspaceBlockOnActivation, sweepWorkspaceBlocksAtStartup } from "./workspace-block.js";
 
 function makeSessionManager(session: Partial<SessionInfo> & { id: string }) {
-  const state = { ...session } as SessionInfo;
-  return {
-    state,
-    get: (id: string) => (id === state.id ? state : undefined),
-    setWorkspaceBlock: (id: string, kind: WorkspaceBlockKind | null): boolean => {
-      if (id !== state.id) return false;
-      const next = kind ?? undefined;
-      if (state.workspaceBlock === next) return false;
-      state.workspaceBlock = next;
-      return true;
-    },
-  };
+  const { state, get, setWorkspaceBlock } = makeSessionList([session]);
+  return { state: state[0], get, setWorkspaceBlock };
 }
 
 function treeReaders(tree: {

@@ -12,11 +12,23 @@ import {
   proposableFieldsOf,
   registeredOperationKeys,
 } from "./settings-operations.js";
-import { proposalFixture, type ProposalFixture } from "./settings-proposal-test-helpers.js";
+import {
+  proposalFixture,
+  seedStringCredential,
+  type ProposalFixture,
+} from "./settings-proposal-test-helpers.js";
 
 /** What an Apply button runs (docs/299-agent-settings-access req 4). */
 
 const KINDS = ["set", "add", "remove"] as const;
+
+const pinned = {
+  kind: "pinned",
+  harnessId: "claude",
+  serviceId: "anthropic",
+  billingMode: "sub",
+  modelId: "claude-opus-5",
+} as const;
 
 let fx: ProposalFixture;
 
@@ -27,6 +39,19 @@ beforeEach(() => {
 afterEach(() => {
   fx.close();
 });
+
+/**
+ * Under the domains the operation DECLARES, exactly as the decision handler
+ * holds them: the lock refuses a nested acquisition its caller does not hold,
+ * so a `domains()` that is not a superset of what the write takes throws here
+ * instead of quietly working in a test that skipped the hold.
+ */
+async function run(key: string, item: string, value: unknown) {
+  const operation = findOperation(findSetting(key)!, "set")!;
+  const target = { key, item };
+  return withConflictDomains(operation.domains(target, fx.deps.operations, value), () =>
+    operation.apply(fx.deps.operations, target, value));
+}
 
 describe("the operation registry", () => {
   it("only names declared settings that are proposable", () => {
@@ -103,16 +128,8 @@ describe("a collection entry is patched, never replaced", () => {
         reasoningEffort: "high",
       },
     });
-    const operation = findOperation(findSetting("roles[].description")!, "set")!;
-    const target = { key: "roles[].description", item: "deep-dive" };
 
-    // Under the domains the operation DECLARES, exactly as the decision handler
-    // holds them: the lock refuses a nested acquisition its caller does not
-    // hold, so a `domains()` that is not a superset of what the write takes
-    // throws here instead of quietly working in a test that skipped the hold.
-    const value = "what it is for, in one line";
-    const outcome = await withConflictDomains(operation.domains(target, fx.deps.operations, value), () =>
-      operation.apply(fx.deps.operations, target, value));
+    const outcome = await run("roles[].description", "deep-dive", "what it is for, in one line");
 
     expect(outcome.status).toBe("applied");
     const role = fx.credentialStore.getRole("deep-dive");
@@ -138,11 +155,8 @@ describe("a collection entry is patched, never replaced", () => {
       },
       { mcp__notion__TOKEN: "ntn_referenced", mcp__notion__LEGACY: "ntn_unreferenced" },
     );
-    const operation = findOperation(findSetting("mcp.servers[].enabled")!, "set")!;
-    const target = { key: "mcp.servers[].enabled", item: "notion" };
 
-    const outcome = await withConflictDomains(operation.domains(target, fx.deps.operations, false), () =>
-      operation.apply(fx.deps.operations, target, false));
+    const outcome = await run("mcp.servers[].enabled", "notion", false);
 
     expect(outcome.status).toBe("applied");
     expect(fx.credentialStore.getMcpServer("notion")?.enabled).toBe(false);
@@ -154,14 +168,6 @@ describe("a collection entry is patched, never replaced", () => {
 });
 
 describe("a refusal names stored values only through the projection that emits them", () => {
-  const pinned = {
-    kind: "pinned",
-    harnessId: "claude",
-    serviceId: "anthropic",
-    billingMode: "sub",
-    modelId: "claude-opus-5",
-  } as const;
-
   it("does not repeat a role name shaped like a credential-bearing URL (req 2)", () => {
     const urlName = "https://user:CANARY@example.com/?token=CANARY";
     fx.credentialStore.setRole(urlName, { name: urlName, params: pinned });
@@ -185,21 +191,6 @@ describe("a refusal names stored values only through the projection that emits t
 
 /** Each is a narrow write: the named field and nothing beside it. */
 describe("renaming what the user named themselves", () => {
-  const pinned = {
-    kind: "pinned",
-    harnessId: "claude",
-    serviceId: "anthropic",
-    billingMode: "sub",
-    modelId: "claude-opus-5",
-  } as const;
-
-  async function run(key: string, item: string, value: unknown) {
-    const operation = findOperation(findSetting(key)!, "set")!;
-    const target = { key, item };
-    return withConflictDomains(operation.domains(target, fx.deps.operations, value), () =>
-      operation.apply(fx.deps.operations, target, value));
-  }
-
   function refusal(key: string, item: string, value: unknown): string | null {
     const operation = findOperation(findSetting(key)!, "set")!;
     return operation.preflight!(fx.deps.operations, { key, item }, value);
@@ -236,19 +227,9 @@ describe("renaming what the user named themselves", () => {
   });
 
   it("renames a credential without touching the secret it delivers", async () => {
-    fx.credentialStore.upsertCredentialRouteWithSecret(
-      {
-        id: "anthropic-key-fixture",
-        serviceId: "anthropic",
-        billingMode: "key",
-        via: "string",
-        status: "ready",
-        priority: 0,
-        isPrimary: true,
-        label: "the old name",
-        createdAt: 0,
-        updatedAt: 0,
-      },
+    seedStringCredential(
+      fx.credentialStore,
+      { id: "anthropic-key-fixture", serviceId: "anthropic", billingMode: "key", label: "the old name" },
       "sk-ant-fixture",
     );
 
@@ -276,19 +257,9 @@ describe("renaming what the user named themselves", () => {
   });
 
   it("refuses a name longer than the credential writers store", () => {
-    fx.credentialStore.upsertCredentialRouteWithSecret(
-      {
-        id: "anthropic-key-fixture",
-        serviceId: "anthropic",
-        billingMode: "key",
-        via: "string",
-        status: "ready",
-        priority: 0,
-        isPrimary: true,
-        label: "the old name",
-        createdAt: 0,
-        updatedAt: 0,
-      },
+    seedStringCredential(
+      fx.credentialStore,
+      { id: "anthropic-key-fixture", serviceId: "anthropic", billingMode: "key", label: "the old name" },
       "sk-ant-fixture",
     );
     // The declaration allows more than the writer stores, so without this the

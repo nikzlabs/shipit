@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AgentInfo } from "../../shared/agent-registry.js";
-import type { VersionInfo, WsServerMessage } from "../../shared/types.js";
+import type { CredentialRoute, VersionInfo, WsServerMessage } from "../../shared/types.js";
 import { DatabaseManager } from "../../shared/database.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { CredentialStore } from "../credential-store.js";
@@ -15,6 +15,7 @@ import { SettingsProposalStore } from "../settings-proposal-store.js";
 import { settingsProposalDeps } from "./settings-proposal-deps.js";
 import type { SettingsProposeDeps } from "./settings-propose.js";
 import type { SettingsDecisionDeps } from "./settings-decision.js";
+import { ServiceError } from "./types.js";
 
 /**
  * One install, for the propose and decide tests
@@ -157,6 +158,57 @@ export function proposalFixture(opts: FixtureOptions = {}): ProposalFixture {
     close: () => {
       dbManager.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    },
+  };
+}
+
+/** The message of a refusal; rethrows anything that is not a `ServiceError`. */
+export async function refusalOf(attempt: Promise<unknown>): Promise<string> {
+  try {
+    await attempt;
+  } catch (err) {
+    if (err instanceof ServiceError) return err.message;
+    throw err;
+  }
+  throw new Error("expected the proposal to be refused");
+}
+
+export function seedStringCredential(
+  store: CredentialStore,
+  route: Pick<CredentialRoute, "id" | "serviceId" | "billingMode"> & Partial<CredentialRoute>,
+  secret: string,
+): void {
+  store.upsertCredentialRouteWithSecret(
+    {
+      via: "string",
+      status: "ready",
+      priority: 0,
+      isPrimary: true,
+      label: "fixture",
+      createdAt: 0,
+      updatedAt: 0,
+      ...route,
+    },
+    secret,
+  );
+}
+
+/**
+ * Which harnesses this box counts as installed, pinned for the length of a test.
+ * `harnessForSelection` asks, so a test about the harness a model moves a role
+ * onto cannot be left reading whatever the machine running it happens to have.
+ */
+export function installReport(harnesses: string[]): { restore: () => void } {
+  const previous = process.env.SHIPIT_AGENTS_INSTALL_REPORT;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-installed-"));
+  const file = path.join(dir, "installed.json");
+  fs.writeFileSync(file, JSON.stringify({ harnesses }));
+  process.env.SHIPIT_AGENTS_INSTALL_REPORT = file;
+  return {
+    restore: () => {
+      if (previous === undefined) delete process.env.SHIPIT_AGENTS_INSTALL_REPORT;
+      else process.env.SHIPIT_AGENTS_INSTALL_REPORT = previous;
+      fs.rmSync(dir, { recursive: true, force: true });
     },
   };
 }

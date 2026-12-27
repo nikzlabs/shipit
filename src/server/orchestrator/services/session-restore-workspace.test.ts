@@ -11,6 +11,7 @@ import { DatabaseManager } from "../../shared/database.js";
 import { createTestDatabaseManager, StubGitHubAuthManager } from "../integration_tests/test-helpers.js";
 import type { GitHubAuthManager } from "../github-auth.js";
 import type { RepoStore } from "../repo-store.js";
+import { makeSeededRemote, recordViewedAtClone } from "./session-restore-test-helpers.js";
 
 const unreadable = vi.hoisted(() => ({ path: null as string | null }));
 vi.mock("../checkout-durability.js", async (load) => {
@@ -24,7 +25,6 @@ vi.mock("../checkout-durability.js", async (load) => {
 
 let tmpDir: string;
 let seedDir: string;
-let remoteDir: string;
 let remoteUrl: string;
 let cacheDir: string;
 let dbManager: DatabaseManager;
@@ -39,21 +39,7 @@ function createRepoGit(dir: string): RepoGit {
 
 beforeEach(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-restore-ws-"));
-  seedDir = path.join(tmpDir, "seed");
-  fs.mkdirSync(seedDir, { recursive: true });
-  execSync("git init -b main", { cwd: seedDir, stdio: "ignore" });
-  execSync("git config user.email test@example.com", { cwd: seedDir, stdio: "ignore" });
-  execSync("git config user.name Test", { cwd: seedDir, stdio: "ignore" });
-  fs.writeFileSync(path.join(seedDir, "README.md"), "# test\n");
-  execSync("git add . && git commit -m init --no-gpg-sign", { cwd: seedDir, stdio: "ignore" });
-  remoteDir = path.join(tmpDir, "remote.git");
-  execSync(`git clone --bare ${seedDir} ${remoteDir}`, { stdio: "ignore" });
-  remoteUrl = `file://${remoteDir}`;
-
-  cacheDir = path.join(tmpDir, "cache");
-  fs.mkdirSync(cacheDir, { recursive: true });
-  await createRepoGit(cacheDir).cloneBare(remoteUrl);
-
+  ({ seedDir, remoteUrl, cacheDir } = await makeSeededRemote(tmpDir));
   dbManager = createTestDatabaseManager();
   sessionManager = new SessionManager(dbManager);
 });
@@ -110,23 +96,14 @@ describe("restoreSessionWorkspace (planning#181)", () => {
     sessionManager.setLastViewedAt(id, longAgo);
     dbManager.db.prepare("UPDATE sessions SET disk_tier = 'evicted', last_used_at = ? WHERE id = ?").run(longAgo, id);
 
-    let viewedAtClone: string | undefined;
-    const recordingRepoGit = (dir: string): RepoGit => {
-      const git = createRepoGit(dir);
-      const cloneFromCache = git.cloneFromCache.bind(git);
-      git.cloneFromCache = (...args) => {
-        viewedAtClone = sessionManager.get(id)?.lastViewedAt;
-        return cloneFromCache(...args);
-      };
-      return git;
-    };
+    const recording = recordViewedAtClone(sessionManager, id);
 
     const restored = await restoreSessionWorkspace(
-      sessionManager, recordingRepoGit, () => cacheDir, githubAuthManager, repoStore, id,
+      sessionManager, recording.createRepoGit, () => cacheDir, githubAuthManager, repoStore, id,
     );
 
     expect(restored).toBe(true);
-    expect(Date.parse(viewedAtClone!)).toBeGreaterThan(Date.parse(longAgo));
+    expect(Date.parse(recording.viewedAtClone()!)).toBeGreaterThan(Date.parse(longAgo));
   });
 
   it("docs/298: withdraws a broken-workspace marker the fresh clone cannot still have", async () => {

@@ -1,9 +1,4 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { DatabaseManager } from "../../shared/database.js";
-import { SessionManager } from "../sessions.js";
-import { ChatHistoryManager } from "../chat-history.js";
-import { SettingsProposalStore } from "../settings-proposal-store.js";
-import type { SessionRunnerInterface, SessionRunnerRegistry } from "../session-runner.js";
 import type { WsServerMessage } from "../../shared/types.js";
 import { findSetting, renderValue, settingPath } from "../../shared/settings-catalogue/index.js";
 import {
@@ -11,49 +6,16 @@ import {
   postSettingsProposal,
   transitionSettingsProposal,
   PROPOSAL_REASON_MAX,
-  type SettingsProposalDeps,
 } from "./settings-proposal.js";
-
-const SESSION = "sess-1";
+import { FIXTURE_SESSION as SESSION, proposalFixture, type ProposalFixture } from "./settings-proposal-test-helpers.js";
 
 const KEY = "advanced.enableSubAgents";
 const DECLARED = findSetting(KEY)!;
 
-let dbManager: DatabaseManager;
-let sessions: SessionManager;
-let history: ChatHistoryManager;
-let proposals: SettingsProposalStore;
-let emitted: WsServerMessage[];
-let runner: SessionRunnerInterface;
-let attached: SessionRunnerInterface | undefined;
-
-function makeRunner(): SessionRunnerInterface {
-  const buffer: WsServerMessage[] = [];
-  return {
-    emitMessage: (m: WsServerMessage) => {
-      emitted.push(m);
-      buffer.push(m);
-    },
-    running: true,
-    chatMessageGroups: [{ text: "I can't start the review.", toolUse: [] }],
-    recordedCards: [],
-    steeredMessages: [],
-    getTurnEventBuffer: () => [...buffer],
-    lastPersistedBufferIndex: 0,
-  } as unknown as SessionRunnerInterface;
-}
-
-function deps(): SettingsProposalDeps {
-  return {
-    chatHistoryManager: history,
-    proposals,
-    getRunnerRegistry: () =>
-      ({ get: (id: string) => (id === SESSION ? attached : undefined) }) as unknown as SessionRunnerRegistry,
-  };
-}
+let fx: ProposalFixture;
 
 function post(over: Partial<Parameters<typeof postSettingsProposal>[2]> = {}) {
-  return postSettingsProposal(deps(), attached ?? runner, {
+  return postSettingsProposal(fx.deps, fx.runner, {
     sessionId: SESSION,
     target: { key: KEY },
     operation: "set",
@@ -67,18 +29,11 @@ function post(over: Partial<Parameters<typeof postSettingsProposal>[2]> = {}) {
 }
 
 beforeEach(() => {
-  dbManager = new DatabaseManager(":memory:");
-  sessions = new SessionManager(dbManager);
-  history = new ChatHistoryManager(dbManager);
-  proposals = new SettingsProposalStore(dbManager);
-  sessions.track(SESSION, "A session");
-  emitted = [];
-  runner = makeRunner();
-  attached = runner;
+  fx = proposalFixture();
 });
 
 afterEach(() => {
-  dbManager.close();
+  fx.close();
 });
 
 describe("flattenProposalReason", () => {
@@ -102,10 +57,10 @@ describe("postSettingsProposal", () => {
     // A card a viewer can click before its row exists is a click that loads
     // nothing, so the check is at the emit and not after the call returns.
     const rowAtEmit: unknown[] = [];
-    const original = runner.emitMessage.bind(runner);
-    (runner as { emitMessage: (m: WsServerMessage) => void }).emitMessage = (m) => {
+    const original = fx.runner.emitMessage.bind(fx.runner);
+    (fx.runner as { emitMessage: (m: WsServerMessage) => void }).emitMessage = (m) => {
       const posted = (m as { card?: { cardId: string } }).card;
-      if (posted) rowAtEmit.push(proposals.get(posted.cardId));
+      if (posted) rowAtEmit.push(fx.proposals.get(posted.cardId));
       original(m);
     };
 
@@ -114,7 +69,7 @@ describe("postSettingsProposal", () => {
     expect(rowAtEmit).toHaveLength(1);
     expect(rowAtEmit[0]).toMatchObject({ cardId: card.cardId, phase: "pending" });
 
-    const row = proposals.get(card.cardId);
+    const row = fx.proposals.get(card.cardId);
     expect(row).toMatchObject({
       sessionId: SESSION,
       target: { key: "advanced.enableSubAgents" },
@@ -130,14 +85,14 @@ describe("postSettingsProposal", () => {
   it("puts the card in chat history in the same call, with no tool-result boundary", () => {
     const card = post();
 
-    expect(history.getSettingsProposalCard(SESSION, card.cardId)).toMatchObject({
+    expect(fx.history.getSettingsProposalCard(SESSION, card.cardId)).toMatchObject({
       cardId: card.cardId,
       phase: "pending",
       label: DECLARED.label,
       from: "off",
       to: "on",
     });
-    expect(emitted).toMatchObject([{ type: "settings_proposal_card", sessionId: SESSION }]);
+    expect(fx.emitted).toMatchObject([{ type: "settings_proposal_card", sessionId: SESSION }]);
   });
 
   it("describes the change from the declaration and the server's read, never from the reason", () => {
@@ -160,7 +115,7 @@ describe("postSettingsProposal", () => {
 
   it("flattens the reason before it is stored, not on the way to the screen", () => {
     const card = post({ reason: "line one\nline two" });
-    expect(history.getSettingsProposalCard(SESSION, card.cardId)?.reason).toBe("line one line two");
+    expect(fx.history.getSettingsProposalCard(SESSION, card.cardId)?.reason).toBe("line one line two");
   });
 
   it("omits the reason entirely when the agent gave none", () => {
@@ -169,19 +124,19 @@ describe("postSettingsProposal", () => {
 
   it("refuses a target naming no declared setting, rather than posting a card with no words", () => {
     expect(() => post({ target: { key: "advanced.notASetting" } })).toThrow(/No ShipIt setting/);
-    expect(emitted).toEqual([]);
-    expect(history.load(SESSION)).toEqual([]);
+    expect(fx.emitted).toEqual([]);
+    expect(fx.history.load(SESSION)).toEqual([]);
   });
 
   it("appends a final row post-turn rather than reviving the finished turn (docs/236)", () => {
-    (runner as { running: boolean }).running = false;
+    (fx.runner as { running: boolean }).running = false;
 
     const card = post();
 
     // An in-progress row here would be deleted wholesale by the next turn's
     // `replaceInProgress`, taking the card with it.
-    expect(history.hasInProgress(SESSION)).toBe(false);
-    const rows = history.load(SESSION);
+    expect(fx.history.hasInProgress(SESSION)).toBe(false);
+    const rows = fx.history.load(SESSION);
     expect(rows).toHaveLength(1);
     expect(rows[0].settingsProposal?.cardId).toBe(card.cardId);
     expect(rows[0].inProgress).toBeUndefined();
@@ -191,31 +146,31 @@ describe("postSettingsProposal", () => {
 describe("transitionSettingsProposal", () => {
   it("writes the durable row with no runner at all — a card is clicked hours after its turn", () => {
     const card = post();
-    attached = undefined;
-    emitted = [];
+    fx.loseRunner();
+    fx.emitted.length = 0;
 
-    const moved = transitionSettingsProposal(deps(), SESSION, card.cardId, {
+    const moved = transitionSettingsProposal(fx.deps, SESSION, card.cardId, {
       phase: "dismissed",
       resolvedAt: "2026-06-05T00:05:00.000Z",
     });
 
     expect(moved).toMatchObject({ phase: "dismissed" });
-    expect(history.getSettingsProposalCard(SESSION, card.cardId)).toMatchObject({
+    expect(fx.history.getSettingsProposalCard(SESSION, card.cardId)).toMatchObject({
       phase: "dismissed",
       resolvedAt: "2026-06-05T00:05:00.000Z",
     });
-    expect(proposals.get(card.cardId)).toMatchObject({
+    expect(fx.proposals.get(card.cardId)).toMatchObject({
       phase: "dismissed",
       resolvedAt: "2026-06-05T00:05:00.000Z",
     });
-    expect(emitted).toEqual([]);
+    expect(fx.emitted).toEqual([]);
   });
 
   it("moves the durable row AND the turn's own copy, so neither can be left behind", () => {
     const card = post();
-    emitted = [];
+    fx.emitted.length = 0;
 
-    transitionSettingsProposal(deps(), SESSION, card.cardId, {
+    transitionSettingsProposal(fx.deps, SESSION, card.cardId, {
       phase: "applied",
       resolvedAt: "2026-06-05T00:05:00.000Z",
       outcome: "Multi-agent sessions is on",
@@ -223,48 +178,48 @@ describe("transitionSettingsProposal", () => {
 
     // The half `persistCardTransition` would have skipped: it runs its database
     // callback only when it did NOT patch an in-flight card.
-    expect(history.getSettingsProposalCard(SESSION, card.cardId)).toMatchObject({
+    expect(fx.history.getSettingsProposalCard(SESSION, card.cardId)).toMatchObject({
       phase: "applied",
       outcome: "Multi-agent sessions is on",
     });
-    expect(proposals.get(card.cardId)).toMatchObject({ phase: "applied" });
-    expect(runner.recordedCards[0].message.settingsProposal).toMatchObject({ phase: "applied" });
-    expect(emitted).toMatchObject([
+    expect(fx.proposals.get(card.cardId)).toMatchObject({ phase: "applied" });
+    expect(fx.runner.recordedCards[0].message.settingsProposal).toMatchObject({ phase: "applied" });
+    expect(fx.emitted).toMatchObject([
       { type: "settings_proposal_update", cardId: card.cardId, card: { phase: "applied" } },
     ]);
   });
 
   it("survives a turn snapshot rebuilt from the runner's recorded cards", () => {
     const card = post();
-    transitionSettingsProposal(deps(), SESSION, card.cardId, { phase: "applied" });
+    transitionSettingsProposal(fx.deps, SESSION, card.cardId, { phase: "applied" });
 
     // What the next tool-result boundary does: rebuild the in-progress rows from
     // `recordedCards`. A transition that patched only the database is undone here.
-    history.replaceInProgress(
+    fx.history.replaceInProgress(
       SESSION,
-      runner.recordedCards.map((c) => ({ ...c.message, inProgress: true })),
+      fx.runner.recordedCards.map((c) => ({ ...c.message, inProgress: true })),
     );
 
-    expect(history.getSettingsProposalCard(SESSION, card.cardId)).toMatchObject({ phase: "applied" });
+    expect(fx.history.getSettingsProposalCard(SESSION, card.cardId)).toMatchObject({ phase: "applied" });
   });
 
   it("still moves the durable row when a runner is attached but holds no copy of the card", () => {
     const card = post();
     // A runner recreated after the card was posted: the transcript row is the
     // only place the card exists.
-    runner.recordedCards = [];
-    emitted = [];
+    fx.runner.recordedCards = [];
+    fx.emitted.length = 0;
 
-    transitionSettingsProposal(deps(), SESSION, card.cardId, { phase: "stale" });
+    transitionSettingsProposal(fx.deps, SESSION, card.cardId, { phase: "stale" });
 
-    expect(history.getSettingsProposalCard(SESSION, card.cardId)).toMatchObject({ phase: "stale" });
-    expect(emitted).toMatchObject([{ type: "settings_proposal_update", card: { phase: "stale" } }]);
+    expect(fx.history.getSettingsProposalCard(SESSION, card.cardId)).toMatchObject({ phase: "stale" });
+    expect(fx.emitted).toMatchObject([{ type: "settings_proposal_update", card: { phase: "stale" } }]);
   });
 
   it("carries the effect of an applied write, so `saved` is not reported as `live`", () => {
     const card = post();
 
-    const moved = transitionSettingsProposal(deps(), SESSION, card.cardId, {
+    const moved = transitionSettingsProposal(fx.deps, SESSION, card.cardId, {
       phase: "applied",
       outcome: "added registry.npmjs.org to the global allowlist",
       effect: {
@@ -277,16 +232,16 @@ describe("transitionSettingsProposal", () => {
       state: "restart-dependent",
       detail: "Running containers keep the allowlist they started with.",
     });
-    expect(history.getSettingsProposalCard(SESSION, card.cardId)?.effect?.state)
+    expect(fx.history.getSettingsProposalCard(SESSION, card.cardId)?.effect?.state)
       .toBe("restart-dependent");
   });
 
   it("emits nothing for a card this session does not hold", () => {
     post();
-    emitted = [];
+    fx.emitted.length = 0;
 
-    expect(transitionSettingsProposal(deps(), SESSION, "set-missing", { phase: "applied" })).toBeNull();
-    expect(emitted).toEqual([]);
+    expect(transitionSettingsProposal(fx.deps, SESSION, "set-missing", { phase: "applied" })).toBeNull();
+    expect(fx.emitted).toEqual([]);
   });
 
   /**
@@ -297,15 +252,15 @@ describe("transitionSettingsProposal", () => {
    */
   it("leaves the transcript untouched when the private write throws", () => {
     const card = post();
-    proposals.setPhase = () => {
+    fx.proposals.setPhase = () => {
       throw new Error("disk is gone");
     };
 
     expect(() =>
-      transitionSettingsProposal(deps(), SESSION, card.cardId, { phase: "applying" }),
+      transitionSettingsProposal(fx.deps, SESSION, card.cardId, { phase: "applying" }),
     ).toThrow("disk is gone");
 
-    expect(history.getSettingsProposalCard(SESSION, card.cardId)).toMatchObject({ phase: "pending" });
+    expect(fx.history.getSettingsProposalCard(SESSION, card.cardId)).toMatchObject({ phase: "pending" });
   });
 
   /**
@@ -316,13 +271,13 @@ describe("transitionSettingsProposal", () => {
    */
   it("leaves another session's proposal alone when the card is named under the wrong session", () => {
     const card = post();
-    sessions.track("sess-2", "Another session");
+    fx.sessions.track("sess-2", "Another session");
 
-    const moved = transitionSettingsProposal(deps(), "sess-2", card.cardId, { phase: "applied" });
+    const moved = transitionSettingsProposal(fx.deps, "sess-2", card.cardId, { phase: "applied" });
 
     expect(moved).toBeNull();
-    expect(proposals.get(card.cardId)).toMatchObject({ phase: "pending" });
-    expect(history.getSettingsProposalCard(SESSION, card.cardId)).toMatchObject({ phase: "pending" });
+    expect(fx.proposals.get(card.cardId)).toMatchObject({ phase: "pending" });
+    expect(fx.history.getSettingsProposalCard(SESSION, card.cardId)).toMatchObject({ phase: "pending" });
   });
 
   /**
@@ -333,14 +288,14 @@ describe("transitionSettingsProposal", () => {
    */
   it("does not rebuild a finished turn when the card is resolved after it ended", () => {
     const card = post();
-    history.finalizeInProgress(SESSION);
-    (runner as { running: boolean }).running = false;
-    const before = history.load(SESSION).length;
+    fx.history.finalizeInProgress(SESSION);
+    (fx.runner as { running: boolean }).running = false;
+    const before = fx.history.load(SESSION).length;
 
-    transitionSettingsProposal(deps(), SESSION, card.cardId, { phase: "dismissed" });
+    transitionSettingsProposal(fx.deps, SESSION, card.cardId, { phase: "dismissed" });
 
-    expect(history.load(SESSION)).toHaveLength(before);
-    expect(history.hasInProgress(SESSION)).toBe(false);
-    expect(history.getSettingsProposalCard(SESSION, card.cardId)).toMatchObject({ phase: "dismissed" });
+    expect(fx.history.load(SESSION)).toHaveLength(before);
+    expect(fx.history.hasInProgress(SESSION)).toBe(false);
+    expect(fx.history.getSettingsProposalCard(SESSION, card.cardId)).toMatchObject({ phase: "dismissed" });
   });
 });

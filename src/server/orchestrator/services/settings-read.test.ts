@@ -6,6 +6,7 @@ import { CredentialStore } from "../credential-store.js";
 import { getVoiceProvider, providerSpeeds, providerVoices, ttsProviders } from "../../shared/voice-catalog.js";
 import { addMcpServer } from "./mcp.js";
 import { globalSystemPromptPath, writeGlobalSystemPrompt } from "../global-system-prompt.js";
+import { seedStringCredential } from "./settings-proposal-test-helpers.js";
 import { CARD_TEXT_MAX } from "./settings-text-change.js";
 import {
   ALL_SETTINGS,
@@ -679,19 +680,9 @@ describe("getSettingForAgent", () => {
   });
 
   it("resolves the eligible models from the credentials that are configured", async () => {
-    credentialStore.upsertCredentialRouteWithSecret(
-      {
-        id: "anthropic-key-fixture",
-        serviceId: "anthropic",
-        billingMode: "key",
-        via: "string",
-        status: "ready",
-        priority: 0,
-        isPrimary: true,
-        label: "fixture",
-        createdAt: 0,
-        updatedAt: 0,
-      },
+    seedStringCredential(
+      credentialStore,
+      { id: "anthropic-key-fixture", serviceId: "anthropic", billingMode: "key" },
       "sk-ant-fixture",
     );
     const entry = await getSettingForAgent(deps(), "s1", "services.nonTurnModel");
@@ -807,6 +798,18 @@ describe("req 2 — nothing of a secret-bearing value reaches the agent", () => 
 
   const withEmits = (kind: string) => ALL_SETTINGS.filter((d) => d.emits.kind === kind);
 
+  // Assembled part by part rather than written as one literal: a
+  // `scheme://user:pass@host` string in the source reads as a real credential
+  // to any scanner, whatever the value happens to be.
+  function poisonedUrl(): string {
+    const url = new URL("https://mcp.example.com");
+    url.username = "svc";
+    url.password = TOKEN;
+    url.pathname = `/v1/${TOKEN}`;
+    url.search = `api_key=${TOKEN}`;
+    return url.toString();
+  }
+
   it("covers every configured_only and withheld declaration the catalogue has", () => {
     // A count, so a new secret-bearing declaration cannot arrive uncovered.
     expect(withEmits("configured_only").length).toBeGreaterThan(0);
@@ -839,14 +842,7 @@ describe("req 2 — nothing of a secret-bearing value reaches the agent", () => 
   it("an MCP URL emits its scheme and host, never userinfo, path, query or fragment", () => {
     const declaration = findSetting("mcp.servers[].url");
     expect(declaration).toBeDefined();
-    // Assembled part by part rather than written as one literal: a
-    // `scheme://user:pass@host` string in the source reads as a real credential
-    // to any scanner, whatever the value happens to be.
-    const url = new URL("https://mcp.example.com");
-    url.username = "svc";
-    url.password = TOKEN;
-    url.pathname = `/v1/${TOKEN}`;
-    url.search = `api_key=${TOKEN}`;
+    const url = new URL(poisonedUrl());
     url.hash = TOKEN;
 
     const projected = projectSettingValue(declaration!, url.toString(), true);
@@ -864,18 +860,6 @@ describe("req 2 — nothing of a secret-bearing value reaches the agent", () => 
       expect(declaration.emits, declaration.key).toHaveProperty("reason");
     }
   });
-
-  // Assembled part by part rather than written as one literal, for the reason
-  // the sibling case below gives: a `scheme://user:pass@host` string in the
-  // source reads as a real credential to any scanner.
-  function poisonedUrl(): string {
-    const url = new URL("https://mcp.example.com");
-    url.username = "svc";
-    url.password = TOKEN;
-    url.pathname = `/v1/${TOKEN}`;
-    url.search = `api_key=${TOKEN}`;
-    return url.toString();
-  }
 
   it("emits nothing of a stored MCP entry through any of this read's own paths", async () => {
     // The catalogue's own guard proves the door is safe; this proves the read

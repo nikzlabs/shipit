@@ -42,26 +42,31 @@ function trackMergedSession(opts: { branch?: string; remoteUrl?: string | null }
   return id;
 }
 
+function fakeRepo(deleteBranch = vi.fn().mockResolvedValue(undefined)) {
+  const setRemoteUrl = vi.fn().mockResolvedValue(undefined);
+  const createRepoGit = vi.fn().mockReturnValue({ deleteBranch, setRemoteUrl } as unknown as RepoGit);
+  return { deleteBranch, setRemoteUrl, createRepoGit };
+}
+
+function markMerged(
+  sessionId: string,
+  opts: { createRepoGit?: (dir: string) => RepoGit; githubAuth?: StubGitHubAuthManager } = {},
+) {
+  return markMergedAndDeleteRemoteBranch(
+    sessionManager, getBareCacheDir, sessionId, opts.createRepoGit, opts.githubAuth as any,
+  );
+}
+
 describe("markMergedAndDeleteRemoteBranch — branch cleanup", () => {
   it("deletes the remote branch on the bare cache after marking merged", async () => {
     const sessionId = trackMergedSession({ branch: "shipit/test-feature" });
     sessionManager.setMergedHeadSha(sessionId, "merged1");
 
-    const deleteBranch = vi.fn().mockResolvedValue(undefined);
-    const setRemoteUrl = vi.fn().mockResolvedValue(undefined);
-    const fakeRepoGit = { deleteBranch, setRemoteUrl } as unknown as RepoGit;
-    const createRepoGit = vi.fn().mockReturnValue(fakeRepoGit);
-
+    const { deleteBranch, setRemoteUrl, createRepoGit } = fakeRepo();
     const githubAuth = new StubGitHubAuthManager();
     await githubAuth.setToken("test-token");
 
-    await markMergedAndDeleteRemoteBranch(
-      sessionManager,
-      getBareCacheDir,
-      sessionId,
-      createRepoGit,
-      githubAuth as any,
-    );
+    await markMerged(sessionId, { createRepoGit, githubAuth });
 
     expect(createRepoGit).toHaveBeenCalledWith(cacheDir);
     expect(setRemoteUrl).toHaveBeenCalledOnce();
@@ -73,20 +78,10 @@ describe("markMergedAndDeleteRemoteBranch — branch cleanup", () => {
     const sessionId = trackMergedSession({ branch: "shipit/test-feature" });
     sessionManager.setMergedHeadSha(sessionId, "merged1");
 
-    const deleteBranch = vi.fn().mockResolvedValue(undefined);
-    const setRemoteUrl = vi.fn().mockResolvedValue(undefined);
-    const fakeRepoGit = { deleteBranch, setRemoteUrl } as unknown as RepoGit;
-    const createRepoGit = vi.fn().mockReturnValue(fakeRepoGit);
-
+    const { deleteBranch, setRemoteUrl, createRepoGit } = fakeRepo();
     const githubAuth = new StubGitHubAuthManager();
 
-    await markMergedAndDeleteRemoteBranch(
-      sessionManager,
-      getBareCacheDir,
-      sessionId,
-      createRepoGit,
-      githubAuth as any,
-    );
+    await markMerged(sessionId, { createRepoGit, githubAuth });
 
     expect(setRemoteUrl).not.toHaveBeenCalled();
     expect(deleteBranch).toHaveBeenCalledWith("shipit/test-feature", "merged1");
@@ -96,23 +91,10 @@ describe("markMergedAndDeleteRemoteBranch — branch cleanup", () => {
     const sessionId = trackMergedSession({ branch: "shipit/broken" });
     sessionManager.setMergedHeadSha(sessionId, "merged1");
 
-    const deleteBranch = vi.fn().mockRejectedValue(new Error("network down"));
-    const fakeRepoGit = {
-      deleteBranch,
-      setRemoteUrl: vi.fn().mockResolvedValue(undefined),
-    } as unknown as RepoGit;
-    const createRepoGit = vi.fn().mockReturnValue(fakeRepoGit);
+    const { deleteBranch, createRepoGit } = fakeRepo(vi.fn().mockRejectedValue(new Error("network down")));
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    await expect(
-      markMergedAndDeleteRemoteBranch(
-        sessionManager,
-        getBareCacheDir,
-        sessionId,
-        createRepoGit,
-        undefined,
-      ),
-    ).resolves.toBeDefined();
+    await expect(markMerged(sessionId, { createRepoGit })).resolves.toBeDefined();
 
     expect(deleteBranch).toHaveBeenCalled();
     expect(warnSpy).toHaveBeenCalled();
@@ -122,11 +104,7 @@ describe("markMergedAndDeleteRemoteBranch — branch cleanup", () => {
   it("skips branch deletion entirely when createRepoGit is not provided", async () => {
     const sessionId = trackMergedSession({ branch: "shipit/legacy" });
 
-    const result = await markMergedAndDeleteRemoteBranch(
-      sessionManager,
-      getBareCacheDir,
-      sessionId,
-    );
+    const result = await markMerged(sessionId);
 
     expect(result.sessions.find((s) => s.id === sessionId)?.mergedAt).toBeTruthy();
   });
@@ -135,9 +113,7 @@ describe("markMergedAndDeleteRemoteBranch — branch cleanup", () => {
     const sessionId = trackMergedSession({ branch: "shipit/test-feature" });
     const createRepoGit = vi.fn();
 
-    await markMergedAndDeleteRemoteBranch(
-      sessionManager, getBareCacheDir, sessionId, createRepoGit, undefined,
-    );
+    await markMerged(sessionId, { createRepoGit });
 
     expect(createRepoGit).not.toHaveBeenCalled();
     expect(sessionManager.get(sessionId)?.mergedAt).toBeTruthy();
@@ -146,20 +122,9 @@ describe("markMergedAndDeleteRemoteBranch — branch cleanup", () => {
   it("skips branch deletion when the session has no branch recorded", async () => {
     const sessionId = trackMergedSession({ branch: undefined });
 
-    const deleteBranch = vi.fn().mockResolvedValue(undefined);
-    const fakeRepoGit = {
-      deleteBranch,
-      setRemoteUrl: vi.fn().mockResolvedValue(undefined),
-    } as unknown as RepoGit;
-    const createRepoGit = vi.fn().mockReturnValue(fakeRepoGit);
+    const { deleteBranch, createRepoGit } = fakeRepo();
 
-    await markMergedAndDeleteRemoteBranch(
-      sessionManager,
-      getBareCacheDir,
-      sessionId,
-      createRepoGit,
-      undefined,
-    );
+    await markMerged(sessionId, { createRepoGit });
 
     expect(createRepoGit).not.toHaveBeenCalled();
     expect(deleteBranch).not.toHaveBeenCalled();
@@ -168,20 +133,9 @@ describe("markMergedAndDeleteRemoteBranch — branch cleanup", () => {
   it("returns early without invoking branch deletion when remoteUrl is missing (defensive)", async () => {
     const sessionId = trackMergedSession({ branch: "shipit/local", remoteUrl: null });
 
-    const deleteBranch = vi.fn().mockResolvedValue(undefined);
-    const fakeRepoGit = {
-      deleteBranch,
-      setRemoteUrl: vi.fn().mockResolvedValue(undefined),
-    } as unknown as RepoGit;
-    const createRepoGit = vi.fn().mockReturnValue(fakeRepoGit);
+    const { deleteBranch, createRepoGit } = fakeRepo();
 
-    await markMergedAndDeleteRemoteBranch(
-      sessionManager,
-      getBareCacheDir,
-      sessionId,
-      createRepoGit,
-      undefined,
-    );
+    await markMerged(sessionId, { createRepoGit });
 
     expect(createRepoGit).not.toHaveBeenCalled();
     expect(deleteBranch).not.toHaveBeenCalled();
@@ -200,11 +154,7 @@ describe("markMergedAndDeleteRemoteBranch — does not archive excess", () => {
 
     const triggerId = trackMergedSession({});
 
-    await markMergedAndDeleteRemoteBranch(
-      sessionManager,
-      getBareCacheDir,
-      triggerId,
-    );
+    await markMerged(triggerId);
 
     for (const s of seeded) {
       expect(sessionManager.get(s.id)?.archived).toBeFalsy();
