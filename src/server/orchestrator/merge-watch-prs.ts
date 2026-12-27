@@ -14,6 +14,12 @@ export function samePrOutcome(a: PrOutcome | undefined, b: PrOutcome): boolean {
   return a?.prNumber === b.prNumber && a.outcome === b.outcome;
 }
 
+// One branch has one PR at a time, so its PRs are numbered in the order they resolved. A PR
+// reported as closed can be reopened and merged under the same number.
+export function mergedAfterReport(prNumber: number, reported: PrOutcome): boolean {
+  return prNumber > reported.prNumber || (prNumber === reported.prNumber && reported.outcome === "closed");
+}
+
 /** The PRs that a parent's watch still owes its parent, oldest first. */
 export function unreportedPrs(watch: SessionMergeWatch): SessionMergeWatchPr[] {
   return (watch.unreportedPrs ?? []).filter((pr) => !samePrOutcome(watch.reportedPr, pr));

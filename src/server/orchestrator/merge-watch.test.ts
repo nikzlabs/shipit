@@ -16,6 +16,8 @@ import {
 } from "./turn-settlement.js";
 import { storeOnlyInbox } from "./session-inbox-test-helpers.js";
 
+const NO_RUNNERS = { get: () => undefined };
+
 // Real queue and steering behavior is covered in integration_tests/system-turn-queue.test.ts.
 class FakeRunner {
   running = false;
@@ -739,7 +741,7 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 // The arm as the route makes it: the service call, then the register-time check.
 async function armAsParent(ctx: Ctx) {
-  const result = registerMergeWatch(ctx.sessionManager, "parent", "child");
+  const result = registerMergeWatch(ctx.sessionManager, NO_RUNNERS, "parent", "child");
   await ctx.manager.checkAndFireNow("child");
   return result;
 }
@@ -803,7 +805,7 @@ describe("a parent that follows a child across several PRs (docs/196-session-not
     await ctx.manager.handleChildPrTerminal(pr(8));
 
     // The watch is armed again, and its own check has not run yet, when #9 arrives.
-    registerMergeWatch(ctx.sessionManager, "parent", "child");
+    registerMergeWatch(ctx.sessionManager, NO_RUNNERS, "parent", "child");
     await ctx.manager.handleChildPrTerminal(pr(9));
     expect(reported(ctx)).toEqual(["7", "8"]);
     expect(watch()).toMatchObject({ state: "delivered", reportedPr: { prNumber: 8 }, unreportedPrs: [{ prNumber: 9 }] });
@@ -1008,7 +1010,7 @@ describe("a parent that follows a child across several PRs (docs/196-session-not
   it("a kept PR that the parent already knows does not come back when the next PR is reported", async () => {
     await armAsParent(ctx);
     await ctx.manager.handleChildPrTerminal(pr(7));
-    registerMergeWatch(ctx.sessionManager, "parent", "child");
+    registerMergeWatch(ctx.sessionManager, NO_RUNNERS, "parent", "child");
     // A list that still holds the PR already reported, as an earlier write could have left it.
     ctx.sessionManager.setMergeWatch("child", { ...watch()!, unreportedPrs: [keptPr(7), keptPr(9)] });
 

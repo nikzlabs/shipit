@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { safeSimpleGit } from "../../shared/git-hooks-guard.js";
 import { isLiveMergeWatch, type SessionManager } from "../sessions.js";
-import { addUnreportedPr, unreportedPrs, withUnreportedPrs } from "../merge-watch-prs.js";
+import { addUnreportedPr, mergedAfterReport, samePrOutcome, unreportedPrs, withUnreportedPrs } from "../merge-watch-prs.js";
 import type { SessionRunnerRegistry, SessionRunnerInterface } from "../session-runner.js";
 import { REPOSITORY_UNTRUSTED_CODE, isAgentWorking } from "../session-runner.js";
 import { parseGitHubRemote, stripUrlCredentials } from "../git-utils.js";
@@ -47,6 +47,20 @@ export class ResolvedChildMessageError extends ServiceError {
         + "Its pull request merged or closed after its last turn. To give it more work, propose the "
         + "message with the `propose_session_message` tool: the user's click puts it in the child's inbox "
         + "and ShipIt wakes the child to read it.",
+    );
+  }
+}
+
+/** A watch on a resolved child that has nothing left to report would stay armed until disarmed by hand. */
+export class ResolvedChildWatchError extends ServiceError {
+  constructor(public readonly child: SessionInfo, lastPr: SessionMergeWatch["reportedPr"], told: boolean) {
+    const which = lastPr ? `Its last pull request, #${lastPr.prNumber}, ${lastPr.outcome}` : "Its pull request merged or closed";
+    const ended = `${which} after its last turn${told ? ", and you were already told about it" : ""}`;
+    super(
+      409,
+      `${child.title} is resolved; no watch was armed. ${ended}, so there is nothing to watch. `
+        + "To give it more work, propose the message with the "
+        + "`propose_session_message` tool; once the child is working again, arm the watch then.",
     );
   }
 }
@@ -803,10 +817,28 @@ function lastEndedPr(sessionManager: SessionManager, child: SessionInfo): Sessio
   return previous ? { prNumber: previous.number, outcome: "merged" } : undefined;
 }
 
+// Would the register-time `checkAndFireNow` report a PR at once? Mirrors
+// `MergeWatchManager.unreportedPrFor`; a resolved child with one is not refused (req 5).
+function hasPrToReport(
+  sessionManager: SessionManager,
+  child: SessionInfo,
+  reportedPr: SessionMergeWatch["reportedPr"],
+  owed: readonly unknown[],
+): boolean {
+  if (owed.length > 0) return true;
+  const previous = child.previousMergedPr;
+  if (previous && reportedPr && mergedAfterReport(previous.number, reportedPr)) return true;
+  const status = sessionManager.getPrStatus(child.id);
+  return status?.prState === "merged" || status?.prState === "closed"
+    ? !samePrOutcome(reportedPr, { prNumber: status.prNumber, outcome: status.prState })
+    : false;
+}
+
 // The child's own `--self` watch is stored apart (`selfMergeWatch`); this never writes it, and
 // reads it only for the log line.
 export function registerMergeWatch(
   sessionManager: SessionManager,
+  runnerRegistry: Pick<SessionRunnerRegistry, "get">,
   parentSessionId: string,
   childSessionId: string,
 ): RegisterMergeWatchResult {
@@ -862,6 +894,11 @@ export function registerMergeWatch(
   let owed = own && !disarmed ? unreportedPrs(own) : [];
   if (own?.state === "delivery-failed" && own.mergedPr) {
     owed = addUnreportedPr(owed, { outcome: "merged", ...own.mergedPr }, "first");
+  }
+  if (!hasPrToReport(sessionManager, child, reportedPr, owed) && isChildResolved(sessionManager, runnerRegistry, child)) {
+    const lastPr = lastEndedPr(sessionManager, child) ?? reportedPr;
+    // After a disarm, `reportedPr` can name a PR the parent was never told about.
+    throw new ResolvedChildWatchError(child, lastPr, !!lastPr && samePrOutcome(own?.reportedPr, lastPr));
   }
   const registeredAt = new Date().toISOString();
   const watch = withUnreportedPrs(

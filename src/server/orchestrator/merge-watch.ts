@@ -16,7 +16,7 @@ import type { PrTerminalStateInfo } from "./pr-status-poller.js";
 import type { TurnOutcome } from "./turn-settlement.js";
 import { emitNoticePostTurn } from "./chat-card-persistence.js";
 import { endSelfMergeWatchCard } from "./self-merge-watch-card.js";
-import { addUnreportedPr, samePrOutcome, unreportedPrs, withUnreportedPrs } from "./merge-watch-prs.js";
+import { addUnreportedPr, mergedAfterReport, samePrOutcome, unreportedPrs, withUnreportedPrs } from "./merge-watch-prs.js";
 import { loadPrompt, fillPromptTokens } from "./load-prompt.js";
 
 const SELF_MERGE_WAKE_PROMPT = loadPrompt(import.meta.url, "./prompts/self-merge-wake.md");
@@ -808,12 +808,6 @@ function endedBefore(endedAt: string | undefined, armedAt: string | undefined): 
 function prOf(info: PrTerminalStateInfo): SessionMergeWatchPr {
   const { sessionId: _session, endedAt: _endedAt, ...pr } = info;
   return pr;
-}
-
-// One branch has one PR at a time, so its PRs are numbered in the order they resolved. A PR
-// reported as closed can be reopened and merged under the same number.
-function mergedAfterReport(prNumber: number, reported: NonNullable<SessionMergeWatch["reportedPr"]>): boolean {
-  return prNumber > reported.prNumber || (prNumber === reported.prNumber && reported.outcome === "closed");
 }
 
 // The merge this watch delivered, or what it inherited when it has no record of one.
