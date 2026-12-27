@@ -1009,6 +1009,7 @@ describe("Opencode2Adapter — ChatGPT route", () => {
     expect(h.spawns.find((s) => s.args[0] === "run")!.args).toContain("openai/gpt-6-luna#low");
     const env = h.spawns[0].opts.env as Record<string, string>;
     expect(Object.keys(env).filter((k) => k.startsWith("OPENAI_"))).toEqual([]);
+    expect(h.authRequests()).toBe(0);
     h.client().emitStdout(ERROR_401);
     h.client().emit("close", 1, null);
     await h.done;
@@ -1076,6 +1077,7 @@ describe("Opencode2Adapter — Claude route (docs/340)", () => {
     const h = start(makeAdapter(), { ...PARAMS, model: "claude-opus-5-5", reasoningEffort: "high", serviceRouting: CLAUDE_ROUTING });
     await announce(h);
     expect(h.spawns.find((s) => s.args[0] === "run")!.args).toContain("claude-agent/claude-opus-5-5#high");
+    expect(h.authRequests()).toBe(0);
     h.client().emitStdout(ERROR_401);
     h.client().emit("close", 1, null);
     await h.done;

@@ -70,17 +70,21 @@ function makeAdapter(): { adapter: OpencodeAdapter; child: FakeChild; events: Ag
 const RUN_PARAMS: AgentRunParams = { prompt: "create hello.txt", cwd: "/tmp" };
 
 function makeSpawnCapture(deps: ConstructorParameters<typeof OpencodeAdapter>[0] = {}) {
-  let env: Record<string, string> = {};
+  const envs: Record<string, string>[] = [];
   const child = new FakeChild();
   const adapter = new OpencodeAdapter({
     liveToolStarts: false,
     spawnFn: (_cmd, _args, opts) => {
-      env = (opts?.env ?? {}) as Record<string, string>;
+      envs.push(opts.env as Record<string, string>);
       return child as unknown as ChildProcess;
     },
     ...deps,
   });
-  return { adapter, child, spawnEnv: () => env };
+  const spawnEnv = () => {
+    expect(envs).toEqual([expect.any(Object)]);
+    return envs[0];
+  };
+  return { adapter, child, spawnEnv };
 }
 
 function envFromSpawn(params: Partial<AgentRunParams>): Record<string, string> {
@@ -947,11 +951,14 @@ describe("OpencodeAdapter — tool calls shown as they start", () => {
     },
   });
   const textPart = (
-    id: string, text: string, time: Record<string, number>, { sessionID = SESSION, messageID = "msg_1" } = {},
+    id: string, text: string, time: Record<string, number>, { sessionID = SESSION, messageID = "msg_1", eventTime = undefined as number | undefined } = {},
   ) => ({
     id: "evt_t",
     type: "message.part.updated",
-    properties: { sessionID, part: { id, sessionID, messageID, type: "text", text, time } },
+    properties: {
+      sessionID, part: { id, sessionID, messageID, type: "text", text, time },
+      ...(eventTime === undefined ? {} : { time: eventTime }),
+    },
   });
   const BASH_INPUT = { command: "sleep 4; echo done", description: "slow" };
 
@@ -1098,10 +1105,10 @@ describe("OpencodeAdapter — tool calls shown as they start", () => {
     const h = start();
     await announce(h);
     h.client().emitStdout([TOOL_TURN[0]]);
-    h.serverEvent(textPart("prt_child", "", { start: 1 }, { sessionID: "ses_child" }));
-    h.serverEvent(textPart("prt_text", "", { start: 1 }));
+    h.serverEvent(textPart("prt_child", "", { start: 1 }, { sessionID: "ses_child", eventTime: 1 }));
+    h.serverEvent(textPart("prt_text", "", { start: 1 }, { eventTime: 1 }));
     h.serverEvent(toolPart("running", BASH_INPUT));
-    h.serverEvent(textPart("prt_text", "Let me run it.", { start: 1, end: 2 }));
+    h.serverEvent(textPart("prt_text", "Let me run it.", { start: 1, end: 2 }, { eventTime: 1 }));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(toolUses(h)).toEqual([]);
 

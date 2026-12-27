@@ -74,8 +74,9 @@ function spawnWith(
   const logs: { source: string; text: string }[] = [];
   claude.on("event", (e) => events.push(e));
   claude.on("log", (source: string, text: string) => logs.push({ source, text }));
+  const firstCall = mockChildSpawn.mock.calls.length;
   claude.run(opts);
-  const [, args, options] = mockChildSpawn.mock.calls.at(-1)! as unknown as [string, string[], { env: Record<string, string> }];
+  const [, args, options] = mockChildSpawn.mock.calls[firstCall] as unknown as [string, string[], { env: Record<string, string> }];
   return { mockProc, claude, events, logs, args, env: options.env };
 }
 

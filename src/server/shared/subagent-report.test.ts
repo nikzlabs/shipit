@@ -10,12 +10,6 @@ import {
 
 const longText = Array.from({ length: 120 }, (_, i) => `line ${i}`).join("\n");
 
-const ACK = [
-  "Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)",
-  "agentId: a90130de265682eb8 (internal ID - do not mention to user.)",
-  "output_file: /tmp/claude-1000/-workspace/637e/tasks/a90130de265682eb8.output",
-].join("\n");
-
 describe("parseReportMeta", () => {
   it("pulls the three numbers the chips draw", () => {
     expect(parseReportMeta("agentId: a1\nsubagent_tokens: 21437\ntool_uses: 11\nduration_ms: 102400"))
@@ -35,6 +29,12 @@ describe("parseReportMeta", () => {
 });
 
 describe("isBackgroundLaunchAck", () => {
+  const ACK = [
+    "Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it.)",
+    "agentId: a90130de265682eb8 (internal ID - do not mention to user.)",
+    "output_file: /tmp/claude-1000/-workspace/637e/tasks/a90130de265682eb8.output",
+  ].join("\n");
+
   it("recognizes the acknowledgement the CLI returns for a backgrounded Task", () => {
     expect(isBackgroundLaunchAck(ACK)).toBe(true);
   });
@@ -73,6 +73,12 @@ describe("isBackgroundLaunchAck", () => {
 });
 
 describe("sliceSubagentReport (docs/339: the transcript draws no report)", () => {
+  const ACK = [
+    "Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)",
+    "agentId: a90130de265682eb8 (internal ID - do not mention to user.)",
+    "output_file: /tmp/claude-1000/-workspace/637e/tasks/a90130de265682eb8.output",
+  ].join("\n");
+
   it("leaves a report that already fits alone, markers and all", () => {
     expect(sliceSubagentReport("All three checks passed.")).toBeNull();
     expect(sliceSubagentReport("x".repeat(REPORT_STRIP_FLOOR_BYTES))).toBeNull();

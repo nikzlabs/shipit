@@ -167,9 +167,8 @@ describe("GitManager.push in a repository that tracks files with Git LFS", () =>
     }
   };
 
-  // The bytes differ per name, so that a second asset is an object the remote does not hold yet.
-  const commitAsset = (name = "art.png"): string => {
-    fs.writeFileSync(path.join(workDir, name), `\x89PNG ${name}`);
+  const commitAsset = (name = "art.png", bytes = [1, 2, 3]): string => {
+    fs.writeFileSync(path.join(workDir, name), Buffer.from([0x89, 0x50, 0x4e, 0x47, ...bytes]));
     run(`git add -A && git commit -q -m ${name}`, workDir);
     const pointer = run(`git cat-file -p HEAD:${name}`, workDir);
     expect(pointer).toContain("git-lfs.github.com/spec/v1");
@@ -302,7 +301,7 @@ describe("GitManager.push in a repository that tracks files with Git LFS", () =>
     expect(remoteHasObject(oid)).toBe(true);
 
     pointLfsAtDeadServer();
-    commitAsset("art2.png");
+    commitAsset("art2.png", [4, 5, 6]);
     await expect(git.createAndPushTag("v1.0.0-rc.2", "rc")).rejects.toBeInstanceOf(LfsUploadError);
     expect(run("git tag --list", bareDir)).not.toContain("v1.0.0-rc.2");
     expect(run("git tag --list", workDir)).not.toContain("v1.0.0-rc.2");

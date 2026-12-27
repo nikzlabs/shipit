@@ -1074,8 +1074,8 @@ describe("GrokAdapter — the contract it declines", () => {
 describe("GrokAdapter — goals", () => {
   const CONTROL_PROMPTS = new Set(["/goal status", "/goal pause", "/goal clear"]);
 
-  function resultLine(text: string): string {
-    return JSON.stringify({ type: "result", subtype: "success", is_error: false, result: text });
+  function resultLine(text: string, sessionId?: string): string {
+    return JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: sessionId, result: text });
   }
 
   /**
@@ -1155,7 +1155,7 @@ describe("GrokAdapter — goals", () => {
     homes.push(turnHome);
     const done = new Promise<void>((resolve) => g.adapter.on("done", () => { resolve(); }));
     g.adapter.run({ prompt: "/goal ship it", cwd: "/workspace", sessionId: "thread-9", homeDir: turnHome });
-    g.turnChildren[0].emitStdout([resultLine("done")]);
+    g.turnChildren[0].emitStdout([resultLine("done", "thread-9")]);
     g.turnChildren[0].close(0);
     await done;
     expect(g.controlEnvs[1].GROK_HOME).toBe(path.join(turnHome, ".grok"));
@@ -1168,7 +1168,7 @@ describe("GrokAdapter — goals", () => {
     const g = goalHarness([REPORT], { scoped: false });
     const done = new Promise<void>((resolve) => g.adapter.on("done", () => { resolve(); }));
     g.adapter.run({ prompt: "/goal ship it", cwd: "/workspace", sessionId: "thread-9" });
-    g.turnChildren[0].emitStdout([resultLine("done")]);
+    g.turnChildren[0].emitStdout([resultLine("done", "thread-9")]);
     g.turnChildren[0].close(0);
     await done;
     expect(g.controlEnvs.map((env) => env.GROK_HOME)).toEqual([inherited]);
@@ -1192,7 +1192,7 @@ describe("GrokAdapter — goals", () => {
     });
     const done = new Promise<void>((resolve) => g.adapter.on("done", () => { order.push("done"); resolve(); }));
     g.adapter.run({ prompt: "/goal ship it", cwd: "/workspace", sessionId: "thread-9" });
-    g.turnChildren[0].emitStdout([resultLine("done")]);
+    g.turnChildren[0].emitStdout([resultLine("done", "thread-9")]);
     expect(order).toEqual([]);
     g.turnChildren[0].close(0);
     await done;
@@ -1217,7 +1217,7 @@ describe("GrokAdapter — goals", () => {
       const done = new Promise<void>((resolve) => adapter.on("done", () => { order.push("done"); resolve(); }));
       adapter.run({ prompt: "/goal ship it", cwd: "/workspace", sessionId: "thread-9" });
       const turnChild = (adapter as unknown as { proc: FakeChild }).proc;
-      turnChild.emitStdout([resultLine("done")]);
+      turnChild.emitStdout([resultLine("done", "thread-9")]);
       turnChild.close(0);
       expect(order).toEqual([]);
 
@@ -1234,7 +1234,7 @@ describe("GrokAdapter — goals", () => {
     const order: string[] = [];
     g.adapter.on("event", (e) => { if (e.type === "agent_result") order.push("result"); });
     g.adapter.run({ prompt: "fix the build", cwd: "/workspace", sessionId: "thread-9" });
-    g.turnChildren[0].emitStdout([resultLine("done")]);
+    g.turnChildren[0].emitStdout([resultLine("done", "thread-9")]);
     expect(order).toEqual(["result"]);
   });
 

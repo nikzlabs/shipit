@@ -22,7 +22,7 @@ const ok = (r: ReturnType<typeof resolveIssueRef>) => {
 };
 
 const failed = <T extends { ok: boolean }>(r: T) => {
-  if (r.ok) throw new Error("expected a failure");
+  expect(r.ok).toBe(false);
   return r as Extract<T, { ok: false }>;
 };
 

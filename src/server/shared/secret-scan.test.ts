@@ -55,15 +55,15 @@ describe("scanDiffForSecrets — detection", () => {
   });
 
   it.each([
-    ["detects a GitHub PAT", "github-pat", [FAKE.githubPat]],
-    ["detects the 2026 stateless GitHub App / Actions token (ghs_…_JWT)", "github-app-token-stateless", [`token=${FAKE.githubAppStateless}`]],
-    ["detects an AWS access key id", "aws-access-key-id", [`AWS_KEY=${FAKE.aws}`]],
-    ["detects a Slack token", "slack-token", [FAKE.slack]],
-    ["detects a JWT", "jwt", [FAKE.jwt]],
-    ["detects a PEM private key header", "private-key-block", [FAKE.pem, "MIIE.....", "-----END RSA PRIVATE KEY-----"]],
-    ["detects a token embedded in a git remote URL", "git-credential-url", [`git remote add origin ${FAKE.credUrl}`]],
-  ])("%s", (_title, rule, lines) => {
-    expect(scanDiffForSecrets(addedDiff("a.txt", lines)).map((f) => f.rule)).toContain(rule);
+    ["detects a GitHub PAT", "github-pat", "a.txt", [FAKE.githubPat]],
+    ["detects the 2026 stateless GitHub App / Actions token (ghs_…_JWT)", "github-app-token-stateless", "ci.log", [`token=${FAKE.githubAppStateless}`]],
+    ["detects an AWS access key id", "aws-access-key-id", "a.txt", [`AWS_KEY=${FAKE.aws}`]],
+    ["detects a Slack token", "slack-token", "a.txt", [FAKE.slack]],
+    ["detects a JWT", "jwt", "a.txt", [FAKE.jwt]],
+    ["detects a PEM private key header", "private-key-block", "key.pem", [FAKE.pem, "MIIE.....", "-----END RSA PRIVATE KEY-----"]],
+    ["detects a token embedded in a git remote URL", "git-credential-url", "setup.sh", [`git remote add origin ${FAKE.credUrl}`]],
+  ])("%s", (_title, rule, file, lines) => {
+    expect(scanDiffForSecrets(addedDiff(file, lines)).map((f) => f.rule)).toContain(rule);
   });
 
   it("detects a GitHub fine-grained PAT (github_pat_)", () => {
