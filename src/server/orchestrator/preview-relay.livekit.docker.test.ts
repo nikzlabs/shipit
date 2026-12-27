@@ -245,8 +245,8 @@ describe.skipIf(!IMAGE || !PEER || !MODULES || !LIVEKIT)("LiveKit in a preview",
   const expectMedia = async ({ load, read }: Opened, used: RegExp): Promise<void> => {
     await vi.waitFor(async () => {
       let result = await read();
-      // The page connects once, and its WebSocket can end with the network change above.
-      if (!result || result.error?.includes("could not establish signal connection")) {
+      // The page loads its script and connects once, and the network change above can end either.
+      if (!result || /could not establish signal connection|LivekitClient is not defined/.test(result.error ?? "")) {
         console.log(`loading the page again: ${result?.error ?? "it has no app"}`);
         await load();
         result = await read();
