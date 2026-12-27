@@ -26,9 +26,9 @@ describe("describeMatch", () => {
       .toMatchObject({ needle: "needle", ordinal: 2 });
   });
 
-  it("counts overlapping occurrences, as the search does", () => {
-    const aaa: ChatMessage[] = [{ role: "user", text: "aaa" }];
-    expect(describeMatch(aaa, { messageIndex: 0, start: 1, length: 2 })?.ordinal).toBe(1);
+  it("counts occurrences without overlap, as the search does", () => {
+    const aaaa: ChatMessage[] = [{ role: "user", text: "aaaa" }];
+    expect(describeMatch(aaaa, { messageIndex: 0, start: 2, length: 2 })?.ordinal).toBe(1);
   });
 
   it("has nothing to describe for a message that is not there", () => {
@@ -70,6 +70,12 @@ describe("locateMatch", () => {
   it("keeps its offsets on text whose lowercase is longer", () => {
     const container = transcript('<div data-compact-index="0"><p>needle İ</p></div>');
     const found = locateMatch(container, 0, described("needle İ", 0, 6)) as Range;
+    expect(found.toString()).toBe("needle");
+  });
+
+  it("finds a match that follows text whose lowercase is longer", () => {
+    const container = transcript('<div data-compact-index="0"><p>İ needle</p></div>');
+    const found = locateMatch(container, 0, described("İ needle", 2, 6)) as Range;
     expect(found.toString()).toBe("needle");
   });
 

@@ -101,6 +101,14 @@ describe("remarkLinkifyPaths", () => {
     expect(links(run("edit package.json now"))).toEqual([]);
   });
 
+  it("does not link the tail of a host:port URL without a scheme", () => {
+    expect(links(run("open localhost:3000/docs/page.html or 127.0.0.1:80/a/b.html"))).toEqual([]);
+  });
+
+  it("links a path that follows a colon", () => {
+    expect(links(run("File:src/a.ts")).map((l) => l.url)).toEqual(["src/a.ts"]);
+  });
+
   it("does not match inside an email address", () => {
     expect(links(run("mail a.b/c@host.com please"))).toEqual([]);
   });

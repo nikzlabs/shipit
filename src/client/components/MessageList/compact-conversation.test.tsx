@@ -383,6 +383,7 @@ describe("collapsed turns", () => {
     render(<MessageList messages={data} isLoading={false} />);
     expect(screen.getByRole("button", { name: /Show full turn/ }))
       .toHaveAttribute("title", "Show full turn — 2 tool calls · 1 message");
+    expect(screen.getAllByText(/Skill/)).toHaveLength(1);
   });
 
   it("does not leave an empty row where the control used to sit", () => {

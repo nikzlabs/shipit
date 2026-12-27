@@ -7,13 +7,13 @@ export function getComposeErrorHint(error: string): string | null {
     return "Your Docker host has run out of network address space. Run \"docker network prune\" to remove unused networks, then retry. To permanently increase the limit, add {\"default-address-pools\": [{\"base\": \"172.16.0.0/12\", \"size\": 24}]} to the Docker daemon configuration and restart Docker. On Docker Desktop, the configuration is in Settings → Docker Engine. On Docker Engine for Linux, it is the file /etc/docker/daemon.json.";
   }
   if (error.includes("port is already allocated") || error.includes("address already in use")) {
-    return "A port required by this service is already in use. Stop the conflicting process or change the port mapping in shipit.yaml, then retry.";
+    return "A port required by this service is already in use. Stop the conflicting process or change the port mapping in your Compose file (usually docker-compose.yml), then retry.";
   }
   if (error.includes("no space left on device")) {
     return "Your Docker host is out of disk space. Run \"docker system prune\" to free space, then retry.";
   }
   if (error.includes("pull access denied") || error.includes("repository does not exist")) {
-    return "Docker could not pull the required image. Check that the image name in your Dockerfile or shipit.yaml is correct and that you are logged in to the registry.";
+    return "Docker could not pull the required image. Check that the image name in your Dockerfile or Compose file (usually docker-compose.yml) is correct and that you are logged in to the registry.";
   }
   return null;
 }

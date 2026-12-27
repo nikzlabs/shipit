@@ -6,19 +6,9 @@ const CURRENT_MATCH_HIGHLIGHT = "shipit-search-current";
 /** A markdown link's or image's `(destination)`, which the row does not show. */
 const LINK_DESTINATION = /\]\([^)]*\)/g;
 
-/**
- * Lowercase that keeps every offset. A character whose lowercase is longer
- * (`İ`) stays as it is, so a match through one falls back to its row.
- */
-function foldCase(text: string): string {
-  const lower = text.toLowerCase();
-  if (lower.length === text.length) return lower;
-  let out = "";
-  for (const ch of text) {
-    const folded = ch.toLowerCase();
-    out += folded.length === ch.length ? folded : ch;
-  }
-  return out;
+/** Lowercase that keeps every offset: `İ`, the one character whose lowercase is longer, stays as it is. */
+export function foldCase(text: string): string {
+  return text.split("İ").map((part) => part.toLowerCase()).join("İ");
 }
 
 export interface MatchDescription {
@@ -32,15 +22,16 @@ export interface MatchDescription {
  * `<mark>` for it can be searched instead. Null when the row cannot show it.
  */
 export function describeMatch(messages: ChatMessage[], match: SearchMatch): MatchDescription | null {
-  const text = messages[match.messageIndex]?.text.toLowerCase();
-  if (!text) return null;
+  const raw = messages[match.messageIndex]?.text;
+  if (!raw) return null;
+  const text = foldCase(raw);
   const needle = text.slice(match.start, match.start + match.length);
   if (!needle) return null;
   const hidden = [...text.matchAll(LINK_DESTINATION)].map((m) => [m.index, m.index + m[0].length]);
   const shown = (at: number) => !hidden.some(([from, to]) => at > from && at < to);
   if (!shown(match.start)) return null;
   let ordinal = 0;
-  for (let at = text.indexOf(needle); at !== -1 && at < match.start; at = text.indexOf(needle, at + 1)) {
+  for (let at = text.indexOf(needle); at !== -1 && at < match.start; at = text.indexOf(needle, at + needle.length)) {
     if (shown(at)) ordinal++;
   }
   return { needle, ordinal };
@@ -58,7 +49,7 @@ function findOccurrence(root: Element, { needle, ordinal }: MatchDescription): R
   }
 
   const found: number[] = [];
-  for (let at = text.indexOf(needle); at !== -1 && found.length <= ordinal; at = text.indexOf(needle, at + 1)) {
+  for (let at = text.indexOf(needle); at !== -1 && found.length <= ordinal; at = text.indexOf(needle, at + needle.length)) {
     found.push(at);
   }
   if (found.length === 0) return null;

@@ -156,16 +156,16 @@ describe("ConnectionBanner", () => {
     expect(screen.queryByText("Reconnect now")).not.toBeInTheDocument();
   });
 
-  it("shows 'Reconnected' when transitioning from closed to open", () => {
+  it("shows 'Reconnected' after closed → connecting → open, as the socket reports a reconnect", () => {
     const { rerender } = renderAfterGrace({ status: "closed" });
+    rerender(<ConnectionBanner status="connecting" />);
     rerender(<ConnectionBanner status="open" />);
     expect(screen.getByText("Reconnected")).toBeInTheDocument();
     expect(screen.getByRole("status")).toBeInTheDocument();
   });
 
   it("hides 'Reconnected' banner after timeout", () => {
-    vi.useFakeTimers();
-    const { rerender } = renderAfterConnect({ status: "closed" });
+    const { rerender } = renderAfterGrace({ status: "closed" });
     rerender(<ConnectionBanner status="open" />);
     expect(screen.getByText("Reconnected")).toBeInTheDocument();
     act(() => {
@@ -175,7 +175,7 @@ describe("ConnectionBanner", () => {
   });
 
   it("uses green styling for reconnected state", () => {
-    const { rerender } = renderAfterConnect({ status: "closed" });
+    const { rerender } = renderAfterGrace({ status: "closed" });
     rerender(<ConnectionBanner status="open" />);
     const banner = screen.getByRole("status");
     expect(banner.className).toContain("success");

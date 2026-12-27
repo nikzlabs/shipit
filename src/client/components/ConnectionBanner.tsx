@@ -14,35 +14,45 @@ export type ConnectionBannerState = "reconnected" | "connecting" | "lost";
  * delay before a disconnect is announced and the 3 s "Reconnected" flash, so a
  * caller that shares the slot (`TopPanelBanner`) can ask once rather than
  * mounting a second copy whose timers would start from scratch.
+ *
+ * `relevant` is false on a screen with no session, whose closed socket is not a lost connection.
  */
-export function useConnectionBannerState(status: WsStatus): ConnectionBannerState | null {
-  const prevStatusRef = useRef(status);
+export function useConnectionBannerState(status: WsStatus, relevant = true): ConnectionBannerState | null {
   const [showReconnected, setShowReconnected] = useState(false);
   const [showDisconnect, setShowDisconnect] = useState(false);
   const hasConnectedRef = useRef(false);
+  const announcedRef = useRef(false);
 
   // eslint-disable-next-line no-restricted-syntax -- existing usage
   useEffect(() => {
-    const prevStatus = prevStatusRef.current;
-    prevStatusRef.current = status;
-
+    const announced = announcedRef.current;
     if (status === "open") {
       hasConnectedRef.current = true;
       setShowDisconnect(false);
+      announcedRef.current = false;
 
-      if (prevStatus === "closed") {
-        setShowReconnected(true);
+      setShowReconnected(announced);
+      if (announced) {
         const timer = setTimeout(() => setShowReconnected(false), 3000);
         return () => clearTimeout(timer);
       }
       return;
     }
 
+    if (!relevant) {
+      setShowDisconnect(false);
+      announcedRef.current = false;
+      return;
+    }
+
     if (hasConnectedRef.current) {
-      const timer = setTimeout(() => setShowDisconnect(true), DISCONNECT_DELAY_MS);
+      const timer = setTimeout(() => {
+        setShowDisconnect(true);
+        announcedRef.current = true;
+      }, DISCONNECT_DELAY_MS);
       return () => clearTimeout(timer);
     }
-  }, [status]);
+  }, [status, relevant]);
 
   if (status === "open") return showReconnected ? "reconnected" : null;
   if (!showDisconnect) return null;

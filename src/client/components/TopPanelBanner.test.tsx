@@ -118,4 +118,13 @@ describe("TopPanelBanner", () => {
 
     expect(screen.getByText("Reconnecting…")).toBeInTheDocument();
   });
+
+  it("reports no reconnect for a session opened from a screen that has none", () => {
+    vi.useFakeTimers();
+    const { rerender } = renderAfterConnect({ variant: "desktop", showConnection: false, status: "closed" });
+    rerender(<TopPanelBanner variant="desktop" showConnection status="connecting" />);
+    expect(screen.queryByText("Reconnecting to server...")).toBeNull();
+    rerender(<TopPanelBanner variant="desktop" showConnection status="open" />);
+    expect(screen.queryByText("Reconnected")).toBeNull();
+  });
 });

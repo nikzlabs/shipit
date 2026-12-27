@@ -144,6 +144,17 @@ describe("ComposerSettingsMenu", () => {
       expect(screen.getByTestId("composer-settings-menu")).toHaveTextContent(/fixed after the first message/i);
     });
 
+    it("leaves out the harness note while the harness row is hidden", async () => {
+      const user = userEvent.setup();
+      setSession({ agentPinned: true });
+      renderMenu({ onRoleChange: vi.fn(), sessionRoleName: "reviewer", roleParamsRevealed: false, pickersLocked: true });
+      await user.click(screen.getByTestId("composer-settings-trigger"));
+
+      expect(screen.queryByTestId("composer-settings-row-harness")).toBeNull();
+      expect(screen.getByTestId("composer-settings-turn-notice")).toBeInTheDocument();
+      expect(screen.getByTestId("composer-settings-menu")).not.toHaveTextContent(/fixed after the first message/i);
+    });
+
     it("locks harness, model and reasoning while a turn runs, and says so", async () => {
       const user = userEvent.setup();
       renderMenu({ pickersLocked: true });

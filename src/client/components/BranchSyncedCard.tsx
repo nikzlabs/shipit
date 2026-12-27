@@ -40,7 +40,8 @@ export function BranchSyncedCard({ card }: BranchSyncedCardProps) {
         </span>
         <div className="min-w-0 flex-1">
           <div className="font-medium text-(--color-text-primary)">
-            Branch updated to latest <code className="px-1.5 py-0.5 rounded bg-(--color-bg-tertiary)">{card.base}</code>
+            {alreadyCurrent ? "Branch is up to date with" : "Branch updated to latest"}{" "}
+            <code className="px-1.5 py-0.5 rounded bg-(--color-bg-tertiary)">{card.base}</code>
           </div>
           <div className="mt-1 text-(--color-text-secondary)">
             {headMoved ? (

@@ -50,14 +50,13 @@ export function formatModelName(modelId: string): string {
   const names = modelDisplayNames();
   if (names[modelId]) return names[modelId];
 
-  const alias = resolveModelAlias(modelId);
-  if (alias !== modelId && names[alias]) return names[alias];
-
-  const match = /claude-(\w+)-(\d[\w.]*)/.exec(modelId);
+  // The minor version has two digits at most; a longer group is a release date.
+  const match = /claude-([a-z]+)-(\d+)(?:[-.](\d{1,2})(?!\d))?/.exec(modelId);
   if (match) {
     const family = match[1].charAt(0).toUpperCase() + match[1].slice(1);
-    const version = match[2].replace(/-\d{8}$/, "");
-    return `${family} ${version}`;
+    return `${family} ${match[2]}${match[3] ? `.${match[3]}` : ""}`;
   }
-  return modelId;
+
+  const alias = resolveModelAlias(modelId);
+  return names[alias] ?? modelId;
 }

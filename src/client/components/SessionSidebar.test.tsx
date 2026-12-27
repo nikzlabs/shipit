@@ -771,6 +771,22 @@ describe("SessionSidebar", () => {
       expect(newSession.compareDocumentPosition(active) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
+    it("lists a pinned descendant once when its parent is gone but its root is listed", () => {
+      const sessions = [
+        baseSession({ id: "root", title: "Root work", remoteUrl: repoA.url }),
+        baseSession({
+          id: "grandchild",
+          title: "Pinned grandchild",
+          remoteUrl: repoA.url,
+          parentSessionId: "archived-middle",
+          rootSessionId: "root",
+          pinnedAt: "2024-06-01T00:00:00.000Z",
+        }),
+      ];
+      render(<SessionSidebar {...defaultProps} sessions={sessions} />);
+      expect(screen.getAllByText("Pinned grandchild")).toHaveLength(1);
+    });
+
     it("does not render a 'Pinned' subheader when nothing is pinned", () => {
       const sessions = [baseSession({ id: "s1", title: "Just active", remoteUrl: repoA.url })];
       render(<SessionSidebar {...defaultProps} sessions={sessions} />);

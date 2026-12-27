@@ -38,6 +38,8 @@ describe("BranchSyncedCard", () => {
     }} />);
 
     expect(screen.getByText(/already includes the latest/)).toBeInTheDocument();
+    expect(screen.getByText(/Branch is up to date with/)).toBeInTheDocument();
+    expect(screen.queryByText(/Branch updated/)).not.toBeInTheDocument();
     expect(screen.queryByText(/was/)).not.toBeInTheDocument();
   });
 

@@ -3,7 +3,7 @@ import { Spinner } from "../Spinner.js";
 import { TodoPanel } from "../TodoPanel.js";
 import { isTaskListTool } from "../../../server/shared/task-list-tools.js";
 import type { SearchMatch } from "../../hooks/useSearch.js";
-import type { VisualElement } from "../visual-elements.js";
+import { SUBAGENT_TOOLS, type VisualElement } from "../visual-elements.js";
 import { RewindPoint, type RewindGapAction } from "../RewindPoint.js";
 import type { WsRewindPreview } from "../../../server/shared/types.js";
 import { ToolUseItem } from "../message-tools.js";
@@ -193,7 +193,8 @@ function TranscriptRowInner({
   const hasCodeBlocks = segments.some((s) => s.type === "code");
   const useMarkdown = msg.role === "assistant" && !msg.isError && !msg.notice;
 
-  const hasVisibleTools = !hideTools && msg.toolUse?.some((t) => !isTaskListTool(t.name));
+  const rowTools = hideTools ? [] : msg.toolUse?.filter((t) => !SUBAGENT_TOOLS.has(t.name)) ?? [];
+  const hasVisibleTools = rowTools.some((t) => !isTaskListTool(t.name));
   const hideBubble = !msg.text && !msg.images?.length && !msg.files?.length && !hasVisibleTools && !!msg.toolUse?.length;
 
   return (
@@ -290,7 +291,7 @@ function TranscriptRowInner({
                 <HighlightedText
                   text={seg.content}
                   matches={segMatches}
-                  currentMatch={currentMatch}
+                  currentMatch={currentMatch && { ...currentMatch, start: currentMatch.start - seg.offset }}
                   currentMatchRef={currentMatchRef}
                 />
               </span>
@@ -315,9 +316,9 @@ function TranscriptRowInner({
           <MessageFileAttachments files={msg.files} />
         )}
 
-        {!hideTools && msg.toolUse && msg.toolUse.length > 0 && (
+        {rowTools.length > 0 && (
           <div className="mt-2 space-y-1" hidden={collapseTools}>
-            {msg.toolUse.map((tool, toolIdx) => {
+            {rowTools.map((tool, toolIdx) => {
               const toolResult = msg.toolResults?.find((r) => r.toolUseId === tool.id);
               const resolvedPlanContent = tool.name === "ExitPlanMode" ? handlers.findPlanContent(i) : undefined;
 
@@ -327,7 +328,7 @@ function TranscriptRowInner({
                   key={tool.id}
                   tool={tool}
                   result={toolResult}
-                  isLast={toolIdx === msg.toolUse!.length - 1}
+                  isLast={toolIdx === rowTools.length - 1}
                   isStreaming={!!msg.streaming}
                   onAnswerQuestion={handlers.onAnswerQuestion}
                   onSendFollowUp={handlers.onSendFollowUp}

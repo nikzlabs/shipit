@@ -131,7 +131,7 @@ available for days and can wait a few seconds. This is a design decision, not a
 requirement — the requirements only pin the position.
 
 `ConnectionBanner.tsx` is split so one slot can hold either without two
-components racing internal timers: `useConnectionBannerState(status)` owns the
+components racing internal timers: `useConnectionBannerState(status, relevant)` owns the
 1.5 s disconnect delay and the 3 s "Reconnected" flash and returns the state or
 `null`; `ConnectionBannerPill` renders it. `TopPanelBanner` calls the hook
 **once** and hands the slot to the update banner when it returns `null` —

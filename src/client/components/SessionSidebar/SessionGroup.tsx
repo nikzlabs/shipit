@@ -594,6 +594,7 @@ export function RepoGroup({
                   orphanedChildren.add(s.id);
                   continue;
                 }
+                if (pinnedIdSet.has(s.id)) continue;
                 const list = broodByRoot.get(s.rootSessionId) ?? [];
                 list.push(s);
                 broodByRoot.set(s.rootSessionId, list);

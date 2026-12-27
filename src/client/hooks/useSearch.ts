@@ -1,5 +1,6 @@
 import { useState, useMemo, useCallback } from "react";
 import type { ChatMessage } from "../components/MessageList.js";
+import { foldCase } from "../components/MessageList/search-target.js";
 
 export interface SearchMatch {
 
@@ -20,20 +21,20 @@ export function useSearch(messages: ChatMessage[]) {
 
     if (!query.trim()) return NO_MATCHES;
 
-    const needle = query.toLowerCase();
+    const needle = foldCase(query);
     const result: SearchMatch[] = [];
 
     for (let i = 0; i < messages.length; i++) {
       const text = messages[i].text;
       if (!text) continue;
 
-      const lower = text.toLowerCase();
+      const lower = foldCase(text);
       let pos = 0;
       while (pos < lower.length) {
         const idx = lower.indexOf(needle, pos);
         if (idx === -1) break;
         result.push({ messageIndex: i, start: idx, length: needle.length });
-        pos = idx + 1;
+        pos = idx + needle.length;
       }
     }
 

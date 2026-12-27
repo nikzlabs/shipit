@@ -235,6 +235,42 @@ describe("AskUserQuestion", () => {
       expect(screen.getByText("Metrics")).toBeInTheDocument();
     });
 
+    it("restores a checked option whose label contains a comma", () => {
+      const withComma: AskQuestionItem[] = [{
+        ...multiSelectQuestion[0],
+        options: [{ label: "Yes", description: "" }, { label: "Yes, keep it", description: "" }, { label: "Cache", description: "" }],
+      }];
+      renderAsk(withComma, { resolvedAnswer: "Yes, keep it, Cache, and more" });
+      expect(screen.getByTestId("option-Yes, keep it").className).toContain("color-accent-subtle");
+      expect(screen.getByTestId("option-Cache").className).toContain("color-accent-subtle");
+      expect(screen.getByTestId("option-Yes").className).not.toContain("color-accent-subtle");
+      expect(screen.getByText("and more")).toBeInTheDocument();
+    });
+
+    it("shows what was picked after submit, also when a label joins two others", () => {
+      renderAsk([{ ...multiSelectQuestion[0], options: ["Read", "Write", "Read, Write"].map((label) => ({ label, description: "" })) }]);
+      fireEvent.click(screen.getByTestId("option-Read"));
+      fireEvent.click(screen.getByTestId("option-Write"));
+      fireEvent.click(screen.getByTestId("option-other"));
+      fireEvent.change(screen.getByTestId("other-input"), { target: { value: "Audit" } });
+      fireEvent.click(screen.getByTestId("submit-answer"));
+      expect(screen.getByTestId("option-Read").className).toContain("color-accent-subtle");
+      expect(screen.getByTestId("option-Write").className).toContain("color-accent-subtle");
+      expect(screen.getByTestId("option-Read, Write").className).not.toContain("color-accent-subtle");
+      expect(screen.getByText("Audit")).toBeInTheDocument();
+    });
+
+    it("restores two checked options when a third label joins them with a comma", () => {
+      const joined: AskQuestionItem[] = [{
+        ...multiSelectQuestion[0],
+        options: ["Read", "Write", "Read, Write"].map((label) => ({ label, description: "" })),
+      }];
+      renderAsk(joined, { resolvedAnswer: "Read, Write" });
+      expect(screen.getByTestId("option-Read").className).toContain("color-accent-subtle");
+      expect(screen.getByTestId("option-Write").className).toContain("color-accent-subtle");
+      expect(screen.getByTestId("option-Read, Write").className).not.toContain("color-accent-subtle");
+    });
+
     it("submit button is disabled when nothing is selected", () => {
       renderAsk(multiSelectQuestion);
       const submit = screen.getByTestId("submit-answer");
@@ -360,6 +396,13 @@ describe("AskUserQuestion", () => {
       renderAsk(singleQuestion, { resolvedAnswer: "MyCustomCache" });
       expect(screen.getByText("MyCustomCache")).toBeInTheDocument();
       expect(screen.queryByTestId("other-input")).not.toBeInTheDocument();
+    });
+
+    it("highlights an option whose label contains a comma without a space", () => {
+      const rows: AskQuestionItem[] = [{ ...singleQuestion[0], options: [{ label: "1,000 rows", description: "" }] }];
+      renderAsk(rows, { resolvedAnswer: "1,000 rows" });
+      expect(screen.getByTestId("option-1,000 rows").className).toContain("color-accent-subtle");
+      expect(screen.queryByText("1, 000 rows")).not.toBeInTheDocument();
     });
 
     it("does not call onAnswer when clicking an option after reload", () => {

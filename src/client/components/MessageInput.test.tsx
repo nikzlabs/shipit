@@ -561,6 +561,21 @@ describe("MessageInput", () => {
       expect(items[0]).toHaveTextContent("/deploy");
     });
 
+    it("still selects with Enter when the skills load after ArrowDown on an empty list", () => {
+      // The built-in /compact command opens the menu before any skill is known.
+      const agents = [{ id: "claude" as const, name: "Claude Code", installed: true, hasRunnableModels: true, models: [], supportsReview: true, supportsCompaction: true }];
+      const props = { onSend: vi.fn().mockReturnValue(true), disabled: false, agents, activeAgentId: "claude" as const };
+      const { rerender } = render(<MessageInput {...props} skills={[]} />);
+      const textarea = composerInput();
+      fireEvent.change(textarea, { target: { value: "/dep", selectionStart: 4 } });
+      expect(screen.getByText("No matching commands")).toBeInTheDocument();
+      fireEvent.keyDown(textarea, { key: "ArrowDown" });
+
+      rerender(<MessageInput {...props} skills={skills} />);
+      fireEvent.keyDown(textarea, { key: "Enter" });
+      expect(textarea.value).toBe("/deploy ");
+    });
+
     it("inserts the selected skill name with a trailing space", () => {
       render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} skills={skills} />);
       const textarea = composerInput();
