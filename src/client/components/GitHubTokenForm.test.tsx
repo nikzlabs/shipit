@@ -66,10 +66,13 @@ describe("GitHubTokenForm", () => {
 
   it("shows error when onSubmit throws", async () => {
     const { onSubmit } = renderForm();
-    (onSubmit as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("network"));
+    (onSubmit as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockRejectedValue(new Error("ShipIt could not write its credential store"));
     fireEvent.change(screen.getByTestId("github-token-input"), { target: { value: "ghp_bad" } });
     fireEvent.click(screen.getByTestId("github-token-submit"));
     await waitFor(() => expect(screen.getByTestId("github-token-error")).toHaveTextContent("Failed to connect"));
+    fireEvent.click(screen.getByTestId("github-token-submit"));
+    await waitFor(() => expect(screen.getByTestId("github-token-error")).toHaveTextContent("could not write its credential store"));
   });
 
   it("clears error on input change", async () => {

@@ -26,6 +26,8 @@ import {
 import { credentialModeKey, orderCredentialRoutes, refusalBlockedUntil } from "../shared/types/domain-types/credential-route.js";
 import { subscriptionWindowIsCurrent } from "../shared/types/usage-limits-types.js";
 import { probeNestedString } from "./agents/agent-auth-base.js";
+import { requireSaved } from "./services/require-saved.js";
+import { ANTIGRAVITY_TOKEN_REL } from "../shared/antigravity-home.js";
 
 const ACCOUNT_BILLING_MODE = "sub" as const;
 
@@ -317,8 +319,14 @@ export class ProviderAccountManager {
       createdAt: now,
       updatedAt: now,
     };
-    fs.mkdirSync(this.resolveCredentialRoot(provider, account.id), { recursive: true });
-    this.credentialStore.upsertCredentialRoute(account);
+    const root = this.resolveCredentialRoot(provider, account.id);
+    fs.mkdirSync(root, { recursive: true });
+    try {
+      requireSaved(this.credentialStore.transact(() => this.credentialStore.upsertCredentialRoute(account)).outcome);
+    } catch (err) {
+      fs.rmSync(root, { recursive: true, force: true });
+      throw err;
+    }
     return this.get(serviceId, account.id) ?? account;
   }
 
@@ -354,11 +362,25 @@ export class ProviderAccountManager {
   ): CredentialRoute {
     const account = this.require(serviceId, accountId);
     const adoptLabel = account.labelIsGenerated === true && identity.email !== undefined;
-    this.credentialStore.upsertCredentialRoute({
-      ...account,
-      externalId: identity.externalId,
-      ...(adoptLabel ? { label: identity.email! } : {}),
-    });
+    try {
+      requireSaved(this.credentialStore.transact(() => this.credentialStore.upsertCredentialRoute({
+        ...account,
+        externalId: identity.externalId,
+        ...(adoptLabel ? { label: identity.email! } : {}),
+        // The limit belongs to the replaced account, and clearing it in a second write could fail.
+        ...(account.externalId !== identity.externalId ? { exhaustedUntil: null, exhaustedAt: null } : {}),
+      })).outcome);
+    } catch (err) {
+      // Turns would use one account's credentials under another's name, or under none.
+      if (account.externalId !== identity.externalId) {
+        const loginId = loginIntegrationForService(serviceId);
+        const credentialDir = this.resolveCredentialRoot(requireHarness(serviceId), accountId);
+        if (loginId) this.authManagers?.get(loginId)?.signOut({ credentialDir });
+        // Antigravity's sign-out leaves its token in place. The folder also holds conversations, so only the token goes.
+        fs.rmSync(path.join(credentialDir, ANTIGRAVITY_TOKEN_REL), { force: true });
+      }
+      throw err;
+    }
     return this.require(serviceId, accountId);
   }
 
@@ -374,13 +396,14 @@ export class ProviderAccountManager {
       `[provider-accounts] refusing ${provider} sign-in on ${accountId}: `
       + `already connected as "${matched.label}" (${matched.id})`,
     );
+    // First: a row that cannot be removed must not keep the duplicate's credentials.
+    fs.rmSync(this.resolveCredentialRoot(provider, accountId), { recursive: true, force: true });
     if (account.externalId === undefined) {
       this.delete(serviceId, accountId);
       return "deleted";
     }
-    fs.rmSync(this.resolveCredentialRoot(provider, accountId), { recursive: true, force: true });
     fs.mkdirSync(this.resolveCredentialRoot(provider, accountId), { recursive: true });
-    this.setAccountStatus(serviceId, accountId, "auth_failed");
+    this.saveAccountStatus(serviceId, accountId, "auth_failed");
     return "reset";
   }
 
@@ -395,15 +418,41 @@ export class ProviderAccountManager {
     });
   }
 
-  delete(serviceId: string, accountId: string): void {
+  /** `revokeCopies` runs once the rows are gone and before their credentials are. */
+  delete(serviceId: string, accountId: string, revokeCopies?: () => void): void {
+    this.deleteAccounts(serviceId, [this.require(serviceId, accountId)], revokeCopies);
+  }
+
+  private deleteAccounts(serviceId: string, accounts: readonly CredentialRoute[], revokeCopies?: () => void): void {
+    if (accounts.length === 0) return;
     const provider = requireHarness(serviceId);
-    this.require(serviceId, accountId);
-    // Cancel the deleted row's login or its active scope would block later sign-ins.
+    const ids = accounts.map((account) => account.id);
+    // The rows go first, because that write can fail and removed credentials cannot be put back.
+    requireSaved(this.credentialStore.transact(() => this.credentialStore.deleteCredentialRoutes(ids)).outcome);
+    try {
+      revokeCopies?.();
+    } catch (err) {
+      for (const account of accounts) this.credentialStore.upsertCredentialRoute(account);
+      throw err;
+    }
+    // Cancel a deleted row's login or its active scope would block later sign-ins.
     const loginId = loginIntegrationForService(serviceId);
     const mgr = loginId ? this.authManagers?.get(loginId) : undefined;
-    if (mgr?.getActiveAccountId() === accountId) mgr.cancel();
-    fs.rmSync(this.resolveCredentialRoot(provider, accountId), { recursive: true, force: true });
-    this.credentialStore.deleteCredentialRoute(accountId);
+    const active = mgr?.getActiveAccountId();
+    if (active && ids.includes(active)) mgr?.cancel();
+    let failure: { err: unknown } | undefined;
+    for (const account of accounts) {
+      try {
+        fs.rmSync(this.resolveCredentialRoot(provider, account.id), { recursive: true, force: true });
+      } catch (err) {
+        // Credentials without a row could never be disconnected. A sign-in that was cancelled above has ended.
+        this.credentialStore.upsertCredentialRoute(
+          mgr && account.id === active ? { ...account, status: this.statusWithoutSignIn(provider, account.id, mgr) } : account,
+        );
+        failure ??= { err };
+      }
+    }
+    if (failure) throw failure.err;
   }
 
   require(serviceId: string, accountId: string): CredentialRoute {
@@ -535,7 +584,8 @@ export class ProviderAccountManager {
   clearAccountExhaustion(serviceId: string, accountId: string): CredentialRoute {
     const account = this.require(serviceId, accountId);
     if (account.exhaustedUntil === null || account.exhaustedUntil === undefined) return account;
-    this.credentialStore.upsertCredentialRoute({ ...account, exhaustedUntil: null, exhaustedAt: null });
+    requireSaved(this.credentialStore.transact(() =>
+      this.credentialStore.upsertCredentialRoute({ ...account, exhaustedUntil: null, exhaustedAt: null })).outcome);
     return this.require(serviceId, accountId);
   }
 
@@ -568,6 +618,13 @@ export class ProviderAccountManager {
     return this.require(serviceId, accountId);
   }
 
+  // For a change that somebody waits for: throws when the store rolled it back.
+  saveAccountStatus(serviceId: string, accountId: string, status: CredentialStatus): CredentialRoute {
+    const { value, outcome } = this.credentialStore.transact(() => this.setAccountStatus(serviceId, accountId, status));
+    requireSaved(outcome);
+    return value;
+  }
+
   startAccountAuth(serviceId: string, accountId: string): CredentialRoute {
     const provider = requireHarness(serviceId);
     this.require(serviceId, accountId);
@@ -582,7 +639,7 @@ export class ProviderAccountManager {
     }
     const credentialDir = this.resolveCredentialRoot(provider, accountId);
     fs.mkdirSync(credentialDir, { recursive: true });
-    const account = this.setAccountStatus(serviceId, accountId, "authenticating");
+    const account = this.saveAccountStatus(serviceId, accountId, "authenticating");
     try {
       mgr.start({ accountId, credentialDir });
     } catch (err) {
@@ -598,8 +655,10 @@ export class ProviderAccountManager {
     this.require(serviceId, accountId);
     const mgr = this.requireAuthManager(serviceId);
     const inFlight = mgr.getActiveAccountId();
+    // Saved first: a sign-in that was stopped, on a row that still says it runs, could not be told from a live one.
+    const account = this.saveAccountStatus(serviceId, accountId, this.statusWithoutSignIn(provider, accountId, mgr));
     if (!inFlight || inFlight === accountId) mgr.cancel();
-    return this.setAccountStatus(serviceId, accountId, this.statusWithoutSignIn(provider, accountId, mgr));
+    return account;
   }
 
   // No login process outlives the orchestrator, so a row still signing in at start-up was interrupted (docs/150).
@@ -651,11 +710,9 @@ export class ProviderAccountManager {
   }
 
   // Source credentials only. Call services/settings.signOutProvider to revoke session copies too.
-  signOutProvider(provider: AgentId): void {
+  signOutProvider(provider: AgentId, revokeCopies?: () => void): void {
     const serviceId = nativeServiceForHarness(provider);
-    for (const account of serviceId ? this.list(serviceId) : []) {
-      this.delete(serviceId!, account.id);
-    }
+    if (serviceId) this.deleteAccounts(serviceId, this.list(serviceId), revokeCopies);
     if (serviceId) this.requireAuthManager(serviceId).signOut();
   }
 

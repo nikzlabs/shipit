@@ -223,6 +223,7 @@ export class StubGitHubAuthManager extends EventEmitter {
     this.emit("auth_complete");
     return true;
   }
+  logout() { this.clearCredentials(); }
   clearCredentials() {
     this._authenticated = false;
     this._username = null;

@@ -16,6 +16,7 @@ import {
   writeBrowserValue,
 } from "./setting-values.js";
 import { findSetting, type SettingKey } from "../../server/shared/settings-catalogue/index.js";
+import { responseError } from "../utils/response-error.js";
 import type { KeybindingId } from "../keybindings/registry.js";
 import type { WsAgentAuthLog } from "../../server/shared/types/ws-server-messages/auth.js";
 
@@ -596,6 +597,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       body: JSON.stringify(request.body),
     });
     if (!res.ok) {
+      // The form reads `null` as an invalid token, so a fault of ShipIt's own must not answer it.
+      if (res.status >= 500) throw await responseError(res);
       return null;
     }
     const result = await res.json() as { status: { authenticated: boolean; onboarded: boolean; username?: string; avatarUrl?: string }; repos: { fullName: string; description: string | null; private: boolean; defaultBranch: string; cloneUrl: string }[] };
@@ -609,7 +612,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       method: "POST",
     });
     if (!res.ok) {
-      throw new Error(`Failed to logout from GitHub: ${res.status}`);
+      throw await responseError(res);
     }
     const result = await res.json() as { status: { authenticated: boolean; onboarded: boolean; username?: string; avatarUrl?: string } };
     if (get().githubStatusVersion === githubStatusVersion) get().setGithubStatus(result.status);

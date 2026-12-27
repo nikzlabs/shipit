@@ -52,6 +52,7 @@ import {
   ProviderAccountRows,
   abandonAccount,
   cancelAccountLogin,
+  leaveAccountLogin,
   challengeHasDeadline,
   createAccount,
   providerAccountsOf,
@@ -131,7 +132,7 @@ function standDown(
 ): void {
   if (!account) return;
   if (weMintedIt && isUnconnectedAttempt(account)) void abandonAccount(provider, account.id);
-  else void cancelAccountLogin(provider, account.id);
+  else void leaveAccountLogin(provider, account.id);
 }
 
 export function ServicesPanel() {
@@ -953,9 +954,18 @@ function AddServiceDialog({
       }
 
       if (existing) {
-        await cancelAccountLogin(provider, account.id);
-
+        const refused = await cancelAccountLogin(provider, account.id);
         const loginId = loginForProvider(provider);
+        if (refused) {
+          const store = useSettingsStore.getState();
+          // Without a challenge on screen the row can still read `authenticating`, and only a reason in the store ends the wait.
+          if (loginId && !store.providerAccountAuths[providerAccountAuthKey(loginId, account.id)]) {
+            store.setProviderAccountAuthError(loginId, account.id, refused.message);
+          } else setError(refused.message);
+          setAttemptUnseen(false);
+          return;
+        }
+
         if (loginId) useSettingsStore.getState().setProviderAccountAuth(loginId, account.id, null);
       }
       if (left.current) {

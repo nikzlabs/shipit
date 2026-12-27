@@ -1270,6 +1270,8 @@ describe("wireEventHandlers — account-scoped auth SSE (docs/150)", () => {
   class FakeAuthManager extends EventEmitter {
     activeAccountId: string | null = null;
     getActiveAccountId(): string | null { return this.activeAccountId; }
+    signOut = vi.fn();
+    isConfigured(): boolean { return true; }
   }
 
   function setup(onCredentialReplaced?: (agentId: AgentId, accountId: string) => void) {
@@ -1368,6 +1370,112 @@ describe("wireEventHandlers — account-scoped auth SSE (docs/150)", () => {
     const failed = events.filter((e) => e.event === "agent_auth_failed").at(-1);
     expect(failed?.data).toMatchObject({ loginId: "anthropic-oauth", accountId: second.id, reason: "duplicate" });
     expect(String(failed?.data.message)).toContain("already connected");
+  });
+
+  it("reports a sign-in that it could not save as failed, not as complete", () => {
+    const { mgr, events, account } = setup();
+    mgr.activeAccountId = account.id;
+    const failing = vi.spyOn(fs, "renameSync").mockImplementation(() => { throw new Error("ENOSPC"); });
+    mgr.emit("complete");
+    failing.mockRestore();
+
+    expect(events.some((e) => e.event === "agent_auth_complete")).toBe(false);
+    const failed = events.find((e) => e.event === "agent_auth_failed");
+    expect(failed?.data).toMatchObject({ loginId: "anthropic-oauth", accountId: account.id, reason: "error" });
+    expect(String(failed?.data.message)).toContain("could not write its credential store");
+  });
+
+  it("reports a sign-in whose account identity it could not save, because a duplicate would go unseen", () => {
+    const { providerAccountManager, mgr, events, account } = setup();
+    writeClaudeSignIn(providerAccountManager, account.id, "uuid-1", "dev@example.com");
+    mgr.activeAccountId = account.id;
+    mgr.emit("complete");
+    writeClaudeSignIn(providerAccountManager, account.id, "uuid-2", "other@example.com");
+    providerAccountManager.setAccountStatus("anthropic", account.id, "authenticating");
+    providerAccountManager.attachAuthManagers(new Map([["anthropic-oauth", mgr as unknown as AgentAuthManager]]));
+    events.length = 0;
+    const failing = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => { throw new Error("ENOSPC"); });
+    mgr.emit("complete");
+    failing.mockRestore();
+
+    expect(events.some((e) => e.event === "agent_auth_complete")).toBe(false);
+    expect(events.find((e) => e.event === "agent_auth_failed")?.data).toMatchObject({ reason: "error" });
+    // The other account's credentials must not stay under this row, which turns can still pick.
+    const credentialDir = providerAccountManager.resolveCredentialRoot("claude", account.id);
+    expect(mgr.signOut).toHaveBeenCalledWith({ credentialDir });
+    expect(providerAccountManager.get("anthropic", account.id)?.externalId).toBe("uuid-1");
+  });
+
+  it("reports a duplicate reconnect whose row it could not take out of the sign-in", () => {
+    const { providerAccountManager, mgr, events, account } = setup();
+    writeClaudeSignIn(providerAccountManager, account.id, "uuid-1", "dev@example.com");
+    mgr.activeAccountId = account.id;
+    mgr.emit("complete");
+    const second = providerAccountManager.create("anthropic");
+    writeClaudeSignIn(providerAccountManager, second.id, "uuid-2", "other@example.com");
+    mgr.activeAccountId = second.id;
+    mgr.emit("complete");
+    writeClaudeSignIn(providerAccountManager, second.id, "uuid-1", "dev@example.com");
+    const failing = vi.spyOn(fs, "renameSync").mockImplementation(() => { throw new Error("ENOSPC"); });
+    mgr.emit("complete");
+    failing.mockRestore();
+    expect(String(events.filter((e) => e.event === "agent_auth_failed").at(-1)?.data.message)).toContain("could not write its credential store");
+  });
+
+  it("reports a sign-in whose old limit it could not clear", () => {
+    const { providerAccountManager, mgr, events, account } = setup();
+    providerAccountManager.markAccountExhausted("anthropic", account.id, Date.now() + 3_600_000);
+    mgr.activeAccountId = account.id;
+    const failing = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => { throw new Error("ENOSPC"); });
+    mgr.emit("complete");
+    failing.mockRestore();
+    expect(events.some((e) => e.event === "agent_auth_complete")).toBe(false);
+  });
+
+  it("leaves no credentials on a duplicate sign-in whose row it could not remove", () => {
+    const { providerAccountManager, mgr, events, account } = setup();
+    writeClaudeSignIn(providerAccountManager, account.id, "uuid-1", "dev@example.com");
+    mgr.activeAccountId = account.id;
+    mgr.emit("complete");
+    const second = providerAccountManager.create("anthropic");
+    writeClaudeSignIn(providerAccountManager, second.id, "uuid-1", "dev@example.com");
+    mgr.activeAccountId = second.id;
+    const failing = vi.spyOn(fs, "renameSync").mockImplementation(() => { throw new Error("ENOSPC"); });
+    mgr.emit("complete");
+    failing.mockRestore();
+
+    const failed = events.filter((e) => e.event === "agent_auth_failed").at(-1);
+    expect(failed?.data).toMatchObject({ accountId: second.id, reason: "error" });
+    expect(String(failed?.data.message)).toContain("could not write its credential store");
+    expect(providerAccountManager.get("anthropic", second.id)).toBeDefined();
+    expect(fs.existsSync(path.join(providerAccountManager.resolveCredentialRoot("claude", second.id), ".claude.json"))).toBe(false);
+  });
+
+  it("clears the old account's limit in the write that records the new account", () => {
+    const { providerAccountManager, mgr, account } = setup();
+    writeClaudeSignIn(providerAccountManager, account.id, "uuid-1", "dev@example.com");
+    mgr.activeAccountId = account.id;
+    mgr.emit("complete");
+    providerAccountManager.markAccountExhausted("anthropic", account.id, Date.now() + 3_600_000);
+    writeClaudeSignIn(providerAccountManager, account.id, "uuid-2", "other@example.com");
+    const save = fs.renameSync.bind(fs);
+    const failing = vi.spyOn(fs, "renameSync")
+      .mockImplementationOnce((from, to) => { save(from, to); })
+      .mockImplementation(() => { throw new Error("ENOSPC"); });
+    mgr.emit("complete");
+    failing.mockRestore();
+
+    expect(providerAccountManager.get("anthropic", account.id)).toMatchObject({ externalId: "uuid-2", exhaustedUntil: null });
+  });
+
+  it("adds the reason when it could not record a failed sign-in", () => {
+    const { mgr, events, account } = setup();
+    mgr.activeAccountId = account.id;
+    const failing = vi.spyOn(fs, "renameSync").mockImplementation(() => { throw new Error("ENOSPC"); });
+    mgr.emit("failed", { reason: "error", message: "Not eligible." });
+    failing.mockRestore();
+    const message = String(events.find((e) => e.event === "agent_auth_failed")?.data.message);
+    expect(message).toMatch(/^Not eligible\. .*could not write its credential store/s);
   });
 
   it("scoped failure marks the row auth_failed and qualifies the SSE", () => {

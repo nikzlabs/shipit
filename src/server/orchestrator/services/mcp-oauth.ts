@@ -15,6 +15,7 @@ import {
   serverOAuthSource,
 } from "../mcp-oauth-providers.js";
 import { ServiceError } from "./types.js";
+import { requireSaved } from "./require-saved.js";
 import { getErrorMessage } from "../../shared/utils.js";
 import {
   chooseTokenAuthMethod,
@@ -969,7 +970,7 @@ export function disconnectMcpOAuth(credentialStore: CredentialStore, source: str
   if (!getMcpOAuthProvider(source)) {
     throw new ServiceError(404, `Unknown MCP OAuth provider: ${source}`);
   }
-  credentialStore.deleteMcpOAuthTokens(source);
+  requireSaved(credentialStore.transact(() => credentialStore.deleteMcpOAuthTokens(source)).outcome);
 }
 
 /** Refresh ahead of expiry so tokens remain valid between agent startup and tool calls. */

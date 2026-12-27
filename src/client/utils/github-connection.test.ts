@@ -20,6 +20,12 @@ describe("HTTP responses versus a newer GitHub status", () => {
     expect(useSettingsStore.getState().githubOnboarded).toBe(false);
   });
 
+  it("reports a token that ShipIt could not save by its cause, not as an invalid token", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "nothing was saved" }), { status: 500 })));
+    await expect(useSettingsStore.getState().submitGitHubToken("ghp_x")).rejects.toThrow("nothing was saved");
+    await expect(useSettingsStore.getState().gitHubLogout()).rejects.toThrow("nothing was saved");
+  });
+
   it("does not let a slow logout response undo a newer reconnect", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => {
       useSettingsStore.getState().setGithubStatus({ authenticated: true, onboarded: true });

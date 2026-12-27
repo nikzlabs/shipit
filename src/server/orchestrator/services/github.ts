@@ -1841,6 +1841,6 @@ export async function setGitHubToken(
 export function gitHubLogout(
   githubAuthManager: GitHubAuthManager,
 ): { status: GitHubStatus } {
-  githubAuthManager.clearCredentials();
+  githubAuthManager.logout();
   return { status: githubAuthManager.getStatus() };
 }

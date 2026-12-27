@@ -5,6 +5,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { GitHubAuthManager, checkGitHubToken } from "./github-auth.js";
 import { CredentialStore } from "./credential-store.js";
+import { gitHubLogout } from "./services/github.js";
 import { GITHUB_READ_TIMEOUT_MS } from "./github-api.js";
 import { mockGitHubThatNeverAnswers } from "./github-pulls-test-helpers.js";
 import {
@@ -178,6 +179,44 @@ describe("GitHubAuthManager", () => {
     it("is safe to call when no token exists", () => {
       const mgr = new GitHubAuthManager(tmpDir, credentialStore);
       expect(() => mgr.clearCredentials()).not.toThrow();
+    });
+  });
+
+  describe("when the store refuses the write", () => {
+    const failWrites = () => vi.spyOn(fs, "renameSync").mockImplementation(() => { throw new Error("ENOSPC"); });
+
+    it("does not connect with a token that it could not save", async () => {
+      mockGitHubUserResponse({ login: "octocat", avatar_url: "https://example.com/avatar.png", id: 12345, name: "The Octocat" });
+      const mgr = new GitHubAuthManager(tmpDir, credentialStore);
+      const completed = vi.fn();
+      mgr.on("auth_complete", completed);
+      failWrites();
+
+      await expect(mgr.setToken("ghp_valid_token")).rejects.toThrow(/could not write its credential store/);
+      expect(mgr.authenticated).toBe(false);
+      expect(getGitIdentity()).toBeNull();
+      expect(completed).not.toHaveBeenCalled();
+    });
+
+    it("stays connected when it could not remove the token on logout", () => {
+      credentialStore.setGithubToken("ghp_testtoken");
+      const mgr = new GitHubAuthManager(tmpDir, credentialStore);
+      mgr.checkCredentials();
+      failWrites();
+
+      expect(() => gitHubLogout(mgr)).toThrow(/could not write its credential store/);
+      expect(mgr.getToken()).toBe("ghp_testtoken");
+    });
+
+    it("still drops a token that GitHub rejected", async () => {
+      credentialStore.setGithubToken("ghp_testtoken");
+      const mgr = new GitHubAuthManager(tmpDir, credentialStore);
+      mgr.checkCredentials();
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("Unauthorized", { status: 401 }));
+      failWrites();
+
+      expect(await mgr.markTokenInvalid("push failed")).toBe(true);
+      expect(mgr.authenticated).toBe(false);
     });
   });
 

@@ -160,12 +160,25 @@ export async function createAccount(
   );
 }
 
-export async function cancelAccountLogin(provider: AgentId, accountId: string): Promise<void> {
+/** Resolves with the error of a refused cancel; the caller decides who hears of it. */
+export async function cancelAccountLogin(provider: AgentId, accountId: string): Promise<Error | undefined> {
   try {
     await request(`/api/provider-accounts/${provider}/${accountId}/login/cancel`, { method: "POST" });
-  } catch {
-    // Already finished, already cancelled, or never started.
+    return undefined;
+  } catch (err) {
+    return err instanceof Error ? err : new Error(String(err));
   }
+}
+
+// The dialog is already closed. An account that is gone needs no cancel, so its error is not news.
+function toastSignInLeftBehind(accountId: string, err: unknown): void {
+  if (!useSettingsStore.getState().providerAccounts.some((account) => account.id === accountId)) return;
+  useUiStore.getState().setToast({ message: `Could not cancel the sign-in: ${messageOf(err, "the request failed")}`, variant: "error" });
+}
+
+export async function leaveAccountLogin(provider: AgentId, accountId: string): Promise<void> {
+  const err = await cancelAccountLogin(provider, accountId);
+  if (err) toastSignInLeftBehind(accountId, err);
 }
 
 export async function abandonAccount(provider: AgentId, accountId: string): Promise<void> {
@@ -176,8 +189,8 @@ export async function abandonAccount(provider: AgentId, accountId: string): Prom
       { method: "DELETE" },
     );
     useSettingsStore.getState().setProviderAccounts(result.accounts);
-  } catch {
-    // Left on the card, where Disconnect reaches it.
+  } catch (err) {
+    toastSignInLeftBehind(accountId, err);
   }
   const loginId = loginForProvider(provider);
   if (loginId) useSettingsStore.getState().setProviderAccountAuth(loginId, accountId, null);
