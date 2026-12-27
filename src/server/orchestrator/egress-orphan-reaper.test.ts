@@ -144,14 +144,10 @@ describe("isOrphanedSidecar", () => {
   });
 
   it("fails safe (not orphaned) when the parent inspect errors with a non-404", async () => {
-    const { docker } = fakeDocker({ "res-1": resolver("s1", "agent-1") });
-    vi.mocked(docker.getContainer).mockImplementation(((id: string) => ({
-      inspect: async () => {
-        if (id === "res-1") return { HostConfig: { NetworkMode: "container:agent-1" }, State: { Running: true } };
-        throw Object.assign(new Error("daemon on fire"), { statusCode: 500 });
-      },
-      remove: async () => undefined,
-    })) as unknown as Docker["getContainer"]);
+    const { docker } = fakeDocker(
+      { "res-1": resolver("s1", "agent-1") },
+      { inspectError: (id) => (id === "agent-1" ? Object.assign(new Error("daemon on fire"), { statusCode: 500 }) : undefined) },
+    );
 
     expect(await isOrphanedSidecar(docker, "res-1")).toBe(false);
   });

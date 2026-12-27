@@ -41,10 +41,11 @@ function psListsIt(world: World, id: string): boolean {
   return s === "running" || s === "paused";
 }
 
-function makeCli(world: World) {
+function makeCli(world: World, failOn: (args: string[]) => boolean = () => false) {
   const removed: string[] = [];
 
   const query = vi.fn(async (args: string[]): Promise<string> => {
+    if (failOn(args)) throw new Error("Cannot connect to the Docker daemon");
     const [cmd] = args;
 
     if (cmd === "ps") {
@@ -78,7 +79,6 @@ function makeCli(world: World) {
       return "";
     }
 
-    if (cmd === "network") return "";
     return "";
   });
 
@@ -178,48 +178,13 @@ describe("ComposeCli.killStaleContainers — egress sidecar keep-list (planning#
     expect(removed).toEqual([]);
   });
 
-  function makeCliWithFailingQuery(failOn: (args: string[]) => boolean, world: World) {
-    const removed: string[] = [];
-    const query = vi.fn(async (args: string[]): Promise<string> => {
-      if (failOn(args)) throw new Error("Cannot connect to the Docker daemon");
-      const [cmd] = args;
-      if (cmd === "ps") {
-        const filters = args.filter((_, i) => args[i - 1] === "--filter");
-        const idFilter = filters.find(f => f.startsWith("id="));
-        if (idFilter) {
-          const parent = idFilter.slice("id=".length);
-          return psListsIt(world, parent) ? parent : "";
-        }
-        const labels = filters.map(f => f.replace(/^label=/, ""));
-        const tier = labels.find(l => l.startsWith(EGRESS_RESOLVER_LABEL) || l.startsWith(EGRESS_PROXY_LABEL));
-        if (!tier) return world.children.join("\n");
-        const [label] = tier.split("=", 1);
-        return world.sidecars.filter(s => s.label === label).map(s => s.id).join("\n");
-      }
-      if (cmd === "inspect") {
-        const sc = world.sidecars.find(s => s.id === args[3]);
-        return sc ? `container:${sc.parent}` : "bridge";
-      }
-      if (cmd === "rm") { removed.push(...args.slice(2)); return ""; }
-      return "";
-    });
-    const cli = new ComposeCli({
-      sessionId: SID,
-      workspaceDir: "/workspace",
-      confined: confinedVia(vi.fn(async () => undefined)),
-      composeQuery: query,
-      composeRunner: vi.fn(async () => undefined),
-    });
-    return { cli, removed };
-  }
-
   it("fails SAFE toward keeping when the sidecar itself can't be inspected", async () => {
     const world: World = {
       children: ["res-1", "stale-web"],
       sidecars: [{ id: "res-1", label: EGRESS_RESOLVER_LABEL, parent: "agent-1" }],
       state: { "agent-1": "running" },
     };
-    const { cli, removed } = makeCliWithFailingQuery(args => args[0] === "inspect", world);
+    const { cli, removed } = makeCli(world, args => args[0] === "inspect");
 
     await cli.killStaleContainers();
 
@@ -235,9 +200,9 @@ describe("ComposeCli.killStaleContainers — egress sidecar keep-list (planning#
       ],
       state: { "agent-1": "running" },
     };
-    const { cli, removed } = makeCliWithFailingQuery(
-      args => args[0] === "ps" && args.some(a => a.startsWith("id=")),
+    const { cli, removed } = makeCli(
       world,
+      args => args[0] === "ps" && args.some(a => a.startsWith("id=")),
     );
 
     await cli.killStaleContainers();
@@ -326,25 +291,25 @@ describe("ComposeCli — compose up output sink", () => {
 });
 
 describe("ComposeCli — compose up phase timings", () => {
-  function makeCliEmitting(lines: string[]) {
-    const runner = vi.fn(async (_args: string[], _cwd: string, onOutput?: (c: string) => void) => {
-      for (const line of lines) onOutput?.(`${line}\n`);
-    });
-    return new ComposeCli({
-      sessionId: SID,
-      workspaceDir: "/workspace",
-      confined: confinedVia(runner),
-      composeQuery: vi.fn(async () => ""),
-    });
-  }
+  const emitting = (...chunks: string[]): ComposeRunner => async (_args, _cwd, onOutput) => {
+    for (const chunk of chunks) onOutput?.(chunk);
+  };
 
-  async function timingLines(lines: string[], run: (cli: ComposeCli) => Promise<void>) {
+  async function timingLines(
+    runner: ComposeRunner,
+    run: (cli: ComposeCli) => Promise<void> = cli => cli.up(["web"], START),
+  ) {
     const seen: string[] = [];
     const spy = vi.spyOn(console, "log").mockImplementation((msg: unknown) => {
       if (typeof msg === "string" && msg.startsWith("[timing]")) seen.push(msg);
     });
     try {
-      await run(makeCliEmitting(lines));
+      await run(new ComposeCli({
+        sessionId: SID,
+        workspaceDir: "/workspace",
+        confined: confinedVia(runner),
+        composeQuery: vi.fn(async () => ""),
+      }));
     } finally {
       spy.mockRestore();
     }
@@ -352,15 +317,12 @@ describe("ComposeCli — compose up phase timings", () => {
   }
 
   it("reports build and create when the output shows both phases", async () => {
-    const seen = await timingLines(
-      [
-        "#1 [internal] load build definition from Dockerfile",
-        "#8 exporting to image",
-        " Container shipit-abc-web-1  Creating",
-        " Container shipit-abc-web-1  Started",
-      ],
-      cli => cli.up(["web"], START),
-    );
+    const seen = await timingLines(emitting(
+      "#1 [internal] load build definition from Dockerfile\n",
+      "#8 exporting to image\n",
+      " Container shipit-abc-web-1  Creating\n",
+      " Container shipit-abc-web-1  Started\n",
+    ));
 
     expect(seen).toHaveLength(1);
     expect(seen[0]).toContain("compose.up for sess-1 services=web");
@@ -370,74 +332,36 @@ describe("ComposeCli — compose up phase timings", () => {
   });
 
   it("classifies a phase marker split across two chunks", async () => {
-    const runner = vi.fn(async (_args: string[], _cwd: string, onOutput?: (c: string) => void) => {
-      onOutput?.("#1 [internal] load build definition\n Contai");
-      onOutput?.("ner shipit-abc-web-1  Creating\n");
-    });
-    const cli = new ComposeCli({
-      sessionId: SID,
-      workspaceDir: "/workspace",
-      confined: confinedVia(runner),
-      composeQuery: vi.fn(async () => ""),
-    });
-    const seen: string[] = [];
-    const spy = vi.spyOn(console, "log").mockImplementation((msg: unknown) => {
-      if (typeof msg === "string" && msg.startsWith("[timing]")) seen.push(msg);
-    });
-
-    await cli.up(["web"], START);
-    spy.mockRestore();
+    const seen = await timingLines(emitting(
+      "#1 [internal] load build definition\n Contai",
+      "ner shipit-abc-web-1  Creating\n",
+    ));
 
     expect(seen[0]).toMatch(/build=\d+ms/);
     expect(seen[0]).toMatch(/create=\d+ms/);
   });
 
   it("classifies a final line the command never terminated", async () => {
-    const runner = vi.fn(async (_args: string[], _cwd: string, onOutput?: (c: string) => void) => {
-      onOutput?.(" Container shipit-abc-web-1  Creating");
-    });
-    const cli = new ComposeCli({
-      sessionId: SID,
-      workspaceDir: "/workspace",
-      confined: confinedVia(runner),
-      composeQuery: vi.fn(async () => ""),
-    });
-    const seen: string[] = [];
-    const spy = vi.spyOn(console, "log").mockImplementation((msg: unknown) => {
-      if (typeof msg === "string" && msg.startsWith("[timing]")) seen.push(msg);
-    });
-
-    await cli.up(["web"], START);
-    spy.mockRestore();
+    const seen = await timingLines(emitting(" Container shipit-abc-web-1  Creating"));
 
     expect(seen[0]).toMatch(/create=\d+ms/);
   });
 
   it("omits build for a stack whose images are already present", async () => {
-    const seen = await timingLines(
-      [" Container shipit-abc-web-1  Created", " Container shipit-abc-web-1  Started"],
-      cli => cli.up(["web"], START),
-    );
+    const seen = await timingLines(emitting(
+      " Container shipit-abc-web-1  Created\n",
+      " Container shipit-abc-web-1  Started\n",
+    ));
 
     expect(seen[0]).not.toContain("build=");
     expect(seen[0]).toMatch(/create=\d+ms/);
   });
 
   it("reports the total even when the up fails", async () => {
-    const runner = vi.fn(async () => { throw new Error("boom"); });
-    const cli = new ComposeCli({
-      sessionId: SID,
-      workspaceDir: "/workspace",
-      confined: confinedVia(runner),
-      composeQuery: vi.fn(async () => ""),
-    });
-    const seen: string[] = [];
-    const spy = vi.spyOn(console, "log").mockImplementation((msg: unknown) => {
-      if (typeof msg === "string" && msg.startsWith("[timing]")) seen.push(msg);
-    });
-
-    await expect(cli.up(["web"], START)).rejects.toThrow("boom");
-    spy.mockRestore();
+    const seen = await timingLines(
+      async () => { throw new Error("boom"); },
+      cli => expect(cli.up(["web"], START)).rejects.toThrow("boom"),
+    );
 
     expect(seen[0]).toMatch(/compose\.up for sess-1 services=web total=\d+ms/);
   });
@@ -929,6 +853,22 @@ describe("ComposeCli — default runner (real spawn against a fake `docker`)", (
   const runStop = (sink?: ComposeOutputSink): Promise<void> =>
     defaultComposeRunner(["compose", "-p", "shipit-sess-1", "stop", "dev"], os.tmpdir(), sink);
 
+  /** Aborts a `down` when the command prints "started", or `delayMs` after that. */
+  function abortWhenStarted(delayMs = 0): { startedAt: number; running: Promise<void> } {
+    const limit = new AbortController();
+    const startedAt = Date.now();
+    const running = defaultComposeRunner(
+      ["compose", "-p", "shipit-sess-1", "down"], os.tmpdir(),
+      (chunk) => {
+        if (!chunk.includes("started")) return;
+        if (delayMs === 0) limit.abort();
+        else setTimeout(() => limit.abort(), delayMs);
+      },
+      limit.signal,
+    );
+    return { startedAt, running };
+  }
+
   it("streams both stdout and stderr BEFORE the process exits", async () => {
     fakeDocker(`
 echo "#4 [2/9] RUN apt-get update" >&2
@@ -995,13 +935,7 @@ exit 17
 
   it("kills the command when its signal aborts, and rejects", async () => {
     fakeDocker("echo started >&2\nexec sleep 30");
-    const limit = new AbortController();
-    const startedAt = Date.now();
-    const running = defaultComposeRunner(
-      ["compose", "-p", "shipit-sess-1", "down"], os.tmpdir(),
-      (chunk) => { if (chunk.includes("started")) limit.abort(); },
-      limit.signal,
-    );
+    const { startedAt, running } = abortWhenStarted();
 
     await expect(running).rejects.toThrow(/exit null/);
     expect(Date.now() - startedAt).toBeLessThan(10_000);
@@ -1010,13 +944,7 @@ exit 17
   // `docker` waits for its Compose plugin, and neither has to end on a first signal.
   it("ends a command, and its child process, that do not end on the first signal", async () => {
     fakeDocker("trap '' TERM\necho started >&2\nsleep 60 &\nwait");
-    const limit = new AbortController();
-    const startedAt = Date.now();
-    const running = defaultComposeRunner(
-      ["compose", "-p", "shipit-sess-1", "down"], os.tmpdir(),
-      (chunk) => { if (chunk.includes("started")) limit.abort(); },
-      limit.signal,
-    );
+    const { startedAt, running } = abortWhenStarted();
 
     await expect(running).rejects.toThrow(/exit null/);
     expect(Date.now() - startedAt).toBeLessThan(20_000);
@@ -1024,13 +952,7 @@ exit 17
 
   it("settles at the abort when `docker` has gone and another process still holds its pipes", async () => {
     fakeDocker("echo started >&2\nsleep 8 &");
-    const limit = new AbortController();
-    const startedAt = Date.now();
-    const running = defaultComposeRunner(
-      ["compose", "-p", "shipit-sess-1", "down"], os.tmpdir(),
-      (chunk) => { if (chunk.includes("started")) setTimeout(() => limit.abort(), 300); },
-      limit.signal,
-    );
+    const { startedAt, running } = abortWhenStarted(300);
 
     await running.catch(() => undefined);
     expect(Date.now() - startedAt).toBeLessThan(4_000);

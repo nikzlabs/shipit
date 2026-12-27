@@ -36,34 +36,45 @@ function makeSummary(
   } as PrStatusSummary;
 }
 
-function makeManager(mergeResult = { success: true, message: "merged" }) {
-  const mergePullRequest = vi.fn().mockResolvedValue(mergeResult);
-  const githubAuth = { mergePullRequest } as unknown as GitHubAuthManager;
-  const onChange = vi.fn();
-  const manager = new AutoMergeManager(githubAuth, onChange);
-  return { manager, mergePullRequest, onChange };
+interface RunnerStub {
+  running?: boolean;
+  agentBusy: boolean;
+  sessionHold?: object | null;
 }
 
-function makeManagerWithRunner(
-  runner: { running?: boolean; agentBusy: boolean; sessionHold?: { release(): void } | null } | undefined,
-) {
-  const mergePullRequest = vi.fn().mockResolvedValue({ success: true, message: "merged" });
-  const githubAuth = { mergePullRequest } as unknown as GitHubAuthManager;
+interface ManagerOptions {
+  mergeResult?: { success: boolean; message: string };
+  /** `undefined` wires a getter that finds no runner; an absent key wires no getter. */
+  runner?: RunnerStub | undefined;
+  resolveSync?: (sessionId: string, headBranch: string) => Promise<BranchSyncStatus | undefined>;
+  tellUser?: (sessionId: string, message: string) => boolean;
+}
+
+function makeManager(opts: ManagerOptions = {}) {
+  const mergePullRequest = vi.fn().mockResolvedValue(opts.mergeResult ?? { success: true, message: "merged" });
   const onChange = vi.fn();
-  const box = { runner };
+  const box: { runner: RunnerStub | undefined } = { runner: opts.runner };
   const manager = new AutoMergeManager(
-    githubAuth,
+    { mergePullRequest } as unknown as GitHubAuthManager,
     onChange,
-    () => box.runner as unknown as SessionRunnerInterface | undefined,
+    "runner" in opts ? () => box.runner as unknown as SessionRunnerInterface | undefined : undefined,
+    opts.resolveSync,
+    opts.tellUser,
   );
   return { manager, mergePullRequest, onChange, box };
 }
 
+/** A manager with a managed auto-merge turned on for `s1`. */
+function armed(opts: ManagerOptions = {}) {
+  const made = makeManager(opts);
+  made.manager.setEnabled("s1", true);
+  made.manager.setManaged("s1", true);
+  return made;
+}
+
 describe("AutoMergeManager.handleManaged", () => {
   it("merges a no-checks PR (checks.state === 'none') and marks it completed — regression", async () => {
-    const { manager, mergePullRequest } = makeManager();
-    manager.setEnabled("s1", true);
-    manager.setManaged("s1", true);
+    const { manager, mergePullRequest } = armed();
 
     await manager.handleManaged("s1", makeSummary("none", "mergeable"), "o", "r");
 
@@ -111,12 +122,10 @@ describe("AutoMergeManager.handleManaged", () => {
   });
 
   it("does not merge when auto-merge moved to another pull request while the branch was compared", async () => {
-    const mergePullRequest = vi.fn();
     let compared = (_: BranchSyncStatus): void => undefined;
-    const manager = new AutoMergeManager(
-      { mergePullRequest } as unknown as GitHubAuthManager, vi.fn(), undefined,
-      () => new Promise((resolve) => { compared = resolve; }),
-    );
+    const { manager, mergePullRequest } = makeManager({
+      resolveSync: () => new Promise((resolve) => { compared = resolve; }),
+    });
     manager.setEnabled("s1", true);
     manager.setManaged("s1", true, { prNumber: 42 });
     const poll = manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r");
@@ -134,9 +143,7 @@ describe("AutoMergeManager.handleManaged", () => {
     // session would merge a remote branch short of its own last commits. An
     // archived session keeps a managed merge armed and has its checkout
     // deleted, so this is reachable.
-    const { manager, mergePullRequest } = makeManager();
-    manager.setEnabled("s1", true);
-    manager.setManaged("s1", true);
+    const { manager, mergePullRequest } = armed();
 
     await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r", {
       checkoutMissing: true,
@@ -154,13 +161,8 @@ describe("AutoMergeManager.handleManaged", () => {
     const gone = { checkoutMissing: true, checkedSha: "a", headSha: "a" };
 
     it("merges the verified commit, and compares nothing with a clone", async () => {
-      const mergePullRequest = vi.fn().mockResolvedValue({ success: true, message: "merged" });
       const resolveSync = vi.fn().mockResolvedValue(undefined);
-      const manager = new AutoMergeManager(
-        { mergePullRequest } as unknown as GitHubAuthManager, vi.fn(), undefined, resolveSync,
-      );
-      manager.setEnabled("s1", true);
-      manager.setManaged("s1", true);
+      const { manager, mergePullRequest } = armed({ resolveSync });
 
       await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r", {
         ...gone, publishedBranch: { branch: "feature", sha: "a" },
@@ -172,12 +174,7 @@ describe("AutoMergeManager.handleManaged", () => {
 
     it("turns auto-merge off and says so when the branch is another commit, once that has lasted", async () => {
       const tell = vi.fn(() => true);
-      const mergePullRequest = vi.fn();
-      const manager = new AutoMergeManager(
-        { mergePullRequest } as unknown as GitHubAuthManager, vi.fn(), undefined, undefined, tell,
-      );
-      manager.setEnabled("s1", true);
-      manager.setManaged("s1", true);
+      const { manager, mergePullRequest } = armed({ tellUser: tell });
       const poll = () => manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r", {
         ...gone, publishedBranch: { branch: "feature", sha: "older" },
       });
@@ -194,12 +191,7 @@ describe("AutoMergeManager.handleManaged", () => {
 
     it("does not merge a session that is opened before a mismatch has lasted", async () => {
       const tell = vi.fn(() => true);
-      const mergePullRequest = vi.fn();
-      const manager = new AutoMergeManager(
-        { mergePullRequest } as unknown as GitHubAuthManager, vi.fn(), undefined, undefined, tell,
-      );
-      manager.setEnabled("s1", true);
-      manager.setManaged("s1", true);
+      const { manager, mergePullRequest } = armed({ tellUser: tell });
       await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r", {
         ...gone, publishedBranch: { branch: "feature", sha: "older" },
       });
@@ -220,11 +212,9 @@ describe("AutoMergeManager.handleManaged", () => {
       publishedBranch: { branch: "feature", sha: "a" },
     };
     function archived(onArchivedHold: (sessionId: string, message: string) => boolean) {
-      const manager = new AutoMergeManager(
-        { mergePullRequest: vi.fn() } as unknown as GitHubAuthManager, vi.fn(), undefined, undefined, onArchivedHold,
-      );
-      manager.setEnabled("s1", true);
-      manager.setManaged("s1", true);
+      const { manager, mergePullRequest } = armed({ tellUser: onArchivedHold });
+      // A merge has no result here, so an unexpected one fails the poll.
+      mergePullRequest.mockReset();
       return {
         manager,
         poll: async (summary: PrStatusSummary, opts: Partial<typeof base> = {}) => {
@@ -288,11 +278,8 @@ describe("AutoMergeManager.handleManaged", () => {
     vi.useFakeTimers();
     try {
       const onArchivedHold = vi.fn(() => true);
-      const manager = new AutoMergeManager(
-        { mergePullRequest: vi.fn() } as unknown as GitHubAuthManager, vi.fn(), undefined, undefined, onArchivedHold,
-      );
-      manager.setEnabled("s1", true);
-      manager.setManaged("s1", true);
+      const { manager, mergePullRequest } = armed({ tellUser: onArchivedHold });
+      mergePullRequest.mockReset();
       const opts = {
         checkoutMissing: true, archived: true, checkedSha: "a", headSha: "a",
         publishedBranch: { branch: "feature", sha: "a" },
@@ -308,9 +295,7 @@ describe("AutoMergeManager.handleManaged", () => {
   });
 
   it("keeps auto-merge owning the session after a successful merge and does not re-merge", async () => {
-    const { manager, mergePullRequest, onChange } = makeManager();
-    manager.setEnabled("s1", true);
-    manager.setManaged("s1", true);
+    const { manager, mergePullRequest, onChange } = armed();
 
     await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r");
     expect(mergePullRequest).toHaveBeenCalledTimes(1);
@@ -326,9 +311,7 @@ describe("AutoMergeManager.handleManaged", () => {
   });
 
   it("defers a no-checks PR while mergeability is 'unknown' (does NOT merge)", async () => {
-    const { manager, mergePullRequest } = makeManager();
-    manager.setEnabled("s1", true);
-    manager.setManaged("s1", true);
+    const { manager, mergePullRequest } = armed();
 
     await manager.handleManaged("s1", makeSummary("none", "unknown"), "o", "r");
 
@@ -337,9 +320,7 @@ describe("AutoMergeManager.handleManaged", () => {
   });
 
   it("merges only the commit that the checks describe", async () => {
-    const { manager, mergePullRequest } = makeManager();
-    manager.setEnabled("s1", true);
-    manager.setManaged("s1", true);
+    const { manager, mergePullRequest } = armed();
 
     await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r", { checkedSha: "a", headSha: "b" });
     expect(mergePullRequest).not.toHaveBeenCalled();
@@ -349,9 +330,7 @@ describe("AutoMergeManager.handleManaged", () => {
   });
 
   it("does NOT merge while checks are pending", async () => {
-    const { manager, mergePullRequest } = makeManager();
-    manager.setEnabled("s1", true);
-    manager.setManaged("s1", true);
+    const { manager, mergePullRequest } = armed();
 
     await manager.handleManaged("s1", makeSummary("pending", "mergeable"), "o", "r");
 
@@ -360,9 +339,7 @@ describe("AutoMergeManager.handleManaged", () => {
   });
 
   it("does NOT merge when checks failed", async () => {
-    const { manager, mergePullRequest } = makeManager();
-    manager.setEnabled("s1", true);
-    manager.setManaged("s1", true);
+    const { manager, mergePullRequest } = armed();
 
     await manager.handleManaged("s1", makeSummary("failure", "mergeable"), "o", "r");
 
@@ -370,9 +347,7 @@ describe("AutoMergeManager.handleManaged", () => {
   });
 
   it("still merges when checks pass (checks.state === 'success') — unchanged behavior", async () => {
-    const { manager, mergePullRequest } = makeManager();
-    manager.setEnabled("s1", true);
-    manager.setManaged("s1", true);
+    const { manager, mergePullRequest } = armed();
 
     await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r");
 
@@ -383,9 +358,7 @@ describe("AutoMergeManager.handleManaged", () => {
   it.each(["review_required", "changes_requested"] as const)(
     "does NOT merge when reviewDecision is %s, even with CI green",
     async (reviewDecision) => {
-      const { manager, mergePullRequest } = makeManager();
-      manager.setEnabled("s1", true);
-      manager.setManaged("s1", true);
+      const { manager, mergePullRequest } = armed();
 
       await manager.handleManaged("s1", makeSummary("success", "mergeable", reviewDecision), "o", "r");
 
@@ -396,9 +369,7 @@ describe("AutoMergeManager.handleManaged", () => {
   );
 
   it("merges when reviewDecision is 'approved' and CI passes", async () => {
-    const { manager, mergePullRequest } = makeManager();
-    manager.setEnabled("s1", true);
-    manager.setManaged("s1", true);
+    const { manager, mergePullRequest } = armed();
 
     await manager.handleManaged("s1", makeSummary("success", "mergeable", "approved"), "o", "r");
 
@@ -407,9 +378,7 @@ describe("AutoMergeManager.handleManaged", () => {
   });
 
   it("does NOT merge a conflicting PR and sets no sticky error", async () => {
-    const { manager, mergePullRequest } = makeManager();
-    manager.setEnabled("s1", true);
-    manager.setManaged("s1", true);
+    const { manager, mergePullRequest } = armed();
 
     await manager.handleManaged("s1", makeSummary("none", "conflicting"), "o", "r");
 
@@ -419,9 +388,7 @@ describe("AutoMergeManager.handleManaged", () => {
   });
 
   it("clears a stale error when a conflict appears", async () => {
-    const { manager, mergePullRequest } = makeManager();
-    manager.setEnabled("s1", true);
-    manager.setManaged("s1", true);
+    const { manager, mergePullRequest } = armed();
     const state = manager.get("s1");
     if (state) state.error = { code: "no_branch_protection", message: "stale", settingsUrl: "u" };
 
@@ -441,9 +408,7 @@ describe("AutoMergeManager.handleManaged", () => {
       ["ahead", withSync("ahead", 2, 0)],
       ["diverged", withSync("diverged", 1, 1)],
     ])("does NOT merge when the local branch is %s of the remote", async (_state, summary) => {
-      const { manager, mergePullRequest } = makeManager();
-      manager.setEnabled("s1", true);
-      manager.setManaged("s1", true);
+      const { manager, mergePullRequest } = armed();
 
       await manager.handleManaged("s1", summary, "o", "r");
 
@@ -454,9 +419,7 @@ describe("AutoMergeManager.handleManaged", () => {
     });
 
     it("merges when the remote is AHEAD of local — the PR is a superset, nothing is lost", async () => {
-      const { manager, mergePullRequest } = makeManager();
-      manager.setEnabled("s1", true);
-      manager.setManaged("s1", true);
+      const { manager, mergePullRequest } = armed();
 
       await manager.handleManaged("s1", withSync("behind", 0, 3), "o", "r");
 
@@ -464,9 +427,7 @@ describe("AutoMergeManager.handleManaged", () => {
     });
 
     it("merges when the POLL-TIME sync state is unknown — that reading is stale by design", async () => {
-      const { manager, mergePullRequest } = makeManager();
-      manager.setEnabled("s1", true);
-      manager.setManaged("s1", true);
+      const { manager, mergePullRequest } = armed();
 
       await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r");
 
@@ -474,15 +435,9 @@ describe("AutoMergeManager.handleManaged", () => {
     });
 
     it("asks the remote before merging, and holds when the local reading was stale", async () => {
-      const mergePullRequest = vi.fn().mockResolvedValue({ success: true, message: "merged" });
-      const manager = new AutoMergeManager(
-        { mergePullRequest } as unknown as GitHubAuthManager,
-        vi.fn(),
-        undefined,
-        async () => ({ state: "diverged", ahead: 1, behind: 1 }),
-      );
-      manager.setEnabled("s1", true);
-      manager.setManaged("s1", true);
+      const { manager, mergePullRequest } = armed({
+        resolveSync: async () => ({ state: "diverged", ahead: 1, behind: 1 }),
+      });
 
       await manager.handleManaged("s1", withSync("in-sync", 0, 0), "o", "r");
 
@@ -490,16 +445,8 @@ describe("AutoMergeManager.handleManaged", () => {
     });
 
     it("merges when the fresh read confirms the branch is current", async () => {
-      const mergePullRequest = vi.fn().mockResolvedValue({ success: true, message: "merged" });
       const resolveSync = vi.fn().mockResolvedValue({ state: "in-sync", ahead: 0, behind: 0 });
-      const manager = new AutoMergeManager(
-        { mergePullRequest } as unknown as GitHubAuthManager,
-        vi.fn(),
-        undefined,
-        resolveSync,
-      );
-      manager.setEnabled("s1", true);
-      manager.setManaged("s1", true);
+      const { manager, mergePullRequest } = armed({ resolveSync });
 
       await manager.handleManaged("s1", withSync("in-sync", 0, 0), "o", "r");
 
@@ -507,26 +454,21 @@ describe("AutoMergeManager.handleManaged", () => {
       expect(resolveSync).toHaveBeenCalledWith("s1", "feature");
     });
 
-    it.each<[string, (manager: AutoMergeManager, box: { runner?: { agentBusy: boolean; sessionHold?: object } }) => void]>([
+    it.each<[string, (manager: AutoMergeManager, box: { runner: RunnerStub | undefined }) => void]>([
       ["the user turns auto-merge off", (manager) => { manager.setEnabled("s1", false); }],
       ["the user picks another merge method", (manager) => { manager.setMergeMethod("s1", "rebase"); }],
       ["the session is deleted", (manager) => { manager.delete("s1"); }],
       ["a turn starts", (_manager, box) => { box.runner = { agentBusy: true }; }],
       ["a branch rewrite takes the session", (_manager, box) => { box.runner = { agentBusy: false, sessionHold: {} }; }],
     ])("does not merge when %s during the fetch", async (_what, change) => {
-      const mergePullRequest = vi.fn().mockResolvedValue({ success: true, message: "merged" });
-      const box: { runner?: { agentBusy: boolean; sessionHold?: object } } = { runner: { agentBusy: false } };
-      const manager: AutoMergeManager = new AutoMergeManager(
-        { mergePullRequest } as unknown as GitHubAuthManager,
-        vi.fn(),
-        () => box.runner as unknown as SessionRunnerInterface | undefined,
-        async () => {
-          change(manager, box);
+      const made: ReturnType<typeof makeManager> = armed({
+        runner: { agentBusy: false },
+        resolveSync: async () => {
+          change(made.manager, made.box);
           return { state: "in-sync", ahead: 0, behind: 0 };
         },
-      );
-      manager.setEnabled("s1", true);
-      manager.setManaged("s1", true);
+      });
+      const { manager, mergePullRequest } = made;
 
       await manager.handleManaged("s1", withSync("in-sync", 0, 0), "o", "r");
 
@@ -562,15 +504,7 @@ describe("AutoMergeManager.handleManaged", () => {
       ["it throws (the fetch failed)", async () => { throw new Error("remote unreachable"); }],
       ["it answers nothing (no clone, detached HEAD, no tracking ref)", async () => undefined],
     ])("holds when the fresh read cannot be taken: %s", async (_why, resolveSync) => {
-      const mergePullRequest = vi.fn().mockResolvedValue({ success: true, message: "merged" });
-      const manager = new AutoMergeManager(
-        { mergePullRequest } as unknown as GitHubAuthManager,
-        vi.fn(),
-        undefined,
-        resolveSync,
-      );
-      manager.setEnabled("s1", true);
-      manager.setManaged("s1", true);
+      const { manager, mergePullRequest } = armed({ resolveSync });
 
       // The poll-time reading says the branch is current: only the live gate can hold this.
       await manager.handleManaged("s1", withSync("in-sync", 0, 0), "o", "r");
@@ -581,16 +515,10 @@ describe("AutoMergeManager.handleManaged", () => {
     });
 
     it("merges on a later poll once the live read answers again — the hold is not terminal", async () => {
-      const mergePullRequest = vi.fn().mockResolvedValue({ success: true, message: "merged" });
       const answer: { value: BranchSyncStatus | undefined } = { value: undefined };
-      const manager = new AutoMergeManager(
-        { mergePullRequest } as unknown as GitHubAuthManager,
-        vi.fn(),
-        undefined,
-        async () => answer.value,
-      );
-      manager.setEnabled("s1", true);
-      manager.setManaged("s1", true);
+      const { manager, mergePullRequest } = armed({
+        resolveSync: async () => answer.value,
+      });
 
       await manager.handleManaged("s1", withSync("in-sync", 0, 0), "o", "r");
       expect(mergePullRequest).not.toHaveBeenCalled();
@@ -601,9 +529,7 @@ describe("AutoMergeManager.handleManaged", () => {
     });
 
     it("merges once the push lands, with no user action in between", async () => {
-      const { manager, mergePullRequest } = makeManager();
-      manager.setEnabled("s1", true);
-      manager.setManaged("s1", true);
+      const { manager, mergePullRequest } = armed();
 
       await manager.handleManaged("s1", withSync("ahead", 1, 0), "o", "r");
       expect(mergePullRequest).not.toHaveBeenCalled();
@@ -615,9 +541,7 @@ describe("AutoMergeManager.handleManaged", () => {
 
   describe("busy gate", () => {
     it("does NOT merge a green, mergeable PR while the session's agent is busy", async () => {
-      const { manager, mergePullRequest } = makeManagerWithRunner({ running: true, agentBusy: true });
-      manager.setEnabled("s1", true);
-      manager.setManaged("s1", true);
+      const { manager, mergePullRequest } = armed({ runner: { running: true, agentBusy: true } });
 
       await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r");
 
@@ -628,9 +552,7 @@ describe("AutoMergeManager.handleManaged", () => {
     });
 
     it("holds the merge when the turn has ended but the agent is still working", async () => {
-      const { manager, mergePullRequest } = makeManagerWithRunner({ running: false, agentBusy: true });
-      manager.setEnabled("s1", true);
-      manager.setManaged("s1", true);
+      const { manager, mergePullRequest } = armed({ runner: { running: false, agentBusy: true } });
 
       await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r");
 
@@ -638,9 +560,7 @@ describe("AutoMergeManager.handleManaged", () => {
     });
 
     it("merges the same PR on a later tick once the session goes idle", async () => {
-      const { manager, mergePullRequest, box } = makeManagerWithRunner({ running: true, agentBusy: true });
-      manager.setEnabled("s1", true);
-      manager.setManaged("s1", true);
+      const { manager, mergePullRequest, box } = armed({ runner: { running: true, agentBusy: true } });
 
       await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r");
       expect(mergePullRequest).not.toHaveBeenCalled();
@@ -653,9 +573,7 @@ describe("AutoMergeManager.handleManaged", () => {
     });
 
     it("merges when no runner registry is wired at all", async () => {
-      const { manager, mergePullRequest } = makeManager();
-      manager.setEnabled("s1", true);
-      manager.setManaged("s1", true);
+      const { manager, mergePullRequest } = armed();
 
       await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r");
 
@@ -663,13 +581,13 @@ describe("AutoMergeManager.handleManaged", () => {
     });
 
     it("holds the merge while a flow holds the session (rebase / force-push)", async () => {
-      const { manager, mergePullRequest } = makeManagerWithRunner({
-        running: false,
-        agentBusy: false,
-        sessionHold: { release: () => {} },
+      const { manager, mergePullRequest } = armed({
+        runner: {
+          running: false,
+          agentBusy: false,
+          sessionHold: { release: () => {} },
+        },
       });
-      manager.setEnabled("s1", true);
-      manager.setManaged("s1", true);
 
       await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r");
 
@@ -679,16 +597,10 @@ describe("AutoMergeManager.handleManaged", () => {
     it("logs the hold again on a second busy episode", async () => {
       const log = vi.spyOn(console, "log").mockImplementation(() => { /* silence */ });
       try {
-        const box: { runner: { running: boolean; agentBusy: boolean } } = {
+        const { manager, box } = armed({
+          mergeResult: { success: false, message: "nope" },
           runner: { running: true, agentBusy: true },
-        };
-        const manager = new AutoMergeManager(
-          { mergePullRequest: vi.fn().mockResolvedValue({ success: false, message: "nope" }) } as unknown as GitHubAuthManager,
-          vi.fn(),
-          () => box.runner as unknown as SessionRunnerInterface,
-        );
-        manager.setEnabled("s1", true);
-        manager.setManaged("s1", true);
+        });
         const holds = () => log.mock.calls.filter((c) => String(c[0]).includes("agent busy")).length;
 
         await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r");
@@ -706,9 +618,7 @@ describe("AutoMergeManager.handleManaged", () => {
     });
 
     it("merges when the session has no runner (container reclaimed, session gone)", async () => {
-      const { manager, mergePullRequest } = makeManagerWithRunner(undefined);
-      manager.setEnabled("s1", true);
-      manager.setManaged("s1", true);
+      const { manager, mergePullRequest } = armed({ runner: undefined });
 
       await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r");
 
@@ -719,9 +629,7 @@ describe("AutoMergeManager.handleManaged", () => {
   it("logs the hold again after auto-merge is toggled off and back on", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => { /* silence */ });
     try {
-      const { manager } = makeManagerWithRunner({ running: true, agentBusy: true });
-      manager.setEnabled("s1", true);
-      manager.setManaged("s1", true);
+      const { manager } = armed({ runner: { running: true, agentBusy: true } });
 
       await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r");
       const holds = () => log.mock.calls.filter((c) => String(c[0]).includes("Holding merge")).length;
@@ -805,9 +713,7 @@ describe("AutoMergeManager.handleManaged", () => {
       resetMergeAttribution();
       const log = vi.spyOn(console, "log").mockImplementation(() => { /* silence */ });
       try {
-        const { manager } = makeManager();
-        manager.setEnabled("s1", true);
-        manager.setManaged("s1", true);
+        const { manager } = armed();
 
         await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r");
         logMergeObserved({ owner: "o", repo: "r", prNumber: 42, sessionId: "s1" });
@@ -822,9 +728,7 @@ describe("AutoMergeManager.handleManaged", () => {
     it("records nothing when the merge fails", async () => {
       const log = vi.spyOn(console, "log").mockImplementation(() => { /* silence */ });
       try {
-        const { manager } = makeManager({ success: false, message: "no" });
-        manager.setEnabled("s1", true);
-        manager.setManaged("s1", true);
+        const { manager } = armed({ mergeResult: { success: false, message: "no" } });
 
         await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r");
 

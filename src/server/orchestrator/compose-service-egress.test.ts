@@ -27,7 +27,7 @@ vi.mock("./egress-proxy-install.js", async (load) => ({
   launchEgressProxy: launchProxy,
 }));
 
-import { containComposeServices } from "./compose-service-egress.js";
+import { containComposeServices, type ContainComposeServicesOptions } from "./compose-service-egress.js";
 import { NO_TIER_A_INPUTS } from "./egress-firewall-install.js";
 
 function fakeDocker(events: string[]) {
@@ -63,6 +63,17 @@ function fakeDocker(events: string[]) {
   return { docker, container, network };
 }
 
+const contain = (docker: Docker, over: Partial<ContainComposeServicesOptions> = {}) => containComposeServices({
+  docker,
+  sessionId: "session-1",
+  sidecarImage: "egress:test",
+  config: { contained: true, extraHosts: [] },
+  serviceNames: ["web"],
+  dnsEnabled: false,
+  proxyEnabled: false,
+  ...over,
+});
+
 describe("containComposeServices", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -75,12 +86,8 @@ describe("containComposeServices", () => {
     launchResolver.mockImplementationOnce(async () => { events.push("resolver"); return "resolver-id"; });
     launchProxy.mockImplementationOnce(async () => { events.push("proxy"); return "proxy-id"; });
 
-    await containComposeServices({
-      docker,
-      sessionId: "session-1",
-      sidecarImage: "egress:test",
+    await contain(docker, {
       config: { contained: true, extraHosts: ["packages.example"] },
-      serviceNames: ["web"],
       dnsEnabled: true,
       proxyEnabled: true,
       orchestratorHost: "orchestrator",
@@ -119,15 +126,7 @@ describe("containComposeServices", () => {
         Labels: { "shipit-service-name": "web", "shipit-parent-session": "session-1" },
       },
     ] as never);
-    return () => containComposeServices({
-      docker,
-      sessionId: "session-1",
-      sidecarImage: "egress:test",
-      config: { contained: true, extraHosts: [] },
-      serviceNames: ["web"],
-      dnsEnabled: true,
-      proxyEnabled: true,
-    });
+    return () => contain(docker, { dnsEnabled: true, proxyEnabled: true });
   }
 
   it("contains a service's holder, and freezes the service on it until its resolver answers", async () => {
@@ -181,10 +180,7 @@ describe("containComposeServices", () => {
     ] as never);
     const sidecar = { remove: vi.fn(async () => { throw Object.assign(new Error("driver failed"), { statusCode: 500 }); }) };
     vi.mocked(docker.getContainer).mockImplementation((id) => (id === "old-proxy" ? sidecar : container) as never);
-    await expect(containComposeServices({
-      docker, sessionId: "session-1", sidecarImage: "egress:test", config: { contained: true, extraHosts: [] },
-      serviceNames: ["web"], dnsEnabled: true, proxyEnabled: true, refresh: true,
-    })).rejects.toThrow("egress containment failed for 1 Compose service");
+    await expect(contain(docker, { dnsEnabled: true, proxyEnabled: true, refresh: true })).rejects.toThrow("egress containment failed for 1 Compose service");
     expect(launchProxy).not.toHaveBeenCalled();
   });
 
@@ -193,15 +189,7 @@ describe("containComposeServices", () => {
     const { docker, container } = fakeDocker(events);
     installFirewall.mockRejectedValueOnce(new Error("iptables failed"));
 
-    await expect(containComposeServices({
-      docker,
-      sessionId: "session-1",
-      sidecarImage: "egress:test",
-      config: { contained: true, extraHosts: [] },
-      serviceNames: ["web"],
-      dnsEnabled: true,
-      proxyEnabled: true,
-    })).rejects.toThrow("egress containment failed for 1 Compose service");
+    await expect(contain(docker, { dnsEnabled: true, proxyEnabled: true })).rejects.toThrow("egress containment failed for 1 Compose service");
 
     expect(container.unpause).toHaveBeenCalled();
     expect(events).toEqual(["pause", "connect", "unpause", "stop"]);
@@ -214,15 +202,7 @@ describe("containComposeServices", () => {
     container.stop.mockRejectedValueOnce(new Error("stop failed"));
     network.disconnect = vi.fn(async () => { throw new Error("disconnect failed"); });
 
-    await expect(containComposeServices({
-      docker,
-      sessionId: "session-1",
-      sidecarImage: "egress:test",
-      config: { contained: true, extraHosts: [] },
-      serviceNames: ["web"],
-      dnsEnabled: true,
-      proxyEnabled: true,
-    })).rejects.toThrow("egress containment failed for 1 Compose service");
+    await expect(contain(docker, { dnsEnabled: true, proxyEnabled: true })).rejects.toThrow("egress containment failed for 1 Compose service");
 
     expect(container.remove).toHaveBeenCalledWith({ force: true });
   });
@@ -231,15 +211,7 @@ describe("containComposeServices", () => {
     const events: string[] = [];
     const { docker } = fakeDocker(events);
     installFirewall.mockImplementationOnce(async () => { events.push("firewall"); });
-    await containComposeServices({
-      docker,
-      sessionId: "session-1",
-      sidecarImage: "egress:test",
-      config: { contained: false, extraHosts: ["packages.example"] },
-      serviceNames: ["web"],
-      dnsEnabled: true,
-      proxyEnabled: true,
-    });
+    await contain(docker, { config: { contained: false, extraHosts: ["packages.example"] }, dnsEnabled: true, proxyEnabled: true });
     expect(events).toEqual(["pause", "connect", "firewall", "unpause"]);
     expect(installFirewall).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       policy: "open",
@@ -256,16 +228,7 @@ describe("containComposeServices", () => {
   it("lets an explicit open policy override a contained config", async () => {
     const events: string[] = [];
     const { docker } = fakeDocker(events);
-    await containComposeServices({
-      docker,
-      sessionId: "session-1",
-      sidecarImage: "egress:test",
-      config: { contained: true, extraHosts: [] },
-      serviceNames: ["web"],
-      policy: "open",
-      dnsEnabled: true,
-      proxyEnabled: true,
-    });
+    await contain(docker, { policy: "open", dnsEnabled: true, proxyEnabled: true });
     expect(installFirewall).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ policy: "open" }));
     expect(launchResolver).not.toHaveBeenCalled();
     expect(launchProxy).not.toHaveBeenCalled();
@@ -288,16 +251,7 @@ describe("containComposeServices", () => {
         IPAM: { Config: [{ Subnet: "172.30.0.0/24", Gateway: "172.30.0.254" }] },
       });
 
-      await containComposeServices({
-        docker,
-        sessionId: "session-1",
-        sidecarImage: "egress:test",
-        config: { contained: policy === "contained", extraHosts: [] },
-        serviceNames: ["web"],
-        hostAddresses: ["203.0.113.7"],
-        dnsEnabled: false,
-        proxyEnabled: false,
-      });
+      await contain(docker, { config: { contained: policy === "contained", extraHosts: [] }, hostAddresses: ["203.0.113.7"] });
 
       expect(installFirewall).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
         policy,
@@ -314,16 +268,7 @@ describe("containComposeServices", () => {
     const events: string[] = [];
     const { docker, container } = fakeDocker(events);
     container.inspect.mockResolvedValue({ State: { Paused: false, StartedAt: "2026-09-29T00:00:00Z" } });
-    const run = (policy: "contained" | "open") => containComposeServices({
-      docker,
-      sessionId: "session-policy",
-      sidecarImage: "egress:test",
-      config: { contained: true, extraHosts: [] },
-      serviceNames: ["web"],
-      policy,
-      dnsEnabled: false,
-      proxyEnabled: false,
-    });
+    const run = (policy: "contained" | "open") => contain(docker, { sessionId: "session-policy", policy });
 
     await run("open");
     await run("open");
@@ -339,15 +284,7 @@ describe("containComposeServices", () => {
     const events: string[] = [];
     const { docker, network, container } = fakeDocker(events);
     network.inspect.mockResolvedValue({ Internal: false, IPAM: { Config: [] } });
-    await expect(containComposeServices({
-      docker,
-      sessionId: "session-1",
-      sidecarImage: "egress:test",
-      config: { contained: false, extraHosts: [] },
-      serviceNames: ["web"],
-      dnsEnabled: false,
-      proxyEnabled: false,
-    })).rejects.toThrow("is not internal");
+    await expect(contain(docker, { config: { contained: false, extraHosts: [] } })).rejects.toThrow("is not internal");
     expect(container.stop).toHaveBeenCalledWith({ t: 0 });
     expect(installFirewall).not.toHaveBeenCalled();
   });
@@ -356,15 +293,7 @@ describe("containComposeServices", () => {
     const events: string[] = [];
     const { docker, network, container } = fakeDocker(events);
     network.connect.mockRejectedValueOnce(Object.assign(new Error("endpoint already exists"), { statusCode: 403 }));
-    await containComposeServices({
-      docker,
-      sessionId: "session-1",
-      sidecarImage: "egress:test",
-      config: { contained: true, extraHosts: [] },
-      serviceNames: ["web"],
-      dnsEnabled: false,
-      proxyEnabled: false,
-    });
+    await contain(docker);
     expect(installFirewall).toHaveBeenCalled();
     expect(container.remove).not.toHaveBeenCalled();
     expect(container.unpause).toHaveBeenCalled();
@@ -374,15 +303,7 @@ describe("containComposeServices", () => {
     const events: string[] = [];
     const { docker, network, container } = fakeDocker(events);
     network.connect.mockRejectedValueOnce(Object.assign(new Error("authorization denied"), { statusCode: 403 }));
-    await expect(containComposeServices({
-      docker,
-      sessionId: "session-1",
-      sidecarImage: "egress:test",
-      config: { contained: true, extraHosts: [] },
-      serviceNames: ["web"],
-      dnsEnabled: false,
-      proxyEnabled: false,
-    })).rejects.toThrow("egress containment failed for 1 Compose service");
+    await expect(contain(docker)).rejects.toThrow("egress containment failed for 1 Compose service");
     expect(container.stop).toHaveBeenCalled();
   });
 
@@ -415,15 +336,7 @@ describe("containComposeServices", () => {
         },
       }] as never);
 
-    await expect(containComposeServices({
-      docker,
-      sessionId: "session-1",
-      sidecarImage: "egress:test",
-      config: { contained: true, extraHosts: [] },
-      serviceNames: ["web"],
-      dnsEnabled: false,
-      proxyEnabled: false,
-    })).resolves.toBeUndefined();
+    await expect(contain(docker)).resolves.toBeUndefined();
 
     expect(oldResolver.remove).toHaveBeenCalledWith({ force: true });
     expect(container.remove).toHaveBeenCalledWith({ force: true });
@@ -434,15 +347,7 @@ describe("containComposeServices", () => {
     const { docker, container } = fakeDocker(events);
     container.unpause.mockRejectedValue(new Error("Container service-1 is not paused"));
 
-    await expect(containComposeServices({
-      docker,
-      sessionId: "session-1",
-      sidecarImage: "egress:test",
-      config: { contained: true, extraHosts: [] },
-      serviceNames: ["web"],
-      dnsEnabled: false,
-      proxyEnabled: false,
-    })).rejects.toThrow("egress containment failed for 1 Compose service");
+    await expect(contain(docker)).rejects.toThrow("egress containment failed for 1 Compose service");
     expect(container.remove).toHaveBeenCalledWith({ force: true });
   });
 
@@ -462,28 +367,12 @@ describe("containComposeServices", () => {
         Labels: { "shipit-service-name": "web", "shipit-parent-session": "session-1" },
       }] as never);
 
-    await expect(containComposeServices({
-      docker,
-      sessionId: "session-1",
-      sidecarImage: "egress:test",
-      config: { contained: true, extraHosts: [] },
-      serviceNames: ["web"],
-      dnsEnabled: false,
-      proxyEnabled: false,
-    })).rejects.toThrow("egress containment failed for 1 Compose service");
+    await expect(contain(docker)).rejects.toThrow("egress containment failed for 1 Compose service");
     expect(network.disconnect).toHaveBeenCalledWith({ Container: "service-1", Force: true });
   });
 
   describe("a service that cannot be paused", () => {
-    const pass = (docker: Docker) => containComposeServices({
-      docker,
-      sessionId: "session-1",
-      sidecarImage: "egress:test",
-      config: { contained: false, extraHosts: [] },
-      serviceNames: ["web"],
-      dnsEnabled: false,
-      proxyEnabled: false,
-    });
+    const pass = (docker: Docker) => contain(docker, { config: { contained: false, extraHosts: [] } });
     const ended = { Running: false, Restarting: false, Paused: false };
     const inspected = (state: object, networks: object = {}) => ({ State: state, NetworkSettings: { Networks: networks } }) as never;
 
@@ -547,15 +436,6 @@ describe("containComposeServices", () => {
   describe("a replica that ends around the pass before `up`", () => {
     const replica = (id: string, state: string, more: object = {}) =>
       ({ Id: id, State: state, Labels: { "shipit-service-name": "web", "shipit-parent-session": "session-1" }, ...more });
-    const pass = (docker: Docker) => containComposeServices({
-      docker,
-      sessionId: "session-1",
-      sidecarImage: "egress:test",
-      config: { contained: true, extraHosts: [] },
-      serviceNames: ["web"],
-      dnsEnabled: false,
-      proxyEnabled: false,
-    });
 
     it("loses its route when it ended before the pass listed it", async () => {
       const { docker, network } = fakeDocker([]);
@@ -564,7 +444,7 @@ describe("containComposeServices", () => {
         replica("on-holder", "exited", { HostConfig: { NetworkMode: "container:holder-1" } }),
       ] as never);
 
-      await pass(docker);
+      await contain(docker);
 
       expect(network.disconnect.mock.calls).toEqual([[{ Container: "replica-1", Force: true }]]);
     });
@@ -578,7 +458,7 @@ describe("containComposeServices", () => {
         vi.mocked(docker.listContainers).mockResolvedValue([before[0], replica("replica-2", "exited")] as never);
       });
 
-      await pass(docker);
+      await contain(docker);
       installFirewall.mockImplementation(async () => undefined);
 
       expect(network.disconnect.mock.calls).toEqual([[{ Container: "replica-2", Force: true }]]);
@@ -589,7 +469,7 @@ describe("containComposeServices", () => {
       vi.mocked(docker.listContainers).mockResolvedValue([replica("replica-1", "running"), replica("replica-2", "exited")] as never);
       installFirewall.mockRejectedValueOnce(new Error("iptables failed"));
 
-      await expect(pass(docker)).rejects.toThrow("egress containment failed for 1 Compose service");
+      await expect(contain(docker)).rejects.toThrow("egress containment failed for 1 Compose service");
       expect(network.disconnect).toHaveBeenCalledWith({ Container: "replica-2", Force: true });
     });
 
@@ -602,8 +482,8 @@ describe("containComposeServices", () => {
       vi.mocked(docker.listContainers).mockResolvedValue([replica("replica-1", "exited")] as never);
       network.disconnect.mockRejectedValue(failure);
 
-      if (goesOn) await pass(docker);
-      else await expect(pass(docker)).rejects.toThrow("daemon busy");
+      if (goesOn) await contain(docker);
+      else await expect(contain(docker)).rejects.toThrow("daemon busy");
     });
   });
 
@@ -611,15 +491,7 @@ describe("containComposeServices", () => {
     const events: string[] = [];
     const { docker } = fakeDocker(events);
     vi.mocked(docker.version).mockResolvedValueOnce({ ApiVersion: "1.47" } as never);
-    await expect(containComposeServices({
-      docker,
-      sessionId: "session-1",
-      sidecarImage: "egress:test",
-      config: { contained: true, extraHosts: [] },
-      serviceNames: ["web"],
-      dnsEnabled: false,
-      proxyEnabled: false,
-    })).rejects.toThrow("API 1.48 or newer");
+    await expect(contain(docker)).rejects.toThrow("API 1.48 or newer");
   });
 
   it("does not require a new engine when there are no Compose services", async () => {
@@ -627,15 +499,7 @@ describe("containComposeServices", () => {
     const { docker } = fakeDocker(events);
     vi.mocked(docker.listContainers).mockResolvedValueOnce([]);
     vi.mocked(docker.version).mockResolvedValueOnce({ ApiVersion: "1.47" } as never);
-    await expect(containComposeServices({
-      docker,
-      sessionId: "session-1",
-      sidecarImage: "egress:test",
-      config: { contained: true, extraHosts: [] },
-      serviceNames: [],
-      dnsEnabled: false,
-      proxyEnabled: false,
-    })).resolves.toBeUndefined();
+    await expect(contain(docker, { serviceNames: [] })).resolves.toBeUndefined();
     expect(docker.version).not.toHaveBeenCalled();
   });
 
@@ -643,15 +507,7 @@ describe("containComposeServices", () => {
     const events: string[] = [];
     const { docker, container } = fakeDocker(events);
     allowSubnets.mockRejectedValueOnce(new Error("subnet rule failed"));
-    await expect(containComposeServices({
-      docker,
-      sessionId: "session-1",
-      sidecarImage: "egress:test",
-      config: { contained: true, extraHosts: [] },
-      serviceNames: ["web"],
-      dnsEnabled: false,
-      proxyEnabled: false,
-    })).rejects.toThrow("egress containment failed for 1 Compose service");
+    await expect(contain(docker)).rejects.toThrow("egress containment failed for 1 Compose service");
     expect(container.stop).toHaveBeenCalledWith({ t: 0 });
   });
 
@@ -659,15 +515,7 @@ describe("containComposeServices", () => {
     const events: string[] = [];
     const { docker, container } = fakeDocker(events);
     container.inspect.mockResolvedValueOnce({ State: { Paused: true } });
-    await expect(containComposeServices({
-      docker,
-      sessionId: "session-1",
-      sidecarImage: "egress:test",
-      config: { contained: true, extraHosts: [] },
-      serviceNames: ["web"],
-      dnsEnabled: true,
-      proxyEnabled: true,
-    })).rejects.toThrow("egress containment failed for 1 Compose service");
+    await expect(contain(docker, { dnsEnabled: true, proxyEnabled: true })).rejects.toThrow("egress containment failed for 1 Compose service");
     expect(container.stop).toHaveBeenCalledWith({ t: 0 });
     expect(container.unpause).toHaveBeenCalled();
   });

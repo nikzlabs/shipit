@@ -75,6 +75,8 @@ interface Fixture {
   changes: string[];
   cb: RecordingCb;
   advance: (ms: number) => void;
+  /** Reports one PR poll and lets the attempt it starts settle. */
+  poll: (mergeable?: PrStatusSummary["mergeable"], head?: string, base?: string) => Promise<void>;
 }
 
 interface RecordingCb extends RebaseAndResolveCb {
@@ -134,6 +136,10 @@ function makeFixture(opts?: {
     changes,
     cb,
     advance: (ms) => { time += ms; },
+    poll: async (mergeable = "conflicting", head = "sha1", base) => {
+      await manager.handleTransition("s1", makeSummary({ mergeable }), "main", head, base);
+      await tick();
+    },
   } as Fixture;
 }
 
@@ -146,8 +152,7 @@ describe("AutoConflictResolveManager", () => {
   beforeEach(() => { fx = makeFixture(); });
 
   it("1. fires once on first conflicting poll when idle + enabled", async () => {
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     expect(fx.cb.calls).toEqual([{ sessionId: "s1", baseBranch: "main", attempt: 1 }]);
   });
 
@@ -155,8 +160,7 @@ describe("AutoConflictResolveManager", () => {
     fx = makeFixture({ cb: recordingCb(() => new Promise(() => { /* never resolve */ })) });
     await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
     await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     expect(fx.cb.count).toBe(1);
     expect(fx.manager.get("s1")?.status).toBe("running");
   });
@@ -188,14 +192,12 @@ describe("AutoConflictResolveManager", () => {
 
   it("docs/338 — does NOT fire while the session is paused, and fires on the next poll once resumed", async () => {
     fx = makeFixture({ paused: true });
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     expect(fx.cb.count).toBe(0);
     expect(fx.manager.get("s1")).toBeUndefined();
 
     fx.setPaused(false);
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     expect(fx.cb.count).toBe(1);
   });
 
@@ -208,49 +210,40 @@ describe("AutoConflictResolveManager", () => {
       },
     });
     fx.setRunner(undefined);
-    const conflicting = () =>
-      fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
 
-    await conflicting();
-    await tick();
+    await fx.poll();
     expect(fx.cb.count).toBe(0);
     expect(fx.manager.get("s1")?.status).not.toBe("running");
     expect(fx.manager.get("s1")?.nextEligibleAt).toBeUndefined();
 
     fx.setRunner(runner);
     fx.setPaused(false);
-    await conflicting();
-    await tick();
+    await fx.poll();
     expect(fx.cb.count).toBe(1);
   });
 
   it("docs/338 req 5 — a conflict resolved while paused ends an exhausted episode, so a resume can fire", async () => {
     fx = makeFixture({ cb: recordingCb(() => ({ outcome: "error", lastError: "boom", didWork: true })) });
-    const poll = (mergeable: PrStatusSummary["mergeable"]) =>
-      fx.manager.handleTransition("s1", makeSummary({ mergeable }), "main", "sha1");
     for (let i = 0; i < 3; i++) {
-      await poll("conflicting");
-      await tick();
+      await fx.poll();
       fx.advance(AUTO_RESOLVE_COOLDOWN_MS + 1);
     }
-    await poll("conflicting");
+    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
     expect(fx.manager.get("s1")?.status).toBe("exhausted");
 
     fx.setPaused(true);
-    await poll("mergeable");
+    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "mergeable" }), "main", "sha1");
     expect(fx.manager.get("s1")).toBeUndefined();
 
     fx.setPaused(false);
-    await poll("conflicting");
-    await tick();
+    await fx.poll();
     expect(fx.cb.count).toBe(4);
   });
 
   it("docs/338 — a resolution seen while paused leaves a running attempt's state for its own result", async () => {
     let settle!: (r: AutoResolveResult) => void;
     fx = makeFixture({ cb: recordingCb(() => new Promise((resolve) => { settle = resolve; })) });
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     expect(fx.manager.get("s1")?.status).toBe("running");
 
     fx.setPaused(true);
@@ -274,24 +267,20 @@ describe("AutoConflictResolveManager", () => {
           : new Promise((resolve) => { settle = resolve; });
       }),
     });
-    const poll = (mergeable: PrStatusSummary["mergeable"]) =>
-      fx.manager.handleTransition("s1", makeSummary({ mergeable }), "main", "sha1");
     for (let i = 0; i < MAX_AUTO_RESOLVE_ATTEMPTS; i++) {
-      await poll("conflicting");
-      await tick();
+      await fx.poll();
       fx.advance(AUTO_RESOLVE_COOLDOWN_MS + 1);
     }
     expect(fx.manager.get("s1")?.status).toBe("running");
 
     fx.setPaused(true);
-    await poll("mergeable");
+    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "mergeable" }), "main", "sha1");
     settle({ outcome: "error", lastError: "boom", didWork: true });
     await tick();
     expect(fx.manager.get("s1")?.status).not.toBe("exhausted");
 
     fx.setPaused(false);
-    await poll("conflicting");
-    await tick();
+    await fx.poll();
     expect(fx.cb.count).toBe(MAX_AUTO_RESOLVE_ATTEMPTS + 1);
   });
 
@@ -346,12 +335,10 @@ describe("AutoConflictResolveManager", () => {
 
   it("7. head SHA change resets attempt counter", async () => {
     fx = makeFixture({ cb: recordingCb(() => ({ outcome: "error", lastError: "boom", didWork: true })) });
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     expect(fx.manager.get("s1")?.attemptCount).toBe(1);
     fx.advance(AUTO_RESOLVE_COOLDOWN_MS + 1);
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha2");
-    await tick();
+    await fx.poll("conflicting", "sha2");
     expect(fx.manager.get("s1")?.attemptCount).toBe(1);
     expect(fx.manager.get("s1")?.lastHeadSha).toBe("sha2");
   });
@@ -359,29 +346,24 @@ describe("AutoConflictResolveManager", () => {
   it("8. three errored attempts → exhausted; subsequent polls do not fire", async () => {
     fx = makeFixture({ cb: recordingCb(() => ({ outcome: "error", lastError: "boom", didWork: true })) });
     for (let i = 0; i < MAX_AUTO_RESOLVE_ATTEMPTS; i++) {
-      await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-      await tick();
+      await fx.poll();
       fx.advance(AUTO_RESOLVE_COOLDOWN_MS + 1);
     }
     expect(fx.cb.count).toBe(MAX_AUTO_RESOLVE_ATTEMPTS);
     expect(fx.manager.get("s1")?.status).toBe("exhausted");
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     expect(fx.cb.count).toBe(MAX_AUTO_RESOLVE_ATTEMPTS);
   });
 
   it("9. cooldown blocks then expires — sticky conflict re-fires without edge transition", async () => {
     fx = makeFixture({ cb: recordingCb(() => ({ outcome: "error", lastError: "boom", didWork: true })) });
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     expect(fx.cb.count).toBe(1);
     fx.advance(AUTO_RESOLVE_COOLDOWN_MS - 1);
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     expect(fx.cb.count).toBe(1);
     fx.advance(2);
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     expect(fx.cb.count).toBe(2);
   });
 
@@ -401,26 +383,21 @@ describe("AutoConflictResolveManager", () => {
 
   it("11. resetForUserActivity clears budget; next poll fires immediately", async () => {
     fx = makeFixture({ cb: recordingCb(() => ({ outcome: "error", lastError: "boom", didWork: true })) });
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     fx.advance(AUTO_RESOLVE_COOLDOWN_MS + 1);
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
+    await fx.poll();
     expect(fx.cb.count).toBe(2);
     fx.manager.resetForUserActivity("s1");
     expect(fx.manager.get("s1")?.attemptCount).toBe(0);
     expect(fx.manager.get("s1")?.nextEligibleAt).toBeUndefined();
     expect(fx.manager.get("s1")?.lastError).toBeUndefined();
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     expect(fx.cb.count).toBe(3);
   });
 
   it("12. delete clears both maps; later transitions behave first-seen", async () => {
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     expect(fx.manager.get("s1")).toBeDefined();
     fx.manager.delete("s1");
     expect(fx.manager.get("s1")).toBeUndefined();
@@ -429,8 +406,7 @@ describe("AutoConflictResolveManager", () => {
 
   it("13. deferred writeBack leaves attemptCount unchanged", async () => {
     fx = makeFixture({ cb: recordingCb(() => ({ outcome: "deferred", lastError: "dirty_tree", didWork: false })) });
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     expect(fx.manager.get("s1")?.attemptCount).toBe(0);
     expect(fx.manager.get("s1")?.status).toBe("deferred");
     expect(fx.manager.get("s1")?.nextEligibleAt).toBeDefined();
@@ -438,8 +414,7 @@ describe("AutoConflictResolveManager", () => {
 
   it("14. success with forcePushed=false records lease cooldown, status idle, no exhaustion", async () => {
     fx = makeFixture({ cb: recordingCb(() => ({ outcome: "success", forcePushed: false, didWork: true })) });
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     const s = fx.manager.get("s1")!;
     expect(s.attemptCount).toBe(1);
     expect(s.status).toBe("idle");
@@ -453,8 +428,7 @@ describe("AutoConflictResolveManager", () => {
   it("15. exhausted envelope carries lastError", async () => {
     fx = makeFixture({ cb: recordingCb(() => ({ outcome: "error", lastError: "boom", didWork: true })) });
     for (let i = 0; i < MAX_AUTO_RESOLVE_ATTEMPTS; i++) {
-      await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-      await tick();
+      await fx.poll();
       fx.advance(AUTO_RESOLVE_COOLDOWN_MS + 1);
     }
     const emits = fx.runner!.emitted.filter((m: unknown) => (m as { type?: string }).type === "auto_resolve_result") as { outcome: string; lastError?: string; attempt: number }[];
@@ -471,29 +445,25 @@ describe("AutoConflictResolveManager", () => {
     expect(fx.cb.count).toBe(0);
     expect(fx.manager.get("s1")).toBeUndefined();
     fx.setEnabled(true);
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     expect(fx.cb.count).toBe(1);
   });
 
   it("17. toggle off then on preserves cooldown across the toggle", async () => {
     fx = makeFixture({ cb: recordingCb(() => ({ outcome: "error", lastError: "boom", didWork: true })) });
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     expect(fx.manager.get("s1")?.nextEligibleAt).toBeDefined();
     fx.setEnabled(false);
     fx.setEnabled(true);
     fx.advance(AUTO_RESOLVE_COOLDOWN_MS - 1);
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     expect(fx.cb.count).toBe(1);
   });
 
   it("18. cache snapshot read happens before cache write (regression for earlier algorithm bug)", async () => {
     await fx.manager.handleTransition("s1", makeSummary({ mergeable: "mergeable" }), "main", "sha1");
     expect(fx.manager.getLastKnownMergeable("s1")).toBeUndefined();
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     expect(fx.manager.getLastKnownMergeable("s1")).toBe("conflicting");
     await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
     expect(fx.manager.getLastKnownMergeable("s1")).toBe("conflicting");
@@ -508,8 +478,7 @@ describe("AutoConflictResolveManager", () => {
     };
     fx.setRunner(runner);
     runner.on("idle", () => { void fx.manager.onRunnerIdle("s1"); });
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     expect(fx.cb.count).toBe(1);
   });
 
@@ -519,8 +488,7 @@ describe("AutoConflictResolveManager", () => {
     it("an identical deferral repeated on every retry is terminated every time", async () => {
       fx = makeFixture({ cb: recordingCb(() => ({ outcome: "deferred", lastError: "dirty_tree", didWork: false })) });
       for (let i = 0; i < 3; i++) {
-        await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-        await tick();
+        await fx.poll();
         expect(types().at(-1)).toBe("auto_resolve_result");
         fx.advance(AUTO_RESOLVE_DEFERRED_COOLDOWN_MS + 1);
       }
@@ -554,15 +522,13 @@ describe("AutoConflictResolveManager", () => {
 
     it("adds nothing when the flow already ended the banner with rebase_complete", async () => {
       fx = makeFixture({ cb: recordingCb(() => ({ outcome: "deferred", didWork: false, suppressEmit: true })) });
-      await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-      await tick();
+      await fx.poll();
       expect(types()).toEqual(["auto_resolve_started"]);
     });
   });
 
   it("settle: a successful force-push opens a settle window (settleUntil + cooldown set)", async () => {
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     const s = fx.manager.get("s1")!;
     expect(s.attemptCount).toBe(1);
     expect(s.status).toBe("idle");
@@ -571,20 +537,17 @@ describe("AutoConflictResolveManager", () => {
   });
 
   it("settle: stale `conflicting` on the freshly-pushed SHA does NOT re-fire within the window (budget preserved)", async () => {
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     expect(fx.cb.count).toBe(1);
     fx.advance(AUTO_RESOLVE_SETTLE_MS - 1);
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha2");
-    await tick();
+    await fx.poll("conflicting", "sha2");
     expect(fx.cb.count).toBe(1);
     expect(fx.manager.get("s1")?.attemptCount).toBe(1);
     expect(fx.manager.get("s1")?.lastHeadSha).toBe("sha2");
   });
 
   it("settle: verdict that recomputes to mergeable within the window drops state (no spin)", async () => {
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     fx.advance(1000);
     await fx.manager.handleTransition("s1", makeSummary({ mergeable: "mergeable" }), "main", "sha2");
     expect(fx.manager.get("s1")).toBeUndefined();
@@ -592,42 +555,34 @@ describe("AutoConflictResolveManager", () => {
   });
 
   it("settle: stale conflicting on the pushed head stays suppressed after the window", async () => {
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1", "base1");
-    await tick();
+    await fx.poll("conflicting", "sha1", "base1");
     expect(fx.cb.count).toBe(1);
     fx.advance(AUTO_RESOLVE_SETTLE_MS - 1);
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha2", "base1");
-    await tick();
+    await fx.poll("conflicting", "sha2", "base1");
     expect(fx.cb.count).toBe(1);
     fx.advance(2);
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha2", "base1");
-    await tick();
+    await fx.poll("conflicting", "sha2", "base1");
     expect(fx.cb.count).toBe(1);
     expect(fx.manager.get("s1")?.attemptCount).toBe(1);
   });
 
   it("settle: a pushed head can retry when the base branch moved", async () => {
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1", "base1");
-    await tick();
+    await fx.poll("conflicting", "sha1", "base1");
     expect(fx.cb.count).toBe(1);
     fx.advance(AUTO_RESOLVE_SETTLE_MS - 1);
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha2", "base1");
-    await tick();
+    await fx.poll("conflicting", "sha2", "base1");
     expect(fx.cb.count).toBe(1);
     fx.advance(2);
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha2", "base2");
-    await tick();
+    await fx.poll("conflicting", "sha2", "base2");
     expect(fx.cb.count).toBe(2);
   });
 
   it("settle: a genuinely-new external head outside the window still resets the budget", async () => {
     fx = makeFixture({ cb: recordingCb(() => ({ outcome: "error", lastError: "boom", didWork: true })) });
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     expect(fx.manager.get("s1")?.attemptCount).toBe(1);
     expect(fx.manager.get("s1")?.settleUntil).toBeUndefined();
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha2");
-    await tick();
+    await fx.poll("conflicting", "sha2");
     expect(fx.manager.get("s1")?.attemptCount).toBe(1);
     expect(fx.manager.get("s1")?.lastHeadSha).toBe("sha2");
   });
@@ -635,73 +590,52 @@ describe("AutoConflictResolveManager", () => {
   it("settle: another person's push inside the window is not taken for ours", async () => {
     let result: AutoResolveResult = { outcome: "error", lastError: "boom", didWork: true };
     fx = makeFixture({ cb: recordingCb(() => result) });
-    const poll = (head: string) =>
-      fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", head, "base1");
     for (let i = 1; i <= MAX_AUTO_RESOLVE_ATTEMPTS; i++) {
       if (i === MAX_AUTO_RESOLVE_ATTEMPTS) result = PUSHED;
-      await poll("sha1");
-      await tick();
+      await fx.poll("conflicting", "sha1", "base1");
       if (i < MAX_AUTO_RESOLVE_ATTEMPTS) fx.advance(AUTO_RESOLVE_COOLDOWN_MS + 1);
     }
     expect(fx.cb.count).toBe(MAX_AUTO_RESOLVE_ATTEMPTS);
 
-    await poll("sha-theirs");
-    await tick();
+    await fx.poll("conflicting", "sha-theirs", "base1");
     expect(fx.cb.count).toBe(MAX_AUTO_RESOLVE_ATTEMPTS);
     fx.advance(AUTO_RESOLVE_SETTLE_MS + 1);
-    await poll("sha-theirs");
-    await tick();
+    await fx.poll("conflicting", "sha-theirs", "base1");
     expect(fx.cb.count).toBe(MAX_AUTO_RESOLVE_ATTEMPTS + 1);
     expect(fx.manager.get("s1")?.attemptCount).toBe(1);
   });
 
   it("settle: a base that moved before the first poll of the pushed head is not taken for the settled one", async () => {
-    const poll = (head: string, base: string) =>
-      fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", head, base);
-    await poll("sha1", "base1");
-    await tick();
-    await poll("sha2", "base2");
-    await tick();
+    await fx.poll("conflicting", "sha1", "base1");
+    await fx.poll("conflicting", "sha2", "base2");
     expect(fx.cb.count).toBe(1);
     fx.advance(AUTO_RESOLVE_SETTLE_MS + 1);
-    await poll("sha2", "base2");
-    await tick();
+    await fx.poll("conflicting", "sha2", "base2");
     expect(fx.cb.count).toBe(2);
   });
 
   it("settle: a poll that still reports the base from before the push does not re-fire", async () => {
-    const poll = (head: string, base: string) =>
-      fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", head, base);
-    await poll("sha1", "base0");
-    await tick();
-    await poll("sha2", "base0");
-    await tick();
+    await fx.poll("conflicting", "sha1", "base0");
+    await fx.poll("conflicting", "sha2", "base0");
     fx.advance(AUTO_RESOLVE_SETTLE_MS + 1);
-    await poll("sha2", "base1");
-    await tick();
+    await fx.poll("conflicting", "sha2", "base1");
     expect(fx.cb.count).toBe(1);
     expect(fx.manager.get("s1")?.attemptCount).toBe(1);
   });
 
   it("settle: without a known base the pushed head is not suppressed for ever", async () => {
     fx = makeFixture({ cb: recordingCb(() => ({ ...PUSHED, pushedBaseSha: null })) });
-    const poll = () =>
-      fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha2", "base2");
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1", "base1");
-    await tick();
-    await poll();
+    await fx.poll("conflicting", "sha1", "base1");
+    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha2", "base2");
     fx.advance(AUTO_RESOLVE_SETTLE_MS + 1);
-    await poll();
-    await tick();
+    await fx.poll("conflicting", "sha2", "base2");
     expect(fx.cb.count).toBe(2);
   });
 
   it("settle: the pushed head is known as ours when its first poll comes after the window", async () => {
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1", "base1");
-    await tick();
+    await fx.poll("conflicting", "sha1", "base1");
     fx.advance(AUTO_RESOLVE_SETTLE_MS + 1);
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha2", "base1");
-    await tick();
+    await fx.poll("conflicting", "sha2", "base1");
     expect(fx.cb.count).toBe(1);
     expect(fx.manager.get("s1")?.attemptCount).toBe(1);
   });
@@ -818,8 +752,7 @@ describe("AutoConflictResolveManager", () => {
   });
 
   it("settle: resetForUserActivity clears the settle window", async () => {
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    await tick();
+    await fx.poll();
     expect(fx.manager.get("s1")?.settleUntil).toBeDefined();
     fx.manager.resetForUserActivity("s1");
     expect(fx.manager.get("s1")?.settleUntil).toBeUndefined();
@@ -843,8 +776,7 @@ describe("AutoConflictResolveManager", () => {
     it("does not retry on the transient deferred cooldown", async () => {
       fx = backgroundWorkFixture();
       fx.runner!.setBackgroundWork(["npm test"]);
-      await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-      await tick();
+      await fx.poll();
       expect(fx.cb.count).toBe(1);
 
       // The cadence that produced 55 attempts: one poll per deferred cooldown.
@@ -852,8 +784,7 @@ describe("AutoConflictResolveManager", () => {
       let elapsed = 0;
       for (; elapsed + step < AUTO_RESOLVE_BACKGROUND_WORK_COOLDOWN_MS; elapsed += step) {
         fx.advance(step);
-        await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-        await tick();
+        await fx.poll();
       }
       // Guard the guard: a window this loop cannot reach into would prove nothing.
       expect(elapsed).toBeGreaterThan(AUTO_RESOLVE_DEFERRED_COOLDOWN_MS * 10);
@@ -863,11 +794,9 @@ describe("AutoConflictResolveManager", () => {
     it("retries once the long cooldown expires — the wait is a rate bound, not a surrender", async () => {
       fx = backgroundWorkFixture();
       fx.runner!.setBackgroundWork(["npm test"]);
-      await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-      await tick();
+      await fx.poll();
       fx.advance(AUTO_RESOLVE_BACKGROUND_WORK_COOLDOWN_MS + 1);
-      await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-      await tick();
+      await fx.poll();
       expect(fx.cb.count).toBe(2);
     });
 
@@ -875,8 +804,7 @@ describe("AutoConflictResolveManager", () => {
       fx = backgroundWorkFixture();
       const runner = fx.runner!;
       runner.setBackgroundWork(["npm test"]);
-      await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-      await tick();
+      await fx.poll();
       expect(fx.cb.count).toBe(1);
 
       runner.setBackgroundWork([]);
@@ -888,8 +816,7 @@ describe("AutoConflictResolveManager", () => {
     it("an idle runner still holding the work waits out the cooldown", async () => {
       fx = backgroundWorkFixture();
       fx.runner!.setBackgroundWork(["npm test"]);
-      await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-      await tick();
+      await fx.poll();
 
       await fx.manager.onRunnerIdle("s1");
       await tick();
@@ -907,8 +834,7 @@ describe("AutoConflictResolveManager", () => {
       });
       const runner = fx.runner!;
       runner.setBackgroundWork(["npm test"]);
-      await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-      await tick();
+      await fx.poll();
 
       runner.setBackgroundWork([]);
       await fx.manager.onRunnerIdle("s1");
@@ -923,11 +849,9 @@ describe("AutoConflictResolveManager", () => {
 
     it("leaves an ordinary deferral on the transient cooldown", async () => {
       fx = makeFixture({ cb: recordingCb(() => ({ outcome: "deferred", lastError: "dirty_tree", didWork: false })) });
-      await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-      await tick();
+      await fx.poll();
       fx.advance(AUTO_RESOLVE_DEFERRED_COOLDOWN_MS + 1);
-      await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-      await tick();
+      await fx.poll();
       expect(fx.cb.count).toBe(2);
     });
   });
@@ -950,9 +874,9 @@ describe("AutoConflictResolveManager", () => {
 });
 
 describe("AutoConflictResolveManager — a question holds it (docs/322)", () => {
-  function heldManager() {
-    const state = { awaiting: true };
-    const runner = makeRunner(false);
+  function heldManager({ awaiting = true, running = false } = {}) {
+    const state = { awaiting };
+    const runner = makeRunner(running);
     const received: { byUser?: boolean }[] = [];
     const cb: RebaseAndResolveCb = async (_s, _b, opts) => {
       received.push(opts ?? {});
@@ -968,7 +892,7 @@ describe("AutoConflictResolveManager — a question holds it (docs/322)", () => 
       undefined,
       () => state.awaiting,
     );
-    return { manager, state, received };
+    return { manager, state, runner, received };
   }
 
   it("defers the automatic attempt while the agent waits for an answer", async () => {
@@ -980,22 +904,7 @@ describe("AutoConflictResolveManager — a question holds it (docs/322)", () => 
   });
 
   it("a Retry that had to wait for a running turn is still the user's when it fires (req 6)", async () => {
-    const state = { awaiting: false };
-    const runner = makeRunner(true);
-    const received: { byUser?: boolean }[] = [];
-    const manager = new AutoConflictResolveManager(
-      () => {},
-      () => runner as unknown as SessionRunnerInterface,
-      () => true,
-      async (_s, _b, opts) => {
-        received.push(opts ?? {});
-        return PUSHED;
-      },
-      () => 1_000_000,
-      undefined,
-      undefined,
-      () => state.awaiting,
-    );
+    const { manager, state, runner, received } = heldManager({ awaiting: false, running: true });
 
     await manager.handleTransition(
       "s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1", undefined, { byUser: true },

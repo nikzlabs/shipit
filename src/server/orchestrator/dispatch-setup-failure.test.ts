@@ -323,11 +323,7 @@ describe("a merge-watch delivery whose dispatch dies at setup reaches delivery-f
 
     sessionManager.track("s1", "Chained work", "/tmp/s1");
 
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = makeRunner();
     const setupDeps = {
       ...makeDispatchTurnDeps([], []).deps,
       agentFactory: () => { throw new Error("worker unreachable"); },

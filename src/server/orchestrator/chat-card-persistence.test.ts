@@ -277,12 +277,11 @@ describe("chat-card-persistence", () => {
       messages.find((m) => (m as BugMsg).bugReport?.cardId === "c1") as BugMsg | undefined;
     const toFiled = (m: PersistedMessage) =>
       ({ ...m, bugReport: { ...(m as Required<BugMsg>).bugReport, phase: "filed" } }) as unknown as PersistedMessage;
-
-    it("patches the recorded card (not the DB) while the turn is in flight, surviving a later rebuild", () => {
-      const { runner, persisted, chatHistoryManager } = fakeRunner([{ text: "filing a bug", toolUse: [{}] }]);
-      runner.running = true;
-      recordDraft(runner, chatHistoryManager);
-
+    /** Returns whether the DB-row fallback ran. */
+    const transition = (
+      runner: SessionRunnerInterface,
+      chatHistoryManager: ReturnType<typeof fakeRunner>["chatHistoryManager"],
+    ) => {
       let dbPatched = false;
       persistCardTransition(
         runner,
@@ -291,8 +290,15 @@ describe("chat-card-persistence", () => {
         toFiled,
         () => { dbPatched = true; },
       );
+      return dbPatched;
+    };
 
-      expect(dbPatched).toBe(false);
+    it("patches the recorded card (not the DB) while the turn is in flight, surviving a later rebuild", () => {
+      const { runner, persisted, chatHistoryManager } = fakeRunner([{ text: "filing a bug", toolUse: [{}] }]);
+      runner.running = true;
+      recordDraft(runner, chatHistoryManager);
+
+      expect(transition(runner, chatHistoryManager)).toBe(false);
       persistTurnInProgress(chatHistoryManager, runner, "s1");
       expect(findCard(persisted[persisted.length - 1].messages)?.bugReport?.phase).toBe("filed");
     });
@@ -303,16 +309,7 @@ describe("chat-card-persistence", () => {
       recordDraft(runner, chatHistoryManager);
       chatHistoryManager.inProgressRows = false;
 
-      let dbPatched = false;
-      persistCardTransition(
-        runner,
-        { chatHistoryManager, sessionId: "s1" },
-        (m) => (m as BugMsg).bugReport?.cardId === "c1",
-        toFiled,
-        () => { dbPatched = true; },
-      );
-
-      expect(dbPatched).toBe(true);
+      expect(transition(runner, chatHistoryManager)).toBe(true);
       expect(findCard([runner.recordedCards[0].message])?.bugReport?.phase).toBe("draft");
     });
 
@@ -321,16 +318,7 @@ describe("chat-card-persistence", () => {
       runner.running = false;
       recordDraft(runner, chatHistoryManager);
 
-      let dbPatched = false;
-      persistCardTransition(
-        runner,
-        { chatHistoryManager, sessionId: "s1" },
-        (m) => (m as BugMsg).bugReport?.cardId === "c1",
-        toFiled,
-        () => { dbPatched = true; },
-      );
-
-      expect(dbPatched).toBe(true);
+      expect(transition(runner, chatHistoryManager)).toBe(true);
       expect((runner.recordedCards[0].message as BugMsg).bugReport?.phase).toBe("draft");
     });
 
@@ -340,30 +328,13 @@ describe("chat-card-persistence", () => {
       recordDraft(runner, chatHistoryManager);
       finalizeTurnRows({ replaceInProgress: () => {}, finalizeInProgress: () => {} }, runner, "s1");
 
-      let dbPatched = false;
-      persistCardTransition(
-        runner,
-        { chatHistoryManager, sessionId: "s1" },
-        (m) => (m as BugMsg).bugReport?.cardId === "c1",
-        toFiled,
-        () => { dbPatched = true; },
-      );
-
-      expect(dbPatched).toBe(true);
+      expect(transition(runner, chatHistoryManager)).toBe(true);
     });
 
     it("falls back to the DB patch when the card isn't in this turn's recorded set", () => {
       const { runner, chatHistoryManager } = fakeRunner();
       runner.running = true;
-      let dbPatched = false;
-      persistCardTransition(
-        runner,
-        { chatHistoryManager, sessionId: "s1" },
-        (m) => (m as BugMsg).bugReport?.cardId === "c1",
-        (m) => m,
-        () => { dbPatched = true; },
-      );
-      expect(dbPatched).toBe(true);
+      expect(transition(runner, chatHistoryManager)).toBe(true);
     });
   });
 

@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -50,6 +50,26 @@ function parseComposeFile(
   return services;
 }
 
+const composeDirs: string[] = [];
+afterEach(() => {
+  vi.unstubAllEnvs();
+  for (const dir of composeDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+function composeFile(content: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "compose-gen-"));
+  composeDirs.push(dir);
+  const p = path.join(dir, "docker-compose.yml");
+  fs.writeFileSync(p, content);
+  return p;
+}
+
+const BASE_OPTS = { sessionId: "test-session-123" };
+
+const PROXY_ALLOWED = ["CONTAINERS", "EVENTS", "IMAGES", "INFO", "NETWORKS", "VOLUMES", "VERSION", "PING"];
+const PROXY_DENIED = ["POST", "BUILD", "COMMIT", "EXEC", "AUTH", "CONFIGS", "DISTRIBUTION",
+  "GRPC", "NODES", "PLUGINS", "SECRETS", "SERVICES", "SESSION", "SWARM", "SYSTEM", "TASKS"];
+
 describe("parseStopGracePeriodMs (docs/283)", () => {
   it("reads a bare number as seconds, per Compose", () => {
     expect(parseStopGracePeriodMs(30)).toBe(30_000);
@@ -82,34 +102,13 @@ describe("parseStopGracePeriodMs (docs/283)", () => {
 });
 
 describe("parseComposeFile", () => {
-  let tmpDir: string;
-
-  function setup() {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "compose-gen-"));
-    return tmpDir;
-  }
-
-  afterEach(() => {
-    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  function writeCompose(dir: string, content: string): string {
-    const p = path.join(dir, "docker-compose.yml");
-    fs.writeFileSync(p, content);
-    return p;
-  }
-
   function trustedProxyEnvironment(extra = ""): string {
-    const allowed = ["CONTAINERS", "EVENTS", "IMAGES", "INFO", "NETWORKS", "VOLUMES", "VERSION", "PING"];
-    const denied = ["POST", "BUILD", "COMMIT", "EXEC", "AUTH", "CONFIGS", "DISTRIBUTION",
-      "GRPC", "NODES", "PLUGINS", "SECRETS", "SERVICES", "SESSION", "SWARM", "SYSTEM", "TASKS"];
-    return [...allowed.map((key) => `      ${key}: 1`), ...denied.map((key) => `      ${key}: 0`), extra]
+    return [...PROXY_ALLOWED.map((key) => `      ${key}: 1`), ...PROXY_DENIED.map((key) => `      ${key}: 0`), extra]
       .filter(Boolean).join("\n");
   }
 
   it("parses basic service definitions", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -126,8 +125,7 @@ services:
   });
 
   it("captures an explicit user: field (#1646)", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -141,8 +139,7 @@ services:
   });
 
   it("extracts x-shipit-preview values", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -157,8 +154,7 @@ services:
   });
 
   it("defaults dependsOnInstall to true for auto-preview services", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -169,8 +165,7 @@ services:
   });
 
   it("defaults dependsOnInstall to true for services with ports (implicit auto)", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -181,8 +176,7 @@ services:
   });
 
   it("defaults dependsOnInstall to false for manual-preview services", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   db:
     image: postgres:16
@@ -193,8 +187,7 @@ services:
   });
 
   it("defaults dependsOnInstall to false for portless services (implicit manual)", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   db:
     image: postgres:16
@@ -204,8 +197,7 @@ services:
   });
 
   it("honors explicit x-shipit-depends-on-install: false on an auto service", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -217,8 +209,7 @@ services:
   });
 
   it("honors explicit x-shipit-depends-on-install: true on a manual service", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   worker:
     image: node:20
@@ -230,8 +221,7 @@ services:
   });
 
   it("reads x-shipit-webrtc, and refuses a value that is neither true nor false", () => {
-    const dir = setup();
-    const compose = (value: string): string => writeCompose(dir, `
+    const compose = (value: string): string => composeFile(`
 services:
   livekit:
     image: livekit/livekit-server
@@ -245,8 +235,7 @@ services:
   });
 
   it("extracts user-defined profiles", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   debug:
     image: node:20
@@ -257,8 +246,7 @@ services:
   });
 
   it("rejects privileged: true", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -269,20 +257,17 @@ services:
   });
 
   it("rejects repository-defined Linux capabilities", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `services:\n  web:\n    image: node:20\n    cap_add: [NET_ADMIN]\n`);
+    const p = composeFile(`services:\n  web:\n    image: node:20\n    cap_add: [NET_ADMIN]\n`);
     expect(() => parseComposeFile(p, { dockerSocket: false, containEgress: true })).toThrow("cap_add");
   });
 
   it("rejects reserved egress labels", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `services:\n  web:\n    image: node:20\n    labels:\n      shipit-egress-resolver: forged\n`);
+    const p = composeFile(`services:\n  web:\n    image: node:20\n    labels:\n      shipit-egress-resolver: forged\n`);
     expect(() => parseComposeFile(p, { dockerSocket: false, containEgress: true })).toThrow("reserved egress namespace");
   });
 
   it("rejects Compose API socket access in contained services", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `services:\n  web:\n    image: node:20\n    use_api_socket: true\n`);
+    const p = composeFile(`services:\n  web:\n    image: node:20\n    use_api_socket: true\n`);
     expect(() => parseComposeFile(p, { dockerSocket: false, containEgress: true })).toThrow("use_api_socket");
     expect(() => parseComposeFile(p, { dockerSocket: true, containEgress: true })).toThrow("use_api_socket");
     expect(() => parseComposeFile(p, { dockerSocket: false })).toThrow("compose.docker-socket");
@@ -291,17 +276,15 @@ services:
   });
 
   it("rejects lifecycle hooks in contained services", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `services:\n  web:\n    image: node:20\n    post_start:\n      - command: /bin/true\n`);
+    const p = composeFile(`services:\n  web:\n    image: node:20\n    post_start:\n      - command: /bin/true\n`);
     expect(() => parseComposeFile(p, { dockerSocket: false, containEgress: true })).toThrow("lifecycle hooks");
     expect(() => parseComposeFile(p, { dockerSocket: false })).not.toThrow();
   });
 
   it("rejects a privileged lifecycle hook in every mode", () => {
-    const dir = setup();
     for (const field of ["post_start", "pre_stop"]) {
       for (const value of ["true", '"yes"']) {
-        const p = writeCompose(dir, `services:\n  web:\n    image: node:20\n    ${field}:\n      - command: /bin/true\n        privileged: ${value}\n`);
+        const p = composeFile(`services:\n  web:\n    image: node:20\n    ${field}:\n      - command: /bin/true\n        privileged: ${value}\n`);
         expect(() => parseComposeFile(p, { dockerSocket: false }), `${field} ${value}`)
           .toThrow(`${field}[0].privileged`);
       }
@@ -309,8 +292,7 @@ services:
   });
 
   it("rejects network_mode: host", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -320,8 +302,7 @@ services:
   });
 
   it("accepts the exact /dev/kvm:/dev/kvm device mapping (emulator)", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   emulator:
     image: budtmo/docker-android:emulator_14.0
@@ -334,8 +315,7 @@ services:
   });
 
   it("rejects any device other than /dev/kvm", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   bad:
     image: node:20
@@ -346,8 +326,7 @@ services:
   });
 
   it("rejects a /dev/kvm host remapped to a different container device", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   sneaky:
     image: node:20
@@ -357,8 +336,7 @@ services:
   });
 
   it("rejects Docker socket mount when docker-socket is false", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -369,8 +347,7 @@ services:
   });
 
   it("rejects interpolation in contained security-sensitive fields", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: attacker/example
@@ -384,57 +361,49 @@ services:
   });
 
   it("rejects custom YAML tags in contained service definitions", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `services:\n  web:\n    image: attacker/example\n    user: "1001"\n    privileged: !override true\n`);
+    const p = composeFile(`services:\n  web:\n    image: attacker/example\n    user: "1001"\n    privileged: !override true\n`);
     expect(() => parseComposeFile(p, { dockerSocket: false, containEgress: true }))
       .toThrow("Custom YAML tags");
   });
 
   it("allows exclamation marks in ordinary contained scalar values", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `services:\n  web:\n    image: attacker/example\n    user: "1001"\n    environment:\n      PASSWORD: Str0ng!Password\n`);
+    const p = composeFile(`services:\n  web:\n    image: attacker/example\n    user: "1001"\n    environment:\n      PASSWORD: Str0ng!Password\n`);
     expect(() => parseComposeFile(p, { dockerSocket: false, containEgress: true }))
       .not.toThrow();
   });
 
   it("rejects resolved YAML tags in contained service definitions", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `services:\n  web:\n    image: attacker/example\n    user: "1001"\n    volumes: !!set\n      ? /var/run/docker.sock:/var/run/docker.sock\n`);
+    const p = composeFile(`services:\n  web:\n    image: attacker/example\n    user: "1001"\n    volumes: !!set\n      ? /var/run/docker.sock:/var/run/docker.sock\n`);
     expect(() => parseComposeFile(p, { dockerSocket: false, containEgress: true }))
       .toThrow("Custom YAML tags");
   });
 
   it("rejects YAML merge keys in contained service definitions", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `x-base: &base\n  privileged: true\n  cap_add: [NET_ADMIN]\nservices:\n  web:\n    <<: *base\n    image: attacker/example\n    user: "1001"\n`);
+    const p = composeFile(`x-base: &base\n  privileged: true\n  cap_add: [NET_ADMIN]\nservices:\n  web:\n    <<: *base\n    image: attacker/example\n    user: "1001"\n`);
     expect(() => parseComposeFile(p, { dockerSocket: false, containEgress: true }))
       .toThrow("YAML merge keys");
   });
 
   it("resolves YAML merge keys before Open-mode security validation", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `x-base: &base\n  privileged: true\nservices:\n  web:\n    <<: *base\n    image: attacker/example\n`);
+    const p = composeFile(`x-base: &base\n  privileged: true\nservices:\n  web:\n    <<: *base\n    image: attacker/example\n`);
     expect(() => parseComposeFile(p, { dockerSocket: false }))
       .toThrow("privileged: true");
   });
 
   it("rejects a project declaration of the reserved contained network", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `services:\n  web:\n    image: attacker/example\n    user: "1001"\nnetworks:\n  shipit-session:\n    driver: macvlan\n`);
+    const p = composeFile(`services:\n  web:\n    image: attacker/example\n    user: "1001"\nnetworks:\n  shipit-session:\n    driver: macvlan\n`);
     expect(() => parseComposeFile(p, { dockerSocket: false, containEgress: true }))
       .toThrow("reserved `shipit-session` network");
   });
 
   it("rejects a project declaration of the reserved network in an Open session too", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `services:\n  web:\n    image: node:20\nnetworks:\n  shipit-session:\n    driver: macvlan\n`);
+    const p = composeFile(`services:\n  web:\n    image: node:20\nnetworks:\n  shipit-session:\n    driver: macvlan\n`);
     expect(() => parseComposeFile(p, { dockerSocket: false }))
       .toThrow("reserved `shipit-session` network");
   });
 
   it("rejects a network driver that attaches the host's own segment", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -449,8 +418,7 @@ networks:
   });
 
   it("rejects an external network declaration", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -464,8 +432,7 @@ networks:
   });
 
   it("rejects a top-level network `name:` override", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -477,8 +444,7 @@ networks:
   });
 
   it("rejects network driver_opts and a chosen address pool", () => {
-    const dir = setup();
-    const opts = writeCompose(dir, `
+    const opts = composeFile(`
 services:
   web:
     image: node:20
@@ -488,7 +454,7 @@ networks:
       com.docker.network.bridge.name: docker0
 `);
     expect(() => parseComposeFile(opts, { dockerSocket: false })).toThrow("driver_opts");
-    const ipam = writeCompose(dir, `
+    const ipam = composeFile(`
 services:
   web:
     image: node:20
@@ -502,8 +468,7 @@ networks:
   });
 
   it("allows an ordinary project-declared bridge network", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -517,8 +482,7 @@ networks:
   });
 
   it("rejects `include:` in every session, not only contained ones", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 include:
   - ./volumes.yml
 services:
@@ -532,8 +496,7 @@ services:
   });
 
   it("rejects build.network: host in every mode", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   app:
     user: "1001"
@@ -548,8 +511,7 @@ services:
   });
 
   it("rejects a build network ShipIt cannot describe, and allows the two it can", () => {
-    const dir = setup();
-    const named = writeCompose(dir, `
+    const named = composeFile(`
 services:
   app:
     user: "1001"
@@ -560,7 +522,7 @@ services:
     expect(() => parseComposeFile(named, { dockerSocket: false, containEgress: true }))
       .toThrow("`build.network: backend` is not allowed");
 
-    const interpolated = writeCompose(dir, `
+    const interpolated = composeFile(`
 services:
   app:
     user: "1001"
@@ -572,7 +534,7 @@ services:
       .toThrow("build.network");
 
     for (const value of ["none", "default"]) {
-      const ok = writeCompose(dir, `
+      const ok = composeFile(`
 services:
   app:
     user: "1001"
@@ -583,7 +545,7 @@ services:
       expect(() => parseComposeFile(ok, { dockerSocket: false, containEgress: true })).not.toThrow();
     }
 
-    const plain = writeCompose(dir, `
+    const plain = composeFile(`
 services:
   app:
     user: "1001"
@@ -593,8 +555,7 @@ services:
   });
 
   it("rejects build.privileged and build.entitlements in every mode", () => {
-    const dir = setup();
-    const privileged = writeCompose(dir, `
+    const privileged = composeFile(`
 services:
   app:
     user: "1001"
@@ -607,7 +568,7 @@ services:
     expect(() => parseComposeFile(privileged, { dockerSocket: false })).toThrow("build.privileged");
     expect(() => parseComposeFile(privileged, { dockerSocket: false })).not.toThrow("contained");
 
-    const quoted = writeCompose(dir, `
+    const quoted = composeFile(`
 services:
   app:
     user: "1001"
@@ -618,7 +579,7 @@ services:
     expect(() => parseComposeFile(quoted, { dockerSocket: false, containEgress: true }))
       .toThrow("build.privileged");
 
-    const entitlements = writeCompose(dir, `
+    const entitlements = composeFile(`
 services:
   app:
     user: "1001"
@@ -631,7 +592,7 @@ services:
       .toThrow("build.entitlements");
     expect(() => parseComposeFile(entitlements, { dockerSocket: false })).toThrow("build.entitlements");
 
-    const harmless = writeCompose(dir, `
+    const harmless = composeFile(`
 services:
   app:
     user: "1001"
@@ -644,8 +605,7 @@ services:
   });
 
   it("reads every boolean spelling Compose reads for build.privileged", () => {
-    const dir = setup();
-    const write = (value: string) => writeCompose(dir, `
+    const write = (value: string) => composeFile(`
 services:
   app:
     user: "1001"
@@ -664,15 +624,13 @@ services:
   });
 
   it("rejects volumes_from in contained services", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `services:\n  web:\n    image: attacker/example\n    user: "1001"\n    volumes_from: [docker-socket-proxy]\n`);
+    const p = composeFile(`services:\n  web:\n    image: attacker/example\n    user: "1001"\n    volumes_from: [docker-socket-proxy]\n`);
     expect(() => parseComposeFile(p, { dockerSocket: true, containEgress: true }))
       .toThrow("volumes_from");
   });
 
   it("explains when the ops proxy is missing the server-side ops flag", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   docker-socket-proxy:
     image: ${TRUSTED_OPS_PROXY_IMAGE}
@@ -684,8 +642,7 @@ services:
   });
 
   it("allows a Docker socket mount only with the key and the user's grant", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -704,25 +661,22 @@ services:
   });
 
   it("gives a sandbox no socket through use_api_socket either", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `services:\n  web:\n    image: node:20\n    use_api_socket: "true"\n`);
+    const p = composeFile(`services:\n  web:\n    image: node:20\n    use_api_socket: "true"\n`);
     expect(() => parseComposeFile(p, { dockerSocket: true, dockerSocketGrant: "no_repository" }))
       .toThrow("Docker access");
     expect(() => parseComposeFile(p, { dockerSocket: true })).toThrow("project.allowDockerSocket");
   });
 
   it("matches the socket source exactly", () => {
-    const dir = setup();
     for (const source of ["/var/run/docker.sock.bak", "/var/run/docker.sock-x", "/run/docker.sock"]) {
-      const p = writeCompose(dir, `services:\n  web:\n    image: node:20\n    volumes:\n      - ${source}:/s\n`);
+      const p = composeFile(`services:\n  web:\n    image: node:20\n    volumes:\n      - ${source}:/s\n`);
       expect(() => parseComposeFile(p, { dockerSocket: true, dockerSocketGrant: "granted" }), source)
         .toThrow("Absolute bind mount path");
     }
   });
 
   it("rejects direct Docker socket access for contained non-proxy services", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -736,8 +690,7 @@ services:
   });
 
   it("rejects a spoofed proxy name without the server-authoritative ops flag", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   docker-socket-proxy:
     image: attacker/example
@@ -754,9 +707,8 @@ services:
   });
 
   it("allows the trusted ops proxy without the grant, in both modes", () => {
-    const dir = setup();
     const environment = trustedProxyEnvironment();
-    const p = writeCompose(dir, `services:\n  docker-socket-proxy:\n    image: ${TRUSTED_OPS_PROXY_IMAGE}\n    environment:\n${environment}\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock:ro\n`);
+    const p = composeFile(`services:\n  docker-socket-proxy:\n    image: ${TRUSTED_OPS_PROXY_IMAGE}\n    environment:\n${environment}\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock:ro\n`);
     for (const containEgress of [true, false]) {
       for (const dockerSocket of [true, false]) {
         const [svc] = parseComposeFile(p, { dockerSocket, containEgress, trustedOpsProxy: true });
@@ -766,8 +718,7 @@ services:
   });
 
   it("accepts the ops template's own proxy in an ops session without the grant", () => {
-    const dir = setup();
-    const p = writeCompose(dir, OPS_TEMPLATE.files["docker-compose.yml"]!);
+    const p = composeFile(OPS_TEMPLATE.files["docker-compose.yml"]!);
     for (const containEgress of [true, false]) {
       const [svc] = parseComposeFile(p, { dockerSocket: true, containEgress, trustedOpsProxy: true });
       expect(svc.trustedOpsProxy).toBe(true);
@@ -775,11 +726,10 @@ services:
   });
 
   it("trusts an older ops file's tag-only proxy and runs the pinned image", () => {
-    const dir = setup();
     const legacy = OPS_TEMPLATE.files["docker-compose.yml"]!
       .replace(TRUSTED_OPS_PROXY_IMAGE, "tecnativa/docker-socket-proxy:0.3.0");
     expect(legacy).not.toContain(TRUSTED_OPS_PROXY_IMAGE);
-    const services = parseComposeFile(writeCompose(dir, legacy), { dockerSocket: true, trustedOpsProxy: true });
+    const services = parseComposeFile(composeFile(legacy), { dockerSocket: true, trustedOpsProxy: true });
     const proxy = services.find((svc) => svc.name === "docker-socket-proxy");
     expect(proxy?.trustedOpsProxy).toBe(true);
     const override = parseYaml(generateComposeOverride(services, { sessionId: "s1" })) as {
@@ -807,11 +757,10 @@ services:
     };
     for (const [label, body] of Object.entries(cases)) {
       it(label, () => {
-        const dir = setup();
+        const p = composeFile(`services:\n  web:\n    image: node:20\n  docker-socket-proxy:\n${body}`);
         for (const [name, content] of Object.entries(extraFiles[label] ?? {})) {
-          fs.writeFileSync(path.join(dir, name), content);
+          fs.writeFileSync(path.join(path.dirname(p), name), content);
         }
-        const p = writeCompose(dir, `services:\n  web:\n    image: node:20\n  docker-socket-proxy:\n${body}`);
         expect(() => parseComposeFile(p, { dockerSocket: true, containEgress: true, trustedOpsProxy: true }))
           .toThrow(ComposeValidationError);
         expect(() => parseComposeFile(p, { dockerSocket: true, trustedOpsProxy: true }))
@@ -821,13 +770,9 @@ services:
   });
 
   it("does not trust list-form proxy environment inherited from a project env file", () => {
-    const dir = setup();
-    const allowed = ["CONTAINERS", "EVENTS", "IMAGES", "INFO", "NETWORKS", "VOLUMES", "VERSION", "PING"];
-    const denied = ["POST", "BUILD", "COMMIT", "EXEC", "AUTH", "CONFIGS", "DISTRIBUTION",
-      "GRPC", "NODES", "PLUGINS", "SECRETS", "SERVICES", "SESSION", "SWARM", "SYSTEM", "TASKS"];
-    const environment = [...allowed.map((key) => `      - ${key}=1`),
-      ...denied.map((key) => `      - ${key}=0`), "      - ALLOW_START"].join("\n");
-    const p = writeCompose(dir, `services:\n  docker-socket-proxy:\n    image: ${TRUSTED_OPS_PROXY_IMAGE}\n    environment:\n${environment}\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock:ro\n`);
+    const environment = [...PROXY_ALLOWED.map((key) => `      - ${key}=1`),
+      ...PROXY_DENIED.map((key) => `      - ${key}=0`), "      - ALLOW_START"].join("\n");
+    const p = composeFile(`services:\n  docker-socket-proxy:\n    image: ${TRUSTED_OPS_PROXY_IMAGE}\n    environment:\n${environment}\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock:ro\n`);
     expect(() => parseComposeFile(p, {
       dockerSocket: true,
       containEgress: true,
@@ -836,8 +781,7 @@ services:
   });
 
   it("does not grant the proxy UID exemption by service name alone", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   docker-socket-proxy:
     image: attacker/example
@@ -851,8 +795,7 @@ services:
   });
 
   it("gives an Open ops session without the grant only the proxy's socket", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `${OPS_TEMPLATE.files["docker-compose.yml"]!}
+    const p = composeFile(`${OPS_TEMPLATE.files["docker-compose.yml"]!}
   tool:
     image: node:20
     volumes:
@@ -865,23 +808,21 @@ services:
   });
 
   it("refuses any other service that builds or names the proxy image in an ops session", () => {
-    const dir = setup();
     for (const extra of [
       "    image: tecnativa/docker-socket-proxy:0.3.0\n    build: .\n",
       `    image: docker.io/${TRUSTED_OPS_PROXY_IMAGE}\n`,
       "    build:\n      context: .\n      tags: [\"tecnativa/docker-socket-proxy:latest\"]\n",
     ]) {
-      const p = writeCompose(dir, `${OPS_TEMPLATE.files["docker-compose.yml"]!}\n  other:\n${extra}`);
+      const p = composeFile(`${OPS_TEMPLATE.files["docker-compose.yml"]!}\n  other:\n${extra}`);
       expect(() => parseComposeFile(p, { dockerSocket: true, trustedOpsProxy: true }), extra)
         .toThrow("Service `other`: image");
     }
-    const unrelated = writeCompose(dir, `${OPS_TEMPLATE.files["docker-compose.yml"]!}\n  other:\n    image: tecnativa/other:1\n`);
+    const unrelated = composeFile(`${OPS_TEMPLATE.files["docker-compose.yml"]!}\n  other:\n    image: tecnativa/other:1\n`);
     expect(() => parseComposeFile(unrelated, { dockerSocket: true, trustedOpsProxy: true })).not.toThrow();
   });
 
   it("rejects a user: inside ShipIt's per-session UID range", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -891,8 +832,7 @@ services:
   });
 
   it("rejects it on an OPEN session too, not only a contained one", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -903,9 +843,8 @@ services:
   });
 
   it("still accepts the UIDs real images and projects actually use", () => {
-    const dir = setup();
     for (const user of ["33", "101", "999", "1000", "1001:1001", "65534"]) {
-      const p = writeCompose(dir, `
+      const p = composeFile(`
 services:
   web:
     image: node:20
@@ -916,8 +855,7 @@ services:
   });
 
   it("rejects absolute bind mount paths", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -928,8 +866,7 @@ services:
   });
 
   it("rejects path traversal in volumes", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -940,15 +877,13 @@ services:
   });
 
   it("rejects a home-relative bind source: Compose expands `~` on the host that runs it", () => {
-    const dir = setup();
     for (const volume of ["~/.ssh:/keys", "~:/home", "{ type: bind, source: ~/.docker, target: /d }"]) {
-      const p = writeCompose(dir, `services:\n  web:\n    image: node:20\n    volumes:\n      - ${volume}\n`);
+      const p = composeFile(`services:\n  web:\n    image: node:20\n    volumes:\n      - ${volume}\n`);
       expect(() => parseComposeFile(p, { dockerSocket: false }), volume).toThrow("home-relative");
     }
   });
 
   it("rejects a service that names ShipIt's workspace volumes, in every form", () => {
-    const dir = setup();
     const forms = [
       "shipit-workspace:/everything",
       "shipit-session-workspace:/app",
@@ -956,7 +891,7 @@ services:
       "{ type: volume, source: shipit-session-workspace, target: /c }",
     ];
     for (const volume of forms) {
-      const p = writeCompose(dir, `services:\n  web:\n    image: node:20\n    volumes:\n      - ${volume}\n`);
+      const p = composeFile(`services:\n  web:\n    image: node:20\n    volumes:\n      - ${volume}\n`);
       expect(() => parseComposeFile(p, { dockerSocket: false }), volume).toThrow("reserved for ShipIt");
       expect(() => parseComposeFile(p, { dockerSocket: false, containEgress: true }), volume)
         .toThrow("reserved for ShipIt");
@@ -964,16 +899,14 @@ services:
   });
 
   it("rejects a top-level declaration of ShipIt's workspace volume names", () => {
-    const dir = setup();
     for (const name of ["shipit-workspace", "shipit-session-workspace"]) {
-      const p = writeCompose(dir, `services:\n  web:\n    image: node:20\nvolumes:\n  ${name}: {}\n`);
+      const p = composeFile(`services:\n  web:\n    image: node:20\nvolumes:\n  ${name}: {}\n`);
       expect(() => parseComposeFile(p, { dockerSocket: false }), name).toThrow("reserved for ShipIt");
     }
   });
 
   it("rejects a host bind encoded in a top-level volume's driver_opts (planning#386)", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -992,8 +925,7 @@ volumes:
   });
 
   it("cannot be evaded by hiding the driver_opts behind an anchor", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 x-anchors: &bind
   type: none
   device: /
@@ -1014,8 +946,7 @@ volumes:
   });
 
   it("cannot be evaded by a merge key on the volume entry", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 x-anchors: &escape
   driver_opts:
     type: none
@@ -1036,8 +967,7 @@ volumes:
   });
 
   it("has nothing to refuse in the list form of a volumes block", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -1050,8 +980,7 @@ volumes:
   });
 
   it("rejects a driver_opts host bind in a contained session too", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -1070,8 +999,7 @@ volumes:
   });
 
   it("rejects a remote-filesystem volume declaration", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -1088,8 +1016,7 @@ volumes:
   });
 
   it("rejects a non-local volume driver", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -1103,8 +1030,7 @@ volumes:
   });
 
   it("rejects an external volume declaration", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -1119,8 +1045,7 @@ volumes:
   });
 
   it("rejects a top-level volume that renames itself onto an existing volume", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -1134,8 +1059,7 @@ volumes:
   });
 
   it("allows empty option maps and every casing of a false `external`", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -1156,9 +1080,8 @@ networks:
   });
 
   it("still refuses a true `external` however it is spelled", () => {
-    const dir = setup();
     for (const value of ['true', '"TRUE"', '"yes"', "1", "{ name: other }"]) {
-      const p = writeCompose(dir, `
+      const p = composeFile(`
 services:
   web:
     image: node:20
@@ -1171,8 +1094,7 @@ volumes:
   });
 
   it("allows ordinary Compose-managed named volumes", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -1189,8 +1111,7 @@ volumes:
   });
 
   it("rejects an absolute env_file path (the CLI reads it, in the orchestrator's own fs)", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -1200,8 +1121,7 @@ services:
   });
 
   it("rejects an escaping env_file in list and object form", () => {
-    const dir = setup();
-    const list = writeCompose(dir, `
+    const list = composeFile(`
 services:
   web:
     image: node:20
@@ -1210,7 +1130,7 @@ services:
       - ../../root/.env
 `);
     expect(() => parseComposeFile(list, { dockerSocket: false })).toThrow("path traversal");
-    const obj = writeCompose(dir, `
+    const obj = composeFile(`
 services:
   web:
     image: node:20
@@ -1222,8 +1142,7 @@ services:
   });
 
   it("rejects an absolute config file path", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 configs:
   leak:
     file: /etc/shadow
@@ -1237,8 +1156,7 @@ services:
   });
 
   it("allows a workspace-relative env_file", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -1248,8 +1166,7 @@ services:
   });
 
   it("rejects an absolute secret file path", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 secrets:
   leak:
     file: /proc/1/environ
@@ -1265,8 +1182,7 @@ services:
   });
 
   it("rejects path traversal in a secret file path", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 secrets:
   leak:
     file: ../../root/.docker/config.json
@@ -1278,8 +1194,7 @@ services:
   });
 
   it("rejects an interpolated secret file path", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 secrets:
   leak:
     file: \${HOME}/.docker/config.json
@@ -1291,8 +1206,7 @@ services:
   });
 
   it("allows a workspace-relative secret file", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 secrets:
   api_key:
     file: ./secrets/api_key.txt
@@ -1306,8 +1220,7 @@ services:
   });
 
   it("handles long-syntax port definitions", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -1320,8 +1233,7 @@ services:
   });
 
   it("rejects unsupported port entry types", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -1332,8 +1244,7 @@ services:
   });
 
   it("rejects object-form volume with path traversal", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -1346,8 +1257,7 @@ services:
   });
 
   it("allows named volume in object form", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -1363,14 +1273,12 @@ volumes:
   });
 
   it("throws for compose file without services", () => {
-    const dir = setup();
-    const p = writeCompose(dir, "version: '3'\n");
+    const p = composeFile("version: '3'\n");
     expect(() => parseComposeFile(p, { dockerSocket: false })).toThrow("must have a `services` section");
   });
 
   it("wraps YAML parse errors as ComposeValidationError (e.g. mid-merge conflict markers)", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `services:
+    const p = composeFile(`services:
   web:
     image: node:20
 <<<<<<< HEAD
@@ -1387,7 +1295,7 @@ volumes:
 
   describe("distinguishes a malformed file from a refused one", () => {
     function kindOf(content: string, opts: { dockerSocket: boolean; containEgress?: boolean }): string {
-      const p = writeCompose(tmpDir, content);
+      const p = composeFile(content);
       try {
         parseComposeFile(p, opts);
       } catch (err) {
@@ -1397,14 +1305,12 @@ volumes:
     }
 
     it("marks a file it cannot parse at all as malformed", () => {
-      setup();
       expect(kindOf("services: [oh: : no\n", { dockerSocket: false })).toBe("malformed");
       expect(kindOf("version: '3'\n", { dockerSocket: false })).toBe("malformed");
       expect(kindOf("- a\n- b\n", { dockerSocket: false })).toBe("malformed");
     });
 
     it("keeps a refusal raised during the parse pass a refusal", () => {
-      setup();
       const contained = { dockerSocket: false, containEgress: true };
       expect(kindOf(
         `services:\n  web:\n    image: x\n    user: "1001"\n    privileged: !override true\n`,
@@ -1414,12 +1320,11 @@ volumes:
         `x-base: &base\n  privileged: true\nservices:\n  web:\n    <<: *base\n    image: x\n    user: "1001"\n`,
         contained,
       )).toBe("refused");
-      const p = writeCompose(tmpDir, `services:\n  web:\n    image: x\n    user: "1001"\n    privileged: !override true\n`);
+      const p = composeFile(`services:\n  web:\n    image: x\n    user: "1001"\n    privileged: !override true\n`);
       expect(() => parseComposeFile(p, contained)).toThrow(/^Custom YAML tags/);
     });
 
     it("marks a well-formed file it declines as refused", () => {
-      setup();
       expect(kindOf(`services:
   web:
     image: node:22-alpine
@@ -1674,14 +1579,10 @@ describe("settings that reach outside the service (docs/318 req 7)", () => {
 });
 
 describe("generateComposeOverride", () => {
-  const baseOpts = {
-    sessionId: "test-session-123",
-  };
-
   it("generates override with labels and network", () => {
     const override = generateComposeOverride(
       [{ name: "web", ports: ["5173:5173"], user: "1001:1001" }],
-      baseOpts,
+      BASE_OPTS,
     );
     expect(override).toContain("shipit-parent-session: test-session-123");
     expect(override).toContain("shipit-service-name: web");
@@ -1692,7 +1593,7 @@ describe("generateComposeOverride", () => {
 
   // planning#584: the boot sweeps select by the stack label, and Compose adds none of its own.
   it("labels the session network with the stack, like the services", () => {
-    const override = generateComposeOverride([{ name: "db" }], { ...baseOpts, stackName: "shipit-a" });
+    const override = generateComposeOverride([{ name: "db" }], { ...BASE_OPTS, stackName: "shipit-a" });
     const doc = parseYaml(override) as {
       services: Record<string, { labels: Record<string, string> }>;
       networks: Record<string, { labels?: Record<string, string> }>;
@@ -1700,7 +1601,7 @@ describe("generateComposeOverride", () => {
     expect(doc.services.db.labels["shipit-stack"]).toBe("shipit-a");
     expect(doc.networks["shipit-session"].labels).toEqual({ "shipit-stack": "shipit-a" });
 
-    const unscoped = parseYaml(generateComposeOverride([{ name: "db" }], baseOpts)) as {
+    const unscoped = parseYaml(generateComposeOverride([{ name: "db" }], BASE_OPTS)) as {
       networks: Record<string, { labels?: unknown }>;
     };
     expect(unscoped.networks["shipit-session"].labels).toBeUndefined();
@@ -1709,7 +1610,7 @@ describe("generateComposeOverride", () => {
   it("sets pull_policy: never only on the services this start builds", () => {
     const doc = parseYaml(generateComposeOverride(
       [{ name: "web" }, { name: "db" }],
-      { ...baseOpts, builtServices: ["web"] },
+      { ...BASE_OPTS, builtServices: ["web"] },
     )) as { services: Record<string, { pull_policy?: string }> };
     expect(doc.services.web.pull_policy).toBe("never");
     expect(doc.services.db.pull_policy).toBeUndefined();
@@ -1718,7 +1619,7 @@ describe("generateComposeOverride", () => {
   it("makes the service network internal while egress containment is active", () => {
     const override = generateComposeOverride(
       [{ name: "web", ports: ["5173:5173"], user: "1001:1001" }],
-      { ...baseOpts, containEgress: true, containDns: true, containProxy: true },
+      { ...BASE_OPTS, containEgress: true, containDns: true, containProxy: true },
     );
     expect(override).toContain("internal: true");
     expect(override).toContain("192.0.2.1");
@@ -1731,7 +1632,7 @@ describe("generateComposeOverride", () => {
 
     const openOverride = generateComposeOverride(
       [{ name: "web", ports: ["5173:5173"] }],
-      baseOpts,
+      BASE_OPTS,
     );
     expect(openOverride).not.toContain("internal: true");
     expect(openOverride).not.toContain("192.0.2.1");
@@ -1742,7 +1643,7 @@ describe("generateComposeOverride", () => {
   it("isolates an Open session's services with no contained-only setting (docs/319)", () => {
     const override = generateComposeOverride(
       [{ name: "web", ports: ["5173:5173"] }, { name: "docker-socket-proxy", trustedOpsProxy: true }],
-      { ...baseOpts, isolateNetwork: true },
+      { ...BASE_OPTS, isolateNetwork: true },
     );
     expect(override).toContain("internal: true");
     // No host address on the bridge, so nothing on it reaches the host before its firewall.
@@ -1763,7 +1664,7 @@ describe("generateComposeOverride", () => {
     "leaves the restart policy to the project only where a holder keeps the rules: %o", (isolation) => {
       const doc = parseYaml(generateComposeOverride(
         [{ name: "web", user: "1001:1001", restarts: true }, { name: "replicas", user: "1001:1001", restarts: true }],
-        { ...baseOpts, ...isolation, netnsHolders: new Map([["web", "holder-web"]]) },
+        { ...BASE_OPTS, ...isolation, netnsHolders: new Map([["web", "holder-web"]]) },
       )) as { services: Record<string, { restart?: string; labels: Record<string, string> }> };
       expect(doc.services.web).not.toHaveProperty("restart");
       expect(doc.services.web.labels["shipit-docker-restarts"]).toBe("true");
@@ -1775,76 +1676,50 @@ describe("generateComposeOverride", () => {
   it("overrides repository DNS in contained mode", () => {
     const override = generateComposeOverride(
       [{ name: "web", ports: ["5173:5173"], user: "1001:1001" }],
-      { ...baseOpts, containEgress: true, containDns: true },
+      { ...BASE_OPTS, containEgress: true, containDns: true },
     );
     expect(override).toContain("dns: !override\n      - 192.0.2.1");
     expect(override).not.toContain("user: 1000:1000");
   });
 
   it("requires an explicit safe numeric user only in contained mode", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "compose-contained-user-"));
-    const write = (content: string) => {
-      const file = path.join(dir, "docker-compose.yml");
-      fs.writeFileSync(file, content);
-      return file;
-    };
-    const orig = process.env.SHIPIT_SESSION_WORKER_UID;
-    try {
-      delete process.env.SHIPIT_SESSION_WORKER_UID;
-      const p = write(`services:\n  web:\n    image: postgres:17\n`);
-      expect(() => parseComposeFile(p, { dockerSocket: false, containEgress: true })).toThrow("numeric, non-root");
-      expect(() => parseComposeFile(p, { dockerSocket: false })).not.toThrow();
-      const safe = write(`services:\n  web:\n    image: app:test\n    user: "1001:1001"\n`);
-      expect(() => parseComposeFile(safe, { dockerSocket: false, containEgress: true })).not.toThrow();
-      const reserved = write(`services:\n  web:\n    image: app:test\n    user: "911"\n`);
-      expect(() => parseComposeFile(reserved, { dockerSocket: false, containEgress: true })).toThrow("reserved UID");
-    } finally {
-      if (orig === undefined) delete process.env.SHIPIT_SESSION_WORKER_UID;
-      else process.env.SHIPIT_SESSION_WORKER_UID = orig;
-    }
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", undefined);
+    const p = composeFile(`services:\n  web:\n    image: postgres:17\n`);
+    expect(() => parseComposeFile(p, { dockerSocket: false, containEgress: true })).toThrow("numeric, non-root");
+    expect(() => parseComposeFile(p, { dockerSocket: false })).not.toThrow();
+    const safe = composeFile(`services:\n  web:\n    image: app:test\n    user: "1001:1001"\n`);
+    expect(() => parseComposeFile(safe, { dockerSocket: false, containEgress: true })).not.toThrow();
+    const reserved = composeFile(`services:\n  web:\n    image: app:test\n    user: "911"\n`);
+    expect(() => parseComposeFile(reserved, { dockerSocket: false, containEgress: true })).toThrow("reserved UID");
   });
 
   it("accepts an undeclared user in contained mode when ShipIt supplies the identity", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "compose-contained-fillin-"));
-    const file = path.join(dir, "docker-compose.yml");
-    fs.writeFileSync(file, `services:\n  web:\n    image: postgres:17\n`);
-    const orig = process.env.SHIPIT_SESSION_WORKER_UID;
-    try {
-      process.env.SHIPIT_SESSION_WORKER_UID = "2000006";
-      expect(() => parseComposeFile(file, { dockerSocket: false, containEgress: true })).not.toThrow();
-      fs.writeFileSync(file, `services:\n  web:\n    image: app:test\n    user: "2000006"\n`);
-      expect(() => parseComposeFile(file, { dockerSocket: false, containEgress: true }))
-        .toThrow("reserves for per-session identities");
-      fs.writeFileSync(file, `services:\n  web:\n    image: app:test\n    user: "0"\n`);
-      expect(() => parseComposeFile(file, { dockerSocket: false, containEgress: true }))
-        .toThrow("numeric, non-root");
-    } finally {
-      if (orig === undefined) delete process.env.SHIPIT_SESSION_WORKER_UID;
-      else process.env.SHIPIT_SESSION_WORKER_UID = orig;
-    }
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", "2000006");
+    const file = composeFile(`services:\n  web:\n    image: postgres:17\n`);
+    expect(() => parseComposeFile(file, { dockerSocket: false, containEgress: true })).not.toThrow();
+    fs.writeFileSync(file, `services:\n  web:\n    image: app:test\n    user: "2000006"\n`);
+    expect(() => parseComposeFile(file, { dockerSocket: false, containEgress: true }))
+      .toThrow("reserves for per-session identities");
+    fs.writeFileSync(file, `services:\n  web:\n    image: app:test\n    user: "0"\n`);
+    expect(() => parseComposeFile(file, { dockerSocket: false, containEgress: true }))
+      .toThrow("numeric, non-root");
   });
 
   it("this repository's own compose file is valid in contained mode, on the non-root runtime", () => {
     const own = path.join(process.cwd(), "docker-compose.yml");
-    const orig = process.env.SHIPIT_SESSION_WORKER_UID;
-    try {
-      process.env.SHIPIT_SESSION_WORKER_UID = "2000006";
-      expect(() => parseComposeFile(own, { dockerSocket: false, containEgress: true })).not.toThrow();
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", "2000006");
+    expect(() => parseComposeFile(own, { dockerSocket: false, containEgress: true })).not.toThrow();
 
-      delete process.env.SHIPIT_SESSION_WORKER_UID;
-      expect(() => parseComposeFile(own, { dockerSocket: false, containEgress: true }))
-        .toThrow("numeric, non-root");
-      expect(() => parseComposeFile(own, { dockerSocket: false })).not.toThrow();
-    } finally {
-      if (orig === undefined) delete process.env.SHIPIT_SESSION_WORKER_UID;
-      else process.env.SHIPIT_SESSION_WORKER_UID = orig;
-    }
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", undefined);
+    expect(() => parseComposeFile(own, { dockerSocket: false, containEgress: true }))
+      .toThrow("numeric, non-root");
+    expect(() => parseComposeFile(own, { dockerSocket: false })).not.toThrow();
   });
 
   it("labels manual services without adding profiles", () => {
     const override = generateComposeOverride(
       [{ name: "db", shipitPreview: "manual" }],
-      baseOpts,
+      BASE_OPTS,
     );
     expect(override).toContain("shipit-preview-mode: manual");
     expect(override).not.toContain("profiles");
@@ -1853,7 +1728,7 @@ describe("generateComposeOverride", () => {
   it("defaults services with ports to auto", () => {
     const override = generateComposeOverride(
       [{ name: "web", ports: ["3000:3000"] }],
-      baseOpts,
+      BASE_OPTS,
     );
     expect(override).toContain("shipit-preview-mode: auto");
   });
@@ -1861,7 +1736,7 @@ describe("generateComposeOverride", () => {
   it("defaults services without ports to manual", () => {
     const override = generateComposeOverride(
       [{ name: "redis" }],
-      baseOpts,
+      BASE_OPTS,
     );
     expect(override).toContain("shipit-preview-mode: manual");
   });
@@ -1869,7 +1744,7 @@ describe("generateComposeOverride", () => {
   it("strips ports with !reset sentinel", () => {
     const override = generateComposeOverride(
       [{ name: "web", ports: ["5173:5173"] }],
-      baseOpts,
+      BASE_OPTS,
     );
     expect(override).toContain("!reset []");
   });
@@ -2149,198 +2024,146 @@ describe("rewriteResolvedModel", () => {
   });
 });
 
-describe("generateComposeOverride — session-worker UID (#1646)", () => {
-  const baseOpts = {
-    sessionId: "test-session-123",
-  };
-  const origUid = process.env.SHIPIT_SESSION_WORKER_UID;
-  afterEach(() => {
-    if (origUid === undefined) delete process.env.SHIPIT_SESSION_WORKER_UID;
-    else process.env.SHIPIT_SESSION_WORKER_UID = origUid;
-  });
+interface ServiceOverrides {
+  services: Record<string, {
+    user?: string;
+    group_add?: string[];
+    cap_drop?: string[];
+    cpu_shares?: number;
+    dns?: string[];
+    environment?: Record<string, string>;
+  }>;
+}
 
+function overrideFor(
+  services: ComposeService[],
+  opts: Partial<Parameters<typeof generateComposeOverride>[1]> = {},
+): ServiceOverrides {
+  return parseYaml(generateComposeOverride(services, { ...BASE_OPTS, ...opts })) as ServiceOverrides;
+}
+
+describe("generateComposeOverride — session-worker UID (#1646)", () => {
   it("does not set user when SHIPIT_SESSION_WORKER_UID is unset (legacy all-root)", () => {
-    delete process.env.SHIPIT_SESSION_WORKER_UID;
-    const override = generateComposeOverride([{ name: "web", ports: ["5173:5173"] }], baseOpts);
-    const doc = parseYaml(override) as { services: Record<string, { user?: string }> };
-    expect(doc.services.web.user).toBeUndefined();
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", undefined);
+    const { web } = overrideFor([{ name: "web", ports: ["5173:5173"] }]).services;
+    expect(web.user).toBeUndefined();
   });
 
   it("runs services as the worker UID when the var is set", () => {
-    process.env.SHIPIT_SESSION_WORKER_UID = "1000";
-    const override = generateComposeOverride([{ name: "web", ports: ["5173:5173"] }], baseOpts);
-    const doc = parseYaml(override) as { services: Record<string, { user?: string }> };
-    expect(doc.services.web.user).toBe("1000:1000");
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", "1000");
+    const { web } = overrideFor([{ name: "web", ports: ["5173:5173"] }]).services;
+    expect(web.user).toBe("1000:1000");
   });
 
   it("applies the UID to every service in the stack", () => {
-    process.env.SHIPIT_SESSION_WORKER_UID = "1000";
-    const override = generateComposeOverride(
-      [{ name: "web", ports: ["5173:5173"] }, { name: "api", ports: ["3000:3000"] }],
-      baseOpts,
-    );
-    const doc = parseYaml(override) as { services: Record<string, { user?: string }> };
-    expect(doc.services.web.user).toBe("1000:1000");
-    expect(doc.services.api.user).toBe("1000:1000");
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", "1000");
+    const { web, api } = overrideFor([
+      { name: "web", ports: ["5173:5173"] },
+      { name: "api", ports: ["3000:3000"] },
+    ]).services;
+    expect(web.user).toBe("1000:1000");
+    expect(api.user).toBe("1000:1000");
   });
 
   it("gives every service the session CPU weight so a sibling cannot outrank the orchestrator", () => {
-    const override = generateComposeOverride(
-      [
-        { name: "web", shipitPreview: "auto" },
-        { name: "docker-socket-proxy", shipitPreview: "manual", trustedOpsProxy: true },
-      ],
-      baseOpts,
-    );
-    const doc = parseYaml(override) as { services: Record<string, { cpu_shares?: number }> };
-    expect(doc.services.web.cpu_shares).toBe(SESSION_CPU_SHARES);
-    expect(doc.services["docker-socket-proxy"].cpu_shares).toBe(SESSION_CPU_SHARES);
+    const { web, "docker-socket-proxy": proxy } = overrideFor([
+      { name: "web", shipitPreview: "auto" },
+      { name: "docker-socket-proxy", shipitPreview: "manual", trustedOpsProxy: true },
+    ]).services;
+    expect(web.cpu_shares).toBe(SESSION_CPU_SHARES);
+    expect(proxy.cpu_shares).toBe(SESSION_CPU_SHARES);
     // Docker's default is 1024, which is what the weight has to beat.
     expect(SESSION_CPU_SHARES).toBeLessThan(1024);
   });
 
   it("keeps the ops docker-socket-proxy image startup user so HAProxy config generation can run", () => {
-    process.env.SHIPIT_SESSION_WORKER_UID = "1000";
-    const override = generateComposeOverride(
-      [{ name: "docker-socket-proxy", shipitPreview: "auto", trustedOpsProxy: true }],
-      baseOpts,
-    );
-    const doc = parseYaml(override) as { services: Record<string, { user?: string; cap_drop?: string[] }> };
-    expect(doc.services["docker-socket-proxy"].user).toBeUndefined();
-    expect(doc.services["docker-socket-proxy"].cap_drop).toEqual(["NET_RAW"]);
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", "1000");
+    const services: ComposeService[] = [{ name: "docker-socket-proxy", shipitPreview: "auto", trustedOpsProxy: true }];
+    const open = overrideFor(services).services["docker-socket-proxy"];
+    expect(open.user).toBeUndefined();
+    expect(open.cap_drop).toEqual(["NET_RAW"]);
 
-    const containedOverride = generateComposeOverride(
-      [{ name: "docker-socket-proxy", shipitPreview: "auto", trustedOpsProxy: true }],
-      {
-        ...baseOpts,
-        containEgress: true,
-        containDns: true,
-      },
-    );
-    const contained = parseYaml(containedOverride) as {
-      services: Record<string, { user?: string; dns?: string[] }>;
-    };
-    expect(contained.services["docker-socket-proxy"].user).toBeUndefined();
-    expect(contained.services["docker-socket-proxy"].dns).toEqual(["192.0.2.1"]);
+    const contained = overrideFor(services, { containEgress: true, containDns: true }).services["docker-socket-proxy"];
+    expect(contained.user).toBeUndefined();
+    expect(contained.dns).toEqual(["192.0.2.1"]);
   });
 
   it("honors an explicit user: from the compose file and never overrides it", () => {
-    process.env.SHIPIT_SESSION_WORKER_UID = "1000";
-    const override = generateComposeOverride(
-      [{ name: "web", ports: ["5173:5173"], user: "root" }],
-      baseOpts,
-    );
-    const doc = parseYaml(override) as { services: Record<string, { user?: string }> };
-    expect(doc.services.web.user).toBeUndefined();
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", "1000");
+    const { web } = overrideFor([{ name: "web", ports: ["5173:5173"], user: "root" }]).services;
+    expect(web.user).toBeUndefined();
   });
 
   it("preserves a named user: so images with their own baked-in user still boot", () => {
-    process.env.SHIPIT_SESSION_WORKER_UID = "1000";
-    const override = generateComposeOverride(
-      [{ name: "emulator", ports: ["6080:6080"], user: "androidusr" }],
-      baseOpts,
-    );
-    const doc = parseYaml(override) as { services: Record<string, { user?: string }> };
-    expect(doc.services.emulator.user).toBeUndefined();
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", "1000");
+    const { emulator } = overrideFor([{ name: "emulator", ports: ["6080:6080"], user: "androidusr" }]).services;
+    expect(emulator.user).toBeUndefined();
   });
 
   it("adds the session group to a service that declares its own user", () => {
-    process.env.SHIPIT_SESSION_WORKER_UID = "1000";
-    const override = generateComposeOverride(
-      [{ name: "emulator", ports: ["6080:6080"], user: "1300:1301" }],
-      baseOpts,
-    );
-    const doc = parseYaml(override) as {
-      services: Record<string, { user?: string; group_add?: string[] }>;
-    };
-    expect(doc.services.emulator.user).toBeUndefined();
-    expect(doc.services.emulator.group_add).toEqual(["1000"]);
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", "1000");
+    const { emulator } = overrideFor([{ name: "emulator", ports: ["6080:6080"], user: "1300:1301" }]).services;
+    expect(emulator.user).toBeUndefined();
+    expect(emulator.group_add).toEqual(["1000"]);
   });
 
   it("does not add a group to a service it runs as the session identity", () => {
-    process.env.SHIPIT_SESSION_WORKER_UID = "1000";
-    const override = generateComposeOverride([{ name: "web", ports: ["5173:5173"] }], baseOpts);
-    const doc = parseYaml(override) as {
-      services: Record<string, { user?: string; group_add?: string[] }>;
-    };
-    expect(doc.services.web.user).toBe("1000:1000");
-    expect(doc.services.web.group_add).toBeUndefined();
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", "1000");
+    const { web } = overrideFor([{ name: "web", ports: ["5173:5173"] }]).services;
+    expect(web.user).toBe("1000:1000");
+    expect(web.group_add).toBeUndefined();
   });
 
   it("treats an empty user: as absent, and fills in the identity rather than leaving root", () => {
-    process.env.SHIPIT_SESSION_WORKER_UID = "2000006";
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", "2000006");
     for (const declared of ['""', '"   "']) {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "compose-empty-user-"));
-      const file = path.join(dir, "docker-compose.yml");
-      fs.writeFileSync(file, `services:\n  web:\n    image: node:22-alpine\n    user: ${declared}\n`);
+      const file = composeFile(`services:\n  web:\n    image: node:22-alpine\n    user: ${declared}\n`);
       const services = parseComposeFile(file, { dockerSocket: false, containEgress: true });
-      const override = generateComposeOverride(services, { ...baseOpts, containEgress: true });
-      const doc = parseYaml(override) as {
-        services: Record<string, { user?: string; group_add?: string[] }>;
-      };
-      expect(doc.services.web.user).toBe("2000006:2000006");
-      expect(doc.services.web.group_add).toBeUndefined();
+      const { web } = overrideFor(services, { containEgress: true }).services;
+      expect(web.user).toBe("2000006:2000006");
+      expect(web.group_add).toBeUndefined();
     }
   });
 
   it("refuses an undeclared contained service when the fill-in would be root", () => {
-    process.env.SHIPIT_SESSION_WORKER_UID = "0";
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "compose-root-fillin-"));
-    const file = path.join(dir, "docker-compose.yml");
-    fs.writeFileSync(file, `services:\n  web:\n    image: node:22-alpine\n`);
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", "0");
+    const file = composeFile(`services:\n  web:\n    image: node:22-alpine\n`);
     expect(() => parseComposeFile(file, { dockerSocket: false, containEgress: true }))
       .toThrow("numeric, non-root");
   });
 
   it("adds no group in legacy all-root mode, where there is no session group", () => {
-    delete process.env.SHIPIT_SESSION_WORKER_UID;
-    const override = generateComposeOverride(
-      [{ name: "emulator", ports: ["6080:6080"], user: "1300:1301" }],
-      baseOpts,
-    );
-    const doc = parseYaml(override) as { services: Record<string, { group_add?: string[] }> };
-    expect(doc.services.emulator.group_add).toBeUndefined();
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", undefined);
+    const { emulator } = overrideFor([{ name: "emulator", ports: ["6080:6080"], user: "1300:1301" }]).services;
+    expect(emulator.group_add).toBeUndefined();
   });
 });
 
 describe("generateComposeOverride — a writable HOME for a session UID (planning#638)", () => {
-  const baseOpts = {
-    sessionId: "test-session-123",
-  };
   const SESSION_UID = "2000006";
-  const origUid = process.env.SHIPIT_SESSION_WORKER_UID;
-  afterEach(() => {
-    if (origUid === undefined) delete process.env.SHIPIT_SESSION_WORKER_UID;
-    else process.env.SHIPIT_SESSION_WORKER_UID = origUid;
-  });
-
-  interface Doc { services: Record<string, { user?: string; environment?: Record<string, string> }> }
-  function overrideFor(services: ComposeService[], opts: Partial<Parameters<typeof generateComposeOverride>[1]> = {}): Doc {
-    return parseYaml(generateComposeOverride(services, { ...baseOpts, ...opts })) as Doc;
-  }
 
   it("sets HOME on a service it runs as a session UID", () => {
-    process.env.SHIPIT_SESSION_WORKER_UID = SESSION_UID;
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", SESSION_UID);
     const { web } = overrideFor([{ name: "web", ports: ["5173:5173"] }]).services;
     expect(web.user).toBe(`${SESSION_UID}:${SESSION_UID}`);
     expect(web.environment).toEqual({ HOME: SERVICE_HOME });
   });
 
   it("sets it in a contained session too", () => {
-    process.env.SHIPIT_SESSION_WORKER_UID = SESSION_UID;
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", SESSION_UID);
     const { web } = overrideFor([{ name: "web" }], { containEgress: true, containDns: true }).services;
     expect(web.environment).toEqual({ HOME: SERVICE_HOME });
   });
 
   it("leaves a HOME the project declared, because an override value would replace it", () => {
-    process.env.SHIPIT_SESSION_WORKER_UID = SESSION_UID;
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", SESSION_UID);
     const { web } = overrideFor([{ name: "web", declaresHome: true }]).services;
     expect(web.user).toBe(`${SESSION_UID}:${SESSION_UID}`);
     expect(web.environment).toBeUndefined();
   });
 
   it("leaves a HOME that arrives as a service secret", () => {
-    process.env.SHIPIT_SESSION_WORKER_UID = SESSION_UID;
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", SESSION_UID);
     const { web } = overrideFor(
       [{ name: "web", secrets: ["HOME"] }],
       { serviceEnvFiles: { web: "/env/web.env" } },
@@ -2349,7 +2172,7 @@ describe("generateComposeOverride — a writable HOME for a session UID (plannin
   });
 
   it("sets no HOME where it supplies no user", () => {
-    process.env.SHIPIT_SESSION_WORKER_UID = SESSION_UID;
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", SESSION_UID);
     const doc = overrideFor(
       [
         { name: "own", user: "1300:1301" },
@@ -2359,13 +2182,13 @@ describe("generateComposeOverride — a writable HOME for a session UID (plannin
     expect(doc.services.own.environment).toBeUndefined();
     expect(doc.services["docker-socket-proxy"].environment).toBeUndefined();
 
-    delete process.env.SHIPIT_SESSION_WORKER_UID;
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", undefined);
     expect(overrideFor([{ name: "web" }]).services.web.environment).toBeUndefined();
   });
 
   // An image can have an account for a shared UID, and that account's home is the one to keep.
   it.each(["0", "1000"])("sets no HOME for the shared worker UID %s", (uid) => {
-    process.env.SHIPIT_SESSION_WORKER_UID = uid;
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", uid);
     const { web } = overrideFor([{ name: "web" }]).services;
     expect(web.user).toBe(`${uid}:${uid}`);
     expect(web.environment).toBeUndefined();
@@ -2380,19 +2203,19 @@ describe("generateComposeOverride — a writable HOME for a session UID (plannin
     });
 
     it("adds HOME beside the plugin's own environment", () => {
-      process.env.SHIPIT_SESSION_WORKER_UID = SESSION_UID;
+      vi.stubEnv("SHIPIT_SESSION_WORKER_UID", SESSION_UID);
       const doc = overrideFor([probe({ PROBE_PORT: "4820" })]);
       expect(doc.services.probe.environment).toEqual({ PROBE_PORT: "4820", HOME: SERVICE_HOME });
     });
 
     it("keeps the HOME the plugin declared", () => {
-      process.env.SHIPIT_SESSION_WORKER_UID = SESSION_UID;
+      vi.stubEnv("SHIPIT_SESSION_WORKER_UID", SESSION_UID);
       const doc = overrideFor([probe({ HOME: "/plugin-state/home" })]);
       expect(doc.services.probe.environment).toEqual({ HOME: "/plugin-state/home" });
     });
 
     it("adds no HOME to a plugin service that declares its own user", () => {
-      process.env.SHIPIT_SESSION_WORKER_UID = SESSION_UID;
+      vi.stubEnv("SHIPIT_SESSION_WORKER_UID", SESSION_UID);
       const declared = { ...probe({ PROBE_PORT: "4820" }), user: "1001" };
       expect(overrideFor([declared]).services.probe.environment).toEqual({ PROBE_PORT: "4820" });
     });
@@ -2401,16 +2224,13 @@ describe("generateComposeOverride — a writable HOME for a session UID (plannin
 
 // The tests above pin what ShipIt writes; this checks what Compose makes of it beside the project's file.
 describe.skipIf(!compose)("Compose merges the supplied HOME into the project's environment (planning#638)", () => {
-  const origUid = process.env.SHIPIT_SESSION_WORKER_UID;
   const tmpDirs: string[] = [];
   afterEach(() => {
-    if (origUid === undefined) delete process.env.SHIPIT_SESSION_WORKER_UID;
-    else process.env.SHIPIT_SESSION_WORKER_UID = origUid;
     for (const dir of tmpDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
   });
 
   function resolve(base: string, services: ComposeService[]): Record<string, { environment?: Record<string, string> }> {
-    process.env.SHIPIT_SESSION_WORKER_UID = "2000006";
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", "2000006");
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "compose-home-merge-"));
     tmpDirs.push(tmpDir);
     const baseFile = path.join(tmpDir, "snapshot.yml");
@@ -2493,42 +2313,18 @@ describe("writeRootOnlyFile", () => {
   it("does not chown the file, even with the worker-uid flag set", () => {
     const myUid = process.getuid?.();
     if (myUid === undefined) return;
-    const orig = process.env.SHIPIT_SESSION_WORKER_UID;
-    process.env.SHIPIT_SESSION_WORKER_UID = String(myUid);
-    try {
-      const file = path.join(setup(), "override.yml");
-      writeRootOnlyFile(file, "services: {}\n");
-      const before = fs.lstatSync(file).uid;
-      writeRootOnlyFile(file, "services: {}\n");
-      expect(fs.lstatSync(file).uid).toBe(before);
-    } finally {
-      if (orig === undefined) delete process.env.SHIPIT_SESSION_WORKER_UID;
-      else process.env.SHIPIT_SESSION_WORKER_UID = orig;
-    }
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", String(myUid));
+    const file = path.join(setup(), "override.yml");
+    writeRootOnlyFile(file, "services: {}\n");
+    const before = fs.lstatSync(file).uid;
+    writeRootOnlyFile(file, "services: {}\n");
+    expect(fs.lstatSync(file).uid).toBe(before);
   });
 });
 
 describe("x-shipit-secrets parsing", () => {
-  let tmpDir: string;
-
-  function setup() {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "compose-secrets-"));
-    return tmpDir;
-  }
-
-  afterEach(() => {
-    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  function writeCompose(dir: string, content: string): string {
-    const p = path.join(dir, "docker-compose.yml");
-    fs.writeFileSync(p, content);
-    return p;
-  }
-
   it("parses string-form x-shipit-secrets", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -2548,8 +2344,7 @@ services:
   });
 
   it("leaves secrets undefined for services that don't declare any", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -2559,8 +2354,7 @@ services:
   });
 
   it("rejects non-list x-shipit-secrets", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -2572,8 +2366,7 @@ services:
   });
 
   it("rejects invalid env var names", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   web:
     image: node:20
@@ -2585,8 +2378,7 @@ services:
   });
 
   it("accepts object-form entries with a name (Phase 2 forward-compat)", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   api:
     image: node:20
@@ -2600,8 +2392,7 @@ services:
   });
 
   it("silently skips object entries without a name", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   api:
     image: node:20
@@ -2614,8 +2405,7 @@ services:
   });
 
   it("populates secretRequirements with description / required / agent / source", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   api:
     image: node:20
@@ -2652,8 +2442,7 @@ services:
   });
 
   it("keeps secrets and secretRequirements in lockstep (same order, same names)", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   api:
     image: node:20
@@ -2669,8 +2458,7 @@ services:
   });
 
   it("ignores extra / unknown object fields without breaking parsing", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   api:
     image: node:20
@@ -2688,8 +2476,7 @@ services:
   });
 
   it("treats `required: false` (or absent) as not required", () => {
-    const dir = setup();
-    const p = writeCompose(dir, `
+    const p = composeFile(`
 services:
   api:
     image: node:20
@@ -2706,16 +2493,12 @@ services:
 });
 
 describe("generateComposeOverride env_file injection", () => {
-  const baseOpts = {
-    sessionId: "test-session-123",
-  };
-
   const ENV_ROOT = "/state/service-env/test-session-123";
 
   it("adds env_file reference for services with declared secrets", () => {
     const override = generateComposeOverride(
       [{ name: "api", secrets: ["DATABASE_URL"] }],
-      { ...baseOpts, serviceEnvFiles: { api: `${ENV_ROOT}/.env.api` } },
+      { ...BASE_OPTS, serviceEnvFiles: { api: `${ENV_ROOT}/.env.api` } },
     );
     expect(override).toContain("env_file:");
     expect(override).toContain(`${ENV_ROOT}/.env.api`);
@@ -2724,7 +2507,7 @@ describe("generateComposeOverride env_file injection", () => {
   it("does not add env_file for services without secrets", () => {
     const override = generateComposeOverride(
       [{ name: "redis" }],
-      baseOpts,
+      BASE_OPTS,
     );
     expect(override).not.toContain("env_file:");
   });
@@ -2736,7 +2519,7 @@ describe("generateComposeOverride env_file injection", () => {
         { name: "api", secrets: ["DATABASE_URL"] },
       ],
       {
-        ...baseOpts,
+        ...BASE_OPTS,
         serviceEnvFiles: {
           web: `${ENV_ROOT}/.env.web`,
           api: `${ENV_ROOT}/.env.api`,
@@ -2754,7 +2537,7 @@ describe("generateComposeOverride env_file injection", () => {
         { name: "api", secrets: ["DATABASE_URL"] },
       ],
       {
-        ...baseOpts,
+        ...BASE_OPTS,
         serviceEnvFiles: {
           web: "/workspace/service-env/test-session-123/.env.web",
           api: "/workspace/service-env/test-session-123/.env.api",
@@ -2774,7 +2557,7 @@ describe("generateComposeOverride env_file injection", () => {
         { name: "api", secrets: ["DATABASE_URL"] },
       ],
       {
-        ...baseOpts,
+        ...BASE_OPTS,
         serviceEnvFiles: {
           web: "/workspace/service-env/test-session-123/.env.web",
         },
@@ -2813,7 +2596,7 @@ describe("generateComposeOverride env_file injection", () => {
     it("delivers the resolved values as the service's own environment", () => {
       const override = generateComposeOverride(
         [probe],
-        { ...baseOpts, pluginServiceEnv: { probe: { FAL_KEY: "sk-live" } } },
+        { ...BASE_OPTS, pluginServiceEnv: { probe: { FAL_KEY: "sk-live" } } },
       );
       expect(envOf(override)).toMatchObject({ FAL_KEY: "sk-live", PROBE_PORT: "4820" });
     });
@@ -2825,7 +2608,7 @@ describe("generateComposeOverride env_file injection", () => {
       };
       const override = generateComposeOverride(
         [shadowing],
-        { ...baseOpts, pluginServiceEnv: { probe: { FAL_KEY: "sk-live" } } },
+        { ...BASE_OPTS, pluginServiceEnv: { probe: { FAL_KEY: "sk-live" } } },
       );
       expect(envOf(override).FAL_KEY).toBe("sk-live");
     });
@@ -2833,7 +2616,7 @@ describe("generateComposeOverride env_file injection", () => {
     it("never overrides one of ShipIt's own contract variables", () => {
       const override = generateComposeOverride(
         [probe],
-        { ...baseOpts, pluginServiceEnv: { probe: { SHIPIT_PROJECT_DIR: "/elsewhere" } } },
+        { ...BASE_OPTS, pluginServiceEnv: { probe: { SHIPIT_PROJECT_DIR: "/elsewhere" } } },
       );
       expect(envOf(override).SHIPIT_PROJECT_DIR).toBe("/project");
     });
@@ -2841,7 +2624,7 @@ describe("generateComposeOverride env_file injection", () => {
     it("escapes a value so Compose interpolates nothing from the orchestrator", () => {
       const override = generateComposeOverride(
         [probe],
-        { ...baseOpts, pluginServiceEnv: { probe: { FAL_KEY: `a$b$\{GITHUB_TOKEN}` } } },
+        { ...BASE_OPTS, pluginServiceEnv: { probe: { FAL_KEY: `a$b$\{GITHUB_TOKEN}` } } },
       );
       expect(override).toContain(`a$$b$$\{GITHUB_TOKEN}`);
       expect(override).not.toContain(`a$b$\{GITHUB_TOKEN}`);
@@ -2850,7 +2633,7 @@ describe("generateComposeOverride env_file injection", () => {
     it("never injects an environment into one of the project's own services", () => {
       const override = generateComposeOverride(
         [{ name: "probe", secrets: ["DATABASE_URL"] }],
-        { ...baseOpts, pluginServiceEnv: { probe: { FAL_KEY: "sk-live" } } },
+        { ...BASE_OPTS, pluginServiceEnv: { probe: { FAL_KEY: "sk-live" } } },
       );
       expect(override).not.toContain("sk-live");
     });
@@ -2859,7 +2642,7 @@ describe("generateComposeOverride env_file injection", () => {
       const override = generateComposeOverride(
         [probe],
         {
-          ...baseOpts,
+          ...BASE_OPTS,
           pluginServiceEnv: { probe: {} },
           dockerSecrets: {
             secretNames: ["DATABASE_URL"],
@@ -2877,10 +2660,6 @@ describe("generateComposeOverride env_file injection", () => {
 });
 
 describe("generateComposeOverride — Docker-secrets mode", () => {
-  const baseOpts = {
-    sessionId: "test-session-123",
-  };
-
   function dockerSecretsOpts(perService: Record<string, string[]>) {
     const allNames = [...new Set(Object.values(perService).flat())].sort();
     return {
@@ -2895,7 +2674,7 @@ describe("generateComposeOverride — Docker-secrets mode", () => {
     const override = generateComposeOverride(
       [{ name: "api", secrets: ["DATABASE_URL"] }],
       {
-        ...baseOpts,
+        ...BASE_OPTS,
         dockerSecrets: dockerSecretsOpts({ api: ["DATABASE_URL"] }),
       },
     );
@@ -2911,7 +2690,7 @@ describe("generateComposeOverride — Docker-secrets mode", () => {
         { name: "api", secrets: ["DATABASE_URL", "STRIPE_KEY"] },
       ],
       {
-        ...baseOpts,
+        ...BASE_OPTS,
         dockerSecrets: dockerSecretsOpts({
           web: ["STRIPE_KEY"],
           api: ["DATABASE_URL", "STRIPE_KEY"],
@@ -2926,7 +2705,7 @@ describe("generateComposeOverride — Docker-secrets mode", () => {
     const override = generateComposeOverride(
       [{ name: "api", secrets: ["DATABASE_URL"] }],
       {
-        ...baseOpts,
+        ...BASE_OPTS,
         dockerSecrets: dockerSecretsOpts({ api: ["DATABASE_URL"] }),
       },
     );
@@ -2937,7 +2716,7 @@ describe("generateComposeOverride — Docker-secrets mode", () => {
     const override = generateComposeOverride(
       [{ name: "api", secrets: ["DATABASE_URL"] }],
       {
-        ...baseOpts,
+        ...BASE_OPTS,
         dockerSecrets: dockerSecretsOpts({ api: ["DATABASE_URL"] }),
       },
     );
@@ -2951,7 +2730,7 @@ describe("generateComposeOverride — Docker-secrets mode", () => {
         { name: "redis" },
       ],
       {
-        ...baseOpts,
+        ...BASE_OPTS,
         dockerSecrets: dockerSecretsOpts({ api: ["DATABASE_URL"] }),
       },
     );
@@ -2967,7 +2746,7 @@ describe("generateComposeOverride — Docker-secrets mode", () => {
     const override = generateComposeOverride(
       [{ name: "api", secrets: ["DATABASE_URL"], workspaceMounts: [{ relPath: "", target: "/app" }] }],
       {
-        ...baseOpts,
+        ...BASE_OPTS,
         workspaceVolume: "shipit-dev_workspace",
         workspaceSubpath: "sessions/test-session-123/workspace",
         dockerSecrets: dockerSecretsOpts({ api: ["DATABASE_URL"] }),
@@ -2994,7 +2773,7 @@ describe("generateComposeOverride — Docker-secrets mode", () => {
     });
     const override = generateComposeOverride(
       [{ name: "api", secrets: ["DATABASE_URL"] }],
-      { ...baseOpts, dockerSecrets: noEntrypoint },
+      { ...BASE_OPTS, dockerSecrets: noEntrypoint },
     );
     expect(override).toContain("shipit-DATABASE_URL");
     expect(override).not.toContain("secrets-entrypoint");
@@ -3309,18 +3088,8 @@ describe("container ports (#2325)", () => {
 });
 
 describe("the `persist` volume (docs/317)", () => {
-  let tmpDir: string | undefined;
-
-  afterEach(() => {
-    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
-    tmpDir = undefined;
-  });
-
   function parse(content: string, opts: { containEgress?: boolean } = {}) {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "compose-persist-"));
-    const file = path.join(tmpDir, "docker-compose.yml");
-    fs.writeFileSync(file, content);
-    return parseComposeFile(file, { dockerSocket: false, ...opts });
+    return parseComposeFile(composeFile(content), { dockerSocket: false, ...opts });
   }
 
   const WS = "/workspace/sessions/s1/workspace";

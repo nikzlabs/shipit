@@ -591,22 +591,52 @@ describe("Docker API proxy", () => {
   });
 
   describe("container create sanitization", () => {
-    it("rejects privileged containers", async () => {
+    it.each([
+      ["rejects privileged containers", { Privileged: true }, "Privileged"],
+      ["rejects CapAdd", { CapAdd: ["SYS_ADMIN"] }, "capabilities"],
+      ["rejects host NetworkMode", { NetworkMode: "host" }, "NetworkMode"],
+      ["rejects container NetworkMode (namespace sharing)", { NetworkMode: "container:foreign-container-id" }, "NetworkMode"],
+      ["rejects unknown mount types", { Mounts: [{ Type: "npipe", Source: "\\\\.\\pipe\\docker", Target: "/pipe" }] }, "not allowed"],
+      ["rejects bind mounts outside session workspace", { Binds: ["/etc/passwd:/etc/passwd:ro"] }, "outside session workspace"],
+      ["rejects bind Mounts outside session workspace", { Mounts: [{ Type: "bind", Source: "/etc", Target: "/mnt" }] }, "outside session workspace"],
+    ])("%s", async (_name, hostConfig, message) => {
       const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
         Image: "alpine",
-        HostConfig: { Privileged: true },
+        HostConfig: hostConfig,
       });
       expect(res.status).toBe(403);
-      expect((res.body as any).message).toContain("Privileged");
+      expect((res.body as any).message).toContain(message);
     });
 
-    it("rejects CapAdd", async () => {
+    it.each([
+      ["rejects host PidMode", { PidMode: "host" }],
+      ["rejects container PidMode", { PidMode: "container:abc123" }],
+      ["rejects host IpcMode", { IpcMode: "host" }],
+      ["rejects host UTSMode", { UTSMode: "host" }],
+      ["rejects Devices", { Devices: [{ PathOnHost: "/dev/sda" }] }],
+      ["rejects VolumesFrom", { VolumesFrom: ["other-container"] }],
+    ])("%s", async (_name, hostConfig) => {
       const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
         Image: "alpine",
-        HostConfig: { CapAdd: ["SYS_ADMIN"] },
+        HostConfig: hostConfig,
       });
       expect(res.status).toBe(403);
-      expect((res.body as any).message).toContain("capabilities");
+    });
+
+    it.each([
+      ["strips Sysctls from HostConfig", { Sysctls: { "net.ipv4.ip_forward": "1" } }],
+      ["strips UsernsMode from HostConfig", { UsernsMode: "host" }],
+      ["strips Runtime from HostConfig", { Runtime: "nvidia" }],
+      ["strips VolumeDriver, which picks the driver for the image's own volumes", { VolumeDriver: "some-plugin" }],
+      ["strips SecurityOpt and CgroupParent", { SecurityOpt: ["no-new-privileges"], CgroupParent: "/custom" }],
+    ])("%s", async (_name, hostConfig) => {
+      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
+        Image: "alpine",
+        HostConfig: hostConfig,
+      });
+      expect(res.status).toBe(201);
+      const forwarded = daemon.containers.get((res.body as any).Id)?.hostConfig;
+      for (const field of Object.keys(hostConfig)) expect(forwarded?.[field]).toBeUndefined();
     });
 
     it("injects NET_RAW into CapDrop and sets parent session label", async () => {
@@ -620,111 +650,6 @@ describe("Docker API proxy", () => {
       const container = daemon.containers.get(containerId);
       expect(container?.labels[PARENT_SESSION_LABEL]).toBe("session-1");
       expect(container?.hostConfig?.CapDrop).toContain("NET_RAW");
-    });
-
-    it("rejects host NetworkMode", async () => {
-      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
-        Image: "alpine",
-        HostConfig: { NetworkMode: "host" },
-      });
-      expect(res.status).toBe(403);
-      expect((res.body as any).message).toContain("NetworkMode");
-    });
-
-    it("rejects host PidMode", async () => {
-      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
-        Image: "alpine",
-        HostConfig: { PidMode: "host" },
-      });
-      expect(res.status).toBe(403);
-    });
-
-    it("rejects container PidMode", async () => {
-      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
-        Image: "alpine",
-        HostConfig: { PidMode: "container:abc123" },
-      });
-      expect(res.status).toBe(403);
-    });
-
-    it("rejects host IpcMode", async () => {
-      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
-        Image: "alpine",
-        HostConfig: { IpcMode: "host" },
-      });
-      expect(res.status).toBe(403);
-    });
-
-    it("rejects host UTSMode", async () => {
-      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
-        Image: "alpine",
-        HostConfig: { UTSMode: "host" },
-      });
-      expect(res.status).toBe(403);
-    });
-
-    it("rejects container NetworkMode (namespace sharing)", async () => {
-      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
-        Image: "alpine",
-        HostConfig: { NetworkMode: "container:foreign-container-id" },
-      });
-      expect(res.status).toBe(403);
-      expect((res.body as any).message).toContain("NetworkMode");
-    });
-
-    it("rejects Devices", async () => {
-      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
-        Image: "alpine",
-        HostConfig: { Devices: [{ PathOnHost: "/dev/sda" }] },
-      });
-      expect(res.status).toBe(403);
-    });
-
-    it("strips Sysctls from HostConfig", async () => {
-      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
-        Image: "alpine",
-        HostConfig: { Sysctls: { "net.ipv4.ip_forward": "1" } },
-      });
-      expect(res.status).toBe(201);
-      const hc = daemon.containers.get((res.body as any).Id)?.hostConfig;
-      expect(hc?.Sysctls).toBeUndefined();
-    });
-
-    it("strips UsernsMode from HostConfig", async () => {
-      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
-        Image: "alpine",
-        HostConfig: { UsernsMode: "host" },
-      });
-      expect(res.status).toBe(201);
-      const hc = daemon.containers.get((res.body as any).Id)?.hostConfig;
-      expect(hc?.UsernsMode).toBeUndefined();
-    });
-
-    it("strips Runtime from HostConfig", async () => {
-      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
-        Image: "alpine",
-        HostConfig: { Runtime: "nvidia" },
-      });
-      expect(res.status).toBe(201);
-      const hc = daemon.containers.get((res.body as any).Id)?.hostConfig;
-      expect(hc?.Runtime).toBeUndefined();
-    });
-
-    it("rejects unknown mount types", async () => {
-      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
-        Image: "alpine",
-        HostConfig: { Mounts: [{ Type: "npipe", Source: "\\\\.\\pipe\\docker", Target: "/pipe" }] },
-      });
-      expect(res.status).toBe(403);
-      expect((res.body as any).message).toContain("not allowed");
-    });
-
-    it("rejects VolumesFrom", async () => {
-      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
-        Image: "alpine",
-        HostConfig: { VolumesFrom: ["other-container"] },
-      });
-      expect(res.status).toBe(403);
     });
 
     it("overwrites shipit-parent-session label (never merges)", async () => {
@@ -751,24 +676,6 @@ describe("Docker API proxy", () => {
       });
       expect(res.status).toBe(201);
       expect(daemon.containers.get((res.body as any).Id)?.labels["shipit-stack"]).toBe("shipit-a");
-    });
-
-    it("rejects bind mounts outside session workspace", async () => {
-      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
-        Image: "alpine",
-        HostConfig: { Binds: ["/etc/passwd:/etc/passwd:ro"] },
-      });
-      expect(res.status).toBe(403);
-      expect((res.body as any).message).toContain("outside session workspace");
-    });
-
-    it("rejects bind Mounts outside session workspace", async () => {
-      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
-        Image: "alpine",
-        HostConfig: { Mounts: [{ Type: "bind", Source: "/etc", Target: "/mnt" }] },
-      });
-      expect(res.status).toBe(403);
-      expect((res.body as any).message).toContain("outside session workspace");
     });
 
     it.each([
@@ -883,26 +790,6 @@ describe("Docker API proxy", () => {
       });
       expect(res.status).toBe(403);
       expect((res.body as any).message).toContain("is not allowed");
-    });
-
-    it("strips VolumeDriver, which picks the driver for the image's own volumes", async () => {
-      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
-        Image: "alpine",
-        HostConfig: { VolumeDriver: "some-plugin" },
-      });
-      expect(res.status).toBe(201);
-      expect(daemon.containers.get((res.body as any).Id)?.hostConfig?.VolumeDriver).toBeUndefined();
-    });
-
-    it("strips SecurityOpt and CgroupParent", async () => {
-      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
-        Image: "alpine",
-        HostConfig: { SecurityOpt: ["no-new-privileges"], CgroupParent: "/custom" },
-      });
-      expect(res.status).toBe(201);
-      const container = daemon.containers.get((res.body as any).Id);
-      expect(container?.hostConfig?.SecurityOpt).toBeUndefined();
-      expect(container?.hostConfig?.CgroupParent).toBeUndefined();
     });
 
     it("allows valid container creation", async () => {
@@ -1423,34 +1310,23 @@ describe("Docker API proxy", () => {
       });
     });
 
-    it("caps negative Memory values (Docker uses -1 for unlimited)", async () => {
+    it.each([
+      ["caps negative Memory values (Docker uses -1 for unlimited)", { Memory: -1 }, { Memory: 512 * 1024 * 1024 }],
+      ["caps negative CpuQuota values", { CpuQuota: -1 }, { CpuQuota: 200_000 }],
+      ["keeps a --cpus limit alone, as Docker refuses it beside a quota or a period", { NanoCpus: 1_500_000_000, CpuQuota: 0, CpuPeriod: 0 }, { NanoCpus: 1_500_000_000, CpuQuota: 0, CpuPeriod: 0, CpuShares: SESSION_CPU_SHARES }],
+      ["caps negative PidsLimit values", { PidsLimit: -1 }, { PidsLimit: 1024 }],
+      ["lowers a sibling's default CpuShares to the session weight", {}, { CpuShares: SESSION_CPU_SHARES }],
+      ["caps an inflated CpuShares that would outweigh the orchestrator", { CpuShares: 100_000 }, { CpuShares: SESSION_CPU_SHARES }],
+      ["leaves a CpuShares already below the session weight alone", { CpuShares: 64 }, { CpuShares: 64 }],
+      ["caps inflated CpuPeriod to prevent effective CPU limit bypass", { CpuPeriod: 1_000_000 }, { CpuPeriod: 100_000 }],
+      ["caps resource values that exceed session limits", { Memory: 8 * 1024 * 1024 * 1024, CpuQuota: 1_000_000, PidsLimit: 65535 }, { Memory: 512 * 1024 * 1024, CpuQuota: 200_000, PidsLimit: 1024 }],
+    ])("%s", async (_name, asked, applied) => {
       const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
         Image: "alpine",
-        HostConfig: { Memory: -1 },
+        HostConfig: asked,
       });
       expect(res.status).toBe(201);
-      const hc = daemon.containers.get((res.body as any).Id)?.hostConfig;
-      expect(hc?.Memory).toBe(512 * 1024 * 1024);
-    });
-
-    it("caps negative CpuQuota values", async () => {
-      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
-        Image: "alpine",
-        HostConfig: { CpuQuota: -1 },
-      });
-      expect(res.status).toBe(201);
-      const hc = daemon.containers.get((res.body as any).Id)?.hostConfig;
-      expect(hc?.CpuQuota).toBe(200_000);
-    });
-
-    it("keeps a --cpus limit alone, as Docker refuses it beside a quota or a period", async () => {
-      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
-        Image: "alpine",
-        HostConfig: { NanoCpus: 1_500_000_000, CpuQuota: 0, CpuPeriod: 0 },
-      });
-      expect(res.status).toBe(201);
-      const hc = daemon.containers.get((res.body as any).Id)?.hostConfig;
-      expect(hc).toMatchObject({ NanoCpus: 1_500_000_000, CpuQuota: 0, CpuPeriod: 0, CpuShares: SESSION_CPU_SHARES });
+      expect(daemon.containers.get((res.body as any).Id)?.hostConfig).toMatchObject(applied);
     });
 
     it("caps a --cpus limit above the session's", async () => {
@@ -1473,56 +1349,6 @@ describe("Docker API proxy", () => {
       expect(hc).toMatchObject({ CpuQuota: 200_000, CpuPeriod: 100_000 });
     });
 
-    it("caps negative PidsLimit values", async () => {
-      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
-        Image: "alpine",
-        HostConfig: { PidsLimit: -1 },
-      });
-      expect(res.status).toBe(201);
-      const hc = daemon.containers.get((res.body as any).Id)?.hostConfig;
-      expect(hc?.PidsLimit).toBe(1024);
-    });
-
-    it("lowers a sibling's default CpuShares to the session weight", async () => {
-      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
-        Image: "alpine",
-        HostConfig: {},
-      });
-      expect(res.status).toBe(201);
-      const hc = daemon.containers.get((res.body as any).Id)?.hostConfig;
-      expect(hc?.CpuShares).toBe(SESSION_CPU_SHARES);
-    });
-
-    it("caps an inflated CpuShares that would outweigh the orchestrator", async () => {
-      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
-        Image: "alpine",
-        HostConfig: { CpuShares: 100_000 },
-      });
-      expect(res.status).toBe(201);
-      const hc = daemon.containers.get((res.body as any).Id)?.hostConfig;
-      expect(hc?.CpuShares).toBe(SESSION_CPU_SHARES);
-    });
-
-    it("leaves a CpuShares already below the session weight alone", async () => {
-      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
-        Image: "alpine",
-        HostConfig: { CpuShares: 64 },
-      });
-      expect(res.status).toBe(201);
-      const hc = daemon.containers.get((res.body as any).Id)?.hostConfig;
-      expect(hc?.CpuShares).toBe(64);
-    });
-
-    it("caps inflated CpuPeriod to prevent effective CPU limit bypass", async () => {
-      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
-        Image: "alpine",
-        HostConfig: { CpuPeriod: 1_000_000 },
-      });
-      expect(res.status).toBe(201);
-      const hc = daemon.containers.get((res.body as any).Id)?.hostConfig;
-      expect(hc?.CpuPeriod).toBe(100_000);
-    });
-
     it.each([
       [{ CpuPeriod: 50_000 }, { CpuPeriod: 50_000, CpuQuota: 100_000 }],
       [{ CpuPeriod: 50_000, CpuQuota: 200_000 }, { CpuPeriod: 50_000, CpuQuota: 100_000 }],
@@ -1531,18 +1357,6 @@ describe("Docker API proxy", () => {
       const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", { Image: "alpine", HostConfig: asked });
       expect(res.status).toBe(201);
       expect(daemon.containers.get((res.body as any).Id)?.hostConfig).toMatchObject(applied);
-    });
-
-    it("caps resource values that exceed session limits", async () => {
-      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
-        Image: "alpine",
-        HostConfig: { Memory: 8 * 1024 * 1024 * 1024, CpuQuota: 1_000_000, PidsLimit: 65535 },
-      });
-      expect(res.status).toBe(201);
-      const hc = daemon.containers.get((res.body as any).Id)?.hostConfig;
-      expect(hc?.Memory).toBe(512 * 1024 * 1024);
-      expect(hc?.CpuQuota).toBe(200_000);
-      expect(hc?.PidsLimit).toBe(1024);
     });
   });
 
