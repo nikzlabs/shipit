@@ -38,26 +38,30 @@ function makePrStatus(over: Partial<PrStatusSummary> = {}): PrStatusSummary {
   };
 }
 
-function harness(opts: {
+type ProbeAnswer = boolean | (() => Promise<boolean>);
+
+interface HarnessOptions {
   session: SessionInfo | undefined;
   priorStatus?: PrStatusSummary;
-  advanced?: boolean | (() => Promise<boolean>);
   headSha?: string | null;
   fetchFails?: boolean;
-}) {
+}
+
+function baseHarness(
+  opts: HarnessOptions,
+  probeName: "advancedBeyondMergedBase" | "headIsAtBase",
+  answer: ProbeAnswer = false,
+) {
   const clearMerged = vi.fn();
   const reArm = vi.fn();
   const sseBroadcast = vi.fn();
-  const advancedBeyondMergedBase = vi.fn(async () => {
-    if (typeof opts.advanced === "function") return opts.advanced();
-    return opts.advanced ?? false;
-  });
+  const probe = vi.fn(async () => (typeof answer === "function" ? answer() : answer));
   const fetch = vi.fn(async () => {
     if (opts.fetchFails) throw new Error("fetch failed");
   });
   const getHeadHash = vi.fn(async () => opts.headSha ?? "headsha");
   const createGitManager = vi.fn(
-    () => ({ advancedBeyondMergedBase, fetch, getHeadHash }) as unknown as GitManager,
+    () => ({ [probeName]: probe, fetch, getHeadHash }) as unknown as GitManager,
   );
 
   const sessionManager = {
@@ -71,20 +75,19 @@ function harness(opts: {
   } as unknown as PrStatusPoller;
 
   return {
-    run: () =>
-      detectAndReArmMergedSession({
-        deps: { sessionManager, prStatusPoller, createGitManager, sseBroadcast },
-        sessionId: "s1",
-        sessionDir: "/ws/s1",
-      }),
-    clearMerged,
-    reArm,
-    sseBroadcast,
-    createGitManager,
-    advancedBeyondMergedBase,
-    fetch,
-    getHeadHash,
+    params: {
+      deps: { sessionManager, prStatusPoller, createGitManager, sseBroadcast },
+      sessionId: "s1",
+      sessionDir: "/ws/s1",
+    },
+    probe,
+    mocks: { clearMerged, reArm, sseBroadcast, createGitManager, fetch, getHeadHash },
   };
+}
+
+function harness({ advanced, ...opts }: HarnessOptions & { advanced?: ProbeAnswer }) {
+  const { params, probe, mocks } = baseHarness(opts, "advancedBeyondMergedBase", advanced);
+  return { ...mocks, advancedBeyondMergedBase: probe, run: () => detectAndReArmMergedSession(params) };
 }
 
 describe("detectAndReArmMergedSession (docs/202)", () => {
@@ -236,57 +239,17 @@ describe("detectAndReArmMergedSession (docs/202)", () => {
   });
 });
 
-function resetHarness(opts: {
-  session: SessionInfo | undefined;
-  priorStatus?: PrStatusSummary;
-  atBase?: boolean | (() => Promise<boolean>);
-  headSha?: string | null;
-  fetchFails?: boolean;
-  skipFetch?: boolean;
-}) {
-  const clearMerged = vi.fn();
-  const reArm = vi.fn();
-  const sseBroadcast = vi.fn();
+function resetHarness(
+  { atBase, skipFetch, ...opts }: HarnessOptions & { atBase?: ProbeAnswer; skipFetch?: boolean },
+) {
+  const { params, probe, mocks } = baseHarness(opts, "headIsAtBase", atBase);
   const emit = vi.fn<(msg: WsServerMessage) => void>();
-  const headIsAtBase = vi.fn(async () => {
-    if (typeof opts.atBase === "function") return opts.atBase();
-    return opts.atBase ?? false;
-  });
-  const fetch = vi.fn(async () => {
-    if (opts.fetchFails) throw new Error("fetch failed");
-  });
-  const getHeadHash = vi.fn(async () => opts.headSha ?? "headsha");
-  const createGitManager = vi.fn(
-    () => ({ headIsAtBase, fetch, getHeadHash }) as unknown as GitManager,
-  );
-
-  const sessionManager = {
-    get: vi.fn(() => opts.session),
-    clearMerged,
-    list: vi.fn(() => [opts.session].filter(Boolean) as SessionInfo[]),
-  } as unknown as SessionManager;
-  const prStatusPoller = {
-    getStatus: vi.fn(() => opts.priorStatus),
-    reArm,
-  } as unknown as PrStatusPoller;
-
   return {
-    run: () =>
-      detectAndReArmResetSession({
-        deps: { sessionManager, prStatusPoller, createGitManager, sseBroadcast },
-        sessionId: "s1",
-        sessionDir: "/ws/s1",
-        emit,
-        ...(opts.skipFetch !== undefined ? { skipFetch: opts.skipFetch } : {}),
-      }),
-    clearMerged,
-    reArm,
-    sseBroadcast,
-    createGitManager,
-    headIsAtBase,
+    ...mocks,
+    headIsAtBase: probe,
     emit,
-    fetch,
-    getHeadHash,
+    run: () =>
+      detectAndReArmResetSession({ ...params, emit, ...(skipFetch !== undefined ? { skipFetch } : {}) }),
   };
 }
 

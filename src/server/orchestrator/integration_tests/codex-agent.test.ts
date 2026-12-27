@@ -10,7 +10,6 @@ import { ChatHistoryManager } from "../chat-history.js";
 import { AuthManager } from "../agents/claude/auth-manager.js";
 import { AgentRegistry } from "../../shared/agent-registry.js";
 import type { FastifyInstance } from "fastify";
-import type { WsServerMessage } from "../../shared/types.js";
 import type {
   AgentProcess,
   AgentProcessEvents,
@@ -81,20 +80,6 @@ async function waitForCodex(
   }
 }
 
-async function receiveByType(
-  client: TestClient,
-  type: string,
-  timeoutMs = 3000,
-): Promise<WsServerMessage> {
-  const deadline = Date.now() + timeoutMs;
-  while (true) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) throw new Error(`receiveByType("${type}") timed out`);
-    const msg = await client.receive(remaining);
-    if (msg.type === type) return msg;
-  }
-}
-
 function makeAgentFactory(
   _getLastClaude: () => FakeClaudeProcess,
   setLastClaude: (c: FakeClaudeProcess) => void,
@@ -124,62 +109,63 @@ async function makeRegistry(): Promise<AgentRegistry> {
   return registry;
 }
 
+let app: FastifyInstance;
+let port: number;
+let tmpDir: string;
+let lastClaude: FakeClaudeProcess = null as any;
+let lastCodex: FakeCodexProcess = null as any;
+let savedOpenAIKey: string | undefined;
+let dbManager: DatabaseManager;
+let sessionManager: SessionManager;
+
+async function startApp(opts: { defaultAgentId?: AgentId } = {}): Promise<void> {
+  dbManager = createTestDatabaseManager();
+  lastClaude = null as any;
+  lastCodex = null as any;
+  savedOpenAIKey = process.env.OPENAI_API_KEY;
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-codex-agent-"));
+
+  sessionManager = new SessionManager(dbManager);
+  const chatHistoryManager = new ChatHistoryManager(dbManager);
+  const registry = await makeRegistry();
+
+  app = await buildApp({
+    credentialStore: createTestCredentialStore(tmpDir),
+    createGitManager: (dir: string) => new GitManager(dir),
+    sessionManager,
+    chatHistoryManager,
+    authManager: new StubAuthManager() as unknown as AuthManager,
+    agentRegistry: registry,
+    agentFactory: makeAgentFactory(
+      () => lastClaude, (c) => { lastClaude = c; },
+      () => lastCodex, (c) => { lastCodex = c; },
+    ),
+    ...opts,
+    workspaceDir: tmpDir,
+    serveStatic: false,
+  });
+
+  const address = await app.listen({ port: 0, host: "127.0.0.1" });
+  const match = /:(\d+)$/.exec(address);
+  port = match ? Number(match[1]) : 0;
+}
+
+async function stopApp(): Promise<void> {
+  await app.close();
+  dbManager.close();
+  await new Promise((r) => setTimeout(r, 50));
+  if (savedOpenAIKey !== undefined) process.env.OPENAI_API_KEY = savedOpenAIKey;
+  else delete process.env.OPENAI_API_KEY;
+  try {
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
 describe("Integration: Codex agent — defaultAgentId=codex message flow", () => {
-  let app: FastifyInstance;
-  let port: number;
-  let tmpDir: string;
-  let lastClaude: FakeClaudeProcess = null as any;
-  let lastCodex: FakeCodexProcess = null as any;
-  let savedOpenAIKey: string | undefined;
-  let dbManager: DatabaseManager;
-  let sessions: SessionManager;
-
-  beforeEach(async () => {
-    dbManager = createTestDatabaseManager();
-    lastClaude = null as any;
-    lastCodex = null as any;
-    savedOpenAIKey = process.env.OPENAI_API_KEY;
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-codex-agent-"));
-
-    const sessionManager = new SessionManager(dbManager);
-    sessions = sessionManager;
-    const chatHistoryManager = new ChatHistoryManager(dbManager);
-    const registry = await makeRegistry();
-
-    app = await buildApp({
-      credentialStore: createTestCredentialStore(tmpDir),
-      createGitManager: (dir: string) => new GitManager(dir),
-      sessionManager,
-      chatHistoryManager,
-      authManager: new StubAuthManager() as unknown as AuthManager,
-      agentRegistry: registry,
-      agentFactory: makeAgentFactory(
-        () => lastClaude, (c) => { lastClaude = c; },
-        () => lastCodex, (c) => { lastCodex = c; },
-      ),
-      defaultAgentId: "codex" as AgentId,
-      workspaceDir: tmpDir,
-      serveStatic: false,
-    });
-
-    const address = await app.listen({ port: 0, host: "127.0.0.1" });
-    const match = /:(\d+)$/.exec(address);
-    port = match ? Number(match[1]) : 0;
-
-  });
-
-  afterEach(async () => {
-    await app.close();
-    dbManager.close();
-    await new Promise((r) => setTimeout(r, 50));
-    if (savedOpenAIKey !== undefined) process.env.OPENAI_API_KEY = savedOpenAIKey;
-    else delete process.env.OPENAI_API_KEY;
-    try {
-      fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-    } catch {
-      // Ignore cleanup errors
-    }
-  });
+  beforeEach(() => startApp({ defaultAgentId: "codex" as AgentId }));
+  afterEach(stopApp);
 
   it("defaultAgentId=codex uses Codex adapter for send_message", async () => {
     const client = await TestClient.connect(port);
@@ -225,10 +211,10 @@ describe("Integration: Codex agent — defaultAgentId=codex message flow", () =>
   });
 
   it("carries a session pinned to a RETIRED model onto its successor (docs/252 req 13)", async () => {
-    sessions.track("s-retired");
-    sessions.setAgentId("s-retired", "codex" as AgentId);
-    sessions.setAgentPinned("s-retired");
-    sessions.setModelSelection("s-retired", {
+    sessionManager.track("s-retired");
+    sessionManager.setAgentId("s-retired", "codex" as AgentId);
+    sessionManager.setAgentPinned("s-retired");
+    sessionManager.setModelSelection("s-retired", {
       serviceId: "openai",
       billingMode: "key",
       modelId: "gpt-5.6",
@@ -237,7 +223,7 @@ describe("Integration: Codex agent — defaultAgentId=codex message flow", () =>
     const client = await TestClient.connect(port, "s-retired");
     await client.receive();
 
-    const session = sessions.get("s-retired");
+    const session = sessionManager.get("s-retired");
     expect(session?.model).toBe("gpt-6.1-sol");
     expect(session?.serviceId).toBe("openai");
     expect(session?.billingMode).toBe("key");
@@ -255,7 +241,7 @@ describe("Integration: Codex agent — defaultAgentId=codex message flow", () =>
 
     client.send({ type: "set_model", model: "totally-made-up-model" });
 
-    const err = await receiveByType(client, "error");
+    const err = await client.receiveType("error");
     expect((err as any).message).toContain("is not available");
 
     client.close();
@@ -277,7 +263,7 @@ describe("Integration: Codex agent — defaultAgentId=codex message flow", () =>
       tools: ["shell", "apply_patch"],
     });
 
-    const agentEventMsg = await receiveByType(client, "agent_event");
+    const agentEventMsg = await client.receiveType("agent_event");
     expect((agentEventMsg as any).event.type).toBe("agent_init");
     expect((agentEventMsg as any).event.agentId).toBe("codex");
     expect((agentEventMsg as any).event.sessionId).toBe("codex-thread-001");
@@ -300,14 +286,14 @@ describe("Integration: Codex agent — defaultAgentId=codex message flow", () =>
       model: "codex-mini-latest",
     });
 
-    await receiveByType(client, "session_started");
+    await client.receiveType("session_started");
 
     codex.emit("event", {
       type: "agent_assistant",
       content: [{ type: "text", text: "I can help with that!" }],
     });
 
-    const assistantEvent = await receiveByType(client, "agent_event");
+    const assistantEvent = await client.receiveType("agent_event");
     expect((assistantEvent as any).event.type).toBe("agent_assistant");
     expect((assistantEvent as any).event.content[0].text).toBe("I can help with that!");
 
@@ -327,7 +313,7 @@ describe("Integration: Codex agent — defaultAgentId=codex message flow", () =>
       agentId: "codex",
       sessionId: "codex-thread-002",
     });
-    await receiveByType(client, "session_started");
+    await client.receiveType("session_started");
 
     codex.emit("event", {
       type: "agent_assistant",
@@ -339,7 +325,7 @@ describe("Integration: Codex agent — defaultAgentId=codex message flow", () =>
       }],
     });
 
-    const toolEvent = await receiveByType(client, "agent_event");
+    const toolEvent = await client.receiveType("agent_event");
     expect((toolEvent as any).event.type).toBe("agent_assistant");
     expect((toolEvent as any).event.content[0].type).toBe("tool_use");
     expect((toolEvent as any).event.content[0].name).toBe("shell");
@@ -361,7 +347,7 @@ describe("Integration: Codex agent — defaultAgentId=codex message flow", () =>
       agentId: "codex",
       sessionId: "codex-thread-003",
     });
-    await receiveByType(client, "session_started");
+    await client.receiveType("session_started");
 
     codex.emit("event", {
       type: "agent_result",
@@ -371,7 +357,7 @@ describe("Integration: Codex agent — defaultAgentId=codex message flow", () =>
     });
     codex.emit("done", 0);
 
-    const resultEvent = await receiveByType(client, "agent_event");
+    const resultEvent = await client.receiveType("agent_event");
     expect((resultEvent as any).event.type).toBe("agent_result");
     expect((resultEvent as any).event.status).toBe("success");
 
@@ -388,7 +374,7 @@ describe("Integration: Codex agent — defaultAgentId=codex message flow", () =>
 
     codex.emit("error", new Error("codex app-server crashed"));
 
-    const msg = await receiveByType(client, "error");
+    const msg = await client.receiveType("error");
     expect((msg as any).message).toContain("Agent process error");
     expect((msg as any).message).toContain("codex app-server crashed");
 
@@ -397,59 +383,8 @@ describe("Integration: Codex agent — defaultAgentId=codex message flow", () =>
 });
 
 describe("Integration: Codex agent — validation and default agent", () => {
-  let app: FastifyInstance;
-  let port: number;
-  let tmpDir: string;
-  let lastClaude: FakeClaudeProcess = null as any;
-  let lastCodex: FakeCodexProcess = null as any;
-  let savedOpenAIKey: string | undefined;
-  let dbManager: DatabaseManager;
-  let sessionManager: SessionManager;
-
-  beforeEach(async () => {
-    dbManager = createTestDatabaseManager();
-    lastClaude = null as any;
-    lastCodex = null as any;
-    savedOpenAIKey = process.env.OPENAI_API_KEY;
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-codex-default-"));
-
-    sessionManager = new SessionManager(dbManager);
-    const chatHistoryManager = new ChatHistoryManager(dbManager);
-    const registry = await makeRegistry();
-
-    app = await buildApp({
-      credentialStore: createTestCredentialStore(tmpDir),
-      createGitManager: (dir: string) => new GitManager(dir),
-      sessionManager,
-      chatHistoryManager,
-      authManager: new StubAuthManager() as unknown as AuthManager,
-      agentRegistry: registry,
-      agentFactory: makeAgentFactory(
-        () => lastClaude, (c) => { lastClaude = c; },
-        () => lastCodex, (c) => { lastCodex = c; },
-      ),
-      workspaceDir: tmpDir,
-      serveStatic: false,
-    });
-
-    const address = await app.listen({ port: 0, host: "127.0.0.1" });
-    const match = /:(\d+)$/.exec(address);
-    port = match ? Number(match[1]) : 0;
-
-  });
-
-  afterEach(async () => {
-    await app.close();
-    dbManager.close();
-    await new Promise((r) => setTimeout(r, 50));
-    if (savedOpenAIKey !== undefined) process.env.OPENAI_API_KEY = savedOpenAIKey;
-    else delete process.env.OPENAI_API_KEY;
-    try {
-      fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-    } catch {
-      // Ignore cleanup errors
-    }
-  });
+  beforeEach(() => startApp());
+  afterEach(stopApp);
 
   it("set_agent validates agent via HTTP and rejects invalid agentId", async () => {
     const res = await app.inject({
@@ -522,7 +457,7 @@ describe("Integration: Codex agent — validation and default agent", () => {
     expect(lastClaude.runCalled).toBe(true);
 
     client.send({ type: "set_agent", agentId: "codex" });
-    const err = await receiveByType(client, "error");
+    const err = await client.receiveType("error");
     expect((err as { message: string }).message).toContain("locked to claude");
 
     client.close();
@@ -570,7 +505,7 @@ describe("Integration: Codex agent — validation and default agent", () => {
     expect(sessionManager.get(sid)?.agentPinned).toBe(true);
 
     client.send({ type: "set_model", model: "gpt-6.1-sol" });
-    const err = await receiveByType(client, "error");
+    const err = await client.receiveType("error");
     expect((err as { message: string }).message).toContain("locked to Claude Code");
     expect((err as { message: string }).message).toContain("gpt-6.1-sol");
     expect(sessionManager.get(sid)?.agentId).toBe("claude");

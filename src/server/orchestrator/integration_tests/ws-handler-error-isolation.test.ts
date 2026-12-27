@@ -63,14 +63,6 @@ describe("Integration: WS handler error isolation", () => {
     } catch { /* ignore cleanup errors */ }
   });
 
-  async function drainUntil(client: TestClient, pred: (m: AnyMsg) => boolean, maxMsgs = 50): Promise<AnyMsg> {
-    for (let i = 0; i < maxMsgs; i++) {
-      const m: AnyMsg = await client.receive(3000);
-      if (pred(m)) return m;
-    }
-    return null;
-  }
-
   it("a rejecting handler surfaces a client error instead of crashing the orchestrator", async () => {
     const client = await TestClient.connect(port);
     await client.receive();
@@ -78,8 +70,7 @@ describe("Integration: WS handler error isolation", () => {
     throwOnAgentCreate = true;
     client.send({ type: "send_message", text: "boom" });
 
-    const err = await drainUntil(client, (m) => m.type === "error");
-    expect(err).toBeTruthy();
+    const err: AnyMsg = await client.receiveType("error", 5000);
     expect(typeof err.message).toBe("string");
 
     expect(client.readyState).toBe(1);

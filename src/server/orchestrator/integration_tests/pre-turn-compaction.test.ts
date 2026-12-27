@@ -138,6 +138,12 @@ describe("Integration: the pre-turn compaction of a merged session (docs/295)", 
     } catch { /* cleanup is best-effort */ }
   });
 
+  function finishCompaction(compaction: FakeClaudeProcess, sessionId: string): void {
+    compaction.emit("event", { type: "agent_compacted", preTokens: 100, postTokens: 50 });
+    compaction.emit("event", { type: "agent_result", status: "success", sessionId });
+    compaction.emit("done", 0);
+  }
+
   it("compacts first, then runs the user's turn, and the card SURVIVES that turn", async () => {
     const client = await TestClient.connect(port, SESSION_ID);
     await client.receive();
@@ -199,9 +205,7 @@ describe("Integration: the pre-turn compaction of a merged session (docs/295)", 
     const compaction = await waitForClaude(() => spawns.at(-1) ?? (null as never), first);
     expect(compaction.lastCompact).toBe(true);
     expect(compaction.lastPrompt).not.toContain("second");
-    compaction.emit("event", { type: "agent_compacted", preTokens: 100, postTokens: 50 });
-    compaction.emit("event", { type: "agent_result", status: "success", sessionId: "agent-a" });
-    compaction.emit("done", 0);
+    finishCompaction(compaction, "agent-a");
 
     const userTurn = await waitForClaude(() => spawns.at(-1) ?? (null as never), compaction);
     expect(userTurn.lastPrompt).toContain("second");
@@ -249,9 +253,7 @@ describe("Integration: the pre-turn compaction of a merged session (docs/295)", 
     client.send({ type: "send_message", text: "first" });
     const compaction = await waitForClaude(() => spawns.at(-1) ?? (null as never));
     expect(compaction.lastCompact).toBe(true);
-    compaction.emit("event", { type: "agent_compacted", preTokens: 100, postTokens: 50 });
-    compaction.emit("event", { type: "agent_result", status: "success", sessionId: "agent-a" });
-    compaction.emit("done", 0);
+    finishCompaction(compaction, "agent-a");
 
     const first = await waitForClaude(() => spawns.at(-1) ?? (null as never), compaction);
     expect(first.lastPrompt).toContain("first");
@@ -343,9 +345,7 @@ describe("Integration: the pre-turn compaction of a merged session (docs/295)", 
     const compaction = await waitForClaude(() => spawns.at(-1) ?? (null as never));
     expect(compaction.lastCompact).toBe(true);
     expect(spawns).toHaveLength(1);
-    compaction.emit("event", { type: "agent_compacted", preTokens: 100, postTokens: 50 });
-    compaction.emit("event", { type: "agent_result", status: "success", sessionId: "after" });
-    compaction.emit("done", 0);
+    finishCompaction(compaction, "after");
 
     const firstTurn = await waitForClaude(() => spawns.at(-1) ?? (null as never), compaction);
     expect(firstTurn.lastPrompt).toContain("first");
@@ -359,12 +359,16 @@ describe("Integration: the pre-turn compaction of a merged session (docs/295)", 
     client.close();
   });
 
-  async function stdinHas(p: FakeClaudeProcess, text: string, timeoutMs = 2000): Promise<void> {
-    const start = Date.now();
-    while (!p.stdinData.some((d) => d.includes(text))) {
-      if (Date.now() - start > timeoutMs) throw new Error(`"${text}" never reached stdin`);
-      await new Promise((r) => setTimeout(r, 10));
-    }
+  const stdinHas = (p: FakeClaudeProcess, text: string): Promise<void> =>
+    waitFor(() => p.stdinData.some((d) => d.includes(text)), `"${text}" on stdin`);
+
+  async function warmUpResident(client: TestClient): Promise<FakeClaudeProcess> {
+    client.send({ type: "send_message", text: "warm up" });
+    const resident = await waitForClaude(() => spawns.at(-1) ?? (null as never));
+    resident.initSession("agent-a");
+    resident.emit("event", { type: "result", subtype: "success", session_id: "agent-a" });
+    await client.receiveType("session_status");
+    return resident;
   }
 
   it("with live steering: a streaming compaction reuses the resident process and the message steers its turn", async () => {
@@ -373,12 +377,8 @@ describe("Integration: the pre-turn compaction of a merged session (docs/295)", 
     await client.receive();
 
     beforeMerge();
-    client.send({ type: "send_message", text: "warm up" });
-    const resident = await waitForClaude(() => spawns.at(-1) ?? (null as never));
+    const resident = await warmUpResident(client);
     expect(resident.lastUseStreaming).toBe(true);
-    resident.initSession("agent-a");
-    resident.emit("event", { type: "result", subtype: "success", session_id: "agent-a" });
-    await client.receiveType("session_status");
 
     mergeLands();
     client.send({ type: "send_message", text: "start the next slice", compactContext: true });
@@ -404,11 +404,7 @@ describe("Integration: the pre-turn compaction of a merged session (docs/295)", 
     await client.receive();
 
     beforeMerge();
-    client.send({ type: "send_message", text: "warm up" });
-    const resident = await waitForClaude(() => spawns.at(-1) ?? (null as never));
-    resident.initSession("agent-a");
-    resident.emit("event", { type: "result", subtype: "success", session_id: "agent-a" });
-    await client.receiveType("session_status");
+    const resident = await warmUpResident(client);
 
     mergeLands();
     client.send({ type: "send_message", text: "start the next slice", compactContext: true });
@@ -423,11 +419,7 @@ describe("Integration: the pre-turn compaction of a merged session (docs/295)", 
     resident.emit("event", { type: "agent_self_wake", taskId: "bg-1", status: "completed" });
     await new Promise((r) => setTimeout(r, 50));
     resident.emit("event", { type: "result", subtype: "success", session_id: "agent-a" });
-    const deadline = Date.now() + 3000;
-    while ((runner.running || runner.postTurnWorkInFlight) && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 10));
-    }
-    expect(runner.running || runner.postTurnWorkInFlight).toBe(false);
+    await waitFor(() => !runner.running && !runner.postTurnWorkInFlight, "runner idle");
     await new Promise((r) => setTimeout(r, 50));
 
     const res = await app.inject({ method: "GET", url: `/api/sessions/${SESSION_ID}/history` });
@@ -443,11 +435,7 @@ describe("Integration: the pre-turn compaction of a merged session (docs/295)", 
     await client.receive();
 
     beforeMerge();
-    client.send({ type: "send_message", text: "warm up" });
-    const resident = await waitForClaude(() => spawns.at(-1) ?? (null as never));
-    resident.initSession("agent-a");
-    resident.emit("event", { type: "result", subtype: "success", session_id: "agent-a" });
-    await client.receiveType("session_status");
+    const resident = await warmUpResident(client);
 
     mergeLands();
     client.send({ type: "send_message", text: "first", compactContext: true });
@@ -559,9 +547,7 @@ describe("Integration: the pre-turn compaction of a merged session (docs/295)", 
     });
     const compaction = await waitForClaude(() => spawns.at(-1) ?? (null as never));
     expect(compaction.lastPrompt).not.toContain("UPLOAD-MARKER-7f3a");
-    compaction.emit("event", { type: "agent_compacted", preTokens: 100, postTokens: 50 });
-    compaction.emit("event", { type: "agent_result", status: "success", sessionId: "after" });
-    compaction.emit("done", 0);
+    finishCompaction(compaction, "after");
 
     const userTurn = await waitForClaude(() => spawns.at(-1) ?? (null as never), compaction);
     expect(userTurn.lastPrompt.split("UPLOAD-MARKER-7f3a")).toHaveLength(2);

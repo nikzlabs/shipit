@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import type { SessionInfo } from "../../shared/types.js";
 import type { ServiceError } from "./types.js";
 
@@ -40,10 +40,6 @@ async function spawnWith(
     async () => {},
   );
 }
-
-beforeEach(() => {
-  vi.resetModules();
-});
 
 afterEach(() => {
   vi.doUnmock("../../shared/installed-harnesses.js");

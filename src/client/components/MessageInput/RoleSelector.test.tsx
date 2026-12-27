@@ -339,6 +339,24 @@ function renderMenu(props: Partial<React.ComponentProps<typeof ComposerSettingsM
   );
 }
 
+function messageInput(
+  props: Partial<React.ComponentProps<typeof MessageInput>> & { hasActiveSession: boolean },
+) {
+  return (
+    <MessageInput
+      onSend={vi.fn().mockReturnValue(true)}
+      disabled={false}
+      agents={[claude]}
+      activeAgentId="claude"
+      onAgentChange={vi.fn()}
+      onModelChange={vi.fn()}
+      onReasoningChange={vi.fn()}
+      onRoleChange={vi.fn()}
+      {...props}
+    />
+  );
+}
+
 describe("one appearance for 'a role is in force' (docs/272 req 5)", () => {
   it("dresses the wide row's control and the narrow anchor identically", () => {
 
@@ -372,19 +390,7 @@ describe("the composer before a session is active (docs/272 reqs 5, 12)", () => 
 
     localStorage.setItem("shipit-role-name", "deep dive");
     setRoles([DEEP_DIVE]);
-    render(
-      <MessageInput
-        onSend={vi.fn().mockReturnValue(true)}
-        disabled={false}
-        agents={[claude]}
-        activeAgentId="claude"
-        onAgentChange={vi.fn()}
-        onModelChange={vi.fn()}
-        onReasoningChange={vi.fn()}
-        onRoleChange={vi.fn()}
-        hasActiveSession={false}
-      />,
-    );
+    render(messageInput({ hasActiveSession: false }));
     expect(screen.getByTestId("role-selector-trigger")).toHaveTextContent("deep dive");
   });
 
@@ -397,20 +403,7 @@ describe("the composer before a session is active (docs/272 reqs 5, 12)", () => 
     `warm = 0` — so until the refresh that graduates it there is nothing to read,
     and reading that silence as an answer blanked the pill for seconds.
   */
-  const composer = () => (
-    <MessageInput
-      onSend={vi.fn().mockReturnValue(true)}
-      disabled={false}
-      agents={[claude]}
-      activeAgentId="claude"
-      onAgentChange={vi.fn()}
-      onModelChange={vi.fn()}
-      onReasoningChange={vi.fn()}
-      onRoleChange={vi.fn()}
-      hasActiveSession
-      sessionId={SESSION_ID}
-    />
-  );
+  const composer = () => messageInput({ hasActiveSession: true, sessionId: SESSION_ID });
 
   it("ignores the seed once the session's row has answered (req 13)", () => {
     // The seed is chosen for the NEXT session, so reading it for a live one
@@ -450,19 +443,7 @@ describe("the composer before a session is active (docs/272 reqs 5, 12)", () => 
       JSON.stringify({ serviceId: "deepseek", billingMode: "key", modelId: "deepseek-flash" }),
     );
     setRoles([DEEP_DIVE]);
-    render(
-      <MessageInput
-        onSend={vi.fn().mockReturnValue(true)}
-        disabled={false}
-        agents={[claude]}
-        activeAgentId="claude"
-        onAgentChange={vi.fn()}
-        onModelChange={vi.fn()}
-        onReasoningChange={vi.fn()}
-        onRoleChange={vi.fn()}
-        hasActiveSession={false}
-      />,
-    );
+    render(messageInput({ hasActiveSession: false }));
     await waitFor(() => {
       expect(localStorage.getItem("vibe-model-id")).toBe("anthropic:sub:claude-opus-5");
     });
@@ -471,19 +452,7 @@ describe("the composer before a session is active (docs/272 reqs 5, 12)", () => 
   it("stops naming the role when a parameter moves, with no server to ask (req 15)", async () => {
     localStorage.setItem("shipit-role-name", "deep dive");
     setRoles([DEEP_DIVE]);
-    render(
-      <MessageInput
-        onSend={vi.fn().mockReturnValue(true)}
-        disabled={false}
-        agents={[claude]}
-        activeAgentId="claude"
-        onAgentChange={vi.fn()}
-        onModelChange={vi.fn()}
-        onReasoningChange={vi.fn()}
-        onRoleChange={vi.fn()}
-        hasActiveSession={false}
-      />,
-    );
+    render(messageInput({ hasActiveSession: false }));
 
     await userEvent.click(screen.getByTestId("role-selector-trigger"));
     await userEvent.click(screen.getByTestId("role-adjust-parameters"));
@@ -507,20 +476,12 @@ describe("the composer before a session is active (docs/272 reqs 5, 12)", () => 
 
     function Composer() {
       const activeAgentId = useUiStore((s) => s.activeAgentId);
-      return (
-        <MessageInput
-          onSend={vi.fn().mockReturnValue(true)}
-          disabled={false}
-          agents={[claude, codex]}
-          activeAgentId={activeAgentId}
-          onAgentChange={vi.fn()}
-          onModelChange={vi.fn()}
-          onReasoningChange={vi.fn()}
-          onRoleChange={vi.fn()}
-          hasActiveSession={false}
-          sessionId={SESSION_ID}
-        />
-      );
+      return messageInput({
+        agents: [claude, codex],
+        activeAgentId,
+        hasActiveSession: false,
+        sessionId: SESSION_ID,
+      });
     }
     render(<Composer />);
 
@@ -554,20 +515,12 @@ describe("the composer before a session is active (docs/272 reqs 5, 12)", () => 
     localStorage.setItem("shipit-reasoning-by-agent", JSON.stringify({ claude: "high" }));
     setRoles([DEEP_DIVE, TRIAGE]);
     useSessionStore.setState({ sessionId: undefined, sessions: [] });
-    render(
-      <MessageInput
-        onSend={vi.fn().mockReturnValue(true)}
-        disabled={false}
-        agents={[claude, codex]}
-        // The background session's harness — what Quick Capture is handed.
-        activeAgentId="claude"
-        onAgentChange={vi.fn()}
-        onModelChange={vi.fn()}
-        onReasoningChange={vi.fn()}
-        onRoleChange={vi.fn()}
-        hasActiveSession={false}
-      />,
-    );
+    render(messageInput({
+      agents: [claude, codex],
+      // The background session's harness — what Quick Capture is handed.
+      activeAgentId: "claude",
+      hasActiveSession: false,
+    }));
 
     await userEvent.click(screen.getByTestId("role-selector-trigger"));
     await userEvent.click(screen.getByTestId("role-adjust-parameters"));
@@ -608,22 +561,12 @@ describe("a locked role keeps the ROUTE to the parameters (docs/272 reqs 4, 5, 1
   });
 
   function renderLocked() {
-    render(
-      <MessageInput
-        onSend={vi.fn().mockReturnValue(true)}
-        disabled={false}
-        agents={[claude]}
-        activeAgentId="claude"
-        onAgentChange={vi.fn()}
-        onModelChange={vi.fn()}
-        onReasoningChange={vi.fn()}
-        onRoleChange={vi.fn()}
-        hasActiveSession
-        sessionId={SESSION_ID}
-        sessionRoleName="deep dive"
-        roleLocked
-      />,
-    );
+    render(messageInput({
+      hasActiveSession: true,
+      sessionId: SESSION_ID,
+      sessionRoleName: "deep dive",
+      roleLocked: true,
+    }));
   }
 
   it("keeps the row short until the parameters are asked for (req 5)", () => {
@@ -646,23 +589,13 @@ describe("a locked role keeps the ROUTE to the parameters (docs/272 reqs 4, 5, 1
   });
 
   it("keeps the revealed parameters in the session where they were requested", async () => {
-    const renderSession = (sessionId: string) => (
-      <MessageInput
-        onSend={vi.fn().mockReturnValue(true)}
-        disabled={false}
-        agents={[claude]}
-        activeAgentId="claude"
-        onAgentChange={vi.fn()}
-        onModelChange={vi.fn()}
-        onReasoningChange={vi.fn()}
-        onRoleChange={vi.fn()}
-        hasActiveSession
-        focusKey={sessionId}
-        sessionId={sessionId}
-        sessionRoleName="deep dive"
-        roleLocked
-      />
-    );
+    const renderSession = (sessionId: string) => messageInput({
+      hasActiveSession: true,
+      focusKey: sessionId,
+      sessionId,
+      sessionRoleName: "deep dive",
+      roleLocked: true,
+    });
     const { rerender } = render(renderSession("session-a"));
 
     await openRoleMenu();
@@ -705,22 +638,13 @@ describe("role parameter reveal is scoped to one session", () => {
 
   it("folds a fresh role pick without clearing another session's reveal", async () => {
     const onRoleChange = vi.fn();
-    const renderSession = (sessionId: string, sessionRoleName: string) => (
-      <MessageInput
-        onSend={vi.fn().mockReturnValue(true)}
-        disabled={false}
-        agents={[claude]}
-        activeAgentId="claude"
-        onAgentChange={vi.fn()}
-        onModelChange={vi.fn()}
-        onReasoningChange={vi.fn()}
-        onRoleChange={onRoleChange}
-        hasActiveSession
-        focusKey={sessionId}
-        sessionId={sessionId}
-        sessionRoleName={sessionRoleName}
-      />
-    );
+    const renderSession = (sessionId: string, sessionRoleName: string) => messageInput({
+      onRoleChange,
+      hasActiveSession: true,
+      focusKey: sessionId,
+      sessionId,
+      sessionRoleName,
+    });
     const { rerender } = render(renderSession("session-a", "deep dive"));
 
     await openRoleMenu();
@@ -918,19 +842,7 @@ describe("a role folds away hand-picked parameters in the narrow menu too", () =
   it("shows the role's level, not the one picked by hand before it", async () => {
     setRoles([DEEP_DIVE, TRIAGE]);
     useSessionStore.setState({ sessionId: undefined, sessions: [] });
-    render(
-      <MessageInput
-        onSend={vi.fn().mockReturnValue(true)}
-        disabled={false}
-        agents={[claude, codex]}
-        activeAgentId="claude"
-        onAgentChange={vi.fn()}
-        onModelChange={vi.fn()}
-        onReasoningChange={vi.fn()}
-        onRoleChange={vi.fn()}
-        hasActiveSession={false}
-      />,
-    );
+    render(messageInput({ agents: [claude, codex], hasActiveSession: false }));
     expect(screen.getByTestId("composer-settings-trigger")).toBeInTheDocument();
 
     // A model and a level by hand: two different hooks, both must be cleared.

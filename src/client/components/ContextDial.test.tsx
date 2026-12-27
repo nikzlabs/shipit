@@ -35,46 +35,21 @@ describe("ContextDial", () => {
     expect(screen.getByTestId("context-dial")).toBeInTheDocument();
   });
 
-  it("renders the dial with green level for low usage", () => {
+  it.each([
+    ["renders the dial with green level for low usage", 20_000, "green"],
+    ["transitions to yellow at 60% usage", 120_000, "yellow"],
+    ["transitions to orange at 80% usage", 170_000, "orange"],
+    ["transitions to red at 90% usage", 190_000, "red"],
+  ])("%s", (_name, inputTokens, level) => {
     render(
       <ContextDial
         modelInfo={window200k}
-        turnUsage={[makeTurn(20_000)]}
+        turnUsage={[makeTurn(inputTokens)]}
       />,
     );
     const dial = screen.getByTestId("context-dial");
     expect(dial).toBeInTheDocument();
-    expect(dial.getAttribute("data-level")).toBe("green");
-  });
-
-  it("transitions to yellow at 60% usage", () => {
-    render(
-      <ContextDial
-        modelInfo={window200k}
-        turnUsage={[makeTurn(120_000)]}
-      />,
-    );
-    expect(screen.getByTestId("context-dial").getAttribute("data-level")).toBe("yellow");
-  });
-
-  it("transitions to orange at 80% usage", () => {
-    render(
-      <ContextDial
-        modelInfo={window200k}
-        turnUsage={[makeTurn(170_000)]}
-      />,
-    );
-    expect(screen.getByTestId("context-dial").getAttribute("data-level")).toBe("orange");
-  });
-
-  it("transitions to red at 90% usage", () => {
-    render(
-      <ContextDial
-        modelInfo={window200k}
-        turnUsage={[makeTurn(190_000)]}
-      />,
-    );
-    expect(screen.getByTestId("context-dial").getAttribute("data-level")).toBe("red");
+    expect(dial.getAttribute("data-level")).toBe(level);
   });
 
   it("clamps the dial at 100% even when context exceeds the window", () => {

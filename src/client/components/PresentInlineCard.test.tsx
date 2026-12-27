@@ -1,6 +1,6 @@
 
 
-import { afterEach, describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { PresentInlineCard } from "./PresentInlineCard.js";
 import { usePresentStore } from "../stores/present-store.js";
@@ -203,32 +203,33 @@ describe("PresentInlineCard", () => {
   });
 
   describe("pointers the artifact itself carries (req 14)", () => {
-    it("opens the Preview for a pointer the inline frame reports", () => {
+    beforeEach(() => {
       usePreviewStore.setState({
         services: [{ name: "web", status: "running", port: 5173, preview: "auto" }],
         previewLinkIntent: null,
         selectedPort: null,
       });
+    });
+
+    function reportLinkClick(href: string) {
+      window.dispatchEvent(new MessageEvent("message", {
+        data: { source: "shipit-preview", type: "link_click", href },
+        source: document.querySelector("iframe")!.contentWindow,
+        origin: "null",
+      }));
+    }
+
+    it("opens the Preview for a pointer the inline frame reports", () => {
       useSessionStore.setState({ sessionId: "s1" });
       render(<PresentInlineCard card={seedArtifact({}, '<a href="shipit-preview://web/x">go</a>')} />);
 
-      const frame = document.querySelector("iframe")!;
-      expect(frame.getAttribute("srcdoc")).toContain("link_click");
-      window.dispatchEvent(new MessageEvent("message", {
-        data: { source: "shipit-preview", type: "link_click", href: "shipit-preview://web/x" },
-        source: frame.contentWindow,
-        origin: "null",
-      }));
+      expect(document.querySelector("iframe")?.getAttribute("srcdoc")).toContain("link_click");
+      reportLinkClick("shipit-preview://web/x");
 
       expect(usePreviewStore.getState().previewLinkIntent?.targetPath).toBe("/x");
     });
 
     it("refuses a pointer from a card scrolled off screen", () => {
-      usePreviewStore.setState({
-        services: [{ name: "web", status: "running", port: 5173, preview: "auto" }],
-        previewLinkIntent: null,
-        selectedPort: null,
-      });
       useSessionStore.setState({ sessionId: "s1" });
       // A frame can post `link_click` with no click behind it, so a card far up
       // the transcript must not be able to move the user's workspace.
@@ -242,23 +243,13 @@ describe("PresentInlineCard", () => {
       vi.stubGlobal("IntersectionObserver", OffScreenObserver);
 
       render(<PresentInlineCard card={seedArtifact({}, '<a href="shipit-preview://web/x">go</a>')} />);
-      const frame = document.querySelector("iframe")!;
-      window.dispatchEvent(new MessageEvent("message", {
-        data: { source: "shipit-preview", type: "link_click", href: "shipit-preview://web/x" },
-        source: frame.contentWindow,
-        origin: "null",
-      }));
+      reportLinkClick("shipit-preview://web/x");
 
       expect(usePreviewStore.getState().previewLinkIntent).toBeNull();
       vi.unstubAllGlobals();
     });
 
     it("acts on a click from the transcript that is on screen", () => {
-      usePreviewStore.setState({
-        services: [{ name: "web", status: "running", port: 5173, preview: "auto" }],
-        previewLinkIntent: null,
-        selectedPort: null,
-      });
       useSessionStore.setState({ sessionId: "s1" });
       render(
         <ShipitPointerSessionProvider value="s1">
@@ -266,22 +257,12 @@ describe("PresentInlineCard", () => {
         </ShipitPointerSessionProvider>,
       );
 
-      const frame = document.querySelector("iframe")!;
-      window.dispatchEvent(new MessageEvent("message", {
-        data: { source: "shipit-preview", type: "link_click", href: "shipit-preview://web/x" },
-        source: frame.contentWindow,
-        origin: "null",
-      }));
+      reportLinkClick("shipit-preview://web/x");
 
       expect(usePreviewStore.getState().previewLinkIntent?.targetPath).toBe("/x");
     });
 
     it("refuses a click from a card belonging to another session's transcript", () => {
-      usePreviewStore.setState({
-        services: [{ name: "web", status: "running", port: 5173, preview: "auto" }],
-        previewLinkIntent: null,
-        selectedPort: null,
-      });
       useSessionStore.setState({ sessionId: "s1" });
       render(
         <ShipitPointerSessionProvider value="sess-OLD">
@@ -289,23 +270,13 @@ describe("PresentInlineCard", () => {
         </ShipitPointerSessionProvider>,
       );
 
-      const frame = document.querySelector("iframe")!;
-      window.dispatchEvent(new MessageEvent("message", {
-        data: { source: "shipit-preview", type: "link_click", href: "shipit-preview://web/x" },
-        source: frame.contentWindow,
-        origin: "null",
-      }));
+      reportLinkClick("shipit-preview://web/x");
 
       expect(usePreviewStore.getState().previewLinkIntent).toBeNull();
       expect(useUiStore.getState().toast).toBeNull();
     });
 
     it("makes a pointer in an inline markdown artifact clickable", () => {
-      usePreviewStore.setState({
-        services: [{ name: "web", status: "running", port: 5173, preview: "auto" }],
-        previewLinkIntent: null,
-        selectedPort: null,
-      });
       useSessionStore.setState({ sessionId: "s1" });
       const c = seedArtifact(
         { mimeType: "text/markdown", filePath: "/persist/notes.md" },

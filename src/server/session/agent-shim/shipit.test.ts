@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { runShim, parseFlags, type ShimIO } from "./shipit.js";
+import { captureShim, type MockResponse, type ShimResult } from "./shim-test-helpers.js";
 import {
   UNTRUSTED_OPEN_MARKER,
   UNTRUSTED_CLOSE_MARKER,
@@ -20,11 +21,6 @@ interface RecordedCall {
   method: "GET" | "POST" | "PATCH";
   path: string;
   body: unknown;
-}
-
-interface MockResponse {
-  status: number;
-  body: Record<string, unknown>;
 }
 
 const DEFAULT_TRACKERS = {
@@ -553,12 +549,7 @@ describe("shipit session list", () => {
 
   it("forwards --turn to the broker", async () => {
     const { run } = makeRunner();
-    await run(
-      ["session", "list", "--turn", "turn-xyz"],
-      { "GET /agent-ops/session/list": { status: 200, body: { children: [] } } },
-    );
-    const { run: run2 } = makeRunner();
-    const out = await run2(
+    const out = await run(
       ["session", "list", "--turn", "turn-xyz"],
       { "GET /agent-ops/session/list": { status: 200, body: { children: [] } } },
     );
@@ -1415,42 +1406,30 @@ function virtualClock(): { now: () => number; sleep: (ms: number) => Promise<voi
   };
 }
 
-interface WaitMockResponse {
-  status: number;
-  body: Record<string, unknown>;
-}
-
-async function runWait(
+async function runQueued(
   argv: string[],
-  queues: Record<string, WaitMockResponse[]>,
-): Promise<{ stdout: string; stderr: string; exitCode: number | null; callCount: number }> {
-  let stdout = "";
-  let stderr = "";
-  let exitCode: number | null = null;
-  let callCount = 0;
-  const io: ShimIO = {
-    stdout: (t) => { stdout += t; },
-    stderr: (t) => { stderr += t; },
-    exit: (code) => { exitCode = code; throw new Error("__shim_exit__"); },
-  };
+  queueFor: (path: string) => MockResponse[],
+): Promise<ShimResult & { paths: string[]; timeouts: (number | undefined)[] }> {
+  const paths: string[] = [];
+  const timeouts: (number | undefined)[] = [];
   const clock = virtualClock();
-  const call = async (_m: string, path: string) => {
-    callCount++;
-    const id = path.split("/agent-ops/session/wait/")[1]?.split("?")[0] ?? "";
-    const queue = queues[id] ?? [];
+  const result = await captureShim(argv, async (_method, callPath, _body, _env, timeoutMs) => {
+    paths.push(callPath);
+    timeouts.push(timeoutMs);
+    const queue = queueFor(callPath);
     const res = queue.length > 1 ? queue.shift()! : (queue[0] ?? { status: 200, body: { outcome: "pending" } });
     // Model server wait time so pending responses consume the deadline.
     if (res.status >= 200 && res.status < 300 && res.body.outcome === "pending") {
       await clock.sleep(25_000);
     }
     return res;
-  };
-  try {
-    await runShim(argv, io, {}, call as never, { sleep: clock.sleep, now: clock.now });
-  } catch (err) {
-    if (err instanceof Error && err.message !== "__shim_exit__") throw err;
-  }
-  return { stdout, stderr, exitCode, callCount };
+  }, clock);
+  return { ...result, paths, timeouts };
+}
+
+function runWait(argv: string[], queues: Record<string, MockResponse[]>) {
+  const childOf = (callPath: string) => callPath.split("/agent-ops/session/wait/")[1]?.split("?")[0] ?? "";
+  return runQueued(argv, (callPath) => queues[childOf(callPath)] ?? []);
 }
 
 describe("shipit session wait — resilience (docs/182)", () => {
@@ -1463,7 +1442,7 @@ describe("shipit session wait — resilience (docs/182)", () => {
       ],
     });
     expect(out.exitCode).toBe(0);
-    expect(out.callCount).toBe(3);
+    expect(out.paths).toHaveLength(3);
     expect(out.stdout).toContain("outcome:    idle");
   });
 
@@ -1476,7 +1455,7 @@ describe("shipit session wait — resilience (docs/182)", () => {
       ],
     });
     expect(out.exitCode).toBe(0);
-    expect(out.callCount).toBe(3);
+    expect(out.paths).toHaveLength(3);
     const parsed = JSON.parse(out.stdout);
     expect(parsed.outcome).toBe("idle");
     expect(parsed.lastTransportError).toBeTruthy();
@@ -2093,6 +2072,30 @@ describe("shipit session report", () => {
     expect(out.stdout).toContain("NOT delivered (container could not be resumed)");
     expect(out.stdout).toContain("the card was still posted");
   });
+
+  it("surfaces a 400 'no parent' rejection from the orchestrator", async () => {
+    const { run } = makeRunner();
+    const out = await run(["session", "report", "-b", "x"], {
+      "POST /agent-ops/session/report": {
+        status: 400,
+        body: { error: "This session has no parent to report to" },
+      },
+    });
+    expect(out.exitCode).not.toBe(0);
+    expect(out.stderr).toContain("no parent to report to");
+  });
+
+  it("surfaces the 429 rate limit", async () => {
+    const { run } = makeRunner();
+    const out = await run(["session", "report", "-b", "x"], {
+      "POST /agent-ops/session/report": {
+        status: 429,
+        body: { error: "Report rate limit reached (5 per 10 minutes)." },
+      },
+    });
+    expect(out.exitCode).not.toBe(0);
+    expect(out.stderr).toContain("rate limit reached");
+  });
 });
 
 describe("shipit session inbox (docs/328-session-message-inbox)", () => {
@@ -2168,30 +2171,6 @@ describe("shipit session inbox (docs/328-session-message-inbox)", () => {
 
     expect(out.exitCode).not.toBe(0);
     expect(out.stderr).toContain("not available");
-  });
-
-  it("surfaces a 400 'no parent' rejection from the orchestrator", async () => {
-    const { run } = makeRunner();
-    const out = await run(["session", "report", "-b", "x"], {
-      "POST /agent-ops/session/report": {
-        status: 400,
-        body: { error: "This session has no parent to report to" },
-      },
-    });
-    expect(out.exitCode).not.toBe(0);
-    expect(out.stderr).toContain("no parent to report to");
-  });
-
-  it("surfaces the 429 rate limit", async () => {
-    const { run } = makeRunner();
-    const out = await run(["session", "report", "-b", "x"], {
-      "POST /agent-ops/session/report": {
-        status: 429,
-        body: { error: "Report rate limit reached (5 per 10 minutes)." },
-      },
-    });
-    expect(out.exitCode).not.toBe(0);
-    expect(out.stderr).toContain("rate limit reached");
   });
 });
 
@@ -4220,34 +4199,8 @@ describe("shipit agent result — exit codes (docs/248)", () => {
   });
 });
 
-async function runResultWait(
-  argv: string[],
-  queue: WaitMockResponse[],
-): Promise<{ stdout: string; stderr: string; exitCode: number | null; paths: string[] }> {
-  let stdout = "";
-  let stderr = "";
-  let exitCode: number | null = null;
-  const paths: string[] = [];
-  const io: ShimIO = {
-    stdout: (t) => { stdout += t; },
-    stderr: (t) => { stderr += t; },
-    exit: (code) => { exitCode = code; throw new Error("__shim_exit__"); },
-  };
-  const clock = virtualClock();
-  const call = async (_m: string, path: string) => {
-    paths.push(path);
-    const res = queue.length > 1 ? queue.shift()! : (queue[0] ?? { status: 200, body: { outcome: "pending" } });
-    if (res.status >= 200 && res.status < 300 && res.body.outcome === "pending") {
-      await clock.sleep(25_000);
-    }
-    return res;
-  };
-  try {
-    await runShim(argv, io, {}, call as never, { sleep: clock.sleep, now: clock.now });
-  } catch (err) {
-    if (err instanceof Error && err.message !== "__shim_exit__") throw err;
-  }
-  return { stdout, stderr, exitCode, paths };
+function runResultWait(argv: string[], queue: MockResponse[]) {
+  return runQueued(argv, () => queue);
 }
 
 describe("shipit agent result --wait (docs/248)", () => {
@@ -4422,23 +4375,11 @@ describe("shipit agent result --wait (docs/248)", () => {
   });
 
   it("keeps the per-request budget within the caller's stated timeout", async () => {
-    const budgets: number[] = [];
-    const clock = virtualClock();
-    const io: ShimIO = { stdout: () => {}, stderr: () => {}, exit: () => { throw new Error("__shim_exit__"); } };
-    const call = async (_m: string, _p: string, _b: unknown, _e: unknown, timeoutMs?: number) => {
-      budgets.push(timeoutMs ?? 0);
-      await clock.sleep(5_000);
-      return { status: 200, body: { cardId: "c1", spawnId: "run-77", subAgentId: "codex", status: "pending", createdAt: "x" } };
-    };
-    try {
-      await runShim(["agent", "result", "run-77", "--wait", "--timeout", "5"], io, {}, call as never, {
-        sleep: clock.sleep,
-        now: clock.now,
-      });
-    } catch (err) {
-      if (err instanceof Error && err.message !== "__shim_exit__") throw err;
-    }
-    expect(budgets[0]).toBeLessThanOrEqual(5_000 + 2_000);
+    const out = await runResultWait(
+      ["agent", "result", "run-77", "--wait", "--timeout", "5"],
+      [pendingSegment],
+    );
+    expect(out.timeouts[0]).toBeLessThanOrEqual(5_000 + 2_000);
   });
 
   it("surfaces the outcome, transport damage and resume hint in --json too", async () => {

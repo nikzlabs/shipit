@@ -158,7 +158,7 @@ import { applyScheduleNotesAccessUpdate } from "./hooks/message-handlers/schedul
 import { applyRepoSessionProposalUpdate } from "./hooks/message-handlers/repo-session-proposal.js";
 import { useGitStore } from "./stores/git-store.js";
 import { useFileStore, markUploadDeleted, noteUploadDismissed } from "./stores/file-store.js";
-import { usePreviewStore } from "./stores/preview-store.js";
+import { activeHostedPreview, usePreviewStore } from "./stores/preview-store.js";
 import { usePresentStore } from "./stores/present-store.js";
 import { useTerminalStore } from "./stores/terminal-store.js";
 import { useLogStore } from "./stores/log-store.js";
@@ -299,6 +299,7 @@ export default function App() {
 
   const previewStatus = usePreviewStore((s) => s.status);
   const selectedPort = usePreviewStore((s) => s.selectedPort);
+  const hostedPreviewActive = usePreviewStore((s) => !!activeHostedPreview(s, sessionId));
   const composeServices = usePreviewStore((s) => s.services);
   const presentations = usePresentStore((s) => s.presentations);
   const presentUnseenCount = usePresentStore((s) => s.unseenCount);
@@ -1427,7 +1428,7 @@ export default function App() {
             services={composeServices}
             sessionId={sessionId}
             active={previewVisible}
-            previewRunning={!!effectivePreviewStatus?.running}
+            previewRunning={!!effectivePreviewStatus?.running || hostedPreviewActive}
             send={send}
             onSendToAgent={handleSendServiceLogsToAgent}
             onSelectPreviewPort={(port) =>

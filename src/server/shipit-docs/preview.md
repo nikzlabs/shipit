@@ -146,6 +146,13 @@ minutes; `start` waits up to 10 minutes and a timeout means it's still going,
 not that it failed. Full reference: [compose.md](compose.md) →
 "Controlling services".
 
+## Apps that are hosted elsewhere
+
+An app that is already hosted, and whose data is the same in every session, needs
+no service. List its address under `hosted-previews` in `shipit.yaml`; it appears
+in the Preview pane beside the services. See
+[shipit-yaml.md](shipit-yaml.md) → `hosted-previews`.
+
 ## Install gate (`x-shipit-depends-on-install`)
 
 Controls whether a service waits for `agent.install` before starting.

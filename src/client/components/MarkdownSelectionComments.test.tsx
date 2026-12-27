@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, cleanup, within, waitFor } from "@testing-library/react";
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import userEvent from "@testing-library/user-event";
 import { MarkdownSelectionComments, type SelectionCommentData } from "./MarkdownSelectionComments.js";
 import { useIssuesStore } from "../stores/issues-store.js";
@@ -30,25 +30,40 @@ Architecture body with details.
 Testing body lives here.
 `;
 
-function makeProps(overrides?: {
-  comments?: SelectionCommentData[];
-  onAddComment?: (
-    quotedText: string,
-    contextBefore: string,
-    contextAfter: string,
-    text: string,
-  ) => { id: string } | null | undefined | Promise<{ id: string } | null | undefined>;
-  onEditComment?: (commentId: string, text: string) => void;
-  onDeleteComment?: (commentId: string) => void;
-  content?: string;
-}) {
+type Props = ComponentProps<typeof MarkdownSelectionComments>;
+
+function makeProps(overrides: Partial<Props> = {}): Props {
   return {
-    content: overrides?.content ?? SAMPLE_DOC,
-    comments: overrides?.comments ?? [],
-    onAddComment: overrides?.onAddComment ?? (() => undefined),
-    onEditComment: overrides?.onEditComment ?? (() => {}),
-    onDeleteComment: overrides?.onDeleteComment ?? (() => {}),
+    content: SAMPLE_DOC,
+    comments: [],
+    onAddComment: () => undefined,
+    onEditComment: () => {},
+    onDeleteComment: () => {},
+    ...overrides,
   };
+}
+
+function comment(
+  overrides: Pick<SelectionCommentData, "text"> & Partial<SelectionCommentData>,
+): SelectionCommentData {
+  return { id: "c1", quotedText: "Architecture body", contextBefore: "", contextAfter: "", ...overrides };
+}
+
+/** Keeps the last added comment, as a parent that saves it does. */
+function StatefulComments({ content }: { content: string }) {
+  const [comments, setComments] = useState<SelectionCommentData[]>([]);
+  return (
+    <MarkdownSelectionComments
+      {...makeProps({
+        content,
+        comments,
+        onAddComment: (quotedText, contextBefore, contextAfter, text) => {
+          setComments([{ id: "c1", quotedText, contextBefore, contextAfter, text }]);
+          return Promise.resolve({ id: "c1" });
+        },
+      })}
+    />
+  );
 }
 
 function textNodeContaining(root: HTMLElement, text: string, occurrence = 0): Text {
@@ -168,21 +183,9 @@ issue: https://example.com/tickets/42
   });
 
   describe("displaying existing comments", () => {
-    const comments: SelectionCommentData[] = [
-      {
-        id: "c1",
-        quotedText: "Architecture body",
-        contextBefore: "",
-        contextAfter: "",
-        text: "human comment",
-      },
-      {
-        id: "c2",
-        quotedText: "Architecture body",
-        contextBefore: "",
-        contextAfter: "",
-        text: "second comment",
-      },
+    const comments = [
+      comment({ id: "c1", quotedText: "Architecture body", text: "human comment" }),
+      comment({ id: "c2", quotedText: "Architecture body", text: "second comment" }),
     ];
 
     it("renders existing comment text", () => {
@@ -202,15 +205,7 @@ issue: https://example.com/tickets/42
     it("calls onEditComment with new text", async () => {
       const user = userEvent.setup();
       const onEditComment = vi.fn();
-      const comments: SelectionCommentData[] = [
-        {
-          id: "c1",
-          quotedText: "Architecture body",
-          contextBefore: "",
-          contextAfter: "",
-          text: "old",
-        },
-      ];
+      const comments = [comment({ id: "c1", text: "old" })];
       render(<MarkdownSelectionComments {...makeProps({ comments, onEditComment })} />);
 
       await user.click(screen.getByTitle("Edit"));
@@ -225,9 +220,8 @@ issue: https://example.com/tickets/42
 
     it("closes only the focused input on Escape, and keeps the other drafts", async () => {
       const user = userEvent.setup();
-      const comment = (id: string): SelectionCommentData =>
-        ({ id, quotedText: "Architecture body", contextBefore: "", contextAfter: "", text: id });
-      render(<MarkdownSelectionComments {...makeProps({ comments: [comment("c1"), comment("c2")] })} />);
+      const comments = [comment({ id: "c1", text: "c1" }), comment({ id: "c2", text: "c2" })];
+      render(<MarkdownSelectionComments {...makeProps({ comments })} />);
       for (let i = 0; i < 2; i++) await user.click(screen.getAllByTitle("Edit")[0]);
       const [first, second] = screen.getAllByPlaceholderText<HTMLTextAreaElement>(/Add a comment/);
       await user.type(first, " first draft");
@@ -246,12 +240,11 @@ issue: https://example.com/tickets/42
     it("does not let the dialog around the document close on that Escape", async () => {
       const user = userEvent.setup();
       const onOpenChange = vi.fn();
-      const comment = { id: "c1", quotedText: "Architecture body", contextBefore: "", contextAfter: "", text: "old" };
       render(
         <Dialog open onOpenChange={onOpenChange}>
           <DialogContent aria-label="Document">
             <DialogTitle>Document</DialogTitle>
-            <MarkdownSelectionComments {...makeProps({ comments: [comment] })} />
+            <MarkdownSelectionComments {...makeProps({ comments: [comment({ text: "old" })] })} />
           </DialogContent>
         </Dialog>,
       );
@@ -264,15 +257,7 @@ issue: https://example.com/tickets/42
 
     it("closes the input on Escape", async () => {
       const user = userEvent.setup();
-      const comments: SelectionCommentData[] = [
-        {
-          id: "c1",
-          quotedText: "Architecture body",
-          contextBefore: "",
-          contextAfter: "",
-          text: "old",
-        },
-      ];
+      const comments = [comment({ id: "c1", text: "old" })];
       render(<MarkdownSelectionComments {...makeProps({ comments })} />);
       await user.click(screen.getByTitle("Edit"));
       expect(screen.getByPlaceholderText(/Add a comment/)).toBeInTheDocument();
@@ -285,15 +270,7 @@ issue: https://example.com/tickets/42
     it("calls onDeleteComment with the comment id", async () => {
       const user = userEvent.setup();
       const onDeleteComment = vi.fn();
-      const comments: SelectionCommentData[] = [
-        {
-          id: "c1",
-          quotedText: "Architecture body",
-          contextBefore: "",
-          contextAfter: "",
-          text: "x",
-        },
-      ];
+      const comments = [comment({ id: "c1", text: "x" })];
       render(<MarkdownSelectionComments {...makeProps({ comments, onDeleteComment })} />);
       await user.click(screen.getByTitle("Delete"));
       expect(onDeleteComment).toHaveBeenCalledWith("c1");
@@ -302,30 +279,14 @@ issue: https://example.com/tickets/42
 
   describe("orphaned comments", () => {
     it("renders comments whose quoted text is gone under a dedicated heading", () => {
-      const comments: SelectionCommentData[] = [
-        {
-          id: "c1",
-          quotedText: "this phrase has been deleted",
-          contextBefore: "",
-          contextAfter: "",
-          text: "stale feedback",
-        },
-      ];
+      const comments = [comment({ id: "c1", quotedText: "this phrase has been deleted", text: "stale feedback" })];
       render(<MarkdownSelectionComments {...makeProps({ comments })} />);
       expect(screen.getByText("Orphaned comments")).toBeInTheDocument();
       expect(screen.getByText("stale feedback")).toBeInTheDocument();
     });
 
     it("anchored comments don't appear under the orphaned heading", () => {
-      const comments: SelectionCommentData[] = [
-        {
-          id: "c1",
-          quotedText: "Architecture body",
-          contextBefore: "",
-          contextAfter: "",
-          text: "anchored note",
-        },
-      ];
+      const comments = [comment({ id: "c1", quotedText: "Architecture body", text: "anchored note" })];
       render(<MarkdownSelectionComments {...makeProps({ comments })} />);
       expect(screen.queryByText("Orphaned comments")).not.toBeInTheDocument();
     });
@@ -333,15 +294,7 @@ issue: https://example.com/tickets/42
 
   describe("comment placement", () => {
     it("attaches each comment to the block whose text contains its quoted text", () => {
-      const comments: SelectionCommentData[] = [
-        {
-          id: "c1",
-          quotedText: "Testing body",
-          contextBefore: "",
-          contextAfter: "",
-          text: "comment on testing",
-        },
-      ];
+      const comments = [comment({ id: "c1", quotedText: "Testing body", text: "comment on testing" })];
       const { container } = render(
         <MarkdownSelectionComments {...makeProps({ comments })} />,
       );
@@ -422,21 +375,9 @@ issue: https://example.com/tickets/42
 
     it("anchors comments to their own top-level block when quoted text is unique per block", () => {
       const content = "First block mentions kestrels here.\n\nSecond block mentions albatross there.";
-      const comments: SelectionCommentData[] = [
-        {
-          id: "c1",
-          quotedText: "kestrels",
-          contextBefore: "",
-          contextAfter: "",
-          text: "about kestrels",
-        },
-        {
-          id: "c2",
-          quotedText: "albatross",
-          contextBefore: "",
-          contextAfter: "",
-          text: "about albatross",
-        },
+      const comments = [
+        comment({ id: "c1", quotedText: "kestrels", text: "about kestrels" }),
+        comment({ id: "c2", quotedText: "albatross", text: "about albatross" }),
       ];
       const { container } = render(
         <MarkdownSelectionComments {...makeProps({ content, comments })} />,
@@ -527,31 +468,10 @@ issue: https://example.com/tickets/42
     });
 
     it("keeps a newly added duplicate-text comment pinned to the selected block after saving", async () => {
-      function Harness() {
-        const [comments, setComments] = useState<SelectionCommentData[]>([]);
-        return (
-          <MarkdownSelectionComments
-            {...makeProps({
-              content: "Repeat target appears first.\n\nRepeat target appears second.",
-              comments,
-              onAddComment: (quotedText, contextBefore, contextAfter, text) => {
-                const comment = {
-                  id: "c1",
-                  quotedText,
-                  contextBefore,
-                  contextAfter,
-                  text,
-                };
-                setComments([comment]);
-                return Promise.resolve({ id: comment.id });
-              },
-            })}
-          />
-        );
-      }
-
       const user = userEvent.setup();
-      const { container } = render(<Harness />);
+      const { container } = render(
+        <StatefulComments content={"Repeat target appears first.\n\nRepeat target appears second."} />,
+      );
       selectText(container, "Repeat target", 1);
       fireEvent.mouseDown(screen.getByTitle("Comment on this selection"));
 
@@ -629,7 +549,7 @@ issue: https://example.com/tickets/42
       render(
         <MarkdownSelectionComments
           {...makeProps({
-            comments: [{ id: "c1", quotedText: "Architecture body", contextBefore: "", contextAfter: "", text: "old" }],
+            comments: [comment({ text: "old" })],
             onEditComment,
           })}
         />,
@@ -656,7 +576,7 @@ issue: https://example.com/tickets/42
       render(
         <MarkdownSelectionComments
           {...makeProps({
-            comments: [{ id: "c1", quotedText: "Architecture body", contextBefore: "", contextAfter: "", text: "old" }],
+            comments: [comment({ text: "old" })],
             onEditComment,
           })}
           onUnsavedText={onUnsavedText}
@@ -735,7 +655,7 @@ issue: https://example.com/tickets/42
       let resolveSave: (ok: boolean) => void = () => {};
       const onEditComment = () => new Promise<boolean>((resolve) => { resolveSave = resolve; });
       const user = userEvent.setup();
-      const comments = [{ id: "c1", quotedText: "Architecture body", contextBefore: "", contextAfter: "", text: "old" }];
+      const comments = [comment({ quotedText: "Architecture body", text: "old" })];
       const { rerender } = render(<MarkdownSelectionComments {...makeProps({ comments, onEditComment })} />);
       await user.click(screen.getByTitle("Edit"));
       await user.type(screen.getByPlaceholderText(/Add a comment/), " edited");
@@ -748,30 +668,15 @@ issue: https://example.com/tickets/42
     });
 
     it("moves a comment saved in this view to Orphaned comments once its paragraph is removed", async () => {
-      function Harness({ content }: { content: string }) {
-        const [comments, setComments] = useState<SelectionCommentData[]>([]);
-        return (
-          <MarkdownSelectionComments
-            {...makeProps({
-              content,
-              comments,
-              onAddComment: (quotedText, contextBefore, contextAfter, text) => {
-                setComments([{ id: "c1", quotedText, contextBefore, contextAfter, text }]);
-                return Promise.resolve({ id: "c1" });
-              },
-            })}
-          />
-        );
-      }
       const user = userEvent.setup();
-      const { container, rerender } = render(<Harness content={"Intro.\n\nAlpha has the quoted words.\n\nBeta is different."} />);
+      const { container, rerender } = render(<StatefulComments content={"Intro.\n\nAlpha has the quoted words.\n\nBeta is different."} />);
       selectText(container, "quoted words");
       fireEvent.mouseDown(screen.getByTitle("Comment on this selection"));
       await user.type(screen.getByPlaceholderText(/Add a comment/), "about alpha");
       await user.click(screen.getByText("Add"));
       await waitFor(() => { expect(screen.getByText("about alpha")).toBeInTheDocument(); });
 
-      rerender(<Harness content={"Intro.\n\nBeta is different."} />);
+      rerender(<StatefulComments content={"Intro.\n\nBeta is different."} />);
       expect(screen.getByText("Orphaned comments")).toBeInTheDocument();
       const blocks = container.querySelectorAll("[data-markdown-block-index]");
       for (const block of blocks) expect(within(block as HTMLElement).queryByText("about alpha")).toBeNull();
@@ -825,7 +730,7 @@ issue: https://example.com/tickets/42
     it("keeps an open edit and its text when its comment moves to the orphaned list", async () => {
       const user = userEvent.setup();
       const onComposingChange = vi.fn();
-      const comments = [{ id: "c1", quotedText: "Architecture body", contextBefore: "", contextAfter: "", text: "old" }];
+      const comments = [comment({ quotedText: "Architecture body", text: "old" })];
       const { rerender } = render(
         <MarkdownSelectionComments {...makeProps({ comments })} onComposingChange={onComposingChange} />,
       );
@@ -845,15 +750,7 @@ issue: https://example.com/tickets/42
 
     it("anchors a comment that selects across a code-block boundary into the block whose text contains it", () => {
       const content = "Header text.\n\n```\nspecial_token_inside_code\n```\n\nFollowing paragraph.";
-      const comments: SelectionCommentData[] = [
-        {
-          id: "c1",
-          quotedText: "special_token_inside_code",
-          contextBefore: "",
-          contextAfter: "",
-          text: "about the code",
-        },
-      ];
+      const comments = [comment({ id: "c1", quotedText: "special_token_inside_code", text: "about the code" })];
       render(<MarkdownSelectionComments {...makeProps({ content, comments })} />);
       expect(screen.getByText("about the code")).toBeInTheDocument();
       expect(screen.queryByText("Orphaned comments")).not.toBeInTheDocument();
@@ -861,15 +758,7 @@ issue: https://example.com/tickets/42
   });
 
   describe("onComposingChange (blocks Send while an editor is open)", () => {
-    const oneComment: SelectionCommentData[] = [
-      {
-        id: "c1",
-        quotedText: "Architecture body",
-        contextBefore: "",
-        contextAfter: "",
-        text: "old",
-      },
-    ];
+    const oneComment = [comment({ id: "c1", text: "old" })];
 
     function last(fn: ReturnType<typeof vi.fn>): unknown {
       return fn.mock.calls.at(-1)?.[0];

@@ -63,6 +63,7 @@ import type { OrchestratorRuntime } from "./bootstrap-managers.js";
 import type { StartupMonitors } from "./startup-monitors.js";
 import { getContainerFreshness } from "./container-freshness.js";
 import { userRestartPending } from "./services/agent-restart-request.js";
+import { hostedPreviewsMessage } from "./hosted-previews.js";
 import { buildComposeAttachReplay } from "./compose-attach-replay.js";
 import { startSseKeepalive, startWebSocketKeepalive } from "./keepalive.js";
 import { currentUpdateNotice, versionAnchor } from "./services/update-notice.js";
@@ -854,8 +855,9 @@ export async function registerRoutes(
           if (buffered.type === "terminal_reconnecting") continue;
           // HTTP history carries the current tasks; buffered ones can be stale.
           if (buffered.type === "background_tasks") continue;
-          // Sent below.
+          // Sent below. A stale "not configured" would drop the frames of a running preview.
           if (buffered.type === "armed_items") continue;
+          if (buffered.type === "compose_not_configured" || buffered.type === "hosted_previews") continue;
           // The returned messages are state: the snapshot below names those that still wait.
           if (buffered.type === "queue_updated" && buffered.returned) {
             const { returned: _taken, ...rest } = buffered;
@@ -884,6 +886,8 @@ export async function registerRoutes(
         if (runner.running || runner.queueLength > 0) {
           send({ type: "session_status", sessionId: runner.sessionId, running: runner.running, queueLength: runner.queueLength });
         }
+        const hosted = hostedPreviewsMessage(runner, { sessionManager, repoStore });
+        if (hosted) send(hosted);
         const mgr = serviceManagers.get(runner.sessionId);
         if (mgr) {
           for (const msg of buildComposeAttachReplay(mgr, runner.sessionId)) send(msg);
@@ -903,7 +907,7 @@ export async function registerRoutes(
             message: warning,
           });
         }
-        if (!mgr && !warning && composeNotConfigured.has(runner.sessionId)) {
+        if (!mgr && composeNotConfigured.has(runner.sessionId)) {
           send({
             type: "compose_not_configured",
             sessionId: runner.sessionId,

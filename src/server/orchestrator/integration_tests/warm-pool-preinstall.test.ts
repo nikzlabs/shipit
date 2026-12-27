@@ -2,24 +2,10 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { EventEmitter } from "node:events";
 import { SessionWorker } from "../../session/session-worker.js";
 import { runPreInstall } from "../warm-pool-manager.js";
-import type { AgentProcess, AgentProcessEvents, AgentId, AgentRunParams } from "../../shared/types.js";
 import { expectInvalidShipitConfig } from "../../shared/shipit-config-test-guard.js";
-
-class FakeAgent extends EventEmitter<AgentProcessEvents> implements AgentProcess {
-  readonly agentId: AgentId = "claude";
-  readonly isStreaming = false;
-  run(_params: AgentRunParams): void { /* unused */ }
-  writeStdin(_data: string): void { /* unused */ }
-  sendUserMessage(_text: string): void { /* unused */ }
-  interrupt(): void { /* unused */ }
-  kill(): void { /* unused */ }
-  writeMcpConfig(): { mcpConfigPath?: string; runtimeEnv?: Record<string, string>; cleanup?: () => void } {
-    return {};
-  }
-}
+import { FakeWorkerAgent } from "./container-test-helpers.js";
 
 describe("warm-pool runPreInstall", () => {
   let workspaceDir: string;
@@ -31,7 +17,7 @@ describe("warm-pool runPreInstall", () => {
     workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-preinstall-test-"));
     stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-preinstall-state-"));
     worker = new SessionWorker({
-      agentFactory: () => new FakeAgent(),
+      agentFactory: () => new FakeWorkerAgent(),
       port: 0,
       host: "127.0.0.1",
       workspaceDir,

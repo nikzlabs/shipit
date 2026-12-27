@@ -14,6 +14,7 @@ import {
   StubAuthManager,
   FakeClaudeProcess,
   waitForClaude,
+  waitFor,
   createTestCredentialStore,
   createTestDatabaseManager,
 } from "./test-helpers.js";
@@ -71,19 +72,6 @@ describe("Integration: live-steering resilience (docs/140 Phase 5)", () => {
     }
   });
 
-  async function drainUntil(
-    client: TestClient,
-    predicate: (m: AnyMsg) => boolean,
-    maxMsgs = 40,
-    timeoutMs = 3000,
-  ): Promise<AnyMsg> {
-    for (let i = 0; i < maxMsgs; i++) {
-      const msg: AnyMsg = await client.receive(timeoutMs);
-      if (predicate(msg)) return msg;
-    }
-    return null;
-  }
-
   const settle = (ms = 80) => new Promise((r) => setTimeout(r, ms));
 
   it("replays a mid-turn steer from the turn-event buffer on reconnect, running survives, no double-render", async () => {
@@ -109,7 +97,7 @@ describe("Integration: live-steering resilience (docs/140 Phase 5)", () => {
     });
 
     client1.send({ type: "send_message", text: "actually do X" });
-    const steered = await drainUntil(client1, (m) => m.type === "message_steered");
+    const steered = await client1.receiveType("message_steered", 5000);
     expect(steered).toMatchObject({ type: "message_steered", text: "actually do X" });
     expect(claude.stdinData).toContain("actually do X");
 
@@ -119,12 +107,12 @@ describe("Integration: live-steering resilience (docs/140 Phase 5)", () => {
 
     const client2 = await TestClient.connect(port, sessionId);
 
-    const replayedSteer = await drainUntil(client2, (m) => m.type === "message_steered");
+    const replayedSteer = await client2.receiveType("message_steered", 5000);
     expect(replayedSteer).toMatchObject({ type: "message_steered", text: "actually do X" });
 
-    const runningStatus = await drainUntil(
-      client2,
+    const runningStatus = await client2.receiveUntil(
       (m) => m.type === "session_status" && (m as AnyMsg).running === true,
+      5000,
     );
     expect(runningStatus).toMatchObject({ running: true });
 
@@ -133,9 +121,9 @@ describe("Integration: live-steering resilience (docs/140 Phase 5)", () => {
       message: { content: [{ type: "text", text: "did X" }] },
     });
     claude.emit("event", { type: "result", subtype: "success", session_id: "steer-disc-session" });
-    const finishedStatus = await drainUntil(
-      client2,
+    const finishedStatus = await client2.receiveUntil(
       (m) => m.type === "session_status" && (m as AnyMsg).running === false,
+      5000,
     );
     expect(finishedStatus).toMatchObject({ running: false });
 
@@ -169,7 +157,7 @@ describe("Integration: live-steering resilience (docs/140 Phase 5)", () => {
     expect(claudeB).not.toBe(claudeA);
     claudeB.initSession("session-B-agent");
     claudeB.emit("event", { type: "result", subtype: "success", session_id: "session-B-agent" });
-    await drainUntil(clientB, (m) => m.type === "session_status" && (m as AnyMsg).running === false);
+    await clientB.receiveUntil((m) => m.type === "session_status" && (m as AnyMsg).running === false, 5000);
 
     const runnerA = (app as AnyMsg).runnerRegistry.get(sessionA);
     const runnerB = (app as AnyMsg).runnerRegistry.get(sessionB);
@@ -178,7 +166,7 @@ describe("Integration: live-steering resilience (docs/140 Phase 5)", () => {
 
     clientA.send({ type: "send_message", text: "steer payload", sessionId: sessionB });
 
-    const steered = await drainUntil(clientA, (m) => m.type === "message_steered");
+    const steered = await clientA.receiveType("message_steered", 5000);
     expect(steered).toMatchObject({ type: "message_steered", text: "steer payload", sessionId: sessionA });
 
     expect(claudeA.stdinData).toContain("steer payload");
@@ -202,7 +190,7 @@ describe("Integration: live-steering resilience (docs/140 Phase 5)", () => {
     claude.initSession("steer-interrupt-session");
 
     client.send({ type: "interrupt_agent" });
-    const interrupted = await drainUntil(client, (m) => m.type === "agent_interrupted");
+    const interrupted = await client.receiveType("agent_interrupted", 5000);
     expect(interrupted).toBeTruthy();
     expect(claude.killed).toBe(true);
     await new Promise((r) => setTimeout(r, 250));
@@ -236,10 +224,10 @@ describe("Integration: live-steering resilience (docs/140 Phase 5)", () => {
       const claude = await steeredTurn(client);
 
       client.send({ type: "interrupt_agent" });
-      await drainUntil(client, (m) => m.type === "agent_interrupted");
+      await client.receiveType("agent_interrupted", 5000);
       // The kill is under way, and the process has not ended yet.
       client.send({ type: "send_message", text: "the redirect" });
-      expect(await drainUntil(client, (m) => m.type === "message_queued")).toMatchObject({ text: "the redirect" });
+      expect(await client.receiveType("message_queued", 5000)).toMatchObject({ text: "the redirect" });
       expect(claude.stdinData).not.toContain("the redirect");
 
       claude.emit("done", 143);
@@ -255,11 +243,11 @@ describe("Integration: live-steering resilience (docs/140 Phase 5)", () => {
       const claude = await steeredTurn(client);
       claude.doneOnKill = true;
       client.send({ type: "send_message", text: "compare this" });
-      await drainUntil(client, (m) => m.type === "message_steered");
+      await client.receiveType("message_steered", 5000);
 
       client.send({ type: "interrupt_agent" });
 
-      const update = await drainUntil(client, (m) => returnedTexts(m) !== null);
+      const update = await client.receiveUntil((m) => returnedTexts(m) !== null, 5000);
       expect(returnedTexts(update)).toEqual(["compare this"]);
       await settle(250);
       expect(lastClaude).toBe(claude);
@@ -276,20 +264,20 @@ describe("Integration: live-steering resilience (docs/140 Phase 5)", () => {
       const claude = await steeredTurn(client);
       claude.doneOnKill = true;
       client.send({ type: "send_message", text: "compare this" });
-      await drainUntil(client, (m) => m.type === "message_steered");
+      await client.receiveType("message_steered", 5000);
       // Output after the steer: at the end of the turn it counts as read.
       claude.emit("event", { type: "assistant", message: { content: [{ type: "text", text: "on it" }] } });
 
       client.send({ type: "interrupt_agent" });
       const runner = (app as AnyMsg).runnerRegistry.get(client.sessionId);
       // Past the stopped turn's whole post-turn sequence, and so past its last drain.
-      await waitForCondition(() => !runner.running && runner.getAgent() === null && !runner.agentBusy);
+      await waitFor(() => !runner.running && runner.getAgent() === null && !runner.agentBusy, "the stopped turn's post-turn work ended");
       await settle(100);
       expect(runner.queueLength).toBe(0);
 
       claude.emit("event", { type: "agent_steer_rejected", text: "compare this" });
 
-      const update = await drainUntil(client, (m) => returnedTexts(m) !== null);
+      const update = await client.receiveUntil((m) => returnedTexts(m) !== null, 5000);
       expect(returnedTexts(update)).toEqual(["compare this"]);
       expect(runner.queueLength).toBe(0);
       await settle(250);
@@ -299,11 +287,3 @@ describe("Integration: live-steering resilience (docs/140 Phase 5)", () => {
     });
   });
 });
-
-async function waitForCondition(fn: () => boolean, timeoutMs = 3000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!fn()) {
-    if (Date.now() > deadline) throw new Error("condition timed out");
-    await new Promise((r) => setTimeout(r, 10));
-  }
-}

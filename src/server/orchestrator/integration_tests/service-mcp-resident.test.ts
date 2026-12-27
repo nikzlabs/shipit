@@ -16,6 +16,7 @@ import {
   StubAuthManager,
   FakeClaudeProcess,
   waitForClaude,
+  waitFor,
   createTestCredentialStore,
   createTestDatabaseManager,
 } from "./test-helpers.js";
@@ -115,11 +116,7 @@ describe("Integration: declared MCP servers and the resident agent (docs/327)", 
     await finishTurn(client, claude1, "mcp-same-session");
 
     client.send({ type: "send_message", text: "Turn two" });
-    const start = Date.now();
-    while (!claude1.stdinData.some((d) => d.includes("Turn two"))) {
-      if (Date.now() - start > 2000) throw new Error("Turn two never reached the resident");
-      await new Promise((r) => setTimeout(r, 10));
-    }
+    await waitFor(() => claude1.stdinData.some((d) => d.includes("Turn two")), "Turn two reached the resident");
     expect(lastClaude).toBe(claude1);
     expect(claude1.killed).toBe(false);
     await finishTurn(client, claude1, "mcp-same-session");

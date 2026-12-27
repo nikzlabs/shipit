@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import type { VoiceInputApi } from "../voice/use-voice-input.js";
 import { useUiStore } from "../stores/ui-store.js";
@@ -36,8 +36,6 @@ const REASON = "Add a model provider to start chatting";
 const LIVE_PLACEHOLDER = "Describe what to build... (type @ to attach files)";
 const DRAFT_KEY_PREFIX = "shipit-draft-message:";
 
-afterEach(cleanup);
-
 beforeEach(() => {
   startRecording.mockReset();
   cancelRecording.mockReset();
@@ -46,15 +44,6 @@ beforeEach(() => {
   useSessionStore.setState({ prefillText: undefined, quoteReplyText: undefined });
   useSettingsStore.setState({ voiceInputEnabled: false });
   useUiStore.setState({ quickCaptureAutoMic: false });
-  Object.defineProperty(window, "matchMedia", {
-    writable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
-      matches: false,
-      media: query,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    })),
-  });
 });
 
 describe("MessageInput disabledReason (docs/257 req 3)", () => {

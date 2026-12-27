@@ -8,7 +8,6 @@ import { GitManager } from "../../shared/git.js";
 import { SessionManager } from "../sessions.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { AuthManager } from "../agents/claude/auth-manager.js";
-import type { WsServerMessage } from "../../shared/types.js";
 import type { CredentialStore } from "../credential-store.js";
 import type { DatabaseManager } from "../../shared/database.js";
 import {
@@ -16,6 +15,7 @@ import {
   StubAuthManager,
   FakeClaudeProcess,
   waitForClaude,
+  waitFor,
   createTestCredentialStore,
   createTestDatabaseManager,
 } from "./test-helpers.js";
@@ -66,14 +66,6 @@ describe("Integration: a command invocation reaches the harness alone (docs/299)
     dbManager.close();
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
-
-  async function receiveError(client: TestClient, timeoutMs = 3000): Promise<string> {
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-      const msg = await client.receive(Math.max(1, deadline - Date.now())) as WsServerMessage;
-      if (msg.type === "error") return msg.message;
-    }
-  }
 
   it("sends a skill invocation alone, leaving the pending notice for the next turn", async () => {
     const client = await TestClient.connect(port);
@@ -152,7 +144,9 @@ describe("Integration: a command invocation reaches the harness alone (docs/299)
 
     // An `error` rather than a notice: the browser already showed an optimistic
     // bubble and a spinner for this send, and only the error handler settles them.
-    expect(await receiveError(client)).toMatch(/cannot carry attachments/);
+    expect(await client.receiveType("error")).toMatchObject({
+      message: expect.stringMatching(/cannot carry attachments/),
+    });
     expect(lastClaude).toBeNull();
     client.close();
   });
@@ -247,18 +241,12 @@ describe("Integration: a command invocation reaches the harness alone (docs/299)
 
     // The fake acknowledges no steer, so the ordinary message comes back as a turn of its own.
     claude.finish("native-command-session");
-    const waitForPrompt = async (prompt: string): Promise<FakeClaudeProcess> => {
-      const deadline = Date.now() + 3_000;
-      while (!lastClaude.lastPrompt.endsWith(prompt) && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 25));
-      }
-      return lastClaude;
-    };
-    const resent = await waitForPrompt("and the routes too");
+    await waitFor(() => lastClaude.lastPrompt.endsWith("and the routes too"), "the ordinary message ran as a turn");
+    const resent = lastClaude;
     expect(resent.lastPrompt).toContain("and the routes too");
     resent.finish("native-command-session");
-    const command = await waitForPrompt("/code-review high");
-    expect(command.lastPrompt).toBe("/code-review high");
+    await waitFor(() => lastClaude.lastPrompt.endsWith("/code-review high"), "the command ran as a turn");
+    expect(lastClaude.lastPrompt).toBe("/code-review high");
     client.close();
   });
 });

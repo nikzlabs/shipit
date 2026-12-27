@@ -16,6 +16,38 @@ import { createElement } from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import { MessageList } from "../components/MessageList.js";
 
+const historyBody = (over: Record<string, unknown>): Record<string, unknown> =>
+  ({ messages: [], commits: [], agentRunning: false, ...over });
+
+const historyResponse = (over: Record<string, unknown>) =>
+  ({ ok: true, json: () => Promise.resolve(historyBody(over)) });
+
+function stubHistory(fetchSpy: ReturnType<typeof vi.fn>, over: Record<string, unknown>): void {
+  fetchSpy.mockImplementation((url: string) =>
+    Promise.resolve(url.includes("/history") ? historyResponse(over) : { ok: false, status: 404 }));
+}
+
+interface HistoryServer {
+  requests: { headers: Record<string, string>; cache?: string }[];
+  etag: string;
+  body: Record<string, unknown>;
+}
+
+function installHistoryServer(etag: string, body: Record<string, unknown>): HistoryServer {
+  const server: HistoryServer = { requests: [], etag, body };
+  globalThis.fetch = vi.fn((url: string, init?: RequestInit) => {
+    if (!url.includes("/history")) return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ tree: [] }) });
+    const requestHeaders = (init?.headers ?? {}) as Record<string, string>;
+    server.requests.push({ headers: requestHeaders, cache: init?.cache });
+    const headers = new Headers({ etag: server.etag });
+    if (requestHeaders["If-None-Match"] === server.etag) {
+      return Promise.resolve({ ok: true, status: 304, headers, json: () => { throw new Error("must not parse a 304"); } });
+    }
+    return Promise.resolve({ ok: true, status: 200, headers, json: () => Promise.resolve(server.body) });
+  }) as unknown as typeof fetch;
+  return server;
+}
+
 describe("loadSessionHistory — modelInfo seeding", () => {
   let fetchSpy: ReturnType<typeof vi.fn>;
 
@@ -27,32 +59,19 @@ describe("loadSessionHistory — modelInfo seeding", () => {
 
     fetchSpy = vi.fn();
 
-    fetchSpy.mockImplementation((url: string) => {
-      if (url.includes("/history")) {
-        return Promise.resolve({
-          ok: true,
-          json: () =>
-            Promise.resolve({
-              messages: [],
-              commits: [],
-              fileTree: [],
-              agentRunning: false,
-              turnUsage: [
-                {
-                  inputTokens: 100,
-                  outputTokens: 50,
-                  costUsd: 0.001,
-                  timestamp: "2026-05-19T00:00:00Z",
-                  model: "claude-sonnet-4-20250514",
-                },
-              ],
-              sessionUsage: null,
-              cumulativeInputTokens: 100,
-              cumulativeOutputTokens: 50,
-            }),
-        });
-      }
-      return Promise.resolve({ ok: false, status: 404 });
+    stubHistory(fetchSpy, {
+      turnUsage: [
+        {
+          inputTokens: 100,
+          outputTokens: 50,
+          costUsd: 0.001,
+          timestamp: "2026-05-19T00:00:00Z",
+          model: "claude-sonnet-4-20250514",
+        },
+      ],
+      sessionUsage: null,
+      cumulativeInputTokens: 100,
+      cumulativeOutputTokens: 50,
     });
     globalThis.fetch = fetchSpy as unknown as typeof fetch;
   });
@@ -74,38 +93,24 @@ describe("loadSessionHistory — modelInfo seeding", () => {
 
   it("walks backward to find the most recent turn that recorded a model", async () => {
     useSessionStore.getState().setSessionId("sess-2");
-    fetchSpy.mockImplementation((url: string) => {
-      if (url.includes("/history")) {
-        return Promise.resolve({
-          ok: true,
-          json: () =>
-            Promise.resolve({
-              messages: [],
-              commits: [],
-              fileTree: [],
-              agentRunning: false,
-
-              turnUsage: [
-                {
-                  inputTokens: 100,
-                  outputTokens: 50,
-                  costUsd: 0.001,
-                  timestamp: "2026-05-18T00:00:00Z",
-                  model: "claude-opus-4-8",
-                },
-                {
-                  inputTokens: 200,
-                  outputTokens: 80,
-                  costUsd: 0.002,
-                  timestamp: "2026-05-19T00:00:00Z",
-                },
-              ],
-              cumulativeInputTokens: 300,
-              cumulativeOutputTokens: 130,
-            }),
-        });
-      }
-      return Promise.resolve({ ok: false, status: 404 });
+    stubHistory(fetchSpy, {
+      turnUsage: [
+        {
+          inputTokens: 100,
+          outputTokens: 50,
+          costUsd: 0.001,
+          timestamp: "2026-05-18T00:00:00Z",
+          model: "claude-opus-4-8",
+        },
+        {
+          inputTokens: 200,
+          outputTokens: 80,
+          costUsd: 0.002,
+          timestamp: "2026-05-19T00:00:00Z",
+        },
+      ],
+      cumulativeInputTokens: 300,
+      cumulativeOutputTokens: 130,
     });
 
     await loadSessionHistory("sess-2");
@@ -117,19 +122,10 @@ describe("loadSessionHistory — modelInfo seeding", () => {
 
   it("prefers the window the server sends for a capped route", async () => {
     useSessionStore.getState().setSessionId("sess-capped");
-    fetchSpy.mockImplementation((url: string) =>
-      url.includes("/history")
-        ? Promise.resolve({
-          ok: true,
-          json: () => Promise.resolve({
-            messages: [],
-            commits: [],
-            agentRunning: false,
-            turnUsage: [{ inputTokens: 1, outputTokens: 1, costUsd: 0, timestamp: "2026-12-11T00:00:00Z", model: "gpt-6.3-astra" }],
-            contextWindowTokens: 272_000,
-          }),
-        })
-        : Promise.resolve({ ok: false, status: 404 }));
+    stubHistory(fetchSpy, {
+      turnUsage: [{ inputTokens: 1, outputTokens: 1, costUsd: 0, timestamp: "2026-12-11T00:00:00Z", model: "gpt-6.3-astra" }],
+      contextWindowTokens: 272_000,
+    });
 
     await loadSessionHistory("sess-capped");
     expect(useUiStore.getState().modelInfo).toEqual({ model: "gpt-6.3-astra", contextWindowTokens: 272_000 });
@@ -137,30 +133,17 @@ describe("loadSessionHistory — modelInfo seeding", () => {
 
   it("leaves modelInfo null when no turn recorded a model", async () => {
     useSessionStore.getState().setSessionId("sess-3");
-    fetchSpy.mockImplementation((url: string) => {
-      if (url.includes("/history")) {
-        return Promise.resolve({
-          ok: true,
-          json: () =>
-            Promise.resolve({
-              messages: [],
-              commits: [],
-              fileTree: [],
-              agentRunning: false,
-              turnUsage: [
-                {
-                  inputTokens: 100,
-                  outputTokens: 50,
-                  costUsd: 0.001,
-                  timestamp: "2026-05-19T00:00:00Z",
-                },
-              ],
-              cumulativeInputTokens: 100,
-              cumulativeOutputTokens: 50,
-            }),
-        });
-      }
-      return Promise.resolve({ ok: false, status: 404 });
+    stubHistory(fetchSpy, {
+      turnUsage: [
+        {
+          inputTokens: 100,
+          outputTokens: 50,
+          costUsd: 0.001,
+          timestamp: "2026-05-19T00:00:00Z",
+        },
+      ],
+      cumulativeInputTokens: 100,
+      cumulativeOutputTokens: 50,
     });
 
     await loadSessionHistory("sess-3");
@@ -170,24 +153,11 @@ describe("loadSessionHistory — modelInfo seeding", () => {
   it("clears a previous session's context reading when this session has no turns", async () => {
     useUiStore.getState().setContextTokens(64_000);
     useSessionStore.getState().setSessionId("fresh-session");
-    fetchSpy.mockImplementation((url: string) => {
-      if (url.includes("/history")) {
-        return Promise.resolve({
-          ok: true,
-          json: () =>
-            Promise.resolve({
-              messages: [],
-              commits: [],
-              fileTree: [],
-              agentRunning: false,
-              turnUsage: [],
-              sessionUsage: null,
-              cumulativeInputTokens: 0,
-              cumulativeOutputTokens: 0,
-            }),
-        });
-      }
-      return Promise.resolve({ ok: false, status: 404 });
+    stubHistory(fetchSpy, {
+      turnUsage: [],
+      sessionUsage: null,
+      cumulativeInputTokens: 0,
+      cumulativeOutputTokens: 0,
     });
 
     await loadSessionHistory("fresh-session");
@@ -243,7 +213,7 @@ describe("loadSessionHistory — modelInfo seeding", () => {
     fetchSpy.mockImplementation((url: string) => (url.includes("/history")
       ? Promise.resolve({ ok: true, json: () => new Promise((resolve) => { answer = resolve; }) })
       : Promise.resolve({ ok: false, status: 404 })));
-    const response = { messages: [], commits: [], fileTree: [], agentRunning: false, armedItems: [item("from-history")] };
+    const response = historyBody({ armedItems: [item("from-history")] });
     const ids = () => useSessionStore.getState().armedItems.map((i) => i.id);
     useSessionStore.getState().setSessionId("s1");
 
@@ -288,28 +258,20 @@ describe("loadSessionHistory — modelInfo seeding", () => {
     fetchSpy.mockImplementation((url: string) => {
       const outgoing = url.includes("sess-outgoing");
       if (url.includes("/history")) {
-        return Promise.resolve({
-          ok: true,
-          json: () =>
-            Promise.resolve({
-              messages: [],
-              commits: [],
-              fileTree: [],
-              agentRunning: false,
-              turnUsage: [
-                {
-                  inputTokens: outgoing ? 100 : 400,
-                  outputTokens: 50,
-                  costUsd: 0.001,
-                  timestamp: "2026-09-17T00:00:00Z",
-                  model: outgoing ? "claude-opus-4-8" : "claude-sonnet-4-20250514",
-                },
-              ],
-              sessionUsage: usageFor(outgoing ? "sess-outgoing" : "sess-incoming", outgoing ? 9 : 1),
-              cumulativeInputTokens: outgoing ? 9000 : 1000,
-              cumulativeOutputTokens: outgoing ? 900 : 100,
-            }),
-        });
+        return Promise.resolve(historyResponse({
+          turnUsage: [
+            {
+              inputTokens: outgoing ? 100 : 400,
+              outputTokens: 50,
+              costUsd: 0.001,
+              timestamp: "2026-09-17T00:00:00Z",
+              model: outgoing ? "claude-opus-4-8" : "claude-sonnet-4-20250514",
+            },
+          ],
+          sessionUsage: usageFor(outgoing ? "sess-outgoing" : "sess-incoming", outgoing ? 9 : 1),
+          cumulativeInputTokens: outgoing ? 9000 : 1000,
+          cumulativeOutputTokens: outgoing ? 900 : 100,
+        }));
       }
       // The outgoing tree resolves late AND successfully, so a write confined
       // to the success branch is covered too.
@@ -356,46 +318,35 @@ describe("loadSessionHistory — modelInfo seeding", () => {
   it("rehydrates the permission store from a persisted card on reload", async () => {
     usePermissionStore.getState().reset();
     useSessionStore.getState().setSessionId("perm-sess");
-    fetchSpy.mockImplementation((url: string) => {
-      if (url.includes("/history")) {
-        return Promise.resolve({
-          ok: true,
-          json: () => Promise.resolve({
-            messages: [
-              {
-                role: "assistant",
-                text: "",
-                permissionPrompt: {
-                  requestId: "perm-abc",
-                  phase: "approved",
-                  toolName: "Write",
-                  path: ".npmrc",
-                  summary: "Write .npmrc",
-                  agentId: "claude",
-                  createdAt: "2026-06-11T00:00:00.000Z",
-                  remembered: true,
-                },
-              },
-              {
-                role: "assistant",
-                text: "",
-                permissionPrompt: {
-                  requestId: "perm-unanswered",
-                  phase: "denied",
-                  toolName: "Bash",
-                  summary: "Bash: rm -f ~/.gitconfig",
-                  createdAt: "2026-06-11T00:00:00.000Z",
-                  unanswered: { waitedMs: 1_800_000 },
-                },
-              },
-            ],
-            commits: [],
-            fileTree: [],
-            agentRunning: false,
-          }),
-        });
-      }
-      return Promise.resolve({ ok: false, status: 404 });
+    stubHistory(fetchSpy, {
+      messages: [
+        {
+          role: "assistant",
+          text: "",
+          permissionPrompt: {
+            requestId: "perm-abc",
+            phase: "approved",
+            toolName: "Write",
+            path: ".npmrc",
+            summary: "Write .npmrc",
+            agentId: "claude",
+            createdAt: "2026-06-11T00:00:00.000Z",
+            remembered: true,
+          },
+        },
+        {
+          role: "assistant",
+          text: "",
+          permissionPrompt: {
+            requestId: "perm-unanswered",
+            phase: "denied",
+            toolName: "Bash",
+            summary: "Bash: rm -f ~/.gitconfig",
+            createdAt: "2026-06-11T00:00:00.000Z",
+            unanswered: { waitedMs: 1_800_000 },
+          },
+        },
+      ],
     });
 
     await loadSessionHistory("perm-sess");
@@ -413,20 +364,9 @@ describe("loadSessionHistory — background-task hydration", () => {
   let fetchSpy: ReturnType<typeof vi.fn>;
 
   const historyWith = (backgroundTasks?: string[], agentRunning = false) => {
-    fetchSpy.mockImplementation((url: string) => {
-      if (url.includes("/history")) {
-        return Promise.resolve({
-          ok: true,
-          json: () => Promise.resolve({
-            messages: [],
-            commits: [],
-            fileTree: [],
-            agentRunning,
-            ...(backgroundTasks ? { backgroundTasks } : {}),
-          }),
-        });
-      }
-      return Promise.resolve({ ok: false, status: 404 });
+    stubHistory(fetchSpy, {
+      agentRunning,
+      ...(backgroundTasks ? { backgroundTasks } : {}),
     });
   };
 
@@ -506,14 +446,9 @@ describe("loadSessionHistory — background-task hydration", () => {
 describe("loadSessionHistory — a superseded load must not clobber the transcript", () => {
   let resolvers: ((value: unknown) => void)[];
 
-  const historyPayload = (texts: string[]) => ({
-    ok: true,
-    json: () => Promise.resolve({
-      messages: texts.map((text) => ({ role: "assistant", text, inProgress: true })),
-      commits: [],
-      fileTree: [],
-      agentRunning: true,
-    }),
+  const historyPayload = (texts: string[]) => historyResponse({
+    messages: texts.map((text) => ({ role: "assistant", text, inProgress: true })),
+    agentRunning: true,
   });
 
   beforeEach(() => {
@@ -574,14 +509,8 @@ describe("loadSessionHistory — a superseded load must not clobber the transcri
 describe("loadSessionHistory — a superseded load is cancelled, not just discarded", () => {
   let calls: { url: string; signal: AbortSignal; resolve: (v: unknown) => void }[];
 
-  const historyPayload = (texts: string[]) => ({
-    ok: true,
-    json: () => Promise.resolve({
-      messages: texts.map((text) => ({ role: "assistant", text })),
-      commits: [],
-      fileTree: [],
-      agentRunning: false,
-    }),
+  const historyPayload = (texts: string[]) => historyResponse({
+    messages: texts.map((text) => ({ role: "assistant", text })),
   });
 
   beforeEach(() => {
@@ -647,17 +576,7 @@ describe("loadSessionHistory — a superseded load is cancelled, not just discar
 });
 
 describe("loadSessionHistory — revalidates instead of re-downloading", () => {
-  let requests: { headers: Record<string, string>; cache?: string }[];
-  let etag: string;
-  let body: { messages: { role: string; text: string }[]; commits: never[]; agentRunning: boolean };
-
-  const respond = () => {
-    const ifNoneMatch = requests[requests.length - 1].headers["If-None-Match"];
-    if (ifNoneMatch === etag) {
-      return Promise.resolve({ ok: true, status: 304, headers: new Headers({ etag }), json: () => { throw new Error("must not parse a 304"); } });
-    }
-    return Promise.resolve({ ok: true, status: 200, headers: new Headers({ etag }), json: () => Promise.resolve(body) });
-  };
+  let server: HistoryServer;
 
   beforeEach(() => {
     useUiStore.getState().reset();
@@ -665,14 +584,7 @@ describe("loadSessionHistory — revalidates instead of re-downloading", () => {
     useGitStore.getState().reset();
     useFileStore.getState().reset();
     __resetHistoryCache();
-    requests = [];
-    etag = '"v1"';
-    body = { messages: [{ role: "assistant", text: "ONE" }], commits: [], agentRunning: false };
-    globalThis.fetch = vi.fn((url: string, init?: RequestInit) => {
-      if (!url.includes("/history")) return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ tree: [] }) });
-      requests.push({ headers: (init?.headers ?? {}) as Record<string, string>, cache: init?.cache });
-      return respond();
-    }) as unknown as typeof fetch;
+    server = installHistoryServer('"v1"', historyBody({ messages: [{ role: "assistant", text: "ONE" }] }));
   });
 
   afterEach(() => { vi.restoreAllMocks(); __resetHistoryCache(); });
@@ -680,7 +592,7 @@ describe("loadSessionHistory — revalidates instead of re-downloading", () => {
   it("sends no validator on the first load and caches what comes back", async () => {
     useSessionStore.getState().setSessionId("s1");
     await loadSessionHistory("s1");
-    expect(requests[0].headers["If-None-Match"]).toBeUndefined();
+    expect(server.requests[0].headers["If-None-Match"]).toBeUndefined();
     expect(useSessionStore.getState().messages.map((m) => m.text)).toEqual(["ONE"]);
   });
 
@@ -690,7 +602,7 @@ describe("loadSessionHistory — revalidates instead of re-downloading", () => {
     useSessionStore.getState().setMessages([]);
 
     await loadSessionHistory("s1");
-    expect(requests[1].headers["If-None-Match"]).toBe('"v1"');
+    expect(server.requests[1].headers["If-None-Match"]).toBe('"v1"');
 
     expect(useSessionStore.getState().messages.map((m) => m.text)).toEqual(["ONE"]);
   });
@@ -699,13 +611,13 @@ describe("loadSessionHistory — revalidates instead of re-downloading", () => {
     useSessionStore.getState().setSessionId("s1");
     await loadSessionHistory("s1");
 
-    etag = '"v2"';
-    body = { messages: [{ role: "assistant", text: "ONE" }, { role: "assistant", text: "TWO" }], commits: [], agentRunning: false };
+    server.etag = '"v2"';
+    server.body = historyBody({ messages: [{ role: "assistant", text: "ONE" }, { role: "assistant", text: "TWO" }] });
     await loadSessionHistory("s1");
     expect(useSessionStore.getState().messages.map((m) => m.text)).toEqual(["ONE", "TWO"]);
 
     await loadSessionHistory("s1");
-    expect(requests[2].headers["If-None-Match"]).toBe('"v2"');
+    expect(server.requests[2].headers["If-None-Match"]).toBe('"v2"');
     expect(useSessionStore.getState().messages.map((m) => m.text)).toEqual(["ONE", "TWO"]);
   });
 
@@ -713,7 +625,7 @@ describe("loadSessionHistory — revalidates instead of re-downloading", () => {
     useSessionStore.getState().setSessionId("s1");
     await loadSessionHistory("s1");
 
-    expect(requests[0].cache).toBe("no-store");
+    expect(server.requests[0].cache).toBe("no-store");
   });
 
   it("keeps the cache bounded", async () => {
@@ -724,11 +636,11 @@ describe("loadSessionHistory — revalidates instead of re-downloading", () => {
 
     useSessionStore.getState().setSessionId("s0");
     await loadSessionHistory("s0");
-    expect(requests[requests.length - 1].headers["If-None-Match"]).toBeUndefined();
+    expect(server.requests[server.requests.length - 1].headers["If-None-Match"]).toBeUndefined();
 
     useSessionStore.getState().setSessionId("s8");
     await loadSessionHistory("s8");
-    expect(requests[requests.length - 1].headers["If-None-Match"]).toBe('"v1"');
+    expect(server.requests[server.requests.length - 1].headers["If-None-Match"]).toBe('"v1"');
   });
 
   it("does not evict the session the user keeps coming back to", async () => {
@@ -744,7 +656,7 @@ describe("loadSessionHistory — revalidates instead of re-downloading", () => {
       await loadSessionHistory("favourite");
     }
 
-    expect(requests[requests.length - 1].headers["If-None-Match"]).toBe('"v1"');
+    expect(server.requests[server.requests.length - 1].headers["If-None-Match"]).toBe('"v1"');
   });
 });
 
@@ -767,17 +679,7 @@ function issueWriteCard(cardId: string, undoState: IssueWriteCard["undoState"]):
 // These tests assert identity, not render counts: the memoized transcript rows compare message
 // objects (planning#467).
 describe("loadSessionHistory — a validated 304 re-installs the same rows, not copies of them", () => {
-  let requests: { headers: Record<string, string> }[];
-  let etag: string;
-  let body: { messages: Record<string, unknown>[]; commits: never[]; agentRunning: boolean };
-
-  const respond = () => {
-    const ifNoneMatch = requests[requests.length - 1].headers["If-None-Match"];
-    if (ifNoneMatch === etag) {
-      return Promise.resolve({ ok: true, status: 304, headers: new Headers({ etag }), json: () => { throw new Error("must not parse a 304"); } });
-    }
-    return Promise.resolve({ ok: true, status: 200, headers: new Headers({ etag }), json: () => Promise.resolve(body) });
-  };
+  let server: HistoryServer;
 
   beforeEach(() => {
     useUiStore.getState().reset();
@@ -789,18 +691,9 @@ describe("loadSessionHistory — a validated 304 re-installs the same rows, not 
     useEgressPromptStore.getState().reset();
     useIssueWriteStore.getState().reset();
     __resetHistoryCache();
-    requests = [];
-    etag = '"v1"';
-    body = {
+    server = installHistoryServer('"v1"', historyBody({
       messages: [{ role: "assistant", text: "ONE" }, { role: "assistant", text: "TWO" }],
-      commits: [],
-      agentRunning: false,
-    };
-    globalThis.fetch = vi.fn((url: string, init?: RequestInit) => {
-      if (!url.includes("/history")) return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ tree: [] }) });
-      requests.push({ headers: (init?.headers ?? {}) as Record<string, string> });
-      return respond();
-    }) as unknown as typeof fetch;
+    }));
   });
 
   afterEach(() => { vi.restoreAllMocks(); __resetHistoryCache(); });
@@ -834,8 +727,8 @@ describe("loadSessionHistory — a validated 304 re-installs the same rows, not 
     await loadSessionHistory("s1");
     const stale = useSessionStore.getState().messages[0];
 
-    etag = '"v2"';
-    body = { messages: [{ role: "assistant", text: "EDITED" }], commits: [], agentRunning: false };
+    server.etag = '"v2"';
+    server.body = historyBody({ messages: [{ role: "assistant", text: "EDITED" }] });
     await loadSessionHistory("s1");
 
     expect(useSessionStore.getState().messages[0]).not.toBe(stale);
@@ -847,8 +740,8 @@ describe("loadSessionHistory — a validated 304 re-installs the same rows, not 
     await loadSessionHistory("s1");
     const s1Rows = useSessionStore.getState().messages;
 
-    body = { messages: [{ role: "assistant", text: "OTHER" }], commits: [], agentRunning: false };
-    etag = '"s2"';
+    server.body = historyBody({ messages: [{ role: "assistant", text: "OTHER" }] });
+    server.etag = '"s2"';
     useSessionStore.getState().setSessionId("s2");
     await loadSessionHistory("s2");
     expect(useSessionStore.getState().messages.map((m) => m.text)).toEqual(["OTHER"]);
@@ -857,8 +750,8 @@ describe("loadSessionHistory — a validated 304 re-installs the same rows, not 
 
   it("still seeds ALL FOUR card stores on a 304, over replay-created drafts", async () => {
 
-    etag = '"cards"';
-    body = {
+    server.etag = '"cards"';
+    server.body = historyBody({
       messages: [{
         role: "assistant",
         text: "ONE",
@@ -867,9 +760,7 @@ describe("loadSessionHistory — a validated 304 re-installs the same rows, not 
         egressPrompt: { cardId: "e1", phase: "approved", host: "example.com" },
         issueWrite: issueWriteCard("w1", "undone"),
       }],
-      commits: [],
-      agentRunning: false,
-    };
+    });
     useSessionStore.getState().setSessionId("s1");
     await loadSessionHistory("s1");
     expect(usePermissionStore.getState().cards.r1?.phase).toBe("approved");
@@ -892,7 +783,7 @@ describe("loadSessionHistory — a validated 304 re-installs the same rows, not 
     expect(useIssueWriteStore.getState().cards.w1?.undoState).toBe("available");
 
     await loadSessionHistory("s1");
-    expect(requests[1].headers["If-None-Match"]).toBe('"cards"');
+    expect(server.requests[1].headers["If-None-Match"]).toBe('"cards"');
     expect(usePermissionStore.getState().cards.r1?.phase).toBe("approved");
     expect(useBugReportStore.getState().cards.b1?.phase).toBe("filed");
     expect(useEgressPromptStore.getState().cards.e1?.phase).toBe("approved");
@@ -917,11 +808,7 @@ describe("loadSessionHistory — the file tree is session-scoped", () => {
       if (url.endsWith("/files")) {
         return new Promise((resolve) => { treeResolvers[id] = resolve; });
       }
-      return Promise.resolve(ok({
-        messages: [{ role: "assistant", text: id }],
-        commits: [],
-        agentRunning: false,
-      }));
+      return Promise.resolve(ok(historyBody({ messages: [{ role: "assistant", text: id }] })));
     }) as unknown as typeof fetch;
   });
 
@@ -962,7 +849,7 @@ describe("loadSessionHistory — the file tree is session-scoped", () => {
   it("does not lose the transcript when the tree request fails", async () => {
     globalThis.fetch = vi.fn((url: string) => {
       if (url.endsWith("/files")) return Promise.reject(new Error("tree down"));
-      return Promise.resolve(ok({ messages: [{ role: "assistant", text: "STILL HERE" }], commits: [], agentRunning: false }));
+      return Promise.resolve(ok(historyBody({ messages: [{ role: "assistant", text: "STILL HERE" }] })));
     }) as unknown as typeof fetch;
 
     useSessionStore.getState().setSessionId("A");
@@ -993,9 +880,9 @@ describe("loadSessionHistory — a question that waits through an inbox turn", (
       { role: "user", text: "New messages from other sessions.", whileAnswerWaits: true },
       { role: "assistant", text: "A child reported; the question still waits." },
     ];
-    globalThis.fetch = vi.fn((url: string) => Promise.resolve(url.includes("/history")
-      ? { ok: true, json: () => Promise.resolve({ messages, commits: [], fileTree: [], agentRunning: false, turnUsage: [] }) }
-      : { ok: false, status: 404 })) as unknown as typeof fetch;
+    const fetchSpy = vi.fn();
+    stubHistory(fetchSpy, { messages, turnUsage: [] });
+    globalThis.fetch = fetchSpy as unknown as typeof fetch;
     useSessionStore.getState().reset();
     useSessionStore.getState().setSessionId("sess-337");
 

@@ -4,6 +4,18 @@ import type { GitManager } from "../../shared/git.js";
 import type { SessionRunnerRegistry } from "../session-runner.js";
 import type { AutoCommitResult } from "../../shared/git.js";
 
+function commitResult(over: Partial<AutoCommitResult> = {}): AutoCommitResult {
+  return {
+    commitHash: null,
+    conflictedFiles: [],
+    rebaseInProgress: false,
+    secretFindings: [],
+    unreadable: null,
+    hookFailure: null,
+    ...over,
+  };
+}
+
 function fakeGit(result: AutoCommitResult): GitManager {
   return {
     getHeadHash: vi.fn(async () => "parent"),
@@ -27,16 +39,11 @@ function registryFor(runner: ReturnType<typeof fakeRunner>): SessionRunnerRegist
 describe("flushPendingTurnCommit — secret refusal", () => {
   it("returns secretBlocked + a warning notice and makes no commit on a finding", async () => {
     const runner = fakeRunner();
-    const git = fakeGit({
-      commitHash: null,
-      conflictedFiles: [],
-      rebaseInProgress: false,
+    const git = fakeGit(commitResult({
       secretFindings: [
         { rule: "github-pat", description: "GitHub PAT", file: "x.ts", redacted: "ghp_…[redacted, 40 chars]" },
       ],
-  unreadable: null,
-  hookFailure: null,
-    });
+    }));
 
     const res = await flushPendingTurnCommit(git, { sessionId: "s1", runnerRegistry: registryFor(runner) });
 
@@ -48,7 +55,7 @@ describe("flushPendingTurnCommit — secret refusal", () => {
 
   it("reports a plain `committed` on a normal commit", async () => {
     const runner = fakeRunner();
-    const git = fakeGit({ commitHash: "abc123", conflictedFiles: [], rebaseInProgress: false, secretFindings: [], unreadable: null, hookFailure: null });
+    const git = fakeGit(commitResult({ commitHash: "abc123" }));
 
     const res = await flushPendingTurnCommit(git, { sessionId: "s1", runnerRegistry: registryFor(runner) });
 
@@ -60,14 +67,7 @@ describe("flushPendingTurnCommit — the states the booleans could not carry", (
   it("distinguishes an unresolved conflict from a clean tree", async () => {
     const runner = fakeRunner();
     const conflicted = await flushPendingTurnCommit(
-      fakeGit({
-        commitHash: null,
-        conflictedFiles: ["src/a.ts"],
-        rebaseInProgress: false,
-        secretFindings: [],
-        unreadable: null,
-        hookFailure: null,
-      }),
+      fakeGit(commitResult({ conflictedFiles: ["src/a.ts"] })),
       { sessionId: "s1", runnerRegistry: registryFor(runner) },
     );
     expect(conflicted).toEqual({
@@ -77,9 +77,7 @@ describe("flushPendingTurnCommit — the states the booleans could not carry", (
     });
 
     const clean = await flushPendingTurnCommit(
-      fakeGit({
-        commitHash: null, conflictedFiles: [], rebaseInProgress: false, secretFindings: [], unreadable: null, hookFailure: null,
-      }),
+      fakeGit(commitResult()),
       { sessionId: "s1", runnerRegistry: registryFor(runner) },
     );
     expect(clean).toEqual({ kind: "nothing-to-commit" });
@@ -88,14 +86,7 @@ describe("flushPendingTurnCommit — the states the booleans could not carry", (
   it("reports a mid-rebase tree as blocked even with no unmerged paths", async () => {
     const runner = fakeRunner();
     const res = await flushPendingTurnCommit(
-      fakeGit({
-        commitHash: null,
-        conflictedFiles: [],
-        rebaseInProgress: true,
-        secretFindings: [],
-        unreadable: null,
-        hookFailure: null,
-      }),
+      fakeGit(commitResult({ rebaseInProgress: true })),
       { sessionId: "s1", runnerRegistry: registryFor(runner) },
     );
     expect(res.kind).toBe("blocked-conflict");
@@ -104,14 +95,7 @@ describe("flushPendingTurnCommit — the states the booleans could not carry", (
   it("reports a commit that omitted an unreadable path as partial, not committed", async () => {
     const runner = fakeRunner();
     const res = await flushPendingTurnCommit(
-      fakeGit({
-        commitHash: "abc123",
-        conflictedFiles: [],
-        rebaseInProgress: false,
-        secretFindings: [],
-        unreadable: { kind: "omitted", detail: "pgdata/" },
-        hookFailure: null,
-      }),
+      fakeGit(commitResult({ commitHash: "abc123", unreadable: { kind: "omitted", detail: "pgdata/" } })),
       { sessionId: "s1", runnerRegistry: registryFor(runner) },
     );
     expect(res).toEqual({ kind: "partial-unreadable", commitHash: "abc123" });
@@ -120,14 +104,7 @@ describe("flushPendingTurnCommit — the states the booleans could not carry", (
   it("reports a `clean` tree whose only changes were unreadable as partial", async () => {
     const runner = fakeRunner();
     const res = await flushPendingTurnCommit(
-      fakeGit({
-        commitHash: null,
-        conflictedFiles: [],
-        rebaseInProgress: false,
-        secretFindings: [],
-        unreadable: { kind: "omitted", detail: "pgdata/" },
-        hookFailure: null,
-      }),
+      fakeGit(commitResult({ commitHash: null, unreadable: { kind: "omitted", detail: "pgdata/" } })),
       { sessionId: "s1", runnerRegistry: registryFor(runner) },
     );
     expect(res).toEqual({ kind: "partial-unreadable", commitHash: null });
@@ -137,14 +114,7 @@ describe("flushPendingTurnCommit — the states the booleans could not carry", (
 describe("flushPendingTurnCommit — unreadable workspace content", () => {
   it("warns that nothing was committed when a file could not be read", async () => {
     const runner = fakeRunner();
-    const git = fakeGit({
-      commitHash: null,
-      conflictedFiles: [],
-      rebaseInProgress: false,
-      secretFindings: [],
-      unreadable: { kind: "blocked", detail: "d/server.key" },
-      hookFailure: null,
-    });
+    const git = fakeGit(commitResult({ unreadable: { kind: "blocked", detail: "d/server.key" } }));
 
     const res = await flushPendingTurnCommit(git, { sessionId: "s1", runnerRegistry: registryFor(runner) });
 
@@ -157,22 +127,13 @@ describe("flushPendingTurnCommit — unreadable workspace content", () => {
   it("reports `blocked-unreadable` so the PR path can abort, like the secret one", async () => {
     const runner = fakeRunner();
     const blocked = await flushPendingTurnCommit(
-      fakeGit({
-        commitHash: null,
-        conflictedFiles: [],
-        rebaseInProgress: false,
-        secretFindings: [],
-        unreadable: { kind: "blocked", detail: "d/server.key" },
-        hookFailure: null,
-      }),
+      fakeGit(commitResult({ unreadable: { kind: "blocked", detail: "d/server.key" } })),
       { sessionId: "s1", runnerRegistry: registryFor(runner) },
     );
     expect(blocked.kind).toBe("blocked-unreadable");
 
     const nothingToCommit = await flushPendingTurnCommit(
-      fakeGit({
-        commitHash: null, conflictedFiles: [], rebaseInProgress: false, secretFindings: [], unreadable: null, hookFailure: null,
-      }),
+      fakeGit(commitResult()),
       { sessionId: "s1", runnerRegistry: registryFor(runner) },
     );
     expect(nothingToCommit.kind).toBe("nothing-to-commit");
@@ -187,14 +148,7 @@ describe("flushPendingTurnCommit — unreadable workspace content", () => {
     };
 
     await flushPendingTurnCommit(
-      fakeGit({
-        commitHash: null,
-        conflictedFiles: [],
-        rebaseInProgress: false,
-        secretFindings: [],
-        unreadable: { kind: "blocked", detail: "d/server.key" },
-        hookFailure: null,
-      }),
+      fakeGit(commitResult({ unreadable: { kind: "blocked", detail: "d/server.key" } })),
       {
         sessionId: "s1",
         runnerRegistry: { get: () => undefined } as unknown as SessionRunnerRegistry,
@@ -208,14 +162,7 @@ describe("flushPendingTurnCommit — unreadable workspace content", () => {
 
   it("warns that the commit is short when a directory could not be read", async () => {
     const runner = fakeRunner();
-    const git = fakeGit({
-      commitHash: "abc123",
-      conflictedFiles: [],
-      rebaseInProgress: false,
-      secretFindings: [],
-      unreadable: { kind: "omitted", detail: "pgdata/" },
-      hookFailure: null,
-    });
+    const git = fakeGit(commitResult({ commitHash: "abc123", unreadable: { kind: "omitted", detail: "pgdata/" } }));
 
     const res = await flushPendingTurnCommit(git, { sessionId: "s1", runnerRegistry: registryFor(runner) });
 

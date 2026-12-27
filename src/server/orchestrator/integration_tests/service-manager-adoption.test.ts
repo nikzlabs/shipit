@@ -18,7 +18,6 @@ function makeRunner(sessionId: string): ContainerSessionRunner {
 
 interface StubServiceManager extends EventEmitter {
   _stopCalls: number;
-  _stackErrorListenerCount: number;
   _setInstallRunningCalls: boolean[];
   _setInstallRunningOpts: ({ failed?: boolean } | undefined)[];
   _setSecretsLoaderCalls: (() => Promise<Record<string, string>>)[];
@@ -40,7 +39,6 @@ function makeStubServiceManager(): StubServiceManager {
   const emitter = new EventEmitter();
   const mgr = Object.assign(emitter, {
     _stopCalls: 0,
-    _stackErrorListenerCount: 0,
     _setInstallRunningCalls: [] as boolean[],
     _setInstallRunningOpts: [] as ({ failed?: boolean } | undefined)[],
     _setSecretsLoaderCalls: [] as (() => Promise<Record<string, string>>)[],
@@ -70,16 +68,6 @@ function makeStubServiceManager(): StubServiceManager {
     },
     getServices() { return []; },
   });
-  const originalOn = mgr.on.bind(mgr);
-  mgr.on = ((ev: string, fn: (...args: unknown[]) => void) => {
-    if (ev === "stack_error") mgr._stackErrorListenerCount += 1;
-    return originalOn(ev, fn);
-  }) as typeof mgr.on;
-  const originalOff = mgr.off.bind(mgr);
-  mgr.off = ((ev: string, fn: (...args: unknown[]) => void) => {
-    if (ev === "stack_error") mgr._stackErrorListenerCount -= 1;
-    return originalOff(ev, fn);
-  }) as typeof mgr.off;
   return mgr as unknown as StubServiceManager;
 }
 
@@ -97,19 +85,27 @@ function buildContainerManager(connectError?: Error): SessionContainerManager & 
   return cm as unknown as SessionContainerManager & { _connectCalls: typeof calls };
 }
 
+function adopt(
+  runner: ContainerSessionRunner,
+  mgr: StubServiceManager,
+  over: Partial<Parameters<typeof adoptExistingServiceManager>[2]> = {},
+): void {
+  adoptExistingServiceManager(runner, mgr as unknown as ServiceManager, {
+    serviceManagers: new Map(),
+    composeStopPromises: new Map(),
+    containerManager: buildContainerManager(),
+    installPromise: null,
+    onInstallDecision: () => {},
+    ...over,
+  });
+}
+
 describe("adoptExistingServiceManager (docs/127)", () => {
   it("wires the manager onto the new runner", () => {
     const runner = makeRunner("s1");
     const mgr = makeStubServiceManager();
-    const cm = buildContainerManager();
 
-    adoptExistingServiceManager(runner, mgr as unknown as ServiceManager, {
-      serviceManagers: new Map(),
-      composeStopPromises: new Map(),
-      containerManager: cm,
-      installPromise: null,
-      onInstallDecision: () => {},
-    });
+    adopt(runner, mgr);
 
     expect(runner.serviceManager).toBe(mgr);
 
@@ -119,18 +115,11 @@ describe("adoptExistingServiceManager (docs/127)", () => {
   it("attaches one stack_error listener per concern, and no duplicates", () => {
     const runner = makeRunner("s1");
     const mgr = makeStubServiceManager();
-    const cm = buildContainerManager();
 
-    adoptExistingServiceManager(runner, mgr as unknown as ServiceManager, {
-      serviceManagers: new Map(),
-      composeStopPromises: new Map(),
-      containerManager: cm,
-      installPromise: null,
-      onInstallDecision: () => {},
-    });
+    adopt(runner, mgr);
 
     // One listener reports errors; the other sends the rebuilt service list.
-    expect(mgr._stackErrorListenerCount).toBe(2);
+    expect(mgr.listenerCount("stack_error")).toBe(2);
 
     runner.dispose({ force: true });
   });
@@ -140,13 +129,7 @@ describe("adoptExistingServiceManager (docs/127)", () => {
     const mgr = makeStubServiceManager();
     const cm = buildContainerManager();
 
-    adoptExistingServiceManager(runner, mgr as unknown as ServiceManager, {
-      serviceManagers: new Map(),
-      composeStopPromises: new Map(),
-      containerManager: cm,
-      installPromise: null,
-      onInstallDecision: () => {},
-    });
+    adopt(runner, mgr, { containerManager: cm });
 
     await Promise.resolve();
     await Promise.resolve();
@@ -172,13 +155,7 @@ describe("adoptExistingServiceManager (docs/127)", () => {
       const reported: Error[] = [];
       mgr.on("stack_error", (e: Error) => reported.push(e));
 
-      adoptExistingServiceManager(runner, mgr as unknown as ServiceManager, {
-        serviceManagers: new Map(),
-        composeStopPromises: new Map(),
-        containerManager: buildContainerManager(err),
-        installPromise: null,
-        onInstallDecision: () => {},
-      });
+      adopt(runner, mgr, { containerManager: buildContainerManager(err) });
 
       runner.setWorkerUrl("http://10.0.0.42:4000");
       for (let i = 0; i < 50; i++) await Promise.resolve();
@@ -214,15 +191,7 @@ describe("adoptExistingServiceManager (docs/127)", () => {
     mgr.reconcile = async () => undefined;
     const cm = buildContainerManager();
 
-    adoptExistingServiceManager(runner, mgr as unknown as ServiceManager, {
-      serviceManagers: new Map(),
-      composeStopPromises: new Map(),
-      containerManager: cm,
-      installPromise: null,
-      onInstallDecision: () => {},
-      containServicesFn: async () => undefined,
-      resetSessionNetwork: async () => undefined,
-    });
+    adopt(runner, mgr, { containerManager: cm, containServicesFn: async () => undefined, resetSessionNetwork: async () => undefined });
 
     await Promise.resolve();
     expect(mgr._stopCalls).toBe(1);
@@ -346,18 +315,11 @@ describe("adoptExistingServiceManager (docs/127)", () => {
   it("disposed handler preserves the manager when preserveComposeOnDispose is true", async () => {
     const runner = makeRunner("s1");
     const mgr = makeStubServiceManager();
-    const cm = buildContainerManager();
     const serviceManagers = new Map<string, ServiceManager>([
       ["s1", mgr as unknown as ServiceManager],
     ]);
 
-    adoptExistingServiceManager(runner, mgr as unknown as ServiceManager, {
-      serviceManagers,
-      composeStopPromises: new Map(),
-      containerManager: cm,
-      installPromise: null,
-      onInstallDecision: () => {},
-    });
+    adopt(runner, mgr, { serviceManagers });
 
     runner.preserveComposeOnDispose = true;
     runner.dispose({ force: true });
@@ -367,24 +329,17 @@ describe("adoptExistingServiceManager (docs/127)", () => {
 
     expect(mgr._stopCalls).toBe(0);
     expect(serviceManagers.has("s1")).toBe(true);
-    expect(mgr._stackErrorListenerCount).toBe(0);
+    expect(mgr.listenerCount("stack_error")).toBe(0);
   });
 
   it("disposed handler tears down the manager when preserveComposeOnDispose is false", async () => {
     const runner = makeRunner("s1");
     const mgr = makeStubServiceManager();
-    const cm = buildContainerManager();
     const serviceManagers = new Map<string, ServiceManager>([
       ["s1", mgr as unknown as ServiceManager],
     ]);
 
-    adoptExistingServiceManager(runner, mgr as unknown as ServiceManager, {
-      serviceManagers,
-      composeStopPromises: new Map(),
-      containerManager: cm,
-      installPromise: null,
-      onInstallDecision: () => {},
-    });
+    adopt(runner, mgr, { serviceManagers });
 
     runner.dispose({ force: true });
 
@@ -393,23 +348,15 @@ describe("adoptExistingServiceManager (docs/127)", () => {
 
     expect(mgr._stopCalls).toBe(1);
     expect(serviceManagers.has("s1")).toBe(false);
-    expect(mgr._stackErrorListenerCount).toBe(0);
+    expect(mgr.listenerCount("stack_error")).toBe(0);
   });
 
   it("refreshes the manager's secretsLoader with the fresh closure", () => {
     const runner = makeRunner("s1");
     const mgr = makeStubServiceManager();
-    const cm = buildContainerManager();
     const freshLoader = async () => ({ DATABASE_URL: "postgres://new" });
 
-    adoptExistingServiceManager(runner, mgr as unknown as ServiceManager, {
-      serviceManagers: new Map(),
-      composeStopPromises: new Map(),
-      containerManager: cm,
-      installPromise: null,
-      onInstallDecision: () => {},
-      secretsLoader: freshLoader,
-    });
+    adopt(runner, mgr, { secretsLoader: freshLoader });
 
     expect(mgr._setSecretsLoaderCalls).toHaveLength(1);
     expect(mgr._setSecretsLoaderCalls[0]).toBe(freshLoader);
@@ -420,15 +367,8 @@ describe("adoptExistingServiceManager (docs/127)", () => {
   it("skips setSecretsLoader when no loader is provided (no compose secrets configured)", () => {
     const runner = makeRunner("s1");
     const mgr = makeStubServiceManager();
-    const cm = buildContainerManager();
 
-    adoptExistingServiceManager(runner, mgr as unknown as ServiceManager, {
-      serviceManagers: new Map(),
-      composeStopPromises: new Map(),
-      containerManager: cm,
-      installPromise: null,
-      onInstallDecision: () => {},
-    });
+    adopt(runner, mgr);
 
     expect(mgr._setSecretsLoaderCalls).toHaveLength(0);
 

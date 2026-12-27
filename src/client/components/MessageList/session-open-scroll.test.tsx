@@ -5,7 +5,7 @@ import type { ChatMessage } from "./types.js";
 import { useSessionStore } from "../../stores/session-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { usePrStore } from "../../stores/pr-store.js";
-import type { SessionInfo, SessionStatus } from "../../../server/shared/types.js";
+import { installLayout, installResizeObserver, notifyContentResize, resetObservers, show, transcript } from "./session-open.testing.js";
 
 /**
  * Opening a session lands at the END of its conversation (planning#595).
@@ -19,25 +19,12 @@ import type { SessionInfo, SessionStatus } from "../../../server/shared/types.js
  * Reasoning: docs/303-session-status-card/plan.md.
  */
 
-const VIEWPORT = 625;
 const ROW_H = 80;
 const CARD_H = 1336;
 
-let observers: { cb: () => void; targets: Element[] }[] = [];
-
 beforeAll(() => {
   Element.prototype.scrollIntoView = () => {};
-  class FakeResizeObserver {
-    private entry: { cb: () => void; targets: Element[] };
-    constructor(cb: () => void) {
-      this.entry = { cb, targets: [] };
-      observers.push(this.entry);
-    }
-    observe(target: Element) { this.entry.targets.push(target); }
-    unobserve() {}
-    disconnect() { observers = observers.filter((o) => o !== this.entry); }
-  }
-  (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = FakeResizeObserver;
+  installResizeObserver();
 });
 
 /** What the browser reports after a render: the content it actually laid out. */
@@ -45,26 +32,6 @@ function contentHeight(container: Element): number {
   const rows = container.querySelectorAll("[data-compact-content]").length;
   const card = container.querySelector("[data-testid='session-status-card']") ? CARD_H : 0;
   return rows * ROW_H + card;
-}
-
-/**
- * Give the scroll container a layout that answers from the DOM, with a
- * `scrollTop` that clamps and reports the clamp the way a real one does.
- */
-function installLayout(container: HTMLElement): void {
-  let top = 0;
-  Object.defineProperties(container, {
-    clientHeight: { configurable: true, get: () => VIEWPORT },
-    scrollHeight: { configurable: true, get: () => Math.max(contentHeight(container), VIEWPORT) },
-    scrollTop: {
-      configurable: true,
-      get: () => top,
-      set: (value: number) => {
-        const max = Math.max(contentHeight(container) - VIEWPORT, 0);
-        top = Math.min(Math.max(value, 0), max);
-      },
-    },
-  });
 }
 
 /**
@@ -79,54 +46,12 @@ function settleFrame(container: HTMLElement): void {
     // eslint-disable-next-line no-self-assign -- the clamp is in the setter
     container.scrollTop = container.scrollTop;
     if (container.scrollTop !== before) container.dispatchEvent(new Event("scroll"));
-    const content = container.lastElementChild;
-    for (const o of observers) {
-      if (content && o.targets.includes(content)) o.cb();
-    }
+    notifyContentResize(container);
   });
-}
-
-const status: SessionStatus = {
-  lastTurn: "Wired the billing route.",
-  status: "Investigating the open path.\n\n- one\n- two",
-  needsYou: ["Paste a token."],
-  actions: [],
-  fresh: true,
-  writeSeq: 1, turnSeq: 0,
-};
-
-function session(id: string): SessionInfo {
-  return {
-    id,
-    title: id,
-    createdAt: "2026-01-01T00:00:00Z",
-    lastUsedAt: "2026-01-01T00:00:00Z",
-  } as SessionInfo;
-}
-
-function show(id: string): void {
-  act(() => {
-    useSessionStore.setState({
-      sessionId: id,
-      sessions: [session("s1"), session("s2")],
-      sessionDetails: {
-        s1: { sessionStatus: status, agentGoal: null },
-        s2: { sessionStatus: status, agentGoal: null },
-      },
-      activeRunnerSessions: new Set<string>(),
-    });
-  });
-}
-
-function transcript(prefix: string, count: number): ChatMessage[] {
-  return Array.from({ length: count }, (_, i) => ({
-    role: i % 2 === 0 ? "user" : "assistant",
-    text: `${prefix} message ${i}`,
-  } as ChatMessage));
 }
 
 beforeEach(() => {
-  observers = [];
+  resetObservers();
   useSettingsStore.setState({ sessionStatusCard: true });
 });
 
@@ -152,7 +77,7 @@ function openAfterLeaving(
   const outgoing = transcript("s1", 40);
   const { container, rerender } = render(<MessageList messages={outgoing} isLoading={false} />);
   const scroller = container.querySelector<HTMLElement>("[data-chat-transcript]")!;
-  installLayout(scroller);
+  installLayout(scroller, contentHeight);
   settleFrame(scroller);
 
   // The reader scrolls back through s1 and stops.
@@ -239,7 +164,7 @@ describe("opening a session with a status card", () => {
     const messages = transcript("s1", 40);
     const { container, rerender } = render(<MessageList messages={messages} isLoading={false} />);
     const scroller = container.querySelector<HTMLElement>("[data-chat-transcript]")!;
-    installLayout(scroller);
+    installLayout(scroller, contentHeight);
     settleFrame(scroller);
 
     act(() => {
@@ -266,7 +191,7 @@ describe("the displayed session's PR merges (docs/303-session-status-card req 47
     setPhase("open");
     const { container } = render(<MessageList messages={transcript("s1", 40)} isLoading={false} />);
     const scroller = container.querySelector<HTMLElement>("[data-chat-transcript]")!;
-    installLayout(scroller);
+    installLayout(scroller, contentHeight);
     settleFrame(scroller);
 
     act(() => {

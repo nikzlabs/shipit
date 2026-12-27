@@ -17,6 +17,7 @@ import {
   TestClient,
   StubAuthManager,
   FakeClaudeProcess,
+  waitFor,
   waitForClaude,
   createTestCredentialStore,
   createTestDatabaseManager,
@@ -85,15 +86,10 @@ describe("Integration: an idle compaction (docs/333-idle-compaction)", () => {
       messages: { role?: string; text?: string; compaction?: unknown }[];
     }).messages;
 
-  const idle = async (): Promise<void> => {
-    const deadline = Date.now() + 3000;
-    while (Date.now() < deadline) {
-      const runner = app.runnerRegistry.get(SESSION_ID);
-      if (runner && !runner.running && !runner.postTurnWorkInFlight) return;
-      await new Promise((r) => setTimeout(r, 25));
-    }
-    throw new Error("the session did not go idle");
-  };
+  const idle = () => waitFor(() => {
+    const runner = app.runnerRegistry.get(SESSION_ID);
+    return !!runner && !runner.running && !runner.postTurnWorkInFlight;
+  }, "the session went idle", 3000);
 
   /** A turn of the user's that leaves a 250K context in a 1-hour cache. */
   async function largeTurn(client: TestClient): Promise<FakeClaudeProcess> {

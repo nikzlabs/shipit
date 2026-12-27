@@ -90,22 +90,13 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
     }
   });
 
-  async function drainUntil(client: TestClient, predicate: (m: AnyMsg) => boolean, maxMsgs = 30, timeoutMs = 2000): Promise<AnyMsg> {
-    for (let i = 0; i < maxMsgs; i++) {
-      const msg: AnyMsg = await client.receive(timeoutMs);
-      if (predicate(msg)) return msg;
-    }
-    return null;
-  }
+  const dispatch = (sessionId: string, payload: Record<string, unknown>) =>
+    app.inject({ method: "POST", url: `/api/sessions/${sessionId}/agent/dispatch`, payload });
 
   it("400 — empty text is rejected before reaching the runner", async () => {
     const client = await TestClient.connect(port);
     await client.receive();
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${client.sessionId}/agent/dispatch`,
-      payload: { text: "   " },
-    });
+    const res = await dispatch(client.sessionId, { text: "   " });
     expect(res.statusCode).toBe(400);
     expect(res.json()).toMatchObject({ error: expect.stringMatching(/text is required/i) });
     client.close();
@@ -114,19 +105,13 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
   it("400 — unknown permission mode is rejected", async () => {
     const client = await TestClient.connect(port);
     await client.receive();
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${client.sessionId}/agent/dispatch`,
-      payload: { text: "do a thing", permissionMode: "wide-open" },
-    });
+    const res = await dispatch(client.sessionId, { text: "do a thing", permissionMode: "wide-open" });
     expect(res.statusCode).toBe(400);
     expect(res.json()).toMatchObject({ error: expect.stringMatching(/permission mode/i) });
     client.close();
   });
 
   describe("the agent process starts in the permission mode of its message", () => {
-    const dispatch = (sessionId: string, payload: Record<string, unknown>) =>
-      app.inject({ method: "POST", url: `/api/sessions/${sessionId}/agent/dispatch`, payload });
     const nextClaude = async (after: FakeClaudeProcess | null) => {
       await waitFor(() => lastClaude !== after && lastClaude?.runCalled, "agent run");
       return lastClaude;
@@ -204,11 +189,7 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
   });
 
   it("404 — an unknown session id returns not active", async () => {
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/nonexistent-session/agent/dispatch`,
-      payload: { text: "go" },
-    });
+    const res = await dispatch("nonexistent-session", { text: "go" });
     expect(res.statusCode).toBe(404);
     expect(res.json()).toMatchObject({ error: expect.stringMatching(/not active/i) });
   });
@@ -218,11 +199,7 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
     await client.receive();
     credentialStore.deleteCredentialRoute("acct-added-claude");
     stubAuth.authenticated = false;
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${client.sessionId}/agent/dispatch`,
-      payload: { text: "do thing" },
-    });
+    const res = await dispatch(client.sessionId, { text: "do thing" });
     expect(res.statusCode).toBe(401);
     expect(res.json()).toMatchObject({ error: expect.stringMatching(/not authenticated/i) });
     client.close();
@@ -232,18 +209,14 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
     const client = await TestClient.connect(port);
     await client.receive();
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${client.sessionId}/agent/dispatch`,
-      payload: { text: "Please create a PR", activity: "Creating PR…" },
-    });
+    const res = await dispatch(client.sessionId, { text: "Please create a PR", activity: "Creating PR…" });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ ok: true, queued: false });
 
     const claude = await waitForClaude(() => lastClaude);
     expect(claude.lastPrompt).toBe("Please create a PR");
 
-    const sys = await drainUntil(client, (m) => m.type === "system_user_message");
+    const sys = await client.receiveType("system_user_message");
     expect(sys).toMatchObject({
       type: "system_user_message",
       text: "Please create a PR",
@@ -258,14 +231,10 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
     await client.receive();
     factoryError = "container unreachable";
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${client.sessionId}/agent/dispatch`,
-      payload: { text: "Please create a PR" },
-    });
+    const res = await dispatch(client.sessionId, { text: "Please create a PR" });
     expect(res.statusCode).toBe(200);
 
-    const error = await drainUntil(client, (m) => m.type === "error");
+    const error: AnyMsg = await client.receiveType("error");
     expect(error.message).toContain("container unreachable");
     expect(chatHistoryManager.load(client.sessionId).filter((m) => m.isError)).toEqual([
       expect.objectContaining({ noticeId: error.id, text: expect.stringContaining("Please create a PR") }),
@@ -280,13 +249,13 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
     client.send({ type: "send_message", text: "First" });
     const first = await waitForClaude(() => lastClaude);
     client.send({ type: "send_message", text: "Second" });
-    expect(await drainUntil(client, (m) => m.type === "message_queued")).toMatchObject({ text: "Second" });
+    expect(await client.receiveType("message_queued")).toMatchObject({ text: "Second" });
 
     factoryError = "container unreachable";
     first.emit("event", { type: "result", subtype: "success", session_id: "cli" });
     first.emit("done", 0);
 
-    const error = await drainUntil(client, (m) => m.type === "error");
+    const error: AnyMsg = await client.receiveType("error", 5000);
     expect(error.message).toContain("Second");
     expect(chatHistoryManager.load(client.sessionId).filter((m) => m.isError)).toHaveLength(1);
     client.close();
@@ -303,7 +272,7 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
     client.send({ type: "send_message", text: "Second", files: [{ path: "gone.txt" }] });
     client.send({ type: "send_message", text: "Third", files: [{ path: "gone.txt" }] });
     client.send({ type: "send_message", text: "Fourth" });
-    await drainUntil(client, (m) => m.type === "message_queued" && m.text === "Fourth");
+    await client.receiveUntil((m) => m.type === "message_queued" && m.text === "Fourth");
     fs.rmSync(path.join(dir, "gone.txt"));
 
     first.emit("event", { type: "result", subtype: "success", session_id: "cli" });
@@ -319,20 +288,16 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
   it("SDK dispatch preserves host provenance and wraps the agent input", async () => {
     const client = await TestClient.connect(port);
     await client.receive();
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${client.sessionId}/agent/dispatch`,
-      payload: {
-        text: "Apply the selected settings",
-        agentInterface: { source: "agent_interface_sdk", surface: "present" },
-      },
+    const res = await dispatch(client.sessionId, {
+      text: "Apply the selected settings",
+      agentInterface: { source: "agent_interface_sdk", surface: "present" },
     });
     expect(res.statusCode).toBe(200);
     const claude = await waitForClaude(() => lastClaude);
     expect(claude.lastPrompt).toContain("Agent Interface SDK message from the active Present surface");
     expect(claude.lastPrompt).toContain("<agent-interface-message>\nApply the selected settings\n</agent-interface-message>");
 
-    const sys = await drainUntil(client, (m) => m.type === "system_user_message");
+    const sys = await client.receiveType("system_user_message");
     expect(sys).toMatchObject({
       text: "Apply the selected settings",
       agentInterface: { source: "agent_interface_sdk", surface: "present" },
@@ -352,15 +317,11 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
     const firstClaude = await waitForClaude(() => lastClaude);
     expect(firstClaude.lastPrompt).toBe("First");
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${client.sessionId}/agent/dispatch`,
-      payload: { text: "Second via HTTP", activity: "Creating PR…" },
-    });
+    const res = await dispatch(client.sessionId, { text: "Second via HTTP", activity: "Creating PR…" });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ ok: true, queued: true });
 
-    const queued = await drainUntil(client, (m) => m.type === "message_queued");
+    const queued = await client.receiveType("message_queued");
     expect(queued).toMatchObject({
       type: "message_queued",
       text: "Second via HTTP",
@@ -380,19 +341,15 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
     const firstClaude = await waitForClaude(() => lastClaude);
     firstClaude.emit("event", { type: "agent_init", sessionId: "s-id", model: "m", tools: [] });
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${client.sessionId}/agent/dispatch`,
-      payload: { text: "Second via HTTP", requestId: "http-1" },
-    });
+    const res = await dispatch(client.sessionId, { text: "Second via HTTP", requestId: "http-1" });
     expect(res.statusCode).toBe(200);
-    expect(await drainUntil(client, (m) => m.type === "message_queued")).toMatchObject({
+    expect(await client.receiveType("message_queued")).toMatchObject({
       sessionId: client.sessionId, id: "http-1",
     });
 
     firstClaude.emit("event", { type: "agent_result", status: "success", sessionId: "s-id", durationMs: 10 });
     firstClaude.emit("done", 0);
-    expect(await drainUntil(client, (m) => m.type === "system_user_message" && m.text === "Second via HTTP", 40))
+    expect(await client.receiveUntil((m) => m.type === "system_user_message" && m.text === "Second via HTTP", 5000))
       .toMatchObject({ clientRequestId: "http-1" });
     client.close();
   });
@@ -400,11 +357,7 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
   it("400 — a request id that is not a short string is refused", async () => {
     const client = await TestClient.connect(port);
     await client.receive();
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${client.sessionId}/agent/dispatch`,
-      payload: { text: "go", requestId: 42 },
-    });
+    const res = await dispatch(client.sessionId, { text: "go", requestId: 42 });
     expect(res.statusCode).toBe(400);
     expect(res.json()).toMatchObject({ error: expect.stringMatching(/requestId/) });
     client.close();
@@ -417,11 +370,7 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
     sessionManager.setWarm(client.sessionId!, true);
     expect(sessionManager.get(client.sessionId!)?.warm).toBe(true);
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${client.sessionId}/agent/dispatch`,
-      payload: { text: "Add a compose block to shipit.yaml", activity: "Setting up preview…" },
-    });
+    const res = await dispatch(client.sessionId, { text: "Add a compose block to shipit.yaml", activity: "Setting up preview…" });
     expect(res.statusCode).toBe(200);
 
     const graduated = sessionManager.get(client.sessionId!);
@@ -445,11 +394,7 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
     await client.receive();
     sessionManager.setWarm(client.sessionId!, true);
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${client.sessionId}/agent/dispatch`,
-      payload: { text: "Add a compose block to shipit.yaml" },
-    });
+    const res = await dispatch(client.sessionId, { text: "Add a compose block to shipit.yaml" });
     expect(res.statusCode).toBe(200);
 
     // The pinned model does not exist, so resolution reports it. A graduation
@@ -468,11 +413,7 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
     const client = await TestClient.connect(port);
     await client.receive();
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${client.sessionId}/agent/dispatch`,
-      payload: { text: "Please fix this", activity: "Auto-fixing CI…" },
-    });
+    const res = await dispatch(client.sessionId, { text: "Please fix this", activity: "Auto-fixing CI…" });
     expect(res.statusCode).toBe(200);
 
     const claude = await waitForClaude(() => lastClaude);
@@ -549,11 +490,7 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
     const initialHead = await new GitManager(workspaceDir).getHeadHash();
     expect(initialHead).toBeTruthy();
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${client.sessionId}/agent/dispatch`,
-      payload: { text: "Make a change" },
-    });
+    const res = await dispatch(client.sessionId, { text: "Make a change" });
     expect(res.statusCode).toBe(200);
 
     const claude = await waitForClaude(() => lastClaude);
@@ -579,7 +516,7 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
     fs.writeFileSync(path.join(workspaceDir, "patched.txt"), "patched\n");
     claude.emit("done", 0);
 
-    const linked = await drainUntil(client, (m) => m.type === "commit_linked");
+    const linked = await client.receiveType("commit_linked", 5000);
     expect(linked).toMatchObject({
       type: "commit_linked",
       parentCommitHash: initialHead,
@@ -600,13 +537,9 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
     client.send({ type: "send_message", text: "First" });
     const firstClaude = await waitForClaude(() => lastClaude);
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${client.sessionId}/agent/dispatch`,
-      payload: { text: "Drain me", activity: "Auto-fixing CI…" },
-    });
+    await dispatch(client.sessionId, { text: "Drain me", activity: "Auto-fixing CI…" });
 
-    const queued = await drainUntil(client, (m) => m.type === "message_queued");
+    const queued = await client.receiveType("message_queued");
     expect(queued).toMatchObject({ text: "Drain me", position: 1 });
 
     firstClaude.emit("event", { type: "agent_result", status: "success", sessionId: "s-a", durationMs: 10 });
@@ -622,11 +555,7 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
     const sessionDir = fs.mkdtempSync(path.join(tmpDir, "cold-"));
     sessionManager.track("cold-session", "From an earlier boot", sessionDir);
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/cold-session/agent/dispatch`,
-      payload: { text: "Fix the failing test" },
-    });
+    const res = await dispatch("cold-session", { text: "Fix the failing test" });
 
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ ok: true, queued: false });
@@ -641,11 +570,7 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
     const before = await app.inject({ method: "GET", url: "/api/sessions/status-session/status" });
     expect(before.json()).toMatchObject({ running: false });
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/status-session/agent/dispatch`,
-      payload: { text: "Do the thing" },
-    });
+    await dispatch("status-session", { text: "Do the thing" });
     const claude = await waitForClaude(() => lastClaude);
 
     const during = await app.inject({ method: "GET", url: "/api/sessions/status-session/status" });
@@ -665,11 +590,7 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
     const sessionDir = fs.mkdtempSync(path.join(tmpDir, "cold-history-"));
     sessionManager.track("history-session", "Cold", sessionDir);
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/history-session/agent/dispatch`,
-      payload: { text: "Summarize the repo" },
-    });
+    await dispatch("history-session", { text: "Summarize the repo" });
     const claude = await waitForClaude(() => lastClaude);
     claude.emit("event", {
       type: "assistant",
@@ -693,11 +614,7 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
     sessionManager.track("archived-session", "Old work", sessionDir);
     sessionManager.archive("archived-session");
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/archived-session/agent/dispatch`,
-      payload: { text: "wake up" },
-    });
+    const res = await dispatch("archived-session", { text: "wake up" });
     expect(res.statusCode).toBe(404);
     expect(lastClaude).toBe(null);
   });

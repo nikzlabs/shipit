@@ -28,6 +28,13 @@ function lock(packages: Record<string, Entry>): string {
   return JSON.stringify({ name: "fixture", lockfileVersion: 3, packages: { "": { version: "1.0.0" }, ...packages } });
 }
 
+const roots: string[] = [];
+
+afterEach(() => {
+  for (const r of roots) fs.rmSync(r, { recursive: true, force: true });
+  roots.length = 0;
+});
+
 describe("npmLockfileMismatches — the tree must hold what the lockfile asks for", () => {
   it("reports nothing when the tree matches the lockfile", () => {
     const l = lock({ "node_modules/a": { version: "1.0.0" }, "node_modules/b": { version: "2.1.0" } });
@@ -176,13 +183,6 @@ describe("npmLockfileMismatches — the tree must hold what the lockfile asks fo
 });
 
 describe("staleDepDirs — which declared dirs get checked at all", () => {
-  const roots: string[] = [];
-
-  afterEach(() => {
-    for (const r of roots) fs.rmSync(r, { recursive: true, force: true });
-    roots.length = 0;
-  });
-
   function makeWorkspace(depDirsBlock: string): string {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "dep-stale-"));
     roots.push(root);
@@ -255,13 +255,6 @@ describe("staleDepDirs — which declared dirs get checked at all", () => {
 });
 
 describe("incompleteNpmDepDirs — is a restored npm tree still whole", () => {
-  const roots: string[] = [];
-
-  afterEach(() => {
-    for (const r of roots) fs.rmSync(r, { recursive: true, force: true });
-    roots.length = 0;
-  });
-
   const LOCKED: Record<string, Entry> = {
     "node_modules/vite": { version: "5.4.10" },
     "node_modules/@types/node": { version: "22.0.0" },
@@ -388,13 +381,6 @@ describe("incompleteNpmDepDirs — is a restored npm tree still whole", () => {
 });
 
 describe("unreconciledPnpmDepDirs — did a pnpm install actually run over this tree", () => {
-  const roots: string[] = [];
-
-  afterEach(() => {
-    for (const r of roots) fs.rmSync(r, { recursive: true, force: true });
-    roots.length = 0;
-  });
-
   function makePnpmTree(opts: { state: boolean; virtualStore?: boolean }): string {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "pnpm-reconcile-"));
     roots.push(root);

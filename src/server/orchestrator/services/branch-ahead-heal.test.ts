@@ -117,46 +117,18 @@ describe("BranchAheadHealer", () => {
   // The decision awaits git twice. A turn that starts in that window owns the
   // branch, and the push it will arm must not be pre-empted by this one.
   it("re-checks for a turn that started while it was reading git", async () => {
-    let busy = false;
-    const schedule = vi.fn();
-    const healer = new BranchAheadHealer({
-      getRunner: () => ({ agentBusy: busy, sessionHold: null }),
-      pushArmed: () => false,
-    });
-    const outcome = await healer.heal({
-      sessionId: "s1",
-      session: { id: "s1" } as SessionInfo,
-      sync: AHEAD,
-      git: {
-        getHeadHash: async () => { busy = true; return "head1"; },
-        isAncestor: async () => true,
-      },
-      getPrStatus: () => null,
-      schedule,
-    });
-    expect(outcome).toEqual({ action: "skip", reason: "busy" });
+    const runner = { agentBusy: false };
+    const { heal, schedule, getHeadHash } = setup({ runner });
+    getHeadHash.mockImplementation(async () => { runner.agentBusy = true; return "head1"; });
+    expect(await heal()).toEqual({ action: "skip", reason: "busy" });
     expect(schedule).not.toHaveBeenCalled();
   });
 
   it("re-checks for a push the turn path armed while it was reading git", async () => {
-    let armed = false;
-    const schedule = vi.fn();
-    const healer = new BranchAheadHealer({
-      getRunner: () => undefined,
-      pushArmed: () => armed,
-    });
-    const outcome = await healer.heal({
-      sessionId: "s1",
-      session: { id: "s1" } as SessionInfo,
-      sync: AHEAD,
-      git: {
-        getHeadHash: async () => { armed = true; return "head1"; },
-        isAncestor: async () => true,
-      },
-      getPrStatus: () => null,
-      schedule,
-    });
-    expect(outcome).toEqual({ action: "skip", reason: "push-armed" });
+    const opts = { pushArmed: false };
+    const { heal, schedule, getHeadHash } = setup(opts);
+    getHeadHash.mockImplementation(async () => { opts.pushArmed = true; return "head1"; });
+    expect(await heal()).toEqual({ action: "skip", reason: "push-armed" });
     expect(schedule).not.toHaveBeenCalled();
   });
 
@@ -206,27 +178,13 @@ describe("BranchAheadHealer", () => {
 
     it("restarts the budget when new commits arrive", async () => {
       let now = 1_000_000;
-      let head = "head1";
-      const schedule = vi.fn();
-      const healer = new BranchAheadHealer({
-        getRunner: () => undefined,
-        pushArmed: () => false,
-        now: () => now,
-      });
-      const heal = () =>
-        healer.heal({
-          sessionId: "s1",
-          session: { id: "s1" } as SessionInfo,
-          sync: AHEAD,
-          git: { getHeadHash: async () => head, isAncestor: async () => true },
-          getPrStatus: () => null,
-          schedule,
-        });
+      const opts = { head: "head1", now: () => now };
+      const { heal } = setup(opts);
 
       expect(await heal()).toEqual({ action: "scheduled", attempt: 1 });
       now += 1000;
       expect(await heal()).toEqual({ action: "skip", reason: "cooling-down" });
-      head = "head2";
+      opts.head = "head2";
       expect(await heal()).toEqual({ action: "scheduled", attempt: 1 });
     });
 
@@ -261,26 +219,12 @@ describe("BranchAheadHealer", () => {
 
     it("a hold costs no attempt — the budget is for pushes actually tried", async () => {
       let now = 1_000_000;
-      const busy = { agentBusy: true };
-      const schedule = vi.fn();
-      const healer = new BranchAheadHealer({
-        getRunner: () => ({ sessionHold: null, ...busy }),
-        pushArmed: () => false,
-        now: () => now,
-      });
-      const heal = () =>
-        healer.heal({
-          sessionId: "s1",
-          session: { id: "s1" } as SessionInfo,
-          sync: AHEAD,
-          git: { getHeadHash: async () => "head1", isAncestor: async () => true },
-          getPrStatus: () => null,
-          schedule,
-        });
+      const runner = { agentBusy: true };
+      const { heal } = setup({ runner, now: () => now });
 
       await heal();
       await heal();
-      busy.agentBusy = false;
+      runner.agentBusy = false;
       now += 1000;
       expect(await heal()).toEqual({ action: "scheduled", attempt: 1 });
     });

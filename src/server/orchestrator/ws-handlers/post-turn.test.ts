@@ -8,19 +8,33 @@ vi.mock("../session-worker-uid.js", () => ({
   chownWorkspaceGitToSessionWorker: vi.fn(),
 }));
 
-function makeCtx(kind?: SessionInfo["kind"]) {
-  const autoCommit = vi.fn(async () => ({ commitHash: null, conflictedFiles: [], rebaseInProgress: false, secretFindings: [] }));
-  const getHeadHash = vi.fn(async () => null);
+function makePostTurnCtx(opts: {
+  autoCommit?: ReturnType<typeof vi.fn>;
+  commit?: Record<string, unknown>;
+  head?: string;
+  git?: Record<string, unknown>;
+  session?: Partial<SessionInfo>;
+  sessionManager?: Record<string, unknown>;
+  append?: ReturnType<typeof vi.fn>;
+} = {}) {
+  const autoCommit: ReturnType<typeof vi.fn> = opts.autoCommit ?? vi.fn(async () => ({
+    commitHash: null, conflictedFiles: [], rebaseInProgress: false, secretFindings: [], ...opts.commit,
+  }));
   const scheduleAutoPush = vi.fn();
-  const createGitManager = vi.fn(() => ({ autoCommit, getHeadHash }));
+  const createGitManager = vi.fn(() => ({ autoCommit, getHeadHash: vi.fn(async () => opts.head ?? null), ...opts.git }));
   const ctx = {
     createGitManager,
-    chatHistoryManager: { updateLastMessage: vi.fn(), indexOfMessageId: vi.fn() },
+    chatHistoryManager: {
+      updateLastMessage: vi.fn(() => null),
+      indexOfMessageId: vi.fn(() => -1),
+      ...(opts.append ? { append: opts.append } : {}),
+    },
     sessionManager: {
-      get: vi.fn(() => (kind ? ({ id: "s1", kind } as SessionInfo) : undefined)),
+      get: vi.fn(() => (opts.session ? ({ id: "s1", ...opts.session } as SessionInfo) : undefined)),
       setWorkspaceBlock: vi.fn(() => false),
       getSecretBlock: vi.fn(() => undefined),
       setSecretBlock: vi.fn(),
+      ...opts.sessionManager,
     },
     scheduleAutoPush,
   } as unknown as Parameters<typeof postTurnCommit>[0];
@@ -30,7 +44,7 @@ function makeCtx(kind?: SessionInfo["kind"]) {
 describe("postTurnCommit — auto-commit gate", () => {
   for (const kind of ["sandbox", "ops"] as const) {
     it(`skips auto-commit/push entirely for a kind=${kind} session`, async () => {
-      const { ctx, autoCommit, scheduleAutoPush, createGitManager } = makeCtx(kind);
+      const { ctx, autoCommit, scheduleAutoPush, createGitManager } = makePostTurnCtx({ session: { kind } });
       const result = await postTurnCommit(ctx, {
         sessionDir: "/workspace",
         sessionId: "s1",
@@ -45,7 +59,7 @@ describe("postTurnCommit — auto-commit gate", () => {
   }
 
   it("runs the normal commit flow for an ordinary session", async () => {
-    const { ctx, autoCommit } = makeCtx(undefined);
+    const { ctx, autoCommit } = makePostTurnCtx();
     await postTurnCommit(ctx, {
       sessionDir: "/workspace",
       sessionId: "s1",
@@ -57,30 +71,13 @@ describe("postTurnCommit — auto-commit gate", () => {
 });
 
 describe("postTurnCommit — gate does not widen, and covers the moved-HEAD push", () => {
-  function makeCommittingCtx(kind?: SessionInfo["kind"]) {
-    const autoCommit = vi.fn(async () => ({
-      commitHash: "abc1234", conflictedFiles: [], rebaseInProgress: false, secretFindings: [],
-    }));
-    const getHeadHash = vi.fn(async () => "oldhead");
-    const scheduleAutoPush = vi.fn();
-    const createGitManager = vi.fn(() => ({ autoCommit, getHeadHash }));
-    const ctx = {
-      createGitManager,
-      chatHistoryManager: { updateLastMessage: vi.fn(() => null), indexOfMessageId: vi.fn(() => -1) },
-      sessionManager: {
-      get: vi.fn(() => (kind ? ({ id: "s1", kind } as SessionInfo) : undefined)),
-      setWorkspaceBlock: vi.fn(() => false),
-      getSecretBlock: vi.fn(() => undefined),
-      setSecretBlock: vi.fn(),
-    },
-      scheduleAutoPush,
-    } as unknown as Parameters<typeof postTurnCommit>[0];
-    return { ctx, autoCommit, scheduleAutoPush };
+  function makeCommittingCtx(session?: Partial<SessionInfo>) {
+    return makePostTurnCtx({ session, commit: { commitHash: "abc1234" }, head: "oldhead" });
   }
 
   it("makes no commit and emits no git_committed for an ops session", async () => {
     const emit = vi.fn();
-    const { ctx, autoCommit, scheduleAutoPush } = makeCommittingCtx("ops");
+    const { ctx, autoCommit, scheduleAutoPush } = makeCommittingCtx({ kind: "ops" });
     const hash = await postTurnCommit(ctx, {
       sessionDir: "/workspace", sessionId: "s1", emit, turnSummary: "investigated",
     });
@@ -91,7 +88,7 @@ describe("postTurnCommit — gate does not widen, and covers the moved-HEAD push
   });
 
   it("commits and pushes an ordinary session's turn as before", async () => {
-    const { ctx, scheduleAutoPush, autoCommit } = makeCommittingCtx(undefined);
+    const { ctx, scheduleAutoPush, autoCommit } = makeCommittingCtx();
     await postTurnCommit(ctx, {
       sessionDir: "/workspace", sessionId: "s1", emit: vi.fn(), turnSummary: "did stuff",
     });
@@ -101,7 +98,7 @@ describe("postTurnCommit — gate does not widen, and covers the moved-HEAD push
 
   describe("deferPushArm", () => {
     it("hands the arm over instead of firing it, and the arm pushes exactly what the inline one would", async () => {
-      const { ctx, scheduleAutoPush } = makeCommittingCtx(undefined);
+      const { ctx, scheduleAutoPush } = makeCommittingCtx();
       let handed: (() => void) | null = null;
 
       await postTurnCommit(ctx, {
@@ -121,7 +118,7 @@ describe("postTurnCommit — gate does not widen, and covers the moved-HEAD push
     });
 
     it("hands over nothing when the merged-branch guard refuses the push", async () => {
-      const { ctx, scheduleAutoPush } = makeCommittingCtx(undefined);
+      const { ctx, scheduleAutoPush } = makeCommittingCtx();
       const sm = (ctx as unknown as {
         sessionManager: { get: ReturnType<typeof vi.fn>; getPrStatus?: ReturnType<typeof vi.fn> };
       }).sessionManager;
@@ -143,27 +140,16 @@ describe("postTurnCommit — gate does not widen, and covers the moved-HEAD push
   });
 
   it("skips the moved-HEAD push for an ops session too", async () => {
-    const autoCommit = vi.fn(async () => ({
-      commitHash: null, conflictedFiles: [], rebaseInProgress: false, secretFindings: [],
-    }));
-    const scheduleAutoPush = vi.fn();
-    const ctx = {
-      createGitManager: vi.fn(() => ({
-        autoCommit,
-        getHeadHash: vi.fn(async () => "newhead"),
+    const { ctx, autoCommit, scheduleAutoPush } = makePostTurnCtx({
+      head: "newhead",
+      git: {
         isAncestor: vi.fn(async () => true),
         currentBranchOrNull: vi.fn(async () => "shipit/abc"),
         scanUnpublishedCommits: vi.fn(async () => []),
-      })),
-      chatHistoryManager: { updateLastMessage: vi.fn(), indexOfMessageId: vi.fn(), append: vi.fn() },
-      sessionManager: {
-        get: vi.fn(() => ({ id: "s1", kind: "ops" } as SessionInfo)),
-        setWorkspaceBlock: vi.fn(() => false),
-        getSecretBlock: vi.fn(() => undefined),
-        setSecretBlock: vi.fn(),
       },
-      scheduleAutoPush,
-    } as unknown as Parameters<typeof postTurnCommit>[0];
+      session: { kind: "ops" },
+      append: vi.fn(),
+    });
 
     await postTurnCommit(ctx, {
       sessionDir: "/workspace", sessionId: "s1", emit: vi.fn(), turnSummary: "x", turnStartHeadHash: "oldhead",
@@ -177,24 +163,12 @@ describe("postTurnCommit — agent self-commit (moved HEAD) secret guard", () =>
   const FINDING = { rule: "github-pat", description: "GitHub token", file: "leak.ts", line: 1, redacted: "ghp_…" };
 
   function makeMovedHeadCtx(scan: () => Promise<unknown[]>) {
-    const autoCommit = vi.fn(async () => ({ commitHash: null, conflictedFiles: [], rebaseInProgress: false, secretFindings: [] }));
-    const getHeadHash = vi.fn(async () => "newhead");
-    const currentBranchOrNull = vi.fn(async () => "shipit/abc");
-    const scanUnpublishedCommits = vi.fn(scan);
-    const scheduleAutoPush = vi.fn();
     const append = vi.fn();
-    const createGitManager = vi.fn(() => ({ autoCommit, getHeadHash, currentBranchOrNull, scanUnpublishedCommits }));
-    const ctx = {
-      createGitManager,
-      chatHistoryManager: { updateLastMessage: vi.fn(), indexOfMessageId: vi.fn(), append },
-      sessionManager: {
-        get: vi.fn(() => undefined),
-        setWorkspaceBlock: vi.fn(() => false),
-        getSecretBlock: vi.fn(() => undefined),
-        setSecretBlock: vi.fn(),
-      },
-      scheduleAutoPush,
-    } as unknown as Parameters<typeof postTurnCommit>[0];
+    const { ctx, scheduleAutoPush } = makePostTurnCtx({
+      head: "newhead",
+      git: { currentBranchOrNull: vi.fn(async () => "shipit/abc"), scanUnpublishedCommits: vi.fn(scan) },
+      append,
+    });
     return { ctx, scheduleAutoPush, append };
   }
 
@@ -458,29 +432,18 @@ describe("postTurnCommit — a secret-blocked commit is sticky and announced", (
   });
 
   it("does NOT clear the block on a conflict refusal — that path never scanned", async () => {
-    const setSecretBlock = vi.fn();
-    const ctx = {
-      createGitManager: vi.fn(() => ({
-        autoCommit: vi.fn(async () => ({
-          commitHash: null, conflictedFiles: ["a.ts"], rebaseInProgress: false, secretFindings: [],
-        })),
-        getHeadHash: vi.fn(async () => null),
-      })),
-      chatHistoryManager: { updateLastMessage: vi.fn(() => null), indexOfMessageId: vi.fn(() => -1), append: vi.fn() },
-      sessionManager: {
-        get: vi.fn(() => ({ id: "s1" } as SessionInfo)),
-        setWorkspaceBlock: vi.fn(() => false),
-        getSecretBlock: vi.fn(() => ({ findings: [FINDING], at: "x", notifyCount: 2 })),
-        setSecretBlock,
-      },
-      scheduleAutoPush: vi.fn(),
-    } as unknown as Parameters<typeof postTurnCommit>[0];
+    const { ctx } = makePostTurnCtx({
+      commit: { conflictedFiles: ["a.ts"] },
+      session: {},
+      sessionManager: { getSecretBlock: vi.fn(() => ({ findings: [FINDING], at: "x", notifyCount: 2 })) },
+      append: vi.fn(),
+    });
 
     await postTurnCommit(ctx, {
       sessionDir: "/workspace", sessionId: "s1", emit: vi.fn(), turnSummary: "conflicted",
     });
 
-    expect(setSecretBlock).not.toHaveBeenCalled();
+    expect(ctx.sessionManager.setSecretBlock).not.toHaveBeenCalled();
   });
 });
 
@@ -579,26 +542,18 @@ describe("docs/298: postTurnCommit clears the broken-workspace marker", () => {
 
 describe("postTurnCommit — unreadable workspace content", () => {
   function makeCtx(unreadable: { kind: "omitted" | "blocked"; detail: string } | null, commitHash: string | null) {
-    const autoCommit = vi.fn(async () => ({
-      commitHash, conflictedFiles: [], rebaseInProgress: false, secretFindings: [], unreadable,
-    }));
-    const getHeadHash = vi.fn(async () => "head");
     const setSecretBlock = vi.fn();
-    const ctx = {
-      createGitManager: vi.fn(() => ({
-        autoCommit, getHeadHash,
+    const { ctx } = makePostTurnCtx({
+      commit: { commitHash, unreadable },
+      head: "head",
+      git: {
         currentBranchOrNull: vi.fn(async () => "shipit/abc"),
         scanUnpublishedCommits: vi.fn(async () => []),
-      })),
-      chatHistoryManager: { updateLastMessage: vi.fn(() => null), indexOfMessageId: vi.fn(() => -1), append: vi.fn() },
-      sessionManager: {
-        get: vi.fn(() => ({ id: "s1" } as SessionInfo)),
-        setWorkspaceBlock: vi.fn(() => false),
-        getSecretBlock: vi.fn(() => ({ findings: [], at: 1 })),
-        setSecretBlock,
       },
-      scheduleAutoPush: vi.fn(),
-    } as unknown as Parameters<typeof postTurnCommit>[0];
+      session: {},
+      sessionManager: { getSecretBlock: vi.fn(() => ({ findings: [], at: 1 })), setSecretBlock },
+      append: vi.fn(),
+    });
     return { ctx, setSecretBlock };
   }
 
@@ -656,20 +611,7 @@ describe("postTurnCommit — unreadable workspace content", () => {
 describe("postTurnCommit — an auto-commit that threw", () => {
   function makeThrowingCtx(err: Error) {
     const append = vi.fn();
-    const ctx = {
-      createGitManager: vi.fn(() => ({
-        autoCommit: vi.fn(() => Promise.reject(err)),
-        getHeadHash: vi.fn(async () => "head"),
-      })),
-      chatHistoryManager: { updateLastMessage: vi.fn(() => null), indexOfMessageId: vi.fn(() => -1), append },
-      sessionManager: {
-        get: vi.fn(() => ({ id: "s1" } as SessionInfo)),
-        setWorkspaceBlock: vi.fn(() => false),
-        getSecretBlock: vi.fn(() => undefined),
-        setSecretBlock: vi.fn(),
-      },
-      scheduleAutoPush: vi.fn(),
-    } as unknown as Parameters<typeof postTurnCommit>[0];
+    const { ctx } = makePostTurnCtx({ autoCommit: vi.fn(() => Promise.reject(err)), head: "head", session: {}, append });
     return { ctx, append };
   }
 
@@ -699,19 +641,8 @@ describe("postTurnCommit — an auto-commit that threw", () => {
 describe("postTurnCommit — .git is reconciled before the commit, not only after", () => {
   const chown = vi.mocked(chownWorkspaceGitToSessionWorker);
 
-  function makeCtxWithCommit(autoCommit: ReturnType<typeof vi.fn>) {
-    return {
-      createGitManager: vi.fn(() => ({ autoCommit, getHeadHash: vi.fn(async () => "head") })),
-      chatHistoryManager: { updateLastMessage: vi.fn(() => null), indexOfMessageId: vi.fn(() => -1), append: vi.fn() },
-      sessionManager: {
-        get: vi.fn(() => ({ id: "s1" } as SessionInfo)),
-        setWorkspaceBlock: vi.fn(() => false),
-        getSecretBlock: vi.fn(() => undefined),
-        setSecretBlock: vi.fn(),
-      },
-      scheduleAutoPush: vi.fn(),
-    } as unknown as Parameters<typeof postTurnCommit>[0];
-  }
+  const makeCtxWithCommit = (autoCommit: ReturnType<typeof vi.fn>) =>
+    makePostTurnCtx({ autoCommit, head: "head", session: {}, append: vi.fn() }).ctx;
 
   it("chowns before autoCommit AND after it", async () => {
     chown.mockClear();
@@ -743,17 +674,7 @@ describe("postTurnCommit — .git is reconciled before the commit, not only afte
 
   it("does not touch .git at all for a kind that never commits", async () => {
     chown.mockClear();
-    const ctx = {
-      createGitManager: vi.fn(),
-      chatHistoryManager: { updateLastMessage: vi.fn(), indexOfMessageId: vi.fn() },
-      sessionManager: {
-        get: vi.fn(() => ({ id: "s1", kind: "ops" } as SessionInfo)),
-        setWorkspaceBlock: vi.fn(() => false),
-        getSecretBlock: vi.fn(() => undefined),
-        setSecretBlock: vi.fn(),
-      },
-      scheduleAutoPush: vi.fn(),
-    } as unknown as Parameters<typeof postTurnCommit>[0];
+    const { ctx } = makePostTurnCtx({ session: { kind: "ops" } });
 
     await postTurnCommit(ctx, {
       sessionDir: "/workspace", sessionId: "s1", emit: vi.fn(), turnSummary: "a turn",
@@ -863,35 +784,16 @@ describe("postTurnCommit — a branch already ahead of its remote", () => {
 describe("postTurnCommit — a failed project hook is reported and persisted", () => {
   function makeHookCtx(hookFailure: { kind: "failed" | "timeout"; output: string } | null) {
     const append = vi.fn();
-    const autoCommit = vi.fn(async () => ({
-      commitHash: "abc1234",
-      conflictedFiles: [],
-      rebaseInProgress: false,
-      secretFindings: [],
-      unreadable: null,
-      hookFailure,
-    }));
-    const ctx = {
-      createGitManager: vi.fn(() => ({
-        autoCommit,
-        getHeadHash: vi.fn(async () => "oldhead"),
+    const { ctx } = makePostTurnCtx({
+      commit: { commitHash: "abc1234", unreadable: null, hookFailure },
+      head: "oldhead",
+      git: {
         currentBranchOrNull: vi.fn(async () => null),
         isRebaseInProgress: vi.fn(async () => false),
         isMergeOrSequencerInProgress: vi.fn(async () => false),
-      })),
-      chatHistoryManager: {
-        updateLastMessage: vi.fn(() => null),
-        indexOfMessageId: vi.fn(() => -1),
-        append,
       },
-      sessionManager: {
-        get: vi.fn(() => undefined),
-        setWorkspaceBlock: vi.fn(() => false),
-        getSecretBlock: vi.fn(() => undefined),
-        setSecretBlock: vi.fn(),
-      },
-      scheduleAutoPush: vi.fn(),
-    } as unknown as Parameters<typeof postTurnCommit>[0];
+      append,
+    });
     return { ctx, append };
   }
 

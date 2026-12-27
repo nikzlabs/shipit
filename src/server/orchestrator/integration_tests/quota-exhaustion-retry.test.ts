@@ -1,84 +1,41 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { EventEmitter } from "node:events";
 import { SessionRunner } from "../session-runner.js";
-import type { SystemTurnDeps } from "../session-runner.js";
 import type { AgentId } from "../../shared/types.js";
 import { ProviderRouteUnavailableError } from "../provider-route-preflight.js";
 import { recordSteeredMessage } from "../ws-handlers/agent-message-builder.js";
-import { testDispatch } from "./dispatch-test-helpers.js";
+import {
+  makeDispatchTurnDeps,
+  testDispatch,
+  waitForTurn as waitFor,
+  type FakeAgent,
+} from "./dispatch-test-helpers.js";
 import { allRefusedMessage } from "../turn-executor.js";
 import { buildAccountFailoverNote, buildParkedFailoverNotice } from "../account-failover-note.js";
 import type { TurnOutcome } from "../turn-settlement.js";
 import { SessionManager } from "../sessions.js";
 import { createTestDatabaseManager } from "./test-helpers.js";
 
-interface FakeAgent extends EventEmitter {
-  run: ReturnType<typeof vi.fn>;
-  kill: ReturnType<typeof vi.fn>;
-  setPermissionMode: ReturnType<typeof vi.fn>;
-}
-
-function makeFakeAgent(): FakeAgent {
-  const agent = new EventEmitter() as FakeAgent;
-  agent.run = vi.fn();
-  agent.kill = vi.fn();
-  agent.setPermissionMode = vi.fn();
-  return agent;
-}
-
-function makeDeps(agents: FakeAgent[]): {
-  deps: SystemTurnDeps;
-  prepareAgentEnv: ReturnType<typeof vi.fn>;
-  persistUserRow: ReturnType<typeof vi.fn>;
-  autoCommit: ReturnType<typeof vi.fn>;
-  appendPendingAgentNotice: ReturnType<typeof vi.fn>;
-} {
+function setup() {
+  const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
+  const agents: FakeAgent[] = [];
+  const { deps } = makeDispatchTurnDeps(agents, []);
   const prepareAgentEnv = vi.fn().mockResolvedValue(undefined);
   const persistUserRow = vi.fn();
   const appendPendingAgentNotice = vi.fn();
-  const autoCommit = vi.fn().mockResolvedValue({
-    commitHash: null,
-    parentHash: null,
-    conflictedFiles: [],
-    rebaseInProgress: false,
-    secretFindings: [],
-  });
-  const deps: SystemTurnDeps = {
-    agentFactory: () => {
-      const a = makeFakeAgent();
-      agents.push(a);
-      return a as unknown as ReturnType<SystemTurnDeps["agentFactory"]>;
-    },
-    autoCommit,
-    scheduleAutoPush: vi.fn(),
-    prepareAgentEnv,
-    listenerDeps: {
-      sessionManager: {
-        setAgentSessionId: vi.fn(),
-        setLastTurnErrored: vi.fn(),
-        get: vi.fn(),
-        track: vi.fn(),
-        touchUnlessResolved: vi.fn(),
-        setMuted: vi.fn(),
-        list: vi.fn().mockReturnValue([]),
-        appendPendingAgentNotice,
-      } as never,
-      chatHistoryManager: {
-        replaceInProgress: vi.fn(),
-        finalizeInProgress: vi.fn(),
-        append: persistUserRow,
-        updateLastMessage: vi.fn().mockReturnValue(null),
-        indexOfMessageId: vi.fn().mockReturnValue(-1),
-      } as never,
-      usageManager: { record: vi.fn(), getSessionUsage: vi.fn(), getSessionTokenTotals: vi.fn() } as never,
-      sseBroadcast: vi.fn(),
-      broadcastLog: vi.fn(),
-      getSelectedModel: () => undefined,
-    },
-    buildRunParams: vi.fn(async (_sessionId: string, _agentId: AgentId, prompt: string) => ({ prompt, cwd: "/tmp/s1" })),
-    routeLabel: (routeId: string) => ROUTE_LABELS[routeId],
-  };
-  return { deps, prepareAgentEnv, persistUserRow, autoCommit, appendPendingAgentNotice };
+  const autoCommit = deps.autoCommit as unknown as ReturnType<typeof vi.fn>;
+  deps.prepareAgentEnv = prepareAgentEnv;
+  deps.listenerDeps.sessionManager.appendPendingAgentNotice = appendPendingAgentNotice;
+  deps.listenerDeps.chatHistoryManager.append = persistUserRow;
+  deps.buildRunParams = vi.fn(async (_sessionId: string, _agentId: AgentId, prompt: string) => ({ prompt, cwd: "/tmp/s1" }));
+  deps.routeLabel = (routeId: string) => ROUTE_LABELS[routeId];
+  runner.setSystemTurnDeps(deps);
+  return { runner, agents, deps, prepareAgentEnv, persistUserRow, autoCommit, appendPendingAgentNotice };
+}
+
+function findErrorRow(persistUserRow: ReturnType<typeof vi.fn>): { text?: string; isError?: boolean } | undefined {
+  return persistUserRow.mock.calls
+    .map((call) => call[1] as { text?: string; isError?: boolean } | undefined)
+    .find((row) => row?.isError === true);
 }
 
 /** What each attempt's agent was started with. */
@@ -105,20 +62,6 @@ function selectionOverTwoAccounts(prepareAgentEnv: ReturnType<typeof vi.fn>): vo
       return { turnRoute: { kind: "account" as const, id: next } };
     },
   );
-}
-
-async function flush(): Promise<void> {
-  await new Promise((r) => setImmediate(r));
-  await new Promise((r) => setTimeout(r, 0));
-}
-
-async function waitFor(fn: () => boolean, label = "condition", timeoutMs = 2000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fn()) return;
-    await flush();
-  }
-  throw new Error(`Timed out waiting for ${label}`);
 }
 
 const QUOTA_ERROR = "You've hit Claude's 5h usage limit. It resets at 2099-01-01T00:00:00.000Z.";
@@ -154,10 +97,7 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
   });
 
   it("re-runs the turn once on a fresh agent when the provider reports exhaustion", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const { deps, prepareAgentEnv } = makeDeps(agents);
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents, prepareAgentEnv } = setup();
 
     runner.dispatch(testDispatch({ text: "do work" }));
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");
@@ -176,10 +116,7 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
   });
 
   it("queues a message the refused agent never read, when the refusal is a process error", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const { deps } = makeDeps(agents);
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents } = setup();
     runner.dispatch(testDispatch({ text: "do work" }));
     await waitFor(() => agents[0]?.run.mock.calls.length === 1, "first agent run");
     recordSteeredMessage(runner, "unread", { assembledPrompt: "unread" });
@@ -193,13 +130,10 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
   });
 
   it("starts the retry in the turn's permission mode", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const { deps } = makeDeps(agents);
+    const { runner, agents, deps } = setup();
     deps.buildRunParams = vi.fn(async (_s: string, _a: AgentId, prompt: string, _route, opts) => ({
       prompt, cwd: "/tmp/s1", ...(opts?.permissionMode ? { permissionMode: opts.permissionMode } : {}),
     }));
-    runner.setSystemTurnDeps(deps);
     runner.dispatch(testDispatch({ text: "do work", permissionMode: "plan" }));
     await waitFor(() => agents[0]?.run.mock.calls.length === 1, "first agent run");
     agents[0]!.emit("event", { type: "agent_result", error: QUOTA_ERROR, sessionId: "agent-sid" });
@@ -212,10 +146,8 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
     const dbManager = createTestDatabaseManager();
     const answerHold = new SessionManager(dbManager);
     answerHold.track("s1");
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const { deps } = makeDeps(agents);
-    runner.setSystemTurnDeps({ ...deps, answerHold });
+    const { runner, agents, deps } = setup();
+    deps.answerHold = answerHold;
 
     runner.dispatch(testDispatch({ text: "cut an rc" }));
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");
@@ -250,10 +182,8 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
     const dbManager = createTestDatabaseManager();
     const answerHold = new SessionManager(dbManager);
     answerHold.track("s1");
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const { deps } = makeDeps(agents);
-    runner.setSystemTurnDeps({ ...deps, answerHold });
+    const { runner, agents, deps } = setup();
+    deps.answerHold = answerHold;
 
     runner.dispatch(testDispatch({ text: "cut an rc" }));
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");
@@ -267,11 +197,8 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
   });
 
   it("tries each account once, then fails with the ledger-built all-refused report (docs/260-turn-level-account-routing reqs 6, 12)", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const { deps, prepareAgentEnv, persistUserRow } = makeDeps(agents);
+    const { runner, agents, prepareAgentEnv, persistUserRow } = setup();
     selectionOverTwoAccounts(prepareAgentEnv);
-    runner.setSystemTurnDeps(deps);
 
     runner.dispatch(testDispatch({ text: "do work" }));
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");
@@ -288,9 +215,7 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
     expect(agents[2]!.run).not.toHaveBeenCalled();
     expect(prepareAgentEnv.mock.calls[2]?.[2]?.excludeRouteIds).toEqual(["acct-1", "acct-2"]);
 
-    const errorRow = persistUserRow.mock.calls
-      .map((call) => call[1] as { text?: string; isError?: boolean } | undefined)
-      .find((row) => row?.isError === true);
+    const errorRow = findErrorRow(persistUserRow);
     expect(errorRow?.text).toContain("Every connected account refused this turn for quota");
     expect(errorRow?.text).toContain("Personal");
     expect(errorRow?.text).toContain("Work");
@@ -302,11 +227,8 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
   });
 
   it("settles a turn that every account refused with the resets they stated, so its owner can wait (docs/306-quota-continuation)", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const { deps, prepareAgentEnv } = makeDeps(agents);
+    const { runner, agents, prepareAgentEnv } = setup();
     selectionOverTwoAccounts(prepareAgentEnv);
-    runner.setSystemTurnDeps(deps);
     const outcomes: TurnOutcome[] = [];
 
     runner.dispatch(testDispatch({ text: "do work", onTurnComplete: (outcome) => outcomes.push(outcome) }));
@@ -325,11 +247,8 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
   });
 
   it("does not ask the user to send again a message that ShipIt started (docs/306-quota-continuation req 3)", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const { deps, prepareAgentEnv, persistUserRow } = makeDeps(agents);
+    const { runner, agents, prepareAgentEnv, persistUserRow } = setup();
     selectionOverTwoAccounts(prepareAgentEnv);
-    runner.setSystemTurnDeps(deps);
 
     runner.dispatch(testDispatch({ text: "Your PR merged", automatic: true }));
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");
@@ -339,9 +258,7 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
     agents[1]!.emit("done", 0);
     await waitFor(() => !runner.running, "turn finished");
 
-    const errorRow = persistUserRow.mock.calls
-      .map((call) => call[1] as { text?: string; isError?: boolean } | undefined)
-      .find((row) => row?.isError === true);
+    const errorRow = findErrorRow(persistUserRow);
     expect(errorRow?.text).toContain("Every connected account refused this turn for quota");
     expect(errorRow?.text).not.toMatch(/send this message again|resend/i);
     expect(allRefusedMessage([
@@ -351,13 +268,10 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
   });
 
   it("does not call a turn quota-refused when no account was there to refuse it", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const { deps, prepareAgentEnv } = makeDeps(agents);
+    const { runner, prepareAgentEnv } = setup();
     prepareAgentEnv.mockRejectedValue(
       new ProviderRouteUnavailableError("claude" as AgentId, { reason: "all_exhausted", earliestResetAt: null }),
     );
-    runner.setSystemTurnDeps(deps);
     const outcomes: TurnOutcome[] = [];
 
     runner.dispatch(testDispatch({ text: "do work", onTurnComplete: (outcome) => outcomes.push(outcome) }));
@@ -369,10 +283,7 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
   });
 
   it("adds no transcript row and no echo for a prompt that an earlier attempt showed (docs/306-quota-continuation)", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const { deps, persistUserRow } = makeDeps(agents);
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents, deps, persistUserRow } = setup();
     const emitted = vi.spyOn(runner, "emitMessage");
 
     runner.dispatch(testDispatch({ text: "do work", promptShown: true }));
@@ -389,10 +300,7 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
   });
 
   it("does not signal idle before the errored turn's post-turn commit has run", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const { deps, autoCommit } = makeDeps(agents);
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents, autoCommit } = setup();
 
     let committedWhenIdle: number | null = null;
     runner.on("idle", () => { committedWhenIdle = autoCommit.mock.calls.length; });
@@ -412,10 +320,7 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
   });
 
   it("retries when the limit arrives as assistant text on a success turn", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const { deps, prepareAgentEnv, autoCommit } = makeDeps(agents);
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents, prepareAgentEnv, autoCommit } = setup();
 
     runner.dispatch(testDispatch({ text: "do work" }));
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");
@@ -439,11 +344,8 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
   });
 
   it("ends errored on the all-refused report, not successful, when every account hits the limit in text (docs/260-turn-level-account-routing req 6)", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const { deps, prepareAgentEnv, persistUserRow } = makeDeps(agents);
+    const { runner, agents, prepareAgentEnv, persistUserRow } = setup();
     selectionOverTwoAccounts(prepareAgentEnv);
-    runner.setSystemTurnDeps(deps);
 
     runner.dispatch(testDispatch({ text: "do work" }));
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");
@@ -466,9 +368,7 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
     expect(agents).toHaveLength(3);
     expect(agents[2]!.run).not.toHaveBeenCalled();
     expect(runner.lastTurnErrored).toBe(true);
-    const errorRow = persistUserRow.mock.calls
-      .map((call) => call[1] as { text?: string; isError?: boolean } | undefined)
-      .find((row) => row?.isError === true);
+    const errorRow = findErrorRow(persistUserRow);
     expect(errorRow?.text).toContain("Every connected account refused this turn for quota");
     expect(errorRow?.text).toContain(QUOTA_NOTICE_TEXT);
 
@@ -476,10 +376,7 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
   });
 
   it("does not retry a successful turn whose text merely mentions limits", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const { deps } = makeDeps(agents);
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents } = setup();
 
     runner.dispatch(testDispatch({ text: "do work" }));
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");
@@ -502,10 +399,7 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
   });
 
   it("does not retry an error that is not quota exhaustion", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const { deps } = makeDeps(agents);
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents } = setup();
 
     runner.dispatch(testDispatch({ text: "do work" }));
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");
@@ -523,11 +417,8 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
   // must have read it before.
   for (const streaming of [true, false]) {
     it(`names the refused process's background tasks in a note before the replayed prompt (${streaming ? "streaming" : "one-shot"})`, async () => {
-      const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-      const agents: FakeAgent[] = [];
-      const { deps } = makeDeps(agents);
+      const { runner, agents, deps } = setup();
       if (streaming) deps.steerInputs = () => ({ liveSteering: true, steeringCapable: true });
-      runner.setSystemTurnDeps(deps);
 
       runner.dispatch(testDispatch({ text: "do work" }));
       await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");
@@ -554,11 +445,8 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
     ["names only the newest tasks once the CLI has echoed the earlier note", true, ["second job"]],
   ] as const) {
     it(label, async () => {
-      const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-      const agents: FakeAgent[] = [];
-      const { deps } = makeDeps(agents);
+      const { runner, agents, deps } = setup();
       deps.steerInputs = () => ({ liveSteering: true, steeringCapable: true });
-      runner.setSystemTurnDeps(deps);
 
       runner.dispatch(testDispatch({ text: "do work" }));
       await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");
@@ -581,12 +469,9 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
   }
 
   it("swaps the current status card into the replayed prompt behind the note (docs/303 req 35)", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const { deps } = makeDeps(agents);
+    const { runner, agents, deps } = setup();
     let card = "<session_status_card>before</session_status_card>";
     deps.sessionStatusContext = () => card;
-    runner.setSystemTurnDeps(deps);
 
     runner.dispatch(testDispatch({ text: "do work" }));
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");
@@ -608,10 +493,7 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
 
   // docs/299-native-command-prompt — text after a command lands in its argument, so the note waits.
   it("replays a command alone and parks the note for the next turn", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const { deps, appendPendingAgentNotice } = makeDeps(agents);
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents, appendPendingAgentNotice } = setup();
 
     runner.dispatch(testDispatch({ text: "/code-review high" }));
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");
@@ -630,11 +512,8 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
   });
 
   it("leaves a compaction's prompt whole and parks the note for the next turn", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const { deps, appendPendingAgentNotice } = makeDeps(agents);
+    const { runner, agents, deps, appendPendingAgentNotice } = setup();
     deps.steerInputs = () => ({ liveSteering: true, steeringCapable: true });
-    runner.setSystemTurnDeps(deps);
 
     runner.dispatch(testDispatch({ text: "/compact" }));
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");
@@ -654,10 +533,7 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
   });
 
   it("leaves drain and commit to the retry, not the exhausted attempt", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const { deps, autoCommit } = makeDeps(agents);
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents, autoCommit } = setup();
 
     runner.dispatch(testDispatch({ text: "do work" }));
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");

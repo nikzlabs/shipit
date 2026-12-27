@@ -391,57 +391,63 @@ describe("handleContainerExited (container_exited breadcrumb)", () => {
   });
 });
 
+type ReconcilerDeps = Parameters<typeof createMissingContainerReconciler>[0];
+
+function setupReconciler(
+  sessionId: string,
+  { downSince, containers = new Map(), standby = new Set(), adopt, alive = async () => true, ...deps }: {
+    downSince?: number;
+    containers?: Map<string, Partial<SessionContainer>>;
+    standby?: Set<string>;
+    adopt?: () => Promise<boolean>;
+    alive?: () => Promise<boolean | undefined>;
+  } & Partial<ReconcilerDeps> = {},
+) {
+  const fake = makeFakeRunner(sessionId, downSince);
+  const adoptCalls: string[] = [];
+  const livenessCalls: string[] = [];
+  const containerManager = makeFakeContainerManager(
+    containers,
+    standby,
+    adopt && { impl: adopt, calls: adoptCalls },
+    { impl: alive, calls: livenessCalls },
+  );
+  const logs: { sid: string; source: LogSource; text: string }[] = [];
+  const reconcile = createMissingContainerReconciler({
+    containerManager,
+    runnerRegistry: makeFakeRegistry(new Map([[sessionId, fake.runner]])),
+    broadcastLog: (sid, source, text) => logs.push({ sid, source, text }),
+    // Presence enables adoption; the stub does not call the resolver.
+    ...(adopt ? { sessionInfoResolver: (sid: string) => ({ workspaceDir: `/ws/${sid}`, dockerAccess: false }) } : {}),
+    ...deps,
+  });
+  return { ...fake, containerManager, adoptCalls, livenessCalls, logs, reconcile };
+}
+
 describe("createMissingContainerReconciler (orphan-runner detector)", () => {
   it("force-disposes a runner whose container has vanished and writes a log entry", async () => {
-    const { runner, emitted, disposeCalls } = makeFakeRunner("sess-orphan");
-    const registry = makeFakeRegistry(new Map([["sess-orphan", runner]]));
-    const containerManager = makeFakeContainerManager(new Map(), new Set());
-    const calls: { sid: string; source: LogSource; text: string }[] = [];
-
-    const reconcile = createMissingContainerReconciler({
-      containerManager,
-      runnerRegistry: registry,
-      broadcastLog: (sid, source, text) => calls.push({ sid, source, text }),
-    });
+    const { emitted, disposeCalls, logs, reconcile } = setupReconciler("sess-orphan");
     await reconcile();
 
     expect(disposeCalls).toEqual([{ force: true }]);
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.sid).toBe("sess-orphan");
-    expect(calls[0]?.text).toMatch(/container is gone/i);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]?.sid).toBe("sess-orphan");
+    expect(logs[0]?.text).toMatch(/container is gone/i);
     expect(emitted.find((m) => m.type === "session_status")).toBeDefined();
   });
 
   it("leaves healthy runners alone when their container is present", async () => {
-    const { runner, disposeCalls } = makeFakeRunner("sess-ok");
-    const registry = makeFakeRegistry(new Map([["sess-ok", runner]]));
-    const containerManager = makeFakeContainerManager(
-      new Map([["sess-ok", { id: "c1", sessionId: "sess-ok" } as Partial<SessionContainer>]]),
-      new Set(),
-    );
-    const calls: unknown[] = [];
-
-    const reconcile = createMissingContainerReconciler({
-      containerManager,
-      runnerRegistry: registry,
-      broadcastLog: (...args) => calls.push(args),
+    const { disposeCalls, logs, reconcile } = setupReconciler("sess-ok", {
+      containers: new Map([["sess-ok", { id: "c1", sessionId: "sess-ok" }]]),
     });
     await reconcile();
 
     expect(disposeCalls).toEqual([]);
-    expect(calls).toEqual([]);
+    expect(logs).toEqual([]);
   });
 
   it("skips standby sessions (warm pool transient race)", async () => {
-    const { runner, disposeCalls } = makeFakeRunner("sess-warm");
-    const registry = makeFakeRegistry(new Map([["sess-warm", runner]]));
-    const containerManager = makeFakeContainerManager(new Map(), new Set(["sess-warm"]));
-
-    const reconcile = createMissingContainerReconciler({
-      containerManager,
-      runnerRegistry: registry,
-      broadcastLog: () => undefined,
-    });
+    const { disposeCalls, reconcile } = setupReconciler("sess-warm", { standby: new Set(["sess-warm"]) });
     await reconcile();
 
     expect(disposeCalls).toEqual([]);
@@ -476,78 +482,38 @@ describe("createMissingContainerReconciler (orphan-runner detector)", () => {
   });
 
   it("is a no-op when no containerManager is wired (local mode)", async () => {
-    const { runner, disposeCalls } = makeFakeRunner("sess-x");
-    const registry = makeFakeRegistry(new Map([["sess-x", runner]]));
-
-    const reconcile = createMissingContainerReconciler({
-      containerManager: null,
-      runnerRegistry: registry,
-      broadcastLog: () => undefined,
-    });
+    const { disposeCalls, reconcile } = setupReconciler("sess-x", { containerManager: null });
     await reconcile();
 
     expect(disposeCalls).toEqual([]);
   });
 
   it("re-adopts a live untracked container and does NOT dispose the runner", async () => {
-    const { runner, emitted, disposeCalls } = makeFakeRunner("sess-adopt");
-    const registry = makeFakeRegistry(new Map([["sess-adopt", runner]]));
-    const adopt = { impl: async () => true, calls: [] as string[] };
-    const containerManager = makeFakeContainerManager(new Map(), new Set(), adopt);
-    const logged: { sid: string; text: string }[] = [];
-
-    const reconcile = createMissingContainerReconciler({
-      containerManager,
-      runnerRegistry: registry,
-      broadcastLog: (sid, _source, text) => logged.push({ sid, text }),
-      // Presence enables adoption; the stub does not call the resolver.
-      sessionInfoResolver: (sid) => ({ workspaceDir: `/ws/${sid}`, dockerAccess: false }),
-    });
+    const { emitted, disposeCalls, adoptCalls, logs, reconcile } = setupReconciler("sess-adopt", { adopt: async () => true });
     await reconcile();
 
-    expect(adopt.calls).toEqual(["sess-adopt"]);
+    expect(adoptCalls).toEqual(["sess-adopt"]);
     expect(disposeCalls).toEqual([]);
     expect(emitted.find((m) => m.type === "session_status")).toBeUndefined();
-    expect(logged).toHaveLength(1);
-    expect(logged[0]?.text).toMatch(/recovered/i);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]?.text).toMatch(/recovered/i);
   });
 
   it("force-disposes the runner when adoption fails (no live container found)", async () => {
-    const { runner, disposeCalls } = makeFakeRunner("sess-gone");
-    const registry = makeFakeRegistry(new Map([["sess-gone", runner]]));
-    const adopt = { impl: async () => false, calls: [] as string[] };
-    const containerManager = makeFakeContainerManager(new Map(), new Set(), adopt);
-
-    const reconcile = createMissingContainerReconciler({
-      containerManager,
-      runnerRegistry: registry,
-      broadcastLog: () => undefined,
-      sessionInfoResolver: (sid) => ({ workspaceDir: `/ws/${sid}`, dockerAccess: false }),
-    });
+    const { disposeCalls, adoptCalls, reconcile } = setupReconciler("sess-gone", { adopt: async () => false });
     await reconcile();
 
-    expect(adopt.calls).toEqual(["sess-gone"]);
+    expect(adoptCalls).toEqual(["sess-gone"]);
     expect(disposeCalls).toEqual([{ force: true }]);
   });
 
   it("still force-disposes when adoptRunningContainer throws (Docker error)", async () => {
-    const { runner, disposeCalls } = makeFakeRunner("sess-throw");
-    const registry = makeFakeRegistry(new Map([["sess-throw", runner]]));
-    const adopt = {
-      impl: async () => { throw new Error("docker daemon unreachable"); },
-      calls: [] as string[],
-    };
-    const containerManager = makeFakeContainerManager(new Map(), new Set(), adopt);
-
-    const reconcile = createMissingContainerReconciler({
-      containerManager,
-      runnerRegistry: registry,
-      broadcastLog: () => undefined,
-      sessionInfoResolver: (sid) => ({ workspaceDir: `/ws/${sid}`, dockerAccess: false }),
+    const { disposeCalls, adoptCalls, reconcile } = setupReconciler("sess-throw", {
+      adopt: async () => { throw new Error("docker daemon unreachable"); },
     });
     await reconcile();
 
-    expect(adopt.calls).toEqual(["sess-throw"]);
+    expect(adoptCalls).toEqual(["sess-throw"]);
     expect(disposeCalls).toEqual([{ force: true }]);
   });
 
@@ -557,84 +523,55 @@ describe("createMissingContainerReconciler (orphan-runner detector)", () => {
   const DOWN_RECENTLY = (): number => Date.now() - 5_000;
 
   it("declares a tracked-but-dead container gone once the worker stops answering", async () => {
-    const { runner, emitted, disposeCalls } = makeFakeRunner("sess-e", DOWN_LONG_AGO());
-    const registry = makeFakeRegistry(new Map([["sess-e", runner]]));
-    const liveness = { impl: async () => false, calls: [] as string[] };
-    const containerManager = makeFakeContainerManager(
-      new Map(TRACKED), new Set(), undefined, liveness,
-    );
-    const logged: string[] = [];
-
-    const reconcile = createMissingContainerReconciler({
-      containerManager,
-      runnerRegistry: registry,
-      broadcastLog: (_sid, _source, text) => logged.push(text),
+    const { emitted, disposeCalls, containerManager, livenessCalls, logs, reconcile } = setupReconciler("sess-e", {
+      downSince: DOWN_LONG_AGO(),
+      containers: new Map(TRACKED),
+      alive: async () => false,
     });
     await reconcile();
 
-    expect(liveness.calls).toEqual(["sess-e"]);
+    expect(livenessCalls).toEqual(["sess-e"]);
     expect(disposeCalls).toEqual([{ force: true }]);
-    expect(logged[0]).toMatch(/container is gone/i);
+    expect(logs[0]?.text).toMatch(/container is gone/i);
     expect(emitted.find((m) => m.type === "session_status")).toBeDefined();
     expect((containerManager as unknown as { _gone: string[] })._gone).toEqual(["sess-e"]);
   });
 
   it("does not probe Docker while the worker's stream is healthy", async () => {
-    const { runner, disposeCalls } = makeFakeRunner("sess-e", 0);
-    const registry = makeFakeRegistry(new Map([["sess-e", runner]]));
-    const liveness = { impl: async () => false, calls: [] as string[] };
-    const containerManager = makeFakeContainerManager(
-      new Map(TRACKED), new Set(), undefined, liveness,
-    );
-
-    const reconcile = createMissingContainerReconciler({
-      containerManager,
-      runnerRegistry: registry,
-      broadcastLog: () => undefined,
+    const { disposeCalls, livenessCalls, reconcile } = setupReconciler("sess-e", {
+      downSince: 0,
+      containers: new Map(TRACKED),
+      alive: async () => false,
     });
     await reconcile();
 
-    expect(liveness.calls).toEqual([]);
+    expect(livenessCalls).toEqual([]);
     expect(disposeCalls).toEqual([]);
   });
 
   it("leaves a slow-to-reconnect worker alone below the time threshold", async () => {
-    const { runner, disposeCalls } = makeFakeRunner("sess-e", DOWN_RECENTLY());
-    const registry = makeFakeRegistry(new Map([["sess-e", runner]]));
-    const liveness = { impl: async () => false, calls: [] as string[] };
-    const containerManager = makeFakeContainerManager(
-      new Map(TRACKED), new Set(), undefined, liveness,
-    );
-
-    const reconcile = createMissingContainerReconciler({
-      containerManager,
-      runnerRegistry: registry,
-      broadcastLog: () => undefined,
+    const { disposeCalls, livenessCalls, reconcile } = setupReconciler("sess-e", {
+      downSince: DOWN_RECENTLY(),
+      containers: new Map(TRACKED),
+      alive: async () => false,
     });
     await reconcile();
 
-    expect(liveness.calls).toEqual([]);
+    expect(livenessCalls).toEqual([]);
     expect(disposeCalls).toEqual([]);
   });
 
   it("keeps a session whose container is running and whose worker answers", async () => {
-    const { runner, disposeCalls } = makeFakeRunner("sess-e", DOWN_LONG_AGO());
-    const registry = makeFakeRegistry(new Map([["sess-e", runner]]));
-    const liveness = { impl: async () => true, calls: [] as string[] };
-    const containerManager = makeFakeContainerManager(
-      new Map(TRACKED), new Set(), undefined, liveness,
-    );
     const probed: string[] = [];
-
-    const reconcile = createMissingContainerReconciler({
-      containerManager,
-      runnerRegistry: registry,
-      broadcastLog: () => undefined,
+    const { disposeCalls, livenessCalls, reconcile } = setupReconciler("sess-e", {
+      downSince: DOWN_LONG_AGO(),
+      containers: new Map(TRACKED),
+      alive: async () => true,
       workerResponds: async (url) => { probed.push(url); return true; },
     });
     await reconcile();
 
-    expect(liveness.calls).toEqual(["sess-e"]);
+    expect(livenessCalls).toEqual(["sess-e"]);
     expect(probed).toEqual(["http://10.0.0.1:9100"]);
     expect(disposeCalls).toEqual([]);
   });
@@ -642,19 +579,11 @@ describe("createMissingContainerReconciler (orphan-runner detector)", () => {
   it("reports a live container whose worker never answers, without forgetting it", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     let now = Date.now();
-    const { runner, disposeCalls, emitted } = makeFakeRunner("sess-e", now - 5 * 60_000);
-    const registry = makeFakeRegistry(new Map([["sess-e", runner]]));
-    const liveness = { impl: async () => true, calls: [] as string[] };
-    const containerManager = makeFakeContainerManager(
-      new Map(TRACKED), new Set(), undefined, liveness,
-    );
-    const logged: string[] = [];
     let probes = 0;
-
-    const reconcile = createMissingContainerReconciler({
-      containerManager,
-      runnerRegistry: registry,
-      broadcastLog: (_sid, _source, text) => logged.push(text),
+    const { disposeCalls, emitted, containerManager, logs, reconcile } = setupReconciler("sess-e", {
+      downSince: now - 5 * 60_000,
+      containers: new Map(TRACKED),
+      alive: async () => true,
       workerResponds: async () => { probes++; return false; },
       schedulingHealth: new SchedulingHealth(() => now),
       now: () => now,
@@ -669,21 +598,18 @@ describe("createMissingContainerReconciler (orphan-runner detector)", () => {
     expect(probes).toBe(WEDGE_PROBE_FAILURES);
     expect(disposeCalls).toEqual([{ force: true }]);
     expect(emitted.find((m) => m.type === "session_status")).toBeDefined();
-    expect(logged[0]).toMatch(/stopped responding/i);
-    expect(logged[0]).toMatch(/restart/i);
+    expect(logs[0]?.text).toMatch(/stopped responding/i);
+    expect(logs[0]?.text).toMatch(/restart/i);
     expect((containerManager as unknown as { _gone: string[] })._gone).toEqual([]);
   });
 
   it("does not carry probe failures over to a replacement container", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     let now = Date.now();
-    const { runner, disposeCalls } = makeFakeRunner("sess-e", now - 5 * 60_000);
-    const registry = makeFakeRegistry(new Map([["sess-e", runner]]));
     const containers = new Map(TRACKED);
-    const reconcile = createMissingContainerReconciler({
-      containerManager: makeFakeContainerManager(containers, new Set()),
-      runnerRegistry: registry,
-      broadcastLog: () => undefined,
+    const { disposeCalls, reconcile } = setupReconciler("sess-e", {
+      downSince: now - 5 * 60_000,
+      containers,
       workerResponds: async () => false,
       schedulingHealth: new SchedulingHealth(() => now),
       now: () => now,
@@ -700,17 +626,14 @@ describe("createMissingContainerReconciler (orphan-runner detector)", () => {
   it("does not blame a healthy worker for an orchestrator stall longer than the threshold", async () => {
     let now = Date.now();
     const downSince = now - (WORKER_UNREACHABLE_MS + 30_000);
-    const { runner, disposeCalls } = makeFakeRunner("sess-e", downSince);
-    const registry = makeFakeRegistry(new Map([["sess-e", runner]]));
-    const liveness = { impl: async () => true, calls: [] as string[] };
     const health = new SchedulingHealth(() => now);
     // Our main thread was stalled for the whole time the stream looked down.
     health.recordLost(downSince - 1_000, now - 500);
     let probes = 0;
-    const reconcile = createMissingContainerReconciler({
-      containerManager: makeFakeContainerManager(new Map(TRACKED), new Set(), undefined, liveness),
-      runnerRegistry: registry,
-      broadcastLog: () => undefined,
+    const { disposeCalls, reconcile } = setupReconciler("sess-e", {
+      downSince,
+      containers: new Map(TRACKED),
+      alive: async () => true,
       // While stalled, a probe to a healthy worker times out on our side.
       workerResponds: async () => { probes++; return false; },
       schedulingHealth: health,
@@ -726,15 +649,12 @@ describe("createMissingContainerReconciler (orphan-runner detector)", () => {
 
   it("does not probe during the recovery grace after a stall, even past the threshold", async () => {
     const now = Date.now();
-    const { runner, disposeCalls } = makeFakeRunner("sess-e", now - 5 * 60_000);
-    const registry = makeFakeRegistry(new Map([["sess-e", runner]]));
     const health = new SchedulingHealth(() => now);
     health.recordLost(now - 60_000, now - 5_000);
     let probes = 0;
-    const reconcile = createMissingContainerReconciler({
-      containerManager: makeFakeContainerManager(new Map(TRACKED), new Set()),
-      runnerRegistry: registry,
-      broadcastLog: () => undefined,
+    const { disposeCalls, reconcile } = setupReconciler("sess-e", {
+      downSince: now - 5 * 60_000,
+      containers: new Map(TRACKED),
       workerResponds: async () => { probes++; return false; },
       schedulingHealth: health,
       now: () => now,
@@ -748,15 +668,12 @@ describe("createMissingContainerReconciler (orphan-runner detector)", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     let now = Date.now();
     const downSince = now - 10 * 60_000;
-    const { runner, disposeCalls } = makeFakeRunner("sess-e", downSince);
-    const registry = makeFakeRegistry(new Map([["sess-e", runner]]));
     const health = new SchedulingHealth(() => now);
     // An earlier stall, long over: it shortens the counted downtime but cannot hide a dead worker.
     health.recordLost(downSince + 10_000, downSince + 70_000);
-    const reconcile = createMissingContainerReconciler({
-      containerManager: makeFakeContainerManager(new Map(TRACKED), new Set()),
-      runnerRegistry: registry,
-      broadcastLog: () => undefined,
+    const { disposeCalls, reconcile } = setupReconciler("sess-e", {
+      downSince,
+      containers: new Map(TRACKED),
       workerResponds: async () => false,
       schedulingHealth: health,
       now: () => now,
@@ -769,17 +686,10 @@ describe("createMissingContainerReconciler (orphan-runner detector)", () => {
   });
 
   it("never declares a session dead when Docker cannot answer", async () => {
-    const { runner, disposeCalls } = makeFakeRunner("sess-e", DOWN_LONG_AGO());
-    const registry = makeFakeRegistry(new Map([["sess-e", runner]]));
-    const liveness = { impl: async () => undefined, calls: [] as string[] };
-    const containerManager = makeFakeContainerManager(
-      new Map(TRACKED), new Set(), undefined, liveness,
-    );
-
-    const reconcile = createMissingContainerReconciler({
-      containerManager,
-      runnerRegistry: registry,
-      broadcastLog: () => undefined,
+    const { disposeCalls, reconcile } = setupReconciler("sess-e", {
+      downSince: DOWN_LONG_AGO(),
+      containers: new Map(TRACKED),
+      alive: async () => undefined,
     });
     await reconcile();
 
@@ -787,63 +697,40 @@ describe("createMissingContainerReconciler (orphan-runner detector)", () => {
   });
 
   it("never probes a runner whose container is still being created", async () => {
-    const { runner, disposeCalls } = makeFakeRunner("sess-e", DOWN_LONG_AGO());
-    (runner as unknown as { awaitingContainer: boolean }).awaitingContainer = true;
-    const registry = makeFakeRegistry(new Map([["sess-e", runner]]));
-    const liveness = { impl: async () => false, calls: [] as string[] };
-    const containerManager = makeFakeContainerManager(
-      new Map(TRACKED), new Set(), undefined, liveness,
-    );
-
-    const reconcile = createMissingContainerReconciler({
-      containerManager,
-      runnerRegistry: registry,
-      broadcastLog: () => undefined,
+    const { runner, disposeCalls, livenessCalls, reconcile } = setupReconciler("sess-e", {
+      downSince: DOWN_LONG_AGO(),
+      containers: new Map(TRACKED),
+      alive: async () => false,
     });
+    (runner as unknown as { awaitingContainer: boolean }).awaitingContainer = true;
     await reconcile();
 
-    expect(liveness.calls).toEqual([]);
+    expect(livenessCalls).toEqual([]);
     expect(disposeCalls).toEqual([]);
   });
 
   it("does not try to adopt a container it has just proved is not running", async () => {
-    const { runner, disposeCalls } = makeFakeRunner("sess-e", DOWN_LONG_AGO());
-    const registry = makeFakeRegistry(new Map([["sess-e", runner]]));
-    const adopt = { impl: async () => true, calls: [] as string[] };
-    const liveness = { impl: async () => false, calls: [] as string[] };
-    const containerManager = makeFakeContainerManager(
-      new Map(TRACKED), new Set(), adopt, liveness,
-    );
-
-    const reconcile = createMissingContainerReconciler({
-      containerManager,
-      runnerRegistry: registry,
-      broadcastLog: () => undefined,
-      sessionInfoResolver: (sid) => ({ workspaceDir: `/ws/${sid}`, dockerAccess: false }),
+    const { disposeCalls, adoptCalls, reconcile } = setupReconciler("sess-e", {
+      downSince: DOWN_LONG_AGO(),
+      containers: new Map(TRACKED),
+      adopt: async () => true,
+      alive: async () => false,
     });
     await reconcile();
 
-    expect(adopt.calls).toEqual([]);
+    expect(adoptCalls).toEqual([]);
     expect(disposeCalls).toEqual([{ force: true }]);
   });
 
   it("ignores a probe answer about a container that has since been replaced", async () => {
-    const { runner, disposeCalls } = makeFakeRunner("sess-e", DOWN_LONG_AGO());
-    const registry = makeFakeRegistry(new Map([["sess-e", runner]]));
     const containers = new Map(TRACKED);
-    const liveness = {
-      calls: [] as string[],
-      impl: async () => {
-        containers.set("sess-e", { id: "c-e2", sessionId: "sess-e" } as Partial<SessionContainer>);
+    const { disposeCalls, reconcile } = setupReconciler("sess-e", {
+      downSince: DOWN_LONG_AGO(),
+      containers,
+      alive: async () => {
+        containers.set("sess-e", { id: "c-e2", sessionId: "sess-e" });
         return false;
       },
-    };
-    const containerManager = makeFakeContainerManager(containers, new Set(), undefined, liveness);
-
-    const reconcile = createMissingContainerReconciler({
-      containerManager,
-      runnerRegistry: registry,
-      broadcastLog: () => undefined,
     });
     await reconcile();
 
@@ -852,22 +739,15 @@ describe("createMissingContainerReconciler (orphan-runner detector)", () => {
   });
 
   it("preserves an interrupted turn and appends a visible notice", async () => {
-    const { runner, emitted, setRunning, setChatMessageGroups } = makeFakeRunner("sess-e", DOWN_LONG_AGO());
-    setRunning(true);
-    setChatMessageGroups([{ text: "half a turn", toolUse: [] }]);
-    const registry = makeFakeRegistry(new Map([["sess-e", runner]]));
-    const liveness = { impl: async () => false, calls: [] as string[] };
-    const containerManager = makeFakeContainerManager(
-      new Map(TRACKED), new Set(), undefined, liveness,
-    );
     const { manager, calls } = makeFakeChatHistoryManager();
-
-    const reconcile = createMissingContainerReconciler({
-      containerManager,
-      runnerRegistry: registry,
-      broadcastLog: () => undefined,
+    const { emitted, setRunning, setChatMessageGroups, reconcile } = setupReconciler("sess-e", {
+      downSince: DOWN_LONG_AGO(),
+      containers: new Map(TRACKED),
+      alive: async () => false,
       chatHistoryManager: manager,
     });
+    setRunning(true);
+    setChatMessageGroups([{ text: "half a turn", toolUse: [] }]);
     await reconcile();
 
     expect(calls.replaceInProgress[0]?.messages[0]?.text).toBe("half a turn");
@@ -878,25 +758,18 @@ describe("createMissingContainerReconciler (orphan-runner detector)", () => {
   });
 
   it("still force-disposes when the chat-history write throws", async () => {
-    const { runner, disposeCalls, setRunning } = makeFakeRunner("sess-e", DOWN_LONG_AGO());
-    setRunning(true);
-    const registry = makeFakeRegistry(new Map([["sess-e", runner]]));
-    const liveness = { impl: async () => false, calls: [] as string[] };
-    const containerManager = makeFakeContainerManager(
-      new Map(TRACKED), new Set(), undefined, liveness,
-    );
     const failing = {
       replaceInProgress: () => { throw new Error("db write failed"); },
       finalizeInProgress: () => undefined,
       append: () => 0,
     } as unknown as ChatHistoryManager;
-
-    const reconcile = createMissingContainerReconciler({
-      containerManager,
-      runnerRegistry: registry,
-      broadcastLog: () => undefined,
+    const { disposeCalls, setRunning, reconcile } = setupReconciler("sess-e", {
+      downSince: DOWN_LONG_AGO(),
+      containers: new Map(TRACKED),
+      alive: async () => false,
       chatHistoryManager: failing,
     });
+    setRunning(true);
     await reconcile();
 
     expect(disposeCalls).toEqual([{ force: true }]);

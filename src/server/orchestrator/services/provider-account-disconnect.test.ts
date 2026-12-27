@@ -80,6 +80,15 @@ describe("deleteProviderAccount", () => {
     fs.writeFileSync(path.join(accountRoot, ".claude", ".credentials.json"), token);
   }
 
+  const connect = (label: string) => {
+    const account = accounts.create("anthropic", label);
+    accounts.setAccountStatus("anthropic", account.id, "ready");
+    return account;
+  };
+
+  const disconnect = (accountId: string) =>
+    deleteProviderAccount(accounts, sessions, registry(), "claude", accountId, { credentialsDir: root });
+
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-account-disconnect-"));
     accounts = new ProviderAccountManager({
@@ -95,26 +104,20 @@ describe("deleteProviderAccount", () => {
   });
 
   it("disconnects and returns only the account list — no pinned-session bookkeeping (req 3)", () => {
-    const a = accounts.create("anthropic", "A");
-    accounts.setAccountStatus("anthropic", a.id, "ready");
+    const a = connect("A");
 
-    const result = deleteProviderAccount(accounts, sessions, registry(), "claude", a.id, {
-      credentialsDir: root,
-    });
+    const result = disconnect(a.id);
 
     expect(result).toEqual({ accounts: [] });
   });
 
   it("disconnects the last account even when idle sessions hold its copy (req 3)", () => {
-    const a = accounts.create("anthropic", "A");
-    accounts.setAccountStatus("anthropic", a.id, "ready");
+    const a = connect("A");
     seedAccount(a.id, "tok-a");
     seedSessionCopy("s1", a.id, "tok-a");
     seedSessionCopy("s2", a.id, "tok-a");
 
-    const result = deleteProviderAccount(accounts, sessions, registry(), "claude", a.id, {
-      credentialsDir: root,
-    });
+    const result = disconnect(a.id);
 
     expect(result).toEqual({ accounts: [] });
     expect(fs.existsSync(sessionTokenPath("s1"))).toBe(false);
@@ -123,16 +126,12 @@ describe("deleteProviderAccount", () => {
   });
 
   it("leaves other accounts' session copies alone", () => {
-    const a = accounts.create("anthropic", "A");
-    const b = accounts.create("anthropic", "B");
-    accounts.setAccountStatus("anthropic", a.id, "ready");
-    accounts.setAccountStatus("anthropic", b.id, "ready");
+    const a = connect("A");
+    const b = connect("B");
     seedSessionCopy("sa", a.id, "tok-a");
     seedSessionCopy("sb", b.id, "tok-b");
 
-    deleteProviderAccount(accounts, sessions, registry(), "claude", a.id, {
-      credentialsDir: root,
-    });
+    disconnect(a.id);
 
     expect(fs.existsSync(sessionTokenPath("sa"))).toBe(false);
     expect(fs.existsSync(sessionTokenPath("sb"))).toBe(true);
@@ -141,10 +140,8 @@ describe("deleteProviderAccount", () => {
 
   // A consult's home sets no session marker: its provenance is what names the account.
   it("removes the spawn homes provisioned from the account, and leaves another account's", () => {
-    const a = accounts.create("anthropic", "A");
-    const b = accounts.create("anthropic", "B");
-    accounts.setAccountStatus("anthropic", a.id, "ready");
-    accounts.setAccountStatus("anthropic", b.id, "ready");
+    const a = connect("A");
+    const b = connect("B");
     seedAccount(a.id, "tok-a");
     seedAccount(b.id, "tok-b");
     sessions.track("other-harness", "other-harness");
@@ -152,9 +149,7 @@ describe("deleteProviderAccount", () => {
     provisionSubAgentSpawnHome(root, "other-harness", "run-a", "claude", a.id);
     provisionSubAgentSpawnHome(root, "other-harness", "run-b", "claude", b.id);
 
-    deleteProviderAccount(accounts, sessions, registry(), "claude", a.id, {
-      credentialsDir: root,
-    });
+    disconnect(a.id);
 
     expect(fs.existsSync(subAgentSpawnHomeDir(root, "other-harness", "run-a"))).toBe(false);
     expect(
@@ -166,22 +161,16 @@ describe("deleteProviderAccount", () => {
   });
 
   it("refuses while a process on the account is running a turn, naming the session", () => {
-    const a = accounts.create("anthropic", "A");
-    accounts.setAccountStatus("anthropic", a.id, "ready");
+    const a = connect("A");
     sessions.track("busy", "busy");
     addRunner("busy", { running: true, residentRoute: { kind: "account", id: a.id } });
 
-    expect(() =>
-      deleteProviderAccount(accounts, sessions, registry(), "claude", a.id, {
-        credentialsDir: root,
-      }),
-    ).toThrow(/still working on it/);
+    expect(() => disconnect(a.id)).toThrow(/still working on it/);
     expect(accounts.list("anthropic").map((x) => x.id)).toContain(a.id);
   });
 
   it("refuses while a process on the account holds background work (req 13)", () => {
-    const a = accounts.create("anthropic", "A");
-    accounts.setAccountStatus("anthropic", a.id, "ready");
+    const a = connect("A");
     sessions.track("consulting", "consulting");
     addRunner("consulting", {
       running: false,
@@ -189,57 +178,41 @@ describe("deleteProviderAccount", () => {
       residentRoute: { kind: "account", id: a.id },
     });
 
-    expect(() =>
-      deleteProviderAccount(accounts, sessions, registry(), "claude", a.id, {
-        credentialsDir: root,
-      }),
-    ).toThrow(/still working on it/);
+    expect(() => disconnect(a.id)).toThrow(/still working on it/);
     expect(runners.get("consulting")?.killed).toBe(false);
   });
 
   it("kills an IDLE resident process on the account before deleting", () => {
-    const a = accounts.create("anthropic", "A");
-    accounts.setAccountStatus("anthropic", a.id, "ready");
+    const a = connect("A");
     sessions.track("idle", "idle");
     const idle = addRunner("idle", { residentRoute: { kind: "account", id: a.id } });
 
-    deleteProviderAccount(accounts, sessions, registry(), "claude", a.id, {
-      credentialsDir: root,
-    });
+    disconnect(a.id);
 
     expect(idle.killed).toBe(true);
     expect(idle.cleared).toBe(true);
   });
 
   it("does not touch a busy process on a DIFFERENT account", () => {
-    const a = accounts.create("anthropic", "A");
-    const b = accounts.create("anthropic", "B");
-    accounts.setAccountStatus("anthropic", a.id, "ready");
-    accounts.setAccountStatus("anthropic", b.id, "ready");
+    const a = connect("A");
+    const b = connect("B");
     sessions.track("other", "other");
     const other = addRunner("other", {
       running: true,
       residentRoute: { kind: "account", id: b.id },
     });
 
-    const result = deleteProviderAccount(accounts, sessions, registry(), "claude", a.id, {
-      credentialsDir: root,
-    });
+    const result = disconnect(a.id);
 
     expect(result.accounts.map((x) => x.id)).toEqual([b.id]);
     expect(other.killed).toBe(false);
   });
 
   it("identifies a re-adopted process by the session marker when the stamp is missing", () => {
-    const a = accounts.create("anthropic", "A");
-    accounts.setAccountStatus("anthropic", a.id, "ready");
+    const a = connect("A");
     seedSessionCopy("adopted", a.id, "tok-a");
     addRunner("adopted", { running: true, residentRoute: undefined });
 
-    expect(() =>
-      deleteProviderAccount(accounts, sessions, registry(), "claude", a.id, {
-        credentialsDir: root,
-      }),
-    ).toThrow(/still working on it/);
+    expect(() => disconnect(a.id)).toThrow(/still working on it/);
   });
 });

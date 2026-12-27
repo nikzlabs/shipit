@@ -1,10 +1,19 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import type { InjectOptions } from "fastify";
 import { SessionWorker } from "../../session/session-worker.js";
 import {
   FakeWorkerAgent,
   collectSSE,
   waitFor,
 } from "./container-test-helpers.js";
+
+interface ServiceRequest {
+  requestId: string;
+  action: string;
+  name?: string;
+  lines?: number;
+  timeoutMs?: number;
+}
 
 describe("Worker Service Endpoints", () => {
   let worker: SessionWorker;
@@ -22,41 +31,40 @@ describe("Worker Service Endpoints", () => {
     await worker.stop();
   });
 
-  it("returns 400 for /services/start without name", async () => {
-    const res = await worker.getApp().inject({
-      method: "POST",
-      url: "/services/start",
-      payload: {},
+  // The worker answers the request only after the callback, so `pending` is awaited last.
+  async function roundTrip(request: InjectOptions, reply: { result?: unknown; error?: string }) {
+    const events: { type: string; data: unknown }[] = [];
+    const address = worker.getApp().addresses()[0];
+    const sse = collectSSE(`http://${address.address}:${address.port}`, (type, data) => {
+      events.push({ type, data });
     });
-    expect(res.statusCode).toBe(400);
-    expect(res.json()).toMatchObject({ error: "name is required" });
-  });
+    await new Promise(r => setTimeout(r, 100));
 
-  it("returns 400 for /services/stop without name", async () => {
-    const res = await worker.getApp().inject({
-      method: "POST",
-      url: "/services/stop",
-      payload: {},
-    });
-    expect(res.statusCode).toBe(400);
-  });
+    const pending = worker.getApp().inject(request);
+    await waitFor(() => events.some(e => e.type === "service_request"), 3000, "service_request SSE event");
+    const event = events.find(e => e.type === "service_request")!.data as ServiceRequest;
 
-  it("returns 400 for /services/restart without name", async () => {
-    const res = await worker.getApp().inject({
-      method: "POST",
-      url: "/services/restart",
-      payload: {},
-    });
-    expect(res.statusCode).toBe(400);
-  });
-
-  it("returns 400 for /services/_callback without requestId", async () => {
-    const res = await worker.getApp().inject({
+    const callback = await worker.getApp().inject({
       method: "POST",
       url: "/services/_callback",
-      payload: {},
+      payload: { requestId: event.requestId, ...reply },
     });
+    expect(callback.statusCode).toBe(200);
+    const response = await pending;
+    sse.close();
+    return { event, response };
+  }
+
+  it.each<[url: string, missing: string, error: string, request: InjectOptions]>([
+    ["/services/start", "name", "name is required", { method: "POST", payload: {} }],
+    ["/services/stop", "name", "name is required", { method: "POST", payload: {} }],
+    ["/services/restart", "name", "name is required", { method: "POST", payload: {} }],
+    ["/services/_callback", "requestId", "requestId is required", { method: "POST", payload: {} }],
+    ["/services/logs", "name", "name is required", { method: "GET" }],
+  ])("returns 400 for %s without %s", async (url, _missing, error, request) => {
+    const res = await worker.getApp().inject({ ...request, url });
     expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ error });
   });
 
   it("returns 404 for /services/_callback with unknown requestId", async () => {
@@ -69,194 +77,61 @@ describe("Worker Service Endpoints", () => {
   });
 
   it("emits service_request SSE event for /services/list", async () => {
-    const events: { type: string; data: unknown }[] = [];
-    const address = worker.getApp().addresses()[0];
-    const workerUrl = `http://${address.address}:${address.port}`;
+    const { event, response } = await roundTrip(
+      { method: "GET", url: "/services/list" },
+      { result: { services: [{ name: "web", status: "running", port: 3000, preview: "auto" }] } },
+    );
 
-    const sse = collectSSE(workerUrl, (type, data) => {
-      events.push({ type, data });
-    });
-
-    await new Promise(r => setTimeout(r, 100));
-
-    // Await this only after sending its callback.
-    const listPromise = worker.getApp().inject({
-      method: "GET",
-      url: "/services/list",
-    });
-
-    await waitFor(() => events.some(e => e.type === "service_request"), 3000, "service_request SSE event");
-
-    const svcEvent = events.find(e => e.type === "service_request");
-    expect(svcEvent).toBeDefined();
-    const eventData = svcEvent!.data as { requestId: string; action: string };
-    expect(eventData.action).toBe("list");
-    expect(eventData.requestId).toBeDefined();
-
-    const callbackRes = await worker.getApp().inject({
-      method: "POST",
-      url: "/services/_callback",
-      payload: {
-        requestId: eventData.requestId,
-        result: { services: [{ name: "web", status: "running", port: 3000, preview: "auto" }] },
-      },
-    });
-    expect(callbackRes.statusCode).toBe(200);
-
-    const listRes = await listPromise;
-    expect(listRes.statusCode).toBe(200);
-    expect(listRes.json()).toMatchObject({
+    expect(event.action).toBe("list");
+    expect(event.requestId).toBeDefined();
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
       services: [{ name: "web", status: "running", port: 3000, preview: "auto" }],
     });
-
-    sse.close();
   });
 
   it("emits service_request SSE event for /services/start", async () => {
-    const events: { type: string; data: unknown }[] = [];
-    const address = worker.getApp().addresses()[0];
-    const workerUrl = `http://${address.address}:${address.port}`;
+    const { event, response } = await roundTrip(
+      { method: "POST", url: "/services/start", payload: { name: "db" } },
+      { result: { ok: true, name: "db", status: "running" } },
+    );
 
-    const sse = collectSSE(workerUrl, (type, data) => {
-      events.push({ type, data });
-    });
-
-    await new Promise(r => setTimeout(r, 100));
-
-    const startPromise = worker.getApp().inject({
-      method: "POST",
-      url: "/services/start",
-      payload: { name: "db" },
-    });
-
-    await waitFor(() => events.some(e => e.type === "service_request"), 3000, "service_request SSE event");
-
-    const svcEvent = events.find(e => e.type === "service_request");
-    const eventData = svcEvent!.data as { requestId: string; action: string; name: string };
-    expect(eventData.action).toBe("start");
-    expect(eventData.name).toBe("db");
-
-    await worker.getApp().inject({
-      method: "POST",
-      url: "/services/_callback",
-      payload: { requestId: eventData.requestId, result: { ok: true, name: "db", status: "running" } },
-    });
-
-    const res = await startPromise;
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ ok: true, name: "db", status: "running" });
-
-    sse.close();
-  });
-
-  it("returns 400 for /services/logs without name", async () => {
-    const res = await worker.getApp().inject({ method: "GET", url: "/services/logs" });
-    expect(res.statusCode).toBe(400);
-    expect(res.json()).toMatchObject({ error: "name is required" });
+    expect(event.action).toBe("start");
+    expect(event.name).toBe("db");
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ ok: true, name: "db", status: "running" });
   });
 
   it("emits a service_request SSE event for /services/logs, carrying --lines", async () => {
-    const events: { type: string; data: unknown }[] = [];
-    const address = worker.getApp().addresses()[0];
-    const workerUrl = `http://${address.address}:${address.port}`;
+    const { event, response } = await roundTrip(
+      { method: "GET", url: "/services/logs?name=web&lines=50" },
+      { result: { name: "web", logs: "boot line" } },
+    );
 
-    const sse = collectSSE(workerUrl, (type, data) => {
-      events.push({ type, data });
-    });
-
-    await new Promise(r => setTimeout(r, 100));
-
-    const logsPromise = worker.getApp().inject({
-      method: "GET",
-      url: "/services/logs?name=web&lines=50",
-    });
-
-    await waitFor(() => events.some(e => e.type === "service_request"), 3000, "service_request SSE event");
-
-    const svcEvent = events.find(e => e.type === "service_request");
-    const eventData = svcEvent!.data as { requestId: string; action: string; name: string; lines?: number };
-    expect(eventData.action).toBe("logs");
-    expect(eventData.name).toBe("web");
-    expect(eventData.lines).toBe(50);
-
-    await worker.getApp().inject({
-      method: "POST",
-      url: "/services/_callback",
-      payload: { requestId: eventData.requestId, result: { name: "web", logs: "boot line" } },
-    });
-
-    const res = await logsPromise;
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ name: "web", logs: "boot line" });
-
-    sse.close();
+    expect(event.action).toBe("logs");
+    expect(event.name).toBe("web");
+    expect(event.lines).toBe(50);
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ name: "web", logs: "boot line" });
   });
 
   it("consumes timeoutMs locally rather than forwarding it to the orchestrator", async () => {
-    const events: { type: string; data: unknown }[] = [];
-    const address = worker.getApp().addresses()[0];
-    const workerUrl = `http://${address.address}:${address.port}`;
+    const { event } = await roundTrip(
+      { method: "POST", url: "/services/start", payload: { name: "db", timeoutMs: 30_000 } },
+      { result: { name: "db", status: "running" } },
+    );
 
-    const sse = collectSSE(workerUrl, (type, data) => {
-      events.push({ type, data });
-    });
-
-    await new Promise(r => setTimeout(r, 100));
-
-    const startPromise = worker.getApp().inject({
-      method: "POST",
-      url: "/services/start",
-      payload: { name: "db", timeoutMs: 30_000 },
-    });
-
-    await waitFor(() => events.some(e => e.type === "service_request"), 3000, "service_request SSE event");
-
-    const eventData = events.find(e => e.type === "service_request")!.data as Record<string, unknown>;
-    expect(eventData.action).toBe("start");
-    expect(eventData.name).toBe("db");
-    expect(eventData.timeoutMs).toBeUndefined();
-
-    await worker.getApp().inject({
-      method: "POST",
-      url: "/services/_callback",
-      payload: { requestId: eventData.requestId as string, result: { name: "db", status: "running" } },
-    });
-    await startPromise;
-
-    sse.close();
+    expect(event.action).toBe("start");
+    expect(event.name).toBe("db");
+    expect(event.timeoutMs).toBeUndefined();
   });
 
   it("resolves with error when callback contains error", async () => {
-    const events: { type: string; data: unknown }[] = [];
-    const address = worker.getApp().addresses()[0];
-    const workerUrl = `http://${address.address}:${address.port}`;
+    const { response } = await roundTrip(
+      { method: "POST", url: "/services/stop", payload: { name: "nonexistent" } },
+      { error: "Unknown service: nonexistent" },
+    );
 
-    const sse = collectSSE(workerUrl, (type, data) => {
-      events.push({ type, data });
-    });
-
-    await new Promise(r => setTimeout(r, 100));
-
-    const stopPromise = worker.getApp().inject({
-      method: "POST",
-      url: "/services/stop",
-      payload: { name: "nonexistent" },
-    });
-
-    await waitFor(() => events.some(e => e.type === "service_request"), 3000, "service_request SSE event");
-
-    const svcEvent = events.find(e => e.type === "service_request");
-    const eventData = svcEvent!.data as { requestId: string };
-
-    await worker.getApp().inject({
-      method: "POST",
-      url: "/services/_callback",
-      payload: { requestId: eventData.requestId, error: "Unknown service: nonexistent" },
-    });
-
-    const res = await stopPromise;
-    expect(res.statusCode).toBe(500);
-
-    sse.close();
+    expect(response.statusCode).toBe(500);
   });
 });

@@ -10,7 +10,7 @@ import { ChatHistoryManager } from "../chat-history.js";
 import { GitManager } from "../../shared/git.js";
 import type { DatabaseManager } from "../../shared/database.js";
 import { RepoStore } from "../repo-store.js";
-import { SessionContainerManager } from "../session-container.js";
+import { CONTAINER_SESSION_ID_LABEL, SessionContainerManager } from "../session-container.js";
 import { SessionWorker } from "../../session/session-worker.js";
 import type { AuthManager } from "../agents/claude/auth-manager.js";
 import {
@@ -21,8 +21,6 @@ import {
   createTestDatabaseManager,
 } from "./test-helpers.js";
 import { FakeWorkerAgent, allocateDeadLoopbackPort, waitFor } from "./container-test-helpers.js";
-
-const LABEL_SESSION = "shipit-session-id";
 
 describe("Integration: a session archived mid-turn keeps that turn's transcript", () => {
   let app: FastifyInstance;
@@ -57,7 +55,7 @@ describe("Integration: a session archived mid-turn keeps that turn's transcript"
         const id = `fake-container-${counter}`;
         const ip = `127.0.0.${counter + 2}`;
         const labels = opts.Labels ?? {};
-        const sessionId = labels[LABEL_SESSION] ?? "";
+        const sessionId = labels[CONTAINER_SESSION_ID_LABEL] ?? "";
         containers.set(id, { sessionId, started: false, labels });
         return {
           id,

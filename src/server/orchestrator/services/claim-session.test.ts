@@ -18,6 +18,15 @@ import { createSessionDirFactory } from "../session-dir-factory.js";
 describe("createClaimSessionService", () => {
   let tmpDir: string;
   let dbManager: DatabaseManager | null = null;
+  let sessionManager: SessionManager;
+  let repoStore: RepoStore;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "claim-session-"));
+    dbManager = new DatabaseManager(path.join(tmpDir, "test.db"));
+    sessionManager = new SessionManager(dbManager);
+    repoStore = new RepoStore(dbManager);
+  });
 
   afterEach(() => {
     dbManager?.close();
@@ -25,16 +34,23 @@ describe("createClaimSessionService", () => {
     if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("stamps the repo as used before re-cloning a reclaimed cache, never lists the cloning row, and leaves no session when the clone fails", async () => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "claim-session-"));
-    dbManager = new DatabaseManager(path.join(tmpDir, "test.db"));
-    const sessionManager = new SessionManager(dbManager);
-    const repoStore = new RepoStore(dbManager);
-    const url = "https://github.com/example/dormant.git";
-    const longAgo = new Date(Date.now() - 46 * 86_400_000).toISOString();
+  function addReadyRepo(url: string): void {
     repoStore.add(url);
     repoStore.setReady(url);
-    dbManager.db.prepare("UPDATE repos SET last_used_at = ? WHERE url = ?").run(longAgo, url);
+  }
+
+  function addWarmSession(url: string): void {
+    const workspaceDir = path.join(tmpDir, "sessions", "warm-1", "workspace");
+    fs.mkdirSync(workspaceDir, { recursive: true });
+    sessionManager.track("warm-1", "Warm session", workspaceDir);
+    repoStore.setWarmSessionId(url, "warm-1");
+  }
+
+  it("stamps the repo as used before re-cloning a reclaimed cache, never lists the cloning row, and leaves no session when the clone fails", async () => {
+    const url = "https://github.com/example/dormant.git";
+    const longAgo = new Date(Date.now() - 46 * 86_400_000).toISOString();
+    addReadyRepo(url);
+    dbManager!.db.prepare("UPDATE repos SET last_used_at = ? WHERE url = ?").run(longAgo, url);
 
     let lastUsedAtDuringClone: string | undefined;
     let rowsDuringClone: string[] | undefined;
@@ -68,17 +84,9 @@ describe("createClaimSessionService", () => {
   });
 
   it("never takes the warm session when told to skip it, whose standby lacks a run's notes mount", async () => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "claim-session-"));
-    dbManager = new DatabaseManager(path.join(tmpDir, "test.db"));
-    const sessionManager = new SessionManager(dbManager);
-    const repoStore = new RepoStore(dbManager);
     const url = "https://github.com/example/app.git";
-    repoStore.add(url);
-    repoStore.setReady(url);
-    const warmWorkspace = path.join(tmpDir, "sessions", "warm-1", "workspace");
-    fs.mkdirSync(warmWorkspace, { recursive: true });
-    sessionManager.track("warm-1", "Warm session", warmWorkspace);
-    repoStore.setWarmSessionId(url, "warm-1");
+    addReadyRepo(url);
+    addWarmSession(url);
 
     let slowClones = 0;
     const service = createClaimSessionService({
@@ -107,13 +115,8 @@ describe("createClaimSessionService", () => {
   });
 
   it("brings the warm clone up to the cache's default branch, and never a session a claim took (docs/288 req 13)", async () => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "claim-session-"));
-    dbManager = new DatabaseManager(path.join(tmpDir, "test.db"));
-    const sessionManager = new SessionManager(dbManager);
-    const repoStore = new RepoStore(dbManager);
     const url = "https://github.com/example/app.git";
-    repoStore.add(url);
-    repoStore.setReady(url);
+    addReadyRepo(url);
 
     const git = (cwd: string, ...args: string[]): string => execFileSync(
       "git",
@@ -161,17 +164,9 @@ describe("createClaimSessionService", () => {
   });
 
   it("makes a claim wait for a warm refresh in progress, so git never runs twice in one clone", async () => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "claim-session-"));
-    dbManager = new DatabaseManager(path.join(tmpDir, "test.db"));
-    const sessionManager = new SessionManager(dbManager);
-    const repoStore = new RepoStore(dbManager);
     const url = "https://github.com/example/app.git";
-    repoStore.add(url);
-    repoStore.setReady(url);
-    const warmWorkspace = path.join(tmpDir, "sessions", "warm-1", "workspace");
-    fs.mkdirSync(warmWorkspace, { recursive: true });
-    sessionManager.track("warm-1", "Warm session", warmWorkspace);
-    repoStore.setWarmSessionId(url, "warm-1");
+    addReadyRepo(url);
+    addWarmSession(url);
     vi.spyOn(console, "log").mockImplementation(() => {});
     vi.spyOn(console, "error").mockImplementation(() => {});
 
@@ -201,17 +196,9 @@ describe("createClaimSessionService", () => {
   });
 
   it("reports the claimed session's pre-started preview on its timing line (docs/288 req 11)", async () => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "claim-session-"));
-    dbManager = new DatabaseManager(path.join(tmpDir, "test.db"));
-    const sessionManager = new SessionManager(dbManager);
-    const repoStore = new RepoStore(dbManager);
     const url = "https://github.com/example/app.git";
-    repoStore.add(url);
-    repoStore.setReady(url);
-    const warmWorkspace = path.join(tmpDir, "sessions", "warm-1", "workspace");
-    fs.mkdirSync(warmWorkspace, { recursive: true });
-    sessionManager.track("warm-1", "Warm session", warmWorkspace);
-    repoStore.setWarmSessionId(url, "warm-1");
+    addReadyRepo(url);
+    addWarmSession(url);
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     vi.spyOn(console, "error").mockImplementation(() => {});
     const asked: string[] = [];
@@ -237,17 +224,9 @@ describe("createClaimSessionService", () => {
   });
 
   it("still returns the session when a step after the allocation fails, because no caller could remove it", async () => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "claim-session-"));
-    dbManager = new DatabaseManager(path.join(tmpDir, "test.db"));
-    const sessionManager = new SessionManager(dbManager);
-    const repoStore = new RepoStore(dbManager);
     const url = "https://github.com/example/app.git";
-    repoStore.add(url);
-    repoStore.setReady(url);
-    const warmWorkspace = path.join(tmpDir, "sessions", "warm-1", "workspace");
-    fs.mkdirSync(warmWorkspace, { recursive: true });
-    sessionManager.track("warm-1", "Warm session", warmWorkspace);
-    repoStore.setWarmSessionId(url, "warm-1");
+    addReadyRepo(url);
+    addWarmSession(url);
     vi.spyOn(sessionManager, "markStarted").mockImplementation(() => {
       throw new Error("database is locked");
     });
@@ -286,7 +265,6 @@ describe("createClaimSessionService", () => {
     let remote: string;
     let warmWorkspace: string;
     let chatHistory: ChatHistoryManager;
-    let repoStore: RepoStore;
     let cacheIsRecent: boolean;
 
     const git = (cwd: string, ...args: string[]): string => execFileSync(
@@ -302,7 +280,6 @@ describe("createClaimSessionService", () => {
       vi.spyOn(console, "error").mockImplementation(() => {});
       vi.useFakeTimers({ toFake: ["Date"] });
       cacheIsRecent = false;
-      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "claim-session-"));
       remote = path.join(tmpDir, "remote");
       fs.mkdirSync(remote);
       git(remote, "init", "-q", "-b", "main");
@@ -324,12 +301,8 @@ describe("createClaimSessionService", () => {
     };
 
     function setup(waitForWarmSession: () => undefined = () => undefined) {
-      dbManager = new DatabaseManager(path.join(tmpDir, "test.db"));
-      const sessionManager = new SessionManager(dbManager);
-      chatHistory = new ChatHistoryManager(dbManager);
-      repoStore = new RepoStore(dbManager);
-      repoStore.add(url);
-      repoStore.setReady(url);
+      chatHistory = new ChatHistoryManager(dbManager!);
+      addReadyRepo(url);
       const cacheDir = path.join(tmpDir, "repo-cache", "app");
       git(tmpDir, "clone", "-q", "--bare", remote, cacheDir);
       warmWorkspace = path.join(tmpDir, "sessions", "warm-1", "workspace");

@@ -135,6 +135,8 @@ describe("preparePlugins — the agent-facing surface", () => {
   });
 });
 
+const FILES = { "pkg/skills/probe/SKILL.md": "---\nname: probe\n---\n\nBody.\n" };
+
 describe("preparePlugins — skills (req 22)", () => {
   const SKILLS_MANIFEST = "exports:\n  plugins:\n    probe:\n      skills: pkg/skills\n";
 
@@ -209,17 +211,13 @@ describe("preparePlugins — skills (req 22)", () => {
 
   it("uses the consumer's alias as the namespace, not the export name", () => {
     declare(DECLARATION.replace("      from: tools\n", "      from: tools\n      alias: reqs\n"));
-    publishGeneration("tools", "a".repeat(40), SKILLS_MANIFEST, {
-      "pkg/skills/probe/SKILL.md": "---\nname: probe\n---\n\nBody.\n",
-    });
+    publishGeneration("tools", "a".repeat(40), SKILLS_MANIFEST, FILES);
     expect(preparePlugins(opts()).skills).toEqual([namespacedName("reqs", "probe")]);
   });
 
   it("does not materialize a plugin the consumer declared but never imported", () => {
     declare("plugins:\n  repos:\n    - repo: acme/tools\n      name: tools\n      branch: main\n");
-    publishGeneration("tools", "a".repeat(40), SKILLS_MANIFEST, {
-      "pkg/skills/probe/SKILL.md": "---\nname: probe\n---\n\nBody.\n",
-    });
+    publishGeneration("tools", "a".repeat(40), SKILLS_MANIFEST, FILES);
     expect(preparePlugins(opts()).skills).toEqual([]);
   });
 
@@ -228,9 +226,7 @@ describe("preparePlugins — skills (req 22)", () => {
     execFileSync("git", ["config", "user.email", "t@example.com"], { cwd: workspaceDir });
     execFileSync("git", ["config", "user.name", "T"], { cwd: workspaceDir });
     declare();
-    publishGeneration("tools", "a".repeat(40), SKILLS_MANIFEST, {
-      "pkg/skills/probe/SKILL.md": "---\nname: probe\n---\n\nBody.\n",
-    });
+    publishGeneration("tools", "a".repeat(40), SKILLS_MANIFEST, FILES);
 
     preparePlugins(opts());
     execFileSync("git", ["add", "-A"], { cwd: workspaceDir });
@@ -248,9 +244,7 @@ describe("preparePlugins — skills (req 22)", () => {
   it("keeps the copies out of git when a skills root is a symlink inside the workspace", () => {
     execFileSync("git", ["init", "-q", "-b", "main"], { cwd: workspaceDir });
     declare();
-    publishGeneration("tools", "a".repeat(40), SKILLS_MANIFEST, {
-      "pkg/skills/probe/SKILL.md": "---\nname: probe\n---\n\nBody.\n",
-    });
+    publishGeneration("tools", "a".repeat(40), SKILLS_MANIFEST, FILES);
     fs.mkdirSync(path.join(workspaceDir, ".agents", "skills", "mine"), { recursive: true });
     fs.writeFileSync(path.join(workspaceDir, ".agents", "skills", "mine", "SKILL.md"), "---\nname: mine\n---\n");
     fs.mkdirSync(path.join(workspaceDir, ".claude"), { recursive: true });
@@ -268,9 +262,7 @@ describe("preparePlugins — skills (req 22)", () => {
   it("materializes nothing when it cannot keep the copies out of git", () => {
     execFileSync("git", ["init", "-q", "-b", "main"], { cwd: workspaceDir });
     declare();
-    publishGeneration("tools", "a".repeat(40), SKILLS_MANIFEST, {
-      "pkg/skills/probe/SKILL.md": "---\nname: probe\n---\n\nBody.\n",
-    });
+    publishGeneration("tools", "a".repeat(40), SKILLS_MANIFEST, FILES);
     fs.rmSync(path.join(workspaceDir, ".git", "info"), { recursive: true, force: true });
     fs.writeFileSync(path.join(workspaceDir, ".git", "info"), "not a directory");
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -301,9 +293,7 @@ describe("preparePlugins — skills (req 22)", () => {
 
   it("names a write failure by `<alias>/<skill>`, not by its namespaced directory", () => {
     declare(DECLARATION.replace("      from: tools\n", "      from: tools\n      alias: reqs\n"));
-    publishGeneration("tools", "a".repeat(40), SKILLS_MANIFEST, {
-      "pkg/skills/probe/SKILL.md": "---\nname: probe\n---\n\nBody.\n",
-    });
+    publishGeneration("tools", "a".repeat(40), SKILLS_MANIFEST, FILES);
     const foreign = path.join(workspaceDir, ".claude", "skills", namespacedName("reqs", "probe"));
     fs.mkdirSync(foreign, { recursive: true });
     fs.writeFileSync(path.join(foreign, "SKILL.md"), "---\nname: mine\n---\n");
@@ -346,9 +336,7 @@ describe("preparePlugins — skills (req 22)", () => {
 
   it("removes materialized skills when the import is dropped", () => {
     declare();
-    publishGeneration("tools", "a".repeat(40), SKILLS_MANIFEST, {
-      "pkg/skills/probe/SKILL.md": "---\nname: probe\n---\n\nBody.\n",
-    });
+    publishGeneration("tools", "a".repeat(40), SKILLS_MANIFEST, FILES);
     preparePlugins(opts());
 
     fs.writeFileSync(path.join(workspaceDir, "shipit.yaml"), "agent:\n  install: npm install\n");
@@ -362,7 +350,6 @@ describe("preparePlugins — skills (req 22)", () => {
 
 describe("preparePlugins — a generation belongs to the repository the declaration names", () => {
   const SKILLS_MANIFEST = "exports:\n  plugins:\n    probe:\n      skills: pkg/skills\n      cli:\n        probe: cli/probe.mjs\n";
-  const FILES = { "pkg/skills/probe/SKILL.md": "---\nname: probe\n---\n\nBody.\n" };
 
   it("exposes nothing of a generation left by the PREVIOUS repository", () => {
     declare();

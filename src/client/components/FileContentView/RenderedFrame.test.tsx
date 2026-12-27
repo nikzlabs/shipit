@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import { describe, it, expect, afterEach } from "vitest";
 import { render, cleanup, screen } from "@testing-library/react";
 import { AGENT_INTERFACE_SDK_SCRIPT } from "../../../server/shared/agent-interface-sdk/bootstrap.js";
@@ -5,13 +6,13 @@ import { LINK_CLICK_SCRIPT, RenderedFrame, svgToMarkup } from "./RenderedFrame.j
 
 afterEach(cleanup);
 
-function srcDoc(fragment?: string): string {
+function srcDoc(props: Partial<ComponentProps<typeof RenderedFrame>> = {}): string {
   cleanup();
   render(
     <RenderedFrame
       kind="html"
       content="<html><head></head><body><h1 id='a'>A</h1></body></html>"
-      {...(fragment !== undefined ? { scrollTo: fragment } : {})}
+      {...props}
     />,
   );
   return screen.getByTitle("Rendered content").getAttribute("srcdoc") ?? "";
@@ -89,43 +90,43 @@ describe("svgToMarkup", () => {
 
 describe("RenderedFrame — fragment scrolling", () => {
   it("injects nothing when no fragment was addressed", () => {
-    expect(srcDoc(undefined)).not.toContain("scrollIntoView");
+    expect(srcDoc()).not.toContain("scrollIntoView");
   });
 
   it("scrolls to the addressed element, deferred to DOMContentLoaded", () => {
-    const html = srcDoc("req-7");
+    const html = srcDoc({ scrollTo: "req-7" });
     expect(html).toContain('"req-7"');
     expect(html).toContain("scrollIntoView");
     expect(html).toContain("DOMContentLoaded");
   });
 
   it("remounts for a different fragment, and not for the same one", () => {
-    expect(srcDoc("req-7")).not.toBe(srcDoc("req-9"));
-    expect(srcDoc("req-7")).toBe(srcDoc("req-7"));
+    expect(srcDoc({ scrollTo: "req-7" })).not.toBe(srcDoc({ scrollTo: "req-9" }));
+    expect(srcDoc({ scrollTo: "req-7" })).toBe(srcDoc({ scrollTo: "req-7" }));
   });
 
   it("keeps the CSP meta and lands the script inside <head>", () => {
-    const html = srcDoc("req-7");
+    const html = srcDoc({ scrollTo: "req-7" });
     expect(html).toContain("Content-Security-Policy");
     expect(html.indexOf("scrollIntoView")).toBeLessThan(html.indexOf("</head>"));
   });
 
   describe("a fragment cannot break out of the script", () => {
     it("escapes a closing script tag", () => {
-      const html = srcDoc("x</script><img src=x onerror=alert(1)>");
+      const html = srcDoc({ scrollTo: "x</script><img src=x onerror=alert(1)>" });
       expect(html).not.toContain("</script><img");
       expect(html).toContain("\\u003c/script\\u003e");
     });
 
     it("escapes quotes and backslashes", () => {
-      const html = srcDoc('a"b\\c');
+      const html = srcDoc({ scrollTo: 'a"b\\c' });
       expect(html).toContain('\\"');
       expect(html).toContain("\\\\");
       expect(html.match(/<\/script>/g)?.length).toBe(1);
     });
 
     it("escapes an HTML entity that would decode inside the script", () => {
-      const html = srcDoc("a&lt;b");
+      const html = srcDoc({ scrollTo: "a&lt;b" });
       expect(html).toContain("\\u0026");
       expect(html).not.toContain("a&lt;b");
     });
@@ -138,27 +139,19 @@ describe("RenderedFrame — fragment scrolling", () => {
   });
 
   describe("ShipIt pointers inside an artifact (req 14)", () => {
-    function srcDocFor(shipitLinks: boolean, kind: "html" | "svg" = "html") {
-      cleanup();
-      render(
-        <RenderedFrame kind={kind} content="<html><head></head><body>x</body></html>" shipitLinks={shipitLinks} />,
-      );
-      return screen.getByTitle("Rendered content").getAttribute("srcdoc") ?? "";
-    }
-
     it("is off by default — a repo file rendered in the dialog is not agent-authored", () => {
-      expect(srcDocFor(false)).not.toContain("link_click");
+      expect(srcDoc({ shipitLinks: false })).not.toContain("link_click");
     });
 
     it("injects the interceptor inside <head> when the surface opts in", () => {
-      const html = srcDocFor(true);
+      const html = srcDoc({ shipitLinks: true });
       expect(html).toContain("link_click");
       expect(html.indexOf("link_click")).toBeLessThan(html.indexOf("</head>"));
       expect(html).toContain("Content-Security-Policy");
     });
 
     it("leaves SVG alone — only HTML and markdown artifacts carry pointers", () => {
-      expect(srcDocFor(true, "svg")).not.toContain("link_click");
+      expect(srcDoc({ shipitLinks: true, kind: "svg" })).not.toContain("link_click");
     });
   });
 
@@ -262,22 +255,15 @@ describe("RenderedFrame — fragment scrolling", () => {
   });
 
   describe("height reporting", () => {
-    function srcDocFor(props: { kind: "html" | "svg"; reportHeight?: boolean }) {
-      const { unmount } = render(
-        <RenderedFrame kind={props.kind} content="<p>hi</p>" reportHeight={props.reportHeight} />,
-      );
-      const html = screen.getByTitle("Rendered content").getAttribute("srcdoc") ?? "";
-      unmount();
-      return html;
-    }
+    const content = "<p>hi</p>";
 
     it("is off by default — the tab and the dialog size the frame themselves", () => {
-      expect(srcDocFor({ kind: "html" })).not.toContain("content_height");
-      expect(srcDocFor({ kind: "svg" })).not.toContain("content_height");
+      expect(srcDoc({ kind: "html", content })).not.toContain("content_height");
+      expect(srcDoc({ kind: "svg", content })).not.toContain("content_height");
     });
 
     it("measures the BODY box, never documentElement.scrollHeight", () => {
-      const html = srcDocFor({ kind: "html", reportHeight: true });
+      const html = srcDoc({ kind: "html", content, reportHeight: true });
       expect(html).toContain("content_height");
       expect(html).toContain("document.body");
       expect(html).toContain("getBoundingClientRect");
@@ -285,8 +271,8 @@ describe("RenderedFrame — fragment scrolling", () => {
     });
 
     it("drops the viewport-height SVG host, which would echo the frame back", () => {
-      expect(srcDocFor({ kind: "svg", reportHeight: true })).not.toContain("100vh");
-      expect(srcDocFor({ kind: "svg" })).toContain("100vh");
+      expect(srcDoc({ kind: "svg", content, reportHeight: true })).not.toContain("100vh");
+      expect(srcDoc({ kind: "svg", content })).toContain("100vh");
     });
   });
 });

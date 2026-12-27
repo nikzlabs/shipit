@@ -15,6 +15,7 @@ import {
   StubAuthManager,
   FakeClaudeProcess,
   waitForClaude,
+  waitFor,
   createTestCredentialStore,
   createTestDatabaseManager,
 } from "./test-helpers.js";
@@ -97,14 +98,6 @@ describe("Integration: a message waits only for an agent that can read it", () =
     } catch { /* ignore cleanup errors */ }
   });
 
-  async function waitUntil(predicate: () => boolean, label: string, timeoutMs = 3000): Promise<void> {
-    const deadline = Date.now() + timeoutMs;
-    while (!predicate()) {
-      if (Date.now() > deadline) throw new Error(`waitUntil("${label}") timed out`);
-      await new Promise((r) => setTimeout(r, 10));
-    }
-  }
-
   const last = (): FakeClaudeProcess => spawns.at(-1) ?? (null as never);
   const runnerOf = (sessionId: string): SessionRunnerInterface =>
     (app as unknown as { runnerRegistry: { get(id: string): SessionRunnerInterface } }).runnerRegistry.get(sessionId);
@@ -126,7 +119,7 @@ describe("Integration: a message waits only for an agent that can read it", () =
     resident.initSession("agent-a");
     const runner = runnerOf(client.sessionId);
     resident.emit("event", { type: "result", subtype: "success", session_id: "agent-a" });
-    await waitUntil(() => !runner.running && !runner.postTurnWorkInFlight, "the first turn ended");
+    await waitFor(() => !runner.running && !runner.postTurnWorkInFlight, "the first turn ended");
     return { runner, resident };
   }
 
@@ -138,7 +131,7 @@ describe("Integration: a message waits only for an agent that can read it", () =
     const openSetup = holdSetup();
     const entered = setup.entered;
     client.send({ type: "send_message", text: "the next task" });
-    await waitUntil(() => setup.entered === entered + 1, "the next turn is in its setup");
+    await waitFor(() => setup.entered === entered + 1, "the next turn is in its setup");
 
     client.send({ type: "send_message", text: "and one more thing" });
     await client.receiveType("message_queued");
@@ -147,7 +140,7 @@ describe("Integration: a message waits only for an agent that can read it", () =
     expect(wrote(resident, "and one more thing")).toBe(false);
 
     openSetup();
-    await waitUntil(() => wrote(resident, "and one more thing"), "the waiting message reached the agent");
+    await waitFor(() => wrote(resident, "and one more thing"), "the waiting message reached the agent");
 
     const written = resident.stdinData.join("\n");
     expect(written.indexOf("the next task")).toBeGreaterThanOrEqual(0);
@@ -170,14 +163,14 @@ describe("Integration: a message waits only for an agent that can read it", () =
     first.initSession("agent-a");
     const runner = runnerOf(client.sessionId);
     first.finish("agent-a");
-    await waitUntil(() => !runner.running && !runner.postTurnWorkInFlight, "the first turn ended");
+    await waitFor(() => !runner.running && !runner.postTurnWorkInFlight, "the first turn ended");
     expect(runner.getAgent()).toBeNull();
     credentialStore.setLiveSteering(true);
 
     const openSetup = holdSetup();
     const entered = setup.entered;
     runner.dispatch(testDispatch({ text: "Child PR #42 merged", automatic: true }), { whenBusy: "queue" });
-    await waitUntil(() => setup.entered === entered + 1, "the wake is in its setup");
+    await waitFor(() => setup.entered === entered + 1, "the wake is in its setup");
     const wake = last();
     expect(wake).not.toBe(first);
     expect(wake.runCalled).toBe(false);
@@ -187,9 +180,9 @@ describe("Integration: a message waits only for an agent that can read it", () =
     expect(wrote(wake, "stop, do this first")).toBe(false);
 
     openSetup();
-    await waitUntil(() => wake.runCalled, "the wake started");
+    await waitFor(() => wake.runCalled, "the wake started");
     expect(wake.lastPrompt).toContain("Child PR #42 merged");
-    await waitUntil(() => wrote(wake, "stop, do this first"), "the waiting message reached the wake's agent");
+    await waitFor(() => wrote(wake, "stop, do this first"), "the waiting message reached the wake's agent");
     expect(runner.queueLength).toBe(0);
     const steered = await client.receiveType("message_steered");
     expect(steered).toMatchObject({ text: "stop, do this first" });
@@ -203,12 +196,12 @@ describe("Integration: a message waits only for an agent that can read it", () =
     const { runner, resident } = await finishedFirstTurn(client);
 
     client.send({ type: "send_message", text: "a long task" });
-    await waitUntil(() => runner.running && wrote(resident, "a long task"), "the task runs");
+    await waitFor(() => runner.running && wrote(resident, "a long task"), "the task runs");
     fs.writeFileSync(path.join(runner.sessionDir, "note.txt"), "a note\n");
     runner.enqueue({ text: "the earlier request", execution: "interactive", files: [{ path: "note.txt" }] });
 
     client.send({ type: "send_message", text: "a newer correction" });
-    await waitUntil(() => wrote(resident, "a newer correction"), "both messages reached the agent");
+    await waitFor(() => wrote(resident, "a newer correction"), "both messages reached the agent");
 
     const written = resident.stdinData.join("\n");
     expect(written.indexOf("the earlier request")).toBeGreaterThanOrEqual(0);
@@ -224,15 +217,15 @@ describe("Integration: a message waits only for an agent that can read it", () =
     const { runner, resident } = await finishedFirstTurn(client);
 
     client.send({ type: "send_message", text: "/compact" });
-    await waitUntil(() => wrote(resident, "/compact"), "the compaction turn runs");
-    await waitUntil(() => runner.running, "the compaction turn has the runner");
+    await waitFor(() => wrote(resident, "/compact"), "the compaction turn runs");
+    await waitFor(() => runner.running, "the compaction turn has the runner");
 
     client.send({ type: "send_message", text: "after the compaction" });
     await client.receiveType("message_queued");
     expect(wrote(resident, "after the compaction")).toBe(false);
 
     resident.emit("event", { type: "result", subtype: "success", session_id: "agent-a" });
-    await waitUntil(() => wrote(resident, "after the compaction"), "the message ran after the compaction");
+    await waitFor(() => wrote(resident, "after the compaction"), "the message ran after the compaction");
     expect(runner.queueLength).toBe(0);
 
     client.close();
@@ -267,7 +260,7 @@ describe("Integration: a message waits only for an agent that can read it", () =
 
     headHashFails = false;
     client.send({ type: "send_message", text: "the next one can" });
-    await waitUntil(() => wrote(resident, "the next one can"), "the next message runs");
+    await waitFor(() => wrote(resident, "the next one can"), "the next message runs");
 
     client.close();
   });
@@ -278,10 +271,10 @@ describe("Integration: a message waits only for an agent that can read it", () =
     const { runner, resident } = await finishedFirstTurn(client);
 
     client.send({ type: "send_message", text: "a long task" });
-    await waitUntil(() => runner.running && wrote(resident, "a long task"), "the task runs");
+    await waitFor(() => runner.running && wrote(resident, "a long task"), "the task runs");
 
     client.send({ type: "answer_question", toolUseId: "old-card", answers: { "0": "Redis" } });
-    await waitUntil(() => wrote(resident, "Redis"), "the answer reached the agent");
+    await waitFor(() => wrote(resident, "Redis"), "the answer reached the agent");
 
     expect(resident.killed).toBe(false);
     expect(spawns).toHaveLength(1);
@@ -328,12 +321,12 @@ describe("Integration: a message waits only for an agent that can read it", () =
     expect(step.admitted).toBe("started");
     // The step runs on a process of its own.
     const stepAgent = await waitForClaude(last, resident);
-    await waitUntil(() => runner.running && runner.isStreamingActive, "the step runs");
+    await waitFor(() => runner.running && runner.isStreamingActive, "the step runs");
 
     // With an attachment: the queue's own steer takes text alone, so only this path delivers it.
     fs.writeFileSync(path.join(runner.sessionDir, "note.txt"), "the note's own words\n");
     client.send({ type: "send_message", text: "keep both edits", files: [{ path: "note.txt" }] });
-    await waitUntil(() => wrote(stepAgent, "keep both edits"), "the message reached the agent");
+    await waitFor(() => wrote(stepAgent, "keep both edits"), "the message reached the agent");
     expect(stepAgent.stdinData.find((d) => d.includes("keep both edits"))).toContain("the note's own words");
     expect(runner.queueLength).toBe(0);
     expect(runner.sessionHold).toBe(hold);
@@ -354,7 +347,7 @@ describe("Integration: a message waits only for an agent that can read it", () =
       { whenBusy: "refuse", underHold: hold },
     );
     const stepAgent = await waitForClaude(last, resident);
-    await waitUntil(() => runner.running && runner.isStreamingActive, "the step runs");
+    await waitFor(() => runner.running && runner.isStreamingActive, "the step runs");
     runner.awaitingUserAnswer = true;
 
     client.send({ type: "answer_question", toolUseId: "card", answers: { "0": "Keep ours" } });

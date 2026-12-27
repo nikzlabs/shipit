@@ -11,7 +11,7 @@
  * transcript through the same `onTranscript` subscription the real hook uses —
  * no mic, no fetch, no timers.
  */
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
 import type { VoiceInputApi } from "../voice/use-voice-input.js";
 
@@ -50,18 +50,6 @@ const PLACEHOLDER = "Describe what to build... (type @ to attach files)";
 afterEach(() => {
   cleanup();
   subscribers.clear();
-});
-
-beforeEach(() => {
-  Object.defineProperty(window, "matchMedia", {
-    writable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
-      matches: false,
-      media: query,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    })),
-  });
 });
 
 describe("MessageInput dictation provenance (docs/144)", () => {

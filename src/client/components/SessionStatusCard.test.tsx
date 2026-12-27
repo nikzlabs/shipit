@@ -26,6 +26,14 @@ function card(over: Partial<SessionStatus> = {}): SessionStatus {
   };
 }
 
+const stepCard = (steps: string[] = ["Add the Stripe test key."]) =>
+  card({ needsYou: steps });
+
+function openNoteFor(name: string) {
+  fireEvent.click(screen.getByRole("button", { name: `Add a note: ${name}` }));
+  return screen.getByRole("textbox", { name: `Note: ${name}` });
+}
+
 describe("SessionStatusCard", () => {
   it("opens with the status and puts the manual steps under their own subtitle", () => {
     render(<SessionStatusCard status={card({ needsYou: ["Add the Stripe test key."] })} />);
@@ -422,14 +430,6 @@ describe("SessionStatusCard", () => {
   // req 37 — a note per manual step: "done, but I named it billing-prod", and
   // the half the card could not say at all, "no — use SQLite".
   describe("a note per manual step (req 37)", () => {
-    const stepCard = (steps: string[] = ["Add the Stripe test key."]) =>
-      card({ needsYou: steps });
-
-    function openNoteFor(name: string) {
-      fireEvent.click(screen.getByRole("button", { name: `Add a note: ${name}` }));
-      return screen.getByRole("textbox", { name: `Note: ${name}` });
-    }
-
     it("hides the note field behind a control until it is opened", () => {
       render(<SessionStatusCard status={stepCard()} />);
       expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
@@ -645,14 +645,6 @@ describe("SessionStatusCard", () => {
     /** The box the user sees, which is not the input: that carries selection. */
     const boxOf = (input: HTMLElement) =>
       new Set((input.nextElementSibling as HTMLElement).className.split(/\s+/));
-
-    const stepCard = (steps: string[] = ["Add the Stripe test key."]) =>
-      card({ needsYou: steps });
-
-    function openNoteFor(name: string) {
-      fireEvent.click(screen.getByRole("button", { name: `Add a note: ${name}` }));
-      return screen.getByRole("textbox", { name: `Note: ${name}` });
-    }
 
     // A collapse is sticky per session id, so leaving one behind opens the next
     // test's card collapsed and its rows are not in the DOM at all.

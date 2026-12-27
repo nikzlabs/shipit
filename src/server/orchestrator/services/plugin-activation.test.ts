@@ -42,6 +42,12 @@ function writeConfig(yaml: string): void {
   fs.writeFileSync(path.join(workspaceDir, "shipit.yaml"), yaml);
 }
 
+const DECLARE_TOOLS = "plugins:\n  repos:\n    - repo: acme/tools\n      name: tools\n      branch: main\n";
+
+const SELF_PROBE = "exports:\n  plugins:\n    probe:\n      settings:\n        greeting:\n          default: hi\n"
+  + "plugins:\n  repos:\n    - repo: self\n      name: dev\n"
+  + "  use:\n    - plugin: probe\n      from: dev\n      alias: here\n";
+
 beforeEach(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "plugin-activation-"));
   sessionDir = path.join(tmp, "session");
@@ -200,6 +206,13 @@ describe("the phase-3 gate, wired end to end (reqs 13, 15)", () => {
     await simpleGit(cacheDir).raw(["fetch", "--all", "--force"]);
   }
 
+  const stagedGate = ({ containEgress = false } = {}) =>
+    createStagedGenerationGate({
+      workspaceDir,
+      containEgress: () => containEgress,
+      projectCompose: localProjectComposeAccess(workspaceDir),
+    });
+
   const liveCommit = (): string | undefined =>
     readActiveGeneration(path.join(sessionDir, "state"), "tools", "acme/tools")?.commit;
 
@@ -209,11 +222,7 @@ describe("the phase-3 gate, wired end to end (reqs 13, 15)", () => {
 
     await activateDeclaredPlugins("sess", workspaceDir, {
       ...deps(),
-      validateStaged: createStagedGenerationGate({
-        workspaceDir,
-        containEgress: () => false,
-        projectCompose: localProjectComposeAccess(workspaceDir),
-      }),
+      validateStaged: stagedGate(),
     });
 
     const state = getActivationState("sess", "tools");
@@ -227,11 +236,7 @@ describe("the phase-3 gate, wired end to end (reqs 13, 15)", () => {
 
     await activateDeclaredPlugins("sess", workspaceDir, {
       ...deps(),
-      validateStaged: createStagedGenerationGate({
-        workspaceDir,
-        containEgress: () => false,
-        projectCompose: localProjectComposeAccess(workspaceDir),
-      }),
+      validateStaged: stagedGate(),
     });
 
     const state = getActivationState("sess", "tools");
@@ -250,11 +255,7 @@ describe("the phase-3 gate, wired end to end (reqs 13, 15)", () => {
 
     await activateDeclaredPlugins("sess", workspaceDir, {
       ...deps(),
-      validateStaged: createStagedGenerationGate({
-        workspaceDir,
-        containEgress: () => true,
-        projectCompose: localProjectComposeAccess(workspaceDir),
-      }),
+      validateStaged: stagedGate({ containEgress: true }),
     });
 
     const state = getActivationState("sess", "tools");
@@ -268,11 +269,7 @@ describe("the phase-3 gate, wired end to end (reqs 13, 15)", () => {
   it("keeps the prior version live when a later commit's fragment is rejected", async () => {
     await publishFragment("services:\n  probe:\n    image: node:22-alpine\n");
     writeConfig(declareProbe);
-    const gate = createStagedGenerationGate({
-        workspaceDir,
-        containEgress: () => false,
-        projectCompose: localProjectComposeAccess(workspaceDir),
-      });
+    const gate = stagedGate();
     await activateDeclaredPlugins("sess", workspaceDir, { ...deps(), validateStaged: gate });
     const good = getActivationState("sess", "tools")?.generation?.commit;
     expect(good).toBeTruthy();
@@ -288,10 +285,8 @@ describe("the phase-3 gate, wired end to end (reqs 13, 15)", () => {
 });
 
 describe("lifetime and selectors", () => {
-  const declareTools = "plugins:\n  repos:\n    - repo: acme/tools\n      name: tools\n      branch: main\n";
-
   it("passes the consumer's selectors through — a bad one fails the generation (phase 2)", async () => {
-    writeConfig(`${declareTools}  use:\n    - plugin: ghost\n      from: tools\n`);
+    writeConfig(`${DECLARE_TOOLS}  use:\n    - plugin: ghost\n      from: tools\n`);
     await activateDeclaredPlugins("sess", workspaceDir, deps());
 
     const state = getActivationState("sess", "tools");
@@ -300,7 +295,7 @@ describe("lifetime and selectors", () => {
   });
 
   it("passes the install hook through, against the staged (unpublished) tree", async () => {
-    writeConfig(`${declareTools}  use:\n    - plugin: probe\n      from: tools\n`);
+    writeConfig(`${DECLARE_TOOLS}  use:\n    - plugin: probe\n      from: tools\n`);
     const jobs: { stagingDir: string; exports: string[] }[] = [];
     await activateDeclaredPlugins("sess", workspaceDir, {
       ...deps(),
@@ -317,7 +312,7 @@ describe("lifetime and selectors", () => {
   });
 
   it("a failed install fails the activation and publishes nothing", async () => {
-    writeConfig(`${declareTools}  use:\n    - plugin: probe\n      from: tools\n`);
+    writeConfig(`${DECLARE_TOOLS}  use:\n    - plugin: probe\n      from: tools\n`);
     await activateDeclaredPlugins("sess", workspaceDir, {
       ...deps(),
       runInstall: async () => ({ ok: false, reason: "install for `probe` exited 1" }),
@@ -339,7 +334,7 @@ describe("lifetime and selectors", () => {
     await git.add(".");
     await git.commit("declare a host");
 
-    writeConfig(`${declareTools}  use:\n    - plugin: probe\n      from: tools\n`);
+    writeConfig(`${DECLARE_TOOLS}  use:\n    - plugin: probe\n      from: tools\n`);
     await activateDeclaredPlugins("sess", workspaceDir, {
       ...deps(),
       runInstall: async () => ({ ok: false, reason: "install for `probe` exited 1" }),
@@ -386,7 +381,7 @@ describe("lifetime and selectors", () => {
   });
 
   it("puts the dependency-store reason on the card, beside the problems and not among them", async () => {
-    writeConfig(`${declareTools}  use:\n    - plugin: probe\n      from: tools\n`);
+    writeConfig(`${DECLARE_TOOLS}  use:\n    - plugin: probe\n      from: tools\n`);
     const cold = "Dependencies are installed from scratch in every session and never shared: "
       + "`probe`'s install command is not one ShipIt can identify the inputs of.";
     await activateDeclaredPlugins("sess", workspaceDir, {
@@ -410,7 +405,7 @@ describe("lifetime and selectors", () => {
   });
 
   it("does not put a rebuild's reason on the generation that is live", async () => {
-    writeConfig(`${declareTools}  use:\n    - plugin: probe\n      from: tools\n`);
+    writeConfig(`${DECLARE_TOOLS}  use:\n    - plugin: probe\n      from: tools\n`);
     let liveCommit = "";
     await activateDeclaredPlugins("sess", workspaceDir, {
       ...deps(),
@@ -434,7 +429,7 @@ describe("lifetime and selectors", () => {
   });
 
   it("an activation that finishes after disposal cannot repopulate the state map", async () => {
-    writeConfig(declareTools);
+    writeConfig(DECLARE_TOOLS);
     const running = activateDeclaredPlugins("sess", workspaceDir, deps());
     clearActivationState("sess");
     await running;
@@ -443,10 +438,8 @@ describe("lifetime and selectors", () => {
 });
 
 describe("epoch ownership of the in-flight counter", () => {
-  const declareTools = "plugins:\n  repos:\n    - repo: acme/tools\n      name: tools\n      branch: main\n";
-
   it("a stale round cannot clear a newer round's activating flag", async () => {
-    writeConfig(declareTools);
+    writeConfig(DECLARE_TOOLS);
 
     const stale = activateDeclaredPlugins("sess", workspaceDir, deps());
     clearActivationState("sess");
@@ -465,7 +458,7 @@ describe("epoch ownership of the in-flight counter", () => {
   });
 
   it("leaves activating set while a second trigger is still queued", async () => {
-    writeConfig(declareTools);
+    writeConfig(DECLARE_TOOLS);
     const first = activateDeclaredPlugins("sess", workspaceDir, deps());
     const second = activateDeclaredPlugins("sess", workspaceDir, deps());
     await first;
@@ -474,7 +467,7 @@ describe("epoch ownership of the in-flight counter", () => {
   });
 
   it("notifies onSettled once the round finishes", async () => {
-    writeConfig(declareTools);
+    writeConfig(DECLARE_TOOLS);
     const settled: string[] = [];
     await activateDeclaredPlugins("sess", workspaceDir, {
       ...deps(),
@@ -484,7 +477,7 @@ describe("epoch ownership of the in-flight counter", () => {
   });
 
   it("does not notify onSettled for a disposed session", async () => {
-    writeConfig(declareTools);
+    writeConfig(DECLARE_TOOLS);
     const settled: string[] = [];
     const running = activateDeclaredPlugins("sess", workspaceDir, {
       ...deps(),
@@ -498,15 +491,13 @@ describe("epoch ownership of the in-flight counter", () => {
 
 describe("per-import state and settings", () => {
   const useProbe = "  use:\n    - plugin: probe\n      from: tools\n      alias: p\n";
-  const declareTools = "plugins:\n  repos:\n    - repo: acme/tools\n      name: tools\n      branch: main\n";
-
   const stateDirFor = (alias: string): string =>
     path.join(sessionDir, "plugin-data", alias, "state");
   const settingsFor = (alias: string): string =>
     path.join(sessionDir, "plugin-data", alias, "settings.json");
 
   it("prepares them for a tracked import, from the live generation's manifest", async () => {
-    writeConfig(`${declareTools}${useProbe}`);
+    writeConfig(`${DECLARE_TOOLS}${useProbe}`);
     await activateDeclaredPlugins("sess", workspaceDir, deps());
 
     expect(fs.existsSync(stateDirFor("p"))).toBe(true);
@@ -526,11 +517,11 @@ describe("per-import state and settings", () => {
   });
 
   it("a later round updates the settings and keeps the shared state (reqs 12, 18)", async () => {
-    writeConfig(`${declareTools}${useProbe}`);
+    writeConfig(`${DECLARE_TOOLS}${useProbe}`);
     await activateDeclaredPlugins("sess", workspaceDir, deps());
     fs.writeFileSync(path.join(stateDirFor("p"), "bumps"), "11");
 
-    writeConfig(`${declareTools}${useProbe}      overrides:\n        settings:\n          greeting: bonjour\n`);
+    writeConfig(`${DECLARE_TOOLS}${useProbe}      overrides:\n        settings:\n          greeting: bonjour\n`);
     await activateDeclaredPlugins("sess", workspaceDir, deps());
 
     expect(JSON.parse(fs.readFileSync(settingsFor("p"), "utf-8"))).toEqual({ greeting: "bonjour" });
@@ -538,14 +529,14 @@ describe("per-import state and settings", () => {
   });
 
   it("keeps them out of the reclaimable state dir, so eviction cannot take them", async () => {
-    writeConfig(`${declareTools}${useProbe}`);
+    writeConfig(`${DECLARE_TOOLS}${useProbe}`);
     await activateDeclaredPlugins("sess", workspaceDir, deps());
     expect(fs.existsSync(path.join(sessionDir, "state", "plugin-data"))).toBe(false);
     expect(fs.existsSync(path.join(sessionDir, "plugin-data"))).toBe(true);
   });
 
   it("does not prepare anything for a session that was disposed mid-round", async () => {
-    writeConfig(`${declareTools}${useProbe}`);
+    writeConfig(`${DECLARE_TOOLS}${useProbe}`);
     const running = activateDeclaredPlugins("sess", workspaceDir, deps());
     clearActivationState("sess");
     await running;
@@ -553,12 +544,12 @@ describe("per-import state and settings", () => {
   });
 
   it("settles against the CURRENT declaration, not the one the round started with", async () => {
-    writeConfig(`${declareTools}${useProbe}`);
+    writeConfig(`${DECLARE_TOOLS}${useProbe}`);
     const withEditMidRound = {
       ...deps(),
       ensureCache: async (cacheDir: string, repoUrl: string): Promise<void> => {
         writeConfig(
-          `${declareTools}${useProbe}      overrides:\n        settings:\n          greeting: bonjour\n`,
+          `${DECLARE_TOOLS}${useProbe}      overrides:\n        settings:\n          greeting: bonjour\n`,
         );
         await ensureCache(cacheDir, repoUrl);
       },
@@ -569,17 +560,14 @@ describe("per-import state and settings", () => {
   });
 
   it("remembers a materialization failure, and forgets it once a round succeeds", async () => {
-    const self = "exports:\n  plugins:\n    probe:\n      settings:\n        greeting:\n          default: hi\n"
-      + "plugins:\n  repos:\n    - repo: self\n      name: dev\n"
-      + "  use:\n    - plugin: probe\n      from: dev\n      alias: here\n";
-    writeConfig(self);
+    writeConfig(SELF_PROBE);
     await activateDeclaredPlugins("sess", workspaceDir, deps());
     expect(getPluginPrepareFailures("sess", "dev")).toEqual([]);
 
     const rename = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
       throw new Error("ENOSPC: no space left on device");
     });
-    writeConfig(`${self}      overrides:\n        settings:\n          greeting: bonjour\n`);
+    writeConfig(`${SELF_PROBE}      overrides:\n        settings:\n          greeting: bonjour\n`);
     await activateDeclaredPlugins("sess", workspaceDir, deps());
     rename.mockRestore();
 
@@ -641,10 +629,7 @@ describe("container prepare failures", () => {
   });
 
   it("keeps both halves of prepare on the card at once", async () => {
-    const self = "exports:\n  plugins:\n    probe:\n      settings:\n        greeting:\n          default: hi\n"
-      + "plugins:\n  repos:\n    - repo: self\n      name: dev\n"
-      + "  use:\n    - plugin: probe\n      from: dev\n      alias: here\n";
-    writeConfig(self);
+    writeConfig(SELF_PROBE);
     const rename = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
       throw new Error("ENOSPC: no space left on device");
     });

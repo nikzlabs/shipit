@@ -116,16 +116,15 @@ describe("deliverConsultResultByWake (docs/287)", () => {
     vi.restoreAllMocks();
   });
 
+  const deliver = (card: SubAgentConsultCard, deps = ctx.deps) =>
+    deliverConsultResultByWake(deps, { sessionId: "s1", card, originatingTurnEpoch: 7 });
+
   it("wakes an idle session with a self-describing prompt naming the run id", async () => {
     const card = terminalCard();
     persistCard(ctx, card);
     const runner = ctx.runnerRegistry.getOrCreate("s1", "/ws/s1", "claude") as unknown as FakeRunner;
 
-    const decision = await deliverConsultResultByWake(ctx.deps, {
-      sessionId: "s1",
-      card,
-      originatingTurnEpoch: 7,
-    });
+    const decision = await deliver(card);
 
     expect(decision).toEqual({ woken: true, admitted: "started" });
     expect(runner.dispatched).toHaveLength(1);
@@ -187,11 +186,7 @@ describe("deliverConsultResultByWake (docs/287)", () => {
     const runner = ctx.runnerRegistry.getOrCreate("s1", "/ws/s1", "claude") as unknown as FakeRunner;
     runner.isStreamingActive = true;
 
-    const decision = await deliverConsultResultByWake(ctx.deps, {
-      sessionId: "s1",
-      card,
-      originatingTurnEpoch: 7,
-    });
+    const decision = await deliver(card);
 
     expect(decision).toEqual({ woken: false, reason: "resident-cli-delivers" });
     expect(runner.dispatched).toHaveLength(0);
@@ -201,11 +196,7 @@ describe("deliverConsultResultByWake (docs/287)", () => {
     const card = terminalCard();
     persistCard(ctx, card);
 
-    const decision = await deliverConsultResultByWake(ctx.deps, {
-      sessionId: "s1",
-      card,
-      originatingTurnEpoch: 7,
-    });
+    const decision = await deliver(card);
 
     expect(decision).toEqual({ woken: true, admitted: "started" });
     expect(ctx.runners.get("s1")?.dispatched).toHaveLength(1);
@@ -215,11 +206,7 @@ describe("deliverConsultResultByWake (docs/287)", () => {
     const card = terminalCard({ status: "cancelled", statusDetail: "container torn down" });
     persistCard(ctx, card);
 
-    const decision = await deliverConsultResultByWake(ctx.deps, {
-      sessionId: "s1",
-      card,
-      originatingTurnEpoch: 7,
-    });
+    const decision = await deliver(card);
 
     expect(decision).toEqual({ woken: false, reason: "cancelled-status", detail: "cancelled" });
     expect(ctx.runners.size).toBe(0);
@@ -229,11 +216,7 @@ describe("deliverConsultResultByWake (docs/287)", () => {
     const card = terminalCard({ status: "error", outputMarkdown: undefined });
     persistCard(ctx, card);
 
-    const decision = await deliverConsultResultByWake(ctx.deps, {
-      sessionId: "s1",
-      card,
-      originatingTurnEpoch: 7,
-    });
+    const decision = await deliver(card);
 
     expect(decision).toEqual({ woken: true, admitted: "started" });
     expect(ctx.runners.get("s1")?.dispatched[0].text).toContain("status error");
@@ -243,12 +226,8 @@ describe("deliverConsultResultByWake (docs/287)", () => {
     const card = terminalCard();
     persistCard(ctx, card);
 
-    await deliverConsultResultByWake(ctx.deps, { sessionId: "s1", card, originatingTurnEpoch: 7 });
-    const second = await deliverConsultResultByWake(ctx.deps, {
-      sessionId: "s1",
-      card,
-      originatingTurnEpoch: 7,
-    });
+    await deliver(card);
+    const second = await deliver(card);
 
     expect(second).toEqual({ woken: false, reason: "already-delivered" });
     expect(ctx.runners.get("s1")?.dispatched).toHaveLength(1);
@@ -257,7 +236,7 @@ describe("deliverConsultResultByWake (docs/287)", () => {
   it("records the settled outcome on the card", async () => {
     const card = terminalCard();
     persistCard(ctx, card);
-    await deliverConsultResultByWake(ctx.deps, { sessionId: "s1", card, originatingTurnEpoch: 7 });
+    await deliver(card);
 
     const dispatched = ctx.runners.get("s1")!.dispatched[0];
     dispatched.onTurnComplete!(TURN_COMPLETED);
@@ -271,7 +250,7 @@ describe("deliverConsultResultByWake (docs/287)", () => {
     persistCard(ctx, card);
     const runner = ctx.runnerRegistry.getOrCreate("s1", "/ws/s1", "claude") as unknown as FakeRunner;
     runner.admitAs = "queued";
-    await deliverConsultResultByWake(ctx.deps, { sessionId: "s1", card, originatingTurnEpoch: 7 });
+    await deliver(card);
     const wake = runner.dispatched[0];
     const queue = [toQueuedMessage(wake as PreparedDispatch)];
 
@@ -306,7 +285,7 @@ describe("deliverConsultResultByWake (docs/287)", () => {
   ] as const)("after a wake that ended %s, parks a note: %s", async (_name, outcome, parks) => {
     const card = terminalCard();
     persistCard(ctx, card);
-    await deliverConsultResultByWake(ctx.deps, { sessionId: "s1", card, originatingTurnEpoch: 7 });
+    await deliver(card);
 
     const dispatched = ctx.runners.get("s1")!.dispatched[0];
     dispatched.onTurnComplete!(outcome);
@@ -318,7 +297,7 @@ describe("deliverConsultResultByWake (docs/287)", () => {
   it("records a failed settlement instead of claiming delivery", async () => {
     const card = terminalCard();
     persistCard(ctx, card);
-    await deliverConsultResultByWake(ctx.deps, { sessionId: "s1", card, originatingTurnEpoch: 7 });
+    await deliver(card);
 
     const dispatched = ctx.runners.get("s1")!.dispatched[0];
     dispatched.onTurnComplete!(turnErrored("agent crashed"));
@@ -331,7 +310,7 @@ describe("deliverConsultResultByWake (docs/287)", () => {
   it("records a stopped wake turn without a note", async () => {
     const card = terminalCard();
     persistCard(ctx, card);
-    await deliverConsultResultByWake(ctx.deps, { sessionId: "s1", card, originatingTurnEpoch: 7 });
+    await deliver(card);
 
     ctx.runners.get("s1")!.dispatched[0].onTurnComplete!(turnInterrupted("the user stopped it"));
     expect(storedCard(ctx)?.wakeDelivery).toMatchObject({ outcome: "failed", detail: "the user stopped it" });
@@ -343,7 +322,7 @@ describe("deliverConsultResultByWake (docs/287)", () => {
     const deps = { ...ctx.deps, quotaContinuation: { recordRefusedWake } };
     const card = terminalCard();
     persistCard(ctx, card);
-    await deliverConsultResultByWake(deps, { sessionId: "s1", card, originatingTurnEpoch: 7 });
+    await deliver(card, deps);
 
     const dispatched = ctx.runners.get("s1")!.dispatched[0];
     dispatched.onTurnComplete!(turnQuotaRefused(["2026-10-11T17:00:00.000Z"]));
@@ -358,7 +337,7 @@ describe("deliverConsultResultByWake (docs/287)", () => {
     const deps = { ...ctx.deps, quotaContinuation: { recordRefusedWake } };
     const card = terminalCard();
     persistCard(ctx, card);
-    await deliverConsultResultByWake(deps, { sessionId: "s1", card, originatingTurnEpoch: 7 });
+    await deliver(card, deps);
 
     ctx.runners.get("s1")!.dispatched[0].onTurnComplete!(turnErrored("agent crashed"));
 
@@ -371,11 +350,7 @@ describe("deliverConsultResultByWake (docs/287)", () => {
     const runner = ctx.runnerRegistry.getOrCreate("s1", "/ws/s1", "claude") as unknown as FakeRunner;
     runner.dispatchThrows = new Error("container could not be resumed");
 
-    const decision = await deliverConsultResultByWake(ctx.deps, {
-      sessionId: "s1",
-      card,
-      originatingTurnEpoch: 7,
-    });
+    const decision = await deliver(card);
 
     expect(decision).toMatchObject({ woken: false, reason: "wake-failed" });
     expect(storedCard(ctx)?.wakeDelivery).toMatchObject({ outcome: "failed" });
@@ -387,11 +362,7 @@ describe("deliverConsultResultByWake (docs/287)", () => {
     persistCard(ctx, card);
     ctx.sessionManager.archive("s1");
 
-    const decision = await deliverConsultResultByWake(ctx.deps, {
-      sessionId: "s1",
-      card,
-      originatingTurnEpoch: 7,
-    });
+    const decision = await deliver(card);
 
     expect(decision).toEqual({ woken: false, reason: "no-session" });
     expect(ctx.runners.size).toBe(0);

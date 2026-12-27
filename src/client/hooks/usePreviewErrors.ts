@@ -5,6 +5,7 @@ import {
   type PreviewError,
 } from "../stores/preview-store.js";
 import { useSessionStore } from "../stores/session-store.js";
+import { isFromHostedPreview } from "./useHostedPreviewSlot.js";
 import { useEventListener } from "./useEventListener.js";
 
 export type { PreviewError } from "../stores/preview-store.js";
@@ -40,6 +41,8 @@ export function usePreviewErrors() {
   useEventListener(window, "message", (event) => {
     const data = event.data as PostMessageData | undefined;
     if (data?.source !== "shipit-preview") return;
+    // Auto-fix sends these to the open session, and a retained hosted frame can belong to another.
+    if (isFromHostedPreview(event.source)) return;
 
     const originSessionId = extractSessionIdFromOrigin(event.origin);
     if (originSessionId) {

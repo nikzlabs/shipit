@@ -30,6 +30,25 @@ describe("when a turn takes messages", () => {
     vi.restoreAllMocks();
   });
 
+  function stubSubmission(settled: Promise<void>): void {
+    deps.agentFactory = () => {
+      const agent = makeFakeAgent() as FakeAgent & { submissionSettled: () => Promise<void> };
+      agent.submissionSettled = () => settled;
+      agents.push(agent);
+      return agent as unknown as AgentProcess;
+    };
+  }
+
+  /** By default the turn's post-turn work can still run when this returns. */
+  async function endFirstTurn(ended = () => !runner.running): Promise<FakeAgent> {
+    runner.dispatch(testDispatch({ text: "work" }));
+    await waitForTurn(() => agents[0]?.run.mock.calls.length === 1, "the prompt submitted");
+    const resident = agents[0]!;
+    resident.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
+    await waitForTurn(ended, "the turn ended");
+    return resident;
+  }
+
   it("does when the submission of its prompt returns", async () => {
     runner.dispatch(testDispatch({ text: "work" }));
     expect(turnTakesMessages(runner)).toBe(false);
@@ -42,12 +61,7 @@ describe("when a turn takes messages", () => {
   it("waits for the worker's answer when the submission is not done on return", async () => {
     let accept: () => void = () => {};
     const accepted = new Promise<void>((resolve) => { accept = resolve; });
-    deps.agentFactory = () => {
-      const agent = makeFakeAgent() as FakeAgent & { submissionSettled: () => Promise<void> };
-      agent.submissionSettled = () => accepted;
-      agents.push(agent);
-      return agent as unknown as AgentProcess;
-    };
+    stubSubmission(accepted);
 
     runner.dispatch(testDispatch({ text: "work" }));
     await waitForTurn(() => agents[0]?.run.mock.calls.length === 1, "the prompt sent");
@@ -58,12 +72,7 @@ describe("when a turn takes messages", () => {
   });
 
   it("does when the CLI reads the prompt back before the worker's answer", async () => {
-    deps.agentFactory = () => {
-      const agent = makeFakeAgent() as FakeAgent & { submissionSettled: () => Promise<void> };
-      agent.submissionSettled = () => new Promise<void>(() => { /* the answer never comes */ });
-      agents.push(agent);
-      return agent as unknown as AgentProcess;
-    };
+    stubSubmission(new Promise<void>(() => { /* the answer never comes */ }));
 
     runner.dispatch(testDispatch({ text: "work" }));
     await waitForTurn(() => agents[0]?.run.mock.calls.length === 1, "the prompt sent");
@@ -75,11 +84,7 @@ describe("when a turn takes messages", () => {
   });
 
   it("does for a turn that the CLI starts by itself", async () => {
-    runner.dispatch(testDispatch({ text: "work" }));
-    await waitForTurn(() => agents[0]?.run.mock.calls.length === 1, "the prompt submitted");
-    const resident = agents[0]!;
-    resident.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
-    await waitForTurn(() => !runner.running, "the turn ended");
+    const resident = await endFirstTurn();
     expect(turnTakesMessages(runner)).toBe(false);
 
     resident.emit("event", { type: "agent_self_wake", taskId: "bg-1", status: "completed" });
@@ -89,11 +94,7 @@ describe("when a turn takes messages", () => {
   });
 
   it("does not for a turn in setup when the CLI wakes by itself on the same process", async () => {
-    runner.dispatch(testDispatch({ text: "work" }));
-    await waitForTurn(() => agents[0]?.run.mock.calls.length === 1, "the prompt submitted");
-    const resident = agents[0]!;
-    resident.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
-    await waitForTurn(() => !runner.running, "the turn ended");
+    const resident = await endFirstTurn();
 
     let release: () => void = () => {};
     (deps.prepareAgentEnv as unknown) = vi.fn(async () => {
@@ -113,11 +114,7 @@ describe("when a turn takes messages", () => {
   });
 
   it("gives a turn that the CLI starts what the user sent before it", async () => {
-    runner.dispatch(testDispatch({ text: "work" }));
-    await waitForTurn(() => agents[0]?.run.mock.calls.length === 1, "the prompt submitted");
-    const resident = agents[0]!;
-    resident.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
-    await waitForTurn(() => !runner.running && !runner.postTurnWorkInFlight, "the turn ended");
+    const resident = await endFirstTurn(() => !runner.running && !runner.postTurnWorkInFlight);
     runner.enqueue({ text: "waits in the queue", execution: "interactive" });
 
     resident.emit("event", { type: "agent_self_wake", taskId: "bg-1", status: "completed" });
@@ -141,11 +138,8 @@ describe("when a turn takes messages", () => {
   });
 
   it("stops shielding a claim whose prompt the agent refused, and asks the runner to check", async () => {
-    runner.dispatch(testDispatch({ text: "work" }));
-    await waitForTurn(() => agents[0]?.run.mock.calls.length === 1, "the prompt submitted");
-    const resident = agents[0]! as FakeAgent & { submissionSettled?: () => Promise<void> };
-    resident.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
-    await waitForTurn(() => !runner.running && !runner.postTurnWorkInFlight, "the turn ended");
+    const resident: FakeAgent & { submissionSettled?: () => Promise<void> } =
+      await endFirstTurn(() => !runner.running && !runner.postTurnWorkInFlight);
 
     // The resident is gone on the worker: its answer to the next prompt is a refusal.
     resident.submissionSettled = () => Promise.reject(new Error("No agent running"));
@@ -213,12 +207,7 @@ describe("when a turn takes messages", () => {
   it("gives the turn what the user sent during its setup, when the worker has answered", async () => {
     let accept: () => void = () => {};
     const accepted = new Promise<void>((resolve) => { accept = resolve; });
-    deps.agentFactory = () => {
-      const agent = makeFakeAgent() as FakeAgent & { submissionSettled: () => Promise<void> };
-      agent.submissionSettled = () => accepted;
-      agents.push(agent);
-      return agent as unknown as AgentProcess;
-    };
+    stubSubmission(accepted);
 
     runner.dispatch(testDispatch({ text: "work" }));
     await waitForTurn(() => agents[0]?.run.mock.calls.length === 1, "the prompt sent");

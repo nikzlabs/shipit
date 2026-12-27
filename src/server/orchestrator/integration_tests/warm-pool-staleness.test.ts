@@ -3,7 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execSync } from "node:child_process";
-import { EventEmitter } from "node:events";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../index.js";
 import { GitManager } from "../../shared/git.js";
@@ -19,60 +18,10 @@ import {
   createTestCredentialStore,
   createTestDatabaseManager,
 } from "./test-helpers.js";
-import { allocateDeadLoopbackPort } from "./container-test-helpers.js";
+import { allocateDeadLoopbackPort, createFakeDocker, waitFor } from "./container-test-helpers.js";
 import { DatabaseManager } from "../../shared/database.js";
 import type { AuthManager } from "../agents/claude/auth-manager.js";
 import type { GitHubAuthManager } from "../github-auth.js";
-
-function createFakeDocker() {
-  let containerCounter = 0;
-  const containers = new Map<string, {
-    id: string; started: boolean; labels: Record<string, string>; ip: string;
-    hostConfig: Record<string, unknown>;
-  }>();
-  const eventEmitter = new EventEmitter();
-
-  return {
-    _containers: containers,
-    _eventEmitter: eventEmitter,
-    ping: async () => "OK",
-    createNetwork: async () => ({ id: "net-fake" }),
-    getNetwork: () => ({ inspect: async () => { throw new Error("not found"); } }),
-    createContainer: async (opts: any) => {
-      containerCounter++;
-      const id = `fake-container-${containerCounter}`;
-      const ip = `127.0.0.${containerCounter + 2}`;
-      containers.set(id, {
-        id, started: false, labels: opts.Labels ?? {}, ip,
-        hostConfig: opts.HostConfig ?? {},
-      });
-      return {
-        id,
-        start: async () => { containers.get(id)!.started = true; },
-        inspect: async () => ({
-          id,
-          NetworkSettings: { Networks: { "shipit-test": { IPAddress: ip } } },
-        }),
-        stop: async () => { if (containers.has(id)) containers.get(id)!.started = false; },
-        remove: async () => { containers.delete(id); },
-      };
-    },
-    getContainer: (id: string) => ({
-      inspect: async () => {
-        const c = [...containers.values()].find((v) => v.id === id);
-        if (!c) throw new Error("not found");
-        return { id, NetworkSettings: { Networks: { "shipit-test": { IPAddress: c.ip } } } };
-      },
-      stop: async () => { if (containers.has(id)) containers.get(id)!.started = false; },
-      remove: async () => { containers.delete(id); },
-    }),
-    listContainers: async () =>
-      [...containers.values()].map((c) => ({
-        Id: c.id, Labels: c.labels, State: c.started ? "running" : "exited",
-      })),
-    getEvents: async () => eventEmitter,
-  };
-}
 
 function git(cwd: string, args: string): string {
   return execSync(`git ${args}`, { cwd, stdio: ["ignore", "pipe", "ignore"] })
@@ -100,14 +49,6 @@ function advanceRemote(remoteDir: string, files: Record<string, string>): void {
   }
   git(remoteDir, "add -A");
   git(remoteDir, 'commit -m "c2" --no-gpg-sign');
-}
-
-async function waitFor(predicate: () => boolean, timeoutMs = 10000, label = "condition"): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error(`waitFor("${label}") timed out`);
-    await new Promise((r) => setTimeout(r, 20));
-  }
 }
 
 describe("Integration: warm-pool / claim staleness (W2 + W3)", () => {

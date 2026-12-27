@@ -21,6 +21,13 @@ function stubFetch(body: PluginReposSnapshot, status = 200): ReturnType<typeof v
   return impl;
 }
 
+function stubAnswers(answer: (call: number) => PluginReposSnapshot): ReturnType<typeof vi.fn> {
+  let call = 0;
+  const impl = vi.fn(async () => new Response(JSON.stringify(answer(call++)), { status: 200 }));
+  globalThis.fetch = impl as unknown as typeof fetch;
+  return impl;
+}
+
 describe("plugin-repos store", () => {
   beforeEach(() => {
     usePluginReposStore.setState({ snapshot: null, forSessionId: null });
@@ -97,12 +104,7 @@ describe("plugin-repos store", () => {
   it("retries while the checkout can't answer, then stops", async () => {
     vi.useFakeTimers();
     try {
-      let call = 0;
-      const impl = vi.fn(async () => {
-        const pending = call++ < 2;
-        return new Response(JSON.stringify(snapshot({ pending })), { status: 200 });
-      });
-      globalThis.fetch = impl as unknown as typeof fetch;
+      const impl = stubAnswers((call) => snapshot({ pending: call < 2 }));
 
       await usePluginReposStore.getState().fetchSnapshot("sess-a");
       expect(impl).toHaveBeenCalledTimes(1);
@@ -428,12 +430,7 @@ describe("activating never leaves the card stuck", () => {
   it("keeps polling while a repository is activating, then stops", async () => {
     vi.useFakeTimers();
     try {
-      let call = 0;
-      const impl = vi.fn(async () => {
-        const activating = call++ < 2;
-        return new Response(JSON.stringify(snapshot({ activating })), { status: 200 });
-      });
-      globalThis.fetch = impl as unknown as typeof fetch;
+      const impl = stubAnswers((call) => snapshot({ activating: call < 2 }));
 
       await usePluginReposStore.getState().fetchSnapshot("sess-a");
       await vi.advanceTimersByTimeAsync(60_000);

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
@@ -22,6 +22,18 @@ import {
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NOW = Date.parse("2026-08-21T12:00:00.000Z");
+
+const tempDirs: string[] = [];
+
+function tempDir(): string {
+  const dir = mkdtempSync(join(os.tmpdir(), "check-deps-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 function lookupFrom(table: Record<string, string>): PublishLookup {
   return (name, version) => table[`${name}@${version}`];
@@ -56,44 +68,32 @@ describe("POLICY_MANIFESTS", () => {
 
 describe("readManifestDeps", () => {
   it("flattens dependencies and devDependencies together", () => {
-    const dir = mkdtempSync(join(os.tmpdir(), "check-deps-"));
-    try {
-      mkdirSync(join(dir, "docker", "agent-cli"), { recursive: true });
-      writeFileSync(
-        join(dir, "docker", "agent-cli", "package.json"),
-        JSON.stringify({ dependencies: { a: "1.0.0" }, devDependencies: { b: "2.0.0" } }),
-      );
-      const read = readManifestDeps(dir, "docker/agent-cli/package.json");
-      expect(read.deps).toEqual([
-        ["a", "1.0.0"],
-        ["b", "2.0.0"],
-      ]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const dir = tempDir();
+    mkdirSync(join(dir, "docker", "agent-cli"), { recursive: true });
+    writeFileSync(
+      join(dir, "docker", "agent-cli", "package.json"),
+      JSON.stringify({ dependencies: { a: "1.0.0" }, devDependencies: { b: "2.0.0" } }),
+    );
+    const read = readManifestDeps(dir, "docker/agent-cli/package.json");
+    expect(read.deps).toEqual([
+      ["a", "1.0.0"],
+      ["b", "2.0.0"],
+    ]);
   });
 
   it("reads optionalDependencies too — it installs like a dependency", () => {
-    const dir = mkdtempSync(join(os.tmpdir(), "check-deps-"));
-    try {
-      writeFileSync(
-        join(dir, "package.json"),
-        JSON.stringify({ optionalDependencies: { fsevents: "2.3.3" } }),
-      );
-      expect(readManifestDeps(dir, "package.json").deps).toEqual([["fsevents", "2.3.3"]]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const dir = tempDir();
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({ optionalDependencies: { fsevents: "2.3.3" } }),
+    );
+    expect(readManifestDeps(dir, "package.json").deps).toEqual([["fsevents", "2.3.3"]]);
   });
 
   it("tolerates a manifest with neither dependency block", () => {
-    const dir = mkdtempSync(join(os.tmpdir(), "check-deps-"));
-    try {
-      writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "empty" }));
-      expect(readManifestDeps(dir, "package.json").deps).toEqual([]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const dir = tempDir();
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "empty" }));
+    expect(readManifestDeps(dir, "package.json").deps).toEqual([]);
   });
 });
 
@@ -412,12 +412,8 @@ describe("parseWaivers", () => {
 
 describe("loadWaivers", () => {
   it("treats a missing allowlist as no waivers", () => {
-    const dir = mkdtempSync(join(os.tmpdir(), "check-deps-"));
-    try {
-      expect(loadWaivers(dir)).toEqual([]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const dir = tempDir();
+    expect(loadWaivers(dir)).toEqual([]);
   });
 
   it("parses the repo's own allowlist, whatever is in it today", () => {
@@ -428,19 +424,15 @@ describe("loadWaivers", () => {
   });
 
   it("surfaces a malformed allowlist as a throw", () => {
-    const dir = mkdtempSync(join(os.tmpdir(), "check-deps-"));
-    try {
-      writeFileSync(join(dir, ALLOWLIST_PATH), JSON.stringify([waiver({ expires: "never" })]));
-      expect(() => loadWaivers(dir)).toThrow(/expires/);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const dir = tempDir();
+    writeFileSync(join(dir, ALLOWLIST_PATH), JSON.stringify([waiver({ expires: "never" })]));
+    expect(() => loadWaivers(dir)).toThrow(/expires/);
   });
 });
 
 describe("evaluatePolicy", () => {
   function repoWith(pins: Record<string, string>, allowlist?: unknown): string {
-    const dir = mkdtempSync(join(os.tmpdir(), "check-deps-"));
+    const dir = tempDir();
     mkdirSync(join(dir, "docker", "agent-cli"), { recursive: true });
     writeFileSync(join(dir, "package.json"), JSON.stringify({ dependencies: {} }));
     writeFileSync(
@@ -457,55 +449,39 @@ describe("evaluatePolicy", () => {
 
   it("fails a young pin when no allowlist file exists", () => {
     const dir = repoWith(YOUNG);
-    try {
-      const { partition, total } = evaluatePolicy(dir, {
-        now: NOW,
-        lookup: lookupFrom({ "@anthropic-ai/claude-code@2.1.251": daysAgo(4) }),
-      });
-      expect(total).toBe(1);
-      expect(partition.violations).toHaveLength(1);
-      expect(partition.violations[0].kind).toBe("too-new");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const { partition, total } = evaluatePolicy(dir, {
+      now: NOW,
+      lookup: lookupFrom({ "@anthropic-ai/claude-code@2.1.251": daysAgo(4) }),
+    });
+    expect(total).toBe(1);
+    expect(partition.violations).toHaveLength(1);
+    expect(partition.violations[0].kind).toBe("too-new");
   });
 
   it("reads the allowlist off disk and applies it — the end-to-end path", () => {
     const dir = repoWith(YOUNG, [waiver()]);
-    try {
-      const { partition } = evaluatePolicy(dir, {
-        now: NOW,
-        lookup: lookupFrom({ "@anthropic-ai/claude-code@2.1.251": daysAgo(4) }),
-      });
-      expect(partition.violations).toEqual([]);
-      expect(partition.suppressed).toHaveLength(1);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const { partition } = evaluatePolicy(dir, {
+      now: NOW,
+      lookup: lookupFrom({ "@anthropic-ai/claude-code@2.1.251": daysAgo(4) }),
+    });
+    expect(partition.violations).toEqual([]);
+    expect(partition.suppressed).toHaveLength(1);
   });
 
   it("still fails when the allowlist waives a different version", () => {
     const dir = repoWith(YOUNG, [waiver({ version: "2.1.999" })]);
-    try {
-      const { partition } = evaluatePolicy(dir, {
-        now: NOW,
-        lookup: lookupFrom({ "@anthropic-ai/claude-code@2.1.251": daysAgo(4) }),
-      });
-      expect(partition.violations).toHaveLength(1);
-      expect(partition.stale).toHaveLength(1);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const { partition } = evaluatePolicy(dir, {
+      now: NOW,
+      lookup: lookupFrom({ "@anthropic-ai/claude-code@2.1.251": daysAgo(4) }),
+    });
+    expect(partition.violations).toHaveLength(1);
+    expect(partition.stale).toHaveLength(1);
   });
 
   it("propagates a malformed allowlist as a throw, so the CLI can exit non-zero", () => {
     const dir = repoWith(YOUNG, [waiver({ reason: "" })]);
-    try {
-      expect(() =>
-        evaluatePolicy(dir, { now: NOW, lookup: lookupFrom({}) }),
-      ).toThrow(/reason/);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    expect(() =>
+      evaluatePolicy(dir, { now: NOW, lookup: lookupFrom({}) }),
+    ).toThrow(/reason/);
   });
 });

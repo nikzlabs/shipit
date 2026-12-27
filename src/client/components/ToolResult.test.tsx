@@ -4,6 +4,7 @@ import { ToolResult, truncateLines, parseContentForImages } from "./ToolResult.j
 import type { ToolResultBlock } from "./MessageList.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { highlightCode } from "../syntax-highlight.js";
+import { asRendered } from "./highlight.testing.js";
 
 afterEach(() => {
   cleanup();
@@ -12,13 +13,6 @@ afterEach(() => {
 
 function result(content: string, isError?: boolean): ToolResultBlock {
   return { toolUseId: "toolu_test", content, isError };
-}
-
-function asRendered(html: string | null): string | null {
-  if (html === null) return null;
-  const el = document.createElement("code");
-  el.innerHTML = html;
-  return el.innerHTML;
 }
 
 describe("truncateLines", () => {

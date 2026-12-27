@@ -1,5 +1,5 @@
-import { describe, it, expect, afterEach, vi } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { NewSessionRepoBar } from "./NewSessionRepoBar.js";
 import type { RepoInfo } from "../../server/shared/types.js";
 
@@ -34,8 +34,6 @@ function openPicker() {
 function sheet() {
   return screen.queryByRole("dialog", { name: "Start this session in" });
 }
-
-afterEach(cleanup);
 
 describe("NewSessionRepoBar", () => {
   it("names the repository the session will be created in", () => {

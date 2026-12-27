@@ -87,6 +87,14 @@ function storedHistory(filePath: string): FileReview[] {
   return useFileReviewStore.getState().historyByKey[`s1::${filePath}`] ?? [];
 }
 
+function fakeApi(draft: (body: unknown) => unknown): FakeFetch {
+  const fake = new FakeFetch()
+    .on("POST", "/api/sessions/s1/file-reviews/draft", draft)
+    .on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+  fake.install();
+  return fake;
+}
+
 const originalFetch = globalThis.fetch;
 
 describe("file-review-store", () => {
@@ -120,11 +128,8 @@ describe("file-review-store", () => {
 
   it("addSelectionComment() appends to draft locally after successful POST", async () => {
     const draft = makeDraft({ id: "d2" });
-    const fake = new FakeFetch();
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => draft);
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    const fake = fakeApi(() => draft);
     fake.on("POST", "/api/sessions/s1/file-reviews/d2/comments", () => selectionComment("c1", "hello"));
-    fake.install();
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     const comment = await useFileReviewStore.getState().addSelectionComment(
@@ -141,11 +146,8 @@ describe("file-review-store", () => {
 
   it("addLineComment() appends to a code draft", async () => {
     const draft = makeDraft({ id: "d3", fileType: "code" });
-    const fake = new FakeFetch();
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => draft);
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    const fake = fakeApi(() => draft);
     fake.on("POST", "/api/sessions/s1/file-reviews/d3/comments", () => lineComment("c1", 5, "fix"));
-    fake.install();
 
     await useFileReviewStore.getState().load("s1", "src/foo.ts");
     const c = await useFileReviewStore.getState().addLineComment("s1", "src/foo.ts", 5, "fix");
@@ -155,11 +157,8 @@ describe("file-review-store", () => {
 
   it("editComment() updates the local comment text", async () => {
     const draft = makeDraft({ id: "d4", comments: [selectionComment("c1", "old")] });
-    const fake = new FakeFetch();
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => draft);
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    const fake = fakeApi(() => draft);
     fake.on("PATCH", "/api/sessions/s1/file-reviews/d4/comments/c1", () => ({ ok: true }));
-    fake.install();
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().editComment("s1", "plan.md", "c1", "new");
@@ -168,11 +167,8 @@ describe("file-review-store", () => {
 
   it("deleteComment() removes the local comment", async () => {
     const draft = makeDraft({ id: "d5", comments: [selectionComment("c1"), selectionComment("c2")] });
-    const fake = new FakeFetch();
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => draft);
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    const fake = fakeApi(() => draft);
     fake.on("DELETE", "/api/sessions/s1/file-reviews/d5/comments/c1", () => ({ ok: true }));
-    fake.install();
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().deleteComment("s1", "plan.md", "c1");
@@ -183,14 +179,11 @@ describe("file-review-store", () => {
   it("sendDraft() returns the structured payload, clears the draft, and prepends to history", async () => {
     const draft = makeDraft({ id: "d6", comments: [selectionComment("c1")] });
     const sentReview: FileReview = { ...draft, status: "sent", sentAt: "2025-01-03T00:00:00Z" };
-    const fake = new FakeFetch();
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => draft);
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    const fake = fakeApi(() => draft);
     fake.on("POST", "/api/sessions/s1/file-reviews/d6/send", () => ({
       prompt: "I've reviewed plan.md and have the following feedback:",
       review: sentReview,
     }));
-    fake.install();
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     const result = await useFileReviewStore.getState().sendDraft("s1", "plan.md");
@@ -203,14 +196,11 @@ describe("file-review-store", () => {
 
   it("sendDraft() puts the note in the send request body", async () => {
     const draft = makeDraft({ id: "d6b", comments: [selectionComment("c1")] });
-    const fake = new FakeFetch();
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => draft);
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    const fake = fakeApi(() => draft);
     fake.on("POST", "/api/sessions/s1/file-reviews/d6b/send", () => ({
       prompt: "p",
       review: { ...draft, status: "sent", note: "keep the structure" },
     }));
-    fake.install();
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().sendDraft("s1", "plan.md", "  keep the structure  ");
@@ -223,10 +213,7 @@ describe("file-review-store", () => {
 
   it("sendDraft() refuses to send when there are no comments", async () => {
     const draft = makeDraft({ id: "d7", comments: [] });
-    const fake = new FakeFetch();
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => draft);
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
-    fake.install();
+    const fake = fakeApi(() => draft);
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     const result = await useFileReviewStore.getState().sendDraft("s1", "plan.md");
@@ -236,11 +223,8 @@ describe("file-review-store", () => {
 
   it("discardEmptyDraft() deletes empty drafts on the server", async () => {
     const draft = makeDraft({ id: "d9" });
-    const fake = new FakeFetch();
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => draft);
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    const fake = fakeApi(() => draft);
     fake.on("DELETE", "/api/sessions/s1/file-reviews/d9", () => ({ ok: true }));
-    fake.install();
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().discardEmptyDraft("s1", "plan.md");
@@ -250,10 +234,7 @@ describe("file-review-store", () => {
 
   it("discardEmptyDraft() leaves drafts with comments alone", async () => {
     const draft = makeDraft({ id: "d10", comments: [selectionComment("c1")] });
-    const fake = new FakeFetch();
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => draft);
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
-    fake.install();
+    const fake = fakeApi(() => draft);
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().discardEmptyDraft("s1", "plan.md");
@@ -277,12 +258,9 @@ describe("file-review-store", () => {
 
   it("addLineComment() recreates a draft deleted on the server (404) and retries once", async () => {
     const drafts = [makeDraft({ id: "d-old", fileType: "code" }), makeDraft({ id: "d-new", fileType: "code" })];
-    const fake = new FakeFetch();
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => drafts.shift());
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    const fake = fakeApi(() => drafts.shift());
     fake.on("POST", "/api/sessions/s1/file-reviews/d-old/comments", () => new HttpStatus(404));
     fake.on("POST", "/api/sessions/s1/file-reviews/d-new/comments", () => lineComment("c1", 5, "fix"));
-    fake.install();
 
     await useFileReviewStore.getState().load("s1", "src/foo.ts");
     const comment = await useFileReviewStore.getState().addLineComment("s1", "src/foo.ts", 5, "fix");
@@ -293,11 +271,8 @@ describe("file-review-store", () => {
   });
 
   it("addLineComment() returns null without retrying on a non-404 failure", async () => {
-    const fake = new FakeFetch();
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => makeDraft({ id: "d12", fileType: "code" }));
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    const fake = fakeApi(() => makeDraft({ id: "d12", fileType: "code" }));
     fake.on("POST", "/api/sessions/s1/file-reviews/d12/comments", () => new HttpStatus(500));
-    fake.install();
     vi.spyOn(console, "error").mockImplementation(() => {});
 
     await useFileReviewStore.getState().load("s1", "src/foo.ts");
@@ -308,11 +283,8 @@ describe("file-review-store", () => {
 
   it("discardEmptyDraft() reloads the draft on 409 instead of clearing it", async () => {
     const loads = [makeDraft({ id: "d13" }), makeDraft({ id: "d13", comments: [selectionComment("c1")] })];
-    const fake = new FakeFetch();
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => loads.shift());
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    const fake = fakeApi(() => loads.shift());
     fake.on("DELETE", "/api/sessions/s1/file-reviews/d13", () => new HttpStatus(409));
-    fake.install();
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().discardEmptyDraft("s1", "plan.md");
@@ -323,16 +295,13 @@ describe("file-review-store", () => {
 
   it("sendDraft() keeps a newer draft another view created while sending", async () => {
     const draft = makeDraft({ id: "d18", comments: [selectionComment("c1")] });
-    const fake = new FakeFetch();
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => draft);
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    const fake = fakeApi(() => draft);
     fake.on("POST", "/api/sessions/s1/file-reviews/d18/send", () => {
       useFileReviewStore.setState((s) => ({
         draftByKey: { ...s.draftByKey, "s1::plan.md": makeDraft({ id: "d19", comments: [selectionComment("c2")] }) },
       }));
       return { prompt: "p", review: { ...draft, status: "sent" } };
     });
-    fake.install();
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().sendDraft("s1", "plan.md");
@@ -341,16 +310,13 @@ describe("file-review-store", () => {
 
   it("editComment() keeps a comment another view added while the edit was in flight", async () => {
     const draft = makeDraft({ id: "d20", comments: [selectionComment("c1", "old")] });
-    const fake = new FakeFetch();
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => draft);
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    const fake = fakeApi(() => draft);
     fake.on("PATCH", "/api/sessions/s1/file-reviews/d20/comments/c1", () => {
       useFileReviewStore.setState((s) => ({
         draftByKey: { ...s.draftByKey, "s1::plan.md": { ...draft, comments: [...draft.comments, selectionComment("c2")] } },
       }));
       return { ok: true };
     });
-    fake.install();
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().editComment("s1", "plan.md", "c1", "new");
@@ -360,16 +326,13 @@ describe("file-review-store", () => {
 
   it("deleteComment() keeps a comment another view added while the delete was in flight", async () => {
     const draft = makeDraft({ id: "d21", comments: [selectionComment("c1")] });
-    const fake = new FakeFetch();
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => draft);
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    const fake = fakeApi(() => draft);
     fake.on("DELETE", "/api/sessions/s1/file-reviews/d21/comments/c1", () => {
       useFileReviewStore.setState((s) => ({
         draftByKey: { ...s.draftByKey, "s1::plan.md": { ...draft, comments: [...draft.comments, selectionComment("c2")] } },
       }));
       return { ok: true };
     });
-    fake.install();
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().deleteComment("s1", "plan.md", "c1");
@@ -377,16 +340,13 @@ describe("file-review-store", () => {
   });
 
   it("addSelectionComment() leaves a newer draft alone when its response arrives late", async () => {
-    const fake = new FakeFetch();
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => makeDraft({ id: "d22" }));
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    const fake = fakeApi(() => makeDraft({ id: "d22" }));
     fake.on("POST", "/api/sessions/s1/file-reviews/d22/comments", () => {
       useFileReviewStore.setState((s) => ({
         draftByKey: { ...s.draftByKey, "s1::plan.md": makeDraft({ id: "d23", comments: [selectionComment("c9")] }) },
       }));
       return selectionComment("c1");
     });
-    fake.install();
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().addSelectionComment("s1", "plan.md", "anchored text", "", "", "x");
@@ -396,11 +356,8 @@ describe("file-review-store", () => {
   });
 
   it("discardEmptyDraft() keeps the local draft when the delete fails", async () => {
-    const fake = new FakeFetch();
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => makeDraft({ id: "d16" }));
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    const fake = fakeApi(() => makeDraft({ id: "d16" }));
     fake.on("DELETE", "/api/sessions/s1/file-reviews/d16", () => new HttpStatus(500));
-    fake.install();
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().discardEmptyDraft("s1", "plan.md");
@@ -418,16 +375,13 @@ describe("file-review-store", () => {
   });
 
   it("discardEmptyDraft() keeps a draft another view created while the delete was in flight", async () => {
-    const fake = new FakeFetch();
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => makeDraft({ id: "d14" }));
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    const fake = fakeApi(() => makeDraft({ id: "d14" }));
     fake.on("DELETE", "/api/sessions/s1/file-reviews/d14", () => {
       useFileReviewStore.setState((s) => ({
         draftByKey: { ...s.draftByKey, "s1::plan.md": makeDraft({ id: "d15", comments: [selectionComment("c1")] }) },
       }));
       return { ok: true };
     });
-    fake.install();
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().discardEmptyDraft("s1", "plan.md");
@@ -436,11 +390,8 @@ describe("file-review-store", () => {
 
   it("editComment() resolves false when the save fails, and true when it succeeds", async () => {
     let fail = true;
-    const fake = new FakeFetch();
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => makeDraft({ id: "d24", comments: [selectionComment("c1", "old")] }));
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    const fake = fakeApi(() => makeDraft({ id: "d24", comments: [selectionComment("c1", "old")] }));
     fake.on("PATCH", "/api/sessions/s1/file-reviews/d24/comments/c1", () => (fail ? new HttpStatus(500) : { ok: true }));
-    fake.install();
     vi.spyOn(console, "error").mockImplementation(() => {});
 
     await useFileReviewStore.getState().load("s1", "plan.md");
@@ -453,15 +404,12 @@ describe("file-review-store", () => {
   it("load() keeps a comment added while its draft request was in flight", async () => {
     let calls = 0;
     let release: (draft: FileReview) => void = () => {};
-    const fake = new FakeFetch();
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => {
+    const fake = fakeApi(() => {
       calls += 1;
       if (calls === 1) return makeDraft({ id: "d30" });
       return new Promise<FileReview>((resolve) => { release = resolve; });
     });
     fake.on("POST", "/api/sessions/s1/file-reviews/d30/comments", () => selectionComment("c1", "added"));
-    fake.install();
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     const reloading = useFileReviewStore.getState().load("s1", "plan.md");
@@ -477,15 +425,12 @@ describe("file-review-store", () => {
     let calls = 0;
     let release: (draft: FileReview) => void = () => {};
     const sent: FileReview = { ...makeDraft({ id: "d32", comments: [selectionComment("c1")] }), status: "sent" };
-    const fake = new FakeFetch();
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => {
+    const fake = fakeApi(() => {
       calls += 1;
       if (calls === 1) return makeDraft({ id: "d32", comments: [selectionComment("c1")] });
       return new Promise<FileReview>((resolve) => { release = resolve; });
     });
     fake.on("POST", "/api/sessions/s1/file-reviews/d32/send", () => ({ prompt: "p", review: sent }));
-    fake.install();
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     const reloading = useFileReviewStore.getState().load("s1", "plan.md");
@@ -526,16 +471,13 @@ describe("file-review-store", () => {
   it("an add that had to create a draft keeps a comment another add saved meanwhile", async () => {
     let draftCalls = 0;
     let release: (draft: FileReview) => void = () => {};
-    const fake = new FakeFetch();
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => {
+    const fake = fakeApi(() => {
       draftCalls += 1;
       if (draftCalls === 1) return new Promise<FileReview>((resolve) => { release = resolve; });
       return makeDraft({ id: "d40" });
     });
     fake.on("POST", "/api/sessions/s1/file-reviews/d40/comments", (body) =>
       selectionComment((body as { text: string }).text === "A" ? "cA" : "cB", (body as { text: string }).text));
-    fake.install();
 
     const addingA = useFileReviewStore.getState().addSelectionComment("s1", "plan.md", "anchored text", "", "", "A");
     await vi.waitFor(() => { expect(draftCalls).toBe(1); });
@@ -550,14 +492,11 @@ describe("file-review-store", () => {
   it("an older load() finishing last does not overwrite a newer one", async () => {
     let calls = 0;
     let releaseFirst: (draft: FileReview) => void = () => {};
-    const fake = new FakeFetch();
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => {
+    fakeApi(() => {
       calls += 1;
       if (calls === 1) return new Promise<FileReview>((resolve) => { releaseFirst = resolve; });
       return makeDraft({ id: "d41", comments: [selectionComment("c7")] });
     });
-    fake.install();
 
     const older = useFileReviewStore.getState().load("s1", "plan.md");
     await vi.waitFor(() => { expect(calls).toBe(1); });
@@ -570,10 +509,7 @@ describe("file-review-store", () => {
 
   it("load() takes the fetched draft when nothing changed locally meanwhile", async () => {
     const drafts = [makeDraft({ id: "d31" }), makeDraft({ id: "d31", comments: [selectionComment("c7")] })];
-    const fake = new FakeFetch();
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => drafts.shift());
-    fake.install();
+    fakeApi(() => drafts.shift());
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().load("s1", "plan.md");
@@ -583,13 +519,10 @@ describe("file-review-store", () => {
   it("isolates state between (session, file) pairs", async () => {
     const a = makeDraft({ id: "da", filePath: "a.md" });
     const b = makeDraft({ id: "db", filePath: "b.md" });
-    const fake = new FakeFetch();
-    fake.on("POST", "/api/sessions/s1/file-reviews/draft", (body) => {
+    fakeApi((body) => {
       const filePath = (body as { filePath: string }).filePath;
       return filePath === "a.md" ? a : b;
     });
-    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
-    fake.install();
 
     await useFileReviewStore.getState().load("s1", "a.md");
     await useFileReviewStore.getState().load("s1", "b.md");

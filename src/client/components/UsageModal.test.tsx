@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render, screen, cleanup, fireEvent, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -49,37 +50,30 @@ const mockAllUsage: UsageStats = {
   ],
 };
 
+function renderModal(over: Partial<ComponentProps<typeof UsageModal>> = {}) {
+  return render(
+    <UsageModal
+      currentSessionUsage={mockCurrentUsage}
+      allUsage={mockAllUsage}
+      onClose={() => {}}
+      {...over}
+    />
+  );
+}
+
 describe("UsageModal", () => {
   it("renders the dialog with correct role and aria-label", () => {
-    render(
-      <UsageModal
-        currentSessionUsage={mockCurrentUsage}
-        allUsage={mockAllUsage}
-        onClose={() => {}}
-      />
-    );
+    renderModal();
     expect(screen.getByRole("dialog", { name: "Usage Summary" })).toBeInTheDocument();
   });
 
   it("renders the header title", () => {
-    render(
-      <UsageModal
-        currentSessionUsage={mockCurrentUsage}
-        allUsage={mockAllUsage}
-        onClose={() => {}}
-      />
-    );
+    renderModal();
     expect(screen.getByText("Usage Summary")).toBeInTheDocument();
   });
 
   it("displays current session usage", () => {
-    render(
-      <UsageModal
-        currentSessionUsage={mockCurrentUsage}
-        allUsage={mockAllUsage}
-        onClose={() => {}}
-      />
-    );
+    renderModal({ currentSessionUsage: mockCurrentUsage });
     expect(screen.getByText("This session")).toBeInTheDocument();
 
     expect(screen.getAllByText("$0.42")).toHaveLength(2);
@@ -99,26 +93,14 @@ describe("UsageModal", () => {
   });
 
   it("displays all sessions aggregate", () => {
-    render(
-      <UsageModal
-        currentSessionUsage={mockCurrentUsage}
-        allUsage={mockAllUsage}
-        onClose={() => {}}
-      />
-    );
+    renderModal({ allUsage: mockAllUsage });
     expect(screen.getByText("All sessions")).toBeInTheDocument();
     expect(screen.getByText("$1.35")).toBeInTheDocument();
     expect(screen.getByText("19")).toBeInTheDocument();
   });
 
   it("renders the weekly trend chart with a bar and label per week", () => {
-    render(
-      <UsageModal
-        currentSessionUsage={mockCurrentUsage}
-        allUsage={mockAllUsage}
-        onClose={() => {}}
-      />
-    );
+    renderModal({ allUsage: mockAllUsage });
     expect(screen.getByText("Weekly trend")).toBeInTheDocument();
     const chart = screen.getByTestId("weekly-usage-chart");
 
@@ -130,13 +112,7 @@ describe("UsageModal", () => {
   });
 
   it("shows a persistent cost label above each weekly bar", () => {
-    render(
-      <UsageModal
-        currentSessionUsage={mockCurrentUsage}
-        allUsage={mockAllUsage}
-        onClose={() => {}}
-      />
-    );
+    renderModal({ allUsage: mockAllUsage });
     const labels = screen.getAllByTestId("weekly-usage-bar-label");
     expect(labels).toHaveLength(mockAllUsage.weekly.length);
     expect(labels.map((l) => l.textContent)).toEqual(["$0.15", "$0.55", "$0.65"]);
@@ -144,13 +120,7 @@ describe("UsageModal", () => {
 
   it("switches the persistent bar labels to token counts when toggled", async () => {
     const user = userEvent.setup();
-    render(
-      <UsageModal
-        currentSessionUsage={mockCurrentUsage}
-        allUsage={mockAllUsage}
-        onClose={() => {}}
-      />
-    );
+    renderModal({ allUsage: mockAllUsage });
     const section = screen.getByTestId("weekly-usage-section");
     await user.click(within(section).getByTestId("weekly-metric-tokens"));
     const labels = screen.getAllByTestId("weekly-usage-bar-label");
@@ -159,13 +129,7 @@ describe("UsageModal", () => {
 
   it("toggles the weekly chart across paid, at-API-rates and tokens (docs/252 req 16)", async () => {
     const user = userEvent.setup();
-    render(
-      <UsageModal
-        currentSessionUsage={mockCurrentUsage}
-        allUsage={mockAllUsage}
-        onClose={() => {}}
-      />
-    );
+    renderModal({ allUsage: mockAllUsage });
     const chart = screen.getByTestId("weekly-usage-chart");
 
     expect(chart.querySelector('[title="Jun 15 – Jun 21: $0.65"]')).not.toBeNull();
@@ -205,13 +169,7 @@ describe("UsageModal", () => {
   });
 
   it("shows average cost per turn for the session and across all sessions", () => {
-    render(
-      <UsageModal
-        currentSessionUsage={mockCurrentUsage}
-        allUsage={mockAllUsage}
-        onClose={() => {}}
-      />
-    );
+    renderModal({ currentSessionUsage: mockCurrentUsage, allUsage: mockAllUsage });
 
     expect(screen.getByTestId("usage-session-avg")).toHaveTextContent("$0.06");
     expect(screen.getByTestId("usage-all-avg")).toHaveTextContent("$0.07");
@@ -230,13 +188,7 @@ describe("UsageModal", () => {
   });
 
   it("orders the session breakdown by cost, highest first", () => {
-    render(
-      <UsageModal
-        currentSessionUsage={mockCurrentUsage}
-        allUsage={mockAllUsage}
-        onClose={() => {}}
-      />
-    );
+    renderModal({ allUsage: mockAllUsage });
     const rows = within(screen.getByTestId("recent-sessions-section")).getAllByTitle(/sess-/);
     expect(rows.map((r) => r.textContent)).toEqual(["Fix API routes", "Build landing page"]);
   });
@@ -258,13 +210,7 @@ describe("UsageModal", () => {
   });
 
   it("displays per-session breakdown with titles", () => {
-    render(
-      <UsageModal
-        currentSessionUsage={mockCurrentUsage}
-        allUsage={mockAllUsage}
-        onClose={() => {}}
-      />
-    );
+    renderModal({ allUsage: mockAllUsage });
     expect(screen.getByText("Recent sessions")).toBeInTheDocument();
     expect(screen.getByText("Build landing page")).toBeInTheDocument();
     expect(screen.getByText("Fix API routes")).toBeInTheDocument();
@@ -293,13 +239,7 @@ describe("UsageModal", () => {
 
   it("calls onClose when close button is clicked", () => {
     const onClose = vi.fn();
-    render(
-      <UsageModal
-        currentSessionUsage={mockCurrentUsage}
-        allUsage={mockAllUsage}
-        onClose={onClose}
-      />
-    );
+    renderModal({ onClose });
     fireEvent.click(screen.getByLabelText("Close"));
     expect(onClose).toHaveBeenCalledOnce();
   });
@@ -307,13 +247,7 @@ describe("UsageModal", () => {
   it("calls onClose when backdrop is clicked", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
-    render(
-      <UsageModal
-        currentSessionUsage={mockCurrentUsage}
-        allUsage={mockAllUsage}
-        onClose={onClose}
-      />
-    );
+    renderModal({ onClose });
 
     await user.keyboard("{Escape}");
     expect(onClose).toHaveBeenCalledOnce();
@@ -321,13 +255,7 @@ describe("UsageModal", () => {
 
   it("does not close when clicking inside the modal content", () => {
     const onClose = vi.fn();
-    render(
-      <UsageModal
-        currentSessionUsage={mockCurrentUsage}
-        allUsage={mockAllUsage}
-        onClose={onClose}
-      />
-    );
+    renderModal({ onClose });
     fireEvent.click(screen.getByText("Usage Summary"));
     expect(onClose).not.toHaveBeenCalled();
   });

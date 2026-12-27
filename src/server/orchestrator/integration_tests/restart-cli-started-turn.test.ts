@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { EventEmitter } from "node:events";
 import http from "node:http";
 import { SessionWorker } from "../../session/session-worker.js";
 import type { OrchestratorClient } from "../../session/orchestrator-client.js";
@@ -8,47 +7,18 @@ import { SessionManager } from "../sessions.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { UsageManager } from "../usage.js";
 import { DatabaseManager } from "../../shared/database.js";
-import type { SessionRunnerRegistry, SystemTurnDeps } from "../session-runner.js";
+import type { SessionRunnerRegistry } from "../session-runner.js";
 import type { SessionContainerManager } from "../session-container.js";
 import { followReportedTurn, reattachInFlightTurns } from "../restart-turn-reattach.js";
 import { testDispatch } from "./dispatch-test-helpers.js";
+import { FakeWorkerAgent, restartTurnDeps, waitFor } from "./container-test-helpers.js";
 import { isTerminalPrResolved } from "../../shared/session-resolution.js";
-import type {
-  AgentProcess,
-  AgentProcessEvents,
-  AgentId,
-  AgentRunParams,
-  WorkerAgentStatus,
-} from "../../shared/types.js";
+import type { AgentId, WorkerAgentStatus } from "../../shared/types.js";
 import { takeSessionHold } from "../session-hold.js";
 
-class FakeWorkerAgent extends EventEmitter<AgentProcessEvents> implements AgentProcess {
-  constructor(readonly agentId: AgentId) {
-    super();
-  }
-  runCalled = false;
-  killed = false;
-  isStreaming = true;
-  sentMessages: string[] = [];
-
-  run(_params: AgentRunParams): void { this.runCalled = true; }
-  writeStdin(_data: string): void {}
-  sendUserMessage(text: string): void { this.sentMessages.push(text); }
+class InterruptCountingAgent extends FakeWorkerAgent {
   interrupts = 0;
   interrupt(): void { this.interrupts += 1; }
-  kill(): void { this.killed = true; }
-  writeMcpConfig(): { mcpConfigPath?: string; runtimeEnv?: Record<string, string>; cleanup?: () => void } {
-    return {};
-  }
-}
-
-async function waitFor(fn: () => boolean, timeoutMs = 3000, label = "condition"): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fn()) return;
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  throw new Error(`waitFor(${label}) timed out after ${timeoutMs}ms`);
 }
 
 const SESSION_ID = "self-wake-session";
@@ -57,7 +27,7 @@ const SESSION_DIR = "/tmp/self-wake-session";
 describe("Integration: a turn the CLI starts on its own after an orchestrator restart (planning#639)", () => {
   let worker: SessionWorker;
   let workerUrl: string;
-  let allAgents: FakeWorkerAgent[];
+  let allAgents: InterruptCountingAgent[];
   let dbManager: DatabaseManager;
   let sessionManager: SessionManager;
   let chatHistoryManager: ChatHistoryManager;
@@ -90,8 +60,7 @@ describe("Integration: a turn the CLI starts on its own after an orchestrator re
     vi.spyOn(console, "warn").mockImplementation((...args: unknown[]) => { warnings.push(args.join(" ")); });
     worker = new SessionWorker({
       agentFactory: (agentId) => {
-        const agent = new FakeWorkerAgent(agentId);
-        agent.isStreaming = !oneShot;
+        const agent = new InterruptCountingAgent({ agentId, isStreaming: !oneShot });
         allAgents.push(agent);
         return agent;
       },
@@ -133,30 +102,19 @@ describe("Integration: a turn the CLI starts on its own after an orchestrator re
       defaultAgentId: "claude",
       workerUrl,
     });
-    const deps: SystemTurnDeps = {
-      agentFactory: (agentId) => runner.createAgent(agentId),
-      autoCommit: async () => ({
-        commitHash: null, parentHash: null, conflictedFiles: [], rebaseInProgress: false, secretFindings: [], unreadable: null, hookFailure: null,
-      }),
-      scheduleAutoPush: () => {},
-      commitTurn: async ({ summary }) => {
-        commits.push(summary);
-        return `commit-${commits.length}`;
+    runner.setSystemTurnDeps(restartTurnDeps(
+      runner,
+      { sessionManager, chatHistoryManager, usageManager, sseBroadcast: (event) => { sseEvents.push(event); } },
+      {
+        commitTurn: async ({ summary }) => {
+          commits.push(summary);
+          return `commit-${commits.length}`;
+        },
+        steerInputs: () => ({ liveSteering: true, steeringCapable: true }),
+        statusCardEnabled: () => false,
+        answerHold: sessionManager,
       },
-      buildRunParams: async (_sessionId, _agentId, prompt) => ({ prompt, cwd: "/workspace" }),
-      steerInputs: () => ({ liveSteering: true, steeringCapable: true }),
-      statusCardEnabled: () => false,
-      answerHold: sessionManager,
-      listenerDeps: {
-        sessionManager,
-        chatHistoryManager,
-        usageManager,
-        sseBroadcast: (event) => { sseEvents.push(event); },
-        broadcastLog: () => {},
-        getSelectedModel: () => undefined,
-      },
-    };
-    runner.setSystemTurnDeps(deps);
+    ));
     runners.push(runner);
     return runner;
   }

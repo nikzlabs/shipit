@@ -56,12 +56,9 @@ function callsMatching(fetchImpl: { mock: { calls: readonly (readonly unknown[])
 }
 
 function varsFor(fetchImpl: { mock: { calls: readonly (readonly unknown[])[] } }, match: string): Record<string, unknown> {
-  const bodyOf = (c: readonly unknown[]): string => ((c[1] as RequestInit | undefined)?.body as string) ?? "{}";
-  const call = fetchImpl.mock.calls.find((c) =>
-    ((JSON.parse(bodyOf(c)) as { query?: string }).query ?? "").includes(match),
-  );
-  if (!call) throw new Error(`varsFor: no call matched "${match}"`);
-  return (JSON.parse(bodyOf(call)) as { variables: Record<string, unknown> }).variables;
+  const calls = callsMatching(fetchImpl, match);
+  if (calls.length === 0) throw new Error(`varsFor: no call matched "${match}"`);
+  return calls[0];
 }
 
 function inputFor(fetchImpl: { mock: { calls: readonly (readonly unknown[])[] } }, match: string): Record<string, unknown> {
@@ -112,12 +109,9 @@ describe("LinearTracker", () => {
   });
 
   it("lists issues, maps fields, and sorts by priority", async () => {
-    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) =>
-      ((JSON.parse((init?.body as string) ?? "{}") as { query?: string }).query ?? "").includes(
-        "TeamByKey",
-      )
-        ? jsonResponse({ data: TEAM_LOOKUP.data })
-        : jsonResponse({
+    const fetchImpl = routerFetch([
+      {
+        match: "TeamIssues",
         data: {
           team: {
             issues: {
@@ -148,8 +142,8 @@ describe("LinearTracker", () => {
             },
           },
         },
-      }),
-    );
+      },
+    ]);
 
     const tracker = new LinearTracker({ token: "lin_api_x", teamKey: "SHI", fetchImpl });
     const { issues, complete } = await tracker.listIssues();
@@ -238,11 +232,7 @@ describe("LinearTracker", () => {
     ]);
     const tracker = new LinearTracker({ token: "t", teamKey: "SHI", fetchImpl });
     await expect(tracker.addComment("ENG-7", "hi")).rejects.toThrow(/not to `SHI`/);
-    const wrote = fetchImpl.mock.calls.some((c) =>
-      ((JSON.parse(((c[1] as RequestInit | undefined)?.body as string) ?? "{}") as { query?: string }).query ?? "")
-        .includes("AddComment"),
-    );
-    expect(wrote).toBe(false);
+    expect(callsMatching(fetchImpl, "AddComment")).toEqual([]);
   });
 
   it("refuses an issue whose team the response did not carry", async () => {
@@ -390,10 +380,7 @@ describe("LinearTracker", () => {
 
     expect(varsFor(fetchImpl, "TeamByKey")).toEqual({ key: "SHI" });
     expect(varsFor(fetchImpl, "TeamIssues").teamId).toBe("team-123");
-    const lookups = fetchImpl.mock.calls.filter((c) =>
-      ((JSON.parse((c[1]?.body as string) ?? "{}") as { query?: string }).query ?? "").includes("TeamByKey"),
-    );
-    expect(lookups).toHaveLength(1);
+    expect(callsMatching(fetchImpl, "TeamByKey")).toHaveLength(1);
   });
 
   it("fails closed when the declared team is not reachable with the credential", async () => {
@@ -483,9 +470,7 @@ describe("LinearTracker writes (docs/177)", () => {
     ]);
     const tracker = new LinearTracker({ token: "t", teamKey: "SHI", fetchImpl });
     await expect(tracker.deleteComment("c1")).rejects.toThrow(/belongs to team `OPS`/);
-    expect(
-      fetchImpl.mock.calls.some((c) => (c[1] as { body: string }).body.includes("commentDelete")),
-    ).toBe(false);
+    expect(callsMatching(fetchImpl, "commentDelete")).toEqual([]);
   });
 
   it("treats a missing comment as already deleted", async () => {
@@ -529,9 +514,7 @@ describe("LinearTracker writes (docs/177)", () => {
     );
     const tracker = new LinearTracker({ token: "t", teamKey: "SHI", fetchImpl });
     await expect(tracker.updateComment("SHI-1", "c1", "new")).rejects.toThrow(/not on SHI-1.*SHI-9/s);
-    expect(
-      fetchImpl.mock.calls.some((c) => (c[1] as { body: string }).body.includes("commentUpdate")),
-    ).toBe(false);
+    expect(callsMatching(fetchImpl, "commentUpdate")).toEqual([]);
   });
 
   it("refuses to edit a comment written by someone else (planning#88)", async () => {
@@ -542,9 +525,7 @@ describe("LinearTracker writes (docs/177)", () => {
     await expect(tracker.updateComment("SHI-1", "c1", "new")).rejects.toMatchObject({
       name: "TrackerPermissionError",
     });
-    expect(
-      fetchImpl.mock.calls.some((c) => (c[1] as { body: string }).body.includes("commentUpdate")),
-    ).toBe(false);
+    expect(callsMatching(fetchImpl, "commentUpdate")).toEqual([]);
   });
 
   it("refuses to edit a comment on another team's issue (docs/248-declared-issue-trackers req 17)", async () => {
@@ -765,9 +746,7 @@ describe("LinearTracker writes (docs/177)", () => {
     ]);
     const tracker = new LinearTracker({ token: "t", teamKey: "SHI", fetchImpl });
     await tracker.createIssue({ title: "New", body: "", labels: ["security"], priority: "high" });
-    const input = JSON.parse(
-      fetchImpl.mock.calls.find(([, i]) => ((JSON.parse((i?.body as string) ?? "{}").query as string) ?? "").includes("issueCreate"))![1]?.body as string,
-    ).variables.input;
+    const input = inputFor(fetchImpl, "IssueCreate");
     expect(input).toMatchObject({ teamId: "team-123", title: "New", labelIds: ["lab-sec"], priority: 2 });
   });
 
@@ -790,9 +769,7 @@ describe("LinearTracker writes (docs/177)", () => {
     ]);
     const tracker = new LinearTracker({ token: "t", teamKey: "SHI", fetchImpl });
     await tracker.createIssue({ title: "Child", body: "", parent: "SHI-204" });
-    const input = JSON.parse(
-      fetchImpl.mock.calls.find(([, i]) => ((JSON.parse((i?.body as string) ?? "{}").query as string) ?? "").includes("issueCreate"))![1]?.body as string,
-    ).variables.input;
+    const input = inputFor(fetchImpl, "IssueCreate");
     expect(input).toMatchObject({ teamId: "team-123", title: "Child", parentId: "uuid-parent" });
   });
 
@@ -927,9 +904,7 @@ describe("LinearTracker writes (docs/177)", () => {
     const fetchImpl = routerFetch([{ match: "LabelOwner", data: { issueLabel: { team: { key: "OPS" } } } }]);
     const tracker = new LinearTracker({ token: "t", teamKey: "SHI", fetchImpl });
     await expect(tracker.updateLabel("lbl-other", { color: "#000000" })).rejects.toThrow(/not to `SHI`/);
-    for (const call of fetchImpl.mock.calls) {
-      expect(JSON.parse(call[1]?.body as string).query).not.toContain("issueLabelUpdate");
-    }
+    expect(callsMatching(fetchImpl, "issueLabelUpdate")).toEqual([]);
   });
 
   it("edits a workspace-level label (no team) without refusing (planning#88)", async () => {
@@ -951,10 +926,7 @@ describe("LinearTracker writes (docs/177)", () => {
     ]);
     const tracker = new LinearTracker({ token: "t", teamKey: "SHI", fetchImpl });
     await tracker.deleteUnusedLabel("lbl-1", "t3code");
-    const deleteCall = fetchImpl.mock.calls.find((c) =>
-      (JSON.parse(c[1]?.body as string).query as string).includes("issueLabelDelete"),
-    );
-    expect(deleteCall).toBeDefined();
+    expect(callsMatching(fetchImpl, "issueLabelDelete")).toHaveLength(1);
   });
 
   it("refuses to delete a label that issues now carry, naming a carrier (planning#232)", async () => {
@@ -963,9 +935,7 @@ describe("LinearTracker writes (docs/177)", () => {
     ]);
     const tracker = new LinearTracker({ token: "t", teamKey: "SHI", fetchImpl });
     await expect(tracker.deleteUnusedLabel("lbl-1", "t3code")).rejects.toThrow(/in use.*SHI-9/);
-    for (const call of fetchImpl.mock.calls) {
-      expect(JSON.parse(call[1]?.body as string).query).not.toContain("issueLabelDelete");
-    }
+    expect(callsMatching(fetchImpl, "issueLabelDelete")).toEqual([]);
   });
 
   it("treats an already-deleted label as an idempotent undo no-op (planning#232)", async () => {

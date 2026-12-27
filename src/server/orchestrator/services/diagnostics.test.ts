@@ -8,7 +8,7 @@ import type { SessionContainerManager, SessionContainer } from "../session-conta
 import type { SessionRunnerRegistry, SessionRunnerInterface } from "../session-runner.js";
 import type { ServiceManager, ManagedService } from "../service-manager.js";
 import type { LogRingEntry, WsServerMessage } from "../../shared/types.js";
-import { getSessionDiagnostics, describeProviderRoute } from "./diagnostics.js";
+import { getSessionDiagnostics, describeProviderRoute, type DiagnosticsDeps } from "./diagnostics.js";
 import { evaluateContentKeyReport } from "../install-content-key.js";
 import { expectInvalidShipitConfig } from "../../shared/shipit-config-test-guard.js";
 
@@ -65,6 +65,24 @@ function entry(text: string, ts = "2026-05-07T12:00:00.000Z"): LogRingEntry {
   return { source: "server", text, timestamp: ts };
 }
 
+function diagnose(over: Partial<DiagnosticsDeps> = {}, sessionId = "sess-1") {
+  return getSessionDiagnostics(
+    {
+      containerManager: fakeContainerManager({ container: null }),
+      runnerRegistry: fakeRegistry(fakeRunner()),
+      serviceManagers: new Map(),
+      getLogBuffer: () => [],
+      getWorkspaceDir: () => null,
+      ...over,
+    },
+    sessionId,
+  );
+}
+
+function diagnoseWorkspace(dir: string | null) {
+  return diagnose({ getWorkspaceDir: () => dir });
+}
+
 describe("getSessionDiagnostics", () => {
   it("returns the full payload when everything is wired", async () => {
     const sc = { id: "abcdef1234567890", workerUrl: "http://w", status: "running" } as SessionContainer;
@@ -113,17 +131,7 @@ describe("getSessionDiagnostics", () => {
   });
 
   it("degrades gracefully when no container manager is configured", async () => {
-    const result = await getSessionDiagnostics(
-      {
-        containerManager: null,
-        runnerRegistry: fakeRegistry(fakeRunner()),
-        serviceManagers: new Map(),
-        getLogBuffer: () => [],
-        getWorkspaceDir: () => null,
-      },
-
-      "sess-1",
-    );
+    const result = await diagnose({ containerManager: null });
     expect(result.health).toEqual({ error: "Container manager not available" });
     expect(result.services).toEqual([]);
     expect(result.runner).not.toBeNull();
@@ -131,33 +139,13 @@ describe("getSessionDiagnostics", () => {
   });
 
   it("returns null runner when the registry has no entry", async () => {
-    const result = await getSessionDiagnostics(
-      {
-        containerManager: fakeContainerManager({ container: null }),
-        runnerRegistry: fakeRegistry(null),
-        serviceManagers: new Map(),
-        getLogBuffer: () => [],
-        getWorkspaceDir: () => null,
-      },
-
-      "sess-missing",
-    );
+    const result = await diagnose({ runnerRegistry: fakeRegistry(null) }, "sess-missing");
     expect(result.runner).toBeNull();
   });
 
   it("surfaces the compose stack startError", async () => {
     const mgr = fakeServiceManager({ services: [], startError: "compose up failed: image pull denied" });
-    const result = await getSessionDiagnostics(
-      {
-        containerManager: fakeContainerManager({ container: null }),
-        runnerRegistry: fakeRegistry(fakeRunner()),
-        serviceManagers: new Map([["sess-1", mgr]]),
-        getLogBuffer: () => [],
-        getWorkspaceDir: () => null,
-      },
-
-      "sess-1",
-    );
+    const result = await diagnose({ serviceManagers: new Map([["sess-1", mgr]]) });
     expect(result.stackStartError).toBe("compose up failed: image pull denied");
   });
 
@@ -167,17 +155,7 @@ describe("getSessionDiagnostics", () => {
       services: [{ name: "web", status: "running", preview: "auto" } as ManagedService],
       logs: { web: `${lines.join("\n")}\n` },
     });
-    const result = await getSessionDiagnostics(
-      {
-        containerManager: fakeContainerManager({ container: null }),
-        runnerRegistry: fakeRegistry(fakeRunner()),
-        serviceManagers: new Map([["sess-1", mgr]]),
-        getLogBuffer: () => [],
-        getWorkspaceDir: () => null,
-      },
-
-      "sess-1",
-    );
+    const result = await diagnose({ serviceManagers: new Map([["sess-1", mgr]]) });
     const tail = result.services[0]?.logTail.split("\n");
     expect(tail).toHaveLength(20);
     expect(tail?.[0]).toBe("line31");
@@ -200,27 +178,14 @@ describe("getSessionDiagnostics", () => {
       return tmpDir;
     }
 
-    async function diagnose(workspaceDir: string | null) {
-      return getSessionDiagnostics(
-        {
-          containerManager: fakeContainerManager({ container: null }),
-          runnerRegistry: fakeRegistry(fakeRunner()),
-          serviceManagers: new Map(),
-          getLogBuffer: () => [],
-          getWorkspaceDir: () => workspaceDir,
-        },
-        "sess-1",
-      );
-    }
-
     it("returns null when no workspace is assigned", async () => {
-      const result = await diagnose(null);
+      const result = await diagnoseWorkspace(null);
       expect(result.parsedConfig).toBeNull();
     });
 
     it("returns the parsed agent block and auto-derived sizing", async () => {
       const dir = workspace("agent:\n  install: npm install\ncompose: docker-compose.yml\n");
-      const result = await diagnose(dir);
+      const result = await diagnoseWorkspace(dir);
       expect(result.parsedConfig?.agent).toMatchObject({ install: ["npm install"] });
       expect(result.parsedConfig?.compose).toEqual({ file: "docker-compose.yml", dockerSocket: false });
       expect(result.parsedConfig?.warnings).toEqual([]);
@@ -232,13 +197,13 @@ describe("getSessionDiagnostics", () => {
 
     it("surfaces warnings for legacy `resources:` keys", async () => {
       const dir = workspace("resources:\n  memory: 3072\n");
-      const result = await diagnose(dir);
+      const result = await diagnoseWorkspace(dir);
       expect(result.parsedConfig?.warnings.join("\n")).toMatch(/`resources` block has been removed/);
     });
 
     it("warns-and-ignores a removed `agent.memory` field (docs/229)", async () => {
       const dir = workspace("agent:\n  memory: 3072\n");
-      const result = await diagnose(dir);
+      const result = await diagnoseWorkspace(dir);
       expect(result.parsedConfig?.warnings.join("\n")).toMatch(/`agent.memory` is no longer used/);
     });
 
@@ -247,7 +212,7 @@ describe("getSessionDiagnostics", () => {
       process.env.MAX_SESSION_MEMORY_MB = "1024";
       try {
         const dir = workspace("agent:\n  install: npm install\n");
-        const result = await diagnose(dir);
+        const result = await diagnoseWorkspace(dir);
         expect(result.parsedConfig?.sizing.effectiveMb).toBe(1024);
         expect(result.parsedConfig?.sizing.capApplied).toBe(true);
         expect(result.parsedConfig?.sizing.capSource).toBe("MAX_SESSION_MEMORY_MB");
@@ -259,7 +224,7 @@ describe("getSessionDiagnostics", () => {
 
     it("captures YAML parse errors without failing the request", async () => {
       const dir = expectInvalidShipitConfig(() => workspace("agent: not_a_mapping\n"));
-      const result = await diagnose(dir);
+      const result = await diagnoseWorkspace(dir);
       expect(result.parsedConfig?.parseError).toMatch(/agent/);
     });
   });
@@ -281,28 +246,15 @@ describe("getSessionDiagnostics", () => {
       return dir;
     }
 
-    async function diagnoseClone(workspaceDir: string | null) {
-      return getSessionDiagnostics(
-        {
-          containerManager: fakeContainerManager({ container: null }),
-          runnerRegistry: fakeRegistry(fakeRunner()),
-          serviceManagers: new Map(),
-          getLogBuffer: () => [],
-          getWorkspaceDir: () => workspaceDir,
-        },
-        "sess-1",
-      );
-    }
-
     it("is null when setup recorded nothing", async () => {
-      expect((await diagnoseClone(clone())).installContentKeyOff).toBeNull();
-      expect((await diagnoseClone(null)).installContentKeyOff).toBeNull();
+      expect((await diagnoseWorkspace(clone())).installContentKeyOff).toBeNull();
+      expect((await diagnoseWorkspace(null)).installContentKeyOff).toBeNull();
     });
 
     it("reports the commands and notice setup recorded", async () => {
       const dir = clone();
       evaluateContentKeyReport(dir, { install: ["npm ci", "npm run build"], installInputs: null });
-      const result = await diagnoseClone(dir);
+      const result = await diagnoseWorkspace(dir);
       expect(result.installContentKeyOff?.commands).toEqual(["npm ci", "npm run build"]);
       expect(result.installContentKeyOff?.notice).toContain("install-inputs");
     });
@@ -311,7 +263,7 @@ describe("getSessionDiagnostics", () => {
       const dir = clone();
       evaluateContentKeyReport(dir, { install: ["npm ci", "npm run build"], installInputs: null });
       evaluateContentKeyReport(dir, { install: ["npm ci"], installInputs: null });
-      expect((await diagnoseClone(dir)).installContentKeyOff).toBeNull();
+      expect((await diagnoseWorkspace(dir)).installContentKeyOff).toBeNull();
     });
   });
 
@@ -332,16 +284,7 @@ describe("getSessionDiagnostics", () => {
         status: "running",
         bootedLimits: { memoryLimit: 1024 * 1024 * 1024, cpuQuota: 50_000, pidsLimit: 256 },
       } as SessionContainer;
-      const result = await getSessionDiagnostics(
-        {
-          containerManager: fakeContainerManager({ container: sc }),
-          runnerRegistry: fakeRegistry(fakeRunner()),
-          serviceManagers: new Map(),
-          getLogBuffer: () => [],
-          getWorkspaceDir: () => null,
-        },
-        "sess-1",
-      );
+      const result = await diagnose({ containerManager: fakeContainerManager({ container: sc }) });
       expect(result.health).not.toHaveProperty("error");
       const health = result.health as Extract<typeof result.health, { containerState: string }>;
       expect(health.bootedLimits).toEqual({
@@ -361,16 +304,10 @@ describe("getSessionDiagnostics", () => {
       tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "diagnostics-booted-"));
       fs.writeFileSync(path.join(tmpDir, "shipit.yaml"), "agent:\n  memory: 3072\n");
 
-      const result = await getSessionDiagnostics(
-        {
-          containerManager: fakeContainerManager({ container: sc }),
-          runnerRegistry: fakeRegistry(fakeRunner()),
-          serviceManagers: new Map(),
-          getLogBuffer: () => [],
-          getWorkspaceDir: () => tmpDir ?? null,
-        },
-        "sess-1",
-      );
+      const result = await diagnose({
+        containerManager: fakeContainerManager({ container: sc }),
+        getWorkspaceDir: () => tmpDir ?? null,
+      });
 
       const health = result.health as Extract<typeof result.health, { containerState: string }>;
       expect(health.bootedLimits?.memoryLimit).toBe(1024 * 1024 * 1024);
@@ -381,16 +318,7 @@ describe("getSessionDiagnostics", () => {
     });
 
     it("reports bootedLimits: null when no container is tracked", async () => {
-      const result = await getSessionDiagnostics(
-        {
-          containerManager: fakeContainerManager({ container: null }),
-          runnerRegistry: fakeRegistry(fakeRunner()),
-          serviceManagers: new Map(),
-          getLogBuffer: () => [],
-          getWorkspaceDir: () => null,
-        },
-        "sess-1",
-      );
+      const result = await diagnose({ containerManager: fakeContainerManager({ container: null }) });
       const health = result.health as Extract<typeof result.health, { containerState: string }>;
       expect(health.bootedLimits).toBeNull();
     });
@@ -403,17 +331,7 @@ describe("getSessionDiagnostics", () => {
       breaker.recordOom("sess-1");
       breaker.recordOom("sess-1");
 
-      const result = await getSessionDiagnostics(
-        {
-          containerManager: fakeContainerManager({ container: null }),
-          runnerRegistry: fakeRegistry(fakeRunner()),
-          serviceManagers: new Map(),
-          getLogBuffer: () => [],
-          getWorkspaceDir: () => null,
-          oomBreaker: breaker,
-        },
-        "sess-1",
-      );
+      const result = await diagnose({ oomBreaker: breaker });
       expect(result.oomBreaker?.tripped).toBe(true);
       expect(result.oomBreaker?.countInWindow).toBe(2);
       expect(result.oomBreaker?.threshold).toBe(2);
@@ -422,16 +340,7 @@ describe("getSessionDiagnostics", () => {
 
   it("trims recent logs to the last 50 entries", async () => {
     const all: LogRingEntry[] = Array.from({ length: 75 }, (_, i) => entry(`msg${i + 1}`));
-    const result = await getSessionDiagnostics(
-      {
-        containerManager: fakeContainerManager({ container: null }),
-        runnerRegistry: fakeRegistry(fakeRunner()),
-        serviceManagers: new Map(),
-        getLogBuffer: () => all,
-        getWorkspaceDir: () => null,
-      },
-      "sess-1",
-    );
+    const result = await diagnose({ getLogBuffer: () => all });
     expect(result.recentLogs).toHaveLength(50);
     expect(result.recentLogs[0]?.text).toBe("msg26");
     expect(result.recentLogs[49]?.text).toBe("msg75");
@@ -475,50 +384,27 @@ describe("getSessionDiagnostics", () => {
     });
 
     it("is null when the build has no session wiring", async () => {
-      const result = await getSessionDiagnostics(
-        {
-          containerManager: fakeContainerManager({ container: null }),
-          runnerRegistry: fakeRegistry(fakeRunner()),
-          serviceManagers: new Map(),
-          getLogBuffer: () => [],
-          getWorkspaceDir: () => null,
-        },
-        "sess-1",
-      );
+      const result = await diagnose();
       expect(result.providerRoute).toBeNull();
     });
 
     it("threads the RESIDENT process's route into the payload (docs/260)", async () => {
-      const result = await getSessionDiagnostics(
-        {
-          containerManager: fakeContainerManager({ container: null }),
-          runnerRegistry: fakeRegistry(
-            fakeRunner({ residentRoute: { kind: "account", id: "acct_1" } }),
-          ),
-          serviceManagers: new Map(),
-          getLogBuffer: () => [],
-          getWorkspaceDir: () => null,
-          getSessionRoute: () => ({ agentId: "claude" }),
-          getAccountLabel: lookup,
-        },
-        "sess-1",
-      );
+      const result = await diagnose({
+        runnerRegistry: fakeRegistry(
+          fakeRunner({ residentRoute: { kind: "account", id: "acct_1" } }),
+        ),
+        getSessionRoute: () => ({ agentId: "claude" }),
+        getAccountLabel: lookup,
+      });
       expect(result.providerRoute).toMatchObject({ routeId: "acct_1", label: "Work" });
     });
 
     it("shows per-turn selection when no process is resident, even with session wiring (docs/260)", async () => {
-      const result = await getSessionDiagnostics(
-        {
-          containerManager: fakeContainerManager({ container: null }),
-          runnerRegistry: fakeRegistry(fakeRunner()),
-          serviceManagers: new Map(),
-          getLogBuffer: () => [],
-          getWorkspaceDir: () => null,
-          getSessionRoute: () => ({ agentId: "claude" }),
-          getAccountLabel: lookup,
-        },
-        "sess-1",
-      );
+      const result = await diagnose({
+        runnerRegistry: fakeRegistry(fakeRunner()),
+        getSessionRoute: () => ({ agentId: "claude" }),
+        getAccountLabel: lookup,
+      });
       expect(result.providerRoute).toMatchObject({
         routeId: null,
         label: "selected per turn — the next turn picks an account",
@@ -527,18 +413,8 @@ describe("getSessionDiagnostics", () => {
   });
 
   describe("nodeRuntime", () => {
-    const baseDeps = {
-      runnerRegistry: fakeRegistry(fakeRunner()),
-      serviceManagers: new Map<string, ServiceManager>(),
-      getLogBuffer: () => [],
-      getWorkspaceDir: () => null,
-    };
-
     it("is null when there is no running container to ask", async () => {
-      const result = await getSessionDiagnostics(
-        { ...baseDeps, containerManager: fakeContainerManager({ container: null }) },
-        "sess-1",
-      );
+      const result = await diagnose({ containerManager: fakeContainerManager({ container: null }) });
       expect(result.nodeRuntime).toBeNull();
     });
 
@@ -575,10 +451,7 @@ describe("getSessionDiagnostics", () => {
         },
         async (workerUrl) => {
           const sc = { id: "abc", workerUrl, status: "running" } as SessionContainer;
-          const result = await getSessionDiagnostics(
-            { ...baseDeps, containerManager: fakeContainerManager({ container: sc }) },
-            "sess-1",
-          );
+          const result = await diagnose({ containerManager: fakeContainerManager({ container: sc }) });
           expect(result.nodeRuntime).toMatchObject({
             state: "provisioned",
             resolvedVersion: "22.20.1",
@@ -597,10 +470,7 @@ describe("getSessionDiagnostics", () => {
         },
         async (workerUrl) => {
           const sc = { id: "abc", workerUrl, status: "running" } as SessionContainer;
-          const result = await getSessionDiagnostics(
-            { ...baseDeps, containerManager: fakeContainerManager({ container: sc }) },
-            "sess-1",
-          );
+          const result = await diagnose({ containerManager: fakeContainerManager({ container: sc }) });
           expect(result.nodeRuntime).toBeNull();
           expect(result.sessionId).toBe("sess-1");
         },
@@ -615,10 +485,7 @@ describe("getSessionDiagnostics", () => {
         },
         async (workerUrl) => {
           const sc = { id: "abc", workerUrl, status: "running" } as SessionContainer;
-          const result = await getSessionDiagnostics(
-            { ...baseDeps, containerManager: fakeContainerManager({ container: sc }) },
-            "sess-1",
-          );
+          const result = await diagnose({ containerManager: fakeContainerManager({ container: sc }) });
           expect(result.nodeRuntime).toBeNull();
         },
       );

@@ -11,7 +11,9 @@ import { dispatchMessage } from "../hooks/message-handlers/index.js";
 import { getSavedMergeContinueOptOut } from "../utils/local-storage.js";
 import { INSET_FOCUS_RING } from "../design-tokens.js";
 
-afterEach(cleanup);
+const PLACEHOLDER = "Describe what to build... (type @ to attach files)";
+
+const composerInput = () => screen.getByPlaceholderText<HTMLTextAreaElement>(PLACEHOLDER);
 
 function mockMatchMedia(isMobile: boolean) {
   Object.defineProperty(window, "matchMedia", {
@@ -25,16 +27,21 @@ function mockMatchMedia(isMobile: boolean) {
   });
 }
 
-beforeEach(() => {
+async function waitForFocusRaf() {
+  await new Promise((r) => requestAnimationFrame(() => r(undefined)));
+  await new Promise((r) => requestAnimationFrame(() => r(undefined)));
+}
 
-  mockMatchMedia(false);
-});
+function typeAndSend() {
+  fireEvent.change(composerInput(), { target: { value: "next slice of work" } });
+  fireEvent.click(screen.getByLabelText("Send message"));
+}
 
 describe("MessageInput", () => {
   describe("basic functionality", () => {
     it("renders the input textarea and send button", () => {
       render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} />);
-      expect(screen.getByPlaceholderText("Describe what to build... (type @ to attach files)")).toBeInTheDocument();
+      expect(composerInput()).toBeInTheDocument();
       expect(screen.getByLabelText("Send message")).toBeInTheDocument();
     });
 
@@ -46,7 +53,7 @@ describe("MessageInput", () => {
     it("sends text message on submit", () => {
       const onSend = vi.fn().mockReturnValue(true);
       render(<MessageInput onSend={onSend} disabled={false} />);
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+      const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "Hello Claude" } });
       fireEvent.click(screen.getByLabelText("Send message"));
       expect(onSend).toHaveBeenCalledWith(expect.objectContaining({ text: "Hello Claude" }));
@@ -55,7 +62,7 @@ describe("MessageInput", () => {
     it("sends text on Enter (without Shift)", () => {
       const onSend = vi.fn().mockReturnValue(true);
       render(<MessageInput onSend={onSend} disabled={false} />);
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+      const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "test" } });
       fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
       expect(onSend).toHaveBeenCalledWith(expect.objectContaining({ text: "test" }));
@@ -67,7 +74,7 @@ describe("MessageInput", () => {
     ])("does not send on the Enter that accepts an IME candidate, %s", (_name, ime) => {
       const onSend = vi.fn().mockReturnValue(true);
       render(<MessageInput onSend={onSend} disabled={false} />);
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+      const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "にほん" } });
       fireEvent.keyDown(textarea, { key: "Enter", ...ime });
       expect(onSend).not.toHaveBeenCalled();
@@ -78,7 +85,7 @@ describe("MessageInput", () => {
       mockMatchMedia(true);
       const onSend = vi.fn().mockReturnValue(true);
       render(<MessageInput onSend={onSend} disabled={false} />);
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+      const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "test" } });
       fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
       expect(onSend).not.toHaveBeenCalled();
@@ -88,7 +95,7 @@ describe("MessageInput", () => {
       mockMatchMedia(true);
       const onSend = vi.fn().mockReturnValue(true);
       render(<MessageInput onSend={onSend} disabled={false} />);
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+      const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "hello mobile" } });
       fireEvent.click(screen.getByLabelText("Send message"));
       expect(onSend).toHaveBeenCalledWith(expect.objectContaining({ text: "hello mobile" }));
@@ -137,7 +144,7 @@ describe("MessageInput", () => {
 
       expect(sendButton).toBeDisabled();
 
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+      const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "also update the README" } });
 
       expect(sendButton).not.toBeDisabled();
@@ -155,7 +162,7 @@ describe("MessageInput", () => {
           liveSteeringActive={true}
         />,
       );
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+      const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "steer this in" } });
       fireEvent.click(screen.getByTestId("send-button"));
 
@@ -252,14 +259,14 @@ describe("MessageInput", () => {
   describe("drag and drop", () => {
     it("shows drop zone overlay when dragging over", () => {
       render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} />);
-      const container = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)").closest("div.px-4")!;
+      const container = composerInput().closest("div.px-4")!;
       fireEvent.dragEnter(container, { dataTransfer: { files: [] } });
       expect(screen.getByText("Drop files here")).toBeInTheDocument();
     });
 
     it("hides drop zone overlay when dragging out", () => {
       render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} />);
-      const container = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)").closest("div.px-4")!;
+      const container = composerInput().closest("div.px-4")!;
       fireEvent.dragEnter(container, { dataTransfer: { files: [] } });
       expect(screen.getByText("Drop files here")).toBeInTheDocument();
       fireEvent.dragLeave(container, { dataTransfer: { files: [] } });
@@ -271,7 +278,7 @@ describe("MessageInput", () => {
 
     it("does NOT reclaim focus when blur leaves activeElement=body", async () => {
       render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} />);
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)") as HTMLTextAreaElement;
+      const textarea = composerInput();
       textarea.focus();
       expect(document.activeElement).toBe(textarea);
 
@@ -279,15 +286,14 @@ describe("MessageInput", () => {
       fireEvent.blur(textarea, { relatedTarget: null });
       expect(document.activeElement).toBe(document.body);
 
-      await new Promise((r) => requestAnimationFrame(() => r(undefined)));
-      await new Promise((r) => requestAnimationFrame(() => r(undefined)));
+      await waitForFocusRaf();
 
       expect(document.activeElement).toBe(document.body);
     });
 
     it("DOES reclaim focus when an iframe load steals focus mid-typing", async () => {
       render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} />);
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)") as HTMLTextAreaElement;
+      const textarea = composerInput();
       const focusSpy = vi.spyOn(textarea, "focus");
       textarea.focus();
       focusSpy.mockClear();
@@ -301,8 +307,7 @@ describe("MessageInput", () => {
       Object.defineProperty(document, "activeElement", { configurable: true, get: () => iframe });
       fireEvent.blur(textarea, { relatedTarget: null });
 
-      await new Promise((r) => requestAnimationFrame(() => r(undefined)));
-      await new Promise((r) => requestAnimationFrame(() => r(undefined)));
+      await waitForFocusRaf();
 
       expect(focusSpy).toHaveBeenCalled();
 
@@ -312,7 +317,7 @@ describe("MessageInput", () => {
 
     it("does NOT reclaim focus when the user moves into an iframe (no recent load)", async () => {
       render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} />);
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)") as HTMLTextAreaElement;
+      const textarea = composerInput();
       const focusSpy = vi.spyOn(textarea, "focus");
       textarea.focus();
       focusSpy.mockClear();
@@ -321,8 +326,7 @@ describe("MessageInput", () => {
       Object.defineProperty(document, "activeElement", { configurable: true, get: () => iframe });
       fireEvent.blur(textarea, { relatedTarget: null });
 
-      await new Promise((r) => requestAnimationFrame(() => r(undefined)));
-      await new Promise((r) => requestAnimationFrame(() => r(undefined)));
+      await waitForFocusRaf();
 
       expect(focusSpy).not.toHaveBeenCalled();
 
@@ -332,12 +336,6 @@ describe("MessageInput", () => {
   });
 
   describe("auto-focus on session change", () => {
-
-    const waitForFocusRaf = async () => {
-      await new Promise((r) => requestAnimationFrame(() => r(undefined)));
-      await new Promise((r) => requestAnimationFrame(() => r(undefined)));
-    };
-
     it("focuses the textarea when focusKey changes on desktop", async () => {
       const { rerender } = render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} focusKey="session-A" />);
 
@@ -348,7 +346,7 @@ describe("MessageInput", () => {
       rerender(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} focusKey="session-B" />);
       await waitForFocusRaf();
 
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+      const textarea = composerInput();
       expect(document.activeElement).toBe(textarea);
     });
 
@@ -374,7 +372,7 @@ describe("MessageInput", () => {
       rerender(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} focusKey="overlay-B" surface="overlay" />);
       await waitForFocusRaf();
 
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+      const textarea = composerInput();
       expect(document.activeElement).toBe(textarea);
     });
   });
@@ -389,17 +387,16 @@ describe("MessageInput", () => {
       render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} focusKey="overlay" surface="overlay" />);
       await new Promise((r) => requestAnimationFrame(() => r(undefined)));
 
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)") as HTMLTextAreaElement;
+      const textarea = composerInput();
       expect(textarea.value).toBe("");
       expect(useSessionStore.getState().prefillText).toBe("send this to chat");
     });
 
     it("auto-focuses the textarea on mount on desktop", async () => {
       render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} surface="overlay" />);
-      await new Promise((r) => requestAnimationFrame(() => r(undefined)));
-      await new Promise((r) => requestAnimationFrame(() => r(undefined)));
+      await waitForFocusRaf();
 
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+      const textarea = composerInput();
       expect(document.activeElement).toBe(textarea);
     });
 
@@ -407,10 +404,9 @@ describe("MessageInput", () => {
 
       mockMatchMedia(true);
       render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} surface="overlay" />);
-      await new Promise((r) => requestAnimationFrame(() => r(undefined)));
-      await new Promise((r) => requestAnimationFrame(() => r(undefined)));
+      await waitForFocusRaf();
 
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+      const textarea = composerInput();
       expect(document.activeElement).toBe(textarea);
     });
 
@@ -439,13 +435,13 @@ describe("MessageInput", () => {
     it("loads a saved draft for the active session on mount", () => {
       localStorage.setItem("shipit-draft-message:session-A", "draft for A");
       render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} focusKey="session-A" />);
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)") as HTMLTextAreaElement;
+      const textarea = composerInput();
       expect(textarea.value).toBe("draft for A");
     });
 
     it("saves typed text under the active session's focusKey", () => {
       render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} focusKey="session-A" />);
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+      const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "in progress" } });
       expect(localStorage.getItem("shipit-draft-message:session-A")).toBe("in progress");
     });
@@ -453,7 +449,7 @@ describe("MessageInput", () => {
     it("swaps drafts when focusKey changes", () => {
       localStorage.setItem("shipit-draft-message:session-B", "B's draft");
       const { rerender } = render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} focusKey="session-A" />);
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)") as HTMLTextAreaElement;
+      const textarea = composerInput();
 
       fireEvent.change(textarea, { target: { value: "A's draft" } });
       expect(textarea.value).toBe("A's draft");
@@ -468,7 +464,7 @@ describe("MessageInput", () => {
 
     it("shows empty input when switching to a session with no saved draft", () => {
       const { rerender } = render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} focusKey="session-A" />);
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)") as HTMLTextAreaElement;
+      const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "A's draft" } });
 
       rerender(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} focusKey="session-fresh" />);
@@ -479,9 +475,7 @@ describe("MessageInput", () => {
       const { rerender } = render(
         <MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={true} focusKey="new" />,
       );
-      const textarea = screen.getByPlaceholderText(
-        "Describe what to build... (type @ to attach files)",
-      ) as HTMLTextAreaElement;
+      const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "hello world" } });
       expect(textarea.value).toBe("hello world");
 
@@ -494,9 +488,7 @@ describe("MessageInput", () => {
       const { rerender } = render(
         <MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} focusKey="new:owner/alpha" />,
       );
-      const textarea = screen.getByPlaceholderText(
-        "Describe what to build... (type @ to attach files)",
-      ) as HTMLTextAreaElement;
+      const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "fix the alpha crash" } });
 
       // Switch to another repo's new-session view: alpha's text must not follow.
@@ -521,9 +513,7 @@ describe("MessageInput", () => {
           focusKey="__quick_capture__"
         />,
       );
-      const textarea = screen.getByPlaceholderText(
-        "Describe what to build... (type @ to attach files)",
-      ) as HTMLTextAreaElement;
+      const textarea = composerInput();
       expect(textarea.value).toBe("");
 
       fireEvent.change(textarea, { target: { value: "fresh prompt" } });
@@ -532,7 +522,7 @@ describe("MessageInput", () => {
 
     it("clears the saved draft after sending", () => {
       render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} focusKey="session-A" />);
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+      const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "ship it" } });
       expect(localStorage.getItem("shipit-draft-message:session-A")).toBe("ship it");
       fireEvent.click(screen.getByLabelText("Send message"));
@@ -559,7 +549,7 @@ describe("MessageInput", () => {
       const pngFile = new File(["img"], "photo.png", { type: "image/png" });
       fireEvent.change(fileInput, { target: { files: [textFile, pngFile] } });
 
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+      const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "go" } });
       fireEvent.click(screen.getByLabelText("Send message"));
 
@@ -581,7 +571,7 @@ describe("MessageInput", () => {
 
     it("opens on a leading slash and lists skills", () => {
       render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} skills={skills} />);
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+      const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "/", selectionStart: 1 } });
       expect(screen.getByTestId("skill-autocomplete")).toBeInTheDocument();
       expect(screen.getAllByTestId("skill-autocomplete-item")).toHaveLength(2);
@@ -589,7 +579,7 @@ describe("MessageInput", () => {
 
     it("filters skills by the query after the slash", () => {
       render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} skills={skills} />);
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+      const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "/dep", selectionStart: 4 } });
       const items = screen.getAllByTestId("skill-autocomplete-item");
       expect(items).toHaveLength(1);
@@ -598,7 +588,7 @@ describe("MessageInput", () => {
 
     it("inserts the selected skill name with a trailing space", () => {
       render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} skills={skills} />);
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)") as HTMLTextAreaElement;
+      const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "/rev", selectionStart: 4 } });
       fireEvent.click(screen.getByText("/review"));
       expect(textarea.value).toBe("/review ");
@@ -606,14 +596,14 @@ describe("MessageInput", () => {
 
     it("does not open when the slash is not at the start", () => {
       render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} skills={skills} />);
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+      const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "hello /deploy", selectionStart: 13 } });
       expect(screen.queryByTestId("skill-autocomplete")).not.toBeInTheDocument();
     });
 
     it("does not open when no skills are available", () => {
       render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} skills={[]} />);
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+      const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "/", selectionStart: 1 } });
       expect(screen.queryByTestId("skill-autocomplete")).not.toBeInTheDocument();
     });
@@ -625,7 +615,7 @@ describe("MessageInput", () => {
           agents={[{ id: "codex", name: "Codex", installed: true, hasRunnableModels: true, models: ["gpt-5"], supportsReview: false, skillInvocationPrefix: "$" }]}
         />,
       );
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+      const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "/dep", selectionStart: 4 } });
       const items = screen.getAllByTestId("skill-autocomplete-item");
       expect(items).toHaveLength(1);
@@ -639,7 +629,7 @@ describe("MessageInput", () => {
           agents={[{ id: "codex", name: "Codex", installed: true, hasRunnableModels: true, models: ["gpt-5"], supportsReview: false, skillInvocationPrefix: "$" }]}
         />,
       );
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)") as HTMLTextAreaElement;
+      const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "/rev", selectionStart: 4 } });
       fireEvent.click(screen.getByText("$review"));
       expect(textarea.value).toBe("$review ");
@@ -647,12 +637,6 @@ describe("MessageInput", () => {
   });
 
   describe("docs/218 — start-from-latest-base control", () => {
-    const typeAndSend = () => {
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
-      fireEvent.change(textarea, { target: { value: "next slice of work" } });
-      fireEvent.click(screen.getByLabelText("Send message"));
-    };
-
     /** What the composer records for the reset control. */
     const optOutReset = (sessionId = "s1") =>
       usePrStore.getState().mergeContinueOptOutBySession[sessionId]?.reset;
@@ -690,7 +674,6 @@ describe("MessageInput", () => {
 
     it("sends resetMergedBranch:false after the user unticks it (per-send opt-out)", () => {
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
-      useSettingsStore.setState({ autoResetMergedBranch: true });
       const onSend = vi.fn().mockReturnValue(true);
       render(<MessageInput onSend={onSend} disabled={false} sessionId="s1" />);
       fireEvent.click(screen.getByTestId("reset-merged-branch-control"));
@@ -712,7 +695,6 @@ describe("MessageInput", () => {
 
     it("clears eligibility on an UNTICKED send too (docs/218 req 6)", () => {
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
-      useSettingsStore.setState({ autoResetMergedBranch: true });
       render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} sessionId="s1" />);
       fireEvent.click(screen.getByTestId("reset-merged-branch-control")); // untick
       typeAndSend();
@@ -725,11 +707,10 @@ describe("MessageInput", () => {
     /** No turn is certain to follow `/goal`, so a hidden offer might never come back. */
     it("does not hide the offer for a control command that answers nothing", () => {
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
-      useSettingsStore.setState({ autoResetMergedBranch: true });
       render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} sessionId="s1" />);
       fireEvent.click(screen.getByTestId("reset-merged-branch-control")); // untick
 
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+      const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "/goal clear" } });
       fireEvent.click(screen.getByLabelText("Send message"));
 
@@ -741,7 +722,6 @@ describe("MessageInput", () => {
       // `computeResetEligibility` fails closed, so eligibility can flicker while the user
       // drafts.
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
-      useSettingsStore.setState({ autoResetMergedBranch: true });
       const onSend = vi.fn().mockReturnValue(true);
       render(<MessageInput onSend={onSend} disabled={false} sessionId="s1" />);
       fireEvent.click(screen.getByTestId("reset-merged-branch-control")); // untick
@@ -778,7 +758,7 @@ describe("MessageInput", () => {
           activeAgentId="codex"
         />,
       );
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+      const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "/" } });
     };
 
@@ -832,12 +812,6 @@ describe("MessageInput", () => {
         />,
       );
       return onSend;
-    };
-
-    const typeAndSend = () => {
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
-      fireEvent.change(textarea, { target: { value: "next slice of work" } });
-      fireEvent.click(screen.getByLabelText("Send message"));
     };
 
     /** What the composer actually produces now: the user's choice, in the store. */
@@ -926,7 +900,6 @@ describe("MessageInput", () => {
 
     it("is offered whenever the reset control is, and ticked by default (reqs 1, 2)", () => {
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
-      useSettingsStore.setState({ autoResetMergedBranch: true });
       const onSend = renderComposer();
       expect(screen.getByTestId("compact-context-control")).toBeInTheDocument();
       typeAndSend();
@@ -952,7 +925,6 @@ describe("MessageInput", () => {
 
     it("is hidden while a turn runs, and an untick made before it outlives the hide", () => {
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
-      useSettingsStore.setState({ autoResetMergedBranch: true });
       const onSend = vi.fn().mockReturnValue(true);
       const composer = (isLoading: boolean) => (
         <MessageInput
@@ -977,7 +949,6 @@ describe("MessageInput", () => {
 
     it("is hidden when the backend cannot compact (req 10)", () => {
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
-      useSettingsStore.setState({ autoResetMergedBranch: true });
       renderComposer(vi.fn(), nonCompactingAgent);
 
       expect(screen.queryByTestId("compact-context-control")).not.toBeInTheDocument();
@@ -986,7 +957,6 @@ describe("MessageInput", () => {
 
     it("is hidden once this merge's compaction is spent, while the reset is still offered (docs/218 req 6)", () => {
       usePrStore.setState({ resetEligibleBySession: { s1: true }, compactionSpentBySession: { s1: true } });
-      useSettingsStore.setState({ autoResetMergedBranch: true });
       renderComposer();
 
       expect(screen.queryByTestId("compact-context-control")).not.toBeInTheDocument();
@@ -996,7 +966,6 @@ describe("MessageInput", () => {
 
     it("keeps the untick for the session, through the same route as the PR card menu (reqs 5, 16)", async () => {
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
-      useSettingsStore.setState({ autoResetMergedBranch: true });
       const onSend = renderComposer();
       fireEvent.click(screen.getByTestId("compact-context-control"));
       typeAndSend();
@@ -1010,7 +979,6 @@ describe("MessageInput", () => {
 
     it("shows a change made in the PR card menu (req 16)", () => {
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
-      useSettingsStore.setState({ autoResetMergedBranch: true });
       renderComposer();
       expect(screen.getByTestId("compact-context-control")).toHaveAttribute("aria-pressed", "true");
       serverDetails("s1", true);
@@ -1019,7 +987,6 @@ describe("MessageInput", () => {
 
     it("leaves the reset intent alone when only the compaction is unticked (req 6)", () => {
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
-      useSettingsStore.setState({ autoResetMergedBranch: true });
       renderComposer();
       fireEvent.click(screen.getByTestId("compact-context-control"));
       typeAndSend();
@@ -1029,7 +996,6 @@ describe("MessageInput", () => {
 
     it("leaves the compaction intent alone when only the reset is unticked (req 6)", () => {
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
-      useSettingsStore.setState({ autoResetMergedBranch: true });
       renderComposer();
       fireEvent.click(screen.getByTestId("reset-merged-branch-control"));
       typeAndSend();
@@ -1049,7 +1015,6 @@ describe("MessageInput", () => {
 
     it("re-ticks the reset after a send, and keeps the compaction choice for the next merge (req 5)", () => {
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
-      useSettingsStore.setState({ autoResetMergedBranch: true });
       // The send must be accepted, or the controls stay up.
       renderComposer(vi.fn(() => true));
 
@@ -1071,7 +1036,6 @@ describe("MessageInput", () => {
     it("does not carry an untick into a different session", () => {
 
       usePrStore.setState({ resetEligibleBySession: { s1: true, s2: true } });
-      useSettingsStore.setState({ autoResetMergedBranch: true });
       const onSend = vi.fn();
       const { rerender } = render(
         <MessageInput
@@ -1100,7 +1064,6 @@ describe("MessageInput", () => {
     describe("an eligibility answer between the untick and the send", () => {
       it("keeps the untick when eligibility flickers false and back to true", () => {
         usePrStore.setState({ resetEligibleBySession: { s1: true } });
-        useSettingsStore.setState({ autoResetMergedBranch: true });
         const onSend = renderComposer();
         fireEvent.click(screen.getByTestId("compact-context-control")); // untick
         serverSaysEligible(false);
@@ -1112,7 +1075,6 @@ describe("MessageInput", () => {
 
       it("still carries the untick when the control is away at send time", () => {
         usePrStore.setState({ resetEligibleBySession: { s1: true } });
-        useSettingsStore.setState({ autoResetMergedBranch: true });
         const onSend = renderComposer();
         fireEvent.click(screen.getByTestId("compact-context-control")); // untick
         serverSaysEligible(false);
@@ -1157,10 +1119,9 @@ describe("MessageInput", () => {
       // there handed their NEXT real message to the global setting. Reported by
       // review as reachable only through the composer, not the helper.
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
-      useSettingsStore.setState({ autoResetMergedBranch: true });
       renderComposer(vi.fn().mockReturnValue(true));
       fireEvent.click(screen.getByTestId("compact-context-control")); // untick
-      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+      const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "/goal clear" } });
       fireEvent.click(screen.getByLabelText("Send message"));
       expect(compactOff()).toBe(true);
@@ -1168,7 +1129,6 @@ describe("MessageInput", () => {
 
     it("keeps the untick when the composer is remounted under a restored draft", () => {
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
-      useSettingsStore.setState({ autoResetMergedBranch: true });
       const onSend = vi.fn().mockReturnValue(true);
       const composer = (
         <MessageInput
@@ -1177,18 +1137,13 @@ describe("MessageInput", () => {
         />
       );
       const { unmount } = render(composer);
-      fireEvent.change(
-        screen.getByPlaceholderText("Describe what to build... (type @ to attach files)"),
-        { target: { value: "next slice of work" } },
-      );
+      fireEvent.change(composerInput(), { target: { value: "next slice of work" } });
       fireEvent.click(screen.getByTestId("compact-context-control")); // untick
 
       unmount();
       render(composer);
 
-      const restored = screen.getByPlaceholderText(
-        "Describe what to build... (type @ to attach files)",
-      ) as HTMLTextAreaElement;
+      const restored = composerInput();
       expect(restored.value).toBe("next slice of work");
       expect(screen.getByTestId("compact-context-control")).toHaveAttribute("aria-pressed", "false");
 
@@ -1199,7 +1154,6 @@ describe("MessageInput", () => {
 
     it("keeps the untick across a remount (reconnect or reload)", async () => {
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
-      useSettingsStore.setState({ autoResetMergedBranch: true });
       renderComposer();
       fireEvent.click(screen.getByTestId("reset-merged-branch-control"));
       fireEvent.click(screen.getByTestId("compact-context-control"));
@@ -1413,7 +1367,7 @@ describe("Compact button in the context dial", () => {
         hasActiveSession
       />,
     );
-    const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+    const textarea = composerInput();
     fireEvent.change(textarea, { target: { value: "keep me" } });
     fireEvent.click(screen.getAllByTestId("context-dial")[0]);
     fireEvent.click(screen.getByRole("button", { name: "Compact" }));

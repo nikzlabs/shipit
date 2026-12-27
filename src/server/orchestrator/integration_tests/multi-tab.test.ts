@@ -68,14 +68,6 @@ describe("Integration: multi-tab scenarios", () => {
     }
   });
 
-  async function drainUntil(client: TestClient, predicate: (m: AnyMsg) => boolean, maxMsgs = 30): Promise<AnyMsg> {
-    for (let i = 0; i < maxMsgs; i++) {
-      const msg: AnyMsg = await client.receive(3000);
-      if (predicate(msg)) return msg;
-    }
-    return null;
-  }
-
   function createSession(name: string): { sessionId: string; sessionDir: string } {
     const sessionId = `session-${name}-${Date.now()}`;
     const sessionDir = path.join(tmpDir, "sessions", sessionId);
@@ -128,11 +120,11 @@ describe("Integration: multi-tab scenarios", () => {
     const claude = await waitForClaude(() => lastClaude);
     claude.emit("event", { type: "system", subtype: "init", session_id: "agent-shared" });
 
-    await drainUntil(tab1, (m) => m.type === "session_started");
+    await tab1.receiveType("session_started", 5000);
 
     const tab2 = await TestClient.connect(port, session.sessionId);
 
-    const status = await drainUntil(tab2, (m) => m.type === "session_status");
+    const status: AnyMsg = await tab2.receiveType("session_status", 5000);
     expect(status).toBeTruthy();
     expect(status!.running).toBe(true);
 
@@ -141,11 +133,13 @@ describe("Integration: multi-tab scenarios", () => {
       message: { content: [{ type: "text", text: "Shared response" }] },
     });
 
-    const tab1Event = await drainUntil(tab1, (m) =>
-      m.type === "agent_event" && m.event?.type === "agent_assistant"
+    const tab1Event = await tab1.receiveUntil((m: AnyMsg) =>
+      m.type === "agent_event" && m.event?.type === "agent_assistant",
+      5000,
     );
-    const tab2Event = await drainUntil(tab2, (m) =>
-      m.type === "agent_event" && m.event?.type === "agent_assistant"
+    const tab2Event = await tab2.receiveUntil((m: AnyMsg) =>
+      m.type === "agent_event" && m.event?.type === "agent_assistant",
+      5000,
     );
     expect(tab1Event).toBeTruthy();
     expect(tab2Event).toBeTruthy();
@@ -164,15 +158,15 @@ describe("Integration: multi-tab scenarios", () => {
     const claude = await waitForClaude(() => lastClaude);
     claude.emit("event", { type: "system", subtype: "init", session_id: "agent-int" });
 
-    await drainUntil(tab1, (m) => m.type === "session_started");
+    await tab1.receiveType("session_started", 5000);
 
     const tab2 = await TestClient.connect(port, session.sessionId);
-    await drainUntil(tab2, (m) => m.type === "session_status");
+    await tab2.receiveType("session_status", 5000);
 
     tab2.send({ type: "interrupt_agent" } as any);
 
-    const tab1Interrupt = await drainUntil(tab1, (m) => m.type === "agent_interrupted");
-    const tab2Interrupt = await drainUntil(tab2, (m) => m.type === "agent_interrupted");
+    const tab1Interrupt = await tab1.receiveType("agent_interrupted", 5000);
+    const tab2Interrupt = await tab2.receiveType("agent_interrupted", 5000);
     expect(tab1Interrupt).toBeTruthy();
     expect(tab2Interrupt).toBeTruthy();
 
@@ -200,7 +194,7 @@ describe("Integration: multi-tab scenarios", () => {
     const claude = await waitForClaude(() => lastClaude);
     claude.emit("event", { type: "system", subtype: "init", session_id: "agent-echo" });
 
-    const echo = await drainUntil(desktop, (m) => m.type === "system_user_message");
+    const echo: AnyMsg = await desktop.receiveType("system_user_message", 5000);
     expect(echo).toBeTruthy();
     expect(echo!.text).toBe("ship it");
     expect(echo!.sessionId).toBe(session.sessionId);
@@ -224,7 +218,7 @@ describe("Integration: multi-tab scenarios", () => {
     } as AnyMsg);
     const claude = await waitForClaude(() => lastClaude);
     claude.emit("event", { type: "system", subtype: "init", session_id: "agent-echo-identity" });
-    await drainUntil(first, (m) => m.type === "session_started");
+    await first.receiveType("session_started", 5000);
 
     const history = await app.inject({ method: "GET", url: `/api/sessions/${session.sessionId}/history` });
     const rows = history.json().messages as AnyMsg[];
@@ -233,7 +227,7 @@ describe("Integration: multi-tab scenarios", () => {
     expect(row!.clientRequestId).toBe("req-first");
 
     const late = await TestClient.connect(port, session.sessionId);
-    const replayed = await drainUntil(late, (m) => m.type === "system_user_message");
+    const replayed: AnyMsg = await late.receiveType("system_user_message", 5000);
     expect(replayed).toBeTruthy();
     expect(replayed!.clientRequestId).toBe("req-first");
 
@@ -250,10 +244,10 @@ describe("Integration: multi-tab scenarios", () => {
     tab1.send({ type: "send_message", text: "Working", sessionId: session1.sessionId });
     const claude1 = await waitForClaude(() => lastClaude);
     claude1.emit("event", { type: "system", subtype: "init", session_id: "agent-stay" });
-    await drainUntil(tab1, (m) => m.type === "session_started");
+    await tab1.receiveType("session_started", 5000);
 
     const tab2 = await TestClient.connect(port, session1.sessionId);
-    await drainUntil(tab2, (m) => m.type === "session_status");
+    await tab2.receiveType("session_status", 5000);
 
     tab2.close();
     await new Promise((r) => setTimeout(r, 100));
@@ -265,8 +259,9 @@ describe("Integration: multi-tab scenarios", () => {
       type: "assistant",
       message: { content: [{ type: "text", text: "Still going" }] },
     });
-    const tab1Event = await drainUntil(tab1, (m) =>
-      m.type === "agent_event" && m.event?.type === "agent_assistant"
+    const tab1Event = await tab1.receiveUntil((m: AnyMsg) =>
+      m.type === "agent_event" && m.event?.type === "agent_assistant",
+      5000,
     );
     expect(tab1Event).toBeTruthy();
 

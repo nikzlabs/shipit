@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
-import { describe, it, expect, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import { describe, it, expect } from "vitest";
+import { render, screen, fireEvent } from "@testing-library/react";
 import {
   ActionChecklist,
   useChecklistSelection,
@@ -21,8 +21,6 @@ const item = (over: Partial<ChecklistItem> & { key: string }): ChecklistItem => 
   label: `Label ${over.key}`,
   ...over,
 });
-
-afterEach(() => cleanup());
 
 describe("useChecklistSelection", () => {
   it("keys selection by the caller's key, not by anything on the item", () => {

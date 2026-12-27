@@ -6,12 +6,10 @@
  * locally instead of POSTing them, so these tests exercise the paste rule
  * without a fetch stub.
  */
-import { describe, it, expect, afterEach, vi } from "vitest";
-import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { render, screen, fireEvent } from "@testing-library/react";
 import { MessageInput } from "./MessageInput.js";
 import { LARGE_PASTE_THRESHOLD_CHARS, PASTED_TEXT_FILENAME } from "./MessageInput/large-paste.js";
-
-afterEach(cleanup);
 
 function pasteText(text: string) {
   const textarea = screen.getByRole("textbox");

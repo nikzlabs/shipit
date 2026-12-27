@@ -74,14 +74,6 @@ describe("Integration: live steering (docs/140)", () => {
     }
   });
 
-  async function drainUntil(client: TestClient, predicate: (m: AnyMsg) => boolean, maxMsgs = 30, timeoutMs = 2000): Promise<AnyMsg> {
-    for (let i = 0; i < maxMsgs; i++) {
-      const msg: AnyMsg = await client.receive(timeoutMs);
-      if (predicate(msg)) return msg;
-    }
-    return null;
-  }
-
   it("starts the agent with useStreaming=true when liveSteering is on and agent supports it", async () => {
     const client = await TestClient.connect(port);
     await client.receive();
@@ -103,7 +95,7 @@ describe("Integration: live steering (docs/140)", () => {
 
     client.send({ type: "send_message", text: "Steer me" });
 
-    const steered = await drainUntil(client, (m) => m.type === "message_steered");
+    const steered = await client.receiveType("message_steered");
     expect(steered).toMatchObject({ type: "message_steered", text: "Steer me" });
 
     expect(claude.stdinData).toContain("Steer me");
@@ -127,7 +119,7 @@ describe("Integration: live steering (docs/140)", () => {
       images: [{ data: png, mediaType: "image/png" }],
     });
 
-    const steered = await drainUntil(client, (m) => m.type === "message_steered");
+    const steered: AnyMsg = await client.receiveType("message_steered");
     expect(steered.images).toHaveLength(1);
     expect(steered.images[0].data).toBeUndefined();
     expect(steered.images[0].src).toBe(`/api/sessions/${client.sessionId}/images/${imageHash(png)}`);
@@ -155,14 +147,14 @@ describe("Integration: live steering (docs/140)", () => {
     claude.initSession("steer-reject-session");
 
     client.send({ type: "send_message", text: "Steer me", permissionMode: "plan", sessionId: client.sessionId });
-    await drainUntil(client, (m) => m.type === "message_steered");
+    await client.receiveType("message_steered");
 
     const runner = (app as any).runnerRegistry.get(client.sessionId);
     expect(runner.steeredMessages.length).toBe(1);
 
     claude.emit("event", { type: "agent_steer_rejected", text: "Steer me" });
 
-    const queued = await drainUntil(client, (m) => m.type === "message_queued");
+    const queued = await client.receiveType("message_queued");
     expect(queued).toMatchObject({ type: "message_queued", text: "Steer me" });
 
     expect(runner.steeredMessages.length).toBe(0);
@@ -180,7 +172,7 @@ describe("Integration: live steering (docs/140)", () => {
     claude.initSession("steer-gap-session");
 
     client.send({ type: "send_message", text: "fix the typo too", sessionId: client.sessionId });
-    await drainUntil(client, (m) => m.type === "message_steered");
+    await client.receiveType("message_steered");
 
     const runner = (app as any).runnerRegistry.get(client.sessionId);
     expect(runner.steeredMessages.length).toBe(1);
@@ -188,15 +180,11 @@ describe("Integration: live steering (docs/140)", () => {
 
     claude.emit("event", { type: "result", subtype: "success", session_id: "steer-gap-session" });
 
-    const queued = await drainUntil(client, (m) => m.type === "message_queued");
+    const queued = await client.receiveType("message_queued");
     expect(queued).toMatchObject({ type: "message_queued", text: "fix the typo too" });
 
     expect(runner.steeredMessages.length).toBe(0);
-    for (let i = 0; i < 50 && claude.stdinData.filter((d: string) => d.includes("fix the typo too")).length < 2; i++) {
-      await new Promise((r) => setTimeout(r, 20));
-    }
-    const resends = claude.stdinData.filter((d: string) => d.includes("fix the typo too"));
-    expect(resends.length).toBeGreaterThanOrEqual(2);
+    await waitFor(() => claude.stdinData.filter((d) => d.includes("fix the typo too")).length >= 2, "the re-queued steer was sent again");
 
     client.close();
   });
@@ -210,7 +198,7 @@ describe("Integration: live steering (docs/140)", () => {
     claude.initSession("steer-ack-session");
 
     client.send({ type: "send_message", text: "acknowledged steer", sessionId: client.sessionId });
-    await drainUntil(client, (m) => m.type === "message_steered");
+    await client.receiveType("message_steered");
 
     const runner = (app as any).runnerRegistry.get(client.sessionId);
     const echoText = runner.steeredMessages[0].assembledPrompt as string;
@@ -250,7 +238,7 @@ describe("Integration: live steering (docs/140)", () => {
       duration_ms: 100,
     });
 
-    const status = await drainUntil(client, (m) => m.type === "session_status" && (m as AnyMsg).running === false);
+    const status = await client.receiveUntil((m) => m.type === "session_status" && (m as AnyMsg).running === false);
     expect(status).toMatchObject({ type: "session_status", running: false });
 
     expect(claude.killed).toBe(false);
@@ -279,7 +267,7 @@ describe("Integration: live steering (docs/140)", () => {
     });
 
     client.send({ type: "send_message", text: "no, bullet pierce", sessionId: client.sessionId });
-    const steered = await drainUntil(client, (m) => m.type === "message_steered");
+    const steered = await client.receiveType("message_steered");
     expect(steered).toMatchObject({ type: "message_steered", text: "no, bullet pierce" });
 
     claude.emit("event", {
@@ -288,7 +276,7 @@ describe("Integration: live steering (docs/140)", () => {
     });
     claude.emit("event", { type: "result", subtype: "success", session_id: "steer-order-session" });
 
-    await drainUntil(client, (m) => m.type === "session_status" && (m as AnyMsg).running === false);
+    await client.receiveUntil((m) => m.type === "session_status" && (m as AnyMsg).running === false);
 
     const history = chatHistoryManager.load(client.sessionId);
     const shape = history.map((m) => ({ role: m.role, text: m.text }));
@@ -316,7 +304,7 @@ describe("Integration: live steering (docs/140)", () => {
     });
 
     client.send({ type: "send_message", text: "now rename the folder", sessionId: client.sessionId });
-    await drainUntil(client, (m) => m.type === "message_steered");
+    await client.receiveType("message_steered");
     const runner = (app as any).runnerRegistry.get(client.sessionId);
     const echoText = runner.steeredMessages[0].assembledPrompt as string;
     claude.emit("event", {
@@ -327,7 +315,7 @@ describe("Integration: live steering (docs/140)", () => {
     expect(runner.steeredMessages[0].delivered).toBe(true);
 
     claude.emit("event", { type: "result", subtype: "success", session_id: "late-steer-session" });
-    await drainUntil(client, (m) => m.type === "session_status" && (m as AnyMsg).running === false);
+    await client.receiveUntil((m) => m.type === "session_status" && (m as AnyMsg).running === false);
     expect(runner.running).toBe(false);
 
     // init also follows mode changes, so only model output establishes a new turn.
@@ -339,13 +327,13 @@ describe("Integration: live steering (docs/140)", () => {
       type: "assistant",
       message: { content: [{ type: "text", text: "Renamed the folder" }] },
     });
-    const busy = await drainUntil(client, (m) => m.type === "session_status" && (m as AnyMsg).running === true);
+    const busy = await client.receiveUntil((m) => m.type === "session_status" && (m as AnyMsg).running === true);
     expect(busy).toMatchObject({ type: "session_status", running: true });
     expect(runner.running).toBe(true);
     expect(runner.chatMessageGroups.map((g: AnyMsg) => g.text)).toEqual(["Renamed the folder"]);
 
     claude.emit("event", { type: "result", subtype: "success", session_id: "late-steer-session" });
-    await drainUntil(client, (m) => m.type === "session_status" && (m as AnyMsg).running === false);
+    await client.receiveUntil((m) => m.type === "session_status" && (m as AnyMsg).running === false);
 
     const shape = chatHistoryManager.load(client.sessionId).map((m) => ({ role: m.role, text: m.text }));
     expect(shape).toEqual([
@@ -374,27 +362,13 @@ describe("Integration: live steering (docs/140)", () => {
       session_id: "reuse-session",
       duration_ms: 100,
     });
-    await drainUntil(client, (m) => m.type === "session_status" && (m as AnyMsg).running === false);
+    await client.receiveUntil((m) => m.type === "session_status" && (m as AnyMsg).running === false);
 
     expect(claude1.killed).toBe(false);
 
     client.send({ type: "send_message", text: "Turn two" });
 
-    await new Promise<void>((resolve, reject) => {
-      const start = Date.now();
-      const check = (): void => {
-        if (claude1.stdinData.some((d) => d.includes("Turn two"))) {
-          resolve();
-          return;
-        }
-        if (Date.now() - start > 2000) {
-          reject(new Error("Turn two was never delivered via sendUserMessage"));
-          return;
-        }
-        setTimeout(check, 10);
-      };
-      check();
-    });
+    await waitFor(() => claude1.stdinData.some((d) => d.includes("Turn two")), "Turn two delivered via sendUserMessage");
 
     expect(lastClaude).toBe(claude1);
     expect(claude1.killed).toBe(false);
@@ -421,25 +395,11 @@ describe("Integration: live steering (docs/140)", () => {
       session_id: "mode-toggle-session",
       duration_ms: 100,
     });
-    await drainUntil(client, (m) => m.type === "session_status" && (m as AnyMsg).running === false);
+    await client.receiveUntil((m) => m.type === "session_status" && (m as AnyMsg).running === false);
 
     client.send({ type: "send_message", text: "Now do it" });
 
-    await new Promise<void>((resolve, reject) => {
-      const start = Date.now();
-      const check = (): void => {
-        if (claude.stdinData.some((d) => d.includes("Now do it"))) {
-          resolve();
-          return;
-        }
-        if (Date.now() - start > 2000) {
-          reject(new Error("Turn 2 message was never delivered"));
-          return;
-        }
-        setTimeout(check, 10);
-      };
-      check();
-    });
+    await waitFor(() => claude.stdinData.some((d) => d.includes("Now do it")), "Turn 2 message delivered");
 
     expect(claude.permissionModeCalls).toEqual([undefined]);
     expect(claude.killed).toBe(false);
@@ -464,7 +424,7 @@ describe("Integration: live steering (docs/140)", () => {
       session_id: "model-switch-session",
       duration_ms: 100,
     });
-    await drainUntil(client, (m) => m.type === "session_status" && (m as AnyMsg).running === false);
+    await client.receiveUntil((m) => m.type === "session_status" && (m as AnyMsg).running === false);
     expect(claude1.killed).toBe(false);
 
     client.send({ type: "set_model", model: "claude-opus-5" });
@@ -494,20 +454,12 @@ describe("Integration: live steering (docs/140)", () => {
       session_id: "model-same-session",
       duration_ms: 100,
     });
-    await drainUntil(client, (m) => m.type === "session_status" && (m as AnyMsg).running === false);
+    await client.receiveUntil((m) => m.type === "session_status" && (m as AnyMsg).running === false);
 
     client.send({ type: "set_model", model: "claude-fable-5-1" });
     client.send({ type: "send_message", text: "Turn two" });
 
-    await new Promise<void>((resolve, reject) => {
-      const start = Date.now();
-      const check = (): void => {
-        if (claude1.stdinData.some((d) => d.includes("Turn two"))) { resolve(); return; }
-        if (Date.now() - start > 2000) { reject(new Error("Turn two was never steered into the resident process")); return; }
-        setTimeout(check, 10);
-      };
-      check();
-    });
+    await waitFor(() => claude1.stdinData.some((d) => d.includes("Turn two")), "Turn two steered into the resident process");
     expect(lastClaude).toBe(claude1);
     expect(claude1.killed).toBe(false);
 
@@ -529,25 +481,11 @@ describe("Integration: live steering (docs/140)", () => {
       session_id: "mode-stable-session",
       duration_ms: 100,
     });
-    await drainUntil(client, (m) => m.type === "session_status" && (m as AnyMsg).running === false);
+    await client.receiveUntil((m) => m.type === "session_status" && (m as AnyMsg).running === false);
 
     client.send({ type: "send_message", text: "Turn two", permissionMode: "plan" });
 
-    await new Promise<void>((resolve, reject) => {
-      const start = Date.now();
-      const check = (): void => {
-        if (claude.stdinData.some((d) => d.includes("Turn two"))) {
-          resolve();
-          return;
-        }
-        if (Date.now() - start > 2000) {
-          reject(new Error("Turn 2 message was never delivered"));
-          return;
-        }
-        setTimeout(check, 10);
-      };
-      check();
-    });
+    await waitFor(() => claude.stdinData.some((d) => d.includes("Turn two")), "Turn 2 message delivered");
 
     expect(claude.permissionModeCalls).toEqual([]);
 
@@ -573,7 +511,7 @@ describe("Integration: live steering (docs/140)", () => {
       session_id: "plan-desync-session",
       duration_ms: 100,
     });
-    await drainUntil(client, (m) => m.type === "session_status" && (m as AnyMsg).running === false);
+    await client.receiveUntil((m) => m.type === "session_status" && (m as AnyMsg).running === false);
 
     runner.appliedPermissionMode = undefined;
 
@@ -588,15 +526,7 @@ describe("Integration: live steering (docs/140)", () => {
 
     client.send({ type: "send_message", text: "Now execute it" });
 
-    await new Promise<void>((resolve, reject) => {
-      const start = Date.now();
-      const check = (): void => {
-        if (claude.stdinData.some((d) => d.includes("Now execute it"))) { resolve(); return; }
-        if (Date.now() - start > 2000) { reject(new Error("Turn 2 message never delivered")); return; }
-        setTimeout(check, 10);
-      };
-      check();
-    });
+    await waitFor(() => claude.stdinData.some((d) => d.includes("Now execute it")), "Turn 2 message delivered");
 
     expect(claude.permissionModeCalls).toEqual([undefined]);
     expect(claude.killed).toBe(false);
@@ -615,7 +545,7 @@ describe("Integration: live steering (docs/140)", () => {
     expect(claude.permissionModeCalls).toEqual([]);
 
     client.send({ type: "send_message", text: "Execute the plan you just described." });
-    const steered = await drainUntil(client, (m) => m.type === "message_steered");
+    const steered = await client.receiveType("message_steered");
     expect(steered).toMatchObject({ type: "message_steered", text: "Execute the plan you just described." });
 
     expect(claude.stdinData).toContain("Execute the plan you just described.");
@@ -650,7 +580,7 @@ describe("Integration: live steering (docs/140)", () => {
     await new Promise((r) => setTimeout(r, 30));
 
     client.send({ type: "send_message", text: "Execute the plan you just described." });
-    const steered = await drainUntil(client, (m) => m.type === "message_steered");
+    const steered = await client.receiveType("message_steered");
     expect(steered).toMatchObject({ type: "message_steered", text: "Execute the plan you just described." });
 
     expect(claude.stdinData).toContain("Execute the plan you just described.");
@@ -670,7 +600,7 @@ describe("Integration: live steering (docs/140)", () => {
     expect(claude.permissionModeCalls).toEqual([]);
 
     client.send({ type: "send_message", text: "Steer me" });
-    const steered = await drainUntil(client, (m) => m.type === "message_steered");
+    const steered = await client.receiveType("message_steered");
     expect(steered).toMatchObject({ type: "message_steered", text: "Steer me" });
 
     expect(claude.stdinData).toContain("Steer me");
@@ -694,7 +624,7 @@ describe("Integration: live steering (docs/140)", () => {
     await waitFor(() => claude.interrupted, "the plan interrupted the turn");
 
     client.send({ type: "send_message", text: "Go ahead" });
-    await drainUntil(client, (m) => m.type === "message_queued");
+    await client.receiveType("message_queued");
     expect(claude.stdinData).not.toContain("Go ahead");
 
     claude.emit("event", { type: "result", subtype: "success", session_id: "plan-reply-session" });
@@ -766,27 +696,11 @@ describe("Integration: live steering (docs/140)", () => {
       },
     });
 
-    let sawSuppressedResult = false;
-    const deadline = Date.now() + 200;
-    while (Date.now() < deadline) {
-      let msg: AnyMsg;
-      try {
-        msg = await client.receive(80);
-      } catch {
-        break;
-      }
-      if (msg.type === "agent_event") {
-        const event = (msg as { event: { type: string; content?: unknown[] } }).event;
-        if (event.type === "agent_tool_result") {
-          const hasId = (event.content ?? []).some((b) => {
-            const id = (b as { tool_use_id?: string }).tool_use_id;
-            return id === "exit-suppress-1";
-          });
-          if (hasId) sawSuppressedResult = true;
-        }
-      }
-    }
-    expect(sawSuppressedResult).toBe(false);
+    const after = await client.drain() as AnyMsg[];
+    expect(after.some((m) =>
+      m.type === "agent_event" && m.event.type === "agent_tool_result"
+      && m.event.content?.some((b: AnyMsg) => b.tool_use_id === "exit-suppress-1"),
+    )).toBe(false);
 
     client.close();
   });
@@ -856,22 +770,14 @@ describe("Integration: live steering (docs/140)", () => {
 
     const runner = (app as any).runnerRegistry.get(client.sessionId);
     expect(runner).toBeTruthy();
-    await new Promise<void>((resolve, reject) => {
-      const start = Date.now();
-      const check = (): void => {
-        if (runner.running && runner.isStreamingActive && runner.getAgent()) { resolve(); return; }
-        if (Date.now() - start > 2000) { reject(new Error("runner never became running+streaming")); return; }
-        setTimeout(check, 10);
-      };
-      check();
-    });
+    await waitFor(() => runner.running && runner.isStreamingActive && runner.getAgent(), "runner running and streaming");
 
     runner.dispatch(testDispatch({
       text: "Programmatic steer",
       messageOrigin: { sessionId: "parent", sessionTitle: "Parent", relation: "parent" },
     }));
 
-    const steered = await drainUntil(client, (m) => m.type === "message_steered");
+    const steered = await client.receiveType("message_steered");
     expect(steered).toMatchObject({ type: "message_steered", text: "Programmatic steer" });
     expect(claude.stdinData.some((input) => input.includes("Programmatic steer"))).toBe(true);
     expect(claude.stdinData.some((input) => input.includes('Agent message from PARENT session "Parent" (parent)'))).toBe(true);
@@ -884,35 +790,19 @@ describe("Integration: live steering (docs/140)", () => {
     const client = await TestClient.connect(port);
     await client.receive();
 
-    const runner = await new Promise<AnyMsg>((resolve, reject) => {
-      const start = Date.now();
-      const check = (): void => {
-        const r = (app as AnyMsg).runnerRegistry.get(client.sessionId);
-        if (r) { resolve(r); return; }
-        if (Date.now() - start > 2000) { reject(new Error("runner was never created on connect")); return; }
-        setTimeout(check, 10);
-      };
-      check();
-    });
+    await waitFor(() => (app as AnyMsg).runnerRegistry.get(client.sessionId), "runner created on connect");
+    const runner = (app as AnyMsg).runnerRegistry.get(client.sessionId);
 
     runner.dispatch(testDispatch({ text: "Build the initial thing" }));
     const claude = await waitForClaude(() => lastClaude);
     expect(claude.lastUseStreaming).toBe(true);
     claude.initSession("dispatched-first-turn-session");
 
-    await new Promise<void>((resolve, reject) => {
-      const start = Date.now();
-      const check = (): void => {
-        if (runner.running && runner.isStreamingActive && runner.getAgent()) { resolve(); return; }
-        if (Date.now() - start > 2000) { reject(new Error("dispatched turn never became running+streaming")); return; }
-        setTimeout(check, 10);
-      };
-      check();
-    });
+    await waitFor(() => runner.running && runner.isStreamingActive && runner.getAgent(), "dispatched turn running and streaming");
 
     runner.dispatch(testDispatch({ text: "Also handle the edge case" }));
 
-    const steered = await drainUntil(client, (m) => m.type === "message_steered");
+    const steered = await client.receiveType("message_steered");
     expect(steered).toMatchObject({ type: "message_steered", text: "Also handle the edge case" });
     expect(claude.stdinData).toContain("Also handle the edge case");
     expect(runner.queueLength).toBe(0);
@@ -930,40 +820,16 @@ describe("Integration: live steering (docs/140)", () => {
     expect(claude1.lastUseStreaming).toBe(true);
 
     const runner = (app as any).runnerRegistry.get(client.sessionId);
-    await new Promise<void>((resolve, reject) => {
-      const start = Date.now();
-      const check = (): void => {
-        if (runner.running && runner.isStreamingActive && runner.getAgent()) { resolve(); return; }
-        if (Date.now() - start > 2000) { reject(new Error("turn 1 never became running+streaming")); return; }
-        setTimeout(check, 10);
-      };
-      check();
-    });
+    await waitFor(() => runner.running && runner.isStreamingActive && runner.getAgent(), "turn 1 running and streaming");
 
     claude1.emit("event", { type: "result", subtype: "success", session_id: "resident-reuse-session" });
-    await new Promise<void>((resolve, reject) => {
-      const start = Date.now();
-      const check = (): void => {
-        if (!runner.running && runner.isStreamingActive && runner.getAgent()) { resolve(); return; }
-        if (Date.now() - start > 2000) { reject(new Error("turn 1 never settled to resident-idle")); return; }
-        setTimeout(check, 10);
-      };
-      check();
-    });
+    await waitFor(() => !runner.running && runner.isStreamingActive && runner.getAgent(), "turn 1 settled to resident-idle");
 
     credentialStore.setLiveSteering(false);
 
     runner.dispatch(testDispatch({ text: "Second turn instruction" }));
 
-    await new Promise<void>((resolve, reject) => {
-      const start = Date.now();
-      const check = (): void => {
-        if (claude1.stdinData.includes("Second turn instruction")) { resolve(); return; }
-        if (Date.now() - start > 2000) { reject(new Error("follow-up was not delivered via sendUserMessage")); return; }
-        setTimeout(check, 10);
-      };
-      check();
-    });
+    await waitFor(() => claude1.stdinData.includes("Second turn instruction"), "follow-up delivered via sendUserMessage");
     expect(lastClaude).toBe(claude1);
     expect(runner.getAgent()).toBe(claude1);
     expect(runner.queueLength).toBe(0);
@@ -981,19 +847,11 @@ describe("Integration: live steering (docs/140)", () => {
     expect(claude1.lastUseStreaming).toBe(true);
 
     const runner = (app as any).runnerRegistry.get(client.sessionId);
-    await new Promise<void>((resolve, reject) => {
-      const start = Date.now();
-      const check = (): void => {
-        if (runner.running && runner.isStreamingActive) { resolve(); return; }
-        if (Date.now() - start > 2000) { reject(new Error("runner never became running+streaming")); return; }
-        setTimeout(check, 10);
-      };
-      check();
-    });
+    await waitFor(() => runner.running && runner.isStreamingActive, "runner running and streaming");
 
     credentialStore.setLiveSteering(false);
     runner.dispatch(testDispatch({ text: "Queued during turn" }));
-    const queued = await drainUntil(client, (m) => m.type === "message_queued");
+    const queued = await client.receiveType("message_queued");
     expect(queued).toMatchObject({ type: "message_queued", text: "Queued during turn" });
 
     claude1.emit("done", 1);
@@ -1018,7 +876,7 @@ describe("Integration: live steering (docs/140)", () => {
 
     client.send({ type: "send_message", text: "Second" });
 
-    const queued = await drainUntil(client, (m) => m.type === "message_queued");
+    const queued = await client.receiveType("message_queued");
     expect(queued).toMatchObject({ type: "message_queued", text: "Second" });
 
     expect(claude.stdinData).not.toContain("Second");

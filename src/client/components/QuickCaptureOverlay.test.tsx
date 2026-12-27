@@ -65,6 +65,10 @@ function repo(url: string, status: RepoInfo["status"] = "ready"): RepoInfo {
   };
 }
 
+function seedOneRepo(url = "https://github.com/acme/app.git") {
+  useRepoStore.setState({ repos: [repo(url)], activeRepoUrl: url });
+}
+
 function openOverlay() {
   useUiStore.setState({ quickCaptureOpen: true, bootstrapLoaded: true });
 }
@@ -113,9 +117,7 @@ describe("QuickCaptureOverlay — Escape", () => {
 describe("QuickCaptureOverlay", () => {
   beforeEach(() => {
 
-    localStorage.removeItem(LAST_QUICK_SESSION_REPO_KEY);
-    localStorage.removeItem("vibe-agent-id");
-    localStorage.removeItem("vibe-model-id");
+    localStorage.clear();
     startQuickSessionMock.mockReset();
     lastMessageInputProps = undefined;
     useUiStore.setState({
@@ -148,7 +150,6 @@ describe("QuickCaptureOverlay", () => {
 
   afterEach(() => {
     cleanup();
-    localStorage.removeItem(LAST_QUICK_SESSION_REPO_KEY);
     vi.restoreAllMocks();
     useUiStore.setState({ quickCaptureOpen: false, bootstrapLoaded: false, toast: null });
     useRepoStore.setState({ repos: [], activeRepoUrl: undefined });
@@ -176,10 +177,7 @@ describe("QuickCaptureOverlay", () => {
 
   it("accepts one once a repo is there", () => {
 
-    useRepoStore.setState({
-      repos: [repo("https://github.com/acme/a.git")],
-      activeRepoUrl: "https://github.com/acme/a.git",
-    });
+    seedOneRepo("https://github.com/acme/a.git");
     openOverlay();
     render(<QuickCaptureOverlay onAddRepo={vi.fn()} />);
 
@@ -241,8 +239,7 @@ describe("QuickCaptureOverlay", () => {
   });
 
   it.each([["plan", "plan"], ["guarded", "guarded"], ["auto", undefined]] as const)("starts the session in the mode the composer shows: %s", (mode, sent) => {
-    const url = "https://github.com/acme/a.git";
-    useRepoStore.setState({ repos: [repo(url)], activeRepoUrl: url });
+    seedOneRepo("https://github.com/acme/a.git");
     useSettingsStore.setState({ permissionMode: mode });
     openOverlay();
     render(<QuickCaptureOverlay onAddRepo={vi.fn()} />);
@@ -254,7 +251,7 @@ describe("QuickCaptureOverlay", () => {
   it("falls back to the current context when the remembered repo is no longer available", () => {
     const currentUrl = "https://github.com/acme/product.git";
     localStorage.setItem(LAST_QUICK_SESSION_REPO_KEY, "https://github.com/acme/removed.git");
-    useRepoStore.setState({ repos: [repo(currentUrl)], activeRepoUrl: currentUrl });
+    seedOneRepo(currentUrl);
     useSessionStore.setState({ sessionId: "s1", sessions: [session("s1", currentUrl)] });
     openOverlay();
 
@@ -327,10 +324,7 @@ describe("QuickCaptureOverlay", () => {
   });
 
   it("delegates to the background start helper and closes immediately, staying on the current session (docs/205)", async () => {
-    useRepoStore.setState({
-      repos: [repo("https://github.com/acme/app.git")],
-      activeRepoUrl: "https://github.com/acme/app.git",
-    });
+    seedOneRepo("https://github.com/acme/app.git");
     useSessionStore.setState({ sessionId: "current", sessions: [session("current", "https://github.com/acme/app.git")] });
     openOverlay();
 
@@ -350,10 +344,7 @@ describe("QuickCaptureOverlay", () => {
   });
 
   it("passes an onCreated callback that notifies onSessionCreated so the app can graduate the URL", () => {
-    useRepoStore.setState({
-      repos: [repo("https://github.com/acme/app.git")],
-      activeRepoUrl: "https://github.com/acme/app.git",
-    });
+    seedOneRepo("https://github.com/acme/app.git");
     const created = session("graduated", "https://github.com/acme/app.git");
     const onSessionCreated = vi.fn();
     openOverlay();
@@ -375,10 +366,7 @@ describe("QuickCaptureOverlay", () => {
         { id: "codex", name: "Codex", installed: true, hasRunnableModels: true, models: ["gpt-6.1-sol", "gpt-6-astra"], supportsReview: true },
       ],
     });
-    useRepoStore.setState({
-      repos: [repo("https://github.com/acme/app.git")],
-      activeRepoUrl: "https://github.com/acme/app.git",
-    });
+    seedOneRepo("https://github.com/acme/app.git");
     openOverlay();
 
     render(<QuickCaptureOverlay onAddRepo={vi.fn()} />);
@@ -395,9 +383,6 @@ describe("QuickCaptureOverlay", () => {
     );
 
     expect(lastMessageInputProps?.activeAgentId).toBe("claude");
-
-    localStorage.removeItem("vibe-agent-id");
-    localStorage.removeItem("vibe-model-id");
   });
 
   it("moves the model onto a picked harness, so the pick is not a no-op", () => {
@@ -410,10 +395,7 @@ describe("QuickCaptureOverlay", () => {
         { id: "codex", name: "Codex", installed: true, hasRunnableModels: true, models: ["gpt-6.1-sol", "gpt-6-astra"], supportsReview: true },
       ],
     });
-    useRepoStore.setState({
-      repos: [repo("https://github.com/acme/app.git")],
-      activeRepoUrl: "https://github.com/acme/app.git",
-    });
+    seedOneRepo();
     openOverlay();
 
     render(<QuickCaptureOverlay onAddRepo={vi.fn()} />);
@@ -427,9 +409,6 @@ describe("QuickCaptureOverlay", () => {
       expect.objectContaining({ agent: "codex", model: "gpt-6.1-sol" }),
       expect.any(Function),
     );
-
-    localStorage.removeItem("vibe-agent-id");
-    localStorage.removeItem("vibe-model-id");
   });
 
   it("keeps the model across a harness switch when the new harness runs it", () => {
@@ -442,10 +421,7 @@ describe("QuickCaptureOverlay", () => {
         { id: "codex", name: "Codex", installed: true, hasRunnableModels: true, models: ["gpt-6.1-sol", "deepseek-v4-flash"], supportsReview: true },
       ],
     });
-    useRepoStore.setState({
-      repos: [repo("https://github.com/acme/app.git")],
-      activeRepoUrl: "https://github.com/acme/app.git",
-    });
+    seedOneRepo();
     openOverlay();
 
     render(<QuickCaptureOverlay onAddRepo={vi.fn()} />);
@@ -457,9 +433,6 @@ describe("QuickCaptureOverlay", () => {
       expect.objectContaining({ agent: "codex", model: "deepseek-v4-flash" }),
       expect.any(Function),
     );
-
-    localStorage.removeItem("vibe-agent-id");
-    localStorage.removeItem("vibe-model-id");
   });
 
   it("creates with the ROLE's model and level, even after the role is taken back off", () => {
@@ -499,10 +472,7 @@ describe("QuickCaptureOverlay", () => {
         { id: "codex", name: "Codex", installed: true, hasRunnableModels: true, models: ["gpt-6.1-sol"], supportsReview: true },
       ],
     });
-    useRepoStore.setState({
-      repos: [repo("https://github.com/acme/app.git")],
-      activeRepoUrl: "https://github.com/acme/app.git",
-    });
+    seedOneRepo();
     openOverlay();
 
     render(<QuickCaptureOverlay onAddRepo={vi.fn()} />);
@@ -516,17 +486,11 @@ describe("QuickCaptureOverlay", () => {
       expect.objectContaining({ agent: "codex", model: "gpt-6.1-sol", reasoning: "low" }),
       expect.any(Function),
     );
-
-    localStorage.removeItem("shipit-role-name");
-    localStorage.removeItem("shipit-reasoning-by-agent");
   });
 
   it("forwards the active agent's saved reasoning seed as the creation param (docs/217)", () => {
     localStorage.setItem("shipit-reasoning-by-agent", JSON.stringify({ claude: "high" }));
-    useRepoStore.setState({
-      repos: [repo("https://github.com/acme/app.git")],
-      activeRepoUrl: "https://github.com/acme/app.git",
-    });
+    seedOneRepo();
     openOverlay();
 
     render(<QuickCaptureOverlay onAddRepo={vi.fn()} />);
@@ -534,15 +498,10 @@ describe("QuickCaptureOverlay", () => {
 
     const callArgs = startQuickSessionMock.mock.calls[0][0] as Record<string, unknown>;
     expect(callArgs.reasoning).toBe("high");
-
-    localStorage.removeItem("shipit-reasoning-by-agent");
   });
 
   it("forwards attached files to the background start helper", () => {
-    useRepoStore.setState({
-      repos: [repo("https://github.com/acme/app.git")],
-      activeRepoUrl: "https://github.com/acme/app.git",
-    });
+    seedOneRepo("https://github.com/acme/app.git");
     openOverlay();
 
     render(<QuickCaptureOverlay onAddRepo={vi.fn()} />);
@@ -563,10 +522,7 @@ describe("QuickCaptureOverlay", () => {
   });
 
   it("auto-merge checkbox defaults off and is not sent when unchecked (docs/175)", async () => {
-    useRepoStore.setState({
-      repos: [repo("https://github.com/acme/app.git")],
-      activeRepoUrl: "https://github.com/acme/app.git",
-    });
+    seedOneRepo();
     openOverlay();
 
     render(<QuickCaptureOverlay onAddRepo={vi.fn()} />);
@@ -580,10 +536,7 @@ describe("QuickCaptureOverlay", () => {
   });
 
   it("sends armAutoMerge:true only when the checkbox is checked, without persisting to localStorage (docs/175 decision #1)", async () => {
-    useRepoStore.setState({
-      repos: [repo("https://github.com/acme/app.git")],
-      activeRepoUrl: "https://github.com/acme/app.git",
-    });
+    seedOneRepo();
     openOverlay();
 
     const setItemSpy = vi.spyOn(Storage.prototype, "setItem");
@@ -609,10 +562,7 @@ describe("QuickCaptureOverlay", () => {
   });
 
   it("resets the auto-merge checkbox to off each time the overlay reopens (docs/175 decision #1)", () => {
-    useRepoStore.setState({
-      repos: [repo("https://github.com/acme/app.git")],
-      activeRepoUrl: "https://github.com/acme/app.git",
-    });
+    seedOneRepo();
     openOverlay();
 
     const { rerender } = render(<QuickCaptureOverlay onAddRepo={vi.fn()} />);

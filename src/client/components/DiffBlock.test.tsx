@@ -5,14 +5,7 @@ import { DiffBlock } from "./DiffBlock.js";
 import { useFileStore } from "../stores/file-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { highlightCode } from "../syntax-highlight.js";
-
-// Normalize highlight.js entities to DOM serialization.
-function asRendered(html: string | null): string | null {
-  if (html === null) return null;
-  const el = document.createElement("code");
-  el.innerHTML = html;
-  return el.innerHTML;
-}
+import { asRendered } from "./highlight.testing.js";
 
 afterEach(() => {
   cleanup();
