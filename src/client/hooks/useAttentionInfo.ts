@@ -162,6 +162,9 @@ export function computeAttentionReason({
     if (!autoFixing) return "CI checks failed";
   }
 
+  // Auto-fix cannot repair this: it works from the logs of a check, and there is none.
+  if (checks?.startupFailures?.length) return "A CI workflow did not start";
+
   // Not inside the CI branch: a CI failure auto-fix is handling must not hide a conflict nobody is.
   if (prState === "open" && mergeable === "conflicting") {
     if (autoResolve?.status === "exhausted") return "Conflict resolution failed after 3 attempts";

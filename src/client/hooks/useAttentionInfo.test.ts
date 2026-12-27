@@ -34,6 +34,18 @@ function status(overrides: Partial<PrStatusSummary> = {}): PrStatusSummary {
 const FAILURE = { state: "failure" as const, total: 3, passed: 1, failed: 2, pending: 0 };
 
 describe("computeAttentionReason", () => {
+  it("reports a workflow that did not start, which neither auto-fix nor a wait resolves", () => {
+    const startupFailures = [{ name: "Labeler", summary: "workflow did not start" }];
+    const green = { state: "success" as const, total: 4, passed: 4, failed: 0, pending: 0, startupFailures };
+    const reason = (over: Partial<AttentionInputs>) => computeAttentionReason(inputs({ status: status(), ...over }));
+    expect(reason({ card: card({ checks: green }) })).toBe("A CI workflow did not start");
+    expect(reason({ card: card({ checks: { ...green, state: "none", total: 0, passed: 0 } }) })).toBe("A CI workflow did not start");
+    expect(reason({ card: card({ checks: { ...FAILURE, startupFailures } }), autoFixEnabled: true })).toBe("A CI workflow did not start");
+    expect(reason({ card: card({ checks: { ...FAILURE, startupFailures } }) })).toBe("CI checks failed");
+    expect(reason({ card: card({ checks: green }), isAgentRunning: true })).toBeNull();
+    expect(reason({ card: card({ checks: green }), status: status({ prState: "merged" }) })).toBeNull();
+  });
+
   it("leaves only \"Waiting for your input\" out while a timer is armed (docs/354-session-timers req 19)", () => {
     expect(computeAttentionReason(inputs())).toBe("Waiting for your input");
     expect(computeAttentionReason(inputs({ timerArmed: true }))).toBeNull();

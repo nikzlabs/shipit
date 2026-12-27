@@ -131,6 +131,11 @@ export interface PrStatusSummary {
     failed: number;
     pending: number;
     failedChecks?: { name: string; summary: string }[];
+    /**
+     * Workflows GitHub refused to start on this head. Shown as failures but kept out of `state` and the
+     * counts, which decide merges and auto-fix: GitHub reports no check for them.
+     */
+    startupFailures?: { name: string; summary: string }[];
     /** Epoch ms: expire synthetic pending-with-zero-checks even while polling is paused. */
     graceUntil?: number;
   };

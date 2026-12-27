@@ -14,7 +14,7 @@ import { usePrStore, useActiveAutoMerge } from "../../stores/pr-store.js";
 import { useGitStore } from "../../stores/git-store.js";
 import { useUiStore } from "../../stores/ui-store.js";
 import type { PrCardState } from "../../stores/pr-store.js";
-import { useCiDisplay, type CiDisplay } from "../../hooks/useCiDisplay.js";
+import { listCiFailures, useCheckRunDisplay, useCiDisplay, type CiDisplay } from "../../hooks/useCiDisplay.js";
 import {
   AutoMergeToggle,
   FixCIButton,
@@ -79,15 +79,16 @@ function ChecksSummary({ display, checks }: { display: CiDisplay; checks: PrCard
     label = display.total === 0 ? "Waiting for CI to start" : `${display.passed}/${display.total} checks complete`;
   }
 
+  const failures = listCiFailures(checks);
   return (
     <div>
       <div className="flex items-center gap-2 text-sm text-(--color-text-secondary)">
         {icon} {label}
       </div>
-      {checks?.failedChecks && checks.failedChecks.length > 0 && (
+      {failures.length > 0 && (
         <ul className="mt-1.5 space-y-1 pl-6">
-          {checks.failedChecks.map((c) => (
-            <li key={c.name} className="text-xs text-(--color-text-secondary)">
+          {failures.map((c) => (
+            <li key={`${c.name}:${c.summary}`} className="text-xs text-(--color-text-secondary)">
               <XCircleIcon size={12} className="inline text-(--color-error)" /> {c.name}
               {c.summary && <span className="text-(--color-text-tertiary)"> — {c.summary}</span>}
             </li>
@@ -131,12 +132,13 @@ export function PrStatusSection({ sessionId, card }: { sessionId: string; card: 
   const autoFixHalt = useAutoFixHalt(sessionId);
   const checks = card.checks ?? (status ? status.checks : undefined);
   const ciDisplay = useCiDisplay(checks);
+  const checkRuns = useCheckRunDisplay(checks);
   const autoFix = card.autoFix;
 
   const autoMerge = useActiveAutoMerge(sessionId);
-  const isCiFailed = ciDisplay.kind === "failure";
-  const isCiPassed = ciDisplay.kind === "success";
-  const isCiNone = ciDisplay.kind === "none";
+  const isCiFailed = checkRuns.kind === "failure";
+  const isCiPassed = checkRuns.kind === "success";
+  const isCiNone = checkRuns.kind === "none";
   const isConflicting = mergeable === "conflicting";
 
   const isReviewBlocked = reviewDecision === "review_required" || reviewDecision === "changes_requested";

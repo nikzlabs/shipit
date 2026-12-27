@@ -10,7 +10,7 @@ import type { PrCardState } from "../../stores/pr-store.js";
 import { useUiStore } from "../../stores/ui-store.js";
 import { useGitStore } from "../../stores/git-store.js";
 import { useCommentStore } from "../../stores/comment-store.js";
-import { useCiDisplay } from "../../hooks/useCiDisplay.js";
+import { useCheckRunDisplay } from "../../hooks/useCiDisplay.js";
 import { Button } from "../ui/button.js";
 import {
   AutoMergeToggle,
@@ -89,7 +89,7 @@ function PendingReviewButton({ sessionId, count }: { sessionId: string; count: n
 function useCanMerge(card: PrCardState, sessionId: string): boolean {
   const mergeable = usePrStore((s) => s.statusBySession[sessionId]?.mergeable);
   const reviewDecision = usePrStore((s) => s.statusBySession[sessionId]?.reviewDecision);
-  const ciDisplay = useCiDisplay(card.checks);
+  const ciDisplay = useCheckRunDisplay(card.checks);
   const isCiPassed = ciDisplay.kind === "success";
   // "unknown" means the poller has not answered yet, and it must not allow a merge.
   const isCiNone = ciDisplay.kind === "none";
@@ -147,7 +147,7 @@ export function PrStatusActions({
   const pendingReviewCount = useCommentStore((s) => s.getCommentCount(sessionId));
   const autoFixHalt = useAutoFixHalt(sessionId);
   const openDiff = useOpenPrDiff(pr?.baseBranch);
-  const ciDisplay = useCiDisplay(card.checks);
+  const ciDisplay = useCheckRunDisplay(card.checks);
   if (!pr) return null;
 
   const autoFix = card.autoFix;

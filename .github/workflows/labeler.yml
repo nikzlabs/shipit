@@ -1,7 +1,8 @@
 name: Pull request labeler
 
 on:
-  pull_request_target:
+  # GitHub blocks pull_request_target in public repositories by default.
+  pull_request:
 
 permissions:
   contents: read
@@ -10,7 +11,7 @@ permissions:
 jobs:
   labeler:
     name: Label PR by changed paths
-    # Do not give pull_request_target write access to external branches.
+    # A fork's token is read-only, so it cannot add labels.
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     steps:

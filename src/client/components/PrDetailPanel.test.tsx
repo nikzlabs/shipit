@@ -119,6 +119,19 @@ describe("PrDetailPanel", () => {
     expect(screen.getByText("lint")).toBeInTheDocument();
   });
 
+  it("names a workflow that did not start and still offers the merge", () => {
+    setCard("s1", {
+      ...openPrCard,
+      checks: { ...openPrCard.checks!, startupFailures: [{ name: "Labeler", summary: "workflow did not start" }] },
+      autoMerge: { enabled: false, mergeMethod: "squash" },
+    });
+    render(<PrDetailPanel sessionId="s1" />);
+    expect(screen.getByText("1 of 4 checks failing")).toBeInTheDocument();
+    expect(screen.getByText("Labeler")).toBeInTheDocument();
+    expect(screen.getByText("Squash and merge")).toBeInTheDocument();
+    expect(screen.queryByText("Fix CI")).toBeNull();
+  });
+
   it("shows a Draft badge and marks a draft PR ready for review", async () => {
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
