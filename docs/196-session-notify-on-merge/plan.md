@@ -544,6 +544,16 @@ the delivery*, above).
   earlier arm of the same parent already reported (req 4); see *Arming again*.
 - **Armed again before the notice was read** → an ordinary arm: the watch has
   ended, and the new watch skips the PR already reported (req 3, req 4).
+- **Armed on a resolved child with nothing left to report** (req 5) →
+  `registerMergeWatch` throws `ResolvedChildWatchError` (409) and writes
+  nothing. "Resolved" is `isChildResolved`, the rule that also refuses
+  `shipit session message`; "nothing left" is `hasPrToReport`, which mirrors
+  `MergeWatchManager.unreportedPrFor`: no PR kept for this arm, no previous
+  merge newer than the reported PR, and no ended PR snapshot other than the
+  reported one. An arm that has one is not refused, because the register-time
+  `checkAndFireNow` reports it at once and the watch ends. An `armed` or
+  `merge-observed` watch answers as before: the check sits after those two
+  branches, so a repeated arm never fails where it succeeded once.
 - **The parent's agent waits for the user's answer** (docs/322) → the short turn
   for the inbox is an automatic turn, so it is not started and nothing is saved
   for later; the user's reply is a turn, and the notice rides it.

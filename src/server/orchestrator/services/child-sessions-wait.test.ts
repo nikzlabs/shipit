@@ -3,9 +3,12 @@ import { EventEmitter } from "node:events";
 import { DatabaseManager } from "../../shared/database.js";
 import { SessionManager } from "../sessions.js";
 import { SessionRunnerRegistry, type SessionRunnerInterface } from "../session-runner.js";
-import { waitForChildIdle, registerMergeWatch } from "./child-sessions.js";
+import { waitForChildIdle, registerMergeWatch, ResolvedChildWatchError } from "./child-sessions.js";
 import { takeSessionHold, type SessionHold } from "../session-hold.js";
 import { ServiceError } from "./types.js";
+import type { PrStatusSummary } from "../../shared/types/github-types.js";
+
+const NO_RUNNERS = { get: () => undefined };
 
 class StubRunner extends EventEmitter {
   running = false;
@@ -224,7 +227,7 @@ describe("registerMergeWatch — arm-time archived guards (docs/196)", () => {
   });
 
   it("arms a watch when both parent and child are active", () => {
-    const res = registerMergeWatch(sessionManager, PARENT, CHILD);
+    const res = registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD);
     expect(res).toMatchObject({ childId: CHILD, state: "armed", alreadyArmed: false });
     expect(sessionManager.getMergeWatch(CHILD)?.state).toBe("armed");
     expect(sessionManager.getMergeWatch(CHILD)?.parentSessionId).toBe(PARENT);
@@ -232,14 +235,14 @@ describe("registerMergeWatch — arm-time archived guards (docs/196)", () => {
 
   it("refuses to arm a watch whose PARENT is archived (would only ever be dropped on fire)", () => {
     sessionManager.archive(PARENT);
-    expect(() => registerMergeWatch(sessionManager, PARENT, CHILD)).toThrow(/Parent session is archived/);
+    expect(() => registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD)).toThrow(/Parent session is archived/);
     expect(sessionManager.getMergeWatch(CHILD)).toBeUndefined();
   });
 
   it("propagates the 400 statusCode for an archived parent", () => {
     sessionManager.archive(PARENT);
     try {
-      registerMergeWatch(sessionManager, PARENT, CHILD);
+      registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD);
       throw new Error("expected registerMergeWatch to throw");
     } catch (err) {
       expect(err).toBeInstanceOf(ServiceError);
@@ -249,7 +252,7 @@ describe("registerMergeWatch — arm-time archived guards (docs/196)", () => {
 
   it("refuses to arm a watch on an archived CHILD", () => {
     sessionManager.archive(CHILD);
-    expect(() => registerMergeWatch(sessionManager, PARENT, CHILD)).toThrow(/Child session is archived/);
+    expect(() => registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD)).toThrow(/Child session is archived/);
   });
 });
 
@@ -267,19 +270,19 @@ describe("registerMergeWatch — arming again (docs/196-session-notify-on-merge)
   });
 
   it("gives every armed watch its own id", () => {
-    registerMergeWatch(sessionManager, PARENT, CHILD);
+    registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD);
     const first = sessionManager.getMergeWatch(CHILD)?.watchId;
     expect(first).toBeTypeOf("string");
 
     sessionManager.setMergeWatch(CHILD, { parentSessionId: PARENT, state: "delivered", registeredAt: "t0" });
-    registerMergeWatch(sessionManager, PARENT, CHILD);
+    registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD);
     expect(sessionManager.getMergeWatch(CHILD)?.watchId).not.toBe(first);
   });
 
   it("an armed watch stays as it is", () => {
-    registerMergeWatch(sessionManager, PARENT, CHILD);
+    registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD);
     const before = sessionManager.getMergeWatch(CHILD);
-    expect(registerMergeWatch(sessionManager, PARENT, CHILD)).toEqual({ childId: CHILD, state: "armed", alreadyArmed: true });
+    expect(registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD)).toEqual({ childId: CHILD, state: "armed", alreadyArmed: true });
     expect(sessionManager.getMergeWatch(CHILD)).toEqual(before);
   });
 
@@ -290,14 +293,14 @@ describe("registerMergeWatch — arming again (docs/196-session-notify-on-merge)
     };
     sessionManager.setMergeWatch(CHILD, delivering);
 
-    expect(registerMergeWatch(sessionManager, PARENT, CHILD)).toEqual({
+    expect(registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD)).toEqual({
       childId: CHILD, state: "merge-observed", alreadyArmed: false, skipsPr: 12,
     });
     const queued = sessionManager.getMergeWatch(CHILD)!;
     expect(queued).toMatchObject(delivering);
     expect(queued.rearmedAt).toBeTypeOf("string");
 
-    expect(registerMergeWatch(sessionManager, PARENT, CHILD)).toMatchObject({
+    expect(registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD)).toMatchObject({
       state: "merge-observed", alreadyArmed: true, skipsPr: 12,
     });
     expect(sessionManager.getMergeWatch(CHILD)).toEqual(queued);
@@ -308,7 +311,7 @@ describe("registerMergeWatch — arming again (docs/196-session-notify-on-merge)
       const reportedPr = { prNumber: 12, outcome: state === "closed-unmerged" ? "closed" as const : "merged" as const };
       sessionManager.setMergeWatch(CHILD, { parentSessionId: PARENT, state, registeredAt: "t0", reportedPr });
 
-      expect(registerMergeWatch(sessionManager, PARENT, CHILD)).toEqual({
+      expect(registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD)).toEqual({
         childId: CHILD, state: "armed", alreadyArmed: false, skipsPr: 12,
       });
       expect(sessionManager.getMergeWatch(CHILD)).toMatchObject({ state: "armed", reportedPr });
@@ -323,7 +326,7 @@ describe("registerMergeWatch — arming again (docs/196-session-notify-on-merge)
       parentSessionId: PARENT, state: "delivered", registeredAt: "t0",
       reportedPr: { prNumber: 12, outcome: "merged" }, unreportedPrs: kept,
     });
-    registerMergeWatch(sessionManager, PARENT, CHILD);
+    registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD);
     expect(sessionManager.getMergeWatch(CHILD)).toMatchObject({ state: "armed", unreportedPrs: kept });
   });
 
@@ -332,7 +335,7 @@ describe("registerMergeWatch — arming again (docs/196-session-notify-on-merge)
     sessionManager.setMergeWatch(CHILD, {
       parentSessionId: PARENT, state: "delivery-failed", registeredAt: "t0", mergedPr: MERGED_PR, unreportedPrs: [later],
     });
-    expect(registerMergeWatch(sessionManager, PARENT, CHILD)).toEqual({ childId: CHILD, state: "armed", alreadyArmed: false });
+    expect(registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD)).toEqual({ childId: CHILD, state: "armed", alreadyArmed: false });
     const armed = sessionManager.getMergeWatch(CHILD);
     expect(armed?.reportedPr).toBeUndefined();
     expect(armed?.unreportedPrs).toEqual([{ outcome: "merged", ...MERGED_PR }, later]);
@@ -345,7 +348,7 @@ describe("registerMergeWatch — arming again (docs/196-session-notify-on-merge)
     sessionManager.setMergeWatch(CHILD, {
       parentSessionId: PARENT, state: "delivery-failed", registeredAt: "t0", mergedPr: MERGED_PR, unreportedPrs: kept,
     });
-    registerMergeWatch(sessionManager, PARENT, CHILD);
+    registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD);
     expect(sessionManager.getMergeWatch(CHILD)?.unreportedPrs?.map((p) => p.prNumber))
       .toEqual([12, ...kept.map((p) => p.prNumber)]);
   });
@@ -356,12 +359,12 @@ describe("registerMergeWatch — arming again (docs/196-session-notify-on-merge)
       sessionManager.setMergeWatch(CHILD, {
         parentSessionId: PARENT, state: "merge-observed", registeredAt: "t0", mergedPr: MERGED_PR,
       });
-      registerMergeWatch(sessionManager, PARENT, CHILD);
-      registerMergeWatch(sessionManager, PARENT, CHILD);
+      registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD);
+      registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD);
       sessionManager.setMergeWatch(CHILD, {
         parentSessionId: PARENT, state: "delivered", registeredAt: "t0", reportedPr: { prNumber: 12, outcome: "merged" },
       });
-      registerMergeWatch(sessionManager, PARENT, CHILD);
+      registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD);
 
       const lines = log.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("[merge-watch]"));
       expect(lines).toHaveLength(3);
@@ -371,6 +374,97 @@ describe("registerMergeWatch — arming again (docs/196-session-notify-on-merge)
     } finally {
       log.mockRestore();
     }
+  });
+});
+
+describe("registerMergeWatch — a resolved child (docs/196-session-notify-on-merge req 5)", () => {
+  let sessionManager: SessionManager;
+  const PARENT = "parent_1";
+  const CHILD = "child_1";
+
+  function prStatus(prState: "open" | "merged"): PrStatusSummary {
+    return {
+      sessionId: CHILD, prNumber: 12, prUrl: "https://github.com/o/r/pull/12", prTitle: "Step", prBody: "",
+      prState, baseBranch: "main", headBranch: "b", insertions: 1, deletions: 0,
+      checks: { state: "none", total: 0, passed: 0, failed: 0, pending: 0 },
+      mergeable: "mergeable", reviewDecision: "none", autoMergeEnabled: false,
+    };
+  }
+
+  function resolveChild(): void {
+    sessionManager.setPrStatus(CHILD, prStatus("merged"));
+    sessionManager.markMerged(CHILD);
+  }
+
+  beforeEach(() => {
+    sessionManager = new SessionManager(new DatabaseManager(":memory:"));
+    sessionManager.track(PARENT, "Parent", "/tmp/parent");
+    sessionManager.track(CHILD, "Child", "/tmp/child");
+    sessionManager.setParentSession(CHILD, PARENT);
+  });
+
+  it("refuses with a 409 and writes nothing when its last PR was already reported", () => {
+    resolveChild();
+    const delivered = {
+      parentSessionId: PARENT, state: "delivered" as const, registeredAt: "t0",
+      reportedPr: { prNumber: 12, outcome: "merged" as const },
+    };
+    sessionManager.setMergeWatch(CHILD, delivered);
+
+    let error: unknown;
+    try {
+      registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD);
+    } catch (err) {
+      error = err;
+    }
+    expect(error).toBeInstanceOf(ResolvedChildWatchError);
+    expect((error as ServiceError).statusCode).toBe(409);
+    expect((error as Error).message).toContain("#12, merged");
+    expect((error as Error).message).toContain("propose_session_message");
+    expect(sessionManager.getMergeWatch(CHILD)).toEqual(delivered);
+    expect(sessionManager.armedChildWatches(PARENT)).toEqual([]);
+  });
+
+  it("refuses after the user disarmed the watch", () => {
+    resolveChild();
+    sessionManager.setMergeWatch(CHILD, { parentSessionId: PARENT, state: "cancelled", registeredAt: "t0" });
+    expect(() => registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD)).toThrow(ResolvedChildWatchError);
+    // The parent was never told of #12: the disarm only stopped it from being told.
+    expect(() => registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD)).not.toThrow(/already told/);
+  });
+
+  it("arms when the parent was never told of the PR, so the arm reports it at once", () => {
+    resolveChild();
+    expect(registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD)).toMatchObject({ state: "armed", alreadyArmed: false });
+  });
+
+  it("arms when the ended watch kept a later PR for this arm", () => {
+    resolveChild();
+    sessionManager.setMergeWatch(CHILD, {
+      parentSessionId: PARENT, state: "delivered", registeredAt: "t0", reportedPr: { prNumber: 11, outcome: "merged" },
+      unreportedPrs: [{ outcome: "merged", prNumber: 12, prUrl: "https://github.com/o/r/pull/12", prTitle: "Step", branch: "b" }],
+    });
+    expect(registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD).state).toBe("armed");
+  });
+
+  it("answers an armed watch as before", () => {
+    registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD);
+    resolveChild();
+    expect(registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD)).toMatchObject({ state: "armed", alreadyArmed: true });
+  });
+
+  it("arms on a child whose agent is working again", () => {
+    resolveChild();
+    sessionManager.setMergeWatch(CHILD, {
+      parentSessionId: PARENT, state: "delivered", registeredAt: "t0", reportedPr: { prNumber: 12, outcome: "merged" },
+    });
+    const working = { get: () => ({ running: true, backgroundWorkDescriptions: [] }) as unknown as SessionRunnerInterface };
+    expect(registerMergeWatch(sessionManager, working, PARENT, CHILD).state).toBe("armed");
+  });
+
+  it("arms on a child with an open PR", () => {
+    sessionManager.setPrStatus(CHILD, prStatus("open"));
+    expect(registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD).state).toBe("armed");
   });
 });
 
@@ -393,7 +487,7 @@ describe("registerMergeWatch — a child that holds its own self-watch (docs/239
   it("arms beside a live self-watch and leaves that watch as it was", () => {
     sessionManager.setSelfMergeWatch(CHILD, SELF_WATCH);
 
-    const res = registerMergeWatch(sessionManager, PARENT, CHILD);
+    const res = registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD);
 
     expect(res).toMatchObject({ childId: CHILD, state: "armed", alreadyArmed: false });
     expect(sessionManager.getMergeWatch(CHILD)).toMatchObject({ parentSessionId: PARENT, state: "armed" });
@@ -409,12 +503,12 @@ describe("registerMergeWatch — a child that holds its own self-watch (docs/239
     };
     sessionManager.setSelfMergeWatch(CHILD, delivering);
 
-    registerMergeWatch(sessionManager, PARENT, CHILD);
-    expect(registerMergeWatch(sessionManager, PARENT, CHILD).alreadyArmed).toBe(true);
+    registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD);
+    expect(registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD).alreadyArmed).toBe(true);
     sessionManager.setMergeWatch(CHILD, {
       parentSessionId: PARENT, state: "delivered", registeredAt: "t0", deliveredAt: "t2",
     });
-    expect(registerMergeWatch(sessionManager, PARENT, CHILD).alreadyArmed).toBe(false);
+    expect(registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD).alreadyArmed).toBe(false);
 
     expect(sessionManager.getSelfMergeWatch(CHILD)).toEqual(delivering);
   });
@@ -423,8 +517,8 @@ describe("registerMergeWatch — a child that holds its own self-watch (docs/239
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     try {
       sessionManager.setSelfMergeWatch(CHILD, SELF_WATCH);
-      registerMergeWatch(sessionManager, PARENT, CHILD);
-      registerMergeWatch(sessionManager, PARENT, CHILD);
+      registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD);
+      registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD);
       const lines = log.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("[merge-watch]"));
       expect(lines).toHaveLength(2);
       for (const line of lines) {

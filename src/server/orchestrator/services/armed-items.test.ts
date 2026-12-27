@@ -16,6 +16,8 @@ import {
   cancelSessionTimer, disarmAllSessionTimers, readSessionTimers, setSessionTimer, timerTitle, type SessionTimersDeps,
 } from "./session-timers.js";
 
+const NO_RUNNERS = { get: () => undefined };
+
 const S = "s1";
 const CHILD = "c1";
 const REPO = "github:acme/shipit";
@@ -78,7 +80,7 @@ describe("what the agent armed (docs/354-session-timers)", () => {
     sessionManager.setSelfMergeWatch(S, {
       parentSessionId: S, kind: "self", watchId: "w-self", prNumber: 41, state: "armed", registeredAt: NOW.toISOString(),
     });
-    registerMergeWatch(sessionManager, S, CHILD);
+    registerMergeWatch(sessionManager, NO_RUNNERS, S, CHILD);
     claims.arm({ sessionId: S, repoId: REPO, prNumber: 41, expectedSha: "sha", method: "squash" });
     setSessionTimer(service, S, { in: "2h", note: "Second." });
     setSessionTimer(service, S, { in: "45m", note: "Check the staging deploy. If it is healthy, run the tests." });
@@ -189,7 +191,7 @@ describe("what the agent armed (docs/354-session-timers)", () => {
   describe("a disarmed watch on a child", () => {
     const disarmChild = () => armed.disarm(S, "child-merge", armed.list(S)[0].id);
 
-    beforeEach(() => registerMergeWatch(sessionManager, S, CHILD));
+    beforeEach(() => registerMergeWatch(sessionManager, NO_RUNNERS, S, CHILD));
 
     it.each([
       ["its saved status", () => sessionManager.setPrStatus(CHILD, status(7, "merged"))],
@@ -202,7 +204,7 @@ describe("what the agent armed (docs/354-session-timers)", () => {
       remember();
       expect(inbox.store.unread(S)).toEqual([]);
 
-      registerMergeWatch(sessionManager, S, CHILD);
+      registerMergeWatch(sessionManager, NO_RUNNERS, S, CHILD);
       await manager.checkAndFireNow(CHILD);
       expect(inbox.store.unread(S)).toEqual([]);
       expect(armed.list(S)).toHaveLength(1);
@@ -214,7 +216,7 @@ describe("what the agent armed (docs/354-session-timers)", () => {
     it("is not told of a pull request that ended before that arm and that ShipIt learns of later", async () => {
       disarmChild();
       vi.setSystemTime(NOW.getTime() + 60_000);
-      registerMergeWatch(sessionManager, S, CHILD);
+      registerMergeWatch(sessionManager, NO_RUNNERS, S, CHILD);
       await manager.handleChildPrTerminal({ ...ended(7, "merged"), endedAt: new Date(NOW.getTime() + 30_000).toISOString() });
       expect(inbox.store.unread(S)).toEqual([]);
       expect(armed.list(S)).toHaveLength(1);
@@ -226,7 +228,7 @@ describe("what the agent armed (docs/354-session-timers)", () => {
     it("still knows when that pull request ended after a restart of ShipIt between the two", async () => {
       disarmChild();
       vi.setSystemTime(NOW.getTime() + 60_000);
-      registerMergeWatch(sessionManager, S, CHILD);
+      registerMergeWatch(sessionManager, NO_RUNNERS, S, CHILD);
       sessionManager.setPrStatus(CHILD, { ...status(7, "merged"), prEndedAt: new Date(NOW.getTime() + 30_000).toISOString() });
       await manager.reconcilePending();
       expect(inbox.store.unread(S)).toEqual([]);
@@ -236,7 +238,7 @@ describe("what the agent armed (docs/354-session-timers)", () => {
     it("is told of one that ended in the second of that arm, which GitHub rounds down", async () => {
       disarmChild();
       vi.setSystemTime(NOW.getTime() + 60_200);
-      registerMergeWatch(sessionManager, S, CHILD);
+      registerMergeWatch(sessionManager, NO_RUNNERS, S, CHILD);
       await manager.handleChildPrTerminal({ ...ended(7, "merged"), endedAt: new Date(NOW.getTime() + 60_000).toISOString() });
       expect(inbox.store.unread(S)).toHaveLength(1);
     });
@@ -245,11 +247,49 @@ describe("what the agent armed (docs/354-session-timers)", () => {
       await manager.handleChildPrTerminal(ended(7, "merged"));
       sessionManager.setPrStatus(CHILD, status(7, "merged"));
       expect(inbox.store.takeUnread(S)).toHaveLength(1);
-      registerMergeWatch(sessionManager, S, CHILD);
+      registerMergeWatch(sessionManager, NO_RUNNERS, S, CHILD);
       disarmChild();
-      registerMergeWatch(sessionManager, S, CHILD);
+      registerMergeWatch(sessionManager, NO_RUNNERS, S, CHILD);
       await manager.checkAndFireNow(CHILD);
       expect(inbox.store.unread(S)).toEqual([]);
+    });
+  });
+
+  describe("an arm on a resolved child (docs/196-session-notify-on-merge req 5)", () => {
+    beforeEach(() => {
+      sessionManager.setPrStatus(CHILD, status(7, "merged"));
+      sessionManager.markMerged(CHILD);
+    });
+
+    it("is refused once the parent was told of its last pull request, and lists nothing", async () => {
+      registerMergeWatch(sessionManager, NO_RUNNERS, S, CHILD);
+      await manager.checkAndFireNow(CHILD);
+      expect(inbox.store.takeUnread(S)).toHaveLength(1);
+
+      expect(() => registerMergeWatch(sessionManager, NO_RUNNERS, S, CHILD)).toThrow(/#7, merged.*already told/);
+      expect(armed.list(S)).toEqual([]);
+    });
+
+    it("reports at once a pull request the parent was not told of, and lists nothing after", async () => {
+      registerMergeWatch(sessionManager, NO_RUNNERS, S, CHILD);
+      await manager.checkAndFireNow(CHILD);
+      expect(inbox.store.unread(S).map((m) => m.body)).toEqual([expect.stringContaining("Child PR #7 merged")]);
+      expect(armed.list(S)).toEqual([]);
+    });
+
+    it("is refused on a first arm that only the child's previous merge could report, which an arm does not", () => {
+      sessionManager.setPrStatus(CHILD, null);
+      dbManager.db
+        .prepare("UPDATE sessions SET previous_merged_pr = ? WHERE id = ?")
+        .run(JSON.stringify({ number: 7, url: "u", title: "t", baseBranch: "main" }), CHILD);
+      let message = "";
+      try {
+        registerMergeWatch(sessionManager, NO_RUNNERS, S, CHILD);
+      } catch (err) {
+        message = (err as Error).message;
+      }
+      expect(message).toContain("#7, merged after its last turn, so there is nothing to watch");
+      expect(armed.list(S)).toEqual([]);
     });
   });
 

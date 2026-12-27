@@ -542,6 +542,7 @@ export async function registerSessionSpawnRoutes(
       try {
         const result = registerMergeWatch(
           sessionManager,
+          deps.runnerRegistry,
           request.params.parentId,
           request.params.childId,
         );

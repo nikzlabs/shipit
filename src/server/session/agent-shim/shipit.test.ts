@@ -1749,6 +1749,15 @@ describe("shipit session notify-on-merge <child> (docs/196-session-notify-on-mer
     );
   });
 
+  it("req 5: a refused arm on a resolved child fails with the server's message", async () => {
+    const { run } = makeRunner();
+    const error = "Child is resolved; no watch was armed. Its last pull request, #12, merged after its last turn";
+    const out = await run(["session", "notify-on-merge", "ses_child"], { [ROUTE]: { status: 409, body: { error } } });
+    expect(out.exitCode).not.toBe(0);
+    expect(out.stderr).toContain(error);
+    expect(out.stdout).not.toContain("armed\n");
+  });
+
   it("--json passes the response through", async () => {
     const { run } = makeRunner();
     const body = { armed: true, state: "armed", alreadyArmed: false, skipsPr: 12 };

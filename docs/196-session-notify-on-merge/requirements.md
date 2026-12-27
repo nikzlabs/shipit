@@ -21,6 +21,14 @@ that behaviour which the rework builds on.
 4. An arm that the parent makes after it was told about a pull request does not tell it
    again about that same pull request.
 
+5. An arm on a resolved child (its pull request merged or closed after its last turn, and
+   no agent works there) is refused when the arm has no pull request to tell the parent
+   about at once, for example because the parent was already told about that pull
+   request. Nothing is armed, the command fails, and its message says that the child is
+   resolved, names the pull request when ShipIt knows its number, and says how to give the child more work. This narrows
+   requirement 3 for a resolved child: such an arm is refused, not kept for a next pull
+   request.
+
 ## Resolved questions
 
 - 2026-10-10 — Requirements 2 to 4. PR #3136 measured two faults and recorded them in
@@ -43,3 +51,8 @@ that behaviour which the rework builds on.
   delivery that takes time, so the requirement now names the time before the parent reads
   the notice. Its purpose did not change: an arm is not lost, and it is for the next pull
   request.
+- 2026-12-27 — Requirement 5. On 2026-12-26 a parent armed again on a resolved child after
+  the notice about PR #3292; the watch stayed armed for a day until the user asked why. The
+  operator's decision, passed on by the Ops session that diagnosed it: "Refuse the arm, do
+  not just warn." An arm that still has an unreported pull request to tell about is not
+  refused, because it tells the parent at once.

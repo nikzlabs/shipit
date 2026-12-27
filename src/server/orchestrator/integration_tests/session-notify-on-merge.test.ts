@@ -486,32 +486,28 @@ describe("Integration: notify-on-merge watch (docs/196)", () => {
       await waitFor(() => reportedPr(childId)?.prNumber === 7, 15_000, "PR #7 reported");
       await waitFor(() => spawnedAgents.some(isInboxTurn), 15_000, "the turn that tells the parent");
 
-      // req 3 — the parent's agent arms again in the turn in which it reads the notice.
+      // req 5 — the child is resolved and PR #7 was reported, so an arm in the turn that reads
+      // the notice is refused and writes nothing.
       expect(await inbox(parentId)).toEqual([mergeNotice(7)]);
       const during = await armWatch(parentId, childId);
-      expect(during.json()).toMatchObject({ armed: true, state: "armed", alreadyArmed: false, skipsPr: 7 });
+      expect(during.statusCode).toBe(409);
+      expect(during.json().error).toContain("#7, merged");
       spawnedAgents.find(isInboxTurn)!.finish("parent-inbox-7");
-      expect(reportedPr(childId)).toEqual({ prNumber: 7, outcome: "merged" });
-
-      // req 4 — the child's stored state still names PR #7: as its PR snapshot, or as its previous
-      // merge when its own post-turn flow re-armed first. Neither that arm nor a new one reports it again.
-      expect((await armWatch(parentId, childId)).json()).toMatchObject({ state: "armed", alreadyArmed: true, skipsPr: 7 });
+      expect(sessionManager.getMergeWatch(childId)).toMatchObject({ state: "delivered", reportedPr: { prNumber: 7, outcome: "merged" } });
       await settle();
       expect(await inbox(parentId, true)).toHaveLength(1);
       expect((await parentCards(parentId)).map((c) => c.prNumber)).toEqual([7]);
 
-      // req 2 — the child continues (its snapshot is cleared) and its next PR merges.
+      // req 2 — the child continues (its snapshot is cleared) and its next PR merges. The ended
+      // watch keeps it for the next arm.
       app.prStatusPoller!.reArm(childId, 7);
       await mergeSeenByPoller(childId, 8);
-      await waitFor(() => reportedPr(childId)?.prNumber === 8, 15_000, "PR #8 reported");
-      expect(sessionManager.getMergeWatch(childId)?.state).toBe("delivered");
-      expect(await inbox(parentId)).toEqual([mergeNotice(8)]);
+      await waitFor(() => sessionManager.getMergeWatch(childId)?.unreportedPrs?.[0]?.prNumber === 8, 15_000, "PR #8 kept");
 
-      // req 4 — an arm in a later turn, after the notice.
-      expect((await armWatch(parentId, childId)).json()).toMatchObject({ state: "armed", alreadyArmed: false, skipsPr: 8 });
-      await settle();
-      expect(await inbox(parentId, true)).toHaveLength(2);
-      expect(sessionManager.getMergeWatch(childId)?.state).toBe("armed");
+      // req 4 — that arm reports PR #8 at once, and not PR #7 again.
+      expect((await armWatch(parentId, childId)).json()).toMatchObject({ state: "armed", alreadyArmed: false, skipsPr: 7 });
+      await waitFor(() => reportedPr(childId)?.prNumber === 8, 15_000, "PR #8 reported");
+      expect(await inbox(parentId)).toEqual([mergeNotice(8)]);
       expect((await parentCards(parentId)).map((c) => c.prNumber)).toEqual([7, 8]);
       // End the turns that are still running, so the app closes with nothing in flight.
       for (const a of spawnedAgents) if (a.runCalled) a.finish("done");
