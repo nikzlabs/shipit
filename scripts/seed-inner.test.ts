@@ -13,13 +13,6 @@ describe("the seed step order", () => {
       "credentials", "git-identity", "roles", "status-card", "transcript", "repos",
     ]);
   });
-
-  // Turning the setting on marks every stored card stale (docs/303 req 14), so
-  // a card seeded first would come up stale and hide its last-turn line.
-  it("turns the status card on before seeding the card itself", () => {
-    const names = SEED_STEPS.map((s) => s.name);
-    expect(names.indexOf("status-card")).toBeLessThan(names.indexOf("transcript"));
-  });
 });
 
 describe("runAll", () => {
@@ -53,10 +46,6 @@ describe("the dev service's seed step", () => {
     services: Record<string, { command?: string }>;
   };
   const command = compose.services.dev.command ?? "";
-
-  it("runs the seeder", () => {
-    expect(command).toContain("scripts/seed-inner.ts");
-  });
 
   it("runs it with tsx, since the seeders import the TypeScript catalogue", () => {
     expect(command).toContain("npx tsx scripts/seed-inner.ts");

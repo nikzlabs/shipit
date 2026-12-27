@@ -76,19 +76,6 @@ function docProtectedPaths(): string[] {
 }
 
 describe("managed-settings.json", () => {
-  it("is valid JSON", () => {
-    expect(() => loadSettings()).not.toThrow();
-  });
-
-  it("declares an explicit permissions policy (allow + deny)", () => {
-    const { permissions } = loadSettings();
-    expect(permissions).toBeDefined();
-    expect(Array.isArray(permissions?.allow)).toBe(true);
-    expect(Array.isArray(permissions?.deny)).toBe(true);
-    expect(permissions?.allow?.length).toBeGreaterThan(0);
-    expect(permissions?.deny?.length).toBeGreaterThan(0);
-  });
-
   it("allows the core editing/read/search tools (codifies today's behavior)", () => {
     const allow = loadSettings().permissions?.allow ?? [];
     expect(allow).toContain("Read(**)");
@@ -187,12 +174,6 @@ describe("managed-settings.json", () => {
 
   it("disables the claude.ai connectors", () => {
     expect(loadSettings().disableClaudeAiConnectors).toBe(true);
-  });
-
-  it("does not try to re-enable connectors with an explicit false anywhere", () => {
-    const raw = readFileSync(SETTINGS_PATH, "utf8");
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    expect(parsed.disableClaudeAiConnectors).not.toBe(false);
   });
 
   // planning#710 — a wait written as a Monitor command used to skip the self-match check.

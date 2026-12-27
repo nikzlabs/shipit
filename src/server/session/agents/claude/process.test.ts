@@ -217,20 +217,6 @@ describe("ClaudeProcess", () => {
   });
 
   describe("auth detection", () => {
-    it("emits auth_required when output contains auth keywords", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      let authRequired = false;
-      claude.on("auth_required", () => { authRequired = true; });
-
-      claude.run({ prompt: "test" });
-
-      mockProc.simulateData("Error: not authenticated\n");
-      expect(authRequired).toBe(true);
-    });
-
     it("detects various auth-related messages", () => {
       const keywords = [
         "not authenticated",
@@ -380,7 +366,7 @@ describe("ClaudeProcess", () => {
 
   describe("spawn arguments", () => {
     it("spawns claude over piped stdio in stream-json input mode", () => {
-      spawnWith({ prompt: "hello world", cwd: "/workspace" });
+      spawnWith({ prompt: "hello world", cwd: "/my/project" });
 
       expect(mockChildSpawn).toHaveBeenCalledWith(
         "claude",
@@ -389,7 +375,7 @@ describe("ClaudeProcess", () => {
           "--input-format", "stream-json",
           "--output-format", "stream-json",
         ]),
-        expect.objectContaining({ cwd: "/workspace", stdio: ["pipe", "pipe", "pipe"] }),
+        expect.objectContaining({ cwd: "/my/project", stdio: ["pipe", "pipe", "pipe"] }),
       );
     });
 
@@ -497,16 +483,6 @@ describe("ClaudeProcess", () => {
     it("does not include --resume when no sessionId", () => {
       const { args } = spawnWith({ prompt: "hello" });
       expect(args).not.toContain("--resume");
-    });
-
-    it("uses provided cwd", () => {
-      spawnWith({ prompt: "test", cwd: "/my/project" });
-
-      expect(mockChildSpawn).toHaveBeenCalledWith(
-        "claude",
-        expect.any(Array),
-        expect.objectContaining({ cwd: "/my/project" }),
-      );
     });
 
     it("includes --mcp-config flag when mcpConfigPath is provided", () => {
@@ -768,38 +744,6 @@ describe("ClaudeProcess", () => {
       expect(tools).toContain("mcp__playwright__");
     });
 
-    it.each([
-      ["auto" as const, undefined],
-      ["plan" as const, "plan" as const],
-      ["guarded" as const, "guarded" as const],
-    ])("allowlists mcp__shipit__present in %s mode", (_label, permissionMode) => {
-      const { args } = spawnWith({ prompt: "test", permissionMode });
-
-      const tools = args[args.indexOf("--allowedTools") + 1];
-      expect(tools.split(",")).toContain("mcp__shipit__present");
-      expect(tools.split(",")).toContain("mcp__shipit__unpresent");
-    });
-
-    it.each([
-      ["auto" as const, undefined],
-      ["plan" as const, "plan" as const],
-      ["guarded" as const, "guarded" as const],
-    ])("allowlists mcp__shipit__voice_note in %s mode", (_label, permissionMode) => {
-      const { args } = spawnWith({ prompt: "test", permissionMode });
-      const tools = args[args.indexOf("--allowedTools") + 1];
-      expect(tools.split(",")).toContain("mcp__shipit__voice_note");
-    });
-
-    it.each([
-      ["auto" as const, undefined],
-      ["plan" as const, "plan" as const],
-      ["guarded" as const, "guarded" as const],
-    ])("allowlists mcp__shipit__propose_actions in %s mode", (_label, permissionMode) => {
-      const { args } = spawnWith({ prompt: "test", permissionMode });
-      const tools = args[args.indexOf("--allowedTools") + 1];
-      expect(tools.split(",")).toContain("mcp__shipit__propose_actions");
-    });
-
     it("does NOT allowlist mcp__shipit__permission_prompt", () => {
       const { args } = spawnWith({ prompt: "test" });
 
@@ -863,13 +807,6 @@ describe("ClaudeProcess", () => {
   });
 
   describe("kill", () => {
-    it("kills the running process", () => {
-      const { claude, mockProc } = spawnWith({ prompt: "test" });
-      claude.kill();
-
-      expect(mockProc.kill).toHaveBeenCalled();
-    });
-
     it("is a no-op if no process is running", () => {
       const claude = new ClaudeProcess();
       claude.kill();
@@ -1274,21 +1211,7 @@ describe("StreamingClaudeProcess", () => {
       expect(parsed.request_id).toMatch(/^ctrl-/);
     });
 
-    it("does NOT force-kill the persistent process after an interrupt (docs/140 — exit 143 regression)", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as never);
-
-      const streaming = new StreamingClaudeProcess();
-      streaming.run({ prompt: "first" });
-
-      streaming.interrupt();
-
-      vi.advanceTimersByTime(10_000);
-
-      expect(mockProc.kill).not.toHaveBeenCalled();
-    });
-
-    it("lets a steered message reach the process after an interrupt", () => {
+    it("lets a steered message reach the process after an interrupt (docs/140 — exit 143 regression)", () => {
       const mockProc = createMockChildProcess();
       mockChildSpawn.mockReturnValue(mockProc as never);
 

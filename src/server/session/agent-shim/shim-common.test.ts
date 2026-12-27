@@ -150,11 +150,6 @@ describe("readStdin", () => {
     const stalled = new Readable({ read() {} }) as unknown as NodeJS.ReadStream;
     await expect(readStdin(stalled, 20)).rejects.toThrow("no input received on stdin");
   });
-
-  it("resolves with content once stdin reaches EOF", async () => {
-    const result = await readStdin(pipedStdin("hello world"), 1000);
-    expect(result).toBe("hello world");
-  });
 });
 
 

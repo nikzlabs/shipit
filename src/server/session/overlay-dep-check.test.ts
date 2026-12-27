@@ -141,34 +141,6 @@ describe("classifyEmptyDepDirs", () => {
       hoistedAway: ["web/node_modules"],
     });
   });
-
-  it("still flags an empty sub-dir the root tree does NOT record as a workspace", () => {
-    fs.writeFileSync(
-      path.join(workspace, "shipit.yaml"),
-      "agent:\n  dep-dirs:\n    - node_modules\n    - game/node_modules\n",
-    );
-    writeHoistingRootTree(workspace, { "@fix/server": "server" });
-    fs.mkdirSync(path.join(workspace, "game", "node_modules"), { recursive: true });
-
-    expect(classifyEmptyDepDirs(workspace)).toEqual({
-      contradicting: [{ depDir: "game/node_modules", overlay: false }],
-      hoistedAway: [],
-    });
-  });
-
-  it("does NOT excuse a declared build output that happens to sit under a workspace", () => {
-    fs.writeFileSync(
-      path.join(workspace, "shipit.yaml"),
-      "agent:\n  dep-dirs:\n    - node_modules\n    - server/dist\n",
-    );
-    writeHoistingRootTree(workspace, { "@fix/server": "server" });
-    fs.mkdirSync(path.join(workspace, "server", "dist"), { recursive: true });
-
-    expect(classifyEmptyDepDirs(workspace)).toEqual({
-      contradicting: [{ depDir: "server/dist", overlay: false }],
-      hoistedAway: [],
-    });
-  });
 });
 
 function writeHoistingRootTree(

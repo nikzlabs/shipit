@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { safeDepDirRelpath, depSnapshotTarArgs, createDepSnapshotTar } from "./dep-snapshot.js";
+import { safeDepDirRelpath, createDepSnapshotTar } from "./dep-snapshot.js";
 
 describe("safeDepDirRelpath", () => {
   it("accepts and normalizes safe relative subpaths", () => {
@@ -21,14 +21,6 @@ describe("safeDepDirRelpath", () => {
     expect(safeDepDirRelpath("..")).toBeNull();
     expect(safeDepDirRelpath("../escape")).toBeNull();
     expect(safeDepDirRelpath("packages/../../etc")).toBeNull();
-  });
-});
-
-describe("depSnapshotTarArgs", () => {
-  it("tars the dep dir's CONTENTS (-C <root>/<depDir> .)", () => {
-    expect(depSnapshotTarArgs("/workspace", "node_modules")).toEqual([
-      "-c", "-f", "-", "-C", path.join("/workspace", "node_modules"), ".",
-    ]);
   });
 });
 

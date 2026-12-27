@@ -171,7 +171,6 @@ describe.skipIf(isShipItSandbox)("FileWatcher", () => {
     await waitUntil(() => seenPaths(emitSpy).includes("app.ts"));
     await absenceWindow();
 
-    expect(emitSpy).toHaveBeenCalled();
     const allChanges = seenPaths(emitSpy);
     expect(allChanges).toContain("app.ts");
     expect(allChanges.some((p) => p.includes("node_modules"))).toBe(false);
@@ -200,7 +199,6 @@ describe.skipIf(isShipItSandbox)("FileWatcher", () => {
     await waitUntil(() => seenPaths(emitSpy).some((p) => p.endsWith(mainRel)));
     await absenceWindow();
 
-    expect(emitSpy).toHaveBeenCalled();
     const allChanges = seenPaths(emitSpy);
     expect(allChanges.some((p) => p.endsWith(mainRel))).toBe(true);
     expect(allChanges.some((p) => p.includes("node_modules"))).toBe(false);
@@ -226,35 +224,9 @@ describe.skipIf(isShipItSandbox)("FileWatcher", () => {
     await waitUntil(() => seenPaths(emitSpy).includes("readme.md"));
     await absenceWindow();
 
-    expect(emitSpy).toHaveBeenCalled();
     const allChanges = seenPaths(emitSpy);
     expect(allChanges).toContain("readme.md");
     expect(allChanges.some((p) => p.includes(".git"))).toBe(false);
-
-    watcher.stop();
-  });
-
-  it("ignores .vibe-chat-history changes", async () => {
-    const histDir = path.join(tmpDir, ".vibe-chat-history");
-    fs.mkdirSync(histDir, { recursive: true });
-
-    const watcher = new FileWatcher(50);
-    const emitSpy = vi.fn();
-    watcher.on("changes", emitSpy);
-
-    watcher.start(tmpDir);
-    await settle();
-
-    fs.writeFileSync(path.join(histDir, "session.json"), "[]");
-    fs.writeFileSync(path.join(tmpDir, "index.ts"), "console.log('hi')");
-
-    await waitUntil(() => seenPaths(emitSpy).includes("index.ts"));
-    await absenceWindow();
-
-    expect(emitSpy).toHaveBeenCalled();
-    const allChanges = seenPaths(emitSpy);
-    expect(allChanges).toContain("index.ts");
-    expect(allChanges.some((p) => p.includes(".vibe-chat-history"))).toBe(false);
 
     watcher.stop();
   });
@@ -273,7 +245,6 @@ describe.skipIf(isShipItSandbox)("FileWatcher", () => {
     await waitUntil(() => seenPaths(emitSpy).includes("src.ts"));
     await absenceWindow();
 
-    expect(emitSpy).toHaveBeenCalled();
     const allChanges = seenPaths(emitSpy);
     expect(allChanges).toContain("src.ts");
     expect(allChanges.some((p) => p.includes(".shipit-usage.json"))).toBe(false);

@@ -104,21 +104,13 @@ describe("runGitCredential: get", () => {
 });
 
 describe("runGitCredential: store/erase are no-ops", () => {
-  it("store drains stdin and exits 0 without calling the broker", async () => {
+  it.each(["store", "erase"])("%s drains stdin and exits 0 without calling the broker", async (op) => {
     const { io, out, code } = makeIO("protocol=https\nhost=github.com\nusername=x\npassword=y\n\n");
     const fetchImpl = vi.fn() as unknown as typeof fetch;
 
-    await runGitCredential(["store"], { io, fetchImpl });
+    await runGitCredential([op], { io, fetchImpl });
 
     expect(out.join("")).toBe("");
-    expect(code()).toBe(0);
-    expect(fetchImpl).not.toHaveBeenCalled();
-  });
-
-  it("erase is a no-op", async () => {
-    const { io, code } = makeIO("");
-    const fetchImpl = vi.fn() as unknown as typeof fetch;
-    await runGitCredential(["erase"], { io, fetchImpl });
     expect(code()).toBe(0);
     expect(fetchImpl).not.toHaveBeenCalled();
   });

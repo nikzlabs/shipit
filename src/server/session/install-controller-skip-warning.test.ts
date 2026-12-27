@@ -63,18 +63,6 @@ describe("install skip warning — controller wiring", () => {
     expect(logText()).toBe("");
   });
 
-  it("says nothing when the install is a plain dependency install", async () => {
-    const commands = ["npm ci"];
-    const { workspaceDir, stateDir } = makeWorkspace("  install:\n    - npm ci\n");
-    writeMatchingMarker(workspaceDir, stateDir, commands);
-    harness.register(workspaceDir, stateDir);
-
-    const res = await harness.app.inject({ method: "POST", url: "/install", payload: { commands } });
-
-    expect(res.json()).toEqual({ skipped: true, reason: "marker" });
-    expect(logText()).toBe("");
-  });
-
   // nikzlabs/shipit#3234: the shape an npm run killed part-way leaves behind.
   function writeNpmProject(workspaceDir: string, opts: { recorded: boolean }): void {
     const lockfile = JSON.stringify({

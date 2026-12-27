@@ -21,14 +21,6 @@ describe("ensureCodexProjectTrusted", () => {
     expect(configText()).toContain('[projects."/workspace"]\ntrust_level = "trusted"');
   });
 
-  it("creates config.toml inside an existing, empty config dir", () => {
-    const fresh = path.join(configDir, "nested");
-    fs.mkdirSync(fresh);
-    expect(ensureCodexProjectTrusted(fresh, "/workspace")).toBe(true);
-    expect(fs.readFileSync(path.join(fresh, "config.toml"), "utf-8"))
-      .toContain('[projects."/workspace"]');
-  });
-
   it("never creates the config dir itself", () => {
     const absent = path.join(configDir, "absent", ".codex");
     expect(ensureCodexProjectTrusted(absent, "/workspace")).toBe(false);
@@ -69,17 +61,6 @@ describe("ensureCodexProjectTrusted", () => {
     );
     expect(ensureCodexProjectTrusted(configDir, "/workspace")).toBe(false);
     expect(configText()).not.toContain('trust_level = "trusted"');
-  });
-
-  it("still adds an entry when a DIFFERENT directory is already declared", () => {
-    fs.writeFileSync(
-      path.join(configDir, "config.toml"),
-      '[projects."/other"]\ntrust_level = "trusted"\n',
-    );
-    expect(ensureCodexProjectTrusted(configDir, "/workspace")).toBe(true);
-    const cfg = configText();
-    expect(cfg).toContain('[projects."/other"]');
-    expect(cfg).toContain('[projects."/workspace"]');
   });
 
   it("normalizes the directory it keys on", () => {

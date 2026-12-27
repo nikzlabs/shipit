@@ -253,10 +253,10 @@ describe("Opencode2Adapter — per-turn server", () => {
     h.client().emitStdout(TOOL_TURN);
     h.client().emit("close", 0, null);
     await h.done;
-    const toolUse = h.events.flatMap((e) => (e.type === "agent_assistant" ? e.content : [])).find((b) => b.type === "tool_use");
-    const toolResult = h.events.flatMap((e) => (e.type === "agent_tool_result" ? e.content : [])).find((b) => (b as { type?: string }).type === "tool_result");
-    expect(toolUse).toEqual({ type: "tool_use", id: "call_phase0", name: "Bash", input: { command: "echo phase0-tool-ran" } });
-    expect(toolResult).toMatchObject({ tool_use_id: "call_phase0", content: "phase0-tool-ran\n" });
+    const toolUses = h.events.flatMap((e) => (e.type === "agent_assistant" ? e.content : [])).filter((b) => b.type === "tool_use");
+    const toolResults = h.events.flatMap((e) => (e.type === "agent_tool_result" ? e.content : [])).filter((b) => (b as { type?: string }).type === "tool_result");
+    expect(toolUses).toEqual([{ type: "tool_use", id: "call_phase0", name: "Bash", input: { command: "echo phase0-tool-ran" } }]);
+    expect(toolResults).toMatchObject([{ tool_use_id: "call_phase0", content: "phase0-tool-ran\n" }]);
     expect(h.events[0]).toMatchObject({ type: "agent_init", agentId: "opencode2", sessionId: SESSION, model: "deepseek-v4-flash" });
   });
 
@@ -562,16 +562,6 @@ describe("Opencode2Adapter — tool calls shown as they start", () => {
     ]);
     const kinds = h.events.map((e) => e.type).filter((t) => t === "agent_assistant" || t === "agent_tool_result");
     expect(kinds).toEqual(["agent_assistant", "agent_tool_result", "agent_assistant"]);
-  });
-
-  it("still emits both halves for a call whose start it never saw", async () => {
-    const h = start(makeAdapter(), PARAMS);
-    await announce(h);
-    h.client().emitStdout(TOOL_TURN);
-    h.client().emit("close", 0, null);
-    await h.done;
-    expect(toolUses(h).map((b) => (b as { id: string }).id)).toEqual(["call_phase0"]);
-    expect(toolResults(h)).toHaveLength(1);
   });
 
   it("ignores a start that arrives after the call finished", async () => {
@@ -1107,7 +1097,10 @@ describe("Opencode2Adapter — Claude route (docs/340)", () => {
     expect(transientProviderErrorKind((result as { error?: string }).error)).toBe("edge-block");
   });
 
-  it("keeps a 5xx status on the result, which the provider's message can lack", async () => {
+  it.each([
+    ["keeps a 5xx status on the result, which the provider's message can lack", 503, "upstream connect error", "server-error"],
+    ["reports an overloaded model as a temporary error, not a sign-in problem", 529, "Overloaded", "overloaded"],
+  ])("%s", async (_title, status, message, kind) => {
     provisionClaudeLogin();
     const h = start(makeAdapter(), { ...PARAMS, model: "claude-opus-5-5", serviceRouting: CLAUDE_ROUTING });
     await announce(h);
@@ -1117,36 +1110,15 @@ describe("Opencode2Adapter — Claude route (docs/340)", () => {
         type: "error",
         timestamp: 1793141022332,
         sessionID: SESSION,
-        error: { type: "provider.api", message: "upstream connect error", status: 503 },
+        error: { type: "provider.api", message, status },
       }),
     ]);
     h.client().emit("close", 1, null);
     await h.done;
     expect(h.authRequests()).toBe(0);
     const result = h.events.find((e) => e.type === "agent_result");
-    expect(result).toMatchObject({ status: "error", error: "API Error: 503 upstream connect error" });
-    expect(transientProviderErrorKind((result as { error?: string }).error)).toBe("server-error");
-  });
-
-  it("reports an overloaded model as a temporary error, not a sign-in problem", async () => {
-    provisionClaudeLogin();
-    const h = start(makeAdapter(), { ...PARAMS, model: "claude-opus-5-5", serviceRouting: CLAUDE_ROUTING });
-    await announce(h);
-    h.client().emitStdout([
-      ...TOOL_TURN.slice(0, 4),
-      JSON.stringify({
-        type: "error",
-        timestamp: 1793141022332,
-        sessionID: SESSION,
-        error: { type: "provider.api", message: "Overloaded", status: 529 },
-      }),
-    ]);
-    h.client().emit("close", 1, null);
-    await h.done;
-    expect(h.authRequests()).toBe(0);
-    const result = h.events.find((e) => e.type === "agent_result");
-    expect(result).toMatchObject({ status: "error" });
-    expect(transientProviderErrorKind((result as { error?: string }).error)).toBe("overloaded");
+    expect(result).toMatchObject({ status: "error", error: `API Error: ${status} ${message}` });
+    expect(transientProviderErrorKind((result as { error?: string }).error)).toBe(kind);
   });
 });
 

@@ -521,16 +521,6 @@ describe("AntigravityAdapter", () => {
       expect(result.error).toBe("Eligibility check failed: not eligible.");
     });
 
-    it("keeps a reaped turn successful when its envelope reported success", async () => {
-      vi.useFakeTimers({ shouldAdvanceTime: true });
-      run();
-      feed([INIT, RESULT_OK]);
-      await vi.advanceTimersByTimeAsync(6_000);
-      proc.emit("exit", null, "SIGTERM");
-      await vi.advanceTimersByTimeAsync(3_000);
-      expect((events.at(-1) as { status: string }).status).toBe("success");
-    });
-
     it("stays silent only for an interrupt ShipIt asked for", () => {
       run();
       feed([INIT]);

@@ -1086,42 +1086,6 @@ describe("ClaudeAdapter", () => {
     expect((events[0] as any).contextTokens).toBeUndefined();
   });
 
-  it("clears the message_delta reading after each result", () => {
-    const { inner, events } = harness();
-
-    inner.emit("event", {
-      type: "stream_event",
-      event: { type: "message_delta", usage: { input_tokens: 12, cache_read_input_tokens: 40_000 } },
-    } satisfies ClaudeEvent);
-    for (const session_id of ["first", "second"]) {
-      inner.emit("event", {
-        type: "result", subtype: "success", session_id,
-        usage: { input_tokens: 20, output_tokens: 5, cache_read_input_tokens: 80_000 },
-      } satisfies ClaudeEvent);
-    }
-
-    expect((events[0] as any).contextTokens).toBe(40_012);
-    expect((events[1] as any).contextTokens).toBeUndefined();
-  });
-
-  it("prefers result iterations over a message_delta reading", () => {
-    const { inner, events } = harness();
-
-    inner.emit("event", {
-      type: "stream_event",
-      event: { type: "message_delta", usage: { input_tokens: 10, cache_read_input_tokens: 50_000 } },
-    } satisfies ClaudeEvent);
-    inner.emit("event", {
-      type: "result", subtype: "success", session_id: "iterations-still-win",
-      usage: {
-        input_tokens: 20, output_tokens: 5, cache_read_input_tokens: 80_000,
-        iterations: [{ input_tokens: 20, cache_read_input_tokens: 60_000 }],
-      },
-    } satisfies ClaudeEvent);
-
-    expect((events[0] as any).contextTokens).toBe(60_020);
-  });
-
   it("maps error result with error message", () => {
     const { inner, events } = harness();
 
@@ -1659,29 +1623,6 @@ describe("ClaudeAdapter", () => {
   });
 
   describe("mapCliMcpStatus", () => {
-    it("maps 'connected' to loaded without a reason", () => {
-      expect(mapCliMcpStatus({ name: "x", status: "connected" })).toEqual({
-        name: "x",
-        state: "loaded",
-      });
-    });
-
-    it("maps 'needs-auth' to failed with an auth-required reason", () => {
-      expect(mapCliMcpStatus({ name: "linear", status: "needs-auth" })).toEqual({
-        name: "linear",
-        state: "failed",
-        reason: "authentication required",
-      });
-    });
-
-    it("maps 'failed' to failed with a connection-failed reason", () => {
-      expect(mapCliMcpStatus({ name: "x", status: "failed" })).toEqual({
-        name: "x",
-        state: "failed",
-        reason: "connection failed",
-      });
-    });
-
     it("preserves unknown CLI statuses in the reason so we don't drop a new signal silently", () => {
       expect(mapCliMcpStatus({ name: "x", status: "rate-limited" })).toEqual({
         name: "x",

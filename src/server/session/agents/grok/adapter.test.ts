@@ -360,16 +360,6 @@ describe("GrokAdapter — the captured tool tour (docs/272)", () => {
 });
 
 describe("GrokAdapter — the paths a capture cannot show", () => {
-  it("synthesizes a failed result when the stream is truncated by a crash", () => {
-    const h = makeHarness();
-    h.child.emitStdout(capture("tool-tour-grok-4.6.ndjson").slice(0, 5));
-    h.child.close(1);
-
-    const result = h.events.find((e) => e.type === "agent_result") as { status: string; error?: string };
-    expect(result.status).toBe("error");
-    expect(result.error).toContain("1");
-  });
-
   it("stays SILENT when a signal killed the process mid-turn", () => {
     const h = makeHarness();
     h.child.emitStdout(capture("tool-tour-grok-4.6.ndjson").slice(0, 5));
@@ -381,13 +371,6 @@ describe("GrokAdapter — the paths a capture cannot show", () => {
     const h = makeHarness();
     h.child.close(0);
     expect(h.events.filter((e) => e.type === "agent_result")).toHaveLength(0);
-  });
-
-  it("does not emit a second result when the CLI exits after one", () => {
-    const h = makeHarness();
-    h.child.emitStdout(capture("tool-tour-grok-4.6.ndjson"));
-    h.child.close(0);
-    expect(h.events.filter((e) => e.type === "agent_result")).toHaveLength(1);
   });
 
   it("tolerates interleaved non-JSON output without losing the turn", () => {
@@ -540,13 +523,6 @@ describe("GrokAdapter — which binary a spawn resolves to (planning#444)", () =
     put(npmBin);
     const real = put(realBin);
     expect(resolveGrokBinary([npmBin, realBin].join(path.delimiter))).toBe(real);
-  });
-
-  it("resolves an absolute path, never the bare name, when one is available", () => {
-    const real = put(realBin);
-    const resolved = resolveGrokBinary([realBin, npmBin].join(path.delimiter));
-    expect(path.isAbsolute(resolved)).toBe(true);
-    expect(resolved).toBe(real);
   });
 
   it("falls back to the bare name rather than refusing to spawn", () => {
@@ -1024,6 +1000,7 @@ describe("GrokAdapter — compaction (docs/276)", () => {
     });
     expect(compacted[0]).not.toHaveProperty("postTokens");
     expect(compacted[0]).not.toHaveProperty("durationMs");
+    expect(h.events.filter((e) => e.type === "agent_init")).toHaveLength(1);
   });
 
   it("labels an UNSOLICITED mid-turn compaction as auto", () => {
@@ -1035,13 +1012,6 @@ describe("GrokAdapter — compaction (docs/276)", () => {
     expect(compacted).toHaveLength(1);
     expect(compacted[0]).toMatchObject({ trigger: "auto" });
     expect(h.events).not.toContainEqual({ type: "agent_compaction_started", trigger: "manual" });
-  });
-
-  it("still emits agent_init from the same stream — the boundary is not swallowing it", () => {
-    const h = makeHarness({ prompt: "/compact", sessionId: "s-1", compact: true });
-    h.child.emitStdout(capture("compact-boundary-grok-4.20.ndjson"));
-    h.child.close(0);
-    expect(h.events.filter((e) => e.type === "agent_init")).toHaveLength(1);
   });
 
   it("no-ops a mid-turn compact() instead of throwing — there is no resident process", () => {

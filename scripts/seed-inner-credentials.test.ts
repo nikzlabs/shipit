@@ -6,7 +6,6 @@ import { parse } from "yaml";
 import {
   collectCandidates,
   seedCredentials,
-  seededLabel,
   warnAboutAmbientAuth,
   type FetchImpl,
 } from "./seed-inner-credentials.js";
@@ -66,15 +65,6 @@ describe("collectCandidates", () => {
   it("distinguishes a service's sub and key modes", () => {
     const found = collectCandidates({ ZAI_CODING_PLAN_KEY: "a", ZAI_API_KEY: "b" });
     expect(found.map((c) => `${c.serviceId}:${c.billingMode}`)).toEqual(["zai:sub", "zai:key"]);
-  });
-});
-
-describe("seededLabel", () => {
-  it("names the provenance so an inner-UI edit is distinguishable", () => {
-    const [plan] = collectCandidates({ ZAI_CODING_PLAN_KEY: "a" });
-    const [key] = collectCandidates({ DEEPSEEK_API_KEY: "b" });
-    expect(seededLabel(plan!)).toBe("GLM (Z.ai) plan (dogfood secret)");
-    expect(seededLabel(key!)).toBe("DeepSeek key (dogfood secret)");
   });
 });
 
@@ -261,18 +251,13 @@ describe("the onboarding service's x-shipit-secrets block", () => {
   };
   const declared = (compose.services.onboarding["x-shipit-secrets"] ?? []).map((e) => e.name);
 
-  it("declares no service credential at all", () => {
-    const offenders = credentialStorageEnvNames().filter((name) => declared.includes(name));
-    expect(
-      offenders,
-      `docker-compose.yml's \`onboarding\` service declares ${offenders.join(", ")}, which is`
-      + " injected, adopted into a stored credential at boot, and stamps the install as"
-      + " onboarded. The service exists to be uncredentialed — that is what makes the"
-      + " first-run flow reachable. Test that credential in `dev` instead.",
-    ).toEqual([]);
-  });
-
   it("declares GitHub and nothing else", () => {
-    expect(declared).toEqual(["GITHUB_TOKEN"]);
+    expect(
+      declared,
+      "docker-compose.yml's `onboarding` service declares a secret other than GITHUB_TOKEN. A service"
+      + " credential there is injected, adopted into a stored credential at boot, and stamps the install"
+      + " as onboarded. The service exists to be uncredentialed — that is what makes the first-run flow"
+      + " reachable. Test that credential in `dev` instead.",
+    ).toEqual(["GITHUB_TOKEN"]);
   });
 });
