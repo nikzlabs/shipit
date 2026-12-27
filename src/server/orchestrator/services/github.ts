@@ -306,7 +306,7 @@ export async function mergePullRequest(
   method: string | undefined,
   remoteUrl: string | undefined,
   opts: { preferManaged?: boolean; sessionId: string },
-): Promise<{ success: boolean; message: string; autoMergeEnabled?: boolean; managed?: boolean }> {
+): Promise<{ success: boolean; message: string; autoMergeEnabled?: boolean; managed?: boolean; prNumber?: number }> {
   if (!githubAuthManager.authenticated) throw new ServiceError(401, "Not authenticated with GitHub");
 
   const resolved = await resolveGitHubRemote(git, remoteUrl);
@@ -339,6 +339,7 @@ export async function mergePullRequest(
         message: "Checks are still running — ShipIt will merge this PR once they pass and this session finishes.",
         autoMergeEnabled: true,
         managed: true,
+        prNumber: pr.number,
       };
     }
     const graphqlMethod = mergeMethod === "merge" ? "MERGE" as const : mergeMethod === "squash" ? "SQUASH" as const : "REBASE" as const;
@@ -1576,14 +1577,20 @@ async function applyPendingAutoMerge(
   const resolved = parseRepoFromPrUrl(prUrl);
   if (!resolved) return;
 
+  // `gh pr create --repo` can open one in another repository, while the session's own still waits.
+  const own = parseRepoFromPrUrl(prStatusPoller.getStatus(sessionId)?.prUrl ?? "");
+  const elsewhere = own && `${own.owner}/${own.repo}`.toLowerCase() !== `${resolved.owner}/${resolved.repo}`.toLowerCase();
+  if (autoMergeState.prNumber !== undefined && elsewhere) return;
+  if (prStatusPoller.turnOffAutoMergeForOtherPr(sessionId, prNumber)) return;
+
   // Only the managed loop can wait for work that GitHub cannot see.
-  if (prStatusPoller.hasLiveRunner(sessionId)) {
-    prStatusPoller.setAutoMergeManaged(sessionId, true, { managedReason: "session-live" });
+  if (prStatusPoller.hasLiveRunner(sessionId) || autoMergeState.unseenWork) {
+    prStatusPoller.setAutoMergeManaged(sessionId, true, { prNumber, managedReason: "session-live" });
     return;
   }
 
   if (branchIsUnsynced(prStatusPoller, sessionId)) {
-    prStatusPoller.setAutoMergeManaged(sessionId, true, { managedReason: "branch-unsynced" });
+    prStatusPoller.setAutoMergeManaged(sessionId, true, { prNumber, managedReason: "branch-unsynced" });
     return;
   }
 
@@ -1596,7 +1603,7 @@ async function applyPendingAutoMerge(
   prStatusPoller.setAutoMergeEnabled(sessionId, true).nativePr = result.nativePr;
   if (!result.success) {
     const branchSettingsUrl = `https://github.com/${resolved.owner}/${resolved.repo}/settings/branches`;
-    prStatusPoller.setAutoMergeManaged(sessionId, true, { settingsUrl: branchSettingsUrl });
+    prStatusPoller.setAutoMergeManaged(sessionId, true, { prNumber, settingsUrl: branchSettingsUrl });
     return;
   }
 
@@ -1623,9 +1630,9 @@ async function armNativeAutoMerge(
 function nativeAutoMergePr(prStatusPoller: PrStatusPoller, sessionId: string): NativePr | undefined {
   const state = prStatusPoller.getAutoMergeState(sessionId);
   if (state?.nativePr) return state.nativePr;
-  const prStatus = state?.managed ? undefined : prStatusPoller.getStatus(sessionId);
+  const prStatus = state?.managed && !state.unreadGitHub ? undefined : prStatusPoller.getStatus(sessionId);
   const resolved = prStatus && parseRepoFromPrUrl(prStatus.prUrl);
-  return resolved ? { ...resolved, number: prStatus.prNumber } : undefined;
+  return resolved ? { ...resolved, number: state?.prNumber ?? prStatus.prNumber } : undefined;
 }
 
 /** A method change needs confirmation before re-arming. An explicit Off stays off either way. */
@@ -1650,6 +1657,8 @@ async function applyAutoMergeToggle(
   prStatusPoller: PrStatusPoller,
   sessionId: string,
   enabled: boolean,
+  /** The open pull request on the card that the user clicked. */
+  shownPr?: number,
 ): Promise<{
   enabled: boolean;
   mergeMethod: "squash" | "merge" | "rebase";
@@ -1664,7 +1673,13 @@ async function applyAutoMergeToggle(
 
   if (enabled) {
     if (!githubAuth.authenticated) throw new ServiceError(401, "Not authenticated with GitHub");
-    if (!prStatus) {
+    // The card in the browser can be out of date, and the user did not mean another pull request than the one on it.
+    if (prStatus && shownPr !== undefined
+      && (prStatus.prState === "open" ? shownPr !== prStatus.prNumber : shownPr <= prStatus.prNumber)) {
+      throw new ServiceError(409, `Auto-merge is not on: #${shownPr} is no longer this session's open pull request.`);
+    }
+    // Turned on from the card of a finished pull request, it is for the next one.
+    if (prStatus?.prState !== "open") {
       const state = prStatusPoller.setAutoMergeEnabled(sessionId, true);
       return {
         enabled: state.enabled,
@@ -1681,20 +1696,21 @@ async function applyAutoMergeToggle(
     const pr = { owner, repo, number: prStatus.prNumber };
     // Without a state no poll has read GitHub yet, so it can still hold an auto-merge from before a restart.
     const unreadPr = autoMergeState ? undefined : pr;
+    const { prNumber } = prStatus;
     const takeOver = () => {
       const state = prStatusPoller.setAutoMergeEnabled(sessionId, true);
       state.nativePr ??= unreadPr;
     };
     if (prStatusPoller.hasLiveRunner(sessionId)) {
       takeOver();
-      prStatusPoller.setAutoMergeManaged(sessionId, true, { managedReason: "session-live" });
+      prStatusPoller.setAutoMergeManaged(sessionId, true, { prNumber, managedReason: "session-live" });
       return { enabled: true, mergeMethod, managed: true, managedReason: "session-live" };
     }
 
     // Hold the merge until the remote branch includes this session's work.
     if (branchIsUnsynced(prStatusPoller, sessionId)) {
       takeOver();
-      prStatusPoller.setAutoMergeManaged(sessionId, true, { managedReason: "branch-unsynced" });
+      prStatusPoller.setAutoMergeManaged(sessionId, true, { prNumber, managedReason: "branch-unsynced" });
       return { enabled: true, mergeMethod, managed: true, managedReason: "branch-unsynced" };
     }
 
@@ -1709,7 +1725,7 @@ async function applyAutoMergeToggle(
     if (!result.success) {
       const settingsUrl = `https://github.com/${owner}/${repo}/settings`;
 
-      prStatusPoller.setAutoMergeManaged(sessionId, true, { settingsUrl, reason: result.message });
+      prStatusPoller.setAutoMergeManaged(sessionId, true, { prNumber, settingsUrl, reason: result.message });
       return {
         enabled: true,
         mergeMethod,
@@ -1719,6 +1735,7 @@ async function applyAutoMergeToggle(
       };
     }
 
+    prStatusPoller.setAutoMergeManaged(sessionId, false);
     return { enabled: true, mergeMethod };
   }
 
@@ -1772,7 +1789,7 @@ async function applyMergeMethod(
   if (prStatusPoller.hasLiveRunner(sessionId)) {
     // A poll can have read GitHub as off since the call above.
     prStatusPoller.setAutoMergeEnabled(sessionId, true);
-    prStatusPoller.setAutoMergeManaged(sessionId, true, { managedReason: "session-live" });
+    prStatusPoller.setAutoMergeManaged(sessionId, true, { prNumber: pr.number, managedReason: "session-live" });
     return { mergeMethod: method };
   }
 
@@ -1781,7 +1798,9 @@ async function applyMergeMethod(
   prStatusPoller.setAutoMergeEnabled(sessionId, true).nativePr = result.nativePr;
   if (!result.success) {
     const settingsUrl = `https://github.com/${pr.owner}/${pr.repo}/settings`;
-    prStatusPoller.setAutoMergeManaged(sessionId, true, { settingsUrl, reason: result.message });
+    prStatusPoller.setAutoMergeManaged(sessionId, true, { prNumber: pr.number, settingsUrl, reason: result.message });
+  } else {
+    prStatusPoller.setAutoMergeManaged(sessionId, false);
   }
   return { mergeMethod: method };
 }

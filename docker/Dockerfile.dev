@@ -1,4 +1,4 @@
-FROM node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 
 # openssh-client is here for `ssh-keyscan` alone (docs/305 req 13): the
 # orchestrator observes a destination's host key before pinning it. docker-compose-plugin is

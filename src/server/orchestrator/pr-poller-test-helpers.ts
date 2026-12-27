@@ -137,6 +137,8 @@ export function makeSessionManager(
     get: (id: string) => sessions.find((s) => s.id === id) as never,
     isArchiving: () => false,
     publishedBranch: () => undefined,
+    setManagedAutoMerge: vi.fn(),
+    listManagedAutoMerges: () => [],
     setPrStatus: vi.fn(),
     // Real: the merged-branch guard consults it, and a throwing stub would be
     // swallowed by that guard's catch and read as "no block".

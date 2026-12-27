@@ -75,6 +75,59 @@ describe("AutoMergeManager.handleManaged", () => {
     expect(state?.error).toBeUndefined();
   });
 
+  it("waits while GitHub still shows the pull request before the one that it was turned on for", async () => {
+    const { manager, mergePullRequest } = makeManager();
+    manager.setEnabled("s1", true);
+    manager.setManaged("s1", true, { prNumber: 43 });
+
+    await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r");
+    expect(mergePullRequest).not.toHaveBeenCalled();
+    expect(manager.get("s1")?.enabled).toBe(true);
+
+    await manager.handleManaged("s1", { ...makeSummary("success", "mergeable"), prNumber: 43 }, "o", "r");
+    expect(mergePullRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("notices another pull request also after it merged the one before", async () => {
+    const { manager } = makeManager();
+    manager.setEnabled("s1", true);
+    manager.setManaged("s1", true, { prNumber: 41 });
+    await manager.handleManaged("s1", { ...makeSummary("success", "mergeable"), prNumber: 41 }, "o", "r");
+    vi.useFakeTimers();
+    await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r");
+    vi.advanceTimersByTime(HOLD_SETTLE_MS);
+    await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r");
+    vi.useRealTimers();
+    expect(manager.get("s1")?.enabled).toBe(false);
+  });
+
+  it("sends one merge when two polls overlap", async () => {
+    const { manager, mergePullRequest } = makeManager();
+    manager.setEnabled("s1", true);
+    manager.setManaged("s1", true, { prNumber: 42 });
+    const poll = () => manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r");
+    await Promise.all([poll(), poll()]);
+    expect(mergePullRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not merge when auto-merge moved to another pull request while the branch was compared", async () => {
+    const mergePullRequest = vi.fn();
+    let compared = (_: BranchSyncStatus): void => undefined;
+    const manager = new AutoMergeManager(
+      { mergePullRequest } as unknown as GitHubAuthManager, vi.fn(), undefined,
+      () => new Promise((resolve) => { compared = resolve; }),
+    );
+    manager.setEnabled("s1", true);
+    manager.setManaged("s1", true, { prNumber: 42 });
+    const poll = manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r");
+    manager.setEnabled("s1", false);
+    manager.setEnabled("s1", true);
+    manager.setManaged("s1", true, { prNumber: 43 });
+    compared({ state: "in-sync", ahead: 0, behind: 0 });
+    await poll;
+    expect(mergePullRequest).not.toHaveBeenCalled();
+  });
+
   it("holds a merge when the session's checkout is not on disk (evicted or archived)", async () => {
     // Without a clone there is no local branch reading at all, and the sync
     // gates read a missing one as "cannot tell, don't block" — so an `ahead`

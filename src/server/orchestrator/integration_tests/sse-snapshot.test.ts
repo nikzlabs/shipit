@@ -197,6 +197,29 @@ describe("Integration: /api/events initial snapshot is authoritative", () => {
     expect(data.scope).toEqual(["visible-1"]);
   });
 
+  it("shows an auto-merge that ShipIt manages itself as on after a restart, from the first snapshot", async () => {
+    const boot = async (): Promise<void> => {
+      dbManager = new DatabaseManager(path.join(tmpDir, "restart.db"));
+      sessionManager = new SessionManager(dbManager);
+      await start();
+    };
+    dbManager.close();
+    await boot();
+    sessionManager.track("visible-1", "In the sidebar");
+    sessionManager.setPrStatus("visible-1", prSummary("visible-1", "open"));
+    app!.prStatusPoller!.setAutoMergeEnabled("visible-1", true);
+    app!.prStatusPoller!.setAutoMergeManaged("visible-1", true, { prNumber: 7, managedReason: "session-live" });
+    await app!.close();
+    dbManager.close();
+
+    await boot();
+    sse = await SseTestClient.connect(port);
+    const { updates } = await sse.waitFor("pr_status");
+    expect((updates as PrStatusSummary[])[0].autoMerge).toMatchObject({
+      enabled: true, managed: true, managedReason: "session-live",
+    });
+  });
+
   // The user archived the session, closed the browser, and the pull request then met a conflict.
   it.each([{ resolved: false }, { resolved: true }])("tells the next browser of an archived session's held merge (ended meanwhile: $resolved)", async ({ resolved }) => {
     sessionManager.track("archived-1", "Fix login", path.join(tmpDir, "gone", "workspace"));

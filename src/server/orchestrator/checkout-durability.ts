@@ -45,7 +45,7 @@ function describeBlock(r: {
  * still hide (`rebase-merge`, `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`).
  * Reads only.
  */
-async function classifyInspectedTree(
+export async function classifyInspectedTree(
   git: GitManager,
   tree: WorkingTreeState,
 ): Promise<EvictBlockReason | null> {

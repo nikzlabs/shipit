@@ -1,4 +1,4 @@
-import type { SessionContainerManager } from "./session-container.js";
+import { CONTAINER_SESSION_ID_LABEL, type SessionContainerManager } from "./session-container.js";
 import type { SessionRunnerInterface, SessionRunnerRegistry } from "./session-runner.js";
 import type { SessionManager } from "./sessions.js";
 import type { ChatHistoryManager } from "./chat-history.js";
@@ -6,6 +6,7 @@ import { holdsActiveReservation } from "./sessions.js";
 import type { AgentId, WorkerAgentStatus } from "../shared/types.js";
 import type { WorkerResidentSpawn } from "../shared/types/agent-types.js";
 import { workerGet, workerPost } from "./worker-http.js";
+import { BACKGROUND_TASK_TTL_MS } from "./background-task-tracker.js";
 import { getErrorMessage } from "./validation.js";
 import { getContainerFreshness } from "./container-freshness.js";
 import { sleep } from "./disk-utils.js";
@@ -86,6 +87,38 @@ export async function workerHasLiveWork(
     return staleIdleHoldReason({ ...status, terminalActive: false }) !== null;
   } catch {
     return true;
+  }
+}
+
+export type WorkAfterRestart = "working" | "idle" | "unknown";
+
+/** Like `workerHasLiveWork`, but tells work from no answer, and asks Docker about a container that rediscovery missed. */
+export async function workAfterRestart(
+  containerManager: SessionContainerManager | null,
+  sessionId: string,
+): Promise<WorkAfterRestart> {
+  if (!containerManager) return "idle";
+  try {
+    const container = containerManager.get(sessionId);
+    if (!container) {
+      const running = await containerManager.dockerClient.listContainers({
+        filters: { label: [`${CONTAINER_SESSION_ID_LABEL}=${sessionId}`] },
+        abortSignal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+      });
+      return running.length > 0 ? "unknown" : "idle";
+    }
+    if (container.status !== "running") return "idle";
+    const status = await workerGet(container.workerUrl, "/agent/status", { timeoutMs: PROBE_TIMEOUT_MS }) as WorkerAgentStatus;
+    if (status.turnActive === true || status.otherWork === true) return "working";
+    // An older worker cannot say everything.
+    if (status.otherWork === undefined) return "unknown";
+    // The worker keeps a task that never ends, and only a runner would let it expire.
+    const tasksExpired = process.uptime() * 1000 >= BACKGROUND_TASK_TTL_MS;
+    return staleIdleHoldReason({
+      ...status, terminalActive: false, ...(tasksExpired ? { backgroundTaskCount: 0 } : {}),
+    }) === null ? "idle" : "working";
+  } catch {
+    return "unknown";
   }
 }
 

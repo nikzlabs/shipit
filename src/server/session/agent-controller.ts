@@ -497,6 +497,7 @@ export class AgentController {
         : {}),
       backgroundTaskCount: this.backgroundTasks.length,
       backgroundTasks: this.backgroundTasks,
+      otherWork: this.pendingStart !== null || this.spawnedAgents.size > 0,
       selfWakeActive: this.selfWakeActive,
       ...(this.ownTurn !== undefined ? { ownTurn: this.ownTurn } : {}),
       terminalActive: this.deps.otherWorkerLiveness?.().terminalActive ?? false,

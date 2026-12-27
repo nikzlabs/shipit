@@ -285,16 +285,15 @@ export const usePrStore = create<PrState>((set, get) => ({
       for (const update of updates) {
         nextStatus[update.sessionId] = update;
         const isTerminal = update.prState === "merged" || update.prState === "closed";
-        if (isTerminal) {
-          // A terminal summary carries no `autoMerge`, so clear the arming from `prState`.
-          // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
-          delete nextAutoMerge[update.sessionId];
-        } else if (update.autoMerge) {
-
+        if (update.autoMerge) {
           nextAutoMerge[update.sessionId] = {
             ...update.autoMerge,
-            armedForPrNumber: update.prNumber,
+            // On a terminal summary it is a pre-arm for the next PR.
+            armedForPrNumber: isTerminal ? undefined : update.prNumber,
           };
+        } else if (isTerminal) {
+          // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+          delete nextAutoMerge[update.sessionId];
         }
 
         const existing = nextCards[update.sessionId];
@@ -316,7 +315,7 @@ export const usePrStore = create<PrState>((set, get) => ({
               deletions: update.deletions,
               files: update.files,
             },
-            autoMerge: undefined,
+            autoMerge: nextAutoMerge[update.sessionId],
 
             issueComments: update.issueComments ?? existing?.issueComments,
             reviewThreads: update.reviewThreads ?? existing?.reviewThreads,
@@ -934,7 +933,7 @@ export const usePrStore = create<PrState>((set, get) => ({
           Accept: "application/json",
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ enabled }),
+        body: JSON.stringify({ enabled, prNumber: armedForPrNumber }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({})) as { error?: string };

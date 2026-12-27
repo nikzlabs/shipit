@@ -90,6 +90,16 @@ describe("POST /agent/spawn/cancel", () => {
     expect((await second).json().status).toBe("success");
   });
 
+  it("reports a run in flight, for an orchestrator that restarted and does not know of it", async () => {
+    const otherWork = async () => (await app.inject({ method: "GET", url: "/agent/status" })).json().otherWork;
+    const run = spawn("spawn-f");
+    await vi.waitFor(() => { expect(agents).toHaveLength(1); });
+    expect(await otherWork()).toBe(true);
+    agents[0]!.emit("done", 0);
+    await run;
+    expect(await otherWork()).toBe(false);
+  });
+
   it("passes toolsOff through to the spawned agent", async () => {
     const run = spawn("spawn-c");
     await vi.waitFor(() => { expect(agents).toHaveLength(1); });

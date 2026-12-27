@@ -2185,6 +2185,8 @@ describe("PrStatusPoller", () => {
       setPrStatus: vi.fn(),
       getPrStatus: vi.fn(() => null),
       getAllPrStatuses: vi.fn().mockReturnValue([persistedMerged]),
+      setManagedAutoMerge: vi.fn(),
+      listManagedAutoMerges: () => [],
     } as unknown as SessionManager;
 
     poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
@@ -2251,6 +2253,7 @@ describe("PrStatusPoller", () => {
         get: () => undefined,
         setPrStatus: vi.fn(),
         getAllPrStatuses: vi.fn().mockReturnValue(persisted),
+        listManagedAutoMerges: () => [],
       } as unknown as SessionManager;
 
       poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
@@ -2284,11 +2287,14 @@ describe("PrStatusPoller", () => {
           get: () => undefined,
           setPrStatus: vi.fn(),
           getAllPrStatuses: vi.fn().mockReturnValue(persisted),
+          setManagedAutoMerge: vi.fn(),
+          listManagedAutoMerges: () => [],
         } as unknown as SessionManager;
 
         poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
         poller.loadPersisted();
         poller.setAutoMergeEnabled("s1", true);
+        poller.setAutoMergeManaged("s1", true, { prNumber: 7 });
 
         expect(poller.getAutoMergeState("s1")?.enabled).toBe(true);
         expect(poller.getStatusesFor(["s1"])[0].autoMerge).toBeUndefined();
@@ -2316,6 +2322,8 @@ describe("PrStatusPoller", () => {
         get: () => undefined,
         setPrStatus: vi.fn(),
         getAllPrStatuses: vi.fn().mockReturnValue(persisted),
+        setManagedAutoMerge: vi.fn(),
+        listManagedAutoMerges: () => [],
       } as unknown as SessionManager;
 
       poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
@@ -2348,6 +2356,7 @@ describe("PrStatusPoller", () => {
         get: () => undefined,
         setPrStatus: vi.fn(),
         getAllPrStatuses: vi.fn().mockReturnValue(persistedWithRuntime),
+        listManagedAutoMerges: () => [],
       } as unknown as SessionManager;
 
       poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
@@ -3704,6 +3713,8 @@ describe("PrStatusPoller — GitHub rate-limit handling", () => {
       setPrStatus: vi.fn(),
       getPrStatus: vi.fn(() => null),
       getAllPrStatuses: vi.fn().mockReturnValue([persistedMerged]),
+      setManagedAutoMerge: vi.fn(),
+      listManagedAutoMerges: () => [],
     } as unknown as SessionManager;
 
     poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
