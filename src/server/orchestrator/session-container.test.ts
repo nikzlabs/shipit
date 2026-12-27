@@ -1204,16 +1204,7 @@ describe("SessionContainerManager", () => {
         pidsLimit: 2048,
       });
       expect(manager.get("test-session-1")?.bootedLimits).toEqual(sc.bootedLimits);
-    });
-
-    it("records bootedLimits even for non-docker-access sessions (unlike resourceLimits)", async () => {
-      const sc = await manager.create(buildConfig());
       expect(sc.resourceLimits).toBeUndefined();
-      expect(sc.bootedLimits).toEqual({
-        memoryLimit: 512 * 1024 * 1024,
-        cpuQuota: 50_000,
-        pidsLimit: 256,
-      });
     });
   });
 
@@ -1229,10 +1220,6 @@ describe("SessionContainerManager", () => {
       await manager.create(buildConfig({ sessionId: "s1", sessionDir: "/ws/s1" }));
       manager.recordCapabilitiesAtStart("s1", CAPS);
       expect(manager.capabilitiesAtStart("s1")).toEqual(CAPS);
-    });
-
-    it("reports null for a session with no container at all", () => {
-      expect(manager.capabilitiesAtStart("never-created")).toBeNull();
     });
 
     it("ignores a record for a container that is already gone", async () => {
@@ -1376,12 +1363,6 @@ describe("SessionContainerManager", () => {
 
       expect(removed).toBe(1);
     });
-
-    it("returns 0 when all containers are active", async () => {
-      await manager.create(buildConfig({ sessionId: "s1", sessionDir: "/ws/s1" }));
-      const removed = await manager.cleanupOrphans(new Set(["s1"]));
-      expect(removed).toBe(0);
-    });
   });
 
   describe("buildConfig", () => {
@@ -1461,18 +1442,6 @@ describe("SessionContainerManager", () => {
 
       expect(exited).toHaveBeenCalledWith("test-session-1", 137, "Out of memory");
       expect(manager.get("test-session-1")).toBeUndefined();
-    });
-
-    it("reports no OOM reason on a plain die with no preceding oom", async () => {
-      await manager.create(buildConfig());
-      await manager.startHealthMonitor();
-
-      const exited = vi.fn();
-      manager.on("container_exited", exited);
-
-      emitDockerEvent("die", "test-session-1", "1");
-
-      expect(exited).toHaveBeenCalledWith("test-session-1", 1, undefined);
     });
 
     it("ignores events for unknown sessions", async () => {

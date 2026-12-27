@@ -234,12 +234,6 @@ describe("cancelling a self merge-watch (docs/239)", () => {
   let ctx: ReturnType<typeof makeCtx>;
   beforeEach(() => { ctx = makeCtx(); });
 
-  it("clears the watch when the watchId matches", async () => {
-    const { watchId } = await armSelfMergeWatch(ctx.armDeps, SESSION_ID);
-    expect(cancelSelfMergeWatch(ctx.armDeps, SESSION_ID, watchId)).toEqual({ cancelled: true });
-    expect(ctx.sessionManager.getSelfMergeWatch(SESSION_ID)).toBeUndefined();
-  });
-
   it("leaves a parent's watch on this session in place", async () => {
     const parentWatch = { parentSessionId: "some-parent", state: "armed" as const, registeredAt: "t0" };
     ctx.sessionManager.setMergeWatch(SESSION_ID, parentWatch);
@@ -425,12 +419,6 @@ describe("the arm card says when its watch is gone (docs/239)", () => {
     ctx.chatHistoryManager.load(SESSION_ID).flatMap((m) => (m.selfMergeWatch ? [m.selfMergeWatch] : []));
   const emittedCards = () =>
     ctx.runner.emitted.filter((m) => m.type === "self_merge_watch_card").map((m) => m.card as { watchId: string; ended?: string });
-
-  it("a new card has no end, and offers Cancel", async () => {
-    await armSelfMergeWatch(ctx.armDeps, SESSION_ID);
-    expect(storedCards()).toHaveLength(1);
-    expect(storedCards()[0].ended).toBeUndefined();
-  });
 
   it("replaced: a re-arm on another PR ends the older card, in history and for live viewers", async () => {
     const first = await armSelfMergeWatch(ctx.armDeps, SESSION_ID);

@@ -328,15 +328,6 @@ describe("reattachInFlightTurns", () => {
     expect(h.resumed).toEqual(["s1"]);
   });
 
-  it("leaves a CURRENT idle session untouched — no runner is created for it", async () => {
-    const url = await worker({ running: true, turnActive: false, latestSseSeq: 9 });
-    const h = makeHarness([{ sessionId: "s1", workerUrl: url, workerBuildId: "current-build" }]);
-
-    expect(await reattachInFlightTurns(h.deps)).toBe(0);
-    expect(h.created).toEqual([]);
-    expect(h.destroyed).toEqual([]);
-  });
-
   it("reclaims a stale container whose agent process is stopped, without recreating it", async () => {
     const url = await worker({ running: false, turnActive: false, latestSseSeq: 9 });
     const h = makeHarness([{ sessionId: "s1", workerUrl: url, workerBuildId: "old-build" }]);
@@ -498,8 +489,10 @@ describe("reattachInFlightTurns", () => {
 
   it("does not reclaim an idle agent when the worker is current or its build is unknown", async () => {
     const url = await worker({ running: false, turnActive: false });
+    const residentUrl = await worker({ running: true, turnActive: false });
     const h = makeHarness([
       { sessionId: "current", workerUrl: url, workerBuildId: "current-build" },
+      { sessionId: "current-resident", workerUrl: residentUrl, workerBuildId: "current-build" },
       { sessionId: "unknown", workerUrl: url },
     ]);
 

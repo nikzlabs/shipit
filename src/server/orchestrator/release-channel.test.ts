@@ -108,9 +108,6 @@ describe("pickLatestFinalTag (docs/214 Option A)", () => {
 
   it("ignores non-semver tags", () => {
     expect(pickLatestFinalTag(["latest", "release-1", "v1.0.0", "nightly"])).toBe("v1.0.0");
-  });
-
-  it("returns null when no tag is semver", () => {
     expect(pickLatestFinalTag(["latest", "nightly", "foo"])).toBeNull();
   });
 });

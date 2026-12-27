@@ -113,19 +113,6 @@ describe("stale turn teardown is turn-scoped", () => {
 
     expect(noticeRows()).toHaveLength(1);
     expect(noticeRows()[0]!.inProgress).toBeUndefined();
-  });
-
-  it("does not write a stale no-result error row into the successor's transcript", async () => {
-    const agentA = await startTurn("turn A");
-    const agentB = await startTurn("turn B", { emitFailoverNotice: true });
-
-    agentA.emit("done", 143);
-    await flushTurn();
-
-    agentB.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
-    agentB.emit("done", 0);
-    await flushTurn();
-
     expect(chatHistory.load(SESSION).filter((m) => m.isError)).toHaveLength(0);
   });
 

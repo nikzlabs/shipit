@@ -61,23 +61,11 @@ describe("allocateSessionUid", () => {
     expect(third).toBeGreaterThan(second);
   });
 
-  it("survives a ledger that has never been written", () => {
-    const db = ledger();
-    expect(allocateSessionUid(db)).toBe(SESSION_UID_MIN);
-  });
-
-  it("refuses loudly when the range is exhausted rather than sharing", () => {
+  it("refuses loudly when the range is exhausted rather than sharing, and leaves the ledger untouched", () => {
     const db = ledger();
     db.prepare("INSERT INTO session_uid_allocation (id, next_uid) VALUES (1, ?)")
       .run(SESSION_UID_MAX + 1);
     expect(() => allocateSessionUid(db)).toThrow(SessionUidExhaustedError);
-  });
-
-  it("leaves the ledger untouched when it refuses", () => {
-    const db = ledger();
-    db.prepare("INSERT INTO session_uid_allocation (id, next_uid) VALUES (1, ?)")
-      .run(SESSION_UID_MAX + 1);
-    expect(() => allocateSessionUid(db)).toThrow();
     const row = db.prepare("SELECT next_uid FROM session_uid_allocation WHERE id = 1")
       .get() as { next_uid: number };
     expect(row.next_uid).toBe(SESSION_UID_MAX + 1);

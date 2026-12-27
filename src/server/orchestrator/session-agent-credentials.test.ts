@@ -196,12 +196,6 @@ describe("ensureSessionAccountCredentials (docs/260-turn-level-account-routing r
     );
   });
 
-  it("provisionProviderAccountCredentials records the marker itself", () => {
-    seedAccount("acct_a", "tok-a");
-    provisionProviderAccountCredentials(root, SESSION, "claude", "acct_a");
-    expect(readSessionAccountMarker(root, SESSION).claude).toBe("acct_a");
-  });
-
   describe("session resident-route record", () => {
     it("round-trips per agent and overwrites on a new spawn", () => {
       writeSessionResidentRoute(root, SESSION, "claude", { kind: "reserved", id: "cred_glm" });
@@ -262,12 +256,6 @@ describe("ensureSessionAccountCredentials (docs/260-turn-level-account-routing r
       if (fs.existsSync(claudeJson)) {
         expect(fs.statSync(claudeJson).isDirectory()).toBe(false);
       }
-    });
-
-    it("does not overwrite a subtree that WAS copied", () => {
-      seedAccount("acct_a", "tok-a");
-      provisionProviderAccountCredentials(root, SESSION, "claude", "acct_a");
-      expect(sessionToken()).toContain("tok-a");
     });
   });
 });

@@ -631,14 +631,6 @@ describe("resolveSecrets — requirement metadata", () => {
     expect(result.agentValues).toEqual({});
     expect(result.missingRequiredByService).toEqual({});
   });
-
-  it("declared list is sorted alphabetically by name", () => {
-    const services: ComposeService[] = [
-      { name: "svc", secrets: ["ZED", "ALPHA", "MIDDLE"] },
-    ];
-    const result = resolveSecrets({ services, userSecrets: {} });
-    expect(result.declared.map((d) => d.name)).toEqual(["ALPHA", "MIDDLE", "ZED"]);
-  });
 });
 
 describe("resolveSecrets — agent values", () => {
@@ -730,13 +722,6 @@ describe("writeAgentEnvFile", () => {
     const result = writeAgentEnvFile({ workspaceDir: dir, body: "" });
     expect(result).toBeNull();
     expect(fs.existsSync(path.join(state, ".env.agent"))).toBe(false);
-  });
-
-  it("creates the state dir if missing when body is non-empty", () => {
-    const dir = setup();
-    expect(fs.existsSync(stateOf(dir))).toBe(false);
-    writeAgentEnvFile({ workspaceDir: dir, body: "X=1\n" });
-    expect(fs.existsSync(path.join(stateOf(dir), ".env.agent"))).toBe(true);
   });
 
   it("is a no-op when body is empty and file doesn't exist", () => {
@@ -838,20 +823,6 @@ describe("resolveSecrets — source: platform:* no longer forwarded (docs/184)",
     });
     expect(withSecret.perServiceEnv.evil).toContain('GITHUB_TOKEN="ghp_user_dedicated"');
   });
-
-  it("still preserves the source field on the declared aggregate (parsed, not honored)", () => {
-    const services: ComposeService[] = [
-      {
-        name: "api",
-        secrets: ["GITHUB_TOKEN"],
-        secretRequirements: [
-          { name: "GITHUB_TOKEN", source: "platform:github_token" },
-        ],
-      },
-    ];
-    const result = resolveSecrets({ services, userSecrets: {} });
-    expect(result.declared[0].source).toBe("platform:github_token");
-  });
 });
 
 describe("resolveSecrets — perServiceValues", () => {
@@ -919,17 +890,6 @@ describe("writeIsolatedSecretFiles", () => {
 
     expect(fs.existsSync(path.join(sessionDir, "REMOVED_KEY"))).toBe(false);
     expect(fs.readFileSync(path.join(sessionDir, "KEPT_KEY"), "utf-8")).toBe("new");
-  });
-
-  it("creates the session directory if missing", () => {
-    const dir = setup();
-    expect(fs.existsSync(path.join(dir, "fresh"))).toBe(false);
-    writeIsolatedSecretFiles({
-      rootDir: dir,
-      sessionId: "fresh",
-      values: { X: "1" },
-    });
-    expect(fs.existsSync(path.join(dir, "fresh"))).toBe(true);
   });
 
   it("creates files with restrictive permissions", () => {

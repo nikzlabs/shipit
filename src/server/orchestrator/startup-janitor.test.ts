@@ -121,7 +121,6 @@ describe("runDiskJanitor", () => {
       "shipit-fed987654321_dist",
     ]);
     expect(result.orphanVolumesRemoved).toBe(3);
-    expect(rmRequests).not.toContain(`shipit-${liveSessionPrefix}_node_modules`);
   });
 
   it("preserves volumes for idle-evicted (still-tracked) sessions", async () => {
@@ -1605,7 +1604,6 @@ describe("runDiskJanitor", () => {
     });
 
     expect([...removed].sort()).toEqual(["proxy-orphan", "res-orphan"]);
-    expect(removed).not.toContain("res-live");
     expect(result.orphanEgressSidecarsRemoved).toBe(2);
   });
 

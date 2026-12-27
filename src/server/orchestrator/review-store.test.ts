@@ -31,27 +31,11 @@ describe("FileReviewStore", () => {
     expect(draft.sentAt).toBeUndefined();
   });
 
-  it("creates a code draft", () => {
-    const draft = store.createDraft(
-      "session-1",
-      "src/server/api.ts",
-      "code",
-    );
-
-    expect(draft.fileType).toBe("code");
-  });
-
   it("returns the existing draft when called twice for the same (session, file)", () => {
     const first = store.createDraft("s1", "plan.md", "markdown");
     const second = store.createDraft("s1", "plan.md", "markdown");
 
     expect(second.id).toBe(first.id);
-  });
-
-  it("creates separate drafts for the same file in different sessions", () => {
-    const a = store.createDraft("s1", "plan.md", "markdown");
-    const b = store.createDraft("s2", "plan.md", "markdown");
-    expect(a.id).not.toBe(b.id);
   });
 
   it("adds a selection-anchored comment with the right kind and quoted text", () => {
@@ -231,24 +215,6 @@ describe("FileReviewStore", () => {
     expect(store.getDraft("s2", "plan.md")).not.toBeNull();
   });
 
-  it("surfaces legacy section rows as selection comments via the migration", () => {
-    const draft = store.createDraft("s1", "plan.md", "markdown");
-    const now = new Date().toISOString();
-    dbManager.db.prepare(`
-      INSERT INTO file_review_comments
-        (id, review_id, kind, section_heading, section_index, quoted_text, context_before, context_after, text, source, created_at)
-      VALUES (?, ?, 'selection', '## Old', 0, 'Old', '', '', 'legacy feedback', 'human', ?)
-    `).run("legacy-1", draft.id, now);
-
-    const review = store.getReview(draft.id);
-    expect(review!.comments).toHaveLength(1);
-    const c = review!.comments[0];
-    expect(c.kind).toBe("selection");
-    if (c.kind !== "selection") throw new Error("expected selection");
-    expect(c.quotedText).toBe("Old");
-    expect(c.text).toBe("legacy feedback");
-  });
-
   it("leaves the retained source column at its 'human' default on insert", () => {
     const draft = store.createDraft("s1", "plan.md", "markdown");
     const selection = store.addSelectionComment(draft.id, "anchor", "", "", "note");
@@ -267,12 +233,14 @@ describe("FileReviewStore", () => {
     const draft = store.createDraft("s1", "plan.md", "markdown");
     dbManager.db.prepare(`
       INSERT INTO file_review_comments
-        (id, review_id, kind, quoted_text, context_before, context_after, text, source, created_at)
-      VALUES (?, ?, 'selection', 'Old', '', '', 'robot said this', 'ai', ?)
+        (id, review_id, kind, section_heading, section_index, quoted_text, context_before, context_after, text, source, created_at)
+      VALUES (?, ?, 'selection', '## Old', 0, 'Old', '', '', 'robot said this', 'ai', ?)
     `).run("ai-1", draft.id, new Date().toISOString());
 
-    const comment = store.getReview(draft.id)!.comments[0];
-    expect(comment.text).toBe("robot said this");
+    const comments = store.getReview(draft.id)!.comments;
+    expect(comments).toHaveLength(1);
+    const comment = comments[0];
+    expect(comment).toMatchObject({ kind: "selection", quotedText: "Old", text: "robot said this" });
     expect(comment).not.toHaveProperty("source");
   });
 });

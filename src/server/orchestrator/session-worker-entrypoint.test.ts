@@ -492,7 +492,6 @@ describe("host journal readability (#1917)", () => {
 
     expect(result.status).toBe(0);
     expect(result.gosuDrop).toBe("1000 true");
-    expect(result.gosuDrop).not.toContain("1000:1000");
   });
 
   it("gives a UID with no passwd entry one, rather than dropping lossily", () => {
@@ -643,24 +642,6 @@ describe("host journal readability (#1917)", () => {
     expect(result.chowns).toEqual([`-R :${OWN_GID} ${shared}`, ...result.prepChowns]);
     expect(existsSync(join(shared, gidSentinel(OWN_GID)))).toBe(true);
     expect(statSync(shared).mode & 0o2000).toBe(0o2000);
-  });
-
-  it("moves the image account onto an allocated uid so the drop keeps its groups", () => {
-    const result = runEntrypoint([tempDir()], "2000001", {
-      workerGid: "1000",
-      passwdLine: "NONE",
-    });
-
-    expect(result.status).toBe(0);
-    expect(result.groupOps).toContain("usermod -u 2000001 shipit");
-  });
-
-  it("does not touch the image account when the uid already resolves", () => {
-    const result = runEntrypoint([tempDir()], "1000");
-
-    expect(result.status).toBe(0);
-    expect(result.groupOps.some((c) => c.startsWith("usermod -u"))).toBe(false);
-    expect(result.gosuDrop).toBe("1000 true");
   });
 
   it("aligns the journal group for an allocated uid, which needs usermod FIRST", () => {

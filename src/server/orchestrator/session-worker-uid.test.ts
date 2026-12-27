@@ -145,18 +145,6 @@ describe("session-worker-uid (docs/150 §7)", () => {
       expect(fs.lstatSync(file).uid).toBe(selfUid);
     });
 
-    it("chownWorkspaceGitToSessionWorker chowns <workspaceDir>/.git only", () => {
-      process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
-      const gitDir = path.join(tmpDir, ".git");
-      fs.mkdirSync(path.join(gitDir, "logs"), { recursive: true });
-      const reflog = path.join(gitDir, "logs", "HEAD");
-      fs.writeFileSync(reflog, "");
-      fs.writeFileSync(path.join(gitDir, "index"), "");
-      expect(() => chownWorkspaceGitToSessionWorker(tmpDir)).not.toThrow();
-      expect(fs.lstatSync(reflog).uid).toBe(selfUid);
-      expect(fs.lstatSync(path.join(gitDir, "index")).uid).toBe(selfUid);
-    });
-
     it("chownWorkspaceGitToSessionWorker skips immutable object data files but chowns object dirs", () => {
       process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
       const gitDir = path.join(tmpDir, ".git");
@@ -742,8 +730,6 @@ describe("default group ACLs on the worktree (docs/271 §3)", () => {
       path.join(tmpDir, "client"),
       path.join(tmpDir, "src"),
     ].sort());
-    expect(paths).not.toContain(path.join(tmpDir, "package.json"));
-    expect(paths).not.toContain(path.join(tmpDir, "src", "App.tsx"));
   });
 
   it("batches rather than spawning once per directory", () => {

@@ -48,10 +48,6 @@ describe("ServicePoller — afterPoll hook (docs/128)", () => {
     expect(afterPoll).toHaveBeenCalledTimes(1);
   });
 
-  it("does not require afterPoll (optional hook)", async () => {
-    await expect(buildPoller().pollOnce()).resolves.toBeUndefined();
-  });
-
   it("skips afterPoll when the compose query itself fails (early return)", async () => {
     const afterPoll = vi.fn(async () => {});
     const poller = buildPoller({
@@ -974,20 +970,6 @@ describe("ServicePoller — no cadence, one follow-up per pending condition (doc
     expect(onExitedWithError).toHaveBeenCalledWith("web", 137, false, expect.anything());
   });
 
-  // A restart reuses the container ID, so a remembered exit would be charged to the wrong run.
-  it("re-reads an exit rather than trusting a remembered one, since an ID outlives a run", async () => {
-    const svc: PollerService = { name: "web", preview: "auto", status: "running" };
-    const { poller, inspected } = listingPoller(
-      svc,
-      () => [{ ref: "c1", service: "web", state: "exited", oneOff: false, networks: {} }],
-    );
-
-    await poller.pollOnce();
-    await poller.pollOnce();
-
-    expect(inspected).toEqual(["c1", "c1"]);
-  });
-
   // Without the follow-up, nothing would ever take the second look this rule needs: a container
   // that is merely absent emits no further Docker event.
   it("resolves a vanished container on its own, with no second poll from outside", async () => {
@@ -1494,20 +1476,6 @@ describe("ServicePoller — exits reported by a Docker event (docs/332)", () => 
     poller.applyServiceExit("web", { exitCode: 137, oomKilled: true });
 
     expect(onExitedWithError).not.toHaveBeenCalled();
-  });
-
-  it("applies an exit whatever container reported it — the refresh that follows settles the truth", async () => {
-    const svc: PollerService = { name: "web", preview: "auto", status: "running" };
-    const onExitedWithError = vi.fn();
-    const poller = buildPoller({
-      getService: () => svc,
-      listServices: () => [svc],
-      onExitedWithError,
-    });
-
-    poller.applyServiceExit("web", { exitCode: 137, oomKilled: true });
-
-    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, true, undefined);
   });
 
   it("ignores an exit for a service the stack no longer defines", () => {

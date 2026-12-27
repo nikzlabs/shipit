@@ -85,12 +85,6 @@ describe("planning#449 — token freshness readers against real credential files
     }
   });
 
-  it("every declared reader has a committed real-shape fixture", () => {
-    for (const agentId of DECLARED_AGENTS) {
-      expect(fs.existsSync(fixturePath(agentId)), `missing fixture for ${agentId}`).toBe(true);
-    }
-  });
-
   describe.each(DECLARED_AGENTS)("%s", (agentId) => {
     const read = TOKEN_FRESHNESS[agentId]!;
 

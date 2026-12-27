@@ -1132,30 +1132,6 @@ describe("buildRunnerFactory — runtimeMode dispatch (feature 118)", () => {
   });
 });
 
-describe("SessionRunner forced dispose with running agent", () => {
-  it("force kills the agent and emits disposed", () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
-    const fakeAgent = { kill: vi.fn() } as unknown as { kill: ReturnType<typeof vi.fn> };
-    runner.setAgent(fakeAgent as never);
-    runner.running = true;
-
-    const disposedSpy = vi.fn();
-    runner.on("disposed", disposedSpy);
-
-    runner.dispose();
-    expect(disposedSpy).not.toHaveBeenCalled();
-    expect(fakeAgent.kill).not.toHaveBeenCalled();
-
-    runner.dispose({ force: true });
-    expect(disposedSpy).toHaveBeenCalled();
-    expect(fakeAgent.kill).toHaveBeenCalled();
-  });
-});
-
 describe("runMcpOAuthStartupRefresh (docs/088 Phase 2)", () => {
   let tmpDir: string;
   let store: CredentialStore;

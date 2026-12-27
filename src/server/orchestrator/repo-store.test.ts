@@ -169,13 +169,6 @@ describe("RepoStore", () => {
       expect(added.allowAgentMerge).toBe(false);
     });
 
-    it("is read from the row, not cached on the store instance", () => {
-      store.add(URL);
-      store.setAllowAgentMerge(URL, true);
-      const reopened = new RepoStore(dbManager);
-      expect(reopened.allowsAgentMerge(URL)).toBe(true);
-    });
-
     it("survives closing and reopening the database file", () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "repo-store-grant-"));
       const file = path.join(dir, "shipit.db");

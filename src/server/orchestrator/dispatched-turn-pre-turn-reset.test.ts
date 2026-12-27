@@ -179,7 +179,7 @@ describe("dispatched turn — pre-turn merged-branch reset (planning#333)", () =
     expect(prompts).toEqual(["resolve the conflicts"]);
   });
 
-  it("is a no-op when the runtime wires no hook (minimal setups)", async () => {
+  it("leaves the prompt untouched when no optional hook is wired (minimal setups)", async () => {
     const agents: FakeAgent[] = [];
     const { deps } = makeDispatchTurnDeps(agents, []);
     const prompts = capturePrompts(deps);
@@ -287,19 +287,6 @@ describe("dispatched turn — the parked sync notice (docs/221, nikzlabs/shipit#
 
     expect(reparked).toEqual([]);
   });
-
-  it("is a no-op when the runtime wires no consumer (minimal setups)", async () => {
-    const agents: FakeAgent[] = [];
-    const { deps } = makeDispatchTurnDeps(agents, []);
-    const prompts = capturePrompts(deps);
-
-    runner = makeRunner();
-    runner.setSystemTurnDeps(deps);
-    runner.dispatch(testDispatch({ text: "keep going" }));
-    await flushTurn();
-
-    expect(prompts).toEqual(["keep going"]);
-  });
 });
 
 describe("dispatched turn — a resolved bug-report card (nikzlabs/shipit#2350)", () => {
@@ -356,19 +343,6 @@ describe("dispatched turn — a resolved bug-report card (nikzlabs/shipit#2350)"
     expect(consumed).toEqual([]);
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).not.toContain("FILED as issue");
-  });
-
-  it("is a no-op when the runtime wires no consumer (minimal setups)", async () => {
-    const agents: FakeAgent[] = [];
-    const { deps } = makeDispatchTurnDeps(agents, []);
-    const prompts = capturePrompts(deps);
-
-    runner = makeRunner();
-    runner.setSystemTurnDeps(deps);
-    runner.dispatch(testDispatch({ text: "keep going" }));
-    await flushTurn();
-
-    expect(prompts).toEqual(["keep going"]);
   });
 });
 

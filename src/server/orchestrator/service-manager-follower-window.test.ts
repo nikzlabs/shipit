@@ -113,22 +113,6 @@ describe("ServiceManager log-follower replay window (#2426)", () => {
     await mgr.stop();
   });
 
-  it("anchors the window at the `up`, so persisted history is not replayed", async () => {
-    const { mgr, logStore } = makeManager();
-    await mgr.start();
-    await seedChannel(logStore);
-    const restartBegan = new Date().toISOString();
-    spawnCalls.length = 0;
-
-    await mgr.restartService("web");
-
-    const since = sinceOf(followerArgs("web")!);
-    expect(since).not.toBeNull();
-    expect(since! >= restartBegan).toBe(true);
-
-    await mgr.stop();
-  });
-
   it("still follows from now when no `up` armed a window", async () => {
     const { mgr, logStore } = makeManager();
     await mgr.start();

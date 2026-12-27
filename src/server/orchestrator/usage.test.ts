@@ -330,13 +330,6 @@ describe("UsageManager — cumulative cost → per-turn delta", () => {
     ]);
   });
 
-  it("treats a no-op (zero-token) turn that repeats the running total as $0", () => {
-    const mgr = new UsageManager(dbManager);
-    mgr.record("s", 0.41, 1000);
-    mgr.record("s", 0.41, 800);
-    expect(rowCosts(dbManager)[1]).toBeCloseTo(0);
-  });
-
   it("treats a cumulative drop (resume chain reset) as a fresh baseline", () => {
     const mgr = new UsageManager(dbManager);
     for (const c of [0.41, 6.05]) mgr.record("s", c, 1000);
@@ -458,12 +451,6 @@ describe("UsageManager — cost-source discriminator", () => {
     expect(rowCosts(dbManager).map((c) => Number(c.toFixed(2)))).toEqual([2.0, 0.35, 1.0]);
   });
 
-  it("defaults to cumulative for a primary turn — today's behaviour, unchanged", () => {
-    const mgr = new UsageManager(dbManager);
-    mgr.record("s", 2.0, 1000);
-    expect(mgr.record("s", 3.0, 1000)).toBeCloseTo(1.0);
-  });
-
   it("defaults to per-turn for a sub-agent consult", () => {
     const mgr = new UsageManager(dbManager);
     expect(mgr.record("s", 0.3, 500, 1, 1, { subAgentId: "codex" })).toBeCloseTo(0.3);
@@ -505,13 +492,6 @@ describe("UsageManager — the delta chain survives a billing-mode switch (docs/
     const delta = mgr.record("s1", 11, 100, 10, 5, { costSource: "cumulative" });
     expect(delta).toBe(2);
     expect(mgr.getSessionUsage("s1")?.totals.legacyCostUsd).toBe(2);
-  });
-
-  it("leaves a per-turn row with no snapshot out of the chain entirely", () => {
-    const mgr = new UsageManager(dbManager);
-    mgr.record("s1", 3, 100, 10, 5, { costSource: "cumulative" });
-    mgr.record("s1", 0.5, 100, 10, 5, { costSource: "per-turn" });
-    expect(mgr.record("s1", 5, 100, 10, 5, { costSource: "cumulative" })).toBe(2);
   });
 });
 

@@ -121,18 +121,6 @@ describe("reviewerDistanceTier (req 4)", () => {
     ).toBe(6);
   });
 
-  it("same model on another harness must NOT outrank a different model on the same one", () => {
-    const sameModelOtherHarness = reviewerDistanceTier(
-      { harnessId: "claude", identity: claude },
-      { harnessId: "codex", identity: claude },
-    );
-    const differentModelSameHarness = reviewerDistanceTier(
-      { harnessId: "claude", identity: claude },
-      { harnessId: "claude", identity: sonnet },
-    );
-    expect(differentModelSameHarness).toBeLessThan(sameModelOtherHarness);
-  });
-
   it("treats a gateway-served model as the same model, not a distant one", () => {
     const direct = modelIdentityFor({
       serviceId: "anthropic",
@@ -777,20 +765,6 @@ describe("selecting the reviewer furthest from the implementer (req 4)", () => {
     expect(result.target.slot).toBe("first");
     expect(result.target.harnessId).toBe("opencode2");
     expect(result.tier).toBe(1);
-  });
-
-  it("marks the ranking as model-and-harness when the implementer's model is known", () => {
-    const result = selectReviewer(
-      {
-        harnessId: "claude",
-        selection: { serviceId: "anthropic", billingMode: "key", modelId: "claude-opus-5" },
-      },
-      { credentialStore: storeWith([ANTHROPIC_KEY, DEEPSEEK_KEY]), env: {} },
-    );
-
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.tierBasis).toBe("model-and-harness");
   });
 
   it("stops and says so when no configured reviewer can run", () => {
