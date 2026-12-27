@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,67 +7,7 @@ import { SessionRunner } from "./session-runner.js";
 import type { SystemTurnDeps } from "./session-runner.js";
 import { executeAgentTurn } from "./turn-executor.js";
 import type { AgentId } from "../shared/types.js";
-import { GitManager } from "../shared/git.js";
-
-interface FakeAgent extends EventEmitter {
-  run: ReturnType<typeof vi.fn>;
-  kill: ReturnType<typeof vi.fn>;
-  setPermissionMode: ReturnType<typeof vi.fn>;
-}
-
-function makeFakeAgent(onRun?: () => void): FakeAgent {
-  const agent = new EventEmitter() as FakeAgent;
-  agent.run = vi.fn(() => onRun?.());
-  agent.kill = vi.fn();
-  agent.setPermissionMode = vi.fn();
-  return agent;
-}
-
-async function flush(): Promise<void> {
-  await new Promise((r) => setImmediate(r));
-  await new Promise((r) => setTimeout(r, 0));
-}
-
-async function waitFor(fn: () => boolean, label = "condition", timeoutMs = 5000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fn()) return;
-    await flush();
-  }
-  throw new Error(`Timed out waiting for ${label}`);
-}
-
-function makeListenerDeps(sseBroadcast = vi.fn()): SystemTurnDeps["listenerDeps"] {
-  return {
-    sessionManager: {
-      setAgentSessionId: vi.fn(),
-      setLastTurnErrored: vi.fn(),
-      get: vi.fn(),
-      track: vi.fn(),
-      touchUnlessResolved: vi.fn(),
-      setMuted: vi.fn(),
-      list: vi.fn().mockReturnValue([]),
-    } as never,
-    chatHistoryManager: {
-      replaceInProgress: vi.fn(),
-      finalizeInProgress: vi.fn(),
-      append: vi.fn(),
-      updateLastMessage: vi.fn().mockReturnValue(null),
-      indexOfMessageId: vi.fn().mockReturnValue(-1),
-    } as never,
-    usageManager: { record: vi.fn(), getSessionUsage: vi.fn(), getSessionTokenTotals: vi.fn() } as never,
-    sseBroadcast,
-    broadcastLog: vi.fn(),
-    getSelectedModel: () => undefined,
-  };
-}
-
-const realAutoCommit = async (sessionDir: string, summary: string) => {
-  const git = new GitManager(sessionDir);
-  const parentHash = await git.getHeadHash();
-  const r = await git.autoCommit(summary);
-  return { ...r, parentHash };
-};
+import { makeFakeAgent, makeListenerDeps, realAutoCommit, waitForTurn as waitFor } from "./integration_tests/dispatch-test-helpers.js";
 
 describe("the post-turn commit cannot be skipped by an earlier post-turn step", () => {
   let repoDir: string;
@@ -182,7 +121,7 @@ describe("the post-turn commit cannot be skipped by an earlier post-turn step", 
       if (event === "session_agent_finished") throw new Error("SSE client gone");
     });
     const { runner, agent, postTurnPrFlow, start } = setup({
-      listenerDeps: makeListenerDeps(sseBroadcast),
+      listenerDeps: makeListenerDeps({ sseBroadcast }),
     });
 
     await start(true);
@@ -202,7 +141,7 @@ describe("the post-turn commit cannot be skipped by an earlier post-turn step", 
       if (event === "session_agent_finished") throw new Error("SSE client gone");
     });
     const { runner, agent, postTurnPrFlow, start } = setup({
-      listenerDeps: makeListenerDeps(sseBroadcast),
+      listenerDeps: makeListenerDeps({ sseBroadcast }),
     });
 
     await start(false);

@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { EventEmitter } from "node:events";
 import { SessionRunner } from "./session-runner.js";
 import type { SystemTurnDeps } from "./session-runner.js";
 import type { AgentId, SessionStatus } from "../shared/types.js";
@@ -11,43 +10,20 @@ import {
   takeOfferedActions,
 } from "./services/session-status.js";
 import type { SessionStatusDeps } from "./services/session-status.js";
-import { testDispatch } from "./integration_tests/dispatch-test-helpers.js";
+import {
+  capturePrompts,
+  makeDispatchTurnDeps,
+  makeListenerDeps,
+  testDispatch,
+  waitForTurn as waitFor,
+  type FakeAgent,
+} from "./integration_tests/dispatch-test-helpers.js";
 import { buildAccountFailoverNote } from "./account-failover-note.js";
 
 /**
  * docs/303-session-status-card req 35: a quota failover and an auth heal re-enter `executeAgentTurn`
  * with the same prompt string, so the card block in it must be refreshed for each attempt.
  */
-
-interface FakeAgent extends EventEmitter {
-  run: ReturnType<typeof vi.fn>;
-  kill: ReturnType<typeof vi.fn>;
-  setPermissionMode: ReturnType<typeof vi.fn>;
-  sendUserMessage: ReturnType<typeof vi.fn>;
-}
-
-function makeFakeAgent(): FakeAgent {
-  const agent = new EventEmitter() as FakeAgent;
-  agent.run = vi.fn();
-  agent.kill = vi.fn();
-  agent.setPermissionMode = vi.fn();
-  agent.sendUserMessage = vi.fn();
-  return agent;
-}
-
-async function flush(): Promise<void> {
-  await new Promise((r) => setImmediate(r));
-  await new Promise((r) => setTimeout(r, 0));
-}
-
-async function waitFor(fn: () => boolean, label = "condition", timeoutMs = 5000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fn()) return;
-    await flush();
-  }
-  throw new Error(`Timed out waiting for ${label}`);
-}
 
 const QUOTA_ERROR = "You've hit Claude's 5h usage limit. It resets at 2099-01-01T00:00:00.000Z.";
 
@@ -80,13 +56,9 @@ function harness(opts: { card?: SessionStatus; statusCardEnabled?: () => boolean
   if (opts.card) cards.set("s1", opts.card);
 
   const sessionManager = {
-    setAgentSessionId: vi.fn(),
-    setLastTurnErrored: vi.fn(),
     get: (id: string) => ({ id, sessionStatus: cards.get(id) }),
     track: vi.fn(),
     touchUnlessResolved: vi.fn(),
-    setMuted: vi.fn(),
-    list: () => [],
     setSessionStatus: (id: string, status: SessionStatus | null) => {
       cards.set(id, status ?? undefined);
     },
@@ -94,7 +66,6 @@ function harness(opts: { card?: SessionStatus; statusCardEnabled?: () => boolean
   };
 
   const agents: FakeAgent[] = [];
-  const prompts: string[] = [];
   const runner = new SessionRunner({
     sessionId: "s1",
     sessionDir: "/tmp/turn-retry-status",
@@ -102,50 +73,16 @@ function harness(opts: { card?: SessionStatus; statusCardEnabled?: () => boolean
   });
 
   const deps: SystemTurnDeps = {
-    agentFactory: () => {
-      const a = makeFakeAgent();
-      agents.push(a);
-      return a as unknown as ReturnType<SystemTurnDeps["agentFactory"]>;
-    },
-    autoCommit: async () => ({
-      commitHash: null,
-      parentHash: null,
-      conflictedFiles: [],
-      rebaseInProgress: false,
-      secretFindings: [],
-      unreadable: null,
-      hookFailure: null,
-    }),
-    scheduleAutoPush: vi.fn(),
+    ...makeDispatchTurnDeps(agents, []).deps,
     prepareAgentEnv: (async () => undefined) as never,
     statusCardEnabled: opts.statusCardEnabled ?? (() => true),
     sessionStatusContext: () =>
       (opts.statusCardEnabled?.() ?? true)
         ? formatSessionStatusContext(cards.get("s1"))
         : "",
-    listenerDeps: {
-      sessionManager: sessionManager as never,
-      chatHistoryManager: {
-        replaceInProgress: vi.fn(),
-        finalizeInProgress: vi.fn(),
-        append: vi.fn(),
-        updateLastMessage: vi.fn().mockReturnValue(null),
-        indexOfMessageId: vi.fn().mockReturnValue(-1),
-      } as never,
-      usageManager: {
-        record: vi.fn(),
-        getSessionUsage: vi.fn(),
-        getSessionTokenTotals: vi.fn(),
-      } as never,
-      sseBroadcast: vi.fn(),
-      broadcastLog: vi.fn(),
-      getSelectedModel: () => undefined,
-    },
-    buildRunParams: vi.fn(async (_sessionId: string, _agentId: AgentId, prompt: string) => {
-      prompts.push(prompt);
-      return { prompt, cwd: "/tmp/turn-retry-status" };
-    }) as never,
+    listenerDeps: makeListenerDeps({ sessionManager }),
   };
+  const prompts = capturePrompts(deps);
   runner.setSystemTurnDeps(deps);
 
   const statusDeps: SessionStatusDeps = {
@@ -158,6 +95,16 @@ function harness(opts: { card?: SessionStatus; statusCardEnabled?: () => boolean
     prompts,
     sessionManager,
     card: () => cards.get("s1"),
+    attemptStarted: (n: number) =>
+      waitFor(() => agents.length === n && agents[n - 1]!.run.mock.calls.length === 1, `attempt ${n}`),
+    refuseOnQuota: () =>
+      agents[0]!.emit("event", { type: "agent_result", error: QUOTA_ERROR, sessionId: "agent-sid" }),
+    finish: async () => {
+      agents[1]!.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
+      agents[1]!.emit("done", 0);
+      await waitFor(() => !runner.running, "the turn finished");
+      runner.dispose({ force: true });
+    },
     /** What accepting the user's submit does: the offer is taken as the message lands. */
     userSubmitsTheOffer: () => takeOfferedActions(statusDeps, "s1", ["o1"]),
     /** What an accepted `session_status` call does. */
@@ -175,10 +122,7 @@ describe("a retried attempt reads the card as it stands (docs/303 req 35)", () =
     const h = harness({ card: seededCard() });
 
     h.runner.dispatch(testDispatch({ text: SUBMIT_MESSAGE }));
-    await waitFor(
-      () => h.agents.length === 1 && h.agents[0]!.run.mock.calls.length === 1,
-      "the first attempt",
-    );
+    await h.attemptStarted(1);
 
     // The message was accepted, so the offer is taken; then the agent does the work and
     // writes the card, and the tool answers that the card is up to date.
@@ -186,11 +130,8 @@ describe("a retried attempt reads the card as it stands (docs/303 req 35)", () =
     await h.agentWritesCard("Follow-up PR #212 is open and ready to merge.", "Opened PR #212.");
 
     // Only then does the provider refuse on quota, and ShipIt re-runs the turn.
-    h.agents[0]!.emit("event", { type: "agent_result", error: QUOTA_ERROR, sessionId: "agent-sid" });
-    await waitFor(
-      () => h.agents.length === 2 && h.agents[1]!.run.mock.calls.length === 1,
-      "the retried attempt",
-    );
+    h.refuseOnQuota();
+    await h.attemptStarted(2);
 
     const retried = h.prompts[1]!;
     // The write the tool reported as saved is what the retried attempt reads.
@@ -204,10 +145,7 @@ describe("a retried attempt reads the card as it stands (docs/303 req 35)", () =
     expect(h.card()?.status).toBe("Follow-up PR #212 is open and ready to merge.");
     expect(h.card()?.actions[0]?.takenAt).toBeTruthy();
 
-    h.agents[1]!.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
-    h.agents[1]!.emit("done", 0);
-    await waitFor(() => !h.runner.running, "the turn finished");
-    h.runner.dispose({ force: true });
+    await h.finish();
   });
 
   // docs/316-done-sessions-return-memory req 5: a PR that merged during the turn
@@ -216,22 +154,13 @@ describe("a retried attempt reads the card as it stands (docs/303 req 35)", () =
     const h = harness({ card: seededCard() });
 
     h.runner.dispatch(testDispatch({ text: "do the work" }));
-    await waitFor(
-      () => h.agents.length === 1 && h.agents[0]!.run.mock.calls.length === 1,
-      "the first attempt",
-    );
-    h.agents[0]!.emit("event", { type: "agent_result", error: QUOTA_ERROR, sessionId: "agent-sid" });
-    await waitFor(
-      () => h.agents.length === 2 && h.agents[1]!.run.mock.calls.length === 1,
-      "the retried attempt",
-    );
-    h.agents[1]!.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
-    h.agents[1]!.emit("done", 0);
-    await waitFor(() => !h.runner.running, "the turn finished");
+    await h.attemptStarted(1);
+    h.refuseOnQuota();
+    await h.attemptStarted(2);
+    await h.finish();
 
     expect(h.sessionManager.track).toHaveBeenCalledTimes(1);
     expect(h.sessionManager.touchUnlessResolved).toHaveBeenCalled();
-    h.runner.dispose({ force: true });
   });
 
   it("gives no block to a turn composed without one, however many times it is retried", async () => {
@@ -240,23 +169,14 @@ describe("a retried attempt reads the card as it stands (docs/303 req 35)", () =
     const h = harness({ card: seededCard() });
 
     h.runner.dispatch(testDispatch({ text: "/compact", compactContext: true }));
-    await waitFor(
-      () => h.agents.length === 1 && h.agents[0]!.run.mock.calls.length === 1,
-      "the first attempt",
-    );
+    await h.attemptStarted(1);
     expect(h.prompts[0]).not.toContain("<session_status_card>");
 
-    h.agents[0]!.emit("event", { type: "agent_result", error: QUOTA_ERROR, sessionId: "agent-sid" });
-    await waitFor(
-      () => h.agents.length === 2 && h.agents[1]!.run.mock.calls.length === 1,
-      "the retried attempt",
-    );
+    h.refuseOnQuota();
+    await h.attemptStarted(2);
     expect(h.prompts[1]).not.toContain("<session_status_card>");
 
-    h.agents[1]!.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
-    h.agents[1]!.emit("done", 0);
-    await waitFor(() => !h.runner.running, "the turn finished");
-    h.runner.dispose({ force: true });
+    await h.finish();
   });
 
   it("leaves the prompt alone when the setting goes off mid-turn (req 21)", async () => {
@@ -264,26 +184,17 @@ describe("a retried attempt reads the card as it stands (docs/303 req 35)", () =
     const h = harness({ card: seededCard(), statusCardEnabled: () => on });
 
     h.runner.dispatch(testDispatch({ text: SUBMIT_MESSAGE }));
-    await waitFor(
-      () => h.agents.length === 1 && h.agents[0]!.run.mock.calls.length === 1,
-      "the first attempt",
-    );
+    await h.attemptStarted(1);
     expect(h.prompts[0]).toContain("<session_status_card>");
 
     on = false;
-    h.agents[0]!.emit("event", { type: "agent_result", error: QUOTA_ERROR, sessionId: "agent-sid" });
-    await waitFor(
-      () => h.agents.length === 2 && h.agents[1]!.run.mock.calls.length === 1,
-      "the retried attempt",
-    );
+    h.refuseOnQuota();
+    await h.attemptStarted(2);
     // With the card off it is not ShipIt's to edit, so the attempt keeps what it had,
     // behind the failover note (planning#712).
     expect(h.prompts[1]).toBe(`${buildAccountFailoverNote([])}\n\n${h.prompts[0]}`);
 
-    h.agents[1]!.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
-    h.agents[1]!.emit("done", 0);
-    await waitFor(() => !h.runner.running, "the turn finished");
-    h.runner.dispose({ force: true });
+    await h.finish();
   });
 });
 
