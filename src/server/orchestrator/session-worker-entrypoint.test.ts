@@ -52,6 +52,8 @@ function gidSentinel(gid: string): string {
 const UNCREATABLE_PLUGIN_DIR = "/proc/shipit-no-such-dir/plugins";
 
 const isRoot = process.getuid?.() === 0;
+const OWN_UID = String(process.getuid?.() ?? 0);
+const OWN_GID = String(process.getgid?.() ?? 0);
 
 const hasRealSetfacl = (() => {
   try {
@@ -335,11 +337,9 @@ describe("session worker ownership sentinel", () => {
 
   it("skips the recursive walk when the sentinel is already worker-owned", () => {
     const dir = tempDir();
-    const uid = String(process.getuid?.() ?? 0);
-    const gid = String(process.getgid?.() ?? 0);
-    mkdirSync(join(dir, uidSentinel(uid, gid)));
+    mkdirSync(join(dir, uidSentinel(OWN_UID, OWN_GID)));
 
-    const result = runEntrypoint([dir], uid, { workerGid: gid });
+    const result = runEntrypoint([dir], OWN_UID, { workerGid: OWN_GID });
 
     expect(result.status).toBe(0);
     expect(result.chowns).toEqual(result.prepChowns);
@@ -376,24 +376,20 @@ describe("session worker ownership sentinel", () => {
 
   it("still claims a root-owned per-session mount through the generic path", () => {
     const mount = tempDir();
-    const uid = String(process.getuid?.() ?? 0);
-    const gid = String(process.getgid?.() ?? 0);
 
-    const result = runEntrypoint([mount], uid, { workerGid: gid });
+    const result = runEntrypoint([mount], OWN_UID, { workerGid: OWN_GID });
 
     expect(result.status).toBe(0);
-    expect(result.chowns).toContain(`-R ${uid}:${gid} ${mount}`);
-    expect(existsSync(join(mount, uidSentinel(uid, gid)))).toBe(true);
+    expect(result.chowns).toContain(`-R ${OWN_UID}:${OWN_GID} ${mount}`);
+    expect(existsSync(join(mount, uidSentinel(OWN_UID, OWN_GID)))).toBe(true);
   });
 
   it("skips a workspace already handed over under the CURRENT scheme", () => {
     const ws = workspaceMount();
     writeFileSync(join(ws, "a.ts"), "");
-    const uid = String(process.getuid?.() ?? 0);
-    const gid = String(process.getgid?.() ?? 0);
-    mkdirSync(join(ws, uidSentinel(uid, gid)));
+    mkdirSync(join(ws, uidSentinel(OWN_UID, OWN_GID)));
 
-    const result = runEntrypoint([ws], uid, { workerGid: gid });
+    const result = runEntrypoint([ws], OWN_UID, { workerGid: OWN_GID });
 
     expect(result.status).toBe(0);
     expect(result.chowns).toEqual(result.prepChowns);
@@ -402,30 +398,26 @@ describe("session worker ownership sentinel", () => {
   it("stamps the current scheme AS THE WORKER after a cold walk", () => {
     const ws = workspaceMount();
     writeFileSync(join(ws, "a.ts"), "");
-    const uid = String(process.getuid?.() ?? 0);
-    const gid = String(process.getgid?.() ?? 0);
 
-    const result = runEntrypoint([ws], uid, { workerGid: gid });
+    const result = runEntrypoint([ws], OWN_UID, { workerGid: OWN_GID });
 
     expect(result.status).toBe(0);
-    expect(result.gosuPreps).toContain(`${uid}:${gid} mkdir ${join(ws, uidSentinel(uid, gid))}`);
-    expect(existsSync(join(ws, uidSentinel(uid, gid)))).toBe(true);
+    expect(result.gosuPreps).toContain(`${OWN_UID}:${OWN_GID} mkdir ${join(ws, uidSentinel(OWN_UID, OWN_GID))}`);
+    expect(existsSync(join(ws, uidSentinel(OWN_UID, OWN_GID)))).toBe(true);
   });
 
   // Omitting the stub cannot hide a system setfacl while PATH includes system tools.
   it.skipIf(hasRealSetfacl)("stamps nothing when the ACL step could not run, so the next boot retries", () => {
     const ws = workspaceMount();
     writeFileSync(join(ws, "a.ts"), "");
-    const uid = String(process.getuid?.() ?? 0);
-    const gid = String(process.getgid?.() ?? 0);
 
-    const result = runEntrypoint([ws], uid, { workerGid: gid, hideSetfacl: true });
+    const result = runEntrypoint([ws], OWN_UID, { workerGid: OWN_GID, hideSetfacl: true });
 
     expect(result.status).toBe(0);
     expect(result.stderr).toMatch(/setfacl not found/);
     expect(result.stderr).toMatch(/will be retried on the next boot/);
-    expect(existsSync(join(ws, uidSentinel(uid, gid)))).toBe(false);
-    expect(result.chowns).toContain(`-h ${uid}:${gid} ${ws} ${join(ws, "a.ts")}`);
+    expect(existsSync(join(ws, uidSentinel(OWN_UID, OWN_GID)))).toBe(false);
+    expect(result.chowns).toContain(`-h ${OWN_UID}:${OWN_GID} ${ws} ${join(ws, "a.ts")}`);
   });
 });
 
@@ -544,13 +536,12 @@ describe("host journal readability (#1917)", () => {
 
   it("rotates the sentinel when only the GID changes", () => {
     const dir = tempDir();
-    const uid = String(process.getuid?.() ?? 0);
-    mkdirSync(join(dir, uidSentinel(uid, "4242")));
+    mkdirSync(join(dir, uidSentinel(OWN_UID, "4242")));
 
-    const result = runEntrypoint([dir], uid, { workerGid: "1000" });
+    const result = runEntrypoint([dir], OWN_UID, { workerGid: "1000" });
 
     expect(result.status).toBe(0);
-    expect(result.chowns).toEqual([`-R ${uid}:1000 ${dir}`, ...result.prepChowns]);
+    expect(result.chowns).toEqual([`-R ${OWN_UID}:1000 ${dir}`, ...result.prepChowns]);
   });
 
   it("hands a SHARED mount over by group, never by owner", () => {
@@ -566,10 +557,9 @@ describe("host journal readability (#1917)", () => {
   it("does not re-walk a shared mount whose group is already the shared gid", () => {
     const shared = join(tempDir(), "dep-cache");
     mkdirSync(shared);
-    const gid = String(process.getgid?.() ?? 0);
-    mkdirSync(join(shared, gidSentinel(gid)));
+    mkdirSync(join(shared, gidSentinel(OWN_GID)));
 
-    const result = runEntrypoint([shared], "2000001", { workerGid: gid });
+    const result = runEntrypoint([shared], "2000001", { workerGid: OWN_GID });
 
     expect(result.status).toBe(0);
     expect(result.chowns).toEqual(result.prepChowns);
@@ -578,75 +568,68 @@ describe("host journal readability (#1917)", () => {
   it.skipIf(isRoot)("hands off a shared cache it cannot WRITE, which is the whole fault", () => {
     const shared = join(tempDir(), "dep-cache");
     mkdirSync(shared);
-    const gid = String(process.getgid?.() ?? 0);
     chmodSync(shared, 0o555);
     restoreWritable.push(shared);
 
-    const result = runEntrypoint([shared], "2000001", { workerGid: gid });
+    const result = runEntrypoint([shared], "2000001", { workerGid: OWN_GID });
 
     expect(result.status).toBe(0);
-    expect(result.chowns).toEqual([`-R :${gid} ${shared}`, ...result.prepChowns]);
+    expect(result.chowns).toEqual([`-R :${OWN_GID} ${shared}`, ...result.prepChowns]);
   });
 
   it("writes the shared sentinel as the WORKER, never as root", () => {
     const shared = join(tempDir(), "dep-cache");
     mkdirSync(shared);
-    const gid = String(process.getgid?.() ?? 0);
 
-    const result = runEntrypoint([shared], "2000001", { workerGid: gid });
+    const result = runEntrypoint([shared], "2000001", { workerGid: OWN_GID });
 
     expect(result.status).toBe(0);
-    expect(result.gosuPreps).toContain(`2000001:${gid} mkdir ${join(shared, gidSentinel(gid))}`);
-    expect(existsSync(join(shared, gidSentinel(gid)))).toBe(true);
+    expect(result.gosuPreps).toContain(`2000001:${OWN_GID} mkdir ${join(shared, gidSentinel(OWN_GID))}`);
+    expect(existsSync(join(shared, gidSentinel(OWN_GID)))).toBe(true);
   });
 
   it("re-walks a shared cache whose sentinel is from a superseded handoff scheme", () => {
     const shared = join(tempDir(), "dep-cache");
     mkdirSync(shared);
-    const gid = String(process.getgid?.() ?? 0);
-    mkdirSync(join(shared, `.shipit-gid-${gid}`));
+    mkdirSync(join(shared, `.shipit-gid-${OWN_GID}`));
 
-    const result = runEntrypoint([shared], "2000001", { workerGid: gid });
+    const result = runEntrypoint([shared], "2000001", { workerGid: OWN_GID });
 
     expect(result.status).toBe(0);
-    expect(result.chowns).toEqual([`-R :${gid} ${shared}`, ...result.prepChowns]);
-    expect(existsSync(join(shared, `.shipit-gid-${gid}`))).toBe(false);
-    expect(existsSync(join(shared, gidSentinel(gid)))).toBe(true);
+    expect(result.chowns).toEqual([`-R :${OWN_GID} ${shared}`, ...result.prepChowns]);
+    expect(existsSync(join(shared, `.shipit-gid-${OWN_GID}`))).toBe(false);
+    expect(existsSync(join(shared, gidSentinel(OWN_GID)))).toBe(true);
   });
 
   it("re-walks a per-session mount whose sentinel is from a superseded scheme", () => {
     const dir = tempDir();
-    const uid = String(process.getuid?.() ?? 0);
-    const gid = String(process.getgid?.() ?? 0);
-    mkdirSync(join(dir, `.shipit-uid-${uid}-${gid}`));
+    mkdirSync(join(dir, `.shipit-uid-${OWN_UID}-${OWN_GID}`));
 
-    const result = runEntrypoint([dir], uid, { workerGid: gid });
+    const result = runEntrypoint([dir], OWN_UID, { workerGid: OWN_GID });
 
     expect(result.status).toBe(0);
-    expect(result.chowns).toEqual([`-R ${uid}:${gid} ${dir}`, ...result.prepChowns]);
-    expect(existsSync(join(dir, `.shipit-uid-${uid}-${gid}`))).toBe(false);
-    expect(existsSync(join(dir, uidSentinel(uid, gid)))).toBe(true);
+    expect(result.chowns).toEqual([`-R ${OWN_UID}:${OWN_GID} ${dir}`, ...result.prepChowns]);
+    expect(existsSync(join(dir, `.shipit-uid-${OWN_UID}-${OWN_GID}`))).toBe(false);
+    expect(existsSync(join(dir, uidSentinel(OWN_UID, OWN_GID)))).toBe(true);
   });
 
   it("writes no sentinel when the shared-cache handoff fails, so the next boot retries", () => {
     const shared = join(tempDir(), "dep-cache");
     mkdirSync(shared);
-    const gid = String(process.getgid?.() ?? 0);
 
     const result = runEntrypoint([shared], "2000001", {
-      workerGid: gid,
+      workerGid: OWN_GID,
       sharedChownFails: true,
     });
 
     expect(result.status).toBe(0);
-    expect(existsSync(join(shared, gidSentinel(gid)))).toBe(false);
+    expect(existsSync(join(shared, gidSentinel(OWN_GID)))).toBe(false);
     expect(result.stderr).toContain("did not complete");
   });
 
   it("keeps its claim when only the shared cache's MODE pass fails", () => {
     const shared = join(tempDir(), "dep-cache");
     mkdirSync(shared);
-    const gid = String(process.getgid?.() ?? 0);
     // An unreadable directory simulates a partial chmod failure.
     const unreadable = join(shared, "sub");
     mkdirSync(unreadable);
@@ -654,11 +637,11 @@ describe("host journal readability (#1917)", () => {
     chmodSync(unreadable, 0o000);
     restoreWritable.push(unreadable);
 
-    const result = runEntrypoint([shared], "2000001", { workerGid: gid });
+    const result = runEntrypoint([shared], "2000001", { workerGid: OWN_GID });
 
     expect(result.status).toBe(0);
-    expect(result.chowns).toEqual([`-R :${gid} ${shared}`, ...result.prepChowns]);
-    expect(existsSync(join(shared, gidSentinel(gid)))).toBe(true);
+    expect(result.chowns).toEqual([`-R :${OWN_GID} ${shared}`, ...result.prepChowns]);
+    expect(existsSync(join(shared, gidSentinel(OWN_GID)))).toBe(true);
     expect(statSync(shared).mode & 0o2000).toBe(0o2000);
   });
 

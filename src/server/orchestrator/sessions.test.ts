@@ -28,17 +28,38 @@ function seedProviderRoute(
   ).run(route.kind, route.routeId, route.serviceId, route.billingMode, id);
 }
 
+const goal = { objective: "Ship it", status: "active", tokenBudget: null, tokensUsed: 0, timeUsedSeconds: 0, updatedAt: 1 };
+const shortCard = { status: "Routes done.", actions: [], fresh: true, writeSeq: 1, turnSeq: 0 };
+
+function active(id: string): SessionInfo {
+  return {
+    id,
+    title: id,
+    createdAt: "2024-01-01T00:00:00.000Z",
+    lastUsedAt: "2024-01-01T00:00:00.000Z",
+    remoteUrl: "https://github.com/o/r.git",
+  };
+}
+
+function merged(id: string, mergedAt: string, lastUsedAt = mergedAt, remoteUrl = "https://github.com/o/r.git"): SessionInfo {
+  return { ...active(id), lastUsedAt, remoteUrl, mergedAt };
+}
+
+function closed(id: string, closedAt: string, lastUsedAt = closedAt): SessionInfo {
+  return { ...active(id), lastUsedAt, closedAt };
+}
+
+let dbManager: DatabaseManager;
+
+beforeEach(() => {
+  dbManager = new DatabaseManager(":memory:");
+});
+
+afterEach(() => {
+  dbManager.close();
+});
+
 describe("SessionManager", () => {
-  let dbManager: DatabaseManager;
-
-  beforeEach(() => {
-    dbManager = new DatabaseManager(":memory:");
-  });
-
-  afterEach(() => {
-    dbManager.close();
-  });
-
   describe("docs/316-done-sessions-return-memory req 5: touchUnlessResolved", () => {
     function mergedEarlier(mgr: SessionManager): void {
       mgr.track("sess-1");
@@ -1076,36 +1097,6 @@ describe("SessionManager", () => {
   });
 
   describe("docs/161: filterVisibleInSidebar predicate", () => {
-    function merged(id: string, mergedAt: string, lastUsedAt = mergedAt, remoteUrl = "https://github.com/o/r.git"): SessionInfo {
-      return {
-        id,
-        title: id,
-        createdAt: "2024-01-01T00:00:00.000Z",
-        lastUsedAt,
-        remoteUrl,
-        mergedAt,
-      };
-    }
-    function closed(id: string, closedAt: string, lastUsedAt = closedAt, remoteUrl = "https://github.com/o/r.git"): SessionInfo {
-      return {
-        id,
-        title: id,
-        createdAt: "2024-01-01T00:00:00.000Z",
-        lastUsedAt,
-        remoteUrl,
-        closedAt,
-      };
-    }
-    function active(id: string, remoteUrl = "https://github.com/o/r.git"): SessionInfo {
-      return {
-        id,
-        title: id,
-        createdAt: "2024-01-01T00:00:00.000Z",
-        lastUsedAt: "2024-01-01T00:00:00.000Z",
-        remoteUrl,
-      };
-    }
-
     it("always keeps active (never-merged) sessions", () => {
       const sessions = [active("a"), active("b")];
       expect(filterVisibleInSidebar(sessions).map((s) => s.id)).toEqual(["a", "b"]);
@@ -1439,17 +1430,11 @@ describe("SessionManager", () => {
 });
 
 describe("SessionManager — model selection (docs/252)", () => {
-  let dbManager: DatabaseManager;
   let mgr: SessionManager;
 
   beforeEach(() => {
-    dbManager = new DatabaseManager(":memory:");
     mgr = new SessionManager(dbManager);
     mgr.track("s1");
-  });
-
-  afterEach(() => {
-    dbManager.close();
   });
 
   it("resolves a bare model id into the full triple", () => {
@@ -1575,10 +1560,6 @@ describe("SessionManager — model selection (docs/252)", () => {
 });
 
 describe("setSessionStatus (docs/303 req 10)", () => {
-  let dbManager: DatabaseManager;
-  beforeEach(() => { dbManager = new DatabaseManager(":memory:"); });
-  afterEach(() => { dbManager.close(); });
-
   const card = {
     status: "Routes done; PR ready to merge.",
     needsYou: ["Add the Stripe test key."],
@@ -1649,12 +1630,6 @@ describe("setSessionStatus (docs/303 req 10)", () => {
 });
 
 describe("setAgentGoal (docs/154 req 6)", () => {
-  let dbManager: DatabaseManager;
-  beforeEach(() => { dbManager = new DatabaseManager(":memory:"); });
-  afterEach(() => { dbManager.close(); });
-
-  const goal = { objective: "Ship it", status: "active", tokenBudget: null, tokensUsed: 0, timeUsedSeconds: 0, updatedAt: 1 };
-
   it("persists the goal and reports only changes the chip shows", () => {
     const mgr = new SessionManager(dbManager);
     mgr.track("g1");
@@ -1700,16 +1675,9 @@ describe("setAgentGoal (docs/154 req 6)", () => {
 
 // Every tab receives the list again on each change; only the open session's viewer reads these.
 describe("session list rows", () => {
-  let dbManager: DatabaseManager;
-  beforeEach(() => { dbManager = new DatabaseManager(":memory:"); });
-  afterEach(() => { dbManager.close(); });
-
-  const goal = { objective: "Ship it", status: "active", tokenBudget: null, tokensUsed: 0, timeUsedSeconds: 0, updatedAt: 1 };
-  const card = { status: "Routes done.", actions: [], fresh: true, writeSeq: 1, turnSeq: 0 };
-
   function heavySession(mgr: SessionManager): void {
     mgr.track("s1", "Heavy");
-    mgr.setSessionStatus("s1", card);
+    mgr.setSessionStatus("s1", shortCard);
     mgr.setAgentGoal("s1", goal);
     mgr.setConversationReplay("s1", "User: the whole transcript");
     mgr.setAgentResumeAt("s1", "msg-7");
@@ -1729,7 +1697,7 @@ describe("session list rows", () => {
       expect(row).not.toHaveProperty("agentCodeMode");
       expect(row).not.toHaveProperty("pendingAgentNotice");
     }
-    expect(mgr.get("s1")).toMatchObject({ sessionStatus: card, agentGoal: goal });
+    expect(mgr.get("s1")).toMatchObject({ sessionStatus: shortCard, agentGoal: goal });
   });
 
   it("are what toListRow makes of the full session", () => {
@@ -1740,10 +1708,6 @@ describe("session list rows", () => {
 });
 
 describe("the conversation replay (docs/007)", () => {
-  let dbManager: DatabaseManager;
-  beforeEach(() => { dbManager = new DatabaseManager(":memory:"); });
-  afterEach(() => { dbManager.close(); });
-
   it("stays stored until the CLI reports the conversation it started", () => {
     const mgr = new SessionManager(dbManager);
     mgr.track("fork");
@@ -1760,10 +1724,6 @@ describe("the conversation replay (docs/007)", () => {
 });
 
 describe("a rewind point (docs/007 req 4)", () => {
-  let dbManager: DatabaseManager;
-  beforeEach(() => { dbManager = new DatabaseManager(":memory:"); });
-  afterEach(() => { dbManager.close(); });
-
   it("survives the stored conversation resumed, and goes with the fork the CLI reports", () => {
     const mgr = new SessionManager(dbManager);
     mgr.track("s1");
@@ -1803,10 +1763,6 @@ describe("a rewind point (docs/007 req 4)", () => {
 });
 
 describe("removePendingAgentNotice (docs/007 req 3)", () => {
-  let dbManager: DatabaseManager;
-  beforeEach(() => { dbManager = new DatabaseManager(":memory:"); });
-  afterEach(() => { dbManager.close(); });
-
   it("takes out exactly its own line and keeps the others", () => {
     const mgr = new SessionManager(dbManager);
     mgr.track("s1");
@@ -1832,20 +1788,13 @@ describe("removePendingAgentNotice (docs/007 req 3)", () => {
 });
 
 describe("onDetailsChanged", () => {
-  let dbManager: DatabaseManager;
-  beforeEach(() => { dbManager = new DatabaseManager(":memory:"); });
-  afterEach(() => { dbManager.close(); });
-
-  const goal = { objective: "Ship it", status: "active", tokenBudget: null, tokensUsed: 0, timeUsedSeconds: 0, updatedAt: 1 };
-  const card = { status: "Routes done.", actions: [], fresh: true, writeSeq: 1, turnSeq: 0 };
-
   it("names the session on each card write, shown goal change and rewind", () => {
     const mgr = new SessionManager(dbManager);
     mgr.track("s1");
     const changed: string[] = [];
     mgr.onDetailsChanged((id) => changed.push(id));
 
-    mgr.setSessionStatus("s1", card);
+    mgr.setSessionStatus("s1", shortCard);
     mgr.setAgentGoal("s1", goal);
     // Only the token count moved, which the chip does not show.
     mgr.setAgentGoal("s1", { ...goal, tokensUsed: 50 });
@@ -1860,7 +1809,7 @@ describe("onDetailsChanged", () => {
     const changed: string[] = [];
     const off = mgr.onDetailsChanged((id) => changed.push(id));
     off();
-    mgr.setSessionStatus("s1", card);
+    mgr.setSessionStatus("s1", shortCard);
     expect(changed).toEqual([]);
   });
 
@@ -1872,9 +1821,9 @@ describe("onDetailsChanged", () => {
     mgr.onDetailsChanged(() => { throw new Error("socket gone"); });
     mgr.onDetailsChanged((id) => changed.push(id));
 
-    mgr.setSessionStatus("s1", card);
+    mgr.setSessionStatus("s1", shortCard);
 
-    expect(mgr.get("s1")?.sessionStatus).toEqual(card);
+    expect(mgr.get("s1")?.sessionStatus).toEqual(shortCard);
     expect(changed).toEqual(["s1"]);
     expect(logged).toHaveBeenCalled();
     logged.mockRestore();
@@ -1882,10 +1831,6 @@ describe("onDetailsChanged", () => {
 });
 
 describe("docs/324-scheduled-sessions — a run's session fields", () => {
-  let dbManager: DatabaseManager;
-  beforeEach(() => { dbManager = new DatabaseManager(":memory:"); });
-  afterEach(() => { dbManager.close(); });
-
   it("round-trip through get, list and listAll", () => {
     const mgr = new SessionManager(dbManager);
     mgr.track("run");
@@ -2021,9 +1966,6 @@ describe("docs/324-scheduled-sessions — a run's session fields", () => {
       id, title: id, createdAt: "2024-01-01T00:00:00.000Z", lastUsedAt: "2024-01-01T00:00:00.000Z",
       remoteUrl: repo, scheduleId: "sched-1", runFinishedAt: finishedAt, ...extra,
     });
-    const merged = (id: string, mergedAt: string): SessionInfo => ({
-      id, title: id, createdAt: "2024-01-01T00:00:00.000Z", lastUsedAt: mergedAt, remoteUrl: repo, mergedAt,
-    });
 
     it("counts runs and regular sessions separately, so runs never push the user's own out", () => {
       const sessions = [
@@ -2083,16 +2025,6 @@ describe("docs/324-scheduled-sessions — a run's session fields", () => {
 });
 
 describe("docs/239-self-merge-wake — a self-watch stored by older code moves to its own column", () => {
-  let dbManager: DatabaseManager;
-
-  beforeEach(() => {
-    dbManager = new DatabaseManager(":memory:");
-  });
-
-  afterEach(() => {
-    dbManager.close();
-  });
-
   const SELF = {
     parentSessionId: "s", kind: "self" as const, watchId: "w-old", prNumber: 251,
     state: "merge-observed" as const, registeredAt: "t0", observedAt: "t1", deliveryAttempts: 1, deliveryId: "w-old:1",

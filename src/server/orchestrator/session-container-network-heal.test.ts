@@ -44,8 +44,7 @@ function createMockDocker(members: Record<string, unknown>) {
   return docker;
 }
 
-async function buildManager(members: Record<string, unknown>) {
-  const docker = createMockDocker(members);
+async function buildManager(members: Record<string, unknown>, docker = createMockDocker(members)) {
   const manager = new SessionContainerManager({
     docker: docker as never,
     imageName: "shipit-session-worker:test",
@@ -102,25 +101,14 @@ describe("ensureConnectedToSessionNetwork — heal stranded agent (docs/128)", (
 
   it("no-ops when the network does not exist yet (a later compose-up join creates the attachment)", async () => {
     const docker = createMockDocker({});
-    docker.getNetwork = vi.fn(() => ({
+    docker.getNetwork.mockReturnValue({
       connect: docker._connect,
       disconnect: docker._disconnect,
       inspect: vi.fn(async () => {
         throw new Error("network shipit-session-sess-heal-1 not found");
       }),
-    })) as never;
-    const manager = new SessionContainerManager({
-      docker: docker as never,
-      imageName: "shipit-session-worker:test",
-      networkName: ORCH_NETWORK,
-      skipHealthCheck: true,
-      stackName: "shipit-test",
-      resolveEgressConfig: () => ({ contained: true, extraHosts: [] }),
     });
-    await manager.rediscover(new Set([SESSION_ID]), () => ({
-      workspaceDir: "/workspace/sessions/sess-heal-1/workspace",
-      dockerAccess: true,
-    }));
+    const { manager } = await buildManager({}, docker);
 
     const healed = await manager.ensureConnectedToSessionNetwork(SESSION_ID, COMPOSE_NETWORK);
 

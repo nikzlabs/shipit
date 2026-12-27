@@ -72,21 +72,17 @@ async function buildManager(
   return manager;
 }
 
-describe("reloadEgress — the return value is the agent's reload (planning#380)", () => {
-  let savedEnv: NodeJS.ProcessEnv;
-  beforeEach(() => {
-    savedEnv = { ...process.env };
-    process.env.SESSION_EGRESS_ENFORCE = "1";
-    process.env.SESSION_EGRESS_SIDECAR_IMAGE = "shipit-egress-sidecar:test";
-    reloadEgressSidecars.mockClear();
-    containComposeServices.mockClear();
-    allowEgressToSubnets.mockClear();
-    installEgressFirewall.mockClear();
-  });
-  afterEach(() => {
-    process.env = savedEnv;
-  });
+beforeEach(() => {
+  vi.stubEnv("SESSION_EGRESS_ENFORCE", "1");
+  vi.stubEnv("SESSION_EGRESS_SIDECAR_IMAGE", "shipit-egress-sidecar:test");
+  vi.clearAllMocks();
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  _setLocalBlockForTest(false);
+});
 
+describe("reloadEgress — the return value is the agent's reload (planning#380)", () => {
   it("reloads the agent's sidecars and reports it", async () => {
     const manager = await buildManager({ contained: true, extraHosts: ["fal.run"] });
     await expect(manager.reloadEgress(SESSION_ID)).resolves.toBe(true);
@@ -231,18 +227,6 @@ describe("reloadEgress — the return value is the agent's reload (planning#380)
  * just ShipIt's — until the namespace is recreated.
  */
 describe("reloadEgress — SSH CIDR grants", () => {
-  let savedEnv: NodeJS.ProcessEnv;
-  beforeEach(() => {
-    savedEnv = { ...process.env };
-    process.env.SESSION_EGRESS_ENFORCE = "1";
-    process.env.SESSION_EGRESS_SIDECAR_IMAGE = "shipit-egress-sidecar:test";
-    allowEgressToSubnets.mockClear();
-    installEgressFirewall.mockClear();
-  });
-  afterEach(() => {
-    process.env = savedEnv;
-  });
-
   it("adds a newly granted address without rebuilding the firewall", async () => {
     const manager = await buildManager({
       contained: true, extraHosts: [], extraCidrs: ["100.83.12.47/32"],
@@ -319,20 +303,8 @@ describe("reloadEgress — SSH CIDR grants", () => {
 
 /** docs/319 req 2, req 5 — open sessions get the block, and SSH changes reach it too. */
 describe("reloadEgress — open policy with the local block", () => {
-  let savedEnv: NodeJS.ProcessEnv;
   beforeEach(() => {
-    savedEnv = { ...process.env };
-    process.env.SESSION_EGRESS_ENFORCE = "1";
-    process.env.SESSION_EGRESS_SIDECAR_IMAGE = "shipit-egress-sidecar:test";
     _setLocalBlockForTest(true);
-    reloadEgressSidecars.mockClear();
-    containComposeServices.mockClear();
-    allowEgressToSubnets.mockClear();
-    installEgressFirewall.mockClear();
-  });
-  afterEach(() => {
-    process.env = savedEnv;
-    _setLocalBlockForTest(false);
   });
 
   it("reinstalls the open firewall with the new SSH destination, and reloads no resolver", async () => {
@@ -365,18 +337,10 @@ describe("reloadEgress — open policy with the local block", () => {
 });
 
 describe("reconcileAdoptedFirewalls (docs/319)", () => {
-  let savedEnv: NodeJS.ProcessEnv;
   beforeEach(() => {
-    savedEnv = { ...process.env };
-    process.env.SESSION_EGRESS_SIDECAR_IMAGE = "shipit-egress-sidecar:test";
+    vi.unstubAllEnvs();
+    vi.stubEnv("SESSION_EGRESS_SIDECAR_IMAGE", "shipit-egress-sidecar:test");
     _setLocalBlockForTest(true);
-    allowEgressToSubnets.mockClear();
-    installEgressFirewall.mockClear();
-    containComposeServices.mockClear();
-  });
-  afterEach(() => {
-    process.env = savedEnv;
-    _setLocalBlockForTest(false);
   });
 
   it("replaces only ShipIt's own address in an adopted agent, with no reinstall", async () => {
@@ -489,25 +453,14 @@ describe("reconcileAdoptedFirewalls (docs/319)", () => {
  * URL it was started with, so both must be brought up to date at start.
  */
 describe("reconcileAdoptedFirewalls — a kept contained agent's sidecars", () => {
-  let savedEnv: NodeJS.ProcessEnv;
   beforeEach(() => {
-    savedEnv = { ...process.env };
-    process.env.SESSION_EGRESS_ENFORCE = "1";
-    process.env.SESSION_EGRESS_SIDECAR_IMAGE = "shipit-egress-sidecar:test";
-    delete process.env.SESSION_EGRESS_DNS;
-    delete process.env.SESSION_EGRESS_PROXY;
-    delete process.env.SHIPIT_ORCHESTRATOR_HOST;
-    delete process.env.SHIPIT_ORCHESTRATOR_FALLBACK_HOSTS;
-    process.env.PORT = "4123";
+    vi.stubEnv("SESSION_EGRESS_DNS", undefined);
+    vi.stubEnv("SESSION_EGRESS_PROXY", undefined);
+    vi.stubEnv("SHIPIT_ORCHESTRATOR_HOST", undefined);
+    vi.stubEnv("SHIPIT_ORCHESTRATOR_FALLBACK_HOSTS", undefined);
+    vi.stubEnv("PORT", "4123");
     _setLocalBlockForTest(true);
-    reloadEgressSidecars.mockClear();
-    staleEgressSidecars.mockClear();
     staleEgressSidecars.mockResolvedValue({ resolver: false, proxy: false });
-    allowEgressToSubnets.mockClear();
-  });
-  afterEach(() => {
-    process.env = savedEnv;
-    _setLocalBlockForTest(false);
   });
 
   it("asks about the names the worker falls back to and this process's decision URL", async () => {

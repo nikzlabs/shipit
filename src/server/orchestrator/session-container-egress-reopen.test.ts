@@ -77,18 +77,16 @@ async function buildRediscoveredManager(
   return { docker, manager };
 }
 
-describe("connectToNetwork — re-open preview egress after rediscover (GH #1509)", () => {
-  let savedEnv: NodeJS.ProcessEnv;
-  beforeEach(() => {
-    savedEnv = { ...process.env };
-    process.env.SESSION_EGRESS_ENFORCE = "1";
-    process.env.SESSION_EGRESS_SIDECAR_IMAGE = "shipit-egress-sidecar:test";
-    allowEgressToSubnets.mockClear();
-  });
-  afterEach(() => {
-    process.env = savedEnv;
-  });
+beforeEach(() => {
+  vi.stubEnv("SESSION_EGRESS_ENFORCE", "1");
+  vi.stubEnv("SESSION_EGRESS_SIDECAR_IMAGE", "shipit-egress-sidecar:test");
+  allowEgressToSubnets.mockClear();
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
+describe("connectToNetwork — re-open preview egress after rediscover (GH #1509)", () => {
   it("punches the hole when boot containment is unknown but the resolved policy is contained", async () => {
     const { manager } = await buildRediscoveredManager(() => ({ contained: true, extraHosts: [] }));
 
@@ -138,17 +136,6 @@ describe("connectToNetwork — re-open preview egress after rediscover (GH #1509
 });
 
 describe("connectToNetwork — egress allow ordered after the Tier-A install (docs/172)", () => {
-  let savedEnv: NodeJS.ProcessEnv;
-  beforeEach(() => {
-    savedEnv = { ...process.env };
-    process.env.SESSION_EGRESS_ENFORCE = "1";
-    process.env.SESSION_EGRESS_SIDECAR_IMAGE = "shipit-egress-sidecar:test";
-    allowEgressToSubnets.mockClear();
-  });
-  afterEach(() => {
-    process.env = savedEnv;
-  });
-
   const flush = () => new Promise((r) => setTimeout(r, 0));
 
   it("does NOT apply the subnet allow until the firewall-install readiness resolves, then applies it once", async () => {
@@ -216,18 +203,12 @@ describe("connectToNetwork — egress allow ordered after the Tier-A install (do
 // range whose gateway was the host's then gives that address to a service, and
 // the drop hid it: every connection to the listed URL timed out.
 describe("connectToNetwork — host drops older than the session network", () => {
-  let savedEnv: NodeJS.ProcessEnv;
   beforeEach(() => {
-    savedEnv = { ...process.env };
-    process.env.SESSION_EGRESS_ENFORCE = "1";
-    process.env.SESSION_EGRESS_SIDECAR_IMAGE = "shipit-egress-sidecar:test";
-    allowEgressToSubnets.mockClear();
     readHostAddresses.mockReset();
     readHostAddresses.mockImplementation(async () => ["203.0.113.7"]);
     _setLocalBlockForTest(true);
   });
   afterEach(() => {
-    process.env = savedEnv;
     _setLocalBlockForTest(false);
   });
 

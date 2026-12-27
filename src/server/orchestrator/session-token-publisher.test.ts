@@ -1,5 +1,5 @@
 // Use real timers to exercise fs.watchFile's filesystem polling.
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -45,13 +45,7 @@ function readExpiry(file: string): number | null {
   return parsed.claudeAiOauth?.expiresAt ?? null;
 }
 
-async function waitFor(predicate: () => boolean, timeoutMs = 3_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error("timed out waiting for condition");
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
+const WAIT = { interval: 5, timeout: 3_000 };
 
 async function settle(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, FAST.pollIntervalMs * 8 + 50));
@@ -75,7 +69,7 @@ describe("session token publisher (docs/153 mid-turn publication)", () => {
 
     writeToken(sessionFile(), 2_000_000_000_000);
 
-    await waitFor(() => readExpiry(sourceFile()) === 2_000_000_000_000);
+    await vi.waitUntil(() => readExpiry(sourceFile()) === 2_000_000_000_000, WAIT);
     expect(fs.readFileSync(sourceFile(), "utf8")).toContain("tok-2000000000000");
   });
 
@@ -85,7 +79,7 @@ describe("session token publisher (docs/153 mid-turn publication)", () => {
 
     startTokenWriteBackWatch({ credentialsDir: tmpDir, sessionId: "s1", agentId: "claude", ...FAST });
 
-    await waitFor(() => readExpiry(sourceFile()) === 2_000_000_000_000);
+    await vi.waitUntil(() => readExpiry(sourceFile()) === 2_000_000_000_000, WAIT);
   });
 
   it("preserves the expiry guard: a session token OLDER than the source never clobbers it", async () => {
@@ -128,7 +122,7 @@ describe("session token publisher (docs/153 mid-turn publication)", () => {
 
     writeToken(sessionFile(), 2_000_000_000_000);
 
-    await waitFor(() => readExpiry(accountSourceFile("acct-work")) === 2_000_000_000_000);
+    await vi.waitUntil(() => readExpiry(accountSourceFile("acct-work")) === 2_000_000_000_000, WAIT);
     expect(readExpiry(sourceFile())).toBe(1_000);
   });
 
@@ -144,7 +138,7 @@ describe("session token publisher (docs/153 mid-turn publication)", () => {
     markSubtreeAccount("s1", null);
     writeToken(sessionFile(), 2_000_000_000_000);
 
-    await waitFor(() => readExpiry(accountSourceFile("acct-b")) === 2_000_000_000_000);
+    await vi.waitUntil(() => readExpiry(accountSourceFile("acct-b")) === 2_000_000_000_000, WAIT);
   });
 
   it("stops publishing after the watch is stopped", async () => {
@@ -208,14 +202,14 @@ describe("session token publisher (docs/153 mid-turn publication)", () => {
     startTokenWriteBackWatch({ credentialsDir: tmpDir, sessionId: "s1", agentId: "claude", ...FAST });
     expect(hasTokenWriteBackWatch("s1")).toBe(true);
     writeToken(sessionFile(), 2_000_000_000_000);
-    await waitFor(() => readExpiry(sourceFile()) === 2_000_000_000_000);
+    await vi.waitUntil(() => readExpiry(sourceFile()) === 2_000_000_000_000, WAIT);
 
     markSubtreeAccount("s1", "acct-b");
     startTokenWriteBackWatch({
       credentialsDir: tmpDir, sessionId: "s1", agentId: "claude", accountId: "acct-b", ...FAST,
     });
     writeToken(sessionFile(), 2_000_000_001_000);
-    await waitFor(() => readExpiry(accountSourceFile("acct-b")) === 2_000_000_001_000);
+    await vi.waitUntil(() => readExpiry(accountSourceFile("acct-b")) === 2_000_000_001_000, WAIT);
   });
 
   it("publishes a Codex rotation too (JWT-exp freshness)", async () => {
@@ -233,7 +227,7 @@ describe("session token publisher (docs/153 mid-turn publication)", () => {
     startTokenWriteBackWatch({ credentialsDir: tmpDir, sessionId: "s1", agentId: "codex", ...FAST });
     write(codexSession, 2_000_000_000);
 
-    await waitFor(() => fs.readFileSync(codexSource, "utf8") === fs.readFileSync(codexSession, "utf8"));
+    await vi.waitUntil(() => fs.readFileSync(codexSource, "utf8") === fs.readFileSync(codexSession, "utf8"), WAIT);
   });
 
   it("is a no-op for an agent with no rotating token file", () => {

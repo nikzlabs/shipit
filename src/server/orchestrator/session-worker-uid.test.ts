@@ -25,6 +25,19 @@ import {
 import { configureSessionIdentityRoots } from "../shared/session-identity.js";
 import type { GitTreeUidDeps } from "../shared/git-tree-uid.js";
 
+const selfUid = process.getuid?.() ?? 0;
+const selfGid = process.getgid?.() ?? 0;
+
+function chownedPaths(run: () => void): Set<string> {
+  const spy = vi.spyOn(fs, "lchownSync");
+  try {
+    run();
+    return new Set(spy.mock.calls.map((c) => c[0] as string));
+  } finally {
+    spy.mockRestore();
+  }
+}
+
 describe("session-worker-uid (docs/150 §7)", () => {
   const prev = process.env.SHIPIT_SESSION_WORKER_UID;
   let tmpDir: string;
@@ -117,41 +130,35 @@ describe("session-worker-uid (docs/150 §7)", () => {
     });
 
     it("never throws on a missing path", () => {
-      process.env.SHIPIT_SESSION_WORKER_UID = String(process.getuid?.() ?? 0);
+      process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
       expect(() => chownToSessionWorker(path.join(tmpDir, "nope"))).not.toThrow();
       expect(() => chownTreeToSessionWorker(path.join(tmpDir, "nope"))).not.toThrow();
     });
 
     it("recursively chowns a subtree to the configured uid", () => {
-      const myUid = process.getuid?.();
-      if (myUid === undefined) return;
-      process.env.SHIPIT_SESSION_WORKER_UID = String(myUid);
+      process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
       const sub = path.join(tmpDir, "a", "b");
       fs.mkdirSync(sub, { recursive: true });
       const file = path.join(sub, "token.json");
       fs.writeFileSync(file, "{}");
       expect(() => chownTreeToSessionWorker(tmpDir)).not.toThrow();
-      expect(fs.lstatSync(file).uid).toBe(myUid);
+      expect(fs.lstatSync(file).uid).toBe(selfUid);
     });
 
     it("chownWorkspaceGitToSessionWorker chowns <workspaceDir>/.git only", () => {
-      const myUid = process.getuid?.();
-      if (myUid === undefined) return;
-      process.env.SHIPIT_SESSION_WORKER_UID = String(myUid);
+      process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
       const gitDir = path.join(tmpDir, ".git");
       fs.mkdirSync(path.join(gitDir, "logs"), { recursive: true });
       const reflog = path.join(gitDir, "logs", "HEAD");
       fs.writeFileSync(reflog, "");
       fs.writeFileSync(path.join(gitDir, "index"), "");
       expect(() => chownWorkspaceGitToSessionWorker(tmpDir)).not.toThrow();
-      expect(fs.lstatSync(reflog).uid).toBe(myUid);
-      expect(fs.lstatSync(path.join(gitDir, "index")).uid).toBe(myUid);
+      expect(fs.lstatSync(reflog).uid).toBe(selfUid);
+      expect(fs.lstatSync(path.join(gitDir, "index")).uid).toBe(selfUid);
     });
 
     it("chownWorkspaceGitToSessionWorker skips immutable object data files but chowns object dirs", () => {
-      const myUid = process.getuid?.();
-      if (myUid === undefined) return;
-      process.env.SHIPIT_SESSION_WORKER_UID = String(myUid);
+      process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
       const gitDir = path.join(tmpDir, ".git");
       const looseObj = path.join(gitDir, "objects", "ab", "cdef0123");
       const packFile = path.join(gitDir, "objects", "pack", "pack-x.pack");
@@ -163,26 +170,18 @@ describe("session-worker-uid (docs/150 §7)", () => {
       fs.writeFileSync(path.join(gitDir, "logs", "HEAD"), "");
       fs.writeFileSync(path.join(gitDir, "index"), "");
 
-      const spy = vi.spyOn(fs, "lchownSync");
-      try {
-        chownWorkspaceGitToSessionWorker(tmpDir);
-        const chowned = new Set(spy.mock.calls.map((c) => c[0] as string));
-        expect(chowned.has(looseObj)).toBe(false);
-        expect(chowned.has(packFile)).toBe(false);
-        expect(chowned.has(path.join(gitDir, "objects"))).toBe(true);
-        expect(chowned.has(path.join(gitDir, "objects", "ab"))).toBe(true);
-        expect(chowned.has(path.join(gitDir, "objects", "pack"))).toBe(true);
-        expect(chowned.has(path.join(gitDir, "index"))).toBe(true);
-        expect(chowned.has(path.join(gitDir, "logs", "HEAD"))).toBe(true);
-      } finally {
-        spy.mockRestore();
-      }
+      const chowned = chownedPaths(() => chownWorkspaceGitToSessionWorker(tmpDir));
+      expect(chowned.has(looseObj)).toBe(false);
+      expect(chowned.has(packFile)).toBe(false);
+      expect(chowned.has(path.join(gitDir, "objects"))).toBe(true);
+      expect(chowned.has(path.join(gitDir, "objects", "ab"))).toBe(true);
+      expect(chowned.has(path.join(gitDir, "objects", "pack"))).toBe(true);
+      expect(chowned.has(path.join(gitDir, "index"))).toBe(true);
+      expect(chowned.has(path.join(gitDir, "logs", "HEAD"))).toBe(true);
     });
 
     it("chownWorkspaceGitToSessionWorker skips LFS object files but chowns their fanout dirs", () => {
-      const myUid = process.getuid?.();
-      if (myUid === undefined) return;
-      process.env.SHIPIT_SESSION_WORKER_UID = String(myUid);
+      process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
       const gitDir = path.join(tmpDir, ".git");
       const lfsObjects = path.join(gitDir, "lfs", "objects");
       const lfsObj = path.join(lfsObjects, "ab", "cd", "abcdef0123");
@@ -190,24 +189,16 @@ describe("session-worker-uid (docs/150 §7)", () => {
       fs.writeFileSync(lfsObj, "asset-bytes");
       fs.writeFileSync(path.join(gitDir, "lfs", "cache-meta"), "");
 
-      const spy = vi.spyOn(fs, "lchownSync");
-      try {
-        chownWorkspaceGitToSessionWorker(tmpDir);
-        const chowned = new Set(spy.mock.calls.map((c) => c[0] as string));
-        expect(chowned.has(lfsObj)).toBe(false);
-        expect(chowned.has(lfsObjects)).toBe(true);
-        expect(chowned.has(path.join(lfsObjects, "ab"))).toBe(true);
-        expect(chowned.has(path.join(lfsObjects, "ab", "cd"))).toBe(true);
-        expect(chowned.has(path.join(gitDir, "lfs", "cache-meta"))).toBe(true);
-      } finally {
-        spy.mockRestore();
-      }
+      const chowned = chownedPaths(() => chownWorkspaceGitToSessionWorker(tmpDir));
+      expect(chowned.has(lfsObj)).toBe(false);
+      expect(chowned.has(lfsObjects)).toBe(true);
+      expect(chowned.has(path.join(lfsObjects, "ab"))).toBe(true);
+      expect(chowned.has(path.join(lfsObjects, "ab", "cd"))).toBe(true);
+      expect(chowned.has(path.join(gitDir, "lfs", "cache-meta"))).toBe(true);
     });
 
     it("chownWorkspaceGitToSessionWorker leaves a hardlinked LFS object owned as-is", () => {
-      const myUid = process.getuid?.();
-      if (myUid === undefined) return;
-      process.env.SHIPIT_SESSION_WORKER_UID = String(myUid);
+      process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
       const cacheObj = path.join(tmpDir, "cache", "lfs", "objects", "ab", "cd", "oid1");
       fs.mkdirSync(path.dirname(cacheObj), { recursive: true });
       fs.writeFileSync(cacheObj, "shared");
@@ -216,13 +207,7 @@ describe("session-worker-uid (docs/150 §7)", () => {
       fs.linkSync(cacheObj, cloneObj);
       expect(fs.statSync(cloneObj).ino).toBe(fs.statSync(cacheObj).ino);
 
-      const spy = vi.spyOn(fs, "lchownSync");
-      try {
-        chownWorkspaceGitToSessionWorker(tmpDir);
-        expect(new Set(spy.mock.calls.map((c) => c[0] as string)).has(cloneObj)).toBe(false);
-      } finally {
-        spy.mockRestore();
-      }
+      expect(chownedPaths(() => chownWorkspaceGitToSessionWorker(tmpDir)).has(cloneObj)).toBe(false);
     });
 
     it("chownWorkspaceGitToSessionWorker is a no-op when not root and the flag is unset", () => {
@@ -237,9 +222,7 @@ describe("session-worker-uid (docs/150 §7)", () => {
     });
 
     it("chownWorktreeToSessionWorker chowns the worktree but skips .git and dep dirs", () => {
-      const myUid = process.getuid?.();
-      if (myUid === undefined) return;
-      process.env.SHIPIT_SESSION_WORKER_UID = String(myUid);
+      process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
       const topFile = path.join(tmpDir, "package.json");
       const nestedFile = path.join(tmpDir, "src", "App.tsx");
       fs.mkdirSync(path.dirname(nestedFile), { recursive: true });
@@ -254,23 +237,17 @@ describe("session-worker-uid (docs/150 §7)", () => {
       fs.writeFileSync(depFile, "");
       fs.writeFileSync(nestedDepFile, "");
 
-      const spy = vi.spyOn(fs, "lchownSync");
-      try {
-        chownWorktreeToSessionWorker(tmpDir, ["node_modules", "client/node_modules"]);
-        const chowned = new Set(spy.mock.calls.map((c) => c[0] as string));
-        expect(chowned.has(tmpDir)).toBe(true);
-        expect(chowned.has(topFile)).toBe(true);
-        expect(chowned.has(nestedFile)).toBe(true);
-        expect(chowned.has(path.join(tmpDir, ".git"))).toBe(false);
-        expect(chowned.has(path.join(tmpDir, ".git", "index"))).toBe(false);
-        expect(chowned.has(path.join(tmpDir, "node_modules"))).toBe(false);
-        expect(chowned.has(depFile)).toBe(false);
-        expect(chowned.has(path.join(tmpDir, "client", "node_modules"))).toBe(false);
-        expect(chowned.has(nestedDepFile)).toBe(false);
-        expect(chowned.has(path.join(tmpDir, "client"))).toBe(true);
-      } finally {
-        spy.mockRestore();
-      }
+      const chowned = chownedPaths(() => chownWorktreeToSessionWorker(tmpDir, ["node_modules", "client/node_modules"]));
+      expect(chowned.has(tmpDir)).toBe(true);
+      expect(chowned.has(topFile)).toBe(true);
+      expect(chowned.has(nestedFile)).toBe(true);
+      expect(chowned.has(path.join(tmpDir, ".git"))).toBe(false);
+      expect(chowned.has(path.join(tmpDir, ".git", "index"))).toBe(false);
+      expect(chowned.has(path.join(tmpDir, "node_modules"))).toBe(false);
+      expect(chowned.has(depFile)).toBe(false);
+      expect(chowned.has(path.join(tmpDir, "client", "node_modules"))).toBe(false);
+      expect(chowned.has(nestedDepFile)).toBe(false);
+      expect(chowned.has(path.join(tmpDir, "client"))).toBe(true);
     });
 
     it("chownWorktreeToSessionWorker is a no-op when the flag is unset", () => {
@@ -283,9 +260,7 @@ describe("session-worker-uid (docs/150 §7)", () => {
     });
 
     it("handWorkspaceBackToWorker chowns BOTH the worktree and .git, skipping dep dirs", () => {
-      const myUid = process.getuid?.();
-      if (myUid === undefined) return;
-      process.env.SHIPIT_SESSION_WORKER_UID = String(myUid);
+      process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
       const topFile = path.join(tmpDir, "package.json");
       const nestedFile = path.join(tmpDir, "src", "App.tsx");
       fs.mkdirSync(path.dirname(nestedFile), { recursive: true });
@@ -297,24 +272,16 @@ describe("session-worker-uid (docs/150 §7)", () => {
       fs.mkdirSync(path.dirname(depFile), { recursive: true });
       fs.writeFileSync(depFile, "");
 
-      const spy = vi.spyOn(fs, "lchownSync");
-      try {
-        handWorkspaceBackToWorker(tmpDir);
-        const chowned = new Set(spy.mock.calls.map((c) => c[0] as string));
-        expect(chowned.has(topFile)).toBe(true);
-        expect(chowned.has(nestedFile)).toBe(true);
-        expect(chowned.has(path.join(tmpDir, ".git", "index"))).toBe(true);
-        expect(chowned.has(path.join(tmpDir, "node_modules"))).toBe(false);
-        expect(chowned.has(depFile)).toBe(false);
-      } finally {
-        spy.mockRestore();
-      }
+      const chowned = chownedPaths(() => handWorkspaceBackToWorker(tmpDir));
+      expect(chowned.has(topFile)).toBe(true);
+      expect(chowned.has(nestedFile)).toBe(true);
+      expect(chowned.has(path.join(tmpDir, ".git", "index"))).toBe(true);
+      expect(chowned.has(path.join(tmpDir, "node_modules"))).toBe(false);
+      expect(chowned.has(depFile)).toBe(false);
     });
 
     it("handWorkspaceBackToWorker leaves the worktree group-writable for compose services", () => {
-      const myUid = process.getuid?.();
-      if (myUid === undefined) return;
-      process.env.SHIPIT_SESSION_WORKER_UID = String(myUid);
+      process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
       const topFile = path.join(tmpDir, "vite.config.ts");
       const nestedFile = path.join(tmpDir, "src", "App.tsx");
       fs.mkdirSync(path.dirname(nestedFile), { recursive: true });
@@ -335,9 +302,7 @@ describe("session-worker-uid (docs/150 §7)", () => {
     });
 
     it("group-write does not make a non-executable file executable", () => {
-      const myUid = process.getuid?.();
-      if (myUid === undefined) return;
-      process.env.SHIPIT_SESSION_WORKER_UID = String(myUid);
+      process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
       const script = path.join(tmpDir, "build.sh");
       const plain = path.join(tmpDir, "README.md");
       fs.writeFileSync(script, "");
@@ -353,9 +318,7 @@ describe("session-worker-uid (docs/150 §7)", () => {
     });
 
     it("handWorkspaceBackToWorker honors agent.dep-dirs from shipit.yaml", () => {
-      const myUid = process.getuid?.();
-      if (myUid === undefined) return;
-      process.env.SHIPIT_SESSION_WORKER_UID = String(myUid);
+      process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
       fs.writeFileSync(path.join(tmpDir, "shipit.yaml"), "agent:\n  dep-dirs:\n    - vendor\n");
       const vendorFile = path.join(tmpDir, "vendor", "pkg", "x.js");
       const srcFile = path.join(tmpDir, "main.ts");
@@ -363,16 +326,10 @@ describe("session-worker-uid (docs/150 §7)", () => {
       fs.writeFileSync(vendorFile, "");
       fs.writeFileSync(srcFile, "");
 
-      const spy = vi.spyOn(fs, "lchownSync");
-      try {
-        handWorkspaceBackToWorker(tmpDir);
-        const chowned = new Set(spy.mock.calls.map((c) => c[0] as string));
-        expect(chowned.has(srcFile)).toBe(true);
-        expect(chowned.has(path.join(tmpDir, "vendor"))).toBe(false);
-        expect(chowned.has(vendorFile)).toBe(false);
-      } finally {
-        spy.mockRestore();
-      }
+      const chowned = chownedPaths(() => handWorkspaceBackToWorker(tmpDir));
+      expect(chowned.has(srcFile)).toBe(true);
+      expect(chowned.has(path.join(tmpDir, "vendor"))).toBe(false);
+      expect(chowned.has(vendorFile)).toBe(false);
     });
 
     it("handWorkspaceBackToWorker is a no-op when the flag is unset", () => {
@@ -380,20 +337,12 @@ describe("session-worker-uid (docs/150 §7)", () => {
       const f = path.join(tmpDir, "package.json");
       fs.writeFileSync(f, "{}");
       const before = fs.lstatSync(f).uid;
-      const spy = vi.spyOn(fs, "lchownSync");
-      try {
-        handWorkspaceBackToWorker(tmpDir);
-        expect(spy).not.toHaveBeenCalled();
-      } finally {
-        spy.mockRestore();
-      }
+      expect(chownedPaths(() => handWorkspaceBackToWorker(tmpDir))).toEqual(new Set());
       expect(fs.lstatSync(f).uid).toBe(before);
     });
 
     it("does not follow symlinks out of the tree", () => {
-      const myUid = process.getuid?.();
-      if (myUid === undefined) return;
-      process.env.SHIPIT_SESSION_WORKER_UID = String(myUid);
+      process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
       const outside = fs.mkdtempSync(path.join(os.tmpdir(), "swuid-out-"));
       const outsideFile = path.join(outside, "secret");
       fs.writeFileSync(outsideFile, "x");
@@ -421,30 +370,19 @@ describe("session-worker-uid (docs/150 §7)", () => {
     it("is a no-op when SHIPIT_SESSION_WORKER_UID is unset", () => {
       delete process.env.SHIPIT_SESSION_WORKER_UID;
       const { nm } = seedNodeModules();
-      const spy = vi.spyOn(fs, "lchownSync");
-      try {
-        reconcileDepDirCacheOwnership(nm);
-        expect(spy).not.toHaveBeenCalled();
-      } finally {
-        spy.mockRestore();
-      }
+      expect(chownedPaths(() => reconcileDepDirCacheOwnership(nm))).toEqual(new Set());
     });
 
     it("never throws on a missing dep dir (no install yet)", () => {
-      process.env.SHIPIT_SESSION_WORKER_UID = String(process.getuid?.() ?? 0);
-      const spy = vi.spyOn(fs, "lchownSync");
-      try {
+      process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
+      const chowned = chownedPaths(() => {
         expect(() => reconcileDepDirCacheOwnership(path.join(tmpDir, "node_modules"))).not.toThrow();
-        expect(spy).not.toHaveBeenCalled();
-      } finally {
-        spy.mockRestore();
-      }
+      });
+      expect(chowned).toEqual(new Set());
     });
 
     it("makes the dep dir root group-writable, so a service can create a cache in it", () => {
-      const myUid = process.getuid?.();
-      if (myUid === undefined) return;
-      process.env.SHIPIT_SESSION_WORKER_UID = String(myUid);
+      process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
       const { nm } = seedNodeModules();
       fs.chmodSync(nm, 0o755);
 
@@ -454,15 +392,13 @@ describe("session-worker-uid (docs/150 §7)", () => {
     });
 
     it("group-writes a leaked cache tree it takes ownership of", () => {
-      const myUid = process.getuid?.();
-      if (myUid === undefined) return;
-      process.env.SHIPIT_SESSION_WORKER_UID = String(myUid);
+      process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
       const { nm, viteFile } = seedNodeModules();
       const viteDir = path.join(nm, ".vite");
       fs.chmodSync(viteDir, 0o755);
       fs.chmodSync(viteFile, 0o644);
       // Change the expected owner to exercise repair without CAP_CHOWN.
-      process.env.SHIPIT_SESSION_WORKER_UID = String(myUid + 1);
+      process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid + 1);
 
       reconcileDepDirCacheOwnership(nm);
 
@@ -472,9 +408,7 @@ describe("session-worker-uid (docs/150 §7)", () => {
     });
 
     it("refuses to walk a symlinked dep dir at all", () => {
-      const myUid = process.getuid?.();
-      if (myUid === undefined) return;
-      process.env.SHIPIT_SESSION_WORKER_UID = String(myUid);
+      process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
       const outside = path.join(tmpDir, "outside");
       const victim = path.join(outside, "pkg", "index.js");
       fs.mkdirSync(path.dirname(victim), { recursive: true });
@@ -492,44 +426,32 @@ describe("session-worker-uid (docs/150 §7)", () => {
 
     // Resolve ownership from the directory: this test process's UID and GID can differ.
     it("skips children already owned by the worker uid (zero chowns)", () => {
-      const myUid = process.getuid?.();
-      const myGid = process.getgid?.();
-      if (myUid === undefined || myGid === undefined) return;
-      process.env.SHIPIT_SESSION_WORKER_UID = String(myUid);
+      process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
       const sessionsRoot = path.join(tmpDir, "sessions");
       const sessionDir = path.join(sessionsRoot, "sess-1");
       fs.mkdirSync(sessionDir, { recursive: true });
       configureSessionIdentityRoots({ sessionsRoot });
       const { nm } = seedNodeModules(sessionDir);
-      const spy = vi.spyOn(fs, "lchownSync");
       try {
-        expect(identityForTarget(nm)).toEqual({ uid: myUid, gid: myGid });
-        reconcileDepDirCacheOwnership(nm);
-        expect(spy).not.toHaveBeenCalled();
+        expect(chownedPaths(() => {
+          expect(identityForTarget(nm)).toEqual({ uid: selfUid, gid: selfGid });
+          reconcileDepDirCacheOwnership(nm);
+        })).toEqual(new Set());
       } finally {
-        spy.mockRestore();
         configureSessionIdentityRoots(null);
       }
     });
 
     it("recursively chowns a direct child not owned by the worker uid", () => {
-      const myUid = process.getuid?.();
-      if (myUid === undefined) return;
       // Observe attempted chowns; changing ownership needs CAP_CHOWN.
-      process.env.SHIPIT_SESSION_WORKER_UID = String(myUid + 1);
+      process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid + 1);
       const { nm, pkgFile, viteFile } = seedNodeModules();
-      const spy = vi.spyOn(fs, "lchownSync");
-      try {
-        reconcileDepDirCacheOwnership(nm);
-        const chowned = new Set(spy.mock.calls.map((c) => c[0] as string));
-        expect(chowned.has(path.join(nm, ".vite"))).toBe(true);
-        expect(chowned.has(path.join(nm, "left-pad"))).toBe(true);
-        expect(chowned.has(viteFile)).toBe(true);
-        expect(chowned.has(pkgFile)).toBe(true);
-        expect(chowned.has(nm)).toBe(false);
-      } finally {
-        spy.mockRestore();
-      }
+      const chowned = chownedPaths(() => reconcileDepDirCacheOwnership(nm));
+      expect(chowned.has(path.join(nm, ".vite"))).toBe(true);
+      expect(chowned.has(path.join(nm, "left-pad"))).toBe(true);
+      expect(chowned.has(viteFile)).toBe(true);
+      expect(chowned.has(pkgFile)).toBe(true);
+      expect(chowned.has(nm)).toBe(false);
     });
   });
 
@@ -630,8 +552,6 @@ describe("session-worker-uid (docs/150 §7)", () => {
 describe("per-session identities (docs/270)", () => {
   const prevUid = process.env.SHIPIT_SESSION_WORKER_UID;
   let root: string;
-  const selfUid = process.getuid?.() ?? 0;
-  const selfGid = process.getgid?.() ?? 0;
 
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "swuid268-"));
@@ -801,9 +721,7 @@ describe("default group ACLs on the worktree (docs/271 §3)", () => {
   }
 
   it("gives every worktree directory a default group ACL, and nothing else one", () => {
-    const myUid = process.getuid?.();
-    if (myUid === undefined) return;
-    process.env.SHIPIT_SESSION_WORKER_UID = String(myUid);
+    process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
     stubSetfacl();
 
     fs.mkdirSync(path.join(tmpDir, "src"), { recursive: true });
@@ -829,9 +747,7 @@ describe("default group ACLs on the worktree (docs/271 §3)", () => {
   });
 
   it("batches rather than spawning once per directory", () => {
-    const myUid = process.getuid?.();
-    if (myUid === undefined) return;
-    process.env.SHIPIT_SESSION_WORKER_UID = String(myUid);
+    process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
     stubSetfacl();
 
     const made: string[] = [];
@@ -851,9 +767,7 @@ describe("default group ACLs on the worktree (docs/271 §3)", () => {
   });
 
   it("still hands the tree over when setfacl is missing", () => {
-    const myUid = process.getuid?.();
-    if (myUid === undefined) return;
-    process.env.SHIPIT_SESSION_WORKER_UID = String(myUid);
+    process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
     process.env.PATH = binDir;
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
@@ -908,9 +822,7 @@ describe("default group ACLs on the worktree (docs/271 §3)", () => {
   });
 
   it.skipIf(!HAS_SETFACL)("makes a umask-022 writer create group-writable nodes", () => {
-    const myUid = process.getuid?.();
-    if (myUid === undefined) return;
-    process.env.SHIPIT_SESSION_WORKER_UID = String(myUid);
+    process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
 
     fs.mkdirSync(path.join(tmpDir, "assets"));
     chownWorktreeToSessionWorker(tmpDir, []);
