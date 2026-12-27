@@ -176,29 +176,55 @@ describe("preview proxy — a dev server that dies during a response", () => {
 });
 
 describe("preview proxy — a browser that leaves before the dev server answers", () => {
+  function browse(base: string, port: number): http.ClientRequest {
+    const req = http.request(base, { headers: { host: `${SESSION}--${port}.localhost` } });
+    req.on("error", () => undefined);
+    req.end();
+    teardown.push(async () => { req.destroy(); });
+    return req;
+  }
+
   // The API guard looks the caller up before the proxy runs, so the proxy can miss the "close" event.
-  it.each(["text/javascript", "text/html"])("drops a %s response when the browser left before the proxy ran", async (type) => {
+  it("asks the dev server for nothing when the browser left before the proxy ran", async () => {
+    let requests = 0;
+    const port = await listen((_req, res) => { requests++; res.end(); });
+    let leave = (): void => undefined;
+    let proxyRan: () => void;
+    const left = new Promise<void>((resolve) => { proxyRan = resolve; });
+    const base = await startProxy({
+      beforeProxy: async (rawRes) => {
+        const closed = new Promise<void>((resolve) => { rawRes.on("close", () => { resolve(); }); });
+        leave();
+        await closed;
+        proxyRan();
+      },
+    });
+
+    const req = browse(base, port);
+    leave = () => { req.destroy(); };
+    await left;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    expect(requests).toBe(0);
+  });
+
+  it("drops a response that finds the browser's side destroyed", async () => {
+    let browserRes: http.ServerResponse | undefined;
     let dropped: () => void;
     const upstreamDropped = new Promise<void>((resolve) => { dropped = resolve; });
     const port = await listen((_req, res) => {
       res.on("close", () => { dropped(); });
-      res.writeHead(200, { "Content-Type": type });
+      // Destroyed with no "close" event, so only the check on the response can notice.
+      browserRes!.destroyed = true;
+      res.writeHead(200, { "Content-Type": "text/javascript" });
       res.write("never ends");
     });
-    let leave = (): void => undefined;
-    const base = await startProxy({
-      beforeProxy: (rawRes) => new Promise<void>((resolve) => {
-        rawRes.on("close", () => { resolve(); });
-        leave();
-      }),
-    });
+    const base = await startProxy({ beforeProxy: async (rawRes) => { browserRes = rawRes; } });
 
-    const req = http.request(base, { headers: { host: `${SESSION}--${port}.localhost` } });
-    req.on("error", () => undefined);
-    leave = () => { req.destroy(); };
-    req.end();
+    browse(base, port);
 
     await upstreamDropped;
+    expect(browserRes!.headersSent).toBe(false);
   }, 3_000);
 });
 

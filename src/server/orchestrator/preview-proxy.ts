@@ -371,7 +371,7 @@ function proxyHttpAttempt(
       headers: fwdHeaders,
     },
     (proxyRes) => {
-      // The browser can leave before the "close" listener is attached, and `pipeline` throws on a destroyed target.
+      // `pipeline` throws on a destroyed target.
       if (rawRes.destroyed) {
         proxyRes.destroy();
         return;
@@ -777,7 +777,8 @@ export function registerPreviewProxy(
   ): void {
     const canRetry = isRetryablePreviewRequest(method, headers);
     const deadline = Date.now() + connectRetryMs;
-    let abandoned = false;
+    // The browser can leave while an earlier hook waits, and then "close" has already fired.
+    let abandoned = rawRes.destroyed;
     let inFlight: http.ClientRequest | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     rawRes.on("close", () => {
