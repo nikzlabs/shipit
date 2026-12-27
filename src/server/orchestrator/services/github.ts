@@ -11,7 +11,7 @@ import type { SessionManager } from "../sessions.js";
 import { parseGitHubRemote } from "../git-utils.js";
 import type { GitRemoteCredentialResolver } from "../../shared/git-remote-credential.js";
 import { resolvePrBaseBranch } from "./git.js";
-import { findSharedBranchRefusal } from "./push-target-guard.js";
+import { findSharedBranchRefusal, isForeignBranch } from "./push-target-guard.js";
 import { rankRepoSearchResults } from "./repo-search-ranking.js";
 import { ServiceError } from "./types.js";
 import { validateNonEmptyString } from "./validation.js";
@@ -509,7 +509,7 @@ export async function quickCreatePr(
   sessionDir: string,
   remoteUrl?: string,
   /** Caller-gated recovery for a rewritten branch whose old remote may survive. */
-  reArm?: { baseBranch?: string; forceWithLease?: boolean },
+  reArm?: { baseBranch?: string; forceWithLease?: boolean; sessionBranch?: string | undefined },
 ): Promise<{
   number: number;
   url: string;
@@ -553,7 +553,7 @@ export async function quickCreatePr(
   if (shared) throw new ServiceError(409, shared.message);
 
   try {
-    if (reArm?.forceWithLease) {
+    if (reArm?.forceWithLease && !(await isForeignBranch(git, head, reArm.sessionBranch))) {
       await git.forcePush("origin", head);
     } else {
       await git.push("origin", head);
@@ -775,6 +775,8 @@ export async function agentCreatePr(
     sessionTitle?: string;
     remoteUrl?: string;
     sessionId?: string;
+    /** The branch recorded for the session: only it, or one this clone published, is force-pushed. */
+    sessionBranch?: string | undefined;
     runnerRegistry?: SessionRunnerRegistry;
     /** Cancel only after a synchronous push has replaced the scheduled push. */
     cancelAutoPush?: (sessionId: string) => void;
@@ -916,7 +918,7 @@ export async function agentCreatePr(
 
   // The remote branch can retain old commits after a merged session returns to base.
   try {
-    if (reArmedPastDeadPr) {
+    if (reArmedPastDeadPr && !(await isForeignBranch(git, head, options.sessionBranch))) {
       await git.forcePush("origin", head);
     } else {
       await git.push("origin", head);

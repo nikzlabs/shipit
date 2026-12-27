@@ -3,7 +3,7 @@ import type { GitManager } from "../../shared/git.js";
 import type { PrStatusSummary } from "../../shared/types/github-types.js";
 import type { WsServerMessage } from "../../shared/types/ws-server-messages.js";
 import { handWorkspaceBackToWorker } from "../session-worker-uid.js";
-import { findSharedBranchRefusal } from "./push-target-guard.js";
+import { findSharedBranchRefusal, isForeignBranch } from "./push-target-guard.js";
 import { restoreLfsAfterTreeRewrite } from "../git-lfs.js";
 import {
   emitNoticeInTurn,
@@ -633,6 +633,12 @@ export async function checkResetPreconditions(
       detail:
         `HEAD is on '${branch}', the repository's default branch — a shared branch ShipIt will `
         + "not reset or republish, rather than a branch belonging to this session",
+    };
+  }
+  if (await isForeignBranch(git, branch, session.branch)) {
+    return {
+      clause: "wrong-branch",
+      detail: `HEAD is on '${branch}', which was already on the remote and is not this session's own branch`,
     };
   }
   if (await git.isRebaseInProgress()) {

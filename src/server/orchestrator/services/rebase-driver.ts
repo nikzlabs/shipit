@@ -22,7 +22,7 @@ import {
   untrackedDirectoryPaths,
   untrackedOverwritePaths,
 } from "./git.js";
-import { findSharedBranchRefusal } from "./push-target-guard.js";
+import { findSharedBranchRefusal, isForeignBranch } from "./push-target-guard.js";
 import {
   pluginSkillCopiesGone,
   presentPluginSkillCopies,
@@ -592,6 +592,28 @@ async function replaceableRemoteHead(git: GitManager, baseRef?: string): Promise
   return remoteHead;
 }
 
+/**
+ * docs/312-base-branch-push-protection req 1: before the rebase, so that the checkout is not
+ * rewritten for a push that cannot happen.
+ */
+async function refuseForeignCheckout(deps: RebaseDriverDeps, baseBranch: string): Promise<void> {
+  const { git, runner, sessionManager } = deps;
+  if (!deps.githubAuthManager.authenticated) return;
+  const branch = await git.currentBranchOrNull();
+  if (!branch) return;
+  // On the base itself a manual sync only brings in new commits, and never pushes.
+  if (branch === baseBranch && !deps.failOnUnpushableRemote) return;
+  const own = sessionManager.get(runner.sessionId)?.branch;
+  const shared = await findSharedBranchRefusal(git, branch, baseBranch);
+  if (!shared && !(await isForeignBranch(git, branch, own))) return;
+  const what = shared ? "is a shared branch" : "was already on the remote";
+  const target = own && own !== branch ? `\`${own}\`` : "a new branch";
+  const reason = `this session is checked out on \`${branch}\`, which ${what} and is not the session's own branch. A sync `
+    + "force-pushes the branch, which could remove other people's commits, so nothing was rebased or pushed. "
+    + `Check out ${target} in the terminal, then sync again.`;
+  throw deps.recordSyncCard ? refuseSync(deps, baseBranch, reason) : new RemoteBranchRefusal(reason);
+}
+
 export async function runRebaseFlow(
   deps: RebaseDriverDeps,
   baseBranch: string,
@@ -628,6 +650,7 @@ export async function runRebaseFlow(
 
   try {
     hold.take();
+    await refuseForeignCheckout(deps, baseBranch);
     savedCommit = (await prepareWorkspaceForRebase(
       deps,
       baseBranch,
@@ -907,7 +930,7 @@ async function tryForcePush(
   /** Lease against the verified SHA so a later remote commit cannot be overwritten; null pushes without force. */
   expectedRemoteSha: string | null,
 ): Promise<UpToDatePushOutcome> {
-  const { git, githubAuthManager, runner } = deps;
+  const { git, githubAuthManager, runner, sessionManager } = deps;
   if (!githubAuthManager.authenticated) return "not-pushed";
   try {
     const branch = await git.getCurrentBranch();
@@ -917,6 +940,16 @@ async function tryForcePush(
     const shared = await findSharedBranchRefusal(git, branch, baseBranch);
     if (shared) {
       console.warn(`[rebase] refusing to force-push '${branch}': ${shared.role}, not a session branch`);
+      return "refused";
+    }
+    // The terminal can check out another branch after `refuseForeignCheckout`.
+    if (await isForeignBranch(git, branch, sessionManager.get(runner.sessionId)?.branch)) {
+      console.warn(`[rebase] refusing to force-push '${branch}': not a branch of this session`);
+      persistSyncNotice(
+        deps,
+        `The sync with \`${baseBranch}\` finished in this session, but nothing was pushed: \`${branch}\` was already on `
+        + "the remote and is not the session's own branch.",
+      );
       return "refused";
     }
     const message = await git.forcePushWithLease("origin", branch, expectedRemoteSha);

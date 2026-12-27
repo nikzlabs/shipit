@@ -33,6 +33,7 @@ function fakeGit(overrides: Record<string, unknown> = {}) {
     addRemote: vi.fn(async () => {}),
     push: vi.fn(async () => {}),
     forcePush: vi.fn(async () => {}),
+    remoteBranchMadeElsewhere: vi.fn(async () => false),
     fetch: vi.fn(async () => {}),
     fetchBranch: vi.fn(async () => {}),
     diffStatVsBranch: vi.fn(async () => ({ insertions: 1, deletions: 0 })),
@@ -150,5 +151,20 @@ describe("agentCreatePr — the base ref is freshened before the progress gate",
     expect(auth.createPullRequest.mock.calls[0]?.[0].base).toBe("main");
     expect(git.forcePush).toHaveBeenCalledTimes(1);
     expect(git.push).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a branch the remote already had is pushed without force", "shipit/own", "push"],
+    ["the session's own branch is still force-pushed", "shipit/feature", "forcePush"],
+  ] as const)("past a merged PR, %s", async (_name, sessionBranch, method) => {
+    const git = fakeGit({ remoteBranchMadeElsewhere: vi.fn(async () => true) });
+
+    await agentCreatePr(
+      git as unknown as GitManager, authManager(null, MERGED_PR) as unknown as GitHubAuthManager,
+      { ...opts, sessionBranch },
+    );
+
+    expect(git[method]).toHaveBeenCalledTimes(1);
+    expect(git[method === "push" ? "forcePush" : "push"]).not.toHaveBeenCalled();
   });
 });

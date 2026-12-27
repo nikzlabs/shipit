@@ -196,6 +196,26 @@ describe("rebase flow: API + WS events", () => {
       .toContain("commits that this session does not have");
   });
 
+  it("refuses, before it rebases, a branch that already existed on the remote and is not the session's own", { timeout: 20_000 }, async () => {
+    await githubAuth.setToken("test-token");
+    const { sessionId, sessionDir } = await createSession();
+    const bareDir = setupDivergence(sessionDir, { conflicting: false });
+    execSync("git branch stable feature", { cwd: bareDir });
+    execSync("git fetch origin && git checkout stable", { cwd: sessionDir, stdio: "pipe" });
+    const head = (cwd: string) => execSync("git rev-parse refs/heads/stable", { cwd }).toString();
+    const before = head(bareDir);
+    fs.writeFileSync(path.join(sessionDir, "unsaved.txt"), "unsaved\n");
+
+    expect((await postRebase(sessionId, "main")).status).toBe(200);
+
+    const seen = await client.receiveUntil((m) => m.type === "rebase_aborted" || m.type === "rebase_complete", 8_000);
+    expect(seen).toMatchObject({ type: "rebase_aborted", reason: expect.stringContaining("`stable`") });
+    expect(head(bareDir)).toBe(before);
+    expect(head(sessionDir)).toBe(before);
+    expect(app.chatHistoryManager.load(sessionId).map((m) => m.text).join("\n"))
+      .toContain("Sync with `main` did not start — this session is checked out on `stable`");
+  });
+
   it("clean rebase — the next user turn's prompt carries the sync notice, once", { timeout: 25_000 }, async () => {
     await githubAuth.setToken("test-token");
     const { sessionId, sessionDir } = await createSession();

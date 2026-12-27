@@ -70,6 +70,7 @@ function makeGit(over: Partial<Record<keyof GitManager, unknown>> = {}): GitMana
     isAncestor: vi.fn().mockResolvedValue(false),
     fetch: vi.fn().mockResolvedValue(undefined),
     resetHardToRemoteBase: vi.fn().mockResolvedValue({ from: MERGED_SHA, to: BASE_TIP }),
+    remoteBranchMadeElsewhere: vi.fn().mockResolvedValue(false),
     forcePush: vi.fn().mockResolvedValue("Force pushed to origin/shipit/fix-login"),
     forcePushWithLease: vi.fn().mockResolvedValue("Force pushed to origin/shipit/fix-login"),
     ...over,
@@ -139,6 +140,16 @@ describe("checkResetPreconditions — the branch must be the session's own", () 
     delete session.branch;
     const git = makeGit({ getDefaultBranch: vi.fn().mockResolvedValue("main") });
     expect(await checkResetPreconditions(session, git)).toBeNull();
+  });
+
+  it("refuses an unrecorded branch that the remote had before the session", async () => {
+    const session = makeSession();
+    delete session.branch;
+    const git = makeGit({
+      getDefaultBranch: vi.fn().mockResolvedValue("main"),
+      remoteBranchMadeElsewhere: vi.fn().mockResolvedValue(true),
+    });
+    expect(await checkResetPreconditions(session, git)).toMatchObject({ clause: "wrong-branch" });
   });
 
   it("allows the ordinary case: a session branch that is not shared", async () => {

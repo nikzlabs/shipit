@@ -231,6 +231,13 @@ had, for example a push by somebody else. ShipIt then does not
 rebase or push, and says so; pull those commits into the session (`git pull --rebase origin <branch>`),
 and the user can try again.
 
+They also stop before the rebase when the session is checked out on a branch that
+is not its own: one that was already on the remote, such as `stable`, or the
+repository's default branch. ShipIt says so. Once the session's own branch, or a
+new one, is checked out, the user can try again; where the branch guard refuses
+you that command, the user runs it in the terminal. The exception is **Sync** on the base
+branch itself, which brings in its new commits and pushes nothing.
+
 Two related things a user will ask about:
 
 - **Your conflict-resolution turn ends before the rebase does.** Work that only

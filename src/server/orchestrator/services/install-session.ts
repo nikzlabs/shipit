@@ -114,6 +114,7 @@ export async function installPluginAsSession(
     labels: ["chore"],
     remoteUrl: repoUrl,
     sessionId,
+    sessionBranch: branchName,
   }).catch((err: unknown) => {
     if (err instanceof ServiceError) throw err;
     throw new ServiceError(500, `Failed to open pull request: ${String(err)}`);

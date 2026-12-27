@@ -328,7 +328,9 @@ session.
 ShipIt's Sync and its automatic updates never merge the base into a session
 branch. The PR menu's **Sync** item
 rebases an open PR's branch onto the base and force-pushes it; on a merged PR
-the same item resets the branch to the base. ShipIt also moves the branch on its
+the same item resets the branch to the base. ShipIt force-pushes only a branch of
+the session's own: with another shared branch checked out, such as `stable`, Sync
+stops before the rebase and says so. ShipIt also moves the branch on its
 own (read the current value with `shipit settings get <key>`):
 
 - **After a merge**, at the next turn, it resets the branch to the fresh base
