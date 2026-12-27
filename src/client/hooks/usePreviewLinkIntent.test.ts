@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { renderHook } from "@testing-library/react";
-import { usePreviewLinkIntent } from "./usePreviewLinkIntent.js";
+import { START_ANSWER_MS, usePreviewLinkIntent } from "./usePreviewLinkIntent.js";
 import {
   usePreviewStore,
   PREVIEW_LINK_INTENT_TTL_MS,
@@ -83,6 +83,81 @@ describe("usePreviewLinkIntent — starting a stopped service (req 12)", () => {
     rerender();
     expect(useUiStore.getState().toast).toBeNull();
     expect(usePreviewStore.getState().previewLinkIntent).not.toBeNull();
+  });
+
+  it("starts a service of the same name in the session the user switched to", () => {
+    const send = vi.fn(() => true);
+    usePreviewStore.setState({ services: [WEB], previewLinkIntent: intent() });
+    const { rerender } = renderHook(({ id }) => usePreviewLinkIntent(id, send), { initialProps: { id: "sess-1" } });
+    usePreviewStore.setState({ previewLinkIntent: null });
+    rerender({ id: "sess-2" });
+
+    usePreviewStore.setState({ previewLinkIntent: intent({ sessionId: "sess-2", clickId: 2 }) });
+    rerender({ id: "sess-2" });
+
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts it again on a click after an earlier start is over", () => {
+    vi.useFakeTimers();
+    const send = vi.fn(() => true);
+    usePreviewStore.setState({ services: [WEB], previewLinkIntent: intent() });
+    const { rerender } = mount(send);
+    usePreviewStore.setState({ previewLinkIntent: null });
+    rerender();
+
+    vi.advanceTimersByTime(START_ANSWER_MS);
+    usePreviewStore.setState({ previewLinkIntent: intent({ clickId: 2 }) });
+    rerender();
+    vi.useRealTimers();
+
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts it again on a new click when it was stopped after our start", () => {
+    const send = vi.fn(() => true);
+    usePreviewStore.setState({ services: [WEB], previewLinkIntent: intent() });
+    const { rerender } = mount(send);
+    usePreviewStore.setState({ services: [{ ...WEB, status: "starting" }] });
+    rerender();
+    // A click during the start joins it, so the Stop that follows is not undone.
+    usePreviewStore.setState({ previewLinkIntent: intent({ clickId: 2 }) });
+    rerender();
+    usePreviewStore.setState({ services: [WEB] });
+    rerender();
+    expect(send).toHaveBeenCalledTimes(1);
+
+    usePreviewStore.setState({ previewLinkIntent: intent({ clickId: 3 }) });
+    rerender();
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends one start for a service in error when another link is clicked before the server answers", () => {
+    const send = vi.fn(() => true);
+    usePreviewStore.setState({ services: [{ ...WEB, status: "error" }, API_RUNNING], previewLinkIntent: intent() });
+    const { rerender } = mount(send);
+    usePreviewStore.setState({ previewLinkIntent: intent({ service: "api", port: 4000, clickId: 2 }) });
+    rerender();
+    usePreviewStore.setState({ previewLinkIntent: intent({ clickId: 3 }) });
+    rerender();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(useUiStore.getState().toast).toBeNull();
+  });
+
+  it.each([
+    ["a stopped service", WEB],
+    ["a service in error", { ...WEB, status: "error" as const, error: "old" }],
+  ])("reports a start of %s that failed while another link was open", (_name, before) => {
+    usePreviewStore.setState({ services: [before, API_RUNNING], previewLinkIntent: intent() });
+    const { rerender } = mount();
+    usePreviewStore.setState({ previewLinkIntent: intent({ service: "api", port: 4000, clickId: 2 }) });
+    rerender();
+    usePreviewStore.setState({ services: [{ ...WEB, status: "error", error: "new" }, API_RUNNING] });
+    rerender();
+    usePreviewStore.setState({ previewLinkIntent: intent({ clickId: 3 }) });
+    rerender();
+
+    expect(useUiStore.getState().toast?.message).toContain("failed to start");
   });
 
   it("reports a refused send — the socket was closed", () => {

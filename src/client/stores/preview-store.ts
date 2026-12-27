@@ -275,7 +275,6 @@ export function checkDuplicate(type: string, message: string, source?: string, l
 
 export function resetDedupState(): void {
   recentKeys.clear();
-  idCounter = 0;
 }
 
 export const VIEWPORT_FLUSH_DEBOUNCE_MS = 300;
@@ -684,10 +683,10 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
     // From `viewportMemory`, not the snapshot: a snapshot can hold only defaults.
     const viewport = viewportStateFromEntry(get().viewportMemory[sessionId]);
 
+    resetDedupState();
     if (snap) {
       set({ ...snap, ...viewport, selectedPort: null, previewLinkIntent: null });
     } else {
-      resetDedupState();
       set({ ...initialSessionState, ...viewport, selectedPort: null, previewLinkIntent: null });
     }
 

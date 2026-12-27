@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { SessionMessageProposalCard } from "./SessionMessageProposalCard.js";
 import { useSessionStore } from "../stores/session-store.js";
 import type { SessionMessageProposalCard as CardData } from "../../server/shared/types.js";
@@ -80,6 +80,23 @@ describe("SessionMessageProposalCard", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Show the whole message/ }));
     expect(screen.getByTestId("session-message-proposal-body")).not.toHaveClass("line-clamp-6");
+  });
+
+  it("offers the expander when a resize starts to clip the message", () => {
+    const observed = new Map<Element, () => void>();
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private callback: () => void) {}
+      observe(el: Element) { observed.set(el, this.callback); }
+      disconnect() {}
+    });
+    render(<SessionMessageProposalCard card={card()} />);
+    expect(screen.queryByRole("button", { name: /Show the whole message/ })).not.toBeInTheDocument();
+
+    setBodyOverflow(true);
+    act(() => observed.get(screen.getByTestId("session-message-proposal-body"))?.());
+
+    expect(screen.getByRole("button", { name: /Show the whole message/ })).toBeInTheDocument();
+    vi.unstubAllGlobals();
   });
 
   it("offers no expander for a message that fits", () => {

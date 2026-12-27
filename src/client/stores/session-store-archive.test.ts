@@ -61,6 +61,20 @@ describe("a session list request the server refuses", () => {
   });
 });
 
+describe("renameSession", () => {
+  it.each([
+    ["the server refuses", async () => new Response(JSON.stringify({ error: "Session not found" }), { status: 404 }), "Session not found"],
+    ["the request fails", async () => { throw new Error("network down"); }, "network down"],
+  ])("keeps the old title and says why when %s", async (_name, answer, reason) => {
+    vi.stubGlobal("fetch", vi.fn(answer));
+
+    await useSessionStore.getState().renameSession("s1", "New title");
+
+    expect(useSessionStore.getState().sessions[0].title).toBe("S1");
+    expect(useUiStore.getState().toast?.message).toContain(reason);
+  });
+});
+
 describe("archive and unarchive keep unchanged rows", () => {
   it("keep the object of every row the server returned unchanged", async () => {
     const other = { id: "s2", title: "S2" } as unknown as SessionInfo;

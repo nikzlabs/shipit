@@ -36,7 +36,8 @@ export function useContainerHealthPoll(
     try {
       const data = await api.get<ContainerHealth>(`/api/sessions/${sid}/container/health`);
 
-      if (sid !== sessionIdRef.current) return;
+      // The ref stands still after an unmount, and the store state below belongs to the session on screen.
+      if (sid !== sessionIdRef.current || sid !== useSessionStore.getState().sessionId) return;
       setHealth(data);
       setError(null);
 

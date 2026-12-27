@@ -21,6 +21,7 @@ import type { RepoSessionProposalCard as RepoSessionProposalCardData } from "../
 import { Button } from "./ui/button.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useRepoTrust } from "../hooks/useRepoTrust.js";
+import { useClampOverflow } from "../hooks/useClampOverflow.js";
 
 interface RepoSessionProposalCardProps {
   card: RepoSessionProposalCardData;
@@ -54,6 +55,7 @@ export function RepoSessionProposalCard({
   // The user approves this text, so it must be readable in full — but a 4,000
   // character prompt would otherwise swamp the transcript.
   const [promptExpanded, setPromptExpanded] = useState(false);
+  const { ref: promptRef, clipped: promptClipped } = useClampOverflow(card.prompt, promptExpanded);
 
   const startedSession = useSessionStore((s) =>
     card.startedSessionId ? s.sessions.find((row) => row.id === card.startedSessionId) : undefined,
@@ -123,12 +125,13 @@ export function RepoSessionProposalCard({
         <div className="text-(--color-text-primary) font-medium">{card.title}</div>
         <div className="font-mono text-(--color-text-secondary)">{card.repo}</div>
         <div
-          className={`text-(--color-text-secondary) whitespace-pre-wrap ${promptExpanded ? "" : "line-clamp-6"}`}
+          ref={promptRef}
+          className={`text-(--color-text-secondary) whitespace-pre-wrap wrap-anywhere ${promptExpanded ? "" : "line-clamp-6"}`}
           data-testid="repo-session-proposal-prompt"
         >
           {card.prompt}
         </div>
-        {card.prompt.length > 280 && (
+        {(promptClipped || promptExpanded) && (
           <button
             type="button"
             className="self-start text-(--color-text-link) hover:underline"

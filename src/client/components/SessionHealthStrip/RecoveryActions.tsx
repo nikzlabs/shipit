@@ -13,6 +13,7 @@ import { Button } from "../ui/button.js";
 import { useApi, ApiError } from "../../hooks/useApi.js";
 import { ICON_SIZE } from "../../design-tokens.js";
 import { useSessionStore } from "../../stores/session-store.js";
+import { useUiStore } from "../../stores/ui-store.js";
 import type { RestartContainerResult } from "./utils/healthState.js";
 
 export interface RecoveryActionsProps {
@@ -49,6 +50,17 @@ export function RecoveryActions({
   const setRescueState = useSessionStore((s) => s.setRescueState);
   const setActionError = useSessionStore((s) => s.setRecoveryActionError);
 
+  // The recovery state is one for the whole app, so a slow answer must not write into another session.
+  const isCurrent = useCallback(() => useSessionStore.getState().sessionId === sessionId, [sessionId]);
+  const reportFailure = useCallback((action: string, reason: string, message: string, startedAt: number) => {
+    if (!isCurrent()) {
+      useUiStore.getState().setToast({ message: `${action} failed: ${message}`, variant: "error" });
+      return;
+    }
+    setActionError(`${action} failed: ${message}`);
+    setRescueState({ phase: "failed", reason, message, startedAt });
+  }, [isCurrent, setActionError, setRescueState]);
+
   const onKill = useCallback(async () => {
     if (!sessionId) return;
     setIsKilling(true);
@@ -57,11 +69,13 @@ export function RecoveryActions({
       await api.post(`/api/sessions/${sessionId}/agent/kill`);
       void poll();
     } catch (e) {
-      setActionError(e instanceof ApiError ? e.message : String(e));
+      const message = e instanceof ApiError ? e.message : String(e);
+      if (isCurrent()) setActionError(message);
+      else useUiStore.getState().setToast({ message: `Kill agent failed: ${message}`, variant: "error" });
     } finally {
       setIsKilling(false);
     }
-  }, [api, sessionId, poll, setActionError]);
+  }, [api, sessionId, poll, isCurrent, setActionError]);
 
   const onRestart = useCallback(async () => {
     if (!sessionId) return;
@@ -73,9 +87,9 @@ export function RecoveryActions({
         `/api/sessions/${sessionId}/container/restart`,
       );
 
-      onReconnectWs();
+      if (isCurrent()) onReconnectWs();
 
-      if (result.newContainerState === "running") {
+      if (result.newContainerState === "running" && isCurrent()) {
         const rs = useSessionStore.getState().rescueState;
         if (rs && rs.phase !== "ready" && rs.phase !== "failed") {
           setRescueState({ phase: "ready", startedAt });
@@ -86,26 +100,13 @@ export function RecoveryActions({
           }, 1500);
         }
       } else if (result.newContainerState === "missing" && result.error) {
-        setActionError(`Restart all failed: ${result.error}`);
-        setRescueState({
-          phase: "failed",
-          reason: "create_failed",
-          message: result.error,
-          startedAt,
-        });
+        reportFailure("Restart all", "create_failed", result.error, startedAt);
       }
       void poll();
     } catch (e) {
-      const msg = e instanceof ApiError ? e.message : String(e);
-      setActionError(`Restart all failed: ${msg}`);
-      setRescueState({
-        phase: "failed",
-        reason: "request_error",
-        message: msg,
-        startedAt,
-      });
+      reportFailure("Restart all", "request_error", e instanceof ApiError ? e.message : String(e), startedAt);
     }
-  }, [api, sessionId, onReconnectWs, poll, setRescueState, setActionError]);
+  }, [api, sessionId, onReconnectWs, poll, isCurrent, reportFailure, setRescueState, setActionError]);
 
   const onRestartAgent = useCallback(async () => {
     if (!sessionId) return;
@@ -116,8 +117,8 @@ export function RecoveryActions({
       const result = await api.post<RestartContainerResult>(
         `/api/sessions/${sessionId}/agent/container/restart`,
       );
-      onReconnectWs();
-      if (result.newContainerState === "running") {
+      if (isCurrent()) onReconnectWs();
+      if (result.newContainerState === "running" && isCurrent()) {
         const rs = useSessionStore.getState().rescueState;
         if (rs && rs.phase !== "ready" && rs.phase !== "failed") {
           setRescueState({ phase: "ready", startedAt });
@@ -128,26 +129,13 @@ export function RecoveryActions({
           }, 1500);
         }
       } else if (result.newContainerState === "missing" && result.error) {
-        setActionError(`Restart agent container failed: ${result.error}`);
-        setRescueState({
-          phase: "failed",
-          reason: "create_failed",
-          message: result.error,
-          startedAt,
-        });
+        reportFailure("Restart agent container", "create_failed", result.error, startedAt);
       }
       void poll();
     } catch (e) {
-      const msg = e instanceof ApiError ? e.message : String(e);
-      setActionError(`Restart agent container failed: ${msg}`);
-      setRescueState({
-        phase: "failed",
-        reason: "request_error",
-        message: msg,
-        startedAt,
-      });
+      reportFailure("Restart agent container", "request_error", e instanceof ApiError ? e.message : String(e), startedAt);
     }
-  }, [api, sessionId, onReconnectWs, poll, setRescueState, setActionError]);
+  }, [api, sessionId, onReconnectWs, poll, isCurrent, reportFailure, setRescueState, setActionError]);
 
   return (
     <div className="flex flex-wrap items-center gap-2 min-w-0">

@@ -70,8 +70,12 @@ export function placeReturnedText(
   block: string,
 ): { text: string; block: string } {
   if (block !== "" && current.startsWith(block)) {
-    const head = `${block}\n\n${added}`;
-    return { text: head + current.slice(block.length), block: head };
+    const rest = current.slice(block.length);
+    // Text typed directly onto the block has changed it.
+    if (rest.trim() === "" || rest.startsWith("\n\n")) {
+      const head = `${block}\n\n${added}`;
+      return { text: head + rest, block: head };
+    }
   }
   return { text: current.trim() === "" ? added : `${added}\n\n${current}`, block: added };
 }

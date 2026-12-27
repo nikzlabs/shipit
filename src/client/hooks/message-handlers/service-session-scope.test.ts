@@ -105,4 +105,32 @@ describe("service messages are scoped to their session", () => {
 
     expect(usePreviewStore.getState().startupSteps.map((s) => s.stepId)).toEqual(["install"]);
   });
+
+  it("drops startup, restart and Compose news of another session", () => {
+    const steps = [{ stepId: "install" as const, status: "running" as const, logLines: [] }];
+    usePreviewStore.setState({ startupSteps: steps, composeError: null });
+    dispatchMessage(ctx, { type: "install_status", sessionId: "other", status: "complete" });
+    dispatchMessage(ctx, { type: "install_log", sessionId: "other", text: "added 1 package\n", stream: "stdout" });
+    dispatchMessage(ctx, { type: "compose_error", sessionId: "other", message: "boom" });
+    dispatchMessage(ctx, { type: "secrets_status", sessionId: "other", declared: [], missingByService: { web: ["KEY"] }, missingRequired: ["KEY"], plugins: [] });
+    dispatchMessage(ctx, { type: "container_restarting", sessionId: "other", phase: "failed" });
+
+    expect(usePreviewStore.getState().startupSteps).toEqual(steps);
+    expect(usePreviewStore.getState().composeError).toBeNull();
+    expect(usePreviewStore.getState().secrets.missingRequired).toEqual([]);
+    expect(useSessionStore.getState().rescueState).toBeNull();
+  });
+
+  it("does not clear the next session's startup overlay after an install", () => {
+    vi.useFakeTimers();
+    dispatchMessage(ctx, { type: "install_status", sessionId: "active", status: "complete" });
+
+    useSessionStore.setState({ sessionId: "other" });
+    usePreviewStore.setState({
+      startupSteps: [{ stepId: "dev_server", status: "running", logLines: [] }],
+    });
+    vi.advanceTimersByTime(6000);
+
+    expect(usePreviewStore.getState().startupSteps).toHaveLength(1);
+  });
 });

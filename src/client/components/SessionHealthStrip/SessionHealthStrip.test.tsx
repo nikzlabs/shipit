@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
 import { SessionHealthStrip } from "./SessionHealthStrip.js";
 import { useSessionStore } from "../../stores/session-store.js";
+import { useUiStore } from "../../stores/ui-store.js";
 import { notifySessionNetworkModeChanged } from "../../hooks/useSessionNetworkMode.js";
 
 const fetchMock = vi.fn();
@@ -11,6 +12,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
 
   useSessionStore.setState({
+    sessionId: "sess-1",
     rescueState: null,
     recoveryActionError: null,
     interruptError: null,
@@ -268,6 +270,37 @@ describe("SessionHealthStrip", () => {
         expect(rs!.startedAt!).toBeGreaterThan(0);
       });
     });
+  });
+
+  it("does not apply a health answer to the session the user switched to with the strip closed", async () => {
+    let answer: (value: Response) => void = () => {};
+    fetchMock.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    const { unmount } = render(<SessionHealthStrip sessionId="sess-1" onReconnectWs={() => {}} />);
+    unmount();
+
+    useSessionStore.setState({ sessionId: "sess-2" });
+    useSessionStore.getState().setRescueState({ phase: "restarting_agent", startedAt: 1 });
+    await act(async () => answer(new Response(JSON.stringify(healthRunning), { headers: { "Content-Type": "application/json" } })));
+
+    expect(useSessionStore.getState().rescueState?.phase).toBe("restarting_agent");
+  });
+
+  it.each(["Restart all", "Restart agent container"])("does not report a failed %s in the session the user switched to", async (name) => {
+    let fail: (error: Error) => void = () => {};
+    fetchMock.mockImplementation((url: string) => url.endsWith("/container/restart")
+      ? new Promise((_resolve, reject) => { fail = reject; })
+      : Promise.resolve(new Response(JSON.stringify(healthMissing), { headers: { "Content-Type": "application/json" } })));
+    useSessionStore.setState({ sessionId: "sess-1" });
+    const { rerender } = render(<SessionHealthStrip sessionId="sess-1" onReconnectWs={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name }));
+
+    useSessionStore.setState({ sessionId: "sess-2" });
+    rerender(<SessionHealthStrip sessionId="sess-2" onReconnectWs={() => {}} />);
+    await act(async () => fail(new Error("network down")));
+
+    expect(useSessionStore.getState().rescueState).toBeNull();
+    expect(useSessionStore.getState().recoveryActionError).toBeNull();
+    expect(useUiStore.getState().toast?.message).toContain("network down");
   });
 
   describe("when an agent-only restart would stop the compose stack", () => {

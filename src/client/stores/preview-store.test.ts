@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { usePreviewStore, VIEWPORT_FLUSH_DEBOUNCE_MS } from "./preview-store.js";
+import { checkDuplicate, nextErrorId, usePreviewStore, VIEWPORT_FLUSH_DEBOUNCE_MS } from "./preview-store.js";
 import { useSessionStore } from "./session-store.js";
 import { findPresetById } from "../components/device-presets.js";
 import { VIEWPORT_MEMORY_KEY } from "./viewport-memory.js";
@@ -180,6 +180,25 @@ describe("preview-store device viewport", () => {
       expect(usePreviewStore.getState().servicesDrawerExpanded).toBe(!before);
       usePreviewStore.getState().setServicesDrawerExpanded(before);
     });
+  });
+});
+
+describe("preview error ids", () => {
+  it("does not reuse the id of a saved error after a visit to a new session", () => {
+    const store = usePreviewStore.getState();
+    const saved = nextErrorId();
+    store.snapshotSession("a");
+    store.restoreSession("never-visited");
+    store.restoreSession("a");
+    expect(nextErrorId()).not.toBe(saved);
+  });
+
+  it("does not treat an error as a repeat of one in the session just left", () => {
+    const store = usePreviewStore.getState();
+    store.snapshotSession("a");
+    checkDuplicate("error", "boom");
+    store.restoreSession("a");
+    expect(checkDuplicate("error", "boom")).toBe(false);
   });
 });
 

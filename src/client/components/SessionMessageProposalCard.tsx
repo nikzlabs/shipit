@@ -5,7 +5,7 @@
  * approval covers this one message. The user can decline it instead.
  */
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import {
   ArrowSquareOutIcon,
   PaperPlaneTiltIcon,
@@ -18,6 +18,7 @@ import type { SessionMessageProposalCard as SessionMessageProposalCardData } fro
 import { Button } from "./ui/button.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { SessionLink } from "./SessionLink.js";
+import { useClampOverflow } from "../hooks/useClampOverflow.js";
 
 export interface SessionMessageProposalCardProps {
   card: SessionMessageProposalCardData;
@@ -45,19 +46,9 @@ export function SessionMessageProposalCard({
    * both: the server refuses a concurrent delivery and refuses a delivered one.
    */
   const staleDelivery = useRef(card.state === "delivering");
-  /**
-   * The user approves this exact text, so any part of it the clamp hides must be
-   * reachable. Measured rather than guessed from the length: six short lines, or
-   * a narrow column that wraps, overflow a message well under any character cap.
-   */
+  // The user approves this exact text, so any part the clamp hides must be reachable.
   const [expanded, setExpanded] = useState(false);
-  const bodyRef = useRef<HTMLDivElement | null>(null);
-  const [clipped, setClipped] = useState(false);
-  useLayoutEffect(() => {
-    const el = bodyRef.current;
-    if (!el || expanded) return;
-    setClipped(el.scrollHeight > el.clientHeight);
-  }, [card.message, expanded]);
+  const { ref: bodyRef, clipped } = useClampOverflow(card.message, expanded);
 
   const targetSession = useSessionStore((s) =>
     s.sessions.find((row) => row.id === card.targetSessionId),
@@ -129,7 +120,7 @@ export function SessionMessageProposalCard({
         </div>
         <div
           ref={bodyRef}
-          className={`text-(--color-text-secondary) whitespace-pre-wrap ${expanded ? "" : "line-clamp-6"}`}
+          className={`text-(--color-text-secondary) whitespace-pre-wrap wrap-anywhere ${expanded ? "" : "line-clamp-6"}`}
           data-testid="session-message-proposal-body"
         >
           {card.message}

@@ -30,6 +30,10 @@ describe("the returned text goes before the draft (docs/330 req 1)", () => {
   it("goes to the head when the user changed the returned text", () => {
     expect(placeReturnedText("edited\n\nmy draft", "second", "first").text).toBe("second\n\nedited\n\nmy draft");
   });
+
+  it("keeps words typed onto the end of a returned message with that message", () => {
+    expect(placeReturnedText("first and more", "second", "first").text).toBe("second\n\nfirst and more");
+  });
 });
 
 describe("takeReturnedMessages", () => {

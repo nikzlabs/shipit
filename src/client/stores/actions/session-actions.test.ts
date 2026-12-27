@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { createHeadlessSession, discardHeldFirstMessage, handleSessionResume, resumeSessionInternal, startQuickSessionInBackground } from "./session-actions.js";
+import { createHeadlessSession, discardHeldFirstMessage, handleSessionResume, resetSessionState, resumeSessionInternal, startQuickSessionInBackground } from "./session-actions.js";
 import { useSessionStore } from "../session-store.js";
 import { useUiStore } from "../ui-store.js";
 import { useIssuesStore } from "../issues-store.js";
@@ -391,6 +391,12 @@ describe("resumeSessionInternal — a first message still held for delivery", ()
     resumeSessionInternal("some-other-session");
     expect(useSessionStore.getState().pendingWsMessage).toBeUndefined();
     expect(useUiStore.getState().toast?.message).toMatch(/switched sessions/);
+  });
+
+  it("tells the user when a new session drops the message", () => {
+    resetSessionState("https://github.com/acme/app.git");
+    expect(useSessionStore.getState().pendingWsMessage).toBeUndefined();
+    expect(useUiStore.getState().toast).toMatchObject({ message: expect.stringMatching(/wasn't sent/), variant: "error" });
   });
 
   it("keeps the message when the session resumes ITSELF", () => {

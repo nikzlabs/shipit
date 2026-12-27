@@ -41,6 +41,9 @@ export function scopeIssuesOnLeave(sessionId: string | undefined) {
 
 /** `newSessionRepoUrl` is the repository of the session about to be claimed, if any. */
 export function resetSessionState(newSessionRepoUrl?: string) {
+  discardHeldFirstMessage(
+    "Your message wasn't sent — you left the session before it was ready.",
+  );
   useSessionStore.getState().reset();
   useGitStore.getState().reset();
   useFileStore.getState().reset();
@@ -75,7 +78,7 @@ export function discardHeldFirstMessage(reason: string) {
   if (typeof requestId === "string") dropPredictedQueueEntry(requestId);
   session.setIsLoading(false);
   session.setActivity(undefined);
-  useUiStore.getState().setToast({ message: reason });
+  useUiStore.getState().setToast({ message: reason, variant: "error" });
 }
 
 export function resumeSessionInternal(sessionId: string) {
@@ -111,6 +114,15 @@ export function resumeSessionInternal(sessionId: string) {
 
   // The incoming session's socket sends its own; an older copy may be out of date.
   useSessionStore.setState({ subAgentSpawns: {}, armedItems: [], sessionDetails: {} });
+  // Notices of the outgoing session. The health strip clears its own only while it is mounted.
+  useSessionStore.setState({
+    rescueState: null,
+    recoveryActionError: null,
+    interruptError: null,
+    pauseNotice: null,
+    memoryExhausted: null,
+    secretBlock: null,
+  });
   useUiStore.getState().setShowTemplates(false);
 
   useFileStore.getState().reset();

@@ -55,7 +55,7 @@ export function StaleContainerBanner({
       if (answerIsCurrent(request)) setRestartScheduled(false);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      useUiStore.getState().setToast({ message: `Failed to cancel the scheduled restart: ${message}` });
+      useUiStore.getState().setToast({ message: `Failed to cancel the scheduled restart: ${message}`, variant: "error" });
     } finally {
       setCancelling(false);
     }
@@ -81,13 +81,16 @@ export function StaleContainerBanner({
       if (result.newContainerState === "missing" && result.error) {
         throw new Error(result.error);
       }
-      window.dispatchEvent(new CustomEvent("shipit:reconnect-ws"));
+      if (answerIsCurrent(request)) window.dispatchEvent(new CustomEvent("shipit:reconnect-ws"));
     } catch (error) {
       const message = error instanceof ApiError ? error.message : String(error instanceof Error ? error.message : error);
-      setRecoveryActionError(`${restartAll ? "Restart all" : "Restart agent container"} failed: ${message}`);
-      if (!turnRunning) setRescueState({ phase: "failed", reason: "request_error", message, startedAt });
+      if (answerIsCurrent(request)) {
+        setRecoveryActionError(`${restartAll ? "Restart all" : "Restart agent container"} failed: ${message}`);
+        if (!turnRunning) setRescueState({ phase: "failed", reason: "request_error", message, startedAt });
+      }
       useUiStore.getState().setToast({
         message: `Failed to restart ${restartAll ? "the session" : "the agent container"}: ${message}`,
+        variant: "error",
       });
     } finally {
       setRequesting(false);
