@@ -9,7 +9,7 @@ import type { GitHubDeploymentStatus } from "../shared/types/deployment-types.js
 
 // GitHub rejects files(first: N) above 100; larger PRs have truncated file lists.
 const FILES_PAGE_SIZE = 100;
-// One suite per workflow run and per installed app; the newest are enough.
+// One suite per workflow run and per installed app.
 const CHECK_SUITES_PAGE_SIZE = 50;
 const PR_LIGHT_FIELDS = `
         number
@@ -212,7 +212,7 @@ export interface GraphQLPrNode {
           nodes: ({
             id: string;
             conclusion: string | null;
-            /** Null for a suite of another app, or when the token cannot read Actions. */
+            /** Null for a suite of another app, when the token cannot read Actions, or in a partial answer. */
             workflowRun: { event: string; runNumber: number; workflow: { id: string; name: string } } | null;
           } | null)[];
         } | null;
@@ -331,23 +331,26 @@ function parseStartupFailures(node: GraphQLPrNode): { name: string; summary: str
 
   // A newer run of the same workflow for the same event replaces an older one.
   const latest = new Map<string, { runNumber: number; workflow: { id: string; name: string }; failed: boolean }>();
+  let unnamed = false;
   for (const suite of commit.checkSuites.nodes) {
-    const run = suite?.workflowRun;
-    if (!suite || !run) continue;
+    if (!suite) continue;
+    const failed = suite.conclusion === "STARTUP_FAILURE" && !suitesWithCheckRun.has(suite.id);
+    const run = suite.workflowRun;
+    if (!run) {
+      unnamed ||= failed;
+      continue;
+    }
     const key = `${run.workflow.id}:${run.event}`;
     if ((latest.get(key)?.runNumber ?? -1) > run.runNumber) continue;
-    latest.set(key, {
-      runNumber: run.runNumber,
-      workflow: run.workflow,
-      failed: suite.conclusion === "STARTUP_FAILURE" && !suitesWithCheckRun.has(suite.id),
-    });
+    latest.set(key, { runNumber: run.runNumber, workflow: run.workflow, failed });
   }
 
   const nameByWorkflow = new Map<string, string>();
   for (const { workflow, failed } of latest.values()) {
     if (failed) nameByWorkflow.set(workflow.id, workflow.name);
   }
-  return [...nameByWorkflow.values()].map((name) => ({ name, summary: "workflow did not start" }));
+  const names = [...nameByWorkflow.values(), ...(unnamed ? ["GitHub Actions"] : [])];
+  return names.map((name) => ({ name, summary: "workflow did not start" }));
 }
 
 export function parsePrNode(

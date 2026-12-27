@@ -425,8 +425,10 @@ describe("parsePrNode — the rollup covers checks that the page does not list",
       expect(checks.startupFailures).toBeUndefined();
     });
 
-    it("reads a partial answer without a failure", () => {
-      expect(checksOf([null, { id: "CS_1", conclusion: "STARTUP_FAILURE", workflowRun: null }]).startupFailures).toBeUndefined();
+    it("still shows one whose workflow GitHub does not name", () => {
+      const unnamed = (id: string) => ({ id, conclusion: "STARTUP_FAILURE", workflowRun: null });
+      expect(checksOf([null, unnamed("CS_1"), unnamed("CS_2")]).startupFailures)
+        .toEqual([{ name: "GitHub Actions", summary: "workflow did not start" }]);
     });
 
     it("counts as a change of status", () => {

@@ -42,6 +42,11 @@ describe("computeAttentionReason", () => {
     expect(reason({ card: card({ checks: { ...green, state: "none", total: 0, passed: 0 } }) })).toBe("A CI workflow did not start");
     expect(reason({ card: card({ checks: { ...FAILURE, startupFailures } }), autoFixEnabled: true })).toBe("A CI workflow did not start");
     expect(reason({ card: card({ checks: { ...FAILURE, startupFailures } }) })).toBe("CI checks failed");
+    expect(reason({ card: card({ checks: green }), status: status({ mergeable: "conflicting" }) })).toBe("PR has merge conflicts");
+    expect(reason({ card: card({ checks: green }), status: status({ mergeable: "conflicting" }), autoResolveEnabled: true }))
+      .toBe("A CI workflow did not start");
+    expect(reason({ card: card({ checks: { ...green, state: "pending" }, autoMerge: { enabled: true, mergeMethod: "squash" } }) }))
+      .toBe("A CI workflow did not start");
     expect(reason({ card: card({ checks: green }), isAgentRunning: true })).toBeNull();
     expect(reason({ card: card({ checks: green }), status: status({ prState: "merged" }) })).toBeNull();
   });
