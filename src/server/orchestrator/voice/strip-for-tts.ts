@@ -21,10 +21,11 @@ export function stripForTts(input: string): string {
   // Set code aside: a `_` or `*` in it is not emphasis.
   const code: string[] = [];
   text = text.replace(/`([^`]+)`/g, (_match, content: string) => `\0${code.push(content) - 1}\0`);
-  text = text.replace(/\*\*(?=\S)(.*?\S)\*\*/g, "$1");
+  // Underscores first: they need the boundary that a removed `*` leaves behind.
   text = text.replace(/(?<![\p{L}\p{N}_])__(?=\S)(.*?\S)__(?![\p{L}\p{N}_])/gu, "$1");
-  text = text.replace(/\*(?=\S)(.*?\S)\*/g, "$1");
   text = text.replace(/(?<![\p{L}\p{N}_])_(?=\S)(.*?\S)_(?![\p{L}\p{N}_])/gu, "$1");
+  text = text.replace(/\*\*(?=\S)(.*?\S)\*\*/g, "$1");
+  text = text.replace(/\*(?=\S)(.*?\S)\*/g, "$1");
   text = text.replace(/~~(.*?)~~/g, "$1");
   text = text.replace(/\0(\d+)\0/g, (_match, index: string) => code[Number(index)] ?? "");
 

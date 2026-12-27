@@ -178,7 +178,8 @@ const HMR_WS_PATCH = `<script>(function(){` +
 const BEFORE_HEAD = [/<!doctype[^>]*>/iy, startTag("html"), startTag("head")];
 // UTF-8's, read as latin1.
 const BYTE_ORDER_MARK = /\u00EF\u00BB\u00BF/y;
-const COMMENTS_AND_SPACE = /(?:\s+|<!--(?:-?>|[^]*?--!?>)|<\?[^>]*>)*/y;
+// Not \s, which also takes the byte 0xA0: a part of a character in some charsets.
+const COMMENTS_AND_SPACE = /(?:[ \t\n\f\r]+|<!--(?:-?>|[^]*?--!?>)|<\?[^>]*>)*/y;
 
 function startTag(name: string): RegExp {
   return new RegExp(`<${name}(?=[\\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>`, "iy");

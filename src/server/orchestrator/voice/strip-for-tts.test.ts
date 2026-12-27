@@ -69,7 +69,7 @@ describe("stripForTts", () => {
     ["Set `MAX_RETRY_COUNT` and my_var_name", "Set MAX_RETRY_COUNT and my_var_name"],
     ["Call `__init__` with `**kwargs` and `**opts`", "Call __init__ with **kwargs and **opts"],
     ["The area is 3 * 4 * 5", "The area is 3 * 4 * 5"],
-    ["__Bold__, ***both***, **a `b_c` d** and _some_name_", "Bold, both, a b_c d and some_name"],
+    ["__Bold__, ***both***, **a `b_c` d**, _some_name_ and **x**_y_", "Bold, both, a b_c d, some_name and xy"],
   ])("keeps underscores and asterisks that are not emphasis: %s", (input, spoken) => {
     expect(stripForTts(input)).toBe(spoken);
   });

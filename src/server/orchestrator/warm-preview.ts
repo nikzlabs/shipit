@@ -108,7 +108,7 @@ export async function preStartWarmPreview(
         }
         await mgr.start();
         // A stop during the start makes start() return normally.
-        if (serviceManagers.get(sessionId) !== mgr) return;
+        if (!mgr.started || serviceManagers.get(sessionId) !== mgr) return;
         console.log(
           `[warm-preview:${sessionId}] Compose stack pre-started for ${repoUrl} in ${Date.now() - startedAt}ms`,
         );

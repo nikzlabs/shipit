@@ -109,6 +109,7 @@ describe("preStartWarmPreview", () => {
     return {
       start: async () => { starts.push(sessionId); await startImpl(); },
       stop: async () => { stops.push(sessionId); },
+      get started() { return stops.length === 0; },
       setOverlayDepDirs: () => false,
     } as unknown as ServiceManager;
   }
@@ -209,7 +210,7 @@ describe("preStartWarmPreview", () => {
   });
 
   it("does not log a pre-start that was stopped while it ran", async () => {
-    startImpl = async () => { serviceManagers.delete(SESSION); };
+    startImpl = async () => { await serviceManagers.get(SESSION)!.stop(); };
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     await run();
     expect(starts).toEqual([SESSION]);

@@ -257,7 +257,7 @@ export function createHelperRunner(deps: HelperRunnerDeps = {}): HelperRunner {
       })();
     };
 
-    onUtf8(proc.stdout, (text) => req.onOutput?.(text));
+    if (req.onOutput) onUtf8(proc.stdout, req.onOutput);
     proc.stdout?.on("data", (chunk: Buffer) => {
       if (!req.captureStdout) return;
       stdoutBytes += chunk.length;
