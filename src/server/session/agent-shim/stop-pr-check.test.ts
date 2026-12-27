@@ -148,7 +148,7 @@ describe("stop-pr-check.sh", () => {
     const r = runHook({
       cwd,
       ghScript: 'echo "No pull request found" 1>&2; exit 1',
-      stdin: JSON.stringify({ stop_hook_active: true, hook_event_name: "Stop" }),
+      stdin: JSON.stringify({ stop_hook_active: true, hook_event_name: "Stop" }, null, 2),
     });
     expect(r.status).toBe(0);
     expect(r.stderr).toBe("");

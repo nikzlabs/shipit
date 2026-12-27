@@ -17,7 +17,7 @@ it("matches an allowlisted advisory whatever the case of its id", () => {
       JSON.stringify([{ advisory: "ghsa-ABCD-efgh-ijkl", reason: "no fix yet", expires: "2999-01-01" }]),
     );
     const advisory = {
-      source: 1, name: "pkg", title: "T", severity: "high", url: "https://github.com/advisories/GHSA-abcd-efgh-ijkl",
+      source: 1, name: "pkg", title: "T", severity: "high", url: "https://github.com/advisories/GHSA-abcd-EFGH-ijkl",
     };
     const report = { vulnerabilities: { pkg: { name: "pkg", severity: "high", isDirect: false, via: [advisory], fixAvailable: false } } };
     fs.writeFileSync(path.join(dir, "npm"), `#!/bin/sh\ncat <<'EOF'\n${JSON.stringify(report)}\nEOF\n`, { mode: 0o755 });

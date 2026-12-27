@@ -10,15 +10,21 @@ EGRESS_SIDECAR_IMAGE="shipit-egress-sidecar:prod"
 # Stable is the latest final release: the branch tip can be a release that was merged but
 # not published. Fetch first, so that the tags are current.
 shipit_channel_ref() {
-  local channel tag
+  local channel tag rc=0
   channel="$(cat "$CHANNEL_FILE" 2>/dev/null || echo stable)"
   case "$channel" in
     stable)
-      if ! git -C "$SHIPIT_HOME" ls-remote --exit-code --heads origin stable >/dev/null 2>&1; then
+      git -C "$SHIPIT_HOME" ls-remote --exit-code --heads origin refs/heads/stable >/dev/null || rc=$?
+      # Status 2 is "no such branch"; any other failure says nothing about the branch.
+      if [ "$rc" -eq 2 ]; then
         echo "origin/main"
         return 0
       fi
-      tag="$(git -C "$SHIPIT_HOME" tag --merged origin/stable \
+      if [ "$rc" -ne 0 ]; then
+        echo "Error: Could not ask origin for its stable branch. Run this again." >&2
+        return 1
+      fi
+      tag="$(git -C "$SHIPIT_HOME" tag --no-column --merged refs/remotes/origin/stable \
         | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } \
         | sort -V \
         | tail -n1)"

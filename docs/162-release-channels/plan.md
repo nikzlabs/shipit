@@ -202,8 +202,8 @@ export GIT_TERMINAL_PROMPT=0
 CHANNEL="$(cat "$SHIPIT_DIR/.release-channel" 2>/dev/null || echo edge)"
 fetch_origin
 if [ "$CHANNEL" = "stable" ]; then
-  LATEST_TAG="$(git tag --merged origin/stable \
-    | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+  LATEST_TAG="$(git tag --no-column --merged origin/stable \
+    | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } \
     | sort -V | tail -n1)"
   [ -z "$LATEST_TAG" ] && { echo "no stable release yet"; exit 1; }
   TARGET_SHA="$(git rev-parse "${LATEST_TAG}^{commit}")"

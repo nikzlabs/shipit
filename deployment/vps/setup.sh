@@ -625,12 +625,20 @@ CHANNEL_FILE="/opt/shipit/.release-channel"
 # Stable is the latest final release, as in update.sh: the branch tip can be a release
 # that was merged but not published.
 channel_ref() {
-  local ch="$1" tag
-  if [ "$ch" != "stable" ] || ! git -C /opt/shipit ls-remote --exit-code --heads origin stable >/dev/null 2>&1; then
+  local ch="$1" tag rc=0
+  if [ "$ch" = "stable" ]; then
+    git -C /opt/shipit ls-remote --exit-code --heads origin refs/heads/stable >/dev/null || rc=$?
+  fi
+  # Status 2 is "no such branch"; any other failure says nothing about the branch.
+  if [ "$ch" != "stable" ] || [ "$rc" -eq 2 ]; then
     echo "origin/main"
     return 0
   fi
-  tag="$(git -C /opt/shipit tag --merged origin/stable \
+  if [ "$rc" -ne 0 ]; then
+    echo "Error: Could not ask origin for its stable branch. Run this again." >&2
+    return 1
+  fi
+  tag="$(git -C /opt/shipit tag --no-column --merged refs/remotes/origin/stable \
     | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } \
     | sort -V \
     | tail -n1)"
@@ -680,7 +688,8 @@ if ! command -v jq &>/dev/null; then
   apt-get install -y -qq jq
 fi
 
-compose_version="$(docker compose version --short 2>/dev/null | sed 's/^v//' || true)"
+compose_version="$(docker compose version --short 2>/dev/null)" || compose_version=""
+compose_version="${compose_version#v}"
 minimum_compose="2.24.4"
 if [ "$(printf '%s\n%s\n' "$minimum_compose" "$compose_version" | sort -V | head -n1)" != "$minimum_compose" ]; then
   echo "Error: Docker Compose $minimum_compose or newer is required (found ${compose_version:-none})." >&2

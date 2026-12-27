@@ -7,7 +7,7 @@ import LLMReporter from "../vitest-llm-reporter.js";
 
 afterEach(() => { vi.restoreAllMocks(); });
 
-function report(results: unknown[], reason: TestRunEndReason): string {
+function report(results: unknown[], reason: TestRunEndReason, unhandled: { message: string }[] = []): string {
   let out = "";
   vi.spyOn(process.stdout, "write").mockImplementation((text) => { out += String(text); return true; });
   const mod = {
@@ -15,7 +15,7 @@ function report(results: unknown[], reason: TestRunEndReason): string {
     errors: () => [],
     children: { allTests: () => results.map((result) => ({ fullName: "t", result: () => result })) },
   };
-  new LLMReporter().onTestRunEnd([mod as unknown as TestModule], [], reason);
+  new LLMReporter().onTestRunEnd([mod as unknown as TestModule], unhandled, reason);
   vi.restoreAllMocks();
   return out;
 }
@@ -36,4 +36,8 @@ it("puts the caret under the reported column", () => {
 it("does not call an interrupted run a pass", () => {
   expect(report([{ state: "passed" }], "passed")).toMatch(/^PASS \|/m);
   expect(report([{ state: "passed" }], "interrupted")).toMatch(/^INTERRUPTED \|/m);
+});
+
+it("does not call a run with an unhandled error a pass", () => {
+  expect(report([{ state: "passed" }], "passed", [{ message: "late rejection" }])).toMatch(/^FAIL \|/m);
 });

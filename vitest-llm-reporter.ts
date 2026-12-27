@@ -166,7 +166,7 @@ export default class LLMReporter {
     }
 
     const status =
-      totalFailed > 0 || reason === "failed" ? "FAIL" : reason === "interrupted" ? "INTERRUPTED" : "PASS";
+      totalFailed > 0 || unhandledErrors.length > 0 || reason === "failed" ? "FAIL" : reason === "interrupted" ? "INTERRUPTED" : "PASS";
     const parts = [`${totalPassed} passed`];
     if (totalFailed > 0) parts.push(`${totalFailed} failed`);
     if (totalSkipped > 0) parts.push(`${totalSkipped} skipped`);

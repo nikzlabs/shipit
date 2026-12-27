@@ -489,10 +489,11 @@ describe("deployment/local/lib.sh — shipit_sync_checkout untracked files (docs
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  function sync(): { ok: boolean; stderr: string } {
+  function sync(prelude = ""): { ok: boolean; stderr: string } {
     const stderrFile = path.join(root, "err.txt");
     const script = `
       set -uo pipefail
+      ${prelude}
       SHIPIT_HOME=${JSON.stringify(home)}
       . ${JSON.stringify(LIB_SH)}
       shipit_sync_checkout
@@ -520,22 +521,34 @@ describe("deployment/local/lib.sh — shipit_sync_checkout untracked files (docs
 
   it("puts stable on the latest final release, and refuses when there is none", () => {
     fs.writeFileSync(path.join(home, ".release-channel"), "stable\n");
+    const seed = path.join(root, "seed");
+    git(["clone", "-q", bare, seed], root);
     const release = (file: string, ...tags: string[]): string => {
-      fs.writeFileSync(path.join(home, "tracked.txt"), file);
-      git(["commit", "-qam", file], home);
-      for (const tag of tags) git(["tag", tag], home);
-      git(["push", "-q", "origin", "HEAD:stable", "--tags"], home);
-      return git(["rev-parse", "HEAD"], home);
+      fs.writeFileSync(path.join(seed, "tracked.txt"), file);
+      git(["commit", "-qam", file], seed);
+      for (const tag of tags) git(["tag", tag], seed);
+      git(["push", "-q", "origin", "HEAD:stable", "--tags"], seed);
+      return git(["rev-parse", "HEAD"], seed);
     };
-    const untagged = release("candidate", "v2.0.0-rc.1");
+    const before = git(["rev-parse", "HEAD"], home);
+    release("candidate", "v2.0.0-rc.1");
     const none = sync();
     expect(none.ok).toBe(false);
     expect(none.stderr).toContain("No final release tag");
-    expect(git(["rev-parse", "HEAD"], home)).toBe(untagged);
+    expect(git(["rev-parse", "HEAD"], home)).toBe(before);
 
-    const released = release("released", "v1.9.0", "v1.10.0");
-    release("merged, not published");
+    const released = release("released", "v1.10.0");
+    release("merged, not published", "v1.9.0");
+    git(["checkout", "-q", "-B", "main", "origin/main"], seed);
+    git(["commit", "-q", "--allow-empty", "-m", "next"], seed);
+    git(["tag", "v9.0.0"], seed);
+    git(["push", "-q", "origin", "main", "--tags"], seed);
     expect(sync().ok).toBe(true);
+    expect(git(["rev-parse", "HEAD"], home)).toBe(released);
+
+    const unreachable = sync('git() { case " $* " in *" ls-remote "*) return 128 ;; esac; command git "$@"; }');
+    expect(unreachable.ok).toBe(false);
+    expect(unreachable.stderr).toContain("Could not ask origin");
     expect(git(["rev-parse", "HEAD"], home)).toBe(released);
   });
 

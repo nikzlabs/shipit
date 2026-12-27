@@ -24,7 +24,7 @@ function runSetupPart(from: string, to: string, shipitDir: string, prelude = "")
 }
 
 it("vps setup.sh says why it stops when Docker has no Compose plugin", () => {
-  const r = runSetupPart("compose_version=", "docker_api_version=", "/nonexistent", "docker() { return 1; }");
+  const r = runSetupPart("compose_version=", "docker_api_version=", "/nonexistent", "docker() { echo plugin failed; return 1; }");
   expect(r.status).toBe(1);
   expect(r.stderr).toContain("Docker Compose 2.24.4 or newer is required");
 });
@@ -254,6 +254,7 @@ exec ${realGit} "$@"
     const relCommit = head(seedDir);
     run("git tag v2.0.0-rc.1 && git tag v1.9.0 && git tag v2.0.0", seedDir);
     run("git push origin stable --tags", seedDir);
+    run("git checkout main && git commit --allow-empty -m next && git tag v9.0.0 && git push origin main --tags", seedDir);
 
     const { code } = runUpdate("stable");
 
@@ -277,9 +278,9 @@ exec ${realGit} "$@"
   });
 
   describe("setup.sh picks the same commit", () => {
-    const syncCheckout = (channel: string) => {
+    const syncCheckout = (channel: string, prelude?: string) => {
       fs.writeFileSync(path.join(shipitDir, ".release-channel"), channel);
-      return runSetupPart('CHANNEL_FILE="/opt/shipit', "if command -v docker", shipitDir);
+      return runSetupPart('CHANNEL_FILE="/opt/shipit', "if command -v docker", shipitDir, prelude);
     };
     const pushStable = (...tags: string[]): string => {
       run("git checkout -B stable", seedDir);
@@ -289,8 +290,10 @@ exec ${realGit} "$@"
     };
 
     it("stable: the latest final release, not the branch tip", () => {
-      const released = pushStable("v1.9.0", "v1.10.0", "v2.0.0-rc.1");
-      pushStable();
+      const released = pushStable("v1.10.0");
+      pushStable("v1.9.0", "v2.0.0-rc.1");
+      run("git checkout main && git commit --allow-empty -m next && git tag v9.0.0 && git push origin main --tags", seedDir);
+      run("git config column.ui always", shipitDir);
       const r = syncCheckout("stable");
       expect(r.status, r.stderr).toBe(0);
       expect(head(shipitDir)).toBe(released);
@@ -302,6 +305,17 @@ exec ${realGit} "$@"
       const r = syncCheckout("stable");
       expect(r.status).toBe(1);
       expect(r.stderr).toContain("No final release tag");
+      expect(head(shipitDir)).toBe(before);
+    });
+
+    it("stable, when origin cannot be asked for the branch: stops instead of following main", () => {
+      pushStable("v1.0.0");
+      pushToMain("unreleased");
+      const before = head(shipitDir);
+      const failing = 'git() { case " $* " in *" ls-remote "*) return 128 ;; esac; command git "$@"; }';
+      const r = syncCheckout("stable", failing);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("Could not ask origin");
       expect(head(shipitDir)).toBe(before);
     });
 
