@@ -6,7 +6,7 @@ import { emitNoticeInTurn, persistNoticeUnattached } from "../chat-card-persiste
 import { forgetMergeRequest } from "./agent-merge-executor.js";
 import { cancelSelfMergeWatch, type SelfMergeWatchDeps } from "./self-merge-watch.js";
 import { disarmSessionTimer, timerTitle, type SessionTimersDeps } from "./session-timers.js";
-import { parseGitHubRemote } from "../git-utils.js";
+import { ownerRepoFromRepoId, parseGitHubRemote } from "../git-utils.js";
 import { ServiceError } from "./types.js";
 
 export interface ArmedItemsDeps extends SessionTimersDeps {
@@ -72,7 +72,7 @@ export class ArmedItems {
         title: `Merge PR #${claim.prNumber}`,
         detail: "when its checks pass",
         armedAt: claim.createdAt,
-        pr: this.prOf(sessionId, claim.prNumber),
+        pr: this.prOf(sessionId, claim.prNumber, ownerRepoFromRepoId(claim.repoId)),
       });
     }
     return items;
@@ -171,13 +171,17 @@ export class ArmedItems {
     return true;
   }
 
-  private prOf(sessionId: string, number: number): NonNullable<ArmedItem["pr"]> {
+  /** `claimed` is the repository of a merge request, which the session can have left since. */
+  private prOf(
+    sessionId: string, number: number, claimed?: { owner: string; repo: string } | null,
+  ): NonNullable<ArmedItem["pr"]> {
     const { sessionManager } = this.deps;
     const status = sessionManager.getPrStatus(sessionId);
-    if (status?.prNumber === number) {
+    const repo = claimed ?? parseGitHubRemote(sessionManager.get(sessionId)?.remoteUrl ?? "");
+    const url = repo ? `https://github.com/${repo.owner}/${repo.repo}/pull/${number}` : undefined;
+    if (status?.prNumber === number && (!claimed || status.prUrl.toLowerCase() === url?.toLowerCase())) {
       return { number, url: status.prUrl, ...(status.prTitle ? { title: status.prTitle } : {}) };
     }
-    const repo = parseGitHubRemote(sessionManager.get(sessionId)?.remoteUrl ?? "");
-    return { number, ...(repo ? { url: `https://github.com/${repo.owner}/${repo.repo}/pull/${number}` } : {}) };
+    return { number, ...(url ? { url } : {}) };
   }
 }

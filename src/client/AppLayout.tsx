@@ -294,7 +294,13 @@ export function AppLayout({
         />
       )}
 
-      {toast && <Toast toast={toast} />}
+      {toast && <Toast
+          toast={toast}
+          onOpenSession={(sid) => {
+            useUiStore.getState().setSettingsOpen(false);
+            onResumeSession(sid);
+          }}
+        />}
       <QuickCaptureOverlay onAddRepo={onAddRepo} onSessionCreated={onQuickSessionCreated} />
     </>
   );

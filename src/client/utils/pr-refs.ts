@@ -9,9 +9,11 @@ export interface PrRefSegment {
 // The repository is named when it is not the session's own: "pull request #5 in acme/app".
 const PR_REF_RE = /\b(?:PR|[Pp]ull request) #(\d+)\b(?=(?: in ([\w-]+\/[\w.-]*[\w-]))?)/g;
 
+const GITHUB_RE = /^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?github\.com[/:]/i;
+
 /** `repoUrl` is any address in the GitHub repository: its remote, or one of its pull requests. */
 function prUrl(repoUrl: string, number: string): string | undefined {
-  if (!/github\.com/i.test(repoUrl)) return undefined;
+  if (!GITHUB_RE.test(repoUrl)) return undefined;
   return `https://github.com/${parseRepoLabel(repoUrl)}/pull/${number}`;
 }
 

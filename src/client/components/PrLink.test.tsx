@@ -61,8 +61,26 @@ describe("where a pull request is named in plain text", () => {
     expect(screen.getByRole("link", { name: "pull request #41" })).toHaveAttribute("href", URL_41);
   });
 
-  it("is a link in a toast that says which repository it is in", () => {
-    render(<Toast toast={{ message: "Auto-merge is now off for pull request #41.", prRepoUrl: URL_41 }} />);
+  it("is a link in a session that only All sessions lists", () => {
+    useSessionStore.setState({ sessions: [], allSessions: [row()] });
+    render(<MessageList messages={[{ role: "assistant", text: "PR #41 merged.", notice: true }]} isLoading={false} />);
+    expect(screen.getByRole("link", { name: "PR #41" })).toHaveAttribute("href", URL_41);
+  });
+
+  it("is a link in a toast, which also opens the session it is about", () => {
+    const onOpenSession = vi.fn();
+    const toast = { message: "Auto-merge is now off for pull request #41.", prRepoUrl: URL_41, sessionId: "s2" };
+    render(<Toast toast={toast} onOpenSession={onOpenSession} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open session" }));
+    expect(onOpenSession).toHaveBeenCalledWith("s2");
+    expect(useUiStore.getState().rightTab).toBe("files");
+    // That session has moved on to another pull request, so its tab would show the wrong one.
+    usePrStore.setState({ cardBySession: { s2: { phase: "open", pr: { number: 42, url: URL_41.replace("41", "42") } } as unknown as PrCardState } });
+    expect(click("pull request #41")).toBe(false);
+    usePrStore.setState({ cardBySession: { s2: { phase: "open", pr: { number: 41, url: URL_41 } } as unknown as PrCardState } });
+    expect(click("pull request #41")).toBe(true);
+    expect(onOpenSession).toHaveBeenCalledTimes(2);
+    expect(useUiStore.getState().rightTab).toBe("pr");
     expect(screen.getByRole("link", { name: "pull request #41" })).toHaveAttribute("href", URL_41);
   });
 });

@@ -113,6 +113,7 @@ function ArmedItemDialog({ item, detail, now, busy, error, onDisarm, onOpenSessi
 }) {
   const { pr, session } = item;
   const prText = pr && `#${pr.number}${pr.title ? ` ${pr.title}` : ""}`;
+  const openSession = onOpenSession && ((id: string) => { onClose(); onOpenSession(id); });
   // Without a timer in the list nothing ticks, and `now` can be days old.
   const [openedAt] = useState(() => Date.now());
   const at = Math.max(now, openedAt);
@@ -130,14 +131,23 @@ function ArmedItemDialog({ item, detail, now, busy, error, onDisarm, onOpenSessi
               <SessionLink
                 sessionId={session.id}
                 title={session.title}
-                onOpen={onOpenSession && ((id) => { onClose(); onOpenSession(id); })}
+                onOpen={openSession}
               />
             </Row>
           )}
           {pr && (
             <Row name="Pull request">
               {pr.url
-                ? <PrLink url={pr.url} onOpened={onClose} className="text-(--color-text-link) hover:underline">{prText}</PrLink>
+                ? (
+                  <PrLink
+                    url={pr.url}
+                    session={session && openSession && { id: session.id, open: () => openSession(session.id) }}
+                    onOpened={onClose}
+                    className="text-(--color-text-link) hover:underline"
+                  >
+                    {prText}
+                  </PrLink>
+                )
                 : prText}
             </Row>
           )}

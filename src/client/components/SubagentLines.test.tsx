@@ -3,6 +3,8 @@ import { render, screen, cleanup, fireEvent, waitFor, within } from "@testing-li
 import { SubagentLines } from "./SubagentLines.js";
 import { normalizeOpencodeToolResult } from "../../server/session/agents/opencode/opencode-tool-normalizer.js";
 import { useSessionStore } from "../stores/session-store.js";
+import { useUiStore } from "../stores/ui-store.js";
+import { usePrStore } from "../stores/pr-store.js";
 import type { ChatMessage, ToolResultBlock, ToolUseBlock } from "./MessageList.js";
 import type { ArmedItem, SubAgentConsultCard } from "../../server/shared/types.js";
 
@@ -201,13 +203,21 @@ describe("SubagentLines — what the agent armed (docs/354-session-timers)", () 
       id: "w2", kind: "child-merge", title: "PR of “Parser slice”", detail: "child session · merged or closed",
       armedAt: new Date().toISOString(), pr: { number: 7, title: "Parser", url }, session: { id: "c1", title: "Parser slice" },
     });
-    useSessionStore.setState({ sessionId: "session-1", sessions: [{ id: "c1", title: "Parser slice" }] as never });
+    useSessionStore.setState({ sessionId: "session-1" });
+    usePrStore.setState({ cardBySession: { c1: { phase: "open", pr: { url } } as never } });
     render(<SubagentLines onOpenSession={onOpenSession} />);
     fireEvent.click(screen.getByText("PR of “Parser slice”"));
     const dialog = screen.getByTestId("armed-dialog");
-    expect(within(dialog).getByRole("link", { name: "#7 Parser" })).toHaveAttribute("href", url);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Parser slice" }));
-    expect(onOpenSession).toHaveBeenCalledWith("c1");
+    const link = within(dialog).getByRole("link", { name: "#7 Parser" });
+    expect(link).toHaveAttribute("href", url);
+    fireEvent.click(link);
+    expect(onOpenSession).toHaveBeenLastCalledWith("c1");
+    expect(useUiStore.getState().rightTab).toBe("pr");
+    expect(screen.queryByTestId("armed-dialog")).toBeNull();
+
+    fireEvent.click(screen.getByText("PR of “Parser slice”"));
+    fireEvent.click(within(screen.getByTestId("armed-dialog")).getByRole("button", { name: "Parser slice" }));
+    expect(onOpenSession).toHaveBeenCalledTimes(2);
     expect(screen.queryByTestId("armed-dialog")).toBeNull();
   });
 });

@@ -27,6 +27,7 @@ describe("splitPrRefs", () => {
   it("links nothing without a GitHub repository, and no other number", () => {
     expect(splitPrRefs("PR #7", undefined)).toEqual([{ text: "PR #7" }]);
     expect(urls("PR #7", "https://gitlab.com/acme/app")).toEqual([]);
+    expect(urls("PR #7", "https://gitlab.com/team/github.com")).toEqual([]);
     expect(urls("issue #7, planning#8")).toEqual([]);
   });
 });

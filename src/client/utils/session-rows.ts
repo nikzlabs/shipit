@@ -28,3 +28,12 @@ export function reuseUnchangedRows<T extends SessionListRow>(prev: T[], next: T[
   });
   return changed ? rows : prev;
 }
+
+/** `sessions` is the sidebar's list, which is capped; `allSessions` has the others once something read it. */
+export function findSessionRow(
+  state: { sessions: SessionListRow[]; allSessions: SessionListRow[] },
+  sessionId: string | undefined,
+): SessionListRow | undefined {
+  const isIt = (row: SessionListRow) => row.id === sessionId;
+  return state.sessions.find(isIt) ?? state.allSessions.find(isIt);
+}

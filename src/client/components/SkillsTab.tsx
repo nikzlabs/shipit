@@ -134,6 +134,7 @@ export function SkillsTab() {
                   `Opened pull request #${result.pr.number} to install ${installingSheet.name}. ` +
                   `Review it in the new session, then merge to use the skill.`,
                 prRepoUrl: result.pr.url,
+                sessionId: result.sessionId,
               });
             } catch (err) {
               useUiStore.getState().setToast({

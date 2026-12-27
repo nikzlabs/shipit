@@ -93,11 +93,11 @@ describe("what the agent armed (docs/354-session-timers)", () => {
       { kind: "child-merge", title: "PR of “Parser slice”", detail: "child session · merged or closed", dueAt: undefined },
       { kind: "auto-merge", title: "Merge PR #41", detail: "when its checks pass", dueAt: undefined },
     ]);
-    expect(armed.list(S).at(-1)?.pr).toEqual({ number: 41 });
     expect(armed.list(S).at(-2)?.session).toEqual({ id: CHILD, title: "Parser slice" });
-    // Its status is not known yet, but the repository is (req 21).
-    sessionManager.setRemoteUrl(S, "https://github.com/acme/shipit.git");
+    // The status is not known yet, but the repository is (req 21). A merge request keeps its own.
+    sessionManager.setRemoteUrl(S, "https://github.com/acme/other.git");
     expect(armed.list(S).at(-1)?.pr).toEqual({ number: 41, url: "https://github.com/acme/shipit/pull/41" });
+    expect(armed.list(S).at(-3)?.pr).toEqual({ number: 41, url: "https://github.com/acme/other/pull/41" });
     // The watch is the parent's; the child armed nothing.
     expect(armed.list(CHILD)).toEqual([]);
   });

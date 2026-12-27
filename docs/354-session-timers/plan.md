@@ -163,9 +163,8 @@ docs/339-subagent-lines-above-input req 4.
 
 - **Disarm is a visible word, not an ✕.** An ✕ reads as "hide this line".
 - A click on the line opens a small dialog with the full note, when it was set, the due time
-  and the pull request. The pull request and a child session are links (req 21): the session's own
-  pull request opens in the PR tab, a child's on GitHub, and a child session opens in ShipIt
-  (`PrLink.tsx`, `SessionLink.tsx`). The pull requests that a notice names are links as well.
+  and the pull request. The pull request and a child session are links (req 21): a pull request
+  opens in the PR tab of its session, and Ctrl/Cmd-click opens GitHub (`PrLink.tsx`, `SessionLink.tsx`). The pull requests that a notice names are links as well.
 - The box shows when anything is armed, also in a session that never ran a sub-agent.
 - An ended item leaves the box. For a timer and the session's own watch, the card in the chat
   says how it ended.

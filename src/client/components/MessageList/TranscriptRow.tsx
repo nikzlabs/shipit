@@ -20,6 +20,7 @@ import { useRowHandlers } from "./row-context.js";
 import { TextWithPrLinks } from "../PrLink.js";
 import { SessionLink } from "../SessionLink.js";
 import { useSessionStore } from "../../stores/session-store.js";
+import { findSessionRow } from "../../utils/session-rows.js";
 
 /**
  * docs/314 req 6 — `proposed` is a session with no link to this one, so the
@@ -33,7 +34,7 @@ const ORIGIN_LABEL: Record<NonNullable<ChatMessage["messageOrigin"]>["relation"]
 };
 
 function NoticeText({ text, sessionId }: { text: string; sessionId: string | undefined }) {
-  const repoUrl = useSessionStore((s) => s.sessions.find((row) => row.id === sessionId)?.remoteUrl);
+  const repoUrl = useSessionStore((s) => findSessionRow(s, sessionId)?.remoteUrl);
   return <TextWithPrLinks text={text} repoUrl={repoUrl} />;
 }
 
