@@ -18,6 +18,8 @@ function installShipItPageSdk() {
         settleReady = resolve;
         rejectReady = reject;
     });
+    // A page that never reads `ready` must not get an unhandled rejection from it.
+    ready.catch(() => undefined);
     // Learn from the host: document.referrer may be the preview after navigation.
     let parentOrigin = null;
     // The empty handshake and opaque origins require "*"; otherwise pin the host origin.
