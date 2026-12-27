@@ -13,7 +13,9 @@ export function buildComposeAttachReplay(
   const messages: WsServerMessage[] = [];
 
   const services = mgr.getServices();
-  if (services.length > 0) {
+  // Empty with a start error: it clears a "not configured" that the viewer kept from before the
+  // project had a stack, which would hide the error behind a hosted preview.
+  if (services.length > 0 || mgr.startError) {
     messages.push({
       type: "service_list",
       sessionId,
