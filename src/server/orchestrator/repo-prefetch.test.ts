@@ -49,6 +49,15 @@ function fakeRepoStore(repos: RepoInfo[]): RepoStore {
 
 const fakeAuth = { authenticated: false } as unknown as GitHubAuthManager;
 
+function prefetcherFor(cacheDir: string, status: RepoInfo["status"] = "ready") {
+  return createRepoPrefetcher({
+    repoStore: fakeRepoStore([{ url: remoteUrl, status } as RepoInfo]),
+    getBareCacheDir: () => cacheDir,
+    createRepoGit,
+    githubAuthManager: fakeAuth,
+  });
+}
+
 async function waitUntil(pred: () => boolean, timeoutMs = 2000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -62,13 +71,7 @@ describe("createRepoPrefetcher", () => {
   it("coveredRecently is false before any fetch and true after prefetchRepo", async () => {
     const cacheDir = path.join(tmpDir, "cache");
     execSync(`git clone --bare ${remoteDir} ${cacheDir}`, { stdio: "ignore" });
-    const repos: RepoInfo[] = [{ url: remoteUrl, status: "ready" } as RepoInfo];
-    const pf = createRepoPrefetcher({
-      repoStore: fakeRepoStore(repos),
-      getBareCacheDir: () => cacheDir,
-      createRepoGit,
-      githubAuthManager: fakeAuth,
-    });
+    const pf = prefetcherFor(cacheDir);
 
     expect(pf.coveredRecently(remoteUrl)).toBe(false);
 
@@ -86,13 +89,7 @@ describe("createRepoPrefetcher", () => {
     const oldTime = new Date(Date.now() - CLAIM_SKIP_WINDOW_MS - 60_000);
     fs.utimesSync(markerPath, oldTime, oldTime);
 
-    const repos: RepoInfo[] = [{ url: remoteUrl, status: "ready" } as RepoInfo];
-    const pf = createRepoPrefetcher({
-      repoStore: fakeRepoStore(repos),
-      getBareCacheDir: () => cacheDir,
-      createRepoGit,
-      githubAuthManager: fakeAuth,
-    });
+    const pf = prefetcherFor(cacheDir);
 
     expect(pf.coveredRecently(remoteUrl)).toBe(false);
   });
@@ -101,13 +98,7 @@ describe("createRepoPrefetcher", () => {
     const cacheDir = path.join(tmpDir, "cache-cloning");
     execSync(`git clone --bare ${remoteDir} ${cacheDir}`, { stdio: "ignore" });
     fs.writeFileSync(path.join(cacheDir, ".shipit-last-fetch"), String(Date.now()));
-    const repos: RepoInfo[] = [{ url: remoteUrl, status: "cloning" } as RepoInfo];
-    const pf = createRepoPrefetcher({
-      repoStore: fakeRepoStore(repos),
-      getBareCacheDir: () => cacheDir,
-      createRepoGit,
-      githubAuthManager: fakeAuth,
-    });
+    const pf = prefetcherFor(cacheDir, "cloning");
 
     expect(pf.coveredRecently(remoteUrl)).toBe(false);
   });
@@ -115,13 +106,7 @@ describe("createRepoPrefetcher", () => {
   it("prefetchRepo does not fetch a repo that is not ready", async () => {
     const cacheDir = path.join(tmpDir, "cache-notready");
     execSync(`git clone --bare ${remoteDir} ${cacheDir}`, { stdio: "ignore" });
-    const repos: RepoInfo[] = [{ url: remoteUrl, status: "cloning" } as RepoInfo];
-    const pf = createRepoPrefetcher({
-      repoStore: fakeRepoStore(repos),
-      getBareCacheDir: () => cacheDir,
-      createRepoGit,
-      githubAuthManager: fakeAuth,
-    });
+    const pf = prefetcherFor(cacheDir, "cloning");
 
     pf.prefetchRepo(remoteUrl);
     await new Promise((r) => setTimeout(r, 200));
@@ -130,13 +115,7 @@ describe("createRepoPrefetcher", () => {
 
   it("coveredRecently returns false instead of throwing when the bare cache is missing", () => {
     const cacheDir = path.join(tmpDir, "cache-deleted");
-    const repos: RepoInfo[] = [{ url: remoteUrl, status: "ready" } as RepoInfo];
-    const pf = createRepoPrefetcher({
-      repoStore: fakeRepoStore(repos),
-      getBareCacheDir: () => cacheDir,
-      createRepoGit,
-      githubAuthManager: fakeAuth,
-    });
+    const pf = prefetcherFor(cacheDir);
 
     expect(() => pf.coveredRecently(remoteUrl)).not.toThrow();
     expect(pf.coveredRecently(remoteUrl)).toBe(false);
@@ -147,13 +126,7 @@ describe("createRepoPrefetcher", () => {
     execSync(`git clone --bare ${remoteDir} ${cacheDir}`, { stdio: "ignore" });
     fs.rmSync(cacheDir, { recursive: true, force: true });
 
-    const repos: RepoInfo[] = [{ url: remoteUrl, status: "ready" } as RepoInfo];
-    const pf = createRepoPrefetcher({
-      repoStore: fakeRepoStore(repos),
-      getBareCacheDir: () => cacheDir,
-      createRepoGit,
-      githubAuthManager: fakeAuth,
-    });
+    const pf = prefetcherFor(cacheDir);
 
     pf.prefetchRepo(remoteUrl);
     const healed = await waitUntil(() => fs.existsSync(path.join(cacheDir, "HEAD")));
@@ -168,12 +141,7 @@ describe("createRepoPrefetcher", () => {
 
     function startSweep(cacheDir: string) {
       vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-      const pf = createRepoPrefetcher({
-        repoStore: fakeRepoStore([{ url: remoteUrl, status: "ready" } as RepoInfo]),
-        getBareCacheDir: () => cacheDir,
-        createRepoGit,
-        githubAuthManager: fakeAuth,
-      });
+      const pf = prefetcherFor(cacheDir);
       pf.start();
       vi.advanceTimersByTime(PREFETCH_INTERVAL_MS);
       return pf;

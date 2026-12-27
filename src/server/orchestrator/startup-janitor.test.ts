@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import type Docker from "dockerode";
 import fs from "node:fs";
 import path from "node:path";
@@ -35,13 +35,17 @@ describe("runDiskJanitor", () => {
   let dbPath: string;
   let underlyingDb: Database.Database | null = null;
   let dbManager: DatabaseManager | null = null;
+  let sessionManager: SessionManager;
+  let repoStore: RepoStore;
 
-  function setup() {
+  beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "disk-janitor-"));
     dbPath = path.join(tmpDir, "test.db");
     dbManager = new DatabaseManager(dbPath);
     underlyingDb = dbManager.db;
-  }
+    sessionManager = new SessionManager(dbManager);
+    repoStore = new RepoStore(dbManager);
+  });
 
   afterEach(() => {
     dbManager?.close();
@@ -51,10 +55,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("does not call builder/image prune (deploy.sh owns those)", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const calls: string[][] = [];
     const runDocker = (args: string[]): Promise<string> => {
       calls.push(args);
@@ -74,10 +74,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("sweeps orphan session volumes whose session is no longer tracked", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const liveSessionId = "abc123def456-aaaa-bbbb-cccc-dddddddddddd";
     const liveSessionPrefix = liveSessionId.slice(0, 12);
     underlyingDb!.prepare(
@@ -129,10 +125,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("preserves volumes for idle-evicted (still-tracked) sessions", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const sessionId = "550e8400-e29b-41d4-a716-446655440000";
     underlyingDb!.prepare(
       "INSERT INTO sessions (id, title, created_at, last_used_at, remote_url, archived) VALUES (?, ?, ?, ?, ?, 0)",
@@ -163,10 +155,6 @@ describe("runDiskJanitor", () => {
 
   // planning#584: another instance's stopped database is a dangling volume this store never heard of.
   it("volume sweep takes only this stack's orphans and leaves the other instance's", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const volumes: { name: string; labels: Record<string, string> }[] = [
       { name: "shipit-aaaa11112222_pgdata", labels: { "shipit-stack": "shipit-a" } },
       { name: "shipit-bbbb33334444_pgdata", labels: { "shipit-stack": "shipit-b" } },
@@ -192,10 +180,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("orphan volume sweep ignores rm failures (volume reattached / already gone)", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const runDocker = (args: string[]): Promise<string> => {
       if (args[0] === "volume" && args[1] === "ls") {
         return Promise.resolve("shipit-abc123def456_node_modules");
@@ -217,10 +201,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("paces between destructive removals when paceMs is set (still removes all)", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const paceMs = 25;
     const rmAt: number[] = [];
     const runDocker = (args: string[]): Promise<string> => {
@@ -251,10 +231,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("sweeps orphan session networks whose session is no longer tracked", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const liveSessionId = "abc123def456-aaaa-bbbb-cccc-dddddddddddd";
     const liveSessionPrefix = liveSessionId.slice(0, 12);
     underlyingDb!.prepare(
@@ -304,10 +280,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("spares a network whose session is created after the listing (docs/113)", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const racingSessionId = "aaaabbbbcccc-dddd-eeee-ffff-000000000000";
     const rmRequests: string[] = [];
     const runDocker = (args: string[]): Promise<string> => {
@@ -339,10 +311,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("preserves networks for idle-evicted (still-tracked) sessions", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const sessionId = "550e8400-e29b-41d4-a716-446655440000";
     underlyingDb!.prepare(
       "INSERT INTO sessions (id, title, created_at, last_used_at, remote_url, archived) VALUES (?, ?, ?, ?, ?, 0)",
@@ -375,10 +343,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("network sweep takes only this stack's orphans and leaves the other instance's", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const networks: { name: string; labels: Record<string, string> }[] = [
       { name: "shipit-session-aaaa11112222", labels: { "shipit-stack": "shipit-a" } },
       { name: "shipit-session-bbbb33334444", labels: { "shipit-stack": "shipit-b" } },
@@ -410,13 +374,11 @@ describe("runDiskJanitor", () => {
     const EGRESS_NETWORK = `shipit-egress-${SID}`;
     const ALL = [COMPOSE_NETWORK, DOCKER_ACCESS_NETWORK, EGRESS_NETWORK];
 
-    function storedSession(): { sessionManager: SessionManager; repoStore: RepoStore } {
-      setup();
+    beforeEach(() => {
       underlyingDb!.prepare(
         "INSERT INTO sessions (id, title, created_at, last_used_at, remote_url, archived) VALUES (?, ?, ?, ?, ?, 0)",
       ).run(SID, "Stopped", "2026-10-08", "2026-10-08", "https://github.com/example/repo.git");
-      return { sessionManager: new SessionManager(dbManager!), repoStore: new RepoStore(dbManager!) };
-    }
+    });
 
     // Three dangling networks: none has an endpoint.
     function danglingNetworks() {
@@ -432,7 +394,6 @@ describe("runDiskJanitor", () => {
     }
 
     it("is removed when the session holds no container and no stack", async () => {
-      const { sessionManager, repoStore } = storedSession();
       const { net, runDocker, cliRemovals, docker } = danglingNetworks();
 
       const result = await runDiskJanitor({
@@ -446,7 +407,6 @@ describe("runDiskJanitor", () => {
     });
 
     it("is kept while the session is live", async () => {
-      const { sessionManager, repoStore } = storedSession();
       const { net, runDocker, docker } = danglingNetworks();
 
       await runDiskJanitor({
@@ -458,7 +418,6 @@ describe("runDiskJanitor", () => {
 
     // `dangling` means no endpoint. A container that does not run has none, and still names the network.
     it("is kept while a stopped container still names it", async () => {
-      const { sessionManager, repoStore } = storedSession();
       const { net, runDocker, docker } = danglingNetworks();
       net.seed(COMPOSE_NETWORK, ["web-1"]);
       net.stopContainer("web-1");
@@ -472,7 +431,6 @@ describe("runDiskJanitor", () => {
     });
 
     it("is kept when the session becomes live between the listing and the removal", async () => {
-      const { sessionManager, repoStore } = storedSession();
       const { net, runDocker, docker } = danglingNetworks();
       let asked = 0;
 
@@ -487,7 +445,6 @@ describe("runDiskJanitor", () => {
 
     // Registering a manager cannot call back a removal that Docker already has.
     it("is removed in the session's stack queue, so a start that is already running there decides first", async () => {
-      const { sessionManager, repoStore } = storedSession();
       const { net, runDocker, docker } = danglingNetworks();
       let finishStart: (() => void) | undefined;
       let startDone = false;
@@ -514,7 +471,6 @@ describe("runDiskJanitor", () => {
     });
 
     it("is kept when the janitor has no Docker client to list its containers with", async () => {
-      const { sessionManager, repoStore } = storedSession();
       const { net, runDocker, cliRemovals } = danglingNetworks();
 
       await runDiskJanitor({
@@ -553,7 +509,6 @@ describe("runDiskJanitor", () => {
       }
 
       it("is removed when no other container names it", async () => {
-        const { sessionManager, repoStore } = storedSession();
         const { net, runDocker, cliRemovals, docker } = heldNetworks((n) => n.seed(COMPOSE_NETWORK, [ORCHESTRATOR]));
 
         const result = await runDiskJanitor({
@@ -567,7 +522,6 @@ describe("runDiskJanitor", () => {
       });
 
       it("is kept while a service container runs on it", async () => {
-        const { sessionManager, repoStore } = storedSession();
         const { net, runDocker, docker } = heldNetworks((n) => n.seed(COMPOSE_NETWORK, [ORCHESTRATOR, "web-1"]));
 
         const result = await runDiskJanitor({
@@ -580,7 +534,6 @@ describe("runDiskJanitor", () => {
       });
 
       it("is kept while a stopped service container names it", async () => {
-        const { sessionManager, repoStore } = storedSession();
         const { net, runDocker, docker } = heldNetworks((n) => {
           n.seed(COMPOSE_NETWORK, [ORCHESTRATOR, "web-1"]);
           n.stopContainer("web-1");
@@ -595,7 +548,6 @@ describe("runDiskJanitor", () => {
       });
 
       it("is kept while the session is live", async () => {
-        const { sessionManager, repoStore } = storedSession();
         const { net, runDocker, docker } = heldNetworks((n) => n.seed(COMPOSE_NETWORK, [ORCHESTRATOR]));
 
         await runDiskJanitor({
@@ -607,7 +559,6 @@ describe("runDiskJanitor", () => {
       });
 
       it("is kept when the session becomes live while the removal waits in its stack queue", async () => {
-        const { sessionManager, repoStore } = storedSession();
         const { net, runDocker, docker } = heldNetworks((n) => n.seed(COMPOSE_NETWORK, [ORCHESTRATOR]));
         let finishStart: (() => void) | undefined;
         let startDone = false;
@@ -636,7 +587,6 @@ describe("runDiskJanitor", () => {
       });
 
       it("leaves the networks that are not the Compose network of a stored session", async () => {
-        const { sessionManager, repoStore } = storedSession();
         const { net, runDocker, cliRemovals, docker } = heldNetworks((n) => {
           n.seed(DOCKER_ACCESS_NETWORK, [ORCHESTRATOR]);
           n.seed(EGRESS_NETWORK, [ORCHESTRATOR]);
@@ -654,7 +604,6 @@ describe("runDiskJanitor", () => {
       });
 
       it("lists them by the stack label, and without the dangling filter", async () => {
-        const { sessionManager, repoStore } = storedSession();
         const { runDocker, lsRequests, docker } = heldNetworks(() => {});
 
         await runDiskJanitor({
@@ -669,7 +618,6 @@ describe("runDiskJanitor", () => {
       });
 
       it("does not stop the sweep of the dangling networks when this listing fails", async () => {
-        const { sessionManager, repoStore } = storedSession();
         const held = heldNetworks((n) => n.seed(COMPOSE_NETWORK));
         const runDocker = (args: string[]): Promise<string> =>
           args[0] === "network" && args[1] === "ls" && !args.includes("dangling=true")
@@ -690,10 +638,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("orphan network sweep ignores rm failures (network reattached / already gone)", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const runDocker = (args: string[]): Promise<string> => {
       if (args[0] === "network" && args[1] === "ls") {
         return Promise.resolve("shipit-session-abc123def456");
@@ -715,10 +659,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("sweeps archived workspaces older than coldArtifactRetentionDays", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const oldDir = path.join(tmpDir, "sessions", "old-session", "workspace");
     const recentDir = path.join(tmpDir, "sessions", "recent-session", "workspace");
     fs.mkdirSync(oldDir, { recursive: true });
@@ -752,10 +692,7 @@ describe("runDiskJanitor", () => {
   it("keeps an archived workspace whose commits never reached the remote", async () => {
     // Archiving keeps such a checkout on purpose; age must not undo that. The commits
     // exist nowhere else, so re-cloning from the remote cannot bring them back.
-    setup();
     const { execSync } = await import("node:child_process");
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
 
     const workspaceDir = path.join(tmpDir, "sessions", "unpushed-session", "workspace");
     fs.mkdirSync(workspaceDir, { recursive: true });
@@ -787,10 +724,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("planning#194: archive sweep reclaims overlay/ sibling but preserves uploads/", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const sessionRoot = path.join(tmpDir, "sessions", "old-session");
     const workspaceDir = path.join(sessionRoot, "workspace");
     const overlayDir = path.join(sessionRoot, "overlay", "abc123", "upper");
@@ -822,10 +755,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("planning#194: archive sweep reclaims an orphaned overlay/ even when workspace/ is already gone", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const sessionRoot = path.join(tmpDir, "sessions", "orphan-session");
     const workspaceDir = path.join(sessionRoot, "workspace");
     const overlayDir = path.join(sessionRoot, "overlay", "abc123", "upper");
@@ -850,10 +779,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("archive backstop runs by default at the cold-artifact retention", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const oldDir = path.join(tmpDir, "sessions", "old-session", "workspace");
     fs.mkdirSync(oldDir, { recursive: true });
     const old = new Date(Date.now() - 365 * 86_400_000).toISOString();
@@ -873,10 +798,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("skips archived sessions without a remoteUrl (defensive)", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const oldDir = path.join(tmpDir, "sessions", "no-remote-session", "workspace");
     fs.mkdirSync(oldDir, { recursive: true });
     const old = new Date(Date.now() - 40 * 86_400_000).toISOString();
@@ -897,10 +818,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("reclaims the dead nm-store subtree wholesale under tracked repos (docs/183)", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const liveRepo = "https://github.com/example/live.git";
     const liveHash = repoUrlToHash(liveRepo);
     repoStore.add(liveRepo);
@@ -930,10 +847,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("nm-store sweep is a no-op when there is no nm-store dir", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const liveRepo = "https://github.com/example/live.git";
     const liveHash = repoUrlToHash(liveRepo);
     repoStore.add(liveRepo);
@@ -952,10 +865,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("continues with the workspace sweep when the volume sweep fails", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const oldDir = path.join(tmpDir, "sessions", "old-session", "workspace");
     fs.mkdirSync(oldDir, { recursive: true });
     const old = new Date(Date.now() - 40 * 86_400_000).toISOString();
@@ -1056,11 +965,26 @@ describe("runDiskJanitor", () => {
     appTokensEnabled: () => false,
   };
 
-  it("deletes merged-PR branches that no live session points at", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
+  type JanitorOptions = Parameters<typeof runDiskJanitor>[0];
 
+  function sweepBranches(
+    githubAuthManager: JanitorOptions["githubAuthManager"],
+    createRepoGit: JanitorOptions["createRepoGit"],
+    extra: Partial<JanitorOptions> = {},
+  ) {
+    return runDiskJanitor({
+      sessionManager,
+      repoStore,
+      stateDir: tmpDir,
+      runDocker: () => Promise.resolve(""),
+      githubAuthManager,
+      createRepoGit,
+      getBareCacheDir: (url) => path.join(tmpDir, "repo-cache", repoUrlToHash(url)),
+      ...extra,
+    });
+  }
+
+  it("deletes merged-PR branches that no live session points at", async () => {
     const repoUrl = "https://github.com/example/repo.git";
     repoStore.add(repoUrl);
 
@@ -1086,15 +1010,7 @@ describe("runDiskJanitor", () => {
 
     const { factory, deleted, setRemoteUrlCalls } = buildRepoGitFactory();
 
-    const result = await runDiskJanitor({
-      sessionManager,
-      repoStore,
-      stateDir: tmpDir,
-      runDocker: () => Promise.resolve(""),
-      githubAuthManager,
-      createRepoGit: factory,
-      getBareCacheDir: (url) => path.join(tmpDir, "repo-cache", repoUrlToHash(url)),
-    });
+    const result = await sweepBranches(githubAuthManager, factory);
 
     expect(deleted).toEqual(["shipit/old-merged"]);
     expect(result.orphanBranchesRemoved).toBe(1);
@@ -1102,10 +1018,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("hands the bare-cache push an explicit repo-scoped credential", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const repoUrl = "https://github.com/example/repo.git";
     repoStore.add(repoUrl);
     fs.mkdirSync(path.join(tmpDir, "repo-cache", repoUrlToHash(repoUrl)), { recursive: true });
@@ -1115,15 +1027,7 @@ describe("runDiskJanitor", () => {
     });
     const { factory, deleted, credentials } = buildRepoGitFactory();
 
-    await runDiskJanitor({
-      sessionManager,
-      repoStore,
-      stateDir: tmpDir,
-      runDocker: () => Promise.resolve(""),
-      githubAuthManager,
-      createRepoGit: factory,
-      getBareCacheDir: (url) => path.join(tmpDir, "repo-cache", repoUrlToHash(url)),
-    });
+    await sweepBranches(githubAuthManager, factory);
 
     expect(deleted).toEqual(["shipit/old-merged"]);
     expect(credentials).toEqual([{
@@ -1133,10 +1037,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("declines the sweep, loudly, when no credential can be resolved", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const repoUrl = "https://github.com/example/repo.git";
     repoStore.add(repoUrl);
     fs.mkdirSync(path.join(tmpDir, "repo-cache", repoUrlToHash(repoUrl)), { recursive: true });
@@ -1152,15 +1052,7 @@ describe("runDiskJanitor", () => {
     console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(" ")); };
     let result;
     try {
-      result = await runDiskJanitor({
-        sessionManager,
-        repoStore,
-        stateDir: tmpDir,
-        runDocker: () => Promise.resolve(""),
-        githubAuthManager,
-        createRepoGit: factory,
-        getBareCacheDir: (url) => path.join(tmpDir, "repo-cache", repoUrlToHash(url)),
-      });
+      result = await sweepBranches(githubAuthManager, factory);
     } finally {
       console.warn = originalWarn;
     }
@@ -1171,10 +1063,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("no-ops when GitHub auth is unauthenticated", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     repoStore.add("https://github.com/example/repo.git");
 
     const githubAuthManager = buildGitHubStub(
@@ -1183,25 +1071,13 @@ describe("runDiskJanitor", () => {
     );
     const { factory, deleted } = buildRepoGitFactory();
 
-    const result = await runDiskJanitor({
-      sessionManager,
-      repoStore,
-      stateDir: tmpDir,
-      runDocker: () => Promise.resolve(""),
-      githubAuthManager,
-      createRepoGit: factory,
-      getBareCacheDir: (url) => path.join(tmpDir, "repo-cache", repoUrlToHash(url)),
-    });
+    const result = await sweepBranches(githubAuthManager, factory);
 
     expect(deleted).toEqual([]);
     expect(result.orphanBranchesRemoved).toBe(0);
   });
 
   it("skips repos whose bare cache directory does not exist", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const repoUrl = "https://github.com/example/missing-cache.git";
     repoStore.add(repoUrl);
 
@@ -1213,25 +1089,13 @@ describe("runDiskJanitor", () => {
     });
     const { factory, deleted } = buildRepoGitFactory();
 
-    const result = await runDiskJanitor({
-      sessionManager,
-      repoStore,
-      stateDir: tmpDir,
-      runDocker: () => Promise.resolve(""),
-      githubAuthManager,
-      createRepoGit: factory,
-      getBareCacheDir: (url) => path.join(tmpDir, "repo-cache", repoUrlToHash(url)),
-    });
+    const result = await sweepBranches(githubAuthManager, factory);
 
     expect(deleted).toEqual([]);
     expect(result.orphanBranchesRemoved).toBe(0);
   });
 
   it("skips non-GitHub repo URLs", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const repoUrl = "https://gitlab.com/example/repo.git";
     repoStore.add(repoUrl);
     fs.mkdirSync(path.join(tmpDir, "repo-cache", repoUrlToHash(repoUrl)), { recursive: true });
@@ -1244,15 +1108,7 @@ describe("runDiskJanitor", () => {
 
     const { factory, deleted } = buildRepoGitFactory();
 
-    const result = await runDiskJanitor({
-      sessionManager,
-      repoStore,
-      stateDir: tmpDir,
-      runDocker: () => Promise.resolve(""),
-      githubAuthManager,
-      createRepoGit: factory,
-      getBareCacheDir: (url) => path.join(tmpDir, "repo-cache", repoUrlToHash(url)),
-    });
+    const result = await sweepBranches(githubAuthManager, factory);
 
     expect(queries).toBe(0);
     expect(deleted).toEqual([]);
@@ -1260,10 +1116,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("disabled when sweepOrphanBranches is false", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const repoUrl = "https://github.com/example/repo.git";
     repoStore.add(repoUrl);
     fs.mkdirSync(path.join(tmpDir, "repo-cache", repoUrlToHash(repoUrl)), { recursive: true });
@@ -1273,26 +1125,13 @@ describe("runDiskJanitor", () => {
     });
     const { factory, deleted } = buildRepoGitFactory();
 
-    const result = await runDiskJanitor({
-      sessionManager,
-      repoStore,
-      stateDir: tmpDir,
-      runDocker: () => Promise.resolve(""),
-      githubAuthManager,
-      createRepoGit: factory,
-      getBareCacheDir: (url) => path.join(tmpDir, "repo-cache", repoUrlToHash(url)),
-      sweepOrphanBranches: false,
-    });
+    const result = await sweepBranches(githubAuthManager, factory, { sweepOrphanBranches: false });
 
     expect(deleted).toEqual([]);
     expect(result.orphanBranchesRemoved).toBe(0);
   });
 
   it("swallows per-branch delete failures and continues with the next branch", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const repoUrl = "https://github.com/example/repo.git";
     repoStore.add(repoUrl);
     fs.mkdirSync(path.join(tmpDir, "repo-cache", repoUrlToHash(repoUrl)), { recursive: true });
@@ -1305,24 +1144,12 @@ describe("runDiskJanitor", () => {
     });
     const { factory } = buildRepoGitFactory({ deleteFails: true });
 
-    const result = await runDiskJanitor({
-      sessionManager,
-      repoStore,
-      stateDir: tmpDir,
-      runDocker: () => Promise.resolve(""),
-      githubAuthManager,
-      createRepoGit: factory,
-      getBareCacheDir: (url) => path.join(tmpDir, "repo-cache", repoUrlToHash(url)),
-    });
+    const result = await sweepBranches(githubAuthManager, factory);
 
     expect(result.orphanBranchesRemoved).toBe(0);
   });
 
   it("excludes archived sessions from the live-branch set (unarchive regenerates branch)", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const repoUrl = "https://github.com/example/repo.git";
     repoStore.add(repoUrl);
     fs.mkdirSync(path.join(tmpDir, "repo-cache", repoUrlToHash(repoUrl)), { recursive: true });
@@ -1339,25 +1166,13 @@ describe("runDiskJanitor", () => {
     });
     const { factory, deleted } = buildRepoGitFactory();
 
-    const result = await runDiskJanitor({
-      sessionManager,
-      repoStore,
-      stateDir: tmpDir,
-      runDocker: () => Promise.resolve(""),
-      githubAuthManager,
-      createRepoGit: factory,
-      getBareCacheDir: (url) => path.join(tmpDir, "repo-cache", repoUrlToHash(url)),
-    });
+    const result = await sweepBranches(githubAuthManager, factory);
 
     expect(deleted).toEqual(["shipit/orphan-branch"]);
     expect(result.orphanBranchesRemoved).toBe(1);
   });
 
   it("keeps a branch that has moved past its merged pull request, and pins each deletion to the merged commit", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const repoUrl = "https://github.com/example/repo.git";
     repoStore.add(repoUrl);
     fs.mkdirSync(path.join(tmpDir, "repo-cache", repoUrlToHash(repoUrl)), { recursive: true });
@@ -1379,15 +1194,7 @@ describe("runDiskJanitor", () => {
     });
     const { factory, deleted, expectedShas } = buildRepoGitFactory();
 
-    const result = await runDiskJanitor({
-      sessionManager,
-      repoStore,
-      stateDir: tmpDir,
-      runDocker: () => Promise.resolve(""),
-      githubAuthManager,
-      createRepoGit: factory,
-      getBareCacheDir: (url) => path.join(tmpDir, "repo-cache", repoUrlToHash(url)),
-    });
+    const result = await sweepBranches(githubAuthManager, factory);
 
     expect(deleted).toEqual(["shipit/old-merged"]);
     expect(expectedShas).toEqual(["merged-old-merged"]);
@@ -1395,10 +1202,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("preserves the branch of a hot merged session even when it fell out of the sidebar (docs/161)", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const repoUrl = "https://github.com/example/repo.git";
     repoStore.add(repoUrl);
     fs.mkdirSync(path.join(tmpDir, "repo-cache", repoUrlToHash(repoUrl)), { recursive: true });
@@ -1415,25 +1218,13 @@ describe("runDiskJanitor", () => {
     });
     const { factory, deleted } = buildRepoGitFactory();
 
-    const result = await runDiskJanitor({
-      sessionManager,
-      repoStore,
-      stateDir: tmpDir,
-      runDocker: () => Promise.resolve(""),
-      githubAuthManager,
-      createRepoGit: factory,
-      getBareCacheDir: (url) => path.join(tmpDir, "repo-cache", repoUrlToHash(url)),
-    });
+    const result = await sweepBranches(githubAuthManager, factory);
 
     expect(deleted).toEqual([]);
     expect(result.orphanBranchesRemoved).toBe(0);
   });
 
   it("joins refs by PR head ref (regression: associatedPullRequests returned empty)", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const repoUrl = "https://github.com/example/repo.git";
     repoStore.add(repoUrl);
     fs.mkdirSync(path.join(tmpDir, "repo-cache", repoUrlToHash(repoUrl)), { recursive: true });
@@ -1471,25 +1262,13 @@ describe("runDiskJanitor", () => {
 
     const { factory, deleted } = buildRepoGitFactory();
 
-    const result = await runDiskJanitor({
-      sessionManager,
-      repoStore,
-      stateDir: tmpDir,
-      runDocker: () => Promise.resolve(""),
-      githubAuthManager,
-      createRepoGit: factory,
-      getBareCacheDir: (url) => path.join(tmpDir, "repo-cache", repoUrlToHash(url)),
-    });
+    const result = await sweepBranches(githubAuthManager, factory);
 
     expect(deleted).toEqual(["shipit/old-merged"]);
     expect(result.orphanBranchesRemoved).toBe(1);
   });
 
   it("paginates the pullRequests query across pages", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const repoUrl = "https://github.com/example/repo.git";
     repoStore.add(repoUrl);
     fs.mkdirSync(path.join(tmpDir, "repo-cache", repoUrlToHash(repoUrl)), { recursive: true });
@@ -1539,15 +1318,7 @@ describe("runDiskJanitor", () => {
 
     const { factory, deleted } = buildRepoGitFactory();
 
-    const result = await runDiskJanitor({
-      sessionManager,
-      repoStore,
-      stateDir: tmpDir,
-      runDocker: () => Promise.resolve(""),
-      githubAuthManager,
-      createRepoGit: factory,
-      getBareCacheDir: (url) => path.join(tmpDir, "repo-cache", repoUrlToHash(url)),
-    });
+    const result = await sweepBranches(githubAuthManager, factory);
 
     expect(deleted.sort()).toEqual(["shipit/branch-a", "shipit/branch-b"]);
     expect(result.orphanBranchesRemoved).toBe(2);
@@ -1555,10 +1326,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("deletes no branch when a page of pull requests gets no answer", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const repoUrl = "https://github.com/example/repo.git";
     repoStore.add(repoUrl);
     fs.mkdirSync(path.join(tmpDir, "repo-cache", repoUrlToHash(repoUrl)), { recursive: true });
@@ -1600,15 +1367,7 @@ describe("runDiskJanitor", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => { /* silence */ });
 
     try {
-      const result = await runDiskJanitor({
-        sessionManager,
-        repoStore,
-        stateDir: tmpDir,
-        runDocker: () => Promise.resolve(""),
-        githubAuthManager,
-        createRepoGit: factory,
-        getBareCacheDir: (url) => path.join(tmpDir, "repo-cache", repoUrlToHash(url)),
-      });
+      const result = await sweepBranches(githubAuthManager, factory);
 
       expect(prPage).toBe(2);
       expect(deleted).toEqual([]);
@@ -1619,10 +1378,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("sweeps per-session credential dirs for archived / untracked sessions only", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const liveId = "live000000000000";
     const archivedId = "arch000000000000";
     const evictedLiveId = "evic000000000000";
@@ -1664,10 +1419,6 @@ describe("runDiskJanitor", () => {
   // mount: the container keeps reading a deleted inode while the orchestrator
   // writes spawn homes into its replacement.
   it("keeps the cleanup container's credentials, which belong to no session", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const credentialsDir = path.join(tmpDir, "credentials");
     const reserved = path.join(credentialsDir, "sessions", CLEANUP_CONTAINER_SESSION_ID);
     const orphan = path.join(credentialsDir, "sessions", "gone000000000000");
@@ -1690,10 +1441,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("preserves per-session logs for disk-evicted-but-live sessions; reaps user-archived/untracked (planning#181)", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const liveId = "live000000000000";
     const evictedLiveId = "evic000000000000";
     const archivedId = "arch000000000000";
@@ -1734,10 +1481,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("archived-workspace sweep skips disk-evicted-but-live sessions (planning#181)", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const liveDir = path.join(tmpDir, "sessions", "evicted-live", "workspace");
     const archivedDir = path.join(tmpDir, "sessions", "user-archived", "workspace");
     fs.mkdirSync(liveDir, { recursive: true });
@@ -1768,10 +1511,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("credential-dir sweep is a no-op when credentialsDir is omitted", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const result = await runDiskJanitor({
       sessionManager,
       repoStore,
@@ -1783,10 +1522,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("reclaims an orphan `shipit-<id>_overlay` volume (existing orphan-volume sweep)", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const liveId = "abc123def456-aaaa-bbbb-cccc-dddddddddddd";
     underlyingDb!.prepare(
       "INSERT INTO sessions (id, title, created_at, last_used_at, remote_url, archived) VALUES (?, ?, ?, ?, ?, 0)",
@@ -1812,10 +1547,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("reclaims ALL N per-dep-dir orphan overlay volumes and preserves a live session's N", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const liveId = "abc123def456-aaaa-bbbb-cccc-dddddddddddd";
     underlyingDb!.prepare(
       "INSERT INTO sessions (id, title, created_at, last_used_at, remote_url, archived) VALUES (?, ?, ?, ?, ?, 0)",
@@ -1841,10 +1572,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("reaps egress sidecars whose netns parent is gone, and spares the live ones", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     interface FakeC { labels: Record<string, string>; networkMode?: string; running?: boolean }
     const store = new Map<string, FakeC>([
       ["agent-live", { labels: {}, networkMode: "bridge", running: true }],
@@ -1883,10 +1610,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("removes Compose helper containers an earlier process left, and keeps this process's own", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const bootSeconds = Math.floor((Date.now() - process.uptime() * 1000) / 1000);
     const helpers = [
       { Id: "helper-leftover", Created: bootSeconds - 600, Labels: { [COMPOSE_HELPER_LABEL]: "s1", "shipit-stack": "shipit" } },
@@ -1916,10 +1639,6 @@ describe("runDiskJanitor", () => {
   });
 
   it("skips the egress-sidecar sweep entirely when no Docker client is wired", async () => {
-    setup();
-    const sessionManager = new SessionManager(dbManager!);
-    const repoStore = new RepoStore(dbManager!);
-
     const result = await runDiskJanitor({
       sessionManager, repoStore, stateDir: tmpDir,
       runDocker: () => Promise.resolve(""),

@@ -17,6 +17,16 @@ import {
   writeVersionToSource,
 } from "./release-version.js";
 
+let dir: string;
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "release-version-"));
+});
+
+afterEach(() => {
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 describe("parseSemVer", () => {
   it("parses a plain triple", () => {
     expect(parseSemVer("1.2.3")).toEqual({ major: 1, minor: 2, patch: 3, prerelease: [] });
@@ -62,14 +72,6 @@ describe("computeNextVersion", () => {
 });
 
 describe("package.json detection", () => {
-  let dir: string;
-  beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "release-ver-"));
-  });
-  afterEach(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
-  });
-
   it("reads the version field", () => {
     fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "x", version: "2.5.1" }));
     expect(readPackageJsonVersion(dir)).toBe("2.5.1");
@@ -94,14 +96,6 @@ describe("package.json detection", () => {
 });
 
 describe("Cargo.toml detection", () => {
-  let dir: string;
-  beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "release-cargo-"));
-  });
-  afterEach(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
-  });
-
   it("reads [package] version", () => {
     fs.writeFileSync(
       path.join(dir, "Cargo.toml"),
@@ -129,14 +123,6 @@ describe("Cargo.toml detection", () => {
 });
 
 describe("pyproject.toml detection", () => {
-  let dir: string;
-  beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "release-py-"));
-  });
-  afterEach(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
-  });
-
   it("reads PEP 621 [project] version", () => {
     fs.writeFileSync(
       path.join(dir, "pyproject.toml"),
@@ -167,14 +153,6 @@ describe("pyproject.toml detection", () => {
 });
 
 describe("VERSION file detection", () => {
-  let dir: string;
-  beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "release-vf-"));
-  });
-  afterEach(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
-  });
-
   it("reads a plain version string", () => {
     fs.writeFileSync(path.join(dir, "VERSION"), "1.2.3\n");
     expect(readVersionFile(dir)).toBe("1.2.3");
@@ -218,14 +196,6 @@ describe("parseVersionFromContent", () => {
 });
 
 describe("detectAllVersionSources", () => {
-  let dir: string;
-  beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "release-all-"));
-  });
-  afterEach(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
-  });
-
   it("returns empty array for an empty dir", () => {
     expect(detectAllVersionSources(dir)).toEqual([]);
   });
@@ -280,14 +250,6 @@ describe("writeVersionToSource", () => {
     }
     expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ version: "1.0.1" });
     fs.rmSync(checkout, { recursive: true, force: true });
-  });
-
-  let dir: string;
-  beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "release-write-"));
-  });
-  afterEach(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   it("rewrites package.json's version, preserving indentation and trailing newline", () => {

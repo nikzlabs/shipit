@@ -61,10 +61,14 @@ describe("TimerRunner (docs/354-session-timers)", () => {
     vi.restoreAllMocks();
   });
 
-  function newRunner(over: Partial<ConstructorParameters<typeof TimerRunner>[0]> = {}): TimerRunner {
-    const made = new TimerRunner({
+  function buildRunner(over: Partial<ConstructorParameters<typeof TimerRunner>[0]> = {}): TimerRunner {
+    return new TimerRunner({
       timers, sessionManager, runnerRegistry: registry, defaultAgentId: "claude", liveSteering: () => steering, ...over,
     });
+  }
+
+  function newRunner(over: Parameters<typeof buildRunner>[0] = {}): TimerRunner {
+    const made = buildRunner(over);
     made.start({ interval: false });
     return made;
   }
@@ -170,9 +174,7 @@ describe("TimerRunner (docs/354-session-timers)", () => {
 
   it("comes at the due time, so that a turn that ends before the next pass still gets the line (req 11)", async () => {
     runner.stop();
-    runner = new TimerRunner({
-      timers, sessionManager, runnerRegistry: registry, defaultAgentId: "claude", liveSteering: () => steering,
-    });
+    runner = buildRunner();
     const { sent } = inStreamingTurn();
     timers.setChangeListener(() => runner.onTimersChanged());
     runner.start({ interval: true });
@@ -185,9 +187,7 @@ describe("TimerRunner (docs/354-session-timers)", () => {
 
   it("keeps the wake of a timer whose time came while ShipIt was busy, when another one is ended just then", async () => {
     runner.stop();
-    runner = new TimerRunner({
-      timers, sessionManager, runnerRegistry: registry, defaultAgentId: "claude", liveSteering: () => steering,
-    });
+    runner = buildRunner();
     timers.setChangeListener(() => runner.onTimersChanged());
     const { sent } = inStreamingTurn();
     runner.start({ interval: true });
@@ -412,9 +412,7 @@ describe("TimerRunner (docs/354-session-timers)", () => {
 
   it("does nothing before ShipIt listens", async () => {
     dueTimer();
-    const early = new TimerRunner({
-      timers, sessionManager, runnerRegistry: registry, defaultAgentId: "claude", liveSteering: () => steering,
-    });
+    const early = buildRunner();
     early.onRunnerIdle(S);
     await early.runPass();
     await flushTurn();

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { DatabaseManager } from "../shared/database.js";
 import { SessionManager } from "./sessions.js";
 import { ChatHistoryManager } from "./chat-history.js";
-import { MergeWatchManager, MAX_DELIVERY_ATTEMPTS, MAX_QUOTA_REFUSALS } from "./merge-watch.js";
+import { MergeWatchManager, MAX_DELIVERY_ATTEMPTS, MAX_QUOTA_REFUSALS, type MergeWatchDeps } from "./merge-watch.js";
 import { armSelfMergeWatch, cancelSelfMergeWatch } from "./services/self-merge-watch.js";
 import { ServiceError } from "./services/types.js";
 import {
@@ -103,13 +103,19 @@ function makeCtx() {
   } as unknown as GitManager);
 
   const { sessionInbox } = storeOnlyInbox(db);
-  const manager = new MergeWatchManager({
-    sessionManager,
-    runnerRegistry,
-    chatHistoryManager,
-    sessionInbox,
-    defaultAgentId: "claude",
-  });
+  const newManager = (extra: Partial<MergeWatchDeps> = {}): MergeWatchManager => {
+    const created = new MergeWatchManager({
+      sessionManager,
+      runnerRegistry,
+      chatHistoryManager,
+      sessionInbox,
+      defaultAgentId: "claude",
+      ...extra,
+    });
+    created.setPrStatusLookup((id) => sessionManager.getPrStatus(id) ?? undefined);
+    return created;
+  };
+  const manager = newManager();
 
   const armDeps = {
     sessionManager,
@@ -120,13 +126,17 @@ function makeCtx() {
     mergeWatchManager: manager,
   };
 
-  return { db, sessionManager, chatHistoryManager, runner, manager, armDeps, livePr, sessionInbox };
+  return { db, sessionManager, chatHistoryManager, runner, manager, newManager, armDeps, livePr };
 }
 
 function markMerged(ctx: ReturnType<typeof makeCtx>, prNumber: number): void {
   ctx.sessionManager.setPrStatus(SESSION_ID, makePrStatus({ prNumber, prState: "merged" }));
-  ctx.manager.setPrStatusLookup((id) => ctx.sessionManager.getPrStatus(id) ?? undefined);
 }
+
+const pr43Ended = (outcome: PrTerminalStateInfo["outcome"]): PrTerminalStateInfo => ({
+  sessionId: SESSION_ID, outcome, prNumber: 43,
+  prUrl: "https://github.com/o/r/pull/43", prTitle: "Step two", branch: "shipit/s1",
+});
 
 describe("arming a self merge-watch (docs/239)", () => {
   let ctx: ReturnType<typeof makeCtx>;
@@ -273,21 +283,14 @@ describe("delivering a self merge wake (docs/239)", () => {
 
   it("does NOT wake from the earlier onPrTerminalState hook (it races branch deletion)", async () => {
     await armSelfMergeWatch(ctx.armDeps, SESSION_ID);
-    const info: PrTerminalStateInfo = {
-      sessionId: SESSION_ID, outcome: "merged", prNumber: 43,
-      prUrl: "https://github.com/o/r/pull/43", prTitle: "Step two", branch: "shipit/s1",
-    };
-    await ctx.manager.handleChildPrTerminal(info);
+    await ctx.manager.handleChildPrTerminal(pr43Ended("merged"));
     expect(ctx.runner.dispatched).toHaveLength(0);
     expect(ctx.sessionManager.getSelfMergeWatch(SESSION_ID)?.state).toBe("armed");
   });
 
   it("still wakes when a docs/202 re-arm clears the PR snapshot before the merge callback runs", async () => {
     await armSelfMergeWatch(ctx.armDeps, SESSION_ID);
-    await ctx.manager.handleChildPrTerminal({
-      sessionId: SESSION_ID, outcome: "merged", prNumber: 43,
-      prUrl: "https://github.com/o/r/pull/43", prTitle: "Step two", branch: "shipit/s1",
-    });
+    await ctx.manager.handleChildPrTerminal(pr43Ended("merged"));
     ctx.manager.setPrStatusLookup(() => undefined);
 
     await ctx.manager.handleSelfMerge(SESSION_ID);
@@ -313,10 +316,7 @@ describe("delivering a self merge wake (docs/239)", () => {
 
   it("closed-without-merge appends a note, clears the watch, and wakes nothing", async () => {
     await armSelfMergeWatch(ctx.armDeps, SESSION_ID);
-    await ctx.manager.handleChildPrTerminal({
-      sessionId: SESSION_ID, outcome: "closed", prNumber: 43,
-      prUrl: "https://github.com/o/r/pull/43", prTitle: "Step two", branch: "shipit/s1",
-    });
+    await ctx.manager.handleChildPrTerminal(pr43Ended("closed"));
 
     expect(ctx.runner.dispatched).toHaveLength(0);
     expect(ctx.sessionManager.getSelfMergeWatch(SESSION_ID)).toBeUndefined();
@@ -342,15 +342,7 @@ describe("delivering a self merge wake (docs/239)", () => {
 
   it("restores an evicted checkout before waking", async () => {
     const restoreWorkspace = vi.fn(async () => true);
-    const manager = new MergeWatchManager({
-      sessionManager: ctx.sessionManager,
-      runnerRegistry: ctx.armDeps.runnerRegistry,
-      chatHistoryManager: ctx.chatHistoryManager,
-      sessionInbox: ctx.sessionInbox,
-      defaultAgentId: "claude",
-      restoreWorkspace,
-    });
-    manager.setPrStatusLookup((id) => ctx.sessionManager.getPrStatus(id) ?? undefined);
+    const manager = ctx.newManager({ restoreWorkspace });
     await armSelfMergeWatch({ ...ctx.armDeps, mergeWatchManager: manager }, SESSION_ID);
     ctx.sessionManager.setPrStatus(SESSION_ID, makePrStatus({ prNumber: 43, prState: "merged" }));
 
@@ -530,10 +522,7 @@ describe("the arm card says when its watch is gone (docs/239)", () => {
 
   it("closed: a PR closed without a merge ends the card", async () => {
     await armSelfMergeWatch(ctx.armDeps, SESSION_ID);
-    await ctx.manager.handleChildPrTerminal({
-      sessionId: SESSION_ID, outcome: "closed", prNumber: 43,
-      prUrl: "https://github.com/o/r/pull/43", prTitle: "Step two", branch: "shipit/s1",
-    });
+    await ctx.manager.handleChildPrTerminal(pr43Ended("closed"));
     expect(storedCards()[0].ended).toBe("closed");
   });
 
@@ -791,14 +780,7 @@ describe("a wake that every credential refuses for quota (docs/306-quota-continu
     await deliverWake();
     refuse([RESET_A]);
 
-    const restarted = new MergeWatchManager({
-      sessionManager: ctx.sessionManager,
-      runnerRegistry: ctx.armDeps.runnerRegistry,
-      chatHistoryManager: ctx.chatHistoryManager,
-      sessionInbox: ctx.sessionInbox,
-      defaultAgentId: "claude",
-    });
-    restarted.setPrStatusLookup((id) => ctx.sessionManager.getPrStatus(id) ?? undefined);
+    const restarted = ctx.newManager();
     vi.setSystemTime(Date.parse("2026-10-11T15:10:29.000Z"));
     await restarted.reconcilePending();
     expect(ctx.runner.dispatched).toHaveLength(1);
@@ -819,14 +801,7 @@ describe("a wake that every credential refuses for quota (docs/306-quota-continu
     });
     ctx.runner.activeDeliveryId = undefined;
     vi.useFakeTimers({ now: Date.now(), toFake: ["Date", "setInterval", "clearInterval"] });
-    const restarted = new MergeWatchManager({
-      sessionManager: ctx.sessionManager,
-      runnerRegistry: ctx.armDeps.runnerRegistry,
-      chatHistoryManager: ctx.chatHistoryManager,
-      sessionInbox: ctx.sessionInbox,
-      defaultAgentId: "claude",
-    });
-    restarted.setPrStatusLookup((id) => ctx.sessionManager.getPrStatus(id) ?? undefined);
+    const restarted = ctx.newManager();
 
     await restarted.reconcilePending();
     expect(ctx.runner.dispatched).toHaveLength(1);

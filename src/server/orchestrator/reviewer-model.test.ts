@@ -1,12 +1,27 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type { CredentialRoute, ReviewerPin, ReviewerSlot } from "../shared/types.js";
 import {
   HARNESSES,
   allServices,
   catalogueEntriesForHarness,
+  modelIdentityFor,
   reasoningOptionsFor,
   resolveStyle,
 } from "../shared/catalogue/index.js";
+import { harnessesForSelection, harnessesPreferring } from "./non-turn-model.js";
+import {
+  REVIEWER_DEFAULT_EFFORT,
+  beatsIncumbentReviewer,
+  resolveReviewerSlots,
+  reviewerDistanceTier,
+  reviewerEffortSubstitutions,
+  selectReviewer,
+} from "./reviewer-model.js";
+
+vi.mock("../shared/installed-harnesses.js", () => ({
+  isHarnessInstalled: () => true,
+  readInstalledHarnesses: () => ["claude", "codex"],
+}));
 
 function route(
   over: Pick<CredentialRoute, "serviceId" | "billingMode"> & { via?: CredentialRoute["via"] },
@@ -52,8 +67,7 @@ describe("reviewerDistanceTier (req 4)", () => {
   const sonnet = { canonicalModelKey: "claude-sonnet-5", family: "claude" as const };
   const gpt = { canonicalModelKey: "gpt-6.1-sol", family: "gpt" as const };
 
-  it("tier 1 — a different family on a different harness is the ideal", async () => {
-    const { reviewerDistanceTier } = await import("./reviewer-model.js");
+  it("tier 1 — a different family on a different harness is the ideal", () => {
     expect(
       reviewerDistanceTier(
         { harnessId: "claude", identity: claude },
@@ -62,8 +76,7 @@ describe("reviewerDistanceTier (req 4)", () => {
     ).toBe(1);
   });
 
-  it("tier 2 — a different family on the same harness", async () => {
-    const { reviewerDistanceTier } = await import("./reviewer-model.js");
+  it("tier 2 — a different family on the same harness", () => {
     expect(
       reviewerDistanceTier(
         { harnessId: "claude", identity: claude },
@@ -72,8 +85,7 @@ describe("reviewerDistanceTier (req 4)", () => {
     ).toBe(2);
   });
 
-  it("tier 3 — a different model of the same family, on a different harness", async () => {
-    const { reviewerDistanceTier } = await import("./reviewer-model.js");
+  it("tier 3 — a different model of the same family, on a different harness", () => {
     expect(
       reviewerDistanceTier(
         { harnessId: "claude", identity: claude },
@@ -82,8 +94,7 @@ describe("reviewerDistanceTier (req 4)", () => {
     ).toBe(3);
   });
 
-  it("tier 4 — a different model of the same family, on the same harness", async () => {
-    const { reviewerDistanceTier } = await import("./reviewer-model.js");
+  it("tier 4 — a different model of the same family, on the same harness", () => {
     expect(
       reviewerDistanceTier(
         { harnessId: "claude", identity: claude },
@@ -92,8 +103,7 @@ describe("reviewerDistanceTier (req 4)", () => {
     ).toBe(4);
   });
 
-  it("tier 5 — the SAME model through a different harness", async () => {
-    const { reviewerDistanceTier } = await import("./reviewer-model.js");
+  it("tier 5 — the SAME model through a different harness", () => {
     expect(
       reviewerDistanceTier(
         { harnessId: "claude", identity: claude },
@@ -102,8 +112,7 @@ describe("reviewerDistanceTier (req 4)", () => {
     ).toBe(5);
   });
 
-  it("tier 6 — the same model on the same harness", async () => {
-    const { reviewerDistanceTier } = await import("./reviewer-model.js");
+  it("tier 6 — the same model on the same harness", () => {
     expect(
       reviewerDistanceTier(
         { harnessId: "claude", identity: claude },
@@ -112,8 +121,7 @@ describe("reviewerDistanceTier (req 4)", () => {
     ).toBe(6);
   });
 
-  it("same model on another harness must NOT outrank a different model on the same one", async () => {
-    const { reviewerDistanceTier } = await import("./reviewer-model.js");
+  it("same model on another harness must NOT outrank a different model on the same one", () => {
     const sameModelOtherHarness = reviewerDistanceTier(
       { harnessId: "claude", identity: claude },
       { harnessId: "codex", identity: claude },
@@ -125,9 +133,7 @@ describe("reviewerDistanceTier (req 4)", () => {
     expect(differentModelSameHarness).toBeLessThan(sameModelOtherHarness);
   });
 
-  it("treats a gateway-served model as the same model, not a distant one", async () => {
-    const { reviewerDistanceTier, } = await import("./reviewer-model.js");
-    const { modelIdentityFor } = await import("../shared/catalogue/index.js");
+  it("treats a gateway-served model as the same model, not a distant one", () => {
     const direct = modelIdentityFor({
       serviceId: "anthropic",
       billingMode: "key",
@@ -146,8 +152,7 @@ describe("reviewerDistanceTier (req 4)", () => {
     ).toBe(6);
   });
 
-  it("falls back to the harness axis when the implementer's model is unknown", async () => {
-    const { reviewerDistanceTier } = await import("./reviewer-model.js");
+  it("falls back to the harness axis when the implementer's model is unknown", () => {
     expect(
       reviewerDistanceTier({ harnessId: "claude" }, { harnessId: "codex", identity: gpt }),
     ).toBe(1);
@@ -158,8 +163,7 @@ describe("reviewerDistanceTier (req 4)", () => {
 });
 
 describe("the ShipIt-authored review effort (reqs 5, 8)", () => {
-  it("names a level every harness actually offers, or null where there are none", async () => {
-    const { REVIEWER_DEFAULT_EFFORT } = await import("./reviewer-model.js");
+  it("names a level every harness actually offers, or null where there are none", () => {
     for (const harness of HARNESSES) {
       const offered = new Set(
         catalogueEntriesForHarness(harness.id).flatMap((entry) =>
@@ -175,8 +179,7 @@ describe("the ShipIt-authored review effort (reqs 5, 8)", () => {
     }
   });
 
-  it("splits the level per selection: none on a key-billed grok row, real ones on the subscription", async () => {
-    const { REVIEWER_DEFAULT_EFFORT } = await import("./reviewer-model.js");
+  it("splits the level per selection: none on a key-billed grok row, real ones on the subscription", () => {
     expect(REVIEWER_DEFAULT_EFFORT.grok).toBe("high");
 
     const byMode = { sub: 0, key: 0 };
@@ -194,8 +197,7 @@ describe("the ShipIt-authored review effort (reqs 5, 8)", () => {
     expect(byMode.key, "no key-billed grok rows in the catalogue").toBeGreaterThan(0);
   });
 
-  it("leaves a shared gateway row's levels intact for the harnesses that honour them", async () => {
-    await import("./reviewer-model.js");
+  it("leaves a shared gateway row's levels intact for the harnesses that honour them", () => {
     const shared = catalogueEntriesForHarness("grok").filter(
       (entry) => entry.selection.billingMode === "key" && entry.selection.serviceId !== "xai",
     );
@@ -214,23 +216,7 @@ describe("the ShipIt-authored review effort (reqs 5, 8)", () => {
 });
 
 describe("resolving the two reviewer slots", () => {
-  beforeEach(() => {
-    vi.resetModules();
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.doUnmock("../shared/installed-harnesses.js");
-  });
-
-  const installAll = () =>
-    vi.doMock("../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: () => true,
-      readInstalledHarnesses: () => ["claude", "codex"],
-    }));
-
-  it("derives both slots when nothing is pinned", async () => {
-    installAll();
-    const { resolveReviewerSlots } = await import("./reviewer-model.js");
+  it("derives both slots when nothing is pinned", () => {
     const slots = resolveReviewerSlots({
       credentialStore: storeWith([OPENAI_KEY, DEEPSEEK_KEY]),
       env: {},
@@ -247,9 +233,7 @@ describe("resolving the two reviewer slots", () => {
     expect(slots[1].target?.harnessId).toBe("claude");
   });
 
-  it("gives a derived reviewer a reasoning level", async () => {
-    installAll();
-    const { resolveReviewerSlots, REVIEWER_DEFAULT_EFFORT } = await import("./reviewer-model.js");
+  it("gives a derived reviewer a reasoning level", () => {
     const slots = resolveReviewerSlots({
       credentialStore: storeWith([DEEPSEEK_KEY]),
       env: {},
@@ -259,9 +243,7 @@ describe("resolving the two reviewer slots", () => {
     expect(slots[0].target?.reasoningEffort).toBeTruthy();
   });
 
-  it("still derives a second reviewer on a one-family install", async () => {
-    installAll();
-    const { resolveReviewerSlots } = await import("./reviewer-model.js");
+  it("still derives a second reviewer on a one-family install", () => {
     const slots = resolveReviewerSlots({
       credentialStore: storeWith([ANTHROPIC_KEY]),
       env: {},
@@ -273,10 +255,7 @@ describe("resolving the two reviewer slots", () => {
     expect(slots[1].target?.selection.serviceId).toBe("anthropic");
   });
 
-  it("improves an unpinned reviewer when a service is added, with no write", async () => {
-    installAll();
-    const { resolveReviewerSlots } = await import("./reviewer-model.js");
-
+  it("improves an unpinned reviewer when a service is added, with no write", () => {
     const before = resolveReviewerSlots({ credentialStore: storeWith([ANTHROPIC_KEY]), env: {} });
     expect(before[1].target?.selection.serviceId).toBe("anthropic");
 
@@ -288,9 +267,7 @@ describe("resolving the two reviewer slots", () => {
     expect(after.map((s) => s.source)).toEqual(["auto", "auto"]);
   });
 
-  it("uses a pin instead of deriving, and reports the slot as pinned", async () => {
-    installAll();
-    const { resolveReviewerSlots } = await import("./reviewer-model.js");
+  it("uses a pin instead of deriving, and reports the slot as pinned", () => {
     const slots = resolveReviewerSlots({
       credentialStore: storeWith([ANTHROPIC_KEY, DEEPSEEK_KEY], {
         first: {
@@ -309,9 +286,7 @@ describe("resolving the two reviewer slots", () => {
     expect(slots[1].source).toBe("auto");
   });
 
-  it("follows a retired pin onto its successor", async () => {
-    installAll();
-    const { resolveReviewerSlots } = await import("./reviewer-model.js");
+  it("follows a retired pin onto its successor", () => {
     const slots = resolveReviewerSlots({
       credentialStore: storeWith([OPENAI_KEY], {
         first: {
@@ -328,9 +303,7 @@ describe("resolving the two reviewer slots", () => {
     expect(slots[0].target?.selection.modelId).toBe("gpt-6.1-sol");
   });
 
-  it("reports a pin the install can no longer run", async () => {
-    installAll();
-    const { resolveReviewerSlots } = await import("./reviewer-model.js");
+  it("reports a pin the install can no longer run", () => {
     const slots = resolveReviewerSlots({
       credentialStore: storeWith([DEEPSEEK_KEY], {
         first: {
@@ -348,17 +321,13 @@ describe("resolving the two reviewer slots", () => {
     expect(slots[1].target).not.toBeNull();
   });
 
-  it("says nothing is eligible when the install has no credential at all", async () => {
-    installAll();
-    const { resolveReviewerSlots } = await import("./reviewer-model.js");
+  it("says nothing is eligible when the install has no credential at all", () => {
     const slots = resolveReviewerSlots({ credentialStore: storeWith([]), env: {} });
     expect(slots.every((s) => s.target === null)).toBe(true);
     expect(slots[0]).toMatchObject({ source: "auto", reason: "nothing_eligible" });
   });
 
-  it("skips a reviewer whose subscription is entirely spent", async () => {
-    installAll();
-    const { resolveReviewerSlots } = await import("./reviewer-model.js");
+  it("skips a reviewer whose subscription is entirely spent", () => {
     const slots = resolveReviewerSlots({
       credentialStore: storeWith([
         route({ serviceId: "anthropic", billingMode: "sub", via: "account" }),
@@ -380,16 +349,7 @@ describe("resolving the two reviewer slots", () => {
 });
 
 describe("reviewer harness derivation", () => {
-  beforeEach(() => {
-    vi.resetModules();
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.doUnmock("../shared/installed-harnesses.js");
-  });
-
-  it("moves the avoided harness to the back — and keeps it", async () => {
-    const { harnessesPreferring } = await import("./non-turn-model.js");
+  it("moves the avoided harness to the back — and keeps it", () => {
     const all = harnessesPreferring().map((h) => h.id);
 
     expect(harnessesPreferring("claude").map((h) => h.id)).toEqual(["codex", "opencode2", "opencode", "grok", "antigravity", "claude"]);
@@ -399,12 +359,7 @@ describe("reviewer harness derivation", () => {
     expect(harnessesPreferring("claude").map((h) => h.id).sort()).toEqual([...all].sort());
   });
 
-  it("still resolves a model only the implementer's own harness can run", async () => {
-    vi.doMock("../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: () => true,
-      readInstalledHarnesses: () => ["claude", "codex"],
-    }));
-    const { harnessesForSelection } = await import("./non-turn-model.js");
+  it("still resolves a model only the implementer's own harness can run", () => {
     // A pasted subscription token restricts this model to Claude Code; the login reaches
     // both OpenCodes too (docs/340).
     const credentials = [
@@ -424,23 +379,7 @@ describe("reviewer harness derivation", () => {
 });
 
 describe("a pinned level does not cross onto a selection that refuses it (planning#352)", () => {
-  beforeEach(() => {
-    vi.resetModules();
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.doUnmock("../shared/installed-harnesses.js");
-  });
-
-  const installAll = () =>
-    vi.doMock("../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: () => true,
-      readInstalledHarnesses: () => ["claude", "codex"],
-    }));
-
-  it("keeps the pinned MODEL and re-derives the level when the review lands elsewhere", async () => {
-    installAll();
-    const { selectReviewer } = await import("./reviewer-model.js");
+  it("keeps the pinned MODEL and re-derives the level when the review lands elsewhere", () => {
     const result = selectReviewer(
       {
         harnessId: "codex",
@@ -477,9 +416,7 @@ describe("a pinned level does not cross onto a selection that refuses it (planni
     ).toContain(result.target.reasoningEffort);
   });
 
-  it("leaves the pinned level alone where the resolved selection offers it", async () => {
-    installAll();
-    const { selectReviewer } = await import("./reviewer-model.js");
+  it("leaves the pinned level alone where the resolved selection offers it", () => {
     const result = selectReviewer(
       {
         harnessId: "claude",
@@ -504,10 +441,7 @@ describe("a pinned level does not cross onto a selection that refuses it (planni
     expect(result.target.reasoningEffort).toBe("minimal");
   });
 
-  it("holds for every dual-harness row in the catalogue", async () => {
-    installAll();
-    const { selectReviewer } = await import("./reviewer-model.js");
-
+  it("holds for every dual-harness row in the catalogue", () => {
     let checked = 0;
     let crossed = 0;
     for (const service of allServices()) {
@@ -557,23 +491,7 @@ describe("a pinned level does not cross onto a selection that refuses it (planni
 });
 
 describe("reviewerEffortSubstitutions", () => {
-  beforeEach(() => {
-    vi.resetModules();
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.doUnmock("../shared/installed-harnesses.js");
-  });
-
-  const installAll = () =>
-    vi.doMock("../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: () => true,
-      readInstalledHarnesses: () => ["claude", "codex"],
-    }));
-
-  it("names every harness the pinned level does not survive onto, and what it becomes", async () => {
-    installAll();
-    const { reviewerEffortSubstitutions } = await import("./reviewer-model.js");
+  it("names every harness the pinned level does not survive onto, and what it becomes", () => {
     const subs = reviewerEffortSubstitutions(
       {
         serviceId: "deepseek",
@@ -597,9 +515,7 @@ describe("reviewerEffortSubstitutions", () => {
     expect(claude?.reasoningLabel).toBeTruthy();
   });
 
-  it("names a harness that would send no level at all", async () => {
-    installAll();
-    const { reviewerEffortSubstitutions } = await import("./reviewer-model.js");
+  it("names a harness that would send no level at all", () => {
     const subs = reviewerEffortSubstitutions(
       {
         serviceId: "deepseek",
@@ -614,9 +530,7 @@ describe("reviewerEffortSubstitutions", () => {
     expect(subs[0].reasoningEffort).toBeUndefined();
   });
 
-  it("says nothing when the pinned level survives everywhere it could resolve", async () => {
-    installAll();
-    const { reviewerEffortSubstitutions } = await import("./reviewer-model.js");
+  it("says nothing when the pinned level survives everywhere it could resolve", () => {
     expect(
       reviewerEffortSubstitutions(
         {
@@ -630,9 +544,7 @@ describe("reviewerEffortSubstitutions", () => {
     ).toEqual([]);
   });
 
-  it("says nothing for a pin that names no level", async () => {
-    installAll();
-    const { reviewerEffortSubstitutions } = await import("./reviewer-model.js");
+  it("says nothing for a pin that names no level", () => {
     expect(
       reviewerEffortSubstitutions(
         { serviceId: "deepseek", billingMode: "key", modelId: "deepseek-flash" },
@@ -643,23 +555,7 @@ describe("reviewerEffortSubstitutions", () => {
 });
 
 describe("selecting the reviewer furthest from the implementer (req 4)", () => {
-  beforeEach(() => {
-    vi.resetModules();
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.doUnmock("../shared/installed-harnesses.js");
-  });
-
-  const installAll = () =>
-    vi.doMock("../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: () => true,
-      readInstalledHarnesses: () => ["claude", "codex"],
-    }));
-
-  it("does not review a gateway-served model with the vendor-served same model", async () => {
-    installAll();
-    const { selectReviewer } = await import("./reviewer-model.js");
+  it("does not review a gateway-served model with the vendor-served same model", () => {
     const result = selectReviewer(
       {
         harnessId: "claude",
@@ -697,9 +593,7 @@ describe("selecting the reviewer furthest from the implementer (req 4)", () => {
     expect(result.target.harnessId).toBe("opencode2");
   });
 
-  it("prefers a different family over a different service of the same one", async () => {
-    installAll();
-    const { selectReviewer } = await import("./reviewer-model.js");
+  it("prefers a different family over a different service of the same one", () => {
     const result = selectReviewer(
       {
         harnessId: "claude",
@@ -731,9 +625,7 @@ describe("selecting the reviewer furthest from the implementer (req 4)", () => {
     expect(result.tier).toBe(1);
   });
 
-  it("breaks a tie in favour of the first slot", async () => {
-    installAll();
-    const { selectReviewer } = await import("./reviewer-model.js");
+  it("breaks a tie in favour of the first slot", () => {
     const result = selectReviewer(
       {
         harnessId: "claude",
@@ -763,9 +655,7 @@ describe("selecting the reviewer furthest from the implementer (req 4)", () => {
     expect(result.target.slot).toBe("first");
   });
 
-  it("sends Claude-on-Anthropic work to a different family on a different harness", async () => {
-    installAll();
-    const { selectReviewer } = await import("./reviewer-model.js");
+  it("sends Claude-on-Anthropic work to a different family on a different harness", () => {
     const result = selectReviewer(
       {
         harnessId: "claude",
@@ -780,9 +670,7 @@ describe("selecting the reviewer furthest from the implementer (req 4)", () => {
     expect(result.tier).toBe(1);
   });
 
-  it("marks the ranking as harness-only when the implementer's model is unknown", async () => {
-    installAll();
-    const { selectReviewer } = await import("./reviewer-model.js");
+  it("marks the ranking as harness-only when the implementer's model is unknown", () => {
     const result = selectReviewer(
       { harnessId: "claude" },
       { credentialStore: storeWith([ANTHROPIC_KEY, OPENAI_KEY]), env: {} },
@@ -795,9 +683,7 @@ describe("selecting the reviewer furthest from the implementer (req 4)", () => {
     expect(result.target.selection.serviceId).toBe("openai");
   });
 
-  it("does not apply the harness-only tie-break when the implementer's model is known", async () => {
-    installAll();
-    const { selectReviewer } = await import("./reviewer-model.js");
+  it("does not apply the harness-only tie-break when the implementer's model is known", () => {
     const result = selectReviewer(
       {
         harnessId: "claude",
@@ -830,8 +716,7 @@ describe("selecting the reviewer furthest from the implementer (req 4)", () => {
     expect(result.target.selection.modelId).toBe("claude-sonnet-5");
   });
 
-  it("the tie-break prior decides ties only — never a real tier difference", async () => {
-    const { beatsIncumbentReviewer } = await import("./reviewer-model.js");
+  it("the tie-break prior decides ties only — never a real tier difference", () => {
     expect(
       beatsIncumbentReviewer(
         { tier: 2, avoidsLikelyFamily: true },
@@ -864,9 +749,7 @@ describe("selecting the reviewer furthest from the implementer (req 4)", () => {
     ).toBe(false);
   });
 
-  it("keeps a further prior-matching reviewer over a nearer prior-avoiding one", async () => {
-    installAll();
-    const { selectReviewer } = await import("./reviewer-model.js");
+  it("keeps a further prior-matching reviewer over a nearer prior-avoiding one", () => {
     const result = selectReviewer(
       { harnessId: "claude" },
       {
@@ -896,9 +779,7 @@ describe("selecting the reviewer furthest from the implementer (req 4)", () => {
     expect(result.tier).toBe(1);
   });
 
-  it("marks the ranking as model-and-harness when the implementer's model is known", async () => {
-    installAll();
-    const { selectReviewer } = await import("./reviewer-model.js");
+  it("marks the ranking as model-and-harness when the implementer's model is known", () => {
     const result = selectReviewer(
       {
         harnessId: "claude",
@@ -912,9 +793,7 @@ describe("selecting the reviewer furthest from the implementer (req 4)", () => {
     expect(result.tierBasis).toBe("model-and-harness");
   });
 
-  it("stops and says so when no configured reviewer can run", async () => {
-    installAll();
-    const { selectReviewer } = await import("./reviewer-model.js");
+  it("stops and says so when no configured reviewer can run", () => {
     const result = selectReviewer(
       { harnessId: "claude" },
       { credentialStore: storeWith([]), env: {} },
@@ -925,9 +804,7 @@ describe("selecting the reviewer furthest from the implementer (req 4)", () => {
     expect(result.reason).toBe("no_reviewer_available");
   });
 
-  it("returns a frozen, complete target", async () => {
-    installAll();
-    const { selectReviewer } = await import("./reviewer-model.js");
+  it("returns a frozen, complete target", () => {
     const result = selectReviewer(
       {
         harnessId: "claude",

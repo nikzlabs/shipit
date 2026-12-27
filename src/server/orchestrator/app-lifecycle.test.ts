@@ -1462,6 +1462,33 @@ describe("wireEventHandlers — account-scoped auth SSE (docs/150)", () => {
   });
 });
 
+function buildRegistry({ initialAuth, authAfterRefresh }: { initialAuth: boolean; authAfterRefresh: boolean }) {
+  let hasRunnableModels = initialAuth;
+  const refreshAuth = vi.fn((_harnessId?: AgentId) => { hasRunnableModels = authAfterRefresh; });
+  const refreshAuthForLogin = vi.fn((loginId: LoginIntegrationId) => {
+    for (const harnessId of harnessesForLoginIntegration(loginId)) refreshAuth(harnessId);
+  });
+  const agentRegistry = {
+    refreshAuth,
+    refreshAuthForLogin,
+    list: () => [{
+      id: "claude",
+      name: "Claude Code",
+      installed: true,
+      hasRunnableModels,
+      capabilities: {
+        models: ["sonnet"],
+        supportsReview: true,
+        supportsSteering: true,
+        supportsCompaction: true,
+        supportedPermissionModes: ["auto"],
+        skillInvocationPrefix: "/",
+      },
+    }],
+  } as unknown as AgentRegistry;
+  return { agentRegistry, refreshAuth, refreshAuthForLogin };
+}
+
 describe("markProviderAccountUnauthenticated", () => {
   it("marks the account auth_failed, refreshes registry auth, and broadcasts agent list", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-provider-unauth-"));
@@ -1470,29 +1497,7 @@ describe("markProviderAccountUnauthenticated", () => {
       const providerAccountManager = new ProviderAccountManager({ credentialsDir: tmp, credentialStore });
       const account = providerAccountManager.create("anthropic", "Work");
       providerAccountManager.setAccountStatus("anthropic", account.id, "ready");
-      let hasRunnableModels = true;
-      const refreshAuth = vi.fn((_harnessId?: AgentId) => { hasRunnableModels = false; });
-      const refreshAuthForLogin = vi.fn((loginId: LoginIntegrationId) => {
-        for (const harnessId of harnessesForLoginIntegration(loginId)) refreshAuth(harnessId);
-      });
-      const agentRegistry = {
-        refreshAuth,
-        refreshAuthForLogin,
-        list: () => [{
-          id: "claude",
-          name: "Claude Code",
-          installed: true,
-          hasRunnableModels,
-          capabilities: {
-            models: ["sonnet"],
-            supportsReview: true,
-            supportsSteering: true,
-            supportsCompaction: true,
-            supportedPermissionModes: ["auto"],
-            skillInvocationPrefix: "/",
-          },
-        }],
-      } as unknown as AgentRegistry;
+      const { agentRegistry, refreshAuth, refreshAuthForLogin } = buildRegistry({ initialAuth: true, authAfterRefresh: false });
       const events: { event: string; data: Record<string, unknown> }[] = [];
 
       markProviderAccountUnauthenticated({
@@ -1542,33 +1547,6 @@ describe("account status on an OpenCode Claude route (docs/340)", () => {
 });
 
 describe("markProviderAccountReauthenticated", () => {
-  function buildRegistry(initialAuth: boolean): { agentRegistry: AgentRegistry; refreshAuth: ReturnType<typeof vi.fn>; refreshAuthForLogin: ReturnType<typeof vi.fn>; getAuth: () => boolean } {
-    let hasRunnableModels = initialAuth;
-    const refreshAuth = vi.fn((_harnessId?: AgentId) => { hasRunnableModels = true; });
-    const refreshAuthForLogin = vi.fn((loginId: LoginIntegrationId) => {
-      for (const harnessId of harnessesForLoginIntegration(loginId)) refreshAuth(harnessId);
-    });
-    const agentRegistry = {
-      refreshAuth,
-      refreshAuthForLogin,
-      list: () => [{
-        id: "claude",
-        name: "Claude Code",
-        installed: true,
-        hasRunnableModels,
-        capabilities: {
-          models: ["sonnet"],
-          supportsReview: true,
-          supportsSteering: true,
-          supportsCompaction: true,
-          supportedPermissionModes: ["auto"],
-          skillInvocationPrefix: "/",
-        },
-      }],
-    } as unknown as AgentRegistry;
-    return { agentRegistry, refreshAuth, refreshAuthForLogin, getAuth: () => hasRunnableModels };
-  }
-
   it("flips a auth_failed account back to ready, refreshes registry auth, and broadcasts the agent list", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-provider-reauth-"));
     try {
@@ -1576,7 +1554,7 @@ describe("markProviderAccountReauthenticated", () => {
       const providerAccountManager = new ProviderAccountManager({ credentialsDir: tmp, credentialStore });
       const account = providerAccountManager.create("anthropic", "Work");
       providerAccountManager.setAccountStatus("anthropic", account.id, "auth_failed");
-      const { agentRegistry, refreshAuth, refreshAuthForLogin } = buildRegistry(false);
+      const { agentRegistry, refreshAuth, refreshAuthForLogin } = buildRegistry({ initialAuth: false, authAfterRefresh: true });
       const events: { event: string; data: Record<string, unknown> }[] = [];
 
       markProviderAccountReauthenticated({
@@ -1607,7 +1585,7 @@ describe("markProviderAccountReauthenticated", () => {
       const providerAccountManager = new ProviderAccountManager({ credentialsDir: tmp, credentialStore });
       const account = providerAccountManager.create("anthropic", "Work");
       providerAccountManager.setAccountStatus("anthropic", account.id, "ready");
-      const { agentRegistry, refreshAuth, refreshAuthForLogin } = buildRegistry(true);
+      const { agentRegistry, refreshAuth, refreshAuthForLogin } = buildRegistry({ initialAuth: true, authAfterRefresh: true });
       const events: { event: string; data: Record<string, unknown> }[] = [];
 
       markProviderAccountReauthenticated({
@@ -1628,6 +1606,22 @@ describe("markProviderAccountReauthenticated", () => {
   });
 });
 
+const CREATED_WORKER = { id: "cid-1", workerUrl: "http://172.20.0.9:9100", containerIp: "172.20.0.9", status: "running" };
+
+function makeCreateManager(overrides: Record<string, unknown>): SessionContainerManager {
+  return {
+    get: () => undefined,
+    teardownEpoch: () => 0,
+    destroy: async () => {},
+    preparePnpmStore: () => undefined,
+    prepareOverlaySpecs: async () => [],
+    buildConfigForWorkspace: (c: unknown) => c,
+    recordCreateError: () => {},
+    clearCreateError: () => {},
+    ...overrides,
+  } as unknown as SessionContainerManager;
+}
+
 describe("buildRunnerFactory — container ready after the runner was disposed", () => {
   const SESSION = "disposed-mid-create";
 
@@ -1643,21 +1637,14 @@ describe("buildRunnerFactory — container ready after the runner was disposed",
     let markSettled!: () => void;
     const createSettled = new Promise<void>((resolve) => { markSettled = resolve; });
 
-    const containerManager = {
-      get: () => undefined,
-      teardownEpoch: () => 0,
-      preparePnpmStore: () => undefined,
-      prepareOverlaySpecs: async () => [],
-      buildConfigForWorkspace: (c: unknown) => c,
-      recordCreateError: () => {},
+    const containerManager = makeCreateManager({
       clearCreateError: () => { markSettled(); },
-      destroy: async () => {},
       create: async () => {
         reachedCreate();
         await paused;
-        return { id: "cid-1", workerUrl: "http://172.20.0.9:9100", containerIp: "172.20.0.9", status: "running" };
+        return CREATED_WORKER;
       },
-    } as unknown as SessionContainerManager;
+    });
 
     const setWorkerUrl = vi.spyOn(ContainerSessionRunner.prototype, "setWorkerUrl")
       .mockImplementation(() => {});
@@ -1715,20 +1702,15 @@ describe("buildRunnerFactory — teardown during the create preflight", () => {
     let epoch = 0;
     let seenIntentEpoch: number | undefined;
 
-    const containerManager = {
-      get: () => undefined,
+    const containerManager = makeCreateManager({
       teardownEpoch: () => epoch,
       destroy: async () => { epoch += 1; },
-      preparePnpmStore: () => undefined,
       prepareOverlaySpecs: async () => { reachedPreflight(); await paused; return []; },
-      buildConfigForWorkspace: (c: unknown) => c,
-      recordCreateError: () => {},
-      clearCreateError: () => {},
       create: async (_config: unknown, opts?: { intentEpoch?: number }) => {
         seenIntentEpoch = opts?.intentEpoch;
-        return { id: "cid-1", workerUrl: "http://172.20.0.9:9100", containerIp: "172.20.0.9", status: "running" };
+        return CREATED_WORKER;
       },
-    } as unknown as SessionContainerManager;
+    });
 
     const setWorkerUrl = vi.spyOn(ContainerSessionRunner.prototype, "setWorkerUrl").mockImplementation(() => {});
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -1773,20 +1755,12 @@ describe("buildRunnerFactory — a scheduled run's notes folder (docs/324-schedu
     const notes = new ScheduleNotes(path.join(dir, "schedules"));
     if (opts.folder) notes.prepareRun("sched-1", "run-1", null);
     let seen: Record<string, unknown> | undefined;
-    const containerManager = {
-      get: () => undefined,
-      teardownEpoch: () => 0,
-      destroy: async () => {},
-      preparePnpmStore: () => undefined,
-      prepareOverlaySpecs: async () => [],
-      buildConfigForWorkspace: (c: Record<string, unknown>) => c,
-      recordCreateError: () => {},
-      clearCreateError: () => {},
+    const containerManager = makeCreateManager({
       create: async (config: Record<string, unknown>) => {
         seen = config;
-        return { id: "cid-1", workerUrl: "http://172.20.0.9:9100", containerIp: "172.20.0.9", status: "running" };
+        return CREATED_WORKER;
       },
-    } as unknown as SessionContainerManager;
+    });
     const setWorkerUrl = vi.spyOn(ContainerSessionRunner.prototype, "setWorkerUrl").mockImplementation(() => {});
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     try {

@@ -31,11 +31,11 @@ let repoStore: RepoStore;
 let sessionManager: SessionManager;
 let tmpDir: string;
 
-function makeCredentialedCheckout(name: string): string {
+function makeCheckout(name: string, origin = CREDENTIALED): string {
   const dir = path.join(tmpDir, name);
   fs.mkdirSync(dir, { recursive: true });
   execSync("git init -b main", { cwd: dir, stdio: "ignore" });
-  execFileSync("git", ["-C", dir, "remote", "add", "origin", CREDENTIALED], { stdio: "ignore" });
+  execFileSync("git", ["-C", dir, "remote", "add", "origin", origin], { stdio: "ignore" });
   return dir;
 }
 
@@ -109,7 +109,7 @@ describe("failInterruptedClones", () => {
 
 describe("runRemoteCredentialScrub", () => {
   it("rewrites the repo row, the session row and the checkout's own config", async () => {
-    const workspaceDir = makeCredentialedCheckout("ws");
+    const workspaceDir = makeCheckout("ws");
     seedLegacyRows("s1", workspaceDir);
 
     const result = await runRemoteCredentialScrub({ repoStore, sessionManager });
@@ -142,7 +142,7 @@ describe("runRemoteCredentialScrub", () => {
   });
 
   it("scrubs warm sessions, which are not in listAll", async () => {
-    const workspaceDir = makeCredentialedCheckout("warm-ws");
+    const workspaceDir = makeCheckout("warm-ws");
     sessionManager.track("warm-1", "Warm session", workspaceDir);
     sessionManager.setWarm("warm-1", true);
     dbManager.db.prepare("UPDATE sessions SET remote_url = ? WHERE id = ?").run(CREDENTIALED, "warm-1");
@@ -156,10 +156,7 @@ describe("runRemoteCredentialScrub", () => {
   });
 
   it("rewrites a credentialed push URL, and adds no pushurl where there was none", async () => {
-    const dir = path.join(tmpDir, "pushurl-ws");
-    fs.mkdirSync(dir, { recursive: true });
-    execSync("git init -b main", { cwd: dir, stdio: "ignore" });
-    execFileSync("git", ["-C", dir, "remote", "add", "origin", CLEAN], { stdio: "ignore" });
+    const dir = makeCheckout("pushurl-ws", CLEAN);
     execFileSync("git", ["-C", dir, "remote", "set-url", "--push", "origin", CREDENTIALED], { stdio: "ignore" });
     sessionManager.track("s1", "legacy", dir);
 
@@ -171,7 +168,7 @@ describe("runRemoteCredentialScrub", () => {
       execFileSync("git", ["-C", dir, "remote", "get-url", "--push", "origin"], { encoding: "utf-8" }).trim(),
     ).toBe(CLEAN);
 
-    const plain = makeCredentialedCheckout("plain-ws");
+    const plain = makeCheckout("plain-ws");
     sessionManager.track("s2", "legacy", plain);
     await runRemoteCredentialScrub({ repoStore, sessionManager });
     expect(fs.readFileSync(path.join(plain, ".git", "config"), "utf-8")).not.toContain("pushurl");
@@ -233,10 +230,7 @@ describe("runRemoteCredentialScrub", () => {
   });
 
   it("is a no-op on a clean installation and does not spawn git for it", async () => {
-    const dir = path.join(tmpDir, "clean");
-    fs.mkdirSync(dir, { recursive: true });
-    execSync("git init -b main", { cwd: dir, stdio: "ignore" });
-    execFileSync("git", ["-C", dir, "remote", "add", "origin", CLEAN], { stdio: "ignore" });
+    const dir = makeCheckout("clean", CLEAN);
     repoStore.add(CLEAN);
     sessionManager.track("s1", "clean", dir);
     sessionManager.setRemoteUrl("s1", CLEAN);

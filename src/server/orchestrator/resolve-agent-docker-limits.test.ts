@@ -22,13 +22,15 @@ const PIDS_LIMIT = 8192;
 const realReadFileSync = fs.readFileSync;
 
 // Stub cgroups too, so container limits cannot override the simulated host.
-function stubHost(totalMemBytes = 96 * GIB, cores = 16): void {
+function stubHost(totalMemBytes = 96 * GIB, cores = 16, cgroupMemoryMax?: string): void {
   vi.spyOn(os, "totalmem").mockReturnValue(totalMemBytes);
   vi.spyOn(os, "cpus").mockReturnValue(new Array(cores).fill({}) as ReturnType<typeof os.cpus>);
   vi.spyOn(fs, "readFileSync").mockImplementation(((p: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+    if (p === "/sys/fs/cgroup/memory.max" && cgroupMemoryMax !== undefined) return cgroupMemoryMax;
     if (typeof p === "string" && p.startsWith("/sys/fs/cgroup")) {
       throw new Error("ENOENT (stubbed: no cgroup limit)");
     }
+    if (cgroupMemoryMax !== undefined) throw new Error("unexpected read");
     return (realReadFileSync as (...a: unknown[]) => unknown)(p, ...rest);
   }) as typeof fs.readFileSync);
 }
@@ -109,26 +111,14 @@ describe("deriveSessionMemorySizing", () => {
   });
 
   it("prefers a cgroup limit set below host RAM", () => {
-    vi.spyOn(os, "totalmem").mockReturnValue(96 * GIB);
-    vi.spyOn(os, "cpus").mockReturnValue(new Array(16).fill({}) as ReturnType<typeof os.cpus>);
-    vi.spyOn(fs, "readFileSync").mockImplementation(((p: fs.PathOrFileDescriptor) => {
-      if (p === "/sys/fs/cgroup/memory.max") return `${8 * GIB}`;
-      if (typeof p === "string" && p.startsWith("/sys/fs/cgroup")) throw new Error("ENOENT");
-      throw new Error("unexpected read");
-    }) as unknown as typeof fs.readFileSync);
+    stubHost(96 * GIB, 16, `${8 * GIB}`);
     const s = deriveSessionMemorySizing();
     expect(s.hostMb).toBe(8192);
     expect(s.effectiveMb).toBe(4096);
   });
 
   it("ignores the cgroup v2 'max' unlimited sentinel", () => {
-    vi.spyOn(os, "totalmem").mockReturnValue(8 * GIB);
-    vi.spyOn(os, "cpus").mockReturnValue(new Array(4).fill({}) as ReturnType<typeof os.cpus>);
-    vi.spyOn(fs, "readFileSync").mockImplementation(((p: fs.PathOrFileDescriptor) => {
-      if (p === "/sys/fs/cgroup/memory.max") return "max";
-      if (typeof p === "string" && p.startsWith("/sys/fs/cgroup")) throw new Error("ENOENT");
-      throw new Error("unexpected read");
-    }) as unknown as typeof fs.readFileSync);
+    stubHost(8 * GIB, 4, "max");
     expect(deriveSessionMemorySizing().hostMb).toBe(8192);
   });
 });

@@ -86,9 +86,13 @@ function makeRunner(): SessionRunnerInterface & { emitMessage: ReturnType<typeof
   } as unknown as SessionRunnerInterface & { emitMessage: ReturnType<typeof vi.fn> };
 }
 
-function makeDeps(remoteUrl: string | undefined) {
+function containerRunner(workerUrl: string, sessionDir = tmpDir): ContainerSessionRunner {
+  return new ContainerSessionRunner({ sessionId: "s1", sessionDir, defaultAgentId: "claude", workerUrl });
+}
+
+function makeDeps(remoteUrl: string | undefined, workspaceDir = tmpDir) {
   const sessionManager = {
-    get: () => ({ workspaceDir: tmpDir, remoteUrl }),
+    get: () => ({ workspaceDir, remoteUrl }),
   } as unknown as SessionManager;
   return {
     sessionManager,
@@ -99,6 +103,23 @@ function makeDeps(remoteUrl: string | undefined) {
     composeNotConfigured: new Set<string>(),
     containerManager: null,
     serviceEnvDir: path.join(tmpDir, "..", "service-env"),
+  };
+}
+
+function makeFakeManager() {
+  return {
+    composeFile: "docker-compose.yml",
+    dockerSocket: false,
+    reconcile: vi.fn(async () => { /* no compose stack in tests */ }),
+    stop: vi.fn(async () => { /* no compose stack in tests */ }),
+    getServices: () => [],
+    startError: null as string | null,
+    updateComposeConfig: vi.fn(function (this: { composeFile: string; dockerSocket: boolean }, next: { file: string; dockerSocket: boolean }) {
+      const changed = next.file !== this.composeFile || next.dockerSocket !== this.dockerSocket;
+      this.composeFile = next.file;
+      this.dockerSocket = next.dockerSocket;
+      return changed;
+    }),
   };
 }
 
@@ -180,12 +201,7 @@ describe("setupServiceManager — activating a session with a pre-started warm s
     repoStore.setTrusted(REMOTE, true);
     fs.writeFileSync(path.join(tmpDir, "shipit.yaml"), "compose: docker-compose.yml\nagent:\n  install:\n    - npm ci\n");
     fs.writeFileSync(path.join(tmpDir, "docker-compose.yml"), "services:\n  web:\n    image: node:22\n");
-    const runner = new ContainerSessionRunner({
-      sessionId: "s1",
-      sessionDir: tmpDir,
-      defaultAgentId: "claude",
-      workerUrl: "http://127.0.0.1:1",
-    });
+    const runner = containerRunner("http://127.0.0.1:1");
     vi.spyOn(runner, "emitMessage").mockImplementation(() => undefined);
     vi.spyOn(runner, "setServiceManager").mockImplementation(() => undefined);
     vi.spyOn(runner, "runInstall").mockImplementation(async (_commands, opts) => {
@@ -233,12 +249,7 @@ describe("setupServiceManager — activating a session with a pre-started warm s
 describe("setupServiceManager — overlay publish gate", () => {
   function runnerWithInstall(): ContainerSessionRunner {
     fs.writeFileSync(path.join(tmpDir, "shipit.yaml"), "agent:\n  install:\n    - npm ci\n");
-    return new ContainerSessionRunner({
-      sessionId: "s1",
-      sessionDir: tmpDir,
-      defaultAgentId: "claude",
-      workerUrl: "http://127.0.0.1:1",
-    });
+    return containerRunner("http://127.0.0.1:1");
   }
 
   async function publishCallsFor(outcome: {
@@ -307,23 +318,6 @@ describe("setupServiceManager — overlay publish gate", () => {
 });
 
 describe("applyShipitConfigChange", () => {
-  function makeFakeManager() {
-    return {
-      composeFile: "docker-compose.yml",
-      dockerSocket: false,
-      reconcile: vi.fn(async () => { /* no compose stack in tests */ }),
-      stop: vi.fn(async () => { /* no compose stack in tests */ }),
-      getServices: () => [],
-      startError: null as string | null,
-      updateComposeConfig: vi.fn(function (this: { composeFile: string; dockerSocket: boolean }, next: { file: string; dockerSocket: boolean }) {
-        const changed = next.file !== this.composeFile || next.dockerSocket !== this.dockerSocket;
-        this.composeFile = next.file;
-        this.dockerSocket = next.dockerSocket;
-        return changed;
-      }),
-    };
-  }
-
   function writeConfig(yaml: string): void {
     fs.writeFileSync(path.join(tmpDir, "shipit.yaml"), yaml);
   }
@@ -495,10 +489,7 @@ describe("applyShipitConfigChange", () => {
       fs.mkdirSync(clone, { recursive: true });
       fs.writeFileSync(path.join(clone, "docker-compose.yml"), "services:\n  web:\n    image: node:22\n");
       fs.writeFileSync(path.join(clone, "shipit.yaml"), "compose: docker-compose.yml\n");
-      return {
-        ...makeDeps(""),
-        sessionManager: { get: () => ({ workspaceDir: clone, remoteUrl: undefined }) } as unknown as SessionManager,
-      };
+      return makeDeps(undefined, clone);
     }
 
     function heldResolution() {
@@ -954,12 +945,7 @@ describe("applyShipitConfigChange", () => {
 
   it("re-runs agent.install when the command list changes", () => {
     writeConfig("compose: docker-compose.yml\nagent:\n  install:\n    - npm ci\n    - npx prisma generate\n");
-    const runner = new ContainerSessionRunner({
-      sessionId: "s1",
-      sessionDir: tmpDir,
-      defaultAgentId: "claude",
-      workerUrl: "http://0.0.0.0:0",
-    });
+    const runner = containerRunner("http://0.0.0.0:0");
     runner.setDepReinstallInputs(["npm ci"], ["package-lock.json"]);
     const requestDepReinstall = vi.spyOn(runner, "requestDepReinstall").mockImplementation(() => { /* no worker */ });
 
@@ -972,12 +958,7 @@ describe("applyShipitConfigChange", () => {
 
   it("does not re-run agent.install when the command list is unchanged", () => {
     writeConfig("compose: docker-compose.yml\nagent:\n  install: npm ci\n");
-    const runner = new ContainerSessionRunner({
-      sessionId: "s1",
-      sessionDir: tmpDir,
-      defaultAgentId: "claude",
-      workerUrl: "http://0.0.0.0:0",
-    });
+    const runner = containerRunner("http://0.0.0.0:0");
     runner.setDepReinstallInputs(["npm ci"], ["package-lock.json"]);
     const requestDepReinstall = vi.spyOn(runner, "requestDepReinstall").mockImplementation(() => { /* no worker */ });
 
@@ -989,15 +970,6 @@ describe("applyShipitConfigChange", () => {
 });
 
 describe("applyShipitConfigChange — compose-removal is gated on a trustworthy read", () => {
-  function makeFakeManager() {
-    return {
-      reconcile: vi.fn(async () => { /* no compose stack in tests */ }),
-      stop: vi.fn(async () => { /* no compose stack in tests */ }),
-      startError: null as string | null,
-      updateComposeConfig: vi.fn(() => false),
-    };
-  }
-
   it("tears down when shipit.yaml is genuinely absent", () => {
     const runner = makeRunner();
     const deps = makeDeps("");
@@ -1053,13 +1025,7 @@ describe("setupServiceManager threads serviceEnvDir to the secrets resolver (pla
     const serviceEnvDir = path.join(tmpDir, "service-env");
 
     const runner = makeRunner();
-    const deps = {
-      ...makeDeps(""),
-      sessionManager: {
-        get: () => ({ workspaceDir: clone, remoteUrl: undefined }),
-      } as unknown as SessionManager,
-      serviceEnvDir,
-    };
+    const deps = { ...makeDeps(undefined, clone), serviceEnvDir };
 
     setupServiceManager(runner, deps);
 
@@ -1080,27 +1046,14 @@ describe("content-key reporting (install-content-key.ts)", () => {
   }
 
   function makeContainerRunner(clone: string): ContainerSessionRunner {
-    const runner = new ContainerSessionRunner({
-      sessionId: "s1",
-      sessionDir: clone,
-      defaultAgentId: "claude",
-      workerUrl: "http://0.0.0.0:0",
-    });
+    const runner = containerRunner("http://0.0.0.0:0", clone);
     vi.spyOn(runner, "requestDepReinstall").mockImplementation(() => { /* no worker */ });
     return runner;
   }
 
   function makeCloneDeps(clone: string) {
-    const deps = makeDeps("");
-    deps.sessionManager = {
-      get: () => ({ workspaceDir: clone, remoteUrl: undefined }),
-    } as unknown as SessionManager;
-    deps.serviceManagers.set("s1", {
-      reconcile: vi.fn(async () => { /* no compose stack in tests */ }),
-      stop: vi.fn(async () => { /* no compose stack in tests */ }),
-      startError: null,
-      updateComposeConfig: vi.fn(() => false),
-    } as unknown as ServiceManager);
+    const deps = makeDeps(undefined, clone);
+    deps.serviceManagers.set("s1", makeFakeManager() as unknown as ServiceManager);
     return deps;
   }
 
@@ -1146,10 +1099,7 @@ describe("content-key reporting (install-content-key.ts)", () => {
     );
     const runner = makeContainerRunner(clone);
     vi.spyOn(runner, "runInstall").mockResolvedValue({ ok: true });
-    const deps = makeDeps("");
-    deps.sessionManager = {
-      get: () => ({ workspaceDir: clone, remoteUrl: undefined }),
-    } as unknown as SessionManager;
+    const deps = makeDeps(undefined, clone);
 
     setupServiceManager(runner, deps);
 
