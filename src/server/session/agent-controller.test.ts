@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { AgentController } from "./agent-controller.js";
+import { AgentController, type AgentControllerDeps } from "./agent-controller.js";
 import { PermissionBroker } from "./permission-broker.js";
 import { McpConfigController } from "./mcp-config-controller.js";
 import {
@@ -12,7 +12,7 @@ import {
   resetNodeRuntimeForTests,
   startNodeRuntimeProvisioning,
 } from "./node-runtime.js";
-import type { AgentProcess, AgentRunParams } from "../shared/types.js";
+import type { AgentRunParams } from "../shared/types.js";
 import { applyModelList, exportModelList, getModel, serializeModelList } from "../shared/catalogue/index.js";
 import { claudeModelArg } from "../shared/spawn-routing.js";
 
@@ -32,6 +32,26 @@ class FakeAgent extends EventEmitter {
   writeMcpConfig(): Record<string, never> {
     return {};
   }
+}
+
+async function controllerApp(
+  workspaceDir: string,
+  agentFactory: (...args: Parameters<AgentControllerDeps["agentFactory"]>) => EventEmitter,
+  overrides: Partial<AgentControllerDeps> = {},
+): Promise<{ app: FastifyInstance; controller: AgentController }> {
+  const app = Fastify({ logger: false });
+  const controller = new AgentController({
+    agentFactory: agentFactory as unknown as AgentControllerDeps["agentFactory"],
+    workspaceDir,
+    broadcast: () => {},
+    permissionBroker: new PermissionBroker({ broadcast: () => {} }),
+    mcpConfig: new McpConfigController({ broadcast: () => {} }),
+    latestSseSeq: () => 0,
+    ...overrides,
+  });
+  controller.registerRoutes(app);
+  await app.ready();
+  return { app, controller };
 }
 
 describe("AgentController — Node pin notice on the first turn", () => {
@@ -62,21 +82,11 @@ describe("AgentController — Node pin notice on the first turn", () => {
     agents = [];
     resetNodeRuntimeForTests();
 
-    app = Fastify({ logger: false });
-    const controller = new AgentController({
-      agentFactory: () => {
-        const a = new FakeAgent();
-        agents.push(a);
-        return a as unknown as AgentProcess;
-      },
-      workspaceDir: workspace,
-      broadcast: () => {},
-      permissionBroker: new PermissionBroker({ broadcast: () => {} }),
-      mcpConfig: new McpConfigController({ broadcast: () => {} }),
-      latestSseSeq: () => 0,
-    });
-    controller.registerRoutes(app);
-    await app.ready();
+    ({ app } = await controllerApp(workspace, () => {
+      const a = new FakeAgent();
+      agents.push(a);
+      return a;
+    }));
   });
 
   afterEach(async () => {
@@ -103,21 +113,27 @@ describe("AgentController — Node pin notice on the first turn", () => {
     });
   }
 
-  it("holds a message sent during the runtime wait until the agent exists, instead of 400ing it", async () => {
-    fs.writeFileSync(path.join(workspace, ".nvmrc"), "22\n");
-    let releaseRuntime!: () => void;
-    const runtimeGate = new Promise<never>((_resolve, reject) => {
-      releaseRuntime = () => reject(new Error("offline"));
+  // Returns the call that ends the wait: the version list then fails as offline.
+  function provisionGatedRuntime(): () => void {
+    let release!: () => void;
+    const gate = new Promise<never>((_resolve, reject) => {
+      release = () => reject(new Error("offline"));
     });
+    fs.writeFileSync(path.join(workspace, ".nvmrc"), "22\n");
     startNodeRuntimeProvisioning({
       workspaceDir: workspace,
       cacheDir,
       deps: {
         currentVersion: () => "v24.15.0",
         probeDistHost: async () => ({ state: "reachable" }),
-        listRemoteVersions: () => runtimeGate,
+        listRemoteVersions: () => gate,
       },
     });
+    return release;
+  }
+
+  it("holds a message sent during the runtime wait until the agent exists, instead of 400ing it", async () => {
+    const releaseRuntime = provisionGatedRuntime();
 
     const start = app.inject({
       method: "POST",
@@ -150,35 +166,12 @@ describe("AgentController — Node pin notice on the first turn", () => {
   });
 
   it("refuses a message once the start outlasts the wait, and never applies it later", async () => {
-    let releaseRuntime!: () => void;
-    const runtimeGate = new Promise<never>((_resolve, reject) => {
-      releaseRuntime = () => reject(new Error("offline"));
-    });
-    fs.writeFileSync(path.join(workspace, ".nvmrc"), "22\n");
-    startNodeRuntimeProvisioning({
-      workspaceDir: workspace,
-      cacheDir,
-      deps: {
-        currentVersion: () => "v24.15.0",
-        probeDistHost: async () => ({ state: "reachable" }),
-        listRemoteVersions: () => runtimeGate,
-      },
-    });
-    const shortApp = Fastify({ logger: false });
-    new AgentController({
-      agentFactory: () => {
-        const a = new FakeAgent();
-        agents.push(a);
-        return a as unknown as AgentProcess;
-      },
-      workspaceDir: workspace,
-      broadcast: () => {},
-      permissionBroker: new PermissionBroker({ broadcast: () => {} }),
-      mcpConfig: new McpConfigController({ broadcast: () => {} }),
-      latestSseSeq: () => 0,
-      messageStartWaitMs: 10,
-    }).registerRoutes(shortApp);
-    await shortApp.ready();
+    const releaseRuntime = provisionGatedRuntime();
+    const { app: shortApp } = await controllerApp(workspace, () => {
+      const a = new FakeAgent();
+      agents.push(a);
+      return a;
+    }, { messageStartWaitMs: 10 });
     try {
       const start = shortApp.inject({
         method: "POST",
@@ -298,20 +291,11 @@ describe("AgentController — /agent/spawn requires a model (docs/261)", () => {
   beforeEach(async () => {
     workspace = fs.mkdtempSync(path.join(os.tmpdir(), "ac-spawn-"));
     spawned = [];
-    app = Fastify({ logger: false });
-    new AgentController({
-      agentFactory: () => {
-        const a = new FakeAgent();
-        spawned.push(a);
-        return a as unknown as AgentProcess;
-      },
-      workspaceDir: workspace,
-      broadcast: () => {},
-      permissionBroker: new PermissionBroker({ broadcast: () => {} }),
-      mcpConfig: new McpConfigController({ broadcast: () => {} }),
-      latestSseSeq: () => 0,
-    }).registerRoutes(app);
-    await app.ready();
+    ({ app } = await controllerApp(workspace, () => {
+      const a = new FakeAgent();
+      spawned.push(a);
+      return a;
+    }));
   });
 
   afterEach(async () => {
@@ -416,16 +400,7 @@ describe("AgentController — /agent/spawn says why a run failed", () => {
   beforeEach(async () => {
     workspace = fs.mkdtempSync(path.join(os.tmpdir(), "ac-spawn-fail-"));
     ending = "exit";
-    app = Fastify({ logger: false });
-    new AgentController({
-      agentFactory: () => new EndingAgent(ending) as unknown as AgentProcess,
-      workspaceDir: workspace,
-      broadcast: () => {},
-      permissionBroker: new PermissionBroker({ broadcast: () => {} }),
-      mcpConfig: new McpConfigController({ broadcast: () => {} }),
-      latestSseSeq: () => 0,
-    }).registerRoutes(app);
-    await app.ready();
+    ({ app } = await controllerApp(workspace, () => new EndingAgent(ending)));
   });
 
   afterEach(async () => {
@@ -508,21 +483,11 @@ describe("AgentController — the primary's lifecycle does not end a spawn (docs
   beforeEach(async () => {
     workspace = fs.mkdtempSync(path.join(os.tmpdir(), "ac-life-"));
     agents = [];
-    app = Fastify({ logger: false });
-    controller = new AgentController({
-      agentFactory: () => {
-        const a = new SpawnAgent();
-        agents.push(a);
-        return a as unknown as AgentProcess;
-      },
-      workspaceDir: workspace,
-      broadcast: () => {},
-      permissionBroker: new PermissionBroker({ broadcast: () => {} }),
-      mcpConfig: new McpConfigController({ broadcast: () => {} }),
-      latestSseSeq: () => 0,
-    });
-    controller.registerRoutes(app);
-    await app.ready();
+    ({ app, controller } = await controllerApp(workspace, () => {
+      const a = new SpawnAgent();
+      agents.push(a);
+      return a;
+    }));
   });
 
   afterEach(async () => {
@@ -667,24 +632,17 @@ describe("AgentController — /agent/status publishes worker-side liveness", () 
     orchestratorStreams = 1;
     unheardTurns = 0;
     resetNodeRuntimeForTests();
-    app = Fastify({ logger: false });
-    controller = new AgentController({
-      agentFactory: (agentId) => {
-        const a = new FakeAgent();
-        a.agentId = agentId === "codex" ? "codex" : "claude";
-        agents.push(a);
-        return a as unknown as AgentProcess;
-      },
-      workspaceDir: workspace,
+    ({ app, controller } = await controllerApp(workspace, (agentId) => {
+      const a = new FakeAgent();
+      a.agentId = agentId === "codex" ? "codex" : "claude";
+      agents.push(a);
+      return a;
+    }, {
       broadcast: () => { sseSeq += 1; },
-      permissionBroker: new PermissionBroker({ broadcast: () => {} }),
-      mcpConfig: new McpConfigController({ broadcast: () => {} }),
       latestSseSeq: () => sseSeq,
       sseClientCount: () => orchestratorStreams,
       onUnheardTurn: () => { unheardTurns += 1; },
-    });
-    controller.registerRoutes(app);
-    await app.ready();
+    }));
   });
 
   afterEach(async () => {
@@ -833,17 +791,7 @@ describe("AgentController — /agent/status publishes worker-side liveness", () 
 
   it("reports terminal and install liveness from the controllers that own them", async () => {
     const live = { terminalActive: true, installRunning: true };
-    const app2 = Fastify({ logger: false });
-    new AgentController({
-      agentFactory: () => new FakeAgent() as unknown as AgentProcess,
-      workspaceDir: workspace,
-      broadcast: () => {},
-      permissionBroker: new PermissionBroker({ broadcast: () => {} }),
-      mcpConfig: new McpConfigController({ broadcast: () => {} }),
-      latestSseSeq: () => 0,
-      otherWorkerLiveness: () => live,
-    }).registerRoutes(app2);
-    await app2.ready();
+    const { app: app2 } = await controllerApp(workspace, () => new FakeAgent(), { otherWorkerLiveness: () => live });
     try {
       const res = await app2.inject({ method: "GET", url: "/agent/status" });
       expect(res.json()).toMatchObject({ terminalActive: true, installRunning: true });
@@ -899,21 +847,11 @@ describe("AgentController — a permission request the agent stopped waiting for
     brokerEvents = [];
     resetNodeRuntimeForTests();
     broker = new PermissionBroker({ broadcast: (e) => brokerEvents.push(e) });
-    app = Fastify({ logger: false });
-    controller = new AgentController({
-      agentFactory: () => {
-        const a = new FakeAgent();
-        agents.push(a);
-        return a as unknown as AgentProcess;
-      },
-      workspaceDir: workspace,
-      broadcast: () => {},
-      permissionBroker: broker,
-      mcpConfig: new McpConfigController({ broadcast: () => {} }),
-      latestSseSeq: () => 0,
-    });
-    controller.registerRoutes(app);
-    await app.ready();
+    ({ app, controller } = await controllerApp(workspace, () => {
+      const a = new FakeAgent();
+      agents.push(a);
+      return a;
+    }, { permissionBroker: broker }));
   });
 
   afterEach(async () => {
@@ -1062,20 +1000,11 @@ describe("AgentController — the orchestrator's model list (docs/318)", () => {
     workspace = fs.mkdtempSync(path.join(os.tmpdir(), "ac-ml-"));
     agents = [];
     resetNodeRuntimeForTests();
-    app = Fastify({ logger: false });
-    new AgentController({
-      agentFactory: () => {
-        const agent = new FakeAgent();
-        agents.push(agent);
-        return agent as unknown as AgentProcess;
-      },
-      workspaceDir: workspace,
-      broadcast: () => {},
-      permissionBroker: new PermissionBroker({ broadcast: () => {} }),
-      mcpConfig: new McpConfigController({ broadcast: () => {} }),
-      latestSseSeq: () => 0,
-    }).registerRoutes(app);
-    await app.ready();
+    ({ app } = await controllerApp(workspace, () => {
+      const agent = new FakeAgent();
+      agents.push(agent);
+      return agent;
+    }));
   });
 
   afterEach(async () => {
@@ -1122,19 +1051,10 @@ describe("AgentController — a turn that ends inside run()", () => {
   beforeEach(async () => {
     workspace = fs.mkdtempSync(path.join(os.tmpdir(), "ac-ends-in-run-"));
     resetNodeRuntimeForTests();
-    app = Fastify({ logger: false });
-    new AgentController({
-      agentFactory: () => {
-        agent = new EndsInRunAgent();
-        return agent as unknown as AgentProcess;
-      },
-      workspaceDir: workspace,
-      broadcast: () => {},
-      permissionBroker: new PermissionBroker({ broadcast: () => {} }),
-      mcpConfig: new McpConfigController({ broadcast: () => {} }),
-      latestSseSeq: () => 0,
-    }).registerRoutes(app);
-    await app.ready();
+    ({ app } = await controllerApp(workspace, () => {
+      agent = new EndsInRunAgent();
+      return agent;
+    }));
   });
 
   afterEach(async () => {
@@ -1181,19 +1101,10 @@ describe("AgentController — /agent/service-mcp (docs/327)", () => {
     makeAgent = () => new LiveAgent();
     const mcpConfig = new McpConfigController({ broadcast: () => {} });
     mcpConfig.serviceProxyPaths = () => proxy;
-    app = Fastify({ logger: false });
-    new AgentController({
-      agentFactory: () => {
-        agent = makeAgent();
-        return agent as unknown as AgentProcess;
-      },
-      workspaceDir: workspace,
-      broadcast: () => {},
-      permissionBroker: new PermissionBroker({ broadcast: () => {} }),
-      mcpConfig,
-      latestSseSeq: () => 0,
-    }).registerRoutes(app);
-    await app.ready();
+    ({ app } = await controllerApp(workspace, () => {
+      agent = makeAgent();
+      return agent;
+    }, { mcpConfig }));
   });
 
   afterEach(async () => {

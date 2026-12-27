@@ -2,67 +2,7 @@ import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { runShim, type ShimIO } from "./shipit.js";
-
-interface RecordedCall {
-  method: "GET" | "POST" | "PATCH";
-  path: string;
-}
-
-interface MockResponse {
-  status: number;
-  body: Record<string, unknown>;
-}
-
-function makeRunner() {
-  let stdout = "";
-  let stderr = "";
-  let exitCode: number | null = null;
-  const calls: RecordedCall[] = [];
-  /** Request bodies, kept beside `calls` so the existing shape assertions stand. */
-  const bodies: unknown[] = [];
-
-  const io: ShimIO = {
-    stdout: (text) => { stdout += text; },
-    stderr: (text) => { stderr += text; },
-    exit: (code) => {
-      exitCode = code;
-      throw new Error("__shim_exit__");
-    },
-  };
-
-  async function run(
-    argv: string[],
-    responses: Record<string, MockResponse> = {},
-  ): Promise<{
-    stdout: string;
-    stderr: string;
-    exitCode: number | null;
-    calls: RecordedCall[];
-    bodies: unknown[];
-  }> {
-    stdout = "";
-    stderr = "";
-    exitCode = null;
-    calls.length = 0;
-    bodies.length = 0;
-
-    const fakeCall = async (method: "GET" | "POST" | "PATCH", path: string, body?: unknown) => {
-      calls.push({ method, path });
-      bodies.push(body);
-      return responses[`${method} ${path.split("?")[0]}`] ?? { status: 200, body: {} };
-    };
-
-    try {
-      await runShim(argv, io, {}, fakeCall as never);
-    } catch (err) {
-      if (err instanceof Error && err.message !== "__shim_exit__") throw err;
-    }
-    return { stdout, stderr, exitCode, calls: [...calls], bodies: [...bodies] };
-  }
-
-  return { run };
-}
+import { makeRunner, type MockResponse } from "./shim-test-helpers.js";
 
 const LIST: MockResponse = {
   status: 200,
@@ -557,7 +497,7 @@ describe("shipit settings propose", () => {
     );
 
     expect(res.exitCode).toBe(0);
-    expect(res.calls).toEqual([{ method: "POST", path: "/agent-ops/settings/propose" }]);
+    expect(res.calls).toMatchObject([{ method: "POST", path: "/agent-ops/settings/propose" }]);
     // What the agent is told back: the change, and that nothing has moved.
     expect(res.stdout).toContain("off → on");
     expect(res.stdout).toContain("set-7f3a");
@@ -609,7 +549,7 @@ describe("shipit settings propose", () => {
       );
 
       expect(res.exitCode).toBe(0);
-      expect(res.bodies[0]).toMatchObject({ key: "instructions.userInstructions", valueText: prose });
+      expect(res.calls[0].body).toMatchObject({ key: "instructions.userInstructions", valueText: prose });
     } finally {
       fs.rmSync(file, { force: true });
     }
@@ -628,7 +568,7 @@ describe("shipit settings propose", () => {
       );
 
       expect(res.exitCode).toBe(0);
-      expect(res.bodies[0]).toMatchObject({ key: "roles", operation: "add", item: "deep-dive", valueText: body });
+      expect(res.calls[0].body).toMatchObject({ key: "roles", operation: "add", item: "deep-dive", valueText: body });
     } finally {
       fs.rmSync(file, { force: true });
     }

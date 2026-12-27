@@ -2,25 +2,12 @@ import { describe, it, expect } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { runShim } from "./shipit.js";
-import type { ShimIO } from "./shim-common.js";
-
-interface Recorded { method: string; path: string; body: unknown }
-interface Response { status: number; body: Record<string, unknown> }
+import { captureShim, type MockResponse, type RecordedCall } from "./shim-test-helpers.js";
 
 // Sequenced per route, so a retry can be answered differently from the first attempt.
-function makeRunner(script: Record<string, Response[]>) {
-  const calls: Recorded[] = [];
-  let stdout = "";
-  let stderr = "";
-  let exitCode: number | null = null;
+function makeRunner(script: Record<string, MockResponse[]>) {
+  const calls: RecordedCall[] = [];
   let slept = 0;
-
-  const io: ShimIO = {
-    stdout: (t) => { stdout += t; },
-    stderr: (t) => { stderr += t; },
-    exit: (code) => { exitCode = code; throw new Error("__shim_exit__"); },
-  };
 
   const call = async (method: string, p: string, body: unknown) => {
     const key = `${method} ${p.split("?")[0]}`;
@@ -31,12 +18,8 @@ function makeRunner(script: Record<string, Response[]>) {
   };
 
   async function run(argv: string[]) {
-    try {
-      await runShim(argv, io, {}, call as never, { sleep: async (ms) => { slept += ms; } });
-    } catch (err) {
-      if (err instanceof Error && err.message !== "__shim_exit__") throw err;
-    }
-    return { stdout, stderr, exitCode, calls, slept };
+    const result = await captureShim(argv, call, { sleep: async (ms) => { slept += ms; } });
+    return { ...result, calls, slept };
   }
 
   return { run };
@@ -50,7 +33,7 @@ async function promptFile(text: string): Promise<string> {
 }
 
 const CREATE = "POST /agent-ops/session/create";
-const OK: Response = {
+const OK: MockResponse = {
   status: 200,
   body: { sessionId: "ses_1", branch: "shipit/x", status: "running", session: {} },
 };
@@ -59,7 +42,7 @@ function createArgs(pf: string, extra: string[] = []): string[] {
   return ["session", "create", "--prompt-file", pf, "--title", "Port API", ...extra];
 }
 
-function keyOf(calls: Recorded[], index: number): unknown {
+function keyOf(calls: RecordedCall[], index: number): unknown {
   return (calls[index].body as Record<string, unknown>).idempotencyKey;
 }
 

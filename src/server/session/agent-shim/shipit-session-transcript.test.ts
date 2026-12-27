@@ -1,36 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { runShim, type ShimIO } from "./shipit.js";
+import { makeRunner } from "./shim-test-helpers.js";
 import { UNTRUSTED_OPEN_MARKER, UNTRUSTED_CLOSE_MARKER } from "../../shared/untrusted-input.js";
 
-interface MockResponse {
-  status: number;
-  body: Record<string, unknown>;
-}
-
-async function run(argv: string[], responses: Record<string, MockResponse> = {}) {
-  let stdout = "";
-  let stderr = "";
-  let exitCode: number | null = null;
-  const calls: { method: string; path: string }[] = [];
-  const io: ShimIO = {
-    stdout: (text) => { stdout += text; },
-    stderr: (text) => { stderr += text; },
-    exit: (code) => {
-      exitCode = code;
-      throw new Error("__shim_exit__");
-    },
-  };
-  const fakeCall = async (method: string, callPath: string) => {
-    calls.push({ method, path: callPath });
-    return responses[`${method} ${callPath.split("?")[0]}`] ?? { status: 200, body: {} };
-  };
-  try {
-    await runShim(argv, io, {}, fakeCall as never);
-  } catch (err) {
-    if (err instanceof Error && err.message !== "__shim_exit__") throw err;
-  }
-  return { stdout, stderr, exitCode, calls };
-}
+const { run } = makeRunner();
 
 const TRANSCRIPT_ROUTE = "GET /agent-ops/session/host-session-transcript";
 

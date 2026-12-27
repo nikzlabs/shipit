@@ -23,7 +23,7 @@ import {
   whenNodeRuntimeReady,
   type ProvisionDeps,
 } from "./node-runtime.js";
-import { parseVersion, type NodeVersion } from "../shared/node-pin.js";
+import { formatVersion, parseVersion, type NodeVersion } from "../shared/node-pin.js";
 
 const ARCH = distArch() ?? "x64";
 
@@ -53,8 +53,8 @@ describe("node-runtime provisioning", () => {
       probeDistHost: async () => ({ state: "reachable" }),
       listRemoteVersions: async () => [v("18.20.4"), v("20.19.0"), v("22.9.0"), v("22.20.1"), v("24.15.0")],
       install: async (version, dir) => {
-        installed.push(`${version.major}.${version.minor}.${version.patch}`);
-        return seedCached(dir, `${version.major}.${version.minor}.${version.patch}`);
+        installed.push(formatVersion(version));
+        return seedCached(dir, formatVersion(version));
       },
       ...overrides,
     };
@@ -240,7 +240,7 @@ describe("a network that is not ready at worker boot", () => {
         currentVersion: () => "v24.15.0",
         probeDistHost: async () => ({ state: "reachable" }),
         listRemoteVersions: async () => [v("22.20.1")],
-        install: async (version, dir) => seedCached(dir, `${version.major}.${version.minor}.${version.patch}`),
+        install: async (version, dir) => seedCached(dir, formatVersion(version)),
         ...overrides,
       },
     });
@@ -448,8 +448,8 @@ describe("login-shell PATH handoff", () => {
   let stateDir: string;
   let originalPath: string | undefined;
 
-  const fakeInstall = async (version: { major: number; minor: number; patch: number }, dir: string) =>
-    seedCached(dir, `${version.major}.${version.minor}.${version.patch}`);
+  const fakeInstall = async (version: NodeVersion, dir: string) =>
+    seedCached(dir, formatVersion(version));
 
   beforeEach(() => {
     workspace = fs.mkdtempSync(path.join(os.tmpdir(), "node-rt-hw-"));
@@ -673,9 +673,7 @@ describe("listCachedVersions", () => {
   });
 
   it("finds a complete toolchain", () => {
-    const dir = path.join(cacheDir, installDirName(v("22.20.1"), ARCH), "bin");
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "node"), "");
+    seedCached(cacheDir, "22.20.1");
     expect(listCachedVersions(cacheDir, ARCH)).toEqual([v("22.20.1")]);
   });
 });
