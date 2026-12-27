@@ -40,7 +40,7 @@ import type { SshHostKeyCard, SshHostPublic } from "../../shared/types.js";
 export interface SshServiceDeps {
   credentialStore: Pick<
     CredentialStore,
-    "listSshHosts" | "getSshHostSigningKey" | "recordSshHostKey"
+    "listSshHosts" | "getSshHostSigningKey" | "recordSshHostKey" | "transact"
   >;
   sessionManager: Pick<SessionManager, "get">;
   runnerRegistry?: Pick<SessionRunnerRegistry, "get">;
@@ -477,10 +477,10 @@ export async function signSshRequest(
           `ShipIt could not observe that host key at ${host.address}:${String(host.port)}, so it will not record it.`,
         );
       }
-      if (deps.credentialStore.recordSshHostKey(host.id, bind.hostKeyBlob, {
-        fingerprint: seenFingerprint,
-        keyType,
-      })) {
+      const { value: recorded, outcome } = deps.credentialStore.transact(() =>
+        deps.credentialStore.recordSshHostKey(host.id, bind.hostKeyBlob, { fingerprint: seenFingerprint, keyType }));
+      // Not saved: this signature stands on the scan, and the next connection records the key.
+      if (recorded && outcome.status === "applied") {
         emitHostKeyCard(deps, sessionId, {
           cardId: `ssh-host-key-${randomUUID()}`,
           hostId: host.id,

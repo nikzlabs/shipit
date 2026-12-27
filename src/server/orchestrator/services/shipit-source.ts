@@ -61,7 +61,9 @@ const REDACTED_PATTERNS: RegExp[] = [
 ];
 
 export function isRedactedSourcePath(path: string): boolean {
-  return REDACTED_PATTERNS.some((re) => re.test(path));
+  // Git prints a path that has special characters in quotes.
+  const name = path.replace(/^"(.*)"$/, "$1");
+  return REDACTED_PATTERNS.some((re) => re.test(name));
 }
 
 function normalizeRepoPath(raw: string): string {
@@ -477,12 +479,16 @@ export async function showShipitSource(
   return { ref: commit, path, ...limitBytes(filterRedactedDiff(stdout), MAX_SHOW_BYTES) };
 }
 
-/** Git quotes a path that has special characters. Null when the header names no path that can be read. */
-function diffHeaderPaths(chunk: string): string[] | null {
-  const header = chunk.split("\n", 1)[0];
-  const m = /^diff --git "?a\/(.+?)"? "?b\/(.+?)"?\s*$/.exec(header)
-    ?? /^diff --(?:cc|combined) "?(.+?)"?\s*$/.exec(header);
-  return m ? m.slice(1) : null;
+/** Also true for a header with no path that can be read. */
+function isRedactedDiff(chunk: string): boolean {
+  const header = chunk.split("\n", 1)[0].replaceAll('"', "").trimEnd();
+  const merged = /^diff --(?:cc|combined) (.+)$/.exec(header);
+  if (merged) return isRedactedSourcePath(merged[1]);
+  const parts = /^diff --git a\/(.+)$/.exec(header)?.[1].split(" b/") ?? [];
+  if (parts.length < 2) return true;
+  // A path can hold the separator itself, so each place where the two paths can meet counts.
+  return parts.slice(1).some((_, i) =>
+    isRedactedSourcePath(parts.slice(0, i + 1).join(" b/")) || isRedactedSourcePath(parts.slice(i + 1).join(" b/")));
 }
 
 export function filterRedactedDiff(showOut: string): string {
@@ -491,12 +497,9 @@ export function filterRedactedDiff(showOut: string): string {
   const kept: string[] = [];
   let hidden = 0;
   for (const chunk of chunks) {
-    if (chunk.startsWith("diff --")) {
-      const paths = diffHeaderPaths(chunk);
-      if (!paths || paths.some(isRedactedSourcePath)) {
-        hidden++;
-        continue;
-      }
+    if (chunk.startsWith("diff --") && isRedactedDiff(chunk)) {
+      hidden++;
+      continue;
     }
     kept.push(chunk);
   }

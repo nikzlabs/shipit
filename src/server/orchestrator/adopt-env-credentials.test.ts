@@ -5,6 +5,7 @@ import path from "node:path";
 import { CredentialStore } from "./credential-store.js";
 import { adoptEnvCredentials } from "./adopt-env-credentials.js";
 import { deleteCredentialRoute } from "./services/credential-routes.js";
+import { clearApiKey } from "./services/settings.js";
 
 let dir: string;
 let store: CredentialStore;
@@ -96,6 +97,16 @@ describe("adoptEnvCredentials", () => {
 
       expect(result.adopted).toEqual([]);
       expect(next.getCredentialRoute("claude-api-key")).toBeUndefined();
+    });
+
+    it("does not re-import the Anthropic key after a sign-out", () => {
+      const env = { ANTHROPIC_API_KEY: "sk-first" };
+      vi.stubEnv("ANTHROPIC_API_KEY", env.ANTHROPIC_API_KEY);
+      adoptEnvCredentials(store, env);
+      clearApiKey(store);
+      vi.unstubAllEnvs();
+
+      expect(adoptEnvCredentials(reboot(), env)).toMatchObject({ adopted: [], suppressed: ["ANTHROPIC_API_KEY"] });
     });
 
     it("keeps the row when the removal itself could not be recorded", () => {

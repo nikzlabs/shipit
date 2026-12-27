@@ -168,7 +168,7 @@ describe("searchShipitSource", () => {
   it("parses git grep output and skips redacted files", async () => {
     const grepOut =
       `${BUILD_SHA}:src/a.ts:12:const Foo = 1\n` +
-      `${BUILD_SHA}:.env:3:SECRET=Foo\n`;
+      `${BUILD_SHA}:.env:3:SECRET=Foo\n${BUILD_SHA}:"caf\\303\\251/.env":3:SECRET=Foo\n`;
     const result = await searchShipitSource("Foo", undefined, depsWithBuildId({
       ...base,
       [`grep -n -I -e Foo ${BUILD_SHA}`]: grepOut,
@@ -345,6 +345,7 @@ describe("filterRedactedDiff", () => {
     ["a merge commit", "diff --cc deploy/.env"],
     ["a renamed file", "diff --git a/deploy/.env b/deploy/settings.txt"],
     ["a quoted path", String.raw`diff --git "a/caf\303\251/.env" "b/caf\303\251/.env"`],
+    ["a rename whose old path holds the separator", "diff --git a/old b/deploy/.env b/docs.txt"],
     ["a header with no readable path", "diff --git x"],
   ])("drops the redacted section of %s", (_label, header) => {
     const out = filterRedactedDiff(`commit X\n\n${header}\n+HIDDEN=1\ndiff --cc src/ok.ts\n++ok\n`);

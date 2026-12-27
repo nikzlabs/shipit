@@ -10,7 +10,7 @@ import { credentialModeKey, DEFAULT_FAILOVER_CUTOFF, DEFAULT_SELECTION_MODE, par
 import { allHarnesses, allServices, modelListField, credentialModeForStorageEnv, getMode, getModel, getService, loginIntegrationForService, nativeServiceForHarness } from "../../shared/catalogue/index.js";
 import { backgroundWorkOptions, firstEligibleNonTurnSelection, resolveNonTurnModel, runnerForNonTurnSelection } from "../non-turn-model.js";
 import { listConfiguredCredentials } from "../service-routing.js";
-import { listCredentialRoutes, upsertSingleStringCredential } from "./credential-routes.js";
+import { deleteCredentialRoute, listCredentialRoutes, upsertSingleStringCredential } from "./credential-routes.js";
 import { setGitIdentity as writeGitIdentity } from "../git-config.js";
 import { buildAgentSystemInstructions } from "../agent-instructions.js";
 import { combineOutcomes, GLOBAL_SETTINGS } from "../../shared/settings-catalogue/index.js";
@@ -620,12 +620,9 @@ export function setApiKey(credentialStore: CredentialStore, key: string): void {
 }
 
 export function clearApiKey(credentialStore: CredentialStore): void {
-  const { outcome } = credentialStore.transact(() => {
-    for (const route of credentialStore.listCredentialRoutes("anthropic", "key")) {
-      if (route.via === "string") credentialStore.deleteCredentialRoute(route.id);
-    }
-  });
-  requireSaved(outcome);
+  for (const route of credentialStore.listCredentialRoutes("anthropic", "key")) {
+    if (route.via === "string") deleteCredentialRoute(credentialStore, route.id);
+  }
   delete process.env.ANTHROPIC_API_KEY;
 }
 
