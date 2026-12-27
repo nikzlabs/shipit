@@ -378,11 +378,11 @@ export async function enableAutoMerge(
   if (graphqlData.errors) {
     const errMsg = graphqlData.errors[0]?.message ?? "Unknown error";
     const lower = errMsg.toLowerCase();
-    if (lower.includes("auto-merge") || lower.includes("not allowed")) {
+    if (/auto[- ]?merge is not allowed/.test(lower)) {
       return { success: false, message: "“Allow auto-merge” is turned off for this repository. Enable it on GitHub, under the repository's Settings → General → Pull Requests." };
     }
-    if (lower.includes("clean status") || lower.includes("not in")) {
-      return { success: false, message: "No branch protection rule requires a status check or review on the base branch, so there's nothing for auto-merge to wait on. Add a required check to the rule (or ruleset)." };
+    if (lower.includes("clean status")) {
+      return { success: false, message: "GitHub requires nothing more before this pull request can merge, so its auto-merge has nothing to wait on. To make it wait, add a required check to the base branch's protection rule (or ruleset)." };
     }
     return { success: false, message: errMsg };
   }

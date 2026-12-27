@@ -5,6 +5,7 @@ import type { SubscriptionLimits, SubscriptionLimitsWindow } from "../../../shar
 export interface CodexLimitsDeps {
   codexAuthManager: Pick<CodexAuthManager, "getAccessToken">;
   now?: () => number;
+  credentialDirForRoute?: (routeId: string) => string | undefined;
 }
 
 export class CodexLimitsProvider implements LimitsProvider {
@@ -12,6 +13,7 @@ export class CodexLimitsProvider implements LimitsProvider {
   readonly billingMode = "sub" as const;
   private codexAuthManager: Pick<CodexAuthManager, "getAccessToken">;
   private now: () => number;
+  private credentialDirForRoute: ((routeId: string) => string | undefined) | undefined;
   private latest = new Map<string, {
     session: SubscriptionLimitsWindow | null;
     weekly: SubscriptionLimitsWindow | null;
@@ -21,6 +23,7 @@ export class CodexLimitsProvider implements LimitsProvider {
   constructor(deps: CodexLimitsDeps) {
     this.codexAuthManager = deps.codexAuthManager;
     this.now = deps.now ?? (() => Date.now());
+    this.credentialDirForRoute = deps.credentialDirForRoute;
   }
 
   setRateLimits(
@@ -49,7 +52,7 @@ export class CodexLimitsProvider implements LimitsProvider {
     const latest = this.latest.get(routeId);
     if (!latest) return null;
     let plan: string | null = null;
-    const tokenResult = await this.codexAuthManager.getAccessToken();
+    const tokenResult = await this.codexAuthManager.getAccessToken(this.credentialDirForRoute?.(routeId));
     if (tokenResult.token !== null) {
       plan = tokenResult.plan;
     }

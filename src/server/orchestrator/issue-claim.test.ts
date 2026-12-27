@@ -39,6 +39,7 @@ function makeTracker() {
   const github = {
     assignees: [] as string[],
     state: "open",
+    stateReason: null as string | null,
     comments: [] as string[],
     dropAssignments: false,
     failComments: false,
@@ -67,6 +68,7 @@ function makeTracker() {
     title: REF.title,
     html_url: REF.url,
     state: github.state,
+    state_reason: github.stateReason,
     labels: [],
     body: "",
     assignee: github.assignees[0] ? { login: github.assignees[0] } : null,
@@ -130,7 +132,10 @@ function makeTracker() {
     }
     if (method === "PATCH") {
       if (body.assignees) github.assignees = body.assignees as string[];
-      if (body.state) github.state = body.state as string;
+      if (body.state) {
+        github.state = body.state as string;
+        github.stateReason = (body.state_reason as string | undefined) ?? null;
+      }
     }
     return json(githubIssue());
   }) as unknown as typeof fetch;
@@ -234,6 +239,14 @@ describe("an issue taken by a session (docs/349-start-session-assigns-issue)", (
     expect(tracker.github.comments[1]).toMatch(/^Agent: .*stopped before the work was done\.$/);
     expect(notices()).toEqual([result.message]);
     await expect(giveBackSessionIssue(deps, "s1")).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it("closes an issue as not planned again when that is what the start had reopened", async () => {
+    Object.assign(tracker.github, { state: "closed", stateReason: "not_planned" });
+    await markIssueStartedFromSeed(deps, "s1", REF);
+    expect(tracker.github).toMatchObject({ state: "open", stateReason: null });
+    await giveBackSessionIssue(deps, "s1");
+    expect(tracker.github).toMatchObject({ state: "closed", stateReason: "not_planned" });
   });
 
   it("does not offer or change an issue that was closed or reassigned in the meantime", async () => {

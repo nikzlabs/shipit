@@ -59,6 +59,13 @@ describe("workflowAutoPublishesOnMerge (pure)", () => {
     expect(workflowAutoPublishesOnMerge(wf, "release/1.0.0/extra")).toBe(true);
   });
 
+  it("honors a ! pattern that excludes the branch", () => {
+    const wf = "on:\n  push:\n    branches: ['**', '!stable', '!release/[0-9]+']\njobs: {}\n";
+    expect(workflowAutoPublishesOnMerge(wf, "stable")).toBe(false);
+    expect(workflowAutoPublishesOnMerge(wf, "release/12")).toBe(false);
+    expect(workflowAutoPublishesOnMerge(wf, "main")).toBe(true);
+  });
+
   it("honors branches-ignore", () => {
     const wf = "on:\n  push:\n    branches-ignore: ['dev']\njobs: {}\n";
     expect(workflowAutoPublishesOnMerge(wf, "stable")).toBe(true);
@@ -138,6 +145,12 @@ describe("assessMergeAutoPublish (git-backed)", () => {
     const git = await setup({ mainWorkflow: MERGE_TRIGGERED, stableWorkflow: MERGE_TRIGGERED });
     const warning = await assessMergeAutoPublish(git, "stable");
     expect(warning).toBeNull();
+  });
+
+  it("says to correct a branch filter that leaves the maintenance branch out", async () => {
+    const filtered = "on:\n  push:\n    branches: ['**', '!stable']\njobs: {}\n";
+    const git = await setup({ mainWorkflow: MERGE_TRIGGERED, stableWorkflow: filtered });
+    expect(await assessMergeAutoPublish(git, "stable")).toContain("correct the filter on `stable`");
   });
 
   it("warns when the maintenance branch still has the legacy tag-only workflow", async () => {

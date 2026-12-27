@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { CredentialStore } from "./credential-store.js";
 import { accountCredentialHarness, accountServiceForHarness, ProviderAccountManager } from "./provider-account-manager.js";
+import { reorderProviderAccounts } from "./services/settings.js";
 import type { AgentAuthManager, AgentAuthManagerEvents, AgentAuthStartOptions, AgentAuthScopeOptions } from "./agent-auth-manager.js";
 
 class FakeAuthManager extends EventEmitter<AgentAuthManagerEvents> implements AgentAuthManager {
@@ -765,6 +766,14 @@ describe("ProviderAccountManager", () => {
       expect(() => mgr.reorder("anthropic", [ids[0]!, ids[0]!, ids[1]!])).toThrow(/duplicates/);
       expect(() => mgr.reorder("anthropic", [ids[0]!, ids[1]!, "acct_nope"])).toThrow(/exactly once/);
       expect(mgr.accountsInSelectionOrder("anthropic").map((a) => a.id)).toEqual(ids);
+    });
+
+    it("answers a stale or duplicated order as the caller's mistake", () => {
+      const { mgr, ids } = threeReady();
+      for (const order of [[ids[0]!, ids[1]!], [ids[0]!, ids[0]!, ids[1]!]]) {
+        expect(() => reorderProviderAccounts(mgr, "claude", order))
+          .toThrow(expect.objectContaining({ statusCode: 400 }));
+      }
     });
 
     const stripPriority = (mgr: ProviderAccountManager, ids: string[], primaryId: string): void => {

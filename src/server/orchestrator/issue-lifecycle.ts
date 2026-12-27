@@ -219,7 +219,8 @@ async function takeIssue(
       surface(outcome);
       // An Undo of the assignment during this write already dropped the claim.
       if (claim && status && deps.sessionManager.getIssueClaim(sessionId)) {
-        deps.sessionManager.setIssueClaim(sessionId, { ...claim, status });
+        const restoreAs = outcome.undo.kind === "status" ? outcome.undo.restoreAs : undefined;
+        deps.sessionManager.setIssueClaim(sessionId, { ...claim, status: { ...status, ...(restoreAs ? { restoreAs } : {}) } });
       }
     }
   } catch (err) {
@@ -384,6 +385,7 @@ async function runMergeEffect(
   deps: IssueLifecycleDeps,
   sessionId: string,
   key: string,
+  issue: string,
   effect: () => Promise<void>,
 ): Promise<void> {
   if (deps.sessionManager.hasAppliedMergeIssueEffect(sessionId, key)) return;
@@ -397,7 +399,7 @@ async function runMergeEffect(
       deps,
       sessionId,
       `${key}:reported`,
-      `Could not apply a merge update to \`${key.split(":")[2] ?? "the issue"}\`: ${
+      `Could not apply a merge update to \`${issue}\`: ${
         err instanceof Error ? err.message : String(err)
       }`,
     );
@@ -479,7 +481,7 @@ export async function applyMergedPrIssueRefs(
       continue;
     }
     const issueId = ref.issueId;
-    await runMergeEffect(deps, info.sessionId, effectKey(info.prNumber, ref.tracker, issueId, "completed"), async () => {
+    await runMergeEffect(deps, info.sessionId, effectKey(info.prNumber, ref.tracker, issueId, "completed"), ref.identifier, async () => {
       const outcome = await setIssueStatusForTracker(
         deps.credentialStore,
         ref.tracker,
@@ -499,7 +501,7 @@ export async function applyMergedPrIssueRefs(
       );
     });
     // Post the comment independently, even if the status change failed.
-    await runMergeEffect(deps, info.sessionId, effectKey(info.prNumber, ref.tracker, issueId, "resolved-comment"), async () => {
+    await runMergeEffect(deps, info.sessionId, effectKey(info.prNumber, ref.tracker, issueId, "resolved-comment"), ref.identifier, async () => {
       const github = githubContext(deps, info.sessionId);
       const outcome = await commentOnIssueForTracker(
         deps.credentialStore,
@@ -517,7 +519,7 @@ export async function applyMergedPrIssueRefs(
     const ref = resolveRef(parsedRef);
     if (!ref) continue;
     const issueId = ref.issueId;
-    await runMergeEffect(deps, info.sessionId, effectKey(info.prNumber, ref.tracker, issueId, "referenced-comment"), async () => {
+    await runMergeEffect(deps, info.sessionId, effectKey(info.prNumber, ref.tracker, issueId, "referenced-comment"), ref.identifier, async () => {
       const outcome = await commentOnIssueForTracker(
         deps.credentialStore,
         ref.tracker,

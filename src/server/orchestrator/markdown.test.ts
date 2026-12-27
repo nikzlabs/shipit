@@ -210,6 +210,20 @@ describe("findMarkdownFiles", () => {
       expect(docs[0].description).toBeUndefined();
     });
 
+    it("does not take the next field for an empty title or description", async () => {
+      writeDoc("docs/001-search/plan.md", "---\ntitle:\ndescription:\nissue: planning#1\n---\n");
+      const docs = await findMarkdownFiles(tmpDir);
+      expect(docs[0]).toMatchObject({ title: "Search", description: undefined });
+    });
+
+    it("shows a quoted title and description without the quotes", async () => {
+      writeDoc("plan.md", `---\ntitle: "Status: a \\"new\\" design"\ndescription: 'It''s short'\n---\n`);
+      writeDoc("other.md", '---\ntitle: "Fast" search\n---\n');
+      const docs = await findMarkdownFiles(tmpDir);
+      expect(docs.find((d) => d.path === "plan.md")).toMatchObject({ title: 'Status: a "new" design', description: "It's short" });
+      expect(docs.find((d) => d.path === "other.md")?.title).toBe('"Fast" search');
+    });
+
     it("reads description from a checklist.md (full-read path)", async () => {
       writeDoc("docs/001-feature/checklist.md", "---\nissue: octocat/hello-world#9\ndescription: Checklist summary.\n---\n- [ ] one");
       const docs = await findMarkdownFiles(tmpDir);

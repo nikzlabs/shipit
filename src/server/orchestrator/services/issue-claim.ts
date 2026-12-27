@@ -142,7 +142,7 @@ export async function giveBackIssue(
   // Somebody who is still assigned works on it, so the status is theirs.
   if (claim.status && issue.status?.name === claim.status.to && assigneesOf(issue).length === 0) {
     try {
-      const restored = await tracker.setStatus(claim.issueId, claim.status.from);
+      const restored = await tracker.setStatus(claim.issueId, claim.status.restoreAs ?? claim.status.from);
       onWrote({ issue: restored, undo: { kind: "status", previousStatus: claim.status.to } });
       parts.push(`Its status is ${claim.status.from} again.`);
     } catch (err) {

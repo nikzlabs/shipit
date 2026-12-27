@@ -99,6 +99,7 @@ interface GitHubIssueNode {
   html_url: string;
   body?: string | null;
   state: string;
+  state_reason?: string | null;
   labels?: (string | { name?: string | null; color?: string | null })[];
   assignee?: { login?: string | null; avatar_url?: string | null } | null;
   assignees?: { login?: string | null }[] | null;
@@ -208,6 +209,7 @@ function toTrackerIssue(
       name: isClosed ? "Closed" : "Open",
       type: isClosed ? "completed" : "started",
       color: isClosed ? "#8957e5" : "#3fb950",
+      ...(isClosed && node.state_reason === "not_planned" ? { restoreAs: "not_planned" } : {}),
     },
     ...(assigneeName
       ? { assignee: { name: assigneeName, ...(node.assignee?.avatar_url ? { avatarUrl: node.assignee.avatar_url } : {}) } }

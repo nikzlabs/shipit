@@ -155,6 +155,7 @@ export async function registerAgentRoutes(
             ...(deps.providerAccountManager ? { providerAccountManager: deps.providerAccountManager } : {}),
             runnerRegistry: deps.runnerRegistry,
             containerManager: deps.containerManager ?? null,
+            ...(deps.ensureAgentTokenFresh ? { ensureAgentTokenFresh: deps.ensureAgentTokenFresh } : {}),
             usageManager: deps.usageManager,
             chatHistoryManager: deps.chatHistoryManager,
             ...(deps.recordAgentRateLimits ? { recordAgentRateLimits: deps.recordAgentRateLimits } : {}),

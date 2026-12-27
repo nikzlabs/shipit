@@ -829,7 +829,11 @@ export async function setIssueStatusForTracker(
     issue: updated!,
     verb: "status",
     summary: `set ${updated!.identifier} → ${toStatus}`,
-    undo: { kind: "status", previousStatus: fromStatus },
+    undo: {
+      kind: "status",
+      previousStatus: fromStatus,
+      ...(prior.status?.restoreAs ? { restoreAs: prior.status.restoreAs } : {}),
+    },
     content: { status: { from: fromStatus, to: toStatus } },
   };
 }
@@ -914,7 +918,7 @@ export async function undoIssueWrite(
         return;
       }
       case "status":
-        await tracker.setStatus(card.issueId, card.undo.previousStatus);
+        await tracker.setStatus(card.issueId, card.undo.restoreAs ?? card.undo.previousStatus);
         return;
       case "assignee":
         if (card.undo.assignedId) {

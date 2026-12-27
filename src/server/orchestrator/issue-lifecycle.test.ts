@@ -278,6 +278,7 @@ issues:
 
     await expect(applyMergedPrIssueRefs(deps, pr)).resolves.toBeUndefined();
     expect(appended.filter((m) => m.issueWrite)).toHaveLength(0);
+    expect(appended.at(-1)?.text).toBe("Could not apply a merge update to `octocat/hello-world#42`: GitHub request failed: tracker down");
     const patchesAfterFail = calls.filter((c) => c.method === "PATCH").length;
 
     failPatch = false;

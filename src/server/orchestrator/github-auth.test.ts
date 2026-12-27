@@ -679,16 +679,16 @@ describe("GitHubAuthManager.enableAutoMerge", () => {
     const result = await mgr.enableAutoMerge("o", "r", 42, "SQUASH");
 
     expect(result.success).toBe(false);
+    expect(result.message).toContain("nothing to wait on");
     expect(result.message).toContain("required check");
   });
 
   it("passes through an unrecognized GraphQL error verbatim", async () => {
-    mockGraphqlError("Some novel GitHub error");
     const mgr = authedManager();
-    const result = await mgr.enableAutoMerge("o", "r", 42, "SQUASH");
-
-    expect(result.success).toBe(false);
-    expect(result.message).toBe("Some novel GitHub error");
+    for (const message of ["Some novel GitHub error", "Merge method squash merging is not allowed on this repository", "Pull request Auto merge is not in the correct state to enable auto-merge"]) {
+      mockGraphqlError(message);
+      expect(await mgr.enableAutoMerge("o", "r", 42, "SQUASH")).toEqual({ success: false, message });
+    }
   });
 });
 

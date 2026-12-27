@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import { parseIssuePointers } from "../shared/doc-issue-pointers.js";
+import { frontmatterText } from "../shared/frontmatter-text.js";
 import { compareDocsByRecency } from "../shared/doc-sort.js";
 import { openWithinRoot } from "./session-file-open.js";
 import { isWorkspaceSkipDir } from "../shared/fs-constants.js";
@@ -28,20 +29,11 @@ function parseFrontmatterFields(
 
   const issues = parseIssuePointers(fm);
 
-  let title: string | undefined;
-  const titleMatch = /^title:\s*(.+)$/m.exec(fm);
-  if (titleMatch) {
-    title = titleMatch[1].trim();
-  }
-
-  let description: string | undefined;
-  const descriptionMatch = /^description:\s*(.+)$/m.exec(fm);
-  if (descriptionMatch) {
-    const raw = descriptionMatch[1].trim();
-    if (raw.length > 0) description = raw;
-  }
-
-  return { issues: issues.length > 0 ? issues : undefined, title, description };
+  return {
+    issues: issues.length > 0 ? issues : undefined,
+    title: frontmatterText(/^title:(.*)$/m.exec(fm)?.[1]),
+    description: frontmatterText(/^description:(.*)$/m.exec(fm)?.[1]),
+  };
 }
 
 const GENERIC_FILENAMES = new Set(["plan", "checklist", "readme", "index"]);

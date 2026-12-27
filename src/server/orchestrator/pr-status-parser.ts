@@ -537,6 +537,7 @@ export function prStatusEqual(a: PrStatusSummary, b: PrStatusSummary): boolean {
     a.prState === b.prState &&
     a.isDraft === b.isDraft &&
     a.prTitle === b.prTitle &&
+    a.baseBranch === b.baseBranch &&
     a.prBody === b.prBody &&
     a.prCreatedAt === b.prCreatedAt &&
     a.prAuthor?.login === b.prAuthor?.login &&

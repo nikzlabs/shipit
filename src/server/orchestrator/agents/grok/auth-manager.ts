@@ -361,12 +361,15 @@ export class XaiAuthManager extends EventEmitter<AgentAuthManagerEvents> impleme
     proc.stdout?.on("data", (chunk: Buffer) => consume("cli_stdout", chunk));
     proc.stderr?.on("data", (chunk: Buffer) => consume("cli_stderr", chunk));
 
+    // A spawn that fails emits `error` and then `close`; the first one names the cause.
+    let failureReported = false;
     proc.on("error", (err: Error) => {
       if (this.proc !== proc) return;
       const message = this.redacted(err.message);
       console.warn("[xai-auth] Process error:", message);
       this.emitDiagnosticLog("error", "shipit", `The Grok CLI could not be run: ${message}`);
       this.failOnce("error", message);
+      failureReported = true;
     });
 
     proc.on("close", (code) => {
@@ -403,7 +406,7 @@ export class XaiAuthManager extends EventEmitter<AgentAuthManagerEvents> impleme
       const message = code === 0
         ? "credentials file not written"
         : `grok login exited with code ${code ?? "null"}`;
-      this.emit("failed", { reason: "error", message });
+      if (!failureReported) this.emit("failed", { reason: "error", message });
       this.clearActiveScope();
     });
 

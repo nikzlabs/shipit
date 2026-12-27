@@ -31,7 +31,8 @@ export interface TrackerIssue {
   createdAt?: string;
   priority: IssuePriority;
   labels?: IssueLabel[];
-  status?: { name: string; type?: string; color?: string };
+  /** `restoreAs`: what a status write needs to set this status again, when its name says too little. */
+  status?: { name: string; type?: string; color?: string; restoreAs?: string };
   assignee?: { name: string; avatarUrl?: string };
   /** Native ID for exact undo, without ambiguous name resolution. */
   assigneeId?: string;
@@ -91,7 +92,7 @@ export interface SessionIssueClaim {
   title: string;
   assigneeId: string;
   /** Set when the start moved the status, so giving the issue back can move it back. */
-  status?: { from: string; to: string };
+  status?: { from: string; to: string; restoreAs?: string };
 }
 
 export interface TrackerComment {
@@ -139,7 +140,7 @@ export type IssueWriteUndo =
       previousParentId?: string | null;
       linkChanges?: IssueLinkChange[];
     }
-  | { kind: "status"; previousStatus: string }
+  | { kind: "status"; previousStatus: string; restoreAs?: string }
   /** With `assignedId`, undo removes only that assignee, so people who joined later stay. */
   | { kind: "assignee"; previousAssigneeId: string | null; assignedId?: string }
   // Creation undo cancels the issue rather than deleting it.

@@ -262,6 +262,11 @@ describe("workflowAppliesToPr — event and branch filters", () => {
     expect(workflowAppliesToPr(w, { ...pr, baseBranch: "develop" })).toBe(true);
   });
 
+  it("still expects CI for a branch that a ! pattern excludes, because the pushed commit can drop the pattern", () => {
+    const w = { unparseable: false, events: [ev("push", { branchesInclude: ["**", "!shipit/**"] })] };
+    expect(workflowAppliesToPr(w, pr)).toBe(true);
+  });
+
   it("supports globs in branch filters", () => {
     const w = { unparseable: false, events: [ev("push", { branchesInclude: ["shipit/**"] })] };
     expect(workflowAppliesToPr(w, pr)).toBe(true);

@@ -174,6 +174,8 @@ function eventBranchApplies(event: ParsedWorkflowEvent, ctx: PrTriggerContext): 
   const ref = event.event === "push" ? ctx.headBranch : ctx.baseBranch;
   if (!ref) return true;
 
+  // `!` patterns are not applied: these are the default branch's filters, and a pushed commit
+  // that dropped one runs CI. A wrong yes costs a short wait; a wrong no merges before CI.
   if (event.branchesInclude.length > 0) {
     if (!event.branchesInclude.some((p) => globToRegex(p).test(ref))) return false;
   }
