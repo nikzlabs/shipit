@@ -87,8 +87,12 @@ function readReleaseConfig(
       ...(versionSourcePath ? { versionSourcePath } : {}),
       ...(mechanism ? { mechanism } : {}),
     };
-  } catch {
-    return {};
+  } catch (err) {
+    // The defaults would release from another branch, and nothing would say so.
+    throw new ServiceError(
+      400,
+      `shipit.yaml is not valid, so its \`release\` settings cannot be read: ${getErrorMessage(err)}. Fix the file, then run the command again.`,
+    );
   }
 }
 

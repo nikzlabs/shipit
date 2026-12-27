@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -96,6 +96,17 @@ describe("adoptEnvCredentials", () => {
 
       expect(result.adopted).toEqual([]);
       expect(next.getCredentialRoute("claude-api-key")).toBeUndefined();
+    });
+
+    it("keeps the row when the removal itself could not be recorded", () => {
+      adoptEnvCredentials(store, { ANTHROPIC_API_KEY: "sk-first" });
+      const rename = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => { throw new Error("ENOSPC"); });
+      try {
+        expect(() => deleteCredentialRoute(store, "claude-api-key")).toThrow(/could not write its credential store/);
+      } finally {
+        rename.mockRestore();
+      }
+      expect(store.getCredentialRoute("claude-api-key")).toBeDefined();
     });
 
     it("unsets the variable, so no other reader can still reach it", () => {

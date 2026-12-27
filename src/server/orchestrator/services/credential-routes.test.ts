@@ -28,7 +28,23 @@ beforeEach(() => {
   for (const name of credentialStorageEnvNames()) vi.stubEnv(name, "");
 });
 
-afterEach(() => { vi.unstubAllEnvs(); });
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+it("reports a write that the store rolled back, on create and on delete", () => {
+  const input = { serviceId: "deepseek", billingMode: "key", secret: "sk-deepseek" };
+  const failWrites = () => vi.spyOn(fs, "renameSync").mockImplementation(() => { throw new Error("ENOSPC"); });
+  const failing = failWrites();
+  expect(() => createStringCredential(store, input)).toThrow(/could not write its credential store/);
+  failing.mockRestore();
+  const { route } = createStringCredential(store, input);
+  failWrites();
+  expect(() => deleteCredentialRoute(store, route.id)).toThrow(/could not write its credential store/);
+  expect(() => upsertSingleStringCredential(store, "deepseek", "key", "sk-new")).toThrow(/could not write its credential store/);
+  expect(listCredentialRoutes(store).map((r) => r.id)).toEqual([route.id]);
+});
 
 describe("createStringCredential", () => {
   it("stores a key against its (service, billing mode)", () => {

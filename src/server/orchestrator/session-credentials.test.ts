@@ -29,6 +29,7 @@ import {
   provisionRepoMemory,
   chownSessionCredentialsTree,
 } from "./session-credentials.js";
+import { syncSubAgentSpawnHomeTokenBack } from "./token-sync-manager.js";
 
 function seedCredentialsRoot(root: string): void {
   fs.mkdirSync(path.join(root, ".claude"), { recursive: true });
@@ -518,6 +519,19 @@ describe("session-credentials", () => {
         expect(kept[0]).toMatch(/^\.grok_auth\.json\.stranded-1756000000000-[0-9a-f]{8}$/);
         expect(JSON.parse(fs.readFileSync(path.join(strandedDir(accountRoot), kept[0]), "utf-8")))
           .toMatchObject({ "xai:api": { access_token: "tok-ROTATED" } });
+      });
+
+      it("bounds the adapter quarantines that it carries out", () => {
+        const accountRoot = path.join(root, "provider-accounts", "grok", "acct-x");
+        for (let i = 0; i < 8; i++) {
+          const homeAuth = path.join(subAgentSpawnHomeDir(root, sid, `spawn-${i}`), ".grok", "auth.json");
+          fs.mkdirSync(path.dirname(homeAuth), { recursive: true });
+          fs.writeFileSync(`${homeAuth}.stranded-175600000000${i}`, "{}");
+          syncSubAgentSpawnHomeTokenBack(root, sid, path.join("sub-agent-homes", `spawn-${i}`), "grok", "acct-x");
+        }
+
+        expect(strandedFiles(accountRoot).map((n) => /stranded-\d+(\d)-/.exec(n)?.[1]).sort())
+          .toEqual(["3", "4", "5", "6", "7"]);
       });
 
       it("does not fan the quarantined bearer out into later provisions", () => {

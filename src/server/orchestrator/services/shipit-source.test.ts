@@ -206,6 +206,14 @@ describe("catShipitSource", () => {
     await expect(catShipitSource(".env", depsWithBuildId(base))).rejects.toMatchObject({ statusCode: 403 });
   });
 
+  it("applies the size limit in bytes, and never cuts a character in half", async () => {
+    const result = await catShipitSource("notes.txt", depsWithBuildId({
+      ...base,
+      [`show ${BUILD_SHA}:notes.txt`]: `a${"é".repeat(600_000)}`,
+    }));
+    expect(result).toMatchObject({ truncated: true, content: `a${"é".repeat(499_999)}` });
+  });
+
   it("404s on a missing file", async () => {
     const missing = Object.assign(new Error("fatal: path does not exist"), { stderr: "fatal: path does not exist" });
     await expect(
@@ -288,11 +296,21 @@ describe("showShipitSource", () => {
       `diff --git a/.env b/.env\n@@ -1 +1 @@\n-SECRET=old\n+SECRET=new\n`;
     const result = await showShipitSource("abc123", undefined, depsWithBuildId({
       ...base,
-      "show --no-color abc123": showOut,
+      "show --no-color abc123^{commit}": showOut,
     }));
     expect(result.content).toContain("src/a.ts");
     expect(result.content).not.toContain("SECRET=new");
     expect(result.content).toMatch(/file diff\(s\) hidden/);
+  });
+
+  it("hides redacted file diffs when the path is a directory", async () => {
+    const result = await showShipitSource("abc123", "deploy", depsWithBuildId({
+      ...base,
+      "show --no-color abc123^{commit} -- deploy":
+        "commit abc123\n\ndiff --git a/deploy/.env b/deploy/.env\n+HIDDEN=1\ndiff --git a/deploy/run.sh b/deploy/run.sh\n+run\n",
+    }));
+    expect(result.content).toContain("deploy/run.sh");
+    expect(result.content).not.toContain("HIDDEN=1");
   });
 
   it("rejects an invalid commit-ish", async () => {
@@ -303,7 +321,7 @@ describe("showShipitSource", () => {
   it("scopes to a path when given, rejecting redacted paths", async () => {
     const result = await showShipitSource("abc123", "src/a.ts", depsWithBuildId({
       ...base,
-      "show --no-color abc123 -- src/a.ts": "diff --git a/src/a.ts b/src/a.ts\n+new\n",
+      "show --no-color abc123^{commit} -- src/a.ts": "diff --git a/src/a.ts b/src/a.ts\n+new\n",
     }));
     expect(result.content).toContain("src/a.ts");
     await expect(showShipitSource("abc123", ".env", depsWithBuildId(base)))
@@ -320,6 +338,18 @@ describe("filterRedactedDiff", () => {
     expect(out).toContain("commit X");
     expect(out).toContain("src/ok.ts");
     expect(out).not.toContain("PRIVATE");
+    expect(out).toContain("1 file diff(s) hidden");
+  });
+
+  it.each([
+    ["a merge commit", "diff --cc deploy/.env"],
+    ["a renamed file", "diff --git a/deploy/.env b/deploy/settings.txt"],
+    ["a quoted path", String.raw`diff --git "a/caf\303\251/.env" "b/caf\303\251/.env"`],
+    ["a header with no readable path", "diff --git x"],
+  ])("drops the redacted section of %s", (_label, header) => {
+    const out = filterRedactedDiff(`commit X\n\n${header}\n+HIDDEN=1\ndiff --cc src/ok.ts\n++ok\n`);
+    expect(out).toContain("src/ok.ts");
+    expect(out).not.toContain("HIDDEN=1");
     expect(out).toContain("1 file diff(s) hidden");
   });
 
@@ -380,5 +410,6 @@ describe("buildShipitFixPrompt", () => {
   it("marks an approximate ref clearly", () => {
     const prompt = buildShipitFixPrompt({ ref: "def", exact: false, parentSessionId: "ses_ops", diagnosis: "d" });
     expect(prompt).toContain("APPROXIMATE");
+    expect(prompt).not.toMatch(/which is the code\s+running in production|against the deployed code/);
   });
 });

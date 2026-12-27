@@ -295,14 +295,22 @@ export class CredentialStore {
       return;
     }
 
-    try {
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      if (parsed && typeof parsed === "object") {
-        this.data = parsed;
+    // An empty file holds nothing to lose, so it is a first run.
+    if (trimmed) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        // No cause: V8 quotes the text it could not parse, and this text holds secrets.
       }
-    } catch {
-      this.data = {};
-      return;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error(
+          `[credential-store] ${this.filePath} is not a valid credential store (a JSON object). ` +
+            "Refusing to start with an empty store that would overwrite it. Repair the " +
+            "file, or move it aside to start fresh.",
+        );
+      }
+      this.data = parsed;
     }
 
     // Encryption migration must persist or fail; save() would swallow the write error.

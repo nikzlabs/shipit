@@ -555,6 +555,12 @@ describe("redact (two-stage)", () => {
     expect(result.body).toContain(REDACTION_PLACEHOLDER);
   });
 
+  it("shows the model the exact text, also when it has a replacement pattern in it", async () => {
+    const run = async (prompt: string) => JSON.stringify({ spans: [/pa\S+word/.exec(prompt)?.[0]] });
+    expect(await redact("login with pa$$word now", { run }))
+      .toEqual({ body: `login with ${REDACTION_PLACEHOLDER} now`, stage2Ran: true });
+  });
+
   it.each([
     { spans: ["Jane", "Jane Smith"], input: "Reported by Jane Smith. Jane saw it.", body: "Reported by [REDACTED]. [REDACTED] saw it." },
     { spans: ["Jane Smith", "Smith of Acme"], input: "Ask Jane Smith of Acme now.", body: "Ask [REDACTED] now." },

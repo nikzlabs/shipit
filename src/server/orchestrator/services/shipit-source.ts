@@ -303,13 +303,15 @@ export async function catShipitSource(
     throw new ServiceError(404, `Could not read '${path}': ${message?.trim() || "not found at this ref"}`);
   }
 
-  let truncated = false;
-  let content = stdout;
-  if (Buffer.byteLength(content, "utf8") > MAX_CAT_BYTES) {
-    content = content.slice(0, MAX_CAT_BYTES);
-    truncated = true;
-  }
-  return { ref, path, content, truncated };
+  return { ref, path, ...limitBytes(stdout, MAX_CAT_BYTES) };
+}
+
+function limitBytes(text: string, max: number): { content: string; truncated: boolean } {
+  const bytes = Buffer.from(text, "utf8");
+  if (bytes.length <= max) return { content: text, truncated: false };
+  // `stream` drops a character that the limit cuts in half.
+  const content = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes.subarray(0, max), { stream: true });
+  return { content, truncated: true };
 }
 
 function normalizeCommitish(raw: string): string {
@@ -460,7 +462,8 @@ export async function showShipitSource(
   }
   const { dir, runGit } = await requireSnapshot(deps);
 
-  const args = ["show", "--no-color", commit];
+  // Only a commit: `git show` prints any other object without the headers that the filter reads.
+  const args = ["show", "--no-color", `${commit}^{commit}`];
   if (path) args.push("--", path);
 
   let stdout: string;
@@ -471,34 +474,33 @@ export async function showShipitSource(
     throw new ServiceError(404, `Could not show '${commit}': ${message?.trim() || "unknown commit"}`);
   }
 
-  let content = path ? stdout : filterRedactedDiff(stdout);
-  let truncated = false;
-  if (Buffer.byteLength(content, "utf8") > MAX_SHOW_BYTES) {
-    content = content.slice(0, MAX_SHOW_BYTES);
-    truncated = true;
-  }
-  return { ref: commit, path, content, truncated };
+  return { ref: commit, path, ...limitBytes(filterRedactedDiff(stdout), MAX_SHOW_BYTES) };
+}
+
+/** Git quotes a path that has special characters. Null when the header names no path that can be read. */
+function diffHeaderPaths(chunk: string): string[] | null {
+  const header = chunk.split("\n", 1)[0];
+  const m = /^diff --git "?a\/(.+?)"? "?b\/(.+?)"?\s*$/.exec(header)
+    ?? /^diff --(?:cc|combined) "?(.+?)"?\s*$/.exec(header);
+  return m ? m.slice(1) : null;
 }
 
 export function filterRedactedDiff(showOut: string): string {
-  const firstDiff = showOut.indexOf("diff --git ");
-  if (firstDiff === -1) return showOut;
-  const header = showOut.slice(0, firstDiff);
-  const body = showOut.slice(firstDiff);
-  const chunks = body.split(/(?=^diff --git )/m);
+  // A merge commit has `--cc` headers.
+  const chunks = showOut.split(/(?=^diff --(?:git|cc|combined) )/m);
   const kept: string[] = [];
   let hidden = 0;
   for (const chunk of chunks) {
-    // "diff --git a/<path> b/<path>" — use the b/ path (post-image).
-    const m = /^diff --git a\/.+? b\/(.+?)\s*$/m.exec(chunk);
-    const filePath = m ? m[1] : "";
-    if (filePath && isRedactedSourcePath(filePath)) {
-      hidden++;
-      continue;
+    if (chunk.startsWith("diff --")) {
+      const paths = diffHeaderPaths(chunk);
+      if (!paths || paths.some(isRedactedSourcePath)) {
+        hidden++;
+        continue;
+      }
     }
     kept.push(chunk);
   }
-  let out = header + kept.join("");
+  let out = kept.join("");
   if (hidden > 0) {
     if (!out.endsWith("\n")) out += "\n";
     out += `[${hidden} file diff(s) hidden: credentials/env/git-internal paths redacted]\n`;
@@ -551,6 +553,18 @@ export function buildShipitFixPrompt(opts: {
   const refLine = opts.exact
     ? `Source ref: ${opts.ref} (exact deployed commit)`
     : `Source ref: ${opts.ref} (APPROXIMATE — source checkout HEAD, not the exact deployed build)`;
+  const branchBase = opts.exact
+    ? [
+        `Your branch starts at the inspected commit (${opts.ref.slice(0, 12)}), which is the code`,
+        "running in production — NOT necessarily the repository's current default branch.",
+        "Start here so you can reproduce the bug against the deployed code. Then, before you",
+      ]
+    : [
+        `Your branch starts at the inspected commit (${opts.ref.slice(0, 12)}), the HEAD of the`,
+        "source checkout. It can differ from the code running in production, and from the",
+        "repository's current default branch. Start here, and check that the bug exists at",
+        "this commit before you rely on the diagnosis. Then, before you",
+      ];
   return [
     "# Ops remediation — ShipIt fix session",
     "",
@@ -565,9 +579,7 @@ export function buildShipitFixPrompt(opts: {
     opts.diagnosis.trim(),
     "",
     "## Branch base — important",
-    `Your branch starts at the inspected commit (${opts.ref.slice(0, 12)}), which is the code`,
-    "running in production — NOT necessarily the repository's current default branch.",
-    "Start here so you can reproduce the bug against the deployed code. Then, before you",
+    ...branchBase,
     "open the PR, bring your branch up to date with the default branch (`git fetch origin`",
     "then rebase onto `origin/<default-branch>`) and re-apply your fix so the PR is",
     "mergeable and reflects a fix against the latest code. Resolve any drift the rebase",
