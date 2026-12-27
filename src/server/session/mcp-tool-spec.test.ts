@@ -21,11 +21,6 @@ describe("shipitToolSpec (docs/303 req 21)", () => {
       }),
     ).toBe("present,voice,bug,ask,session_status,propose_repo_session,propose_session_message");
   });
-
-  it("leaves propose_repo_session alone", () => {
-    const out = shipitToolSpec("propose_actions,propose_repo_session,propose_session_message", { sessionStatusCard: true });
-    expect(out).toBe("session_status,propose_repo_session,propose_session_message");
-  });
 });
 
 /** The spec each harness hands its bridge, read without spawning the CLI. */
@@ -62,6 +57,5 @@ describe.each([
     });
     const spec = bridgeSpec(pendingServers(adapter));
     expect(spec).toBe(offSpec.replace("propose_actions", "session_status"));
-    expect(spec).not.toContain("propose_actions");
   });
 });

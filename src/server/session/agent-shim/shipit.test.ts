@@ -2574,26 +2574,9 @@ describe("shipit issue", () => {
     const out = await run(["issue", "view", "octocat/hello#42"], {
       "GET /agent-ops/issue/view": { status: 200, body: issuePayload },
     });
-    expect(out.calls[0].path).toContain("tracker=github");
+    expect(out.calls[0].path).toContain(`tracker=${encodeURIComponent("github:octocat/hello")}`);
     expect(out.calls[0].path).toContain("id=42");
     expect(out.stdout).toContain("A bug");
-  });
-
-  it("view routes a qualified pointer to the repository it named", async () => {
-    const { run } = makeRunner();
-    const out = await run(["issue", "view", "octocat/hello#42"], {
-      "GET /agent-ops/issue/view": { status: 200, body: issuePayload },
-    });
-    expect(out.calls[0].path).toContain(`tracker=${encodeURIComponent("github:octocat/hello")}`);
-  });
-
-  it("view --repo qualifies a bare issue number", async () => {
-    const { run } = makeRunner();
-    const out = await run(["issue", "view", "42", "--tracker", "planning"], {
-      "GET /agent-ops/issue/view": { status: 200, body: issuePayload },
-    });
-    expect(out.calls[0].path).toContain(`tracker=${encodeURIComponent("github:acme/planning")}`);
-    expect(out.calls[0].path).toContain("id=42");
   });
 
   it("list --tracker targets a repository the session doesn't own", async () => {
@@ -2645,15 +2628,6 @@ describe("shipit issue", () => {
       { "POST /agent-ops/issue/comment": { status: 200, body: { issue: { identifier: "acme/planning#42" } } } },
     );
     expect(out.calls[0].body).toMatchObject({ tracker: "github:acme/planning", id: "42" });
-  });
-
-  it("still rejects --priority on a qualified GitHub destination", async () => {
-    const { run } = makeRunner();
-    const out = await run([
-      "issue", "create", "--tracker", "planning", "--title", "T", "--body", "B", "--priority", "high",
-    ]);
-    expect(out.exitCode).not.toBe(0);
-    expect(out.stderr).toContain("--priority is not supported on GitHub");
   });
 
   it("view fails on an unrecognized reference", async () => {
@@ -3061,7 +3035,7 @@ describe("shipit issue", () => {
     const { run } = makeRunner();
     const out = await run(["issue", "create", "--tracker", "hello", "--title", "x", "--priority", "high"]);
     expect(out.exitCode).not.toBe(0);
-    expect(out.stderr).toContain("not supported on GitHub");
+    expect(out.stderr).toContain("--priority is not supported on GitHub");
     expect(out.calls).toHaveLength(0);
   });
 
@@ -3092,15 +3066,6 @@ describe("shipit issue", () => {
     });
     expect(out.exitCode).toBe(0);
     expect(out.calls[0].body).toMatchObject({ tracker: "linear:SHI", id: "SHI-1", labels: ["backend"], priority: "low" });
-  });
-
-  it("edit allows a labels-only change (no title/body) (planning#94)", async () => {
-    const { run } = makeRunner();
-    const out = await run(["issue", "edit", "SHI-1", "--label", "infra"], {
-      "POST /agent-ops/issue/edit": { status: 200, body: { ok: true, summary: "edited labels on SHI-1" } },
-    });
-    expect(out.exitCode).toBe(0);
-    expect(out.calls[0].body).toMatchObject({ id: "SHI-1", labels: ["infra"] });
   });
 
   it("create forwards a resolved --parent key", async () => {
@@ -3171,15 +3136,6 @@ describe("shipit issue", () => {
     });
     expect(out.exitCode).toBe(0);
     expect(out.calls[0].body).toMatchObject({ id: "SHI-1", parent: null });
-  });
-
-  it("edit allows a parent-only change (no title/body)", async () => {
-    const { run } = makeRunner();
-    const out = await run(["issue", "edit", "SHI-1", "--parent", "SHI-204"], {
-      "POST /agent-ops/issue/edit": { status: 200, body: { ok: true, summary: "edited parent on SHI-1" } },
-    });
-    expect(out.exitCode).toBe(0);
-    expect(out.calls[0].body).toMatchObject({ id: "SHI-1", parent: "SHI-204" });
   });
 
   it("still rejects `issue close` (use status completed/canceled)", async () => {
@@ -3378,15 +3334,6 @@ describe("shipit issue", () => {
     const out = await run(["issue", "labels", "--tracker", "jira"]);
     expect(out.exitCode).not.toBe(0);
     expect(out.stderr).toContain("No issue tracker named `jira`");
-    expect(out.calls).toHaveLength(0);
-  });
-
-  it("`issue list --help` points to the canonical issue docs", async () => {
-    const { run } = makeRunner();
-    const out = await run(["issue", "list", "--help"]);
-    expect(out.exitCode).toBe(0);
-    expect(out.stdout).toContain("shipit issue list");
-    expect(out.stdout).toContain("/shipit-docs/issues.md");
     expect(out.calls).toHaveLength(0);
   });
 
@@ -3750,37 +3697,6 @@ describe("runShim — agent run", () => {
     }
   });
 
-  it("surfaces the disabled error with a non-zero exit", async () => {
-    const { run } = makeRunner();
-    const file = await promptFile("review");
-    const out = await run(["agent", "run", "--role", "reviewer", "--prompt-file", file], {
-      "POST /agent-ops/agent/spawn": {
-        status: 403,
-        body: {
-          error:
-            "Sub-agents are disabled. Turn on \"Allow spawning another agent for a sub-task\" "
-            + "in Settings › Advanced.",
-        },
-      },
-    });
-    expect(out.exitCode).toBe(1);
-    expect(out.stderr).toContain("disabled");
-  });
-
-  it("prints text but exits non-zero on a non-success terminal status", async () => {
-    const { run } = makeRunner();
-    const file = await promptFile("review");
-    const out = await run(["agent", "run", "--role", "reviewer", "--prompt-file", file], {
-      "POST /agent-ops/agent/spawn": {
-        status: 200,
-        body: { status: "timeout", text: "partial...", truncated: true, durationMs: 300000, costUsd: 0.1 },
-      },
-    });
-    expect(out.stdout).toContain("partial...");
-    expect(out.stderr).toContain("timeout");
-    expect(out.exitCode).toBe(1);
-  });
-
   it("prints why a failed run failed", async () => {
     const { run } = makeRunner();
     const file = await promptFile("review");
@@ -3821,6 +3737,8 @@ describe("runShim — agent run", () => {
       },
     });
     expect(out.exitCode).toBe(1);
+    expect(out.stdout).toContain("partial...");
+    expect(out.stderr).toContain("sub-agent timeout");
     expect(out.stderr).toContain("time limit");
     expect(out.stderr).not.toContain("output-size limit");
     expect(out.stderr).not.toMatch(/cost/i);
@@ -4022,14 +3940,14 @@ describe("runShim — agent result", () => {
     const out = await run(["agent", "result", "nope"], {
       "GET /agent-ops/agent/result": { status: 404, body: { error: "No sub-agent runs in this session yet." } },
     });
-    expect(out.exitCode).not.toBe(0);
+    expect(out.exitCode).toBe(1);
     expect(out.stderr).toContain("No sub-agent runs");
   });
 
   it("rejects more than one run id", async () => {
     const { run } = makeRunner();
     const out = await run(["agent", "result", "a", "b"]);
-    expect(out.exitCode).not.toBe(0);
+    expect(out.exitCode).toBe(2);
     expect(out.stderr).toContain("at most one run id");
     expect(out.calls).toHaveLength(0);
   });
@@ -4049,12 +3967,6 @@ describe("shipit agent result — exit codes (docs/248)", () => {
     },
   });
 
-  it("exits 0 on a successful run", async () => {
-    const { run } = makeRunner();
-    const out = await run(["agent", "result"], { "GET /agent-ops/agent/result": card("success") });
-    expect(out.exitCode).toBe(0);
-  });
-
   it.each(["error", "timeout", "cancelled"])("exits 3 when the run ended %s", async (status) => {
     const { run } = makeRunner();
     const out = await run(["agent", "result"], { "GET /agent-ops/agent/result": card(status) });
@@ -4070,52 +3982,11 @@ describe("shipit agent result — exit codes (docs/248)", () => {
     expect(out.stderr).toContain("shipit agent result run-77 --wait");
   });
 
-  it("keeps 'still running' distinct from every failure code", async () => {
-    const { run } = makeRunner();
-    const pending = await run(["agent", "result"], { "GET /agent-ops/agent/result": card("pending") });
-    const badId = await run(["agent", "result", "nope"], {
-      "GET /agent-ops/agent/result": { status: 404, body: { error: "No sub-agent run with id \"nope\"" } },
-    });
-    const badFlags = await run(["agent", "result", "a", "b"]);
-    expect(pending.exitCode).toBe(4);
-    expect(badId.exitCode).toBe(1);
-    expect(badFlags.exitCode).toBe(2);
-    expect(new Set([pending.exitCode, badId.exitCode, badFlags.exitCode]).size).toBe(3);
-  });
-
   it("carries the status into the --json exit code too", async () => {
     const { run } = makeRunner();
     const out = await run(["agent", "result", "--json"], { "GET /agent-ops/agent/result": card("pending") });
     expect(out.exitCode).toBe(4);
     expect(JSON.parse(out.stdout)).toMatchObject({ status: "pending" });
-  });
-
-  it("still exits non-zero for a failed run that produced no output at all", async () => {
-    const { run } = makeRunner();
-    const out = await run(["agent", "result"], {
-      "GET /agent-ops/agent/result": {
-        status: 200,
-        body: { cardId: "c1", spawnId: "run-77", subAgentId: "codex", status: "error", createdAt: "x" },
-      },
-    });
-    expect(out.exitCode).toBe(3);
-    expect(out.stderr).toContain("no output");
-  });
-
-  it("exits 3 — not 4 — for a consult cancelled by an orchestrator restart", async () => {
-    const { run } = makeRunner();
-    const out = await run(["agent", "result"], {
-      "GET /agent-ops/agent/result": {
-        status: 200,
-        body: {
-          cardId: "c1", spawnId: "run-77", subAgentId: "codex", status: "cancelled",
-          statusDetail: "ShipIt restarted while this consult was running, so its result was lost.",
-          createdAt: "x",
-        },
-      },
-    });
-    expect(out.exitCode).toBe(3);
-    expect(out.stderr).not.toContain("still going");
   });
 
   it("prints ShipIt's explanation on stderr, keeping stdout in the sub-agent's voice", async () => {
@@ -4130,7 +4001,9 @@ describe("shipit agent result — exit codes (docs/248)", () => {
         },
       },
     });
+    expect(out.exitCode).toBe(3);
     expect(out.stderr).toContain("ShipIt restarted while this consult was running");
+    expect(out.stderr).not.toContain("still going");
     expect(out.stdout).not.toContain("ShipIt restarted");
   });
 

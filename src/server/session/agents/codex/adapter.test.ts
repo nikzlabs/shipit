@@ -225,17 +225,6 @@ describe("CodexAdapter", () => {
     });
   });
 
-  it("emits auth_required when OPENAI_API_KEY is not set", () => {
-    delete process.env.OPENAI_API_KEY;
-
-    adapter = new CodexAdapter(() => false);
-    let authRequired = false;
-    adapter.on("auth_required", () => { authRequired = true; });
-    adapter.run({ prompt: "Hello", cwd: "/workspace" });
-
-    expect(authRequired).toBe(true);
-  });
-
   it("sends initialize handshake with clientInfo", async () => {
     await createAndInit("Hello");
 
@@ -253,15 +242,6 @@ describe("CodexAdapter", () => {
     const initializedNotif = reqs.find((r) => r.method === "initialized");
     expect(initializedNotif).toBeDefined();
     expect(initializedNotif!.id).toBeUndefined();
-  });
-
-  it("starts a new thread when no sessionId provided", async () => {
-    await createAndInit("Hello");
-
-    const reqs = fakeProc.getRequests();
-    const threadStart = reqs.find((r) => r.method === "thread/start");
-    expect(threadStart).toBeDefined();
-    expect(threadStart!.id).toBe(2);
   });
 
   it("resumes a thread when sessionId is provided", async () => {

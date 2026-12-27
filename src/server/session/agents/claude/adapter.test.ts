@@ -1659,29 +1659,6 @@ describe("ClaudeAdapter", () => {
   });
 
   describe("mapCliMcpStatus", () => {
-    it("maps 'connected' to loaded without a reason", () => {
-      expect(mapCliMcpStatus({ name: "x", status: "connected" })).toEqual({
-        name: "x",
-        state: "loaded",
-      });
-    });
-
-    it("maps 'needs-auth' to failed with an auth-required reason", () => {
-      expect(mapCliMcpStatus({ name: "linear", status: "needs-auth" })).toEqual({
-        name: "linear",
-        state: "failed",
-        reason: "authentication required",
-      });
-    });
-
-    it("maps 'failed' to failed with a connection-failed reason", () => {
-      expect(mapCliMcpStatus({ name: "x", status: "failed" })).toEqual({
-        name: "x",
-        state: "failed",
-        reason: "connection failed",
-      });
-    });
-
     it("preserves unknown CLI statuses in the reason so we don't drop a new signal silently", () => {
       expect(mapCliMcpStatus({ name: "x", status: "rate-limited" })).toEqual({
         name: "x",

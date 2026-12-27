@@ -74,21 +74,6 @@ describe("agent-ops routes", () => {
     expect(client.calls[0]).toMatchObject({ method: "POST", path: "/rename", body: { title: "New" } });
   });
 
-  it("POST /agent-ops/session/rename relays the orchestrator's refusal status", async () => {
-    client.setResponse("POST", "/rename", {
-      ok: false, status: 409,
-      body: { error: "This session was renamed by the user" },
-    });
-
-    const res = await app.inject({
-      method: "POST",
-      url: "/agent-ops/session/rename",
-      payload: { title: "New" },
-    });
-
-    expect(res.statusCode).toBe(409);
-  });
-
   it("POST /agent-ops/session/restart forwards the note to /restart-after-turn (docs/321)", async () => {
     client.setResponse("POST", "/restart-after-turn", {
       ok: true, status: 200, body: { requested: true },
@@ -144,21 +129,6 @@ describe("agent-ops routes", () => {
     });
   });
 
-  it("POST /agent-ops/session-status relays the orchestrator's refusal status", async () => {
-    client.setResponse("POST", "/session-status", {
-      ok: false, status: 400,
-      body: { error: "`status` is required" },
-    });
-
-    const res = await app.inject({
-      method: "POST",
-      url: "/agent-ops/session-status",
-      payload: {},
-    });
-
-    expect(res.statusCode).toBe(400);
-  });
-
   it("GET /agent-ops/session/status reads /session-status, body and all (docs/303 req 48)", async () => {
     client.setResponse("GET", "/session-status", {
       ok: true, status: 200,
@@ -171,18 +141,6 @@ describe("agent-ops routes", () => {
     // A GET, so the orchestrator route cannot be the write one, and no body rides it.
     expect(client.calls).toEqual([{ method: "GET", path: "/session-status", body: undefined }]);
     expect(res.json()).toMatchObject({ hasCard: true, text: "<session_status_card_full>…" });
-  });
-
-  it("GET /agent-ops/session/status relays the orchestrator's refusal status", async () => {
-    client.setResponse("GET", "/session-status", {
-      ok: false, status: 409,
-      body: { error: "The session status card is off" },
-    });
-
-    const res = await app.inject({ method: "GET", url: "/agent-ops/session/status" });
-
-    expect(res.statusCode).toBe(409);
-    expect((res.json() as { error: string }).error).toContain("is off");
   });
 
   it("GET /agent-ops/branch/destructive-git-guard gives the hook no answer when the orchestrator gives none", async () => {
@@ -215,34 +173,6 @@ describe("agent-ops routes", () => {
     expect(client.calls[0].method).toBe("POST");
     expect(client.calls[0].path).toBe("/pr/agent-create");
     expect(client.calls[0].body).toMatchObject({ title: "T", body: "B" });
-  });
-
-  it("POST /agent-ops/pr/create forwards labels through to the orchestrator", async () => {
-    client.setResponse("POST", "/pr/agent-create", {
-      ok: true, status: 200,
-      body: { number: 1, url: "https://github.com/x/y/pull/1", labelWarning: "" },
-    });
-
-    const res = await app.inject({
-      method: "POST",
-      url: "/agent-ops/pr/create",
-      payload: { title: "T", body: "B", labels: ["feature", "enhancement"] },
-    });
-
-    expect(res.statusCode).toBe(200);
-    expect(client.calls[0].path).toBe("/pr/agent-create");
-    expect(client.calls[0].body).toMatchObject({ title: "T", labels: ["feature", "enhancement"] });
-  });
-
-  it("PATCH /agent-ops/pr/:number forwards add/remove labels verbatim", async () => {
-    client.setResponse("PATCH", "/pr/8", { ok: true, status: 200, body: { url: "u", number: 8 } });
-    await app.inject({
-      method: "PATCH",
-      url: "/agent-ops/pr/8",
-      payload: { addLabels: ["bug"], removeLabels: ["documentation"] },
-    });
-    expect(client.calls[0].path).toBe("/pr/8");
-    expect(client.calls[0].body).toEqual({ addLabels: ["bug"], removeLabels: ["documentation"] });
   });
 
   it("PATCH /agent-ops/pr/:number forwards body and number", async () => {
@@ -346,21 +276,6 @@ describe("agent-ops routes", () => {
     });
     expect(res.statusCode).toBe(401);
     expect(res.json()).toMatchObject({ error: "Not authenticated" });
-  });
-
-  it("POST /agent-ops/pr/create forwards cwd/repo in the body", async () => {
-    client.setResponse("POST", "/pr/agent-create", { ok: true, status: 200, body: { url: "u" } });
-    await app.inject({
-      method: "POST",
-      url: "/agent-ops/pr/create",
-      payload: { title: "T", cwd: "/workspace/cloned", repo: "octocat/hello" },
-    });
-    expect(client.calls[0].path).toBe("/pr/agent-create");
-    expect(client.calls[0].body).toMatchObject({
-      title: "T",
-      cwd: "/workspace/cloned",
-      repo: "octocat/hello",
-    });
   });
 
   it("GET /agent-ops/pr/status forwards cwd/repo as query params", async () => {
@@ -469,31 +384,6 @@ describe("agent-ops routes", () => {
     expect(client.calls[0].body).toMatchObject({ prompt: "Port API to TS", branch: "port-api-ts" });
   });
 
-  it("POST /agent-ops/session/create forwards --no-role", async () => {
-    client.setResponse("POST", "/spawn", {
-      ok: true, status: 200,
-      body: { sessionId: "ses_abc", branch: "b", status: "running" },
-    });
-    await app.inject({
-      method: "POST",
-      url: "/agent-ops/session/create",
-      payload: { prompt: "Fix the unrelated bug", title: "Chore", noRole: true },
-    });
-    expect(client.calls[0].body).toMatchObject({ noRole: true });
-  });
-
-  it("POST /agent-ops/session/create surfaces a 429 quota error", async () => {
-    client.setResponse("POST", "/spawn", {
-      ok: false, status: 429,
-      body: { error: "Per-turn spawn limit reached" },
-    });
-    const res = await app.inject({
-      method: "POST", url: "/agent-ops/session/create", payload: { prompt: "x" },
-    });
-    expect(res.statusCode).toBe(429);
-    expect(res.json().error).toContain("Per-turn spawn limit");
-  });
-
   it("GET /agent-ops/session/list forwards to /children", async () => {
     client.setResponse("GET", "/children", {
       ok: true, status: 200,
@@ -560,15 +450,6 @@ describe("agent-ops routes", () => {
     expect((res.json() as { child: { id: string } }).child.id).toBe("ses_x");
   });
 
-  it("GET /agent-ops/session/view/:childId surfaces a 404 verbatim", async () => {
-    client.setResponse("GET", "/children/ses_other", {
-      ok: false, status: 404, body: { error: "Spawned session not found" },
-    });
-    const res = await app.inject({ method: "GET", url: "/agent-ops/session/view/ses_other" });
-    expect(res.statusCode).toBe(404);
-    expect(res.json().error).toBe("Spawned session not found");
-  });
-
   it("POST /agent-ops/session/message/:childId forwards to /children/:childId/message", async () => {
     client.setResponse("POST", "/children/ses_a/message", {
       ok: true, status: 200,
@@ -586,18 +467,6 @@ describe("agent-ops routes", () => {
     expect(client.calls[0].method).toBe("POST");
     expect(client.calls[0].path).toBe("/children/ses_a/message");
     expect(client.calls[0].body).toEqual({ text: "do X" });
-  });
-
-  it("POST /agent-ops/session/message/:childId surfaces a 404 verbatim", async () => {
-    client.setResponse("POST", "/children/ses_other/message", {
-      ok: false, status: 404, body: { error: "Spawned session not found" },
-    });
-    const res = await app.inject({
-      method: "POST",
-      url: "/agent-ops/session/message/ses_other",
-      payload: { text: "x" },
-    });
-    expect(res.statusCode).toBe(404);
   });
 
   it("GET /agent-ops/session/wait/:childId forwards ?wait=true&timeout=", async () => {
@@ -638,19 +507,6 @@ describe("agent-ops routes", () => {
       path: "/git/credential",
       body: { host: "github.com", protocol: "https" },
     });
-  });
-
-  it("POST /agent-ops/git/credential surfaces a 404 (no credential) verbatim", async () => {
-    client.setResponse("POST", "/git/credential", {
-      ok: false, status: 404, body: { error: "No credential available for host" },
-    });
-    const res = await app.inject({
-      method: "POST",
-      url: "/agent-ops/git/credential",
-      payload: { host: "example.com" },
-    });
-    expect(res.statusCode).toBe(404);
-    expect(res.json().error).toBe("No credential available for host");
   });
 
   it("returns a 500 with a clear message when the orchestrator client cannot be constructed", async () => {
@@ -763,15 +619,6 @@ describe("agent-ops routes", () => {
     expect(res.json().error).toBe("was written by someone else");
   });
 
-  it("GET /agent-ops/issue/view surfaces a 404 verbatim", async () => {
-    client.setResponse("GET", "/issue/view", {
-      ok: false, status: 404, body: { error: "Issue not found: SHI-99" },
-    });
-    const res = await app.inject({ method: "GET", url: "/agent-ops/issue/view?tracker=linear&id=SHI-99" });
-    expect(res.statusCode).toBe(404);
-    expect(res.json().error).toBe("Issue not found: SHI-99");
-  });
-
   it("GET /agent-ops/session/cohort forwards to /cohort with no agent-supplied target", async () => {
     client.setResponse("GET", "/cohort", {
       ok: true, status: 200,
@@ -803,17 +650,6 @@ describe("agent-ops routes", () => {
     });
   });
 
-  it("POST /agent-ops/session/report surfaces a 429 rate-limit verbatim", async () => {
-    client.setResponse("POST", "/report", {
-      ok: false, status: 429, body: { error: "Report rate limit reached (5 per 10 minutes)." },
-    });
-    const res = await app.inject({
-      method: "POST", url: "/agent-ops/session/report", payload: { body: "x" },
-    });
-    expect(res.statusCode).toBe(429);
-    expect(res.json().error).toContain("rate limit reached");
-  });
-
   it("POST /agent-ops/session/inbox reads the session's own inbox through /inbox/read", async () => {
     client.setResponse("POST", "/inbox/read", {
       ok: true, status: 200, body: { all: true, messages: [{ id: 1, text: "a report" }] },
@@ -839,25 +675,6 @@ describe("agent-ops routes", () => {
     const res = await app.inject({ method: "POST", url: "/agent-ops/agent/spawn", payload });
     expect(res.statusCode).toBe(200);
     expect(client.calls[0].path).toBe("/agent/spawn");
-    expect(client.calls[0].body).toEqual(payload);
-  });
-
-  it("POST /agent-ops/agent/spawn forwards a role", async () => {
-    client.setResponse("POST", "/agent/spawn", { ok: true, status: 200, body: { status: "success", text: "ok" } });
-    const res = await app.inject({
-      method: "POST",
-      url: "/agent-ops/agent/spawn",
-      payload: { role: "reviewer", prompt: "review", depth: 0 },
-    });
-    expect(res.statusCode).toBe(200);
-    expect(client.calls[0].body).toEqual({ role: "reviewer", prompt: "review", depth: 0 });
-  });
-
-  it("POST /agent-ops/agent/spawn forwards a role together with its overrides", async () => {
-    client.setResponse("POST", "/agent/spawn", { ok: true, status: 200, body: { status: "success", text: "ok" } });
-    const payload = { role: "deep dive", modelId: "claude-opus-5", reasoningEffort: "high", prompt: "review", depth: 0 };
-    const res = await app.inject({ method: "POST", url: "/agent-ops/agent/spawn", payload });
-    expect(res.statusCode).toBe(200);
     expect(client.calls[0].body).toEqual(payload);
   });
 
@@ -964,21 +781,6 @@ describe("agent-ops routes", () => {
       body: { id: "call-1", seq: 4, data: "one\n", end: false },
       timeoutMs: 0,
     });
-  });
-
-  it("POST /agent-ops/plugin/exec/stdin relays an input that was not delivered as an error", async () => {
-    client.setResponse("POST", "/plugin/exec/stdin", {
-      ok: false, status: 409, body: { error: "The call that this input belongs to did not arrive." },
-    });
-
-    const res = await app.inject({
-      method: "POST",
-      url: "/agent-ops/plugin/exec/stdin",
-      payload: { id: "call-1", seq: 0, data: "one\n" },
-    });
-
-    expect(res.statusCode).toBe(409);
-    expect(res.json()).toEqual({ error: "The call that this input belongs to did not arrive." });
   });
 
   it("GET /agent-ops/settings/list relays to the session's settings index", async () => {

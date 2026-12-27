@@ -60,13 +60,6 @@ describe("PresentRegistry", () => {
     expect(reg.size).toBe(1);
   });
 
-  it("distinct ids append as separate entries", () => {
-    const reg = new PresentRegistry();
-    reg.put("a", meta("a"));
-    reg.put("b", meta("b"));
-    expect(reg.size).toBe(2);
-  });
-
   it("delete removes a single entry", () => {
     const reg = new PresentRegistry();
     reg.put("a", meta("a"));

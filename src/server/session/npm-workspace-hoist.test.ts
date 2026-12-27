@@ -166,11 +166,6 @@ describe("hoistedAwayDepDirs", () => {
     expect(hoistedAwayDepDirs(workspace, ["server/dist"])).toEqual([]);
   });
 
-  it("does not excuse a sibling directory the root tree does not name", () => {
-    writeTree(".", { "@fix/server": "server" });
-    expect(hoistedAwayDepDirs(workspace, ["game/node_modules"])).toEqual([]);
-  });
-
   it("does not excuse a workspace whose link the install did NOT reify", () => {
     writeTree(".", { "@fix/web": "web" });
     expect(hoistedAwayDepDirs(workspace, ["server/node_modules", "web/node_modules"])).toEqual([

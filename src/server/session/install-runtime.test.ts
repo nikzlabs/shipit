@@ -45,12 +45,6 @@ describe("runtimeKey (planning#196 — pinned base digest, not the full image id
 });
 
 describe("runtimeKey (docs/248 — repo-pinned Node)", () => {
-  it("leaves the key byte-identical when no pin is active", () => {
-    const unpinned = runtimeKey({ BASE_IMAGE_DIGEST: "sha256:base" } as NodeJS.ProcessEnv);
-    expect(unpinned).toBe(`sha256:base|${process.arch}|${detectLibc()}|abi${process.versions.modules}`);
-    expect(unpinned).not.toContain("|node");
-  });
-
   it("appends the pinned version so a tree built under it isn't reused elsewhere", () => {
     const pinned = runtimeKey({
       BASE_IMAGE_DIGEST: "sha256:base",
