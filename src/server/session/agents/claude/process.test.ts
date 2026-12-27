@@ -1211,7 +1211,21 @@ describe("StreamingClaudeProcess", () => {
       expect(parsed.request_id).toMatch(/^ctrl-/);
     });
 
-    it("lets a steered message reach the process after an interrupt (docs/140 — exit 143 regression)", () => {
+    it("does NOT force-kill the persistent process after an interrupt (docs/140 — exit 143 regression)", () => {
+      const mockProc = createMockChildProcess();
+      mockChildSpawn.mockReturnValue(mockProc as never);
+
+      const streaming = new StreamingClaudeProcess();
+      streaming.run({ prompt: "first" });
+
+      streaming.interrupt();
+
+      vi.advanceTimersByTime(10_000);
+
+      expect(mockProc.kill).not.toHaveBeenCalled();
+    });
+
+    it("lets a steered message reach the process after an interrupt", () => {
       const mockProc = createMockChildProcess();
       mockChildSpawn.mockReturnValue(mockProc as never);
 

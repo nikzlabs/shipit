@@ -9,6 +9,8 @@ const REPO_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 describe("the seed step order", () => {
   it("runs every step in order, repos last", () => {
+    // Turning the setting on marks every stored card stale (docs/303 req 14), so
+    // a card seeded first would come up stale and hide its last-turn line.
     expect(SEED_STEPS.map((s) => s.name)).toEqual([
       "credentials", "git-identity", "roles", "status-card", "transcript", "repos",
     ]);

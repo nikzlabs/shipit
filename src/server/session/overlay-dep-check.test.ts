@@ -141,6 +141,20 @@ describe("classifyEmptyDepDirs", () => {
       hoistedAway: ["web/node_modules"],
     });
   });
+
+  it("does NOT excuse a declared build output that happens to sit under a workspace", () => {
+    fs.writeFileSync(
+      path.join(workspace, "shipit.yaml"),
+      "agent:\n  dep-dirs:\n    - node_modules\n    - server/dist\n",
+    );
+    writeHoistingRootTree(workspace, { "@fix/server": "server" });
+    fs.mkdirSync(path.join(workspace, "server", "dist"), { recursive: true });
+
+    expect(classifyEmptyDepDirs(workspace)).toEqual({
+      contradicting: [{ depDir: "server/dist", overlay: false }],
+      hoistedAway: [],
+    });
+  });
 });
 
 function writeHoistingRootTree(

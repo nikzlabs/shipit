@@ -19,6 +19,12 @@ describe("runtimeKey (planning#196 — pinned base digest, not the full image id
     expect(after).toBe(before);
   });
 
+  it("a base-digest bump changes the key", () => {
+    const a = runtimeKey({ BASE_IMAGE_DIGEST: "sha256:base-A" } as NodeJS.ProcessEnv);
+    const b = runtimeKey({ BASE_IMAGE_DIGEST: "sha256:base-B" } as NodeJS.ProcessEnv);
+    expect(a).not.toBe(b);
+  });
+
   it("falls back to the worker image id, then IMAGE_DIGEST, then unknown", () => {
     expect(runtimeKey({ SESSION_WORKER_IMAGE_ID: "sha256:worker" } as NodeJS.ProcessEnv))
       .toBe(`sha256:worker|${process.arch}|${detectLibc()}|abi${process.versions.modules}`);
@@ -47,6 +53,18 @@ describe("runtimeKey (docs/248 — repo-pinned Node)", () => {
     expect(pinned).toBe(
       `sha256:base|${process.arch}|${detectLibc()}|abi${process.versions.modules}|node22.20.1`,
     );
+  });
+
+  it("changes the key when the pin changes, forcing a reinstall", () => {
+    const before = runtimeKey({
+      BASE_IMAGE_DIGEST: "sha256:base",
+      SHIPIT_PINNED_NODE: "22.20.1",
+    } as NodeJS.ProcessEnv);
+    const after = runtimeKey({
+      BASE_IMAGE_DIGEST: "sha256:base",
+      SHIPIT_PINNED_NODE: "20.19.0",
+    } as NodeJS.ProcessEnv);
+    expect(after).not.toBe(before);
   });
 });
 

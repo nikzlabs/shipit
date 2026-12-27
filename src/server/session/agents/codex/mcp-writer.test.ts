@@ -117,6 +117,12 @@ describe("CodexAdapter.writeMcpConfig (docs/125, docs/155 hair 10, planning#130)
     expect(runtimeEnv?.SHIPIT_MCP_TOOLS).toBeUndefined();
   });
 
+  it("includes ask (docs/147) in the Codex tool subset but not permission", () => {
+    const runtimeEnv = write();
+    expect(runtimeEnv?.SHIPIT_MCP_TOOLS).toContain("ask");
+    expect(runtimeEnv?.SHIPIT_MCP_TOOLS).not.toContain("permission");
+  });
+
   it("offers session_status instead of propose_actions while the card setting is on (docs/303 req 21)", () => {
     const runtimeEnv = adapter.writeMcpConfig({
       servers: [],

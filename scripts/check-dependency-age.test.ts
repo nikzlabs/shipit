@@ -411,11 +411,22 @@ describe("parseWaivers", () => {
 });
 
 describe("loadWaivers", () => {
+  it("treats a missing allowlist as no waivers", () => {
+    const dir = tempDir();
+    expect(loadWaivers(dir)).toEqual([]);
+  });
+
   it("parses the repo's own allowlist, whatever is in it today", () => {
     expect(() => loadWaivers(REPO_ROOT)).not.toThrow();
     for (const entry of loadWaivers(REPO_ROOT)) {
       expect(POLICY_MANIFESTS).toContain(entry.manifest);
     }
+  });
+
+  it("surfaces a malformed allowlist as a throw", () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, ALLOWLIST_PATH), JSON.stringify([waiver({ expires: "never" })]));
+    expect(() => loadWaivers(dir)).toThrow(/expires/);
   });
 });
 
@@ -455,6 +466,16 @@ describe("evaluatePolicy", () => {
     });
     expect(partition.violations).toEqual([]);
     expect(partition.suppressed).toHaveLength(1);
+  });
+
+  it("still fails when the allowlist waives a different version", () => {
+    const dir = repoWith(YOUNG, [waiver({ version: "2.1.999" })]);
+    const { partition } = evaluatePolicy(dir, {
+      now: NOW,
+      lookup: lookupFrom({ "@anthropic-ai/claude-code@2.1.251": daysAgo(4) }),
+    });
+    expect(partition.violations).toHaveLength(1);
+    expect(partition.stale).toHaveLength(1);
   });
 
   it("propagates a malformed allowlist as a throw, so the CLI can exit non-zero", () => {

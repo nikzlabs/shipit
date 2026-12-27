@@ -1086,6 +1086,42 @@ describe("ClaudeAdapter", () => {
     expect((events[0] as any).contextTokens).toBeUndefined();
   });
 
+  it("clears the message_delta reading after each result", () => {
+    const { inner, events } = harness();
+
+    inner.emit("event", {
+      type: "stream_event",
+      event: { type: "message_delta", usage: { input_tokens: 12, cache_read_input_tokens: 40_000 } },
+    } satisfies ClaudeEvent);
+    for (const session_id of ["first", "second"]) {
+      inner.emit("event", {
+        type: "result", subtype: "success", session_id,
+        usage: { input_tokens: 20, output_tokens: 5, cache_read_input_tokens: 80_000 },
+      } satisfies ClaudeEvent);
+    }
+
+    expect((events[0] as any).contextTokens).toBe(40_012);
+    expect((events[1] as any).contextTokens).toBeUndefined();
+  });
+
+  it("prefers result iterations over a message_delta reading", () => {
+    const { inner, events } = harness();
+
+    inner.emit("event", {
+      type: "stream_event",
+      event: { type: "message_delta", usage: { input_tokens: 10, cache_read_input_tokens: 50_000 } },
+    } satisfies ClaudeEvent);
+    inner.emit("event", {
+      type: "result", subtype: "success", session_id: "iterations-still-win",
+      usage: {
+        input_tokens: 20, output_tokens: 5, cache_read_input_tokens: 80_000,
+        iterations: [{ input_tokens: 20, cache_read_input_tokens: 60_000 }],
+      },
+    } satisfies ClaudeEvent);
+
+    expect((events[0] as any).contextTokens).toBe(60_020);
+  });
+
   it("maps error result with error message", () => {
     const { inner, events } = harness();
 

@@ -3035,7 +3035,7 @@ describe("shipit issue", () => {
     const { run } = makeRunner();
     const out = await run(["issue", "create", "--tracker", "hello", "--title", "x", "--priority", "high"]);
     expect(out.exitCode).not.toBe(0);
-    expect(out.stderr).toContain("not supported on GitHub");
+    expect(out.stderr).toContain("--priority is not supported on GitHub");
     expect(out.calls).toHaveLength(0);
   });
 
@@ -3334,6 +3334,15 @@ describe("shipit issue", () => {
     const out = await run(["issue", "labels", "--tracker", "jira"]);
     expect(out.exitCode).not.toBe(0);
     expect(out.stderr).toContain("No issue tracker named `jira`");
+    expect(out.calls).toHaveLength(0);
+  });
+
+  it("`issue labels -h` points to the canonical issue docs", async () => {
+    const { run } = makeRunner();
+    const out = await run(["issue", "labels", "-h"]);
+    expect(out.exitCode).toBe(0);
+    expect(out.stdout).toContain("shipit issue labels");
+    expect(out.stdout).toContain("/shipit-docs/issues.md");
     expect(out.calls).toHaveLength(0);
   });
 

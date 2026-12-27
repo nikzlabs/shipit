@@ -255,6 +255,12 @@ describe("agent-ops routes", () => {
     expect(res.statusCode).toBe(200);
   });
 
+  it("POST /agent-ops/pr/:number/close forwards", async () => {
+    client.setResponse("POST", "/pr/9/close", { ok: true, status: 200, body: { url: "u" } });
+    const res = await app.inject({ method: "POST", url: "/agent-ops/pr/9/close" });
+    expect(res.statusCode).toBe(200);
+  });
+
   it("POST /agent-ops/pr/:number/reopen forwards", async () => {
     client.setResponse("POST", "/pr/9/reopen", { ok: true, status: 200, body: { url: "u" } });
     const res = await app.inject({ method: "POST", url: "/agent-ops/pr/9/reopen" });
@@ -419,6 +425,18 @@ describe("agent-ops routes", () => {
       url: "/agent-ops/session/host-session-transcript?target=7bc72326&last=&since=",
     });
     expect(client.calls[0].path).toBe("/host-session-transcript?target=7bc72326&since=&last=");
+  });
+
+  it("GET /agent-ops/session/host-session-transcript passes the ops-only refusal through", async () => {
+    client.setResponse("GET", "/host-session-transcript", {
+      ok: false, status: 403, body: { error: "Host session inventory is only available in Ops sessions." },
+    });
+    const res = await app.inject({
+      method: "GET",
+      url: "/agent-ops/session/host-session-transcript?target=7bc72326",
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error).toContain("only available in Ops sessions");
   });
 
   it("GET /agent-ops/session/view/:childId forwards to /children/:childId", async () => {
@@ -586,6 +604,19 @@ describe("agent-ops routes", () => {
     expect(res.statusCode).toBe(200);
     expect(client.calls[0].path).toBe("/issue/comment/edit");
     expect(client.calls[0].body).toMatchObject({ id: "SHI-1", commentId: "c1", body: "corrected" });
+  });
+
+  it("POST /agent-ops/issue/comment/edit surfaces a 403 refusal verbatim (planning#88)", async () => {
+    client.setResponse("POST", "/issue/comment/edit", {
+      ok: false, status: 403, body: { error: "was written by someone else" },
+    });
+    const res = await app.inject({
+      method: "POST",
+      url: "/agent-ops/issue/comment/edit",
+      payload: { tracker: "github", id: "42", commentId: "9001", body: "x" },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error).toBe("was written by someone else");
   });
 
   it("GET /agent-ops/session/cohort forwards to /cohort with no agent-supplied target", async () => {

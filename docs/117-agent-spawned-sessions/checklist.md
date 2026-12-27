@@ -16,7 +16,7 @@ Phase 2.
 - [x] `src/server/session/agent-shim/shipit.ts` — `create`, `list`, `view`, `help` subcommands; rejection set for `delete`/`archive`/`message`/`wait`/`adopt`/`merge`/`fork`/`rename`/`switch`; `--repo`/`--owner` rejected with a helpful pointer. (`message` and `wait` left the rejection set in Phase 3; `archive` returned to it.)
 - [x] `src/server/session/agent-shim/shipit.test.ts` — argument parsing, allowlist, JSON output, exit codes (38 cases).
 - [x] `src/server/session/agent-ops-routes.ts` — relay routes `/agent-ops/session/create|list|view/:childId`, injecting `:parentId` from `SESSION_ID`.
-- [x] `src/server/session/agent-ops-routes.test.ts` — 6 cases covering relay paths + 404 / 429 status pass-through.
+- [x] `src/server/session/agent-ops-routes.test.ts` — cases covering the relay paths; the status pass-through has one case for all routes.
 - [x] `src/server/orchestrator/api-routes-session.ts` — `POST /api/sessions/:parentId/spawn`, `GET /api/sessions/:parentId/children`, `GET /api/sessions/:parentId/children/:childId`, including 404 cross-tenancy denial.
 - [x] `src/server/orchestrator/services/child-sessions.ts` — `spawnChildSession`, `listSpawnedChildren`, `getSpawnedChild`, default quota constants.
 - [x] `src/server/orchestrator/sessions.ts` — `setParentSession`, `findChildren`, mapped `parent_session_id` / `spawned_by_turn` columns.

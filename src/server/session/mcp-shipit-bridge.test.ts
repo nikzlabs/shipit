@@ -104,6 +104,14 @@ describe("createShipitBridgeServer — ListTools", () => {
     expect((result as { isError?: boolean }).isError).toBe(true);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("exposes a different subset for Codex (ask, no permission)", async () => {
+    bridge = await connect(selectTools("present,voice,ask,bug,propose_actions"));
+    const names = (await bridge.client.listTools()).tools.map((t) => t.name);
+    expect(names).toContain("AskUserQuestion");
+    expect(names).toContain("propose_actions");
+    expect(names).not.toContain("permission_prompt");
+  });
 });
 
 describe("createShipitBridgeServer — CallTool dispatch", () => {

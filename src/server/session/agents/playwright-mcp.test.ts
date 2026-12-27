@@ -12,6 +12,20 @@ import {
   playwrightMcpArgs,
 } from "./playwright-mcp.js";
 
+describe.each([
+  { name: "software", gpu: false },
+  { name: "GPU", gpu: true },
+])("Playwright MCP launch command ($name)", ({ gpu }) => {
+  it("launches via `sh -c`", () => {
+    expect(PLAYWRIGHT_MCP_COMMAND).toBe("sh");
+    expect(playwrightMcpArgs(gpu)[0]).toBe("-c");
+  });
+
+  it("passes --isolated so the browser profile stays off the read-only browser store (docs/150 §8)", () => {
+    expect(playwrightMcpArgs(gpu)[1]).toContain("--isolated");
+  });
+});
+
 /** docs/325-session-gpu-access req 8, 10, 11. */
 describe("the built-in browser on the GPU", () => {
   const stubDir = mkdtempSync(path.join(os.tmpdir(), "playwright-mcp-stub-"));

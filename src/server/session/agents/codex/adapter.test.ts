@@ -202,6 +202,12 @@ describe("CodexAdapter", () => {
         "app-server",
       ]);
     });
+
+    it("leaves an ordinary turn's tools alone", () => {
+      adapter = new CodexAdapter(() => false);
+      adapter.run({ prompt: "hi", cwd: "/workspace" });
+      expect(lastSpawnArgs).not.toContain("features.shell_tool=false");
+    });
   });
 
   // Same wire contract; the reasons are at CODEX_SANDBOX_ARGS.
@@ -722,6 +728,22 @@ describe("CodexAdapter", () => {
     } finally {
       rmSync(cwd, { recursive: true, force: true });
     }
+  });
+
+  it("maps incremental message delta (a plain string) to agent_assistant", async () => {
+    await createAndInit("Hello");
+    events.length = 0;
+
+    fakeProc.sendNotification("item/agentMessage/delta", { itemId: "msg-1", delta: "Partial " });
+
+    await vi.waitFor(() => {
+      expect(events.length).toBe(1);
+    });
+
+    expect(events[0]).toEqual({
+      type: "agent_assistant",
+      content: [{ type: "text", text: "Partial " }],
+    });
   });
 
   it("maps turn/completed to agent_result with token usage from thread/tokenUsage/updated", async () => {
@@ -1691,6 +1713,20 @@ describe("CodexAdapter", () => {
 
     expect(errors).toHaveLength(1);
     expect(errors[0].message).toBe("spawn failed");
+  });
+
+  it("detects auth errors from stderr", async () => {
+    adapter = new CodexAdapter();
+    let authRequired = false;
+    adapter.on("auth_required", () => { authRequired = true; });
+
+    adapter.run({ prompt: "Hello", cwd: "/workspace" });
+
+    await vi.waitFor(() => expect(fakeProc).toBeDefined());
+
+    fakeProc.stderr.emit("data", Buffer.from("Error: Invalid API key provided"));
+
+    await vi.waitFor(() => expect(authRequired).toBe(true));
   });
 
   describe("stderr", () => {

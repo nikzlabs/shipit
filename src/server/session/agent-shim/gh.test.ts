@@ -415,7 +415,7 @@ describe("gh pr create", () => {
 
 
 describe("gh pr edit", () => {
-  it("requires -t or -b", async () => {
+  it("errors when neither title, body, nor label is given", async () => {
     const out = await run(["pr", "edit", "5"]);
     expect(out.exitCode).not.toBe(0);
     expect(out.stderr).toContain("provide a title");

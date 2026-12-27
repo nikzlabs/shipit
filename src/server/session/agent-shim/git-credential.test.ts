@@ -104,7 +104,7 @@ describe("runGitCredential: get", () => {
 });
 
 describe("runGitCredential: store/erase are no-ops", () => {
-  it.each(["store", "erase"])("%s drains stdin and exits 0 without calling the broker", async (op) => {
+  it.each(["store", "erase"])("%s prints nothing and exits 0 without calling the broker", async (op) => {
     const { io, out, code } = makeIO("protocol=https\nhost=github.com\nusername=x\npassword=y\n\n");
     const fetchImpl = vi.fn() as unknown as typeof fetch;
 

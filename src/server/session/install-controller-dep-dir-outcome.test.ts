@@ -46,6 +46,18 @@ describe("install outcome — declared dep dirs must actually hold something", (
     expect(fs.existsSync(path.join(stateDir, INSTALL_MARKER_FILE))).toBe(false);
   });
 
+  it("fails when the install command launders its own non-zero exit", async () => {
+    const { workspaceDir, stateDir } = makeWorkspace(
+      "  install:\n    - mkdir -p node_modules && false || true\n  dep-dirs:\n    - node_modules\n",
+    );
+    harness.register(workspaceDir, stateDir);
+
+    const result = await runInstall(["mkdir -p node_modules && false || true"]);
+
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("agent.dep-dirs");
+  });
+
   it("succeeds, and writes the marker, when the dep dir is populated", async () => {
     const { workspaceDir, stateDir } = makeWorkspace(
       "  install:\n    - mkdir -p node_modules/pkg\n  dep-dirs:\n    - node_modules\n",
