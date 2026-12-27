@@ -284,25 +284,9 @@ issue: https://example.com/tickets/42
       expect(screen.getByText("Orphaned comments")).toBeInTheDocument();
       expect(screen.getByText("stale feedback")).toBeInTheDocument();
     });
-
-    it("anchored comments don't appear under the orphaned heading", () => {
-      const comments = [comment({ id: "c1", quotedText: "Architecture body", text: "anchored note" })];
-      render(<MarkdownSelectionComments {...makeProps({ comments })} />);
-      expect(screen.queryByText("Orphaned comments")).not.toBeInTheDocument();
-    });
   });
 
   describe("comment placement", () => {
-    it("attaches each comment to the block whose text contains its quoted text", () => {
-      const comments = [comment({ id: "c1", quotedText: "Testing body", text: "comment on testing" })];
-      const { container } = render(
-        <MarkdownSelectionComments {...makeProps({ comments })} />,
-      );
-      const testingPara = within(container).getByText("Testing body lives here.");
-      const blockWrapper = testingPara.parentElement!.parentElement!;
-      expect(within(blockWrapper).getByText("comment on testing")).toBeInTheDocument();
-    });
-
     it("disambiguates duplicate quoted text by context", () => {
       const content = "First cat. Second cat.";
       const comments: SelectionCommentData[] = [

@@ -100,20 +100,7 @@ describe("QueueIndicator", () => {
     );
     expect(screen.getByText("1")).toBeInTheDocument();
     expect(screen.getByText("2")).toBeInTheDocument();
-  });
-
-  it("still renders queued messages (queue path unchanged when steering is off)", () => {
-    render(
-      <QueueIndicator
-        queue={[
-          { text: "queued while running", position: 1 },
-          { text: "another queued message", position: 2 },
-        ]}
-        onCancel={vi.fn()}
-      />
-    );
-    expect(screen.getByText("2 messages queued")).toBeInTheDocument();
-    expect(screen.getByText("queued while running")).toBeInTheDocument();
-    expect(screen.getByText("another queued message")).toBeInTheDocument();
+    expect(screen.getByText("First")).toBeInTheDocument();
+    expect(screen.getByText("Second")).toBeInTheDocument();
   });
 });

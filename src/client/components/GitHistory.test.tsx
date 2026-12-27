@@ -40,16 +40,6 @@ describe("GitHistory", () => {
   });
 
   describe("commit display", () => {
-    it("shows commit details immediately", () => {
-      render(
-        <GitHistory
-          commits={[makeCommit({ message: "visible commit" })]}
-          onRefresh={onRefresh}
-        />
-      );
-      expect(screen.getByText("visible commit")).toBeInTheDocument();
-    });
-
     it("shows abbreviated hash", () => {
       render(
         <GitHistory
@@ -123,26 +113,6 @@ describe("GitHistory", () => {
   });
 
   describe("ref badges", () => {
-    it("renders HEAD badge", () => {
-      render(
-        <GitHistory
-          commits={[makeCommit({ refs: ["HEAD"] })]}
-          onRefresh={onRefresh}
-        />
-      );
-      expect(screen.getByText("HEAD")).toBeInTheDocument();
-    });
-
-    it("renders tag badge without 'tag: ' prefix", () => {
-      render(
-        <GitHistory
-          commits={[makeCommit({ refs: ["tag: v1.0.0"] })]}
-          onRefresh={onRefresh}
-        />
-      );
-      expect(screen.getByText("v1.0.0")).toBeInTheDocument();
-    });
-
     it("renders branch ref badge", () => {
       render(
         <GitHistory

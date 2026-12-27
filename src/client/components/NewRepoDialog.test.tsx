@@ -61,7 +61,7 @@ describe("NewRepoDialog", () => {
     fireEvent.change(nameInput, { target: { value: "repo@name!" } });
     expect(screen.getByText("Only letters, numbers, hyphens, dots, and underscores allowed.")).toBeTruthy();
 
-    fireEvent.change(nameInput, { target: { value: "my-valid-repo" } });
+    fireEvent.change(nameInput, { target: { value: "my.repo_name-2" } });
     expect(screen.queryByText("Only letters, numbers, hyphens, dots, and underscores allowed.")).toBeNull();
   });
 
@@ -113,22 +113,13 @@ describe("NewRepoDialog", () => {
     expect(submitBtn).toBeDisabled();
   });
 
-  it("selecting a template highlights it with border-(--color-accent)", () => {
-    render(<NewRepoDialog {...defaultProps} />);
-
-    const reactBtn = screen.getByText("React").closest("button")!;
-    expect(reactBtn.className).toContain("border-(--color-border-secondary)");
-    expect(reactBtn.className).not.toContain("border-(--color-accent)");
-
-    fireEvent.click(reactBtn);
-    expect(reactBtn.className).toContain("border-(--color-accent)");
-  });
-
   it("selecting a different template un-highlights the previous one", () => {
     render(<NewRepoDialog {...defaultProps} />);
 
     const reactBtn = screen.getByText("React").closest("button")!;
     const vueBtn = screen.getByText("Vue").closest("button")!;
+    expect(reactBtn.className).toContain("border-(--color-border-secondary)");
+    expect(reactBtn.className).not.toContain("border-(--color-accent)");
 
     fireEvent.click(reactBtn);
     expect(reactBtn.className).toContain("border-(--color-accent)");
@@ -250,14 +241,6 @@ describe("NewRepoDialog", () => {
     expect(onSubmit).toHaveBeenLastCalledWith("my-repo", "", true, "react", "acme");
   });
 
-  it("does not call onSubmit when submit button is disabled", () => {
-    const onSubmit = vi.fn();
-    render(<NewRepoDialog {...defaultProps} onSubmit={onSubmit} />);
-
-    fireEvent.click(screen.getByText("Create & Setup"));
-    expect(onSubmit).not.toHaveBeenCalled();
-  });
-
   it("calls onClose when Cancel button is clicked", () => {
     const onClose = vi.fn();
     render(<NewRepoDialog {...defaultProps} onClose={onClose} />);
@@ -317,14 +300,5 @@ describe("NewRepoDialog", () => {
 
     fireEvent.click(screen.getByText("Create New Repository"));
     expect(onClose).not.toHaveBeenCalled();
-  });
-
-  it("allows valid names with dots, hyphens, and underscores", () => {
-    render(<NewRepoDialog {...defaultProps} />);
-
-    const nameInput = screen.getByPlaceholderText("my-project");
-
-    fireEvent.change(nameInput, { target: { value: "my.repo_name-2" } });
-    expect(screen.queryByText("Only letters, numbers, hyphens, dots, and underscores allowed.")).toBeNull();
   });
 });

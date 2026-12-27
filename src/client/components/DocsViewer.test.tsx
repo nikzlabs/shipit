@@ -354,15 +354,6 @@ describe("DocsViewer", () => {
       expect(screen.getByText("Finished")).toBeInTheDocument();
       expect(screen.getByText("4/4")).toBeInTheDocument();
     });
-
-    it("does not render the Done toggle when nothing is complete", () => {
-      const props = defaultProps();
-      props.files = [
-        makeDoc({ path: "docs/001/plan.md", title: "Active", checklist: { total: 4, done: 2 } }),
-      ];
-      render(<DocsViewer {...props} />);
-      expect(screen.queryByRole("button", { name: /Done \(/ })).toBeNull();
-    });
   });
 
   describe("modified-in-session group", () => {

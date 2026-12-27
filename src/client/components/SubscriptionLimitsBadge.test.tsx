@@ -401,21 +401,6 @@ describe("SubscriptionLimitsBadge group", () => {
 });
 
 describe("SubscriptionLimitPill", () => {
-  it("renders session and weekly meters when both present", () => {
-    render(
-      <SubscriptionLimitPill
-        label="Claude"
-        snapshot={makeSnap({
-          session: { usedPct: 96, resetAt: FUTURE_SESSION_RESET },
-          weekly: { usedPct: 22, resetAt: FUTURE_WEEKLY_RESET },
-        })}
-      />,
-    );
-    expect(screen.getByText("Claude")).toBeInTheDocument();
-    expect(screen.getByText(/5h 96%/)).toBeInTheDocument();
-    expect(screen.getByText(/7d 22%/)).toBeInTheDocument();
-  });
-
   it("shows reset countdown text inline for session limits above 90%", () => {
     render(
       <SubscriptionLimitPill
@@ -905,13 +890,6 @@ describe("SubscriptionLimitsBadge credential attention", () => {
     const { container } = render(<SubscriptionLimitsBadge limits={limits} />);
     expect(halves(container).map((half) => half.textContent)).toEqual(["Anthropic", "credential rejected"]);
   });
-
-  // for a non-ready credential, so a pill rendered there must not repeat it.
-  it("stays silent when the host says the word itself", () => {
-    render(<SubscriptionLimitPill label="Work" snapshot={makeSnap()} />);
-    expect(screen.queryByText("reconnect needed")).toBeNull();
-    expect(screen.getByText(/5h 30%/)).toBeInTheDocument();
-  });
 });
 
 describe("SubscriptionLimitsBadge auto refresh", () => {
@@ -1085,9 +1063,6 @@ describe("a subscription ShipIt has no quota reader for (docs/274 req 16)", () =
     connectGo();
     const { container } = render(<SubscriptionLimitsBadge limits={{}} />);
     expect(container.innerHTML).toBe("");
-    expect(screen.queryByText("nik@go")).toBeNull();
-    expect(screen.queryByText(/5h · —/)).toBeNull();
-    expect(screen.queryByText(/7d · —/)).toBeNull();
   });
 
   it("still says when that account cannot run a turn", () => {

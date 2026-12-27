@@ -36,12 +36,6 @@ describe("inline previews fit inside the server slice", () => {
     GENERIC_MAX_LINES,
   };
 
-  for (const [name, value] of Object.entries(caps)) {
-    it(`${name} (${value}) is within TRANSCRIPT_SLICE_LINES (${TRANSCRIPT_SLICE_LINES})`, () => {
-      expect(value).toBeLessThanOrEqual(TRANSCRIPT_SLICE_LINES);
-    });
-  }
-
   it("keeps headroom over the largest preview", () => {
     expect(TRANSCRIPT_SLICE_LINES).toBeGreaterThan(Math.max(...Object.values(caps)));
   });
@@ -123,15 +117,8 @@ describe("shipsResultBodyWhole is the no-recovery set", () => {
     expect(shipsResultBodyWhole("AskUserQuestion")).toBe(true);
   });
 
-  it("excludes the present tool, whose id survives a slice", () => {
-    for (const name of ["present", "mcp__shipit__present"]) {
-      expect(rendersResultContentInline(name)).toBe(true);
-      expect(shipsResultBodyWhole(name)).toBe(false);
-    }
-  });
-
   it("excludes ExitPlanMode and ordinary tools", () => {
-    for (const name of ["ExitPlanMode", "Bash", "Read", "Edit"]) {
+    for (const name of ["present", "mcp__shipit__present", "ExitPlanMode", "Bash", "Read", "Edit", undefined]) {
       expect(shipsResultBodyWhole(name)).toBe(false);
     }
   });
@@ -145,11 +132,6 @@ describe("shipsResultBodyWhole is the no-recovery set", () => {
   it("excludes Skill, which the layout set contains but which renders no report", () => {
     expect(SUBAGENT_TOOL_NAMES.has("Skill")).toBe(true);
     expect(shipsResultBodyWhole("Skill")).toBe(false);
-  });
-
-  it("is false for an unresolvable tool name", () => {
-
-    expect(shipsResultBodyWhole(undefined)).toBe(false);
   });
 
   it("is a subset of what the transcript reads inline", () => {

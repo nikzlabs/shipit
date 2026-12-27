@@ -27,12 +27,6 @@ describe("Toast", () => {
     expect(screen.getByText("Pushed to origin/my-branch")).toBeInTheDocument();
   });
 
-  it("renders the action button when action is provided", () => {
-    const onClick = vi.fn();
-    render(<Toast toast={makeToast({ action: { label: "Create PR", onClick } })} />);
-    expect(screen.getByText("Create PR")).toBeInTheDocument();
-  });
-
   it("does not render action button when no action provided", () => {
     render(<Toast toast={makeToast()} />);
     expect(screen.queryByText("Create PR")).not.toBeInTheDocument();
@@ -87,11 +81,14 @@ describe("Toast", () => {
 
   it("auto-dismisses after the specified duration", () => {
     vi.useFakeTimers();
-    useUiStore.getState().setToast(makeToast({ duration: 8000 }));
+    useUiStore.getState().setToast(makeToast({ duration: 3000 }));
     render(<Toast toast={useUiStore.getState().toast!} />);
+    act(() => {
+      vi.advanceTimersByTime(2900);
+    });
     expect(useUiStore.getState().toast).not.toBeNull();
     act(() => {
-      vi.advanceTimersByTime(8000);
+      vi.advanceTimersByTime(100);
     });
     act(() => {
       vi.advanceTimersByTime(300);

@@ -29,17 +29,13 @@ describe("DeclaredSecretRow claimants", () => {
     renderRow({ name: "FAL_KEY", services: [], plugins: ["artk"] });
     expect(screen.getByTestId("secret-plugin-claimant-FAL_KEY-artk")).toBeTruthy();
     expect(screen.queryByTestId("secret-required-FAL_KEY")).toBeNull();
+    expect(screen.getByTestId("secret-value-FAL_KEY")).toBeTruthy();
   });
 
   it("a compose-only secret is unchanged — no plugin chips", () => {
     renderRow({ name: "DATABASE_URL", services: ["api"] });
     expect(screen.getByText("api")).toBeTruthy();
     expect(screen.queryByTestId(/secret-plugin-claimant/)).toBeNull();
-  });
-
-  it("shows a satisfied plugin credential as an editable row, not a gap", () => {
-    renderRow({ name: "FAL_KEY", services: [], plugins: ["artk"] });
-    expect(screen.getByTestId("secret-value-FAL_KEY")).toBeTruthy();
   });
 });
 

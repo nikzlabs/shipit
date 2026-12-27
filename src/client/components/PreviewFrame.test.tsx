@@ -84,6 +84,7 @@ describe("PreviewFrame", () => {
   it("shows spinner when preview is null but session is active", () => {
     render(<PreviewFrame preview={null} sessionId="abc-123" {...defaultProps} />);
     expect(screen.getByText("Starting dev server...")).toBeInTheDocument();
+    expect(screen.queryByTitle("Live Preview")).not.toBeInTheDocument();
   });
 
   it("shows startup steps with fetch running when initialized", () => {
@@ -122,14 +123,6 @@ describe("PreviewFrame", () => {
     expect(screen.getByText(/localhost:3001/)).toBeInTheDocument();
   });
 
-  it("shows dropdown selector when multiple detected ports exist", () => {
-    const preview: PreviewStatus = { running: true, port: 3001, url: "http://localhost:3001", source: "detected", detectedPorts: [3001, 8080] };
-    render(<PreviewFrame preview={preview} {...defaultProps} detectedPorts={[3001, 8080]} selectedPort={null} onSelectPort={vi.fn()} />);
-    const trigger = screen.getByLabelText("Select preview port");
-    expect(trigger).toBeInTheDocument();
-    expect(trigger.tagName).toBe("BUTTON");
-  });
-
   it("lists the detected ports in the selector", async () => {
     const user = userEvent.setup();
     const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected", detectedPorts: [3001, 8080] };
@@ -148,7 +141,9 @@ describe("PreviewFrame", () => {
     const preview: PreviewStatus = { running: true, port: 3001, url: "http://localhost:3001", source: "detected", detectedPorts: [3001, 8080] };
     render(<PreviewFrame preview={preview} {...defaultProps} detectedPorts={[3001, 8080]} selectedPort={null} onSelectPort={onSelectPort} />);
 
-    await user.click(screen.getByLabelText("Select preview port"));
+    const trigger = screen.getByLabelText("Select preview port");
+    expect(trigger.tagName).toBe("BUTTON");
+    await user.click(trigger);
 
     const items = screen.getAllByRole("menuitem");
     await user.click(items[1]);
@@ -817,11 +812,6 @@ describe("PreviewFrame", () => {
     fireEvent.click(screen.getByLabelText("Toggle error panel"));
     fireEvent.click(screen.getByTitle("Clear all errors"));
     expect(onClearErrors).toHaveBeenCalled();
-  });
-
-  it("shows auto-fix toggle", () => {
-    render(<PreviewFrame preview={detectedPreview(5173)} {...defaultProps} />);
-    expect(screen.getByText("Auto-fix")).toBeInTheDocument();
   });
 
   it("toggles autoFix in store when toggle is clicked", () => {

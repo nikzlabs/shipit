@@ -260,13 +260,6 @@ describe("MonacoCommentWidgets", () => {
     expect(fake.zones.size).toBe(0);
   });
 
-  it("openCommentInput() inserts an input zone below the requested line", () => {
-    const manager = makeManager();
-    manager.openCommentInput(20);
-    const lines = [...fake.zones.values()].map((z) => z.afterLineNumber);
-    expect(lines).toContain(20);
-  });
-
   it("opening a second input replaces the first", () => {
     const manager = makeManager();
     manager.openCommentInput(5);
@@ -883,26 +876,6 @@ describe("MonacoCommentWidgets", () => {
 });
 
 describe("MonacoCommentWidgets — diff editor (modified side)", () => {
-  it("uses getModifiedEditor() when side: 'modified' is set", () => {
-    const fake = makeFakeEditor();
-    const getModifiedEditor = vi.fn(() => fake.editor);
-    const diffEditor = { getModifiedEditor };
-
-    createCommentWidgetManager(
-      diffEditor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: vi.fn(),
-        onEditComment: vi.fn(),
-        onDeleteComment: vi.fn(),
-        side: "modified",
-      },
-    );
-
-    expect(getModifiedEditor).toHaveBeenCalled();
-    expect(fake.updateOptions).toHaveBeenCalledWith({ glyphMargin: true });
-  });
-
   it("shows the hover glyph on the modified editor", () => {
     const fake = makeFakeEditor();
     const diffEditor = { getModifiedEditor: vi.fn(() => fake.editor) };
@@ -917,6 +890,7 @@ describe("MonacoCommentWidgets — diff editor (modified side)", () => {
         side: "modified",
       },
     );
+    expect(fake.updateOptions).toHaveBeenCalledWith({ glyphMargin: true });
 
     fake.fireMouseMove(9);
     expect(fake.addGlyphLines()).toEqual([9]);

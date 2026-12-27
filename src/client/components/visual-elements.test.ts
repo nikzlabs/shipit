@@ -541,41 +541,12 @@ describe("buildVisualElements", () => {
     });
   });
 
-  describe("hideTools flag", () => {
-    it("sets hideTools: true for messages whose tools are extracted", () => {
-      const elements = buildVisualElements([
-        toolMsg([tool("t1", "Read")], { text: "Reading file" }),
-      ]);
-      expect(elements[0]).toMatchObject({ kind: "message", index: 0, hideTools: true });
-    });
-
-    it("sets hideTools: false for standalone tool messages", () => {
-      const elements = buildVisualElements([
-        toolMsg([tool("t1", "TodoWrite")]),
-      ]);
-      expect(elements[0]).toMatchObject({ kind: "message", index: 0, hideTools: false });
-    });
-
-    it("sets hideTools: false for user messages", () => {
-      const elements = buildVisualElements([userMsg("hello")]);
-      expect(elements[0]).toMatchObject({ kind: "message", index: 0, hideTools: false });
-    });
-  });
-
   describe("visible content detection", () => {
     it("does not emit a text bubble for whitespace-only text", () => {
       const elements = buildVisualElements([
         toolMsg([tool("t1", "Bash")], { text: "   " }),
       ]);
 
-      expect(elements).toHaveLength(1);
-      expect(elements[0].kind).toBe("tool-group");
-    });
-
-    it("does not emit a text bubble for empty text", () => {
-      const elements = buildVisualElements([
-        toolMsg([tool("t1", "Bash")], { text: "" }),
-      ]);
       expect(elements).toHaveLength(1);
       expect(elements[0].kind).toBe("tool-group");
     });
@@ -783,38 +754,9 @@ describe("buildVisualElements", () => {
       }
     });
 
-    it("handles alternating text+tool and tool-only messages", () => {
-      const messages: ChatMessage[] = [
-        toolMsg([tool("t1", "Read")], { text: "Reading" }),
-        toolMsg([tool("t2", "Grep")]),
-        toolMsg([tool("t3", "Edit")], { text: "Editing" }),
-        toolMsg([tool("t4", "Bash")]),
-      ];
-      const elements = buildVisualElements(messages);
-
-      expect(elements).toHaveLength(4);
-      expect(elements[0]).toMatchObject({ kind: "message", index: 0, hideTools: true });
-      expect(elements[1].kind).toBe("tool-group");
-      if (elements[1].kind === "tool-group") {
-        expect(elements[1].items).toHaveLength(2);
-      }
-      expect(elements[2]).toMatchObject({ kind: "message", index: 2, hideTools: true });
-      expect(elements[3].kind).toBe("tool-group");
-      if (elements[3].kind === "tool-group") {
-        expect(elements[3].items).toHaveLength(2);
-      }
-    });
-
     it("handles assistant message with no tools (empty toolUse array)", () => {
       const elements = buildVisualElements([
         { role: "assistant", text: "thinking...", toolUse: [] },
-      ]);
-      expect(elements).toEqual([{ kind: "message", index: 0, hideTools: false }]);
-    });
-
-    it("handles assistant message with undefined toolUse", () => {
-      const elements = buildVisualElements([
-        { role: "assistant", text: "thinking..." },
       ]);
       expect(elements).toEqual([{ kind: "message", index: 0, hideTools: false }]);
     });

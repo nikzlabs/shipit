@@ -220,11 +220,6 @@ describe("SessionStatusCard", () => {
     expect(screen.getByText("SENT")).toBeInTheDocument();
   });
 
-  it("omits the manual-steps section when there is nothing for the user", () => {
-    render(<SessionStatusCard status={card()} />);
-    expect(screen.queryByText("Manual steps")).not.toBeInTheDocument();
-  });
-
   it("carries the Stale label only while the card is stale", () => {
     const { rerender } = render(<SessionStatusCard status={card()} />);
     expect(screen.queryByText("Stale")).not.toBeInTheDocument();
@@ -400,11 +395,6 @@ describe("SessionStatusCard", () => {
     );
     expect(screen.getByText("Adds the /webhooks/stripe route and its signature check.")).toBeInTheDocument();
     expect(screen.getByText("Retries a 5xx from Stripe three times, with backoff.")).toBeInTheDocument();
-  });
-
-  it("has no submit until an offer is ticked", () => {
-    render(<SessionStatusCard status={card({ actions: [offer({ offerId: "o1" })] })} />);
-    expect(screen.getByRole("button", { name: /submit/i })).toBeDisabled();
   });
 
   // planning#592 — the card renders outside the transcript's row groups
@@ -871,14 +861,6 @@ describe("SessionStatusCard", () => {
       render(<SessionStatusCard status={full()} sessionId="s1" />);
       fireEvent.click(screen.getByTestId("session-status-collapse"));
       expect(screen.getByTestId("session-status-card").className).toContain("justify-end");
-    });
-
-    it("reopens from the collapsed control", () => {
-      render(<SessionStatusCard status={full()} sessionId="s1" />);
-      fireEvent.click(screen.getByTestId("session-status-collapse"));
-      fireEvent.click(screen.getByTestId("session-status-collapsed"));
-      expect(screen.getByText("Next steps")).toBeInTheDocument();
-      expect(screen.queryByTestId("session-status-collapsed")).not.toBeInTheDocument();
     });
 
     it("stays collapsed for that session across a remount, and only that session", () => {

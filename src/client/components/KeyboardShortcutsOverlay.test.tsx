@@ -5,16 +5,6 @@ import { KeyboardShortcutsOverlay } from "./KeyboardShortcutsOverlay.js";
 afterEach(cleanup);
 
 describe("KeyboardShortcutsOverlay", () => {
-  it("renders the dialog with keyboard shortcuts title", () => {
-    render(<KeyboardShortcutsOverlay onClose={vi.fn()} />);
-    expect(screen.getByText("Keyboard Shortcuts")).toBeInTheDocument();
-  });
-
-  it("has role=dialog for accessibility", () => {
-    render(<KeyboardShortcutsOverlay onClose={vi.fn()} />);
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-  });
-
   it("has an accessible name from its title", () => {
     render(<KeyboardShortcutsOverlay onClose={vi.fn()} />);
     expect(screen.getByRole("dialog")).toHaveAccessibleName("Keyboard Shortcuts");

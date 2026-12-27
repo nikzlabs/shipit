@@ -30,12 +30,6 @@ const defaultProps = {
 };
 
 describe("TerminalPanel", () => {
-  it("renders the Logs/Shell sub-tab switcher", () => {
-    render(<TerminalPanel {...defaultProps} />);
-    expect(screen.getByRole("tab", { name: "Logs" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Shell" })).toBeInTheDocument();
-  });
-
   it("mounts the agent LogView with showSource", () => {
     render(<TerminalPanel {...defaultProps} />);
     const view = screen.getByTestId("log-view");
@@ -59,6 +53,7 @@ describe("TerminalPanel", () => {
     it("calls onTerminalModeChange when Shell tab is clicked", () => {
       const onTerminalModeChange = vi.fn();
       render(<TerminalPanel {...defaultProps} onTerminalModeChange={onTerminalModeChange} />);
+      expect(screen.getByRole("tab", { name: "Logs" })).toBeInTheDocument();
       fireEvent.click(screen.getByRole("tab", { name: "Shell" }));
       expect(onTerminalModeChange).toHaveBeenCalledWith("shell");
     });
@@ -70,17 +65,6 @@ describe("TerminalPanel", () => {
       );
       fireEvent.click(screen.getByRole("tab", { name: "Logs" }));
       expect(onTerminalModeChange).toHaveBeenCalledWith("logs");
-    });
-
-    it("shows shell content when in shell mode", () => {
-      render(
-        <TerminalPanel
-          {...defaultProps}
-          terminalMode="shell"
-          shellContent={<div data-testid="shell-content">Shell here</div>}
-        />,
-      );
-      expect(screen.getByTestId("shell-content")).toBeInTheDocument();
     });
   });
 

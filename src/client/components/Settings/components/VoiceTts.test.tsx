@@ -52,6 +52,7 @@ describe("changing the text-to-speech provider repairs what depends on it", () =
 
     expect(stored(PROVIDER)).toBe("elevenlabs");
     expect(stored(VOICE)).toBe(providerVoices("elevenlabs")[0]!.id);
+    expect(localStorage.getItem("shipit-tts-provider")).toBe("elevenlabs");
     expect(localStorage.getItem("shipit-tts-voice")).toBe(providerVoices("elevenlabs")[0]!.id);
   });
 
@@ -73,16 +74,6 @@ describe("changing the text-to-speech provider repairs what depends on it", () =
     fireEvent.change(providerSelect(), { target: { value: "elevenlabs" } });
 
     expect(stored(SPEED)).toBe(1);
-  });
-
-  it("writes each value to the storage key its own declaration names", () => {
-    seed({ [PROVIDER]: "openai", [VOICE]: "alloy", [SPEED]: 1 });
-    render(<VoiceTts />);
-
-    fireEvent.change(providerSelect(), { target: { value: "elevenlabs" } });
-
-    expect(localStorage.getItem("shipit-tts-provider")).toBe("elevenlabs");
-    expect(localStorage.getItem("shipit-tts-voice")).toBe(providerVoices("elevenlabs")[0]!.id);
   });
 });
 

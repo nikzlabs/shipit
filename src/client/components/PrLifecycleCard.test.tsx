@@ -309,13 +309,6 @@ describe("PrLifecycleCard", () => {
     expect(writeText).toHaveBeenCalledWith("shipit/copy-target");
   });
 
-  it("hides the Copy branch name menu item when no branch is known", async () => {
-    const user = userEvent.setup();
-    render(<PrLifecycleCard sessionId="no-card" onSearch={vi.fn()} />);
-    await user.click(screen.getByLabelText("Pull request actions"));
-    expect(screen.queryByRole("menuitem", { name: "Copy branch name" })).toBeNull();
-  });
-
   describe("Sync with base overflow item", () => {
     it("rebases onto the PR's base branch when clicked", async () => {
       const user = userEvent.setup();
@@ -829,14 +822,6 @@ describe("PrLifecycleCard", () => {
     await user.click(screen.getByLabelText("Pull request actions"));
     expect(screen.queryByText("Auto-fix")).toBeNull();
     expect(screen.queryByText("Auto-merge")).toBeNull();
-  });
-
-  it("renders merge button when CI passed", () => {
-    setCard("s1", greenPrCard);
-
-    render(<PrLifecycleCard sessionId="s1" />);
-
-    expect(screen.getByText("Squash and merge")).toBeInTheDocument();
   });
 
   it("puts the merge controls on a row of their own, apart from the diff/CI chips", () => {

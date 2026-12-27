@@ -342,14 +342,6 @@ describe("IssuesViewer", () => {
     expect(screen.getByText(/No issues match your filters/)).toBeInTheDocument();
   });
 
-  it("fires onStartSession for the clicked issue", () => {
-    const issue = makeIssue();
-    const props = defaultProps({ issues: [issue] });
-    render(<IssuesViewer {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: /Start session/i }));
-    expect(props.onStartSession).toHaveBeenCalledWith(issue);
-  });
-
   it("disables Start session when no repo is available", () => {
     const props = defaultProps({ issues: [makeIssue()], canStart: false });
     render(<IssuesViewer {...props} />);

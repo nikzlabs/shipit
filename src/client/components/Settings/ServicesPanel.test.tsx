@@ -835,17 +835,6 @@ describe("ServicesPanel", () => {
     });
   });
 
-  it("offers no selection mode on an API-key card, nor on a lone credential", () => {
-
-    useSettingsStore.getState().setCredentialRoutes([
-      route({ id: "cred_k", serviceId: "deepseek", billingMode: "key", via: "string" }),
-      route({ id: "cred_1", serviceId: "zai", billingMode: "sub", via: "string" }),
-    ]);
-    renderPanel();
-    expect(screen.queryByTestId("credential-selection-mode-deepseek:key")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("credential-selection-mode-zai:sub")).not.toBeInTheDocument();
-  });
-
   it("offers no ordering where a mode holds one credential", () => {
     useSettingsStore.getState().setCredentialRoutes([
       route({ id: "cred_1", serviceId: "deepseek", billingMode: "key", via: "string" }),

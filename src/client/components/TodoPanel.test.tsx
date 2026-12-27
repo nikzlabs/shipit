@@ -9,6 +9,7 @@ describe("TodoPanel", () => {
   it("renders nothing when the list is empty", () => {
     const { container } = render(<TodoPanel tasks={[]} />);
     expect(container.querySelector('[data-testid="todo-panel"]')).toBeInTheDocument();
+    expect(screen.getByText("Tasks")).toBeInTheDocument();
     expect(screen.getByText("0/0 completed")).toBeInTheDocument();
   });
 
@@ -70,10 +71,5 @@ describe("TodoPanel", () => {
     render(<TodoPanel tasks={tasks} />);
     expect(screen.getByText("Activating").className).not.toContain("line-through");
     expect(screen.getByText("Future task").className).not.toContain("line-through");
-  });
-
-  it("shows Tasks header", () => {
-    render(<TodoPanel tasks={[]} />);
-    expect(screen.getByText("Tasks")).toBeInTheDocument();
   });
 });
