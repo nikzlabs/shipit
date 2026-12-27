@@ -7,7 +7,8 @@ import {
   prepareSessionAgentEnvironment,
   PUSH_AGENT_SECRETS_TIMEOUT_MS,
 } from "./session-agent-env.js";
-import type { AgentId, AgentRunParams } from "../shared/types.js";
+import type { AgentId, AgentRunParams, WsServerMessage } from "../shared/types.js";
+import { TurnAccumulator } from "./turn-accumulator.js";
 import { testDispatch } from "./integration_tests/dispatch-test-helpers.js";
 import { TURN_COMPLETED, type TurnOutcome } from "./turn-settlement.js";
 import { noteTurnReady } from "./turn-stop-request.js";
@@ -147,6 +148,26 @@ describe("SessionRunner", () => {
     runner.clearTurnEventBuffer();
     expect(runner.getTurnEventBuffer()).toHaveLength(0);
     runner.dispose();
+  });
+
+  it.each([
+    ["SessionRunner", () => {
+      const runner = newRunner();
+      return { turn: runner, push: (m: WsServerMessage) => runner.emitMessage(m) };
+    }],
+    ["TurnAccumulator", () => {
+      const turn = new TurnAccumulator();
+      return { turn, push: (m: WsServerMessage) => { turn.pushTurnEvent(m); } };
+    }],
+  ] as const)("%s still replays what followed the last save once a full buffer is cut", (_name, make) => {
+    const { turn, push } = make();
+    const event = (message: string): WsServerMessage => ({ type: "error", message });
+    for (let i = 0; i < 995; i++) push(event(`saved ${i}`));
+    turn.lastPersistedBufferIndex = turn.getTurnEventBuffer().length;
+    for (let i = 0; i < 6; i++) push(event(`later ${i}`));
+
+    expect(turn.getTurnEventBuffer().slice(turn.lastPersistedBufferIndex))
+      .toEqual([0, 1, 2, 3, 4, 5].map((i) => event(`later ${i}`)));
   });
 
   it("tracks viewers", () => {

@@ -1131,6 +1131,8 @@ export class SessionRunner extends EventEmitter<SessionRunnerEvents> implements 
         ...this._turnEventBuffer.slice(recent),
         msg,
       ];
+      const saved = this.lastPersistedBufferIndex;
+      this.lastPersistedBufferIndex = Math.min(saved, keep) + Math.max(0, saved - recent);
     }
     this.emit("message", msg);
   }

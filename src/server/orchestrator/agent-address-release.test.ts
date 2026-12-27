@@ -251,9 +251,9 @@ describe("an address that an agent container gives up", () => {
     ["an agent container that ended by itself", async () => {
       await manager.startHealthMonitor();
       fake.containers.get("agent-a")!.running = false;
-      fake.events.emit("data", Buffer.from(JSON.stringify({
+      fake.events.emit("data", Buffer.from(`${JSON.stringify({
         Action: "die", Actor: { ID: "agent-a", Attributes: { "shipit-session-id": A, exitCode: "1" } },
-      })));
+      })  }\n`));
     }],
     ["a container found gone", async () => {
       fake.containers.get("agent-a")!.running = false;

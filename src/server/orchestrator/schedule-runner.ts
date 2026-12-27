@@ -600,14 +600,17 @@ export class ScheduleRunner implements ScheduleQueue {
           continue;
         }
         const session = sessionManager.get(sessionId);
-        if (!session || session.archived || session.userArchived) continue;
+        if (!session) continue;
+        const archived = session.archived || session.userArchived;
+        // A starting run is settled below also when archived: it would block every later run.
+        if (archived && run.outcome !== "starting") continue;
         if (this.delivered(sessionId, run.id)) {
           if (runtimeMode === "local") this.failRun(run.id, RESTARTED_DURING_RUN, true);
           else if (run.outcome === "starting") this.markRecoveredStart(run.id, sessionId);
           continue;
         }
         if (run.outcome === "starting") {
-          this.failRun(run.id, RESTARTED_WHILE_PREPARING, true);
+          this.failRun(run.id, RESTARTED_WHILE_PREPARING, !archived);
           continue;
         }
         // A worker no probe reached may still be running the turn; the overlap rule waits for it.

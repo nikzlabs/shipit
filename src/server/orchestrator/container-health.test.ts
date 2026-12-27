@@ -57,13 +57,13 @@ describe("container-health: stale-incarnation guard", () => {
     eventStream.emit(
       "data",
       Buffer.from(
-        JSON.stringify({
+        `${JSON.stringify({
           Action: "die",
           Actor: {
             ID: actorId,
             Attributes: { [CONTAINER_SESSION_ID_LABEL]: sessionId, exitCode: "1" },
           },
-        }),
+        })  }\n`,
       ),
     );
   }
@@ -72,10 +72,10 @@ describe("container-health: stale-incarnation guard", () => {
     const SESSION_LABEL = "shipit-parent-session";
 
     function emit(action: string, attributes: Record<string, string> = {}) {
-      eventStream.emit("data", Buffer.from(JSON.stringify({
+      eventStream.emit("data", Buffer.from(`${JSON.stringify({
         Action: action,
         Actor: { ID: "c1", Attributes: attributes },
-      })));
+      })  }\n`));
     }
 
     it("subscribes to start events, which the crash path has no use for", () => {
@@ -118,6 +118,23 @@ describe("container-health: stale-incarnation guard", () => {
     });
   });
 
+  it("reads a record that arrives in two chunks, split inside a character", () => {
+    containers.set("sess-1", makeContainer("b1", "sess-1"));
+    const exited = vi.fn();
+    emitter.on("container_exited", exited);
+    const record = Buffer.from(`${JSON.stringify({
+      Action: "die",
+      Actor: { ID: "b1", Attributes: { note: "é", [CONTAINER_SESSION_ID_LABEL]: "sess-1", exitCode: "1" } },
+    })  }\n`);
+    const cut = record.indexOf(0xc3) + 1;
+
+    eventStream.emit("data", record.subarray(0, cut));
+    expect(exited).not.toHaveBeenCalled();
+    eventStream.emit("data", record.subarray(cut));
+
+    expect(exited).toHaveBeenCalledWith("sess-1", 1, undefined);
+  });
+
   it("drops a die event whose Actor.ID does not match the tracked container", () => {
     containers.set("sess-1", makeContainer("b1", "sess-1"));
     const exited = vi.fn();
@@ -148,10 +165,10 @@ describe("container-health: stale-incarnation guard", () => {
     eventStream.emit(
       "data",
       Buffer.from(
-        JSON.stringify({
+        `${JSON.stringify({
           Action: "die",
           Actor: { Attributes: { [CONTAINER_SESSION_ID_LABEL]: "sess-1", exitCode: "1" } },
-        }),
+        })  }\n`,
       ),
     );
 
@@ -240,13 +257,13 @@ describe("container-health: egress sidecar reap on die/oom (planning#224)", () =
   }
 
   function emit(action: "die" | "oom", sessionId: string, actorId?: string) {
-    eventStream.emit("data", Buffer.from(JSON.stringify({
+    eventStream.emit("data", Buffer.from(`${JSON.stringify({
       Action: action,
       Actor: {
         ...(actorId ? { ID: actorId } : {}),
         Attributes: { [CONTAINER_SESSION_ID_LABEL]: sessionId, exitCode: "137" },
       },
-    })));
+    })  }\n`));
   }
 
   it("reaps both egress sidecars when the agent container dies", async () => {
@@ -419,10 +436,10 @@ describe("container-health: egress sidecar reap on die/oom (planning#224)", () =
         "svc-live-res": serviceSidecar(EGRESS_RESOLVER_LABEL, "svc-live"),
       },
     });
-    const destroy = (id: string) => eventStream.emit("data", Buffer.from(JSON.stringify({
+    const destroy = (id: string) => eventStream.emit("data", Buffer.from(`${JSON.stringify({
       Action: "destroy",
       Actor: { ID: id, Attributes: { "shipit-parent-session": "sess-1", "shipit-service-name": "web" } },
-    })));
+    })  }\n`));
 
     destroy("svc-gone");
     destroy("svc-live");
@@ -462,10 +479,10 @@ describe("container-health: compose service vs. ShipIt's own session children", 
   });
 
   function die(attributes: Record<string, string>, action = "die") {
-    eventStream.emit("data", Buffer.from(JSON.stringify({
+    eventStream.emit("data", Buffer.from(`${JSON.stringify({
       Action: action,
       Actor: { ID: "c1", Attributes: { exitCode: "137", ...attributes } },
-    })));
+    })  }\n`));
   }
 
   it("reports a project compose service, by name", () => {

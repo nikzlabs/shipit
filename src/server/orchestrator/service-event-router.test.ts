@@ -184,6 +184,21 @@ describe("ServiceEventRouter", () => {
     await vi.waitFor(() => expect(listContainers).toHaveBeenCalledTimes(2));
   });
 
+  it("re-runs a requested sweep also when the one in flight could not list", async () => {
+    let fail: (() => void) | undefined;
+    listContainers.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      fail = () => reject(new Error("docker is unavailable"));
+    }));
+
+    const first = router.runBackstop("first");
+    await router.runBackstop("while the first runs");
+    fail?.();
+    await first;
+
+    expect(listContainers).toHaveBeenCalledTimes(2);
+    expect(mgr.refreshServices).toHaveBeenCalledTimes(1);
+  });
+
   it("does not let one slow session hold the sweep, and so every later resync", async () => {
     vi.useFakeTimers();
     const second = target();

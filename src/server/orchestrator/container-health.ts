@@ -1,3 +1,4 @@
+import { StringDecoder } from "node:string_decoder";
 import type Docker from "dockerode";
 import type { EventEmitter } from "node:events";
 import type {
@@ -98,8 +99,13 @@ export async function startHealthMonitor(
       deps.emitter.emit("health_monitor_resumed", { gapMs });
     }
 
+    // A record can end in a later chunk, and a chunk can end inside a character.
+    const decoder = new StringDecoder("utf8");
+    let rest = "";
     state.eventStream.on("data", (chunk: Buffer) => {
-      for (const line of chunk.toString().split("\n")) {
+      const lines = (rest + decoder.write(chunk)).split("\n");
+      rest = lines.pop() ?? "";
+      for (const line of lines) {
         if (line.trim()) handleEvent(line);
       }
     });

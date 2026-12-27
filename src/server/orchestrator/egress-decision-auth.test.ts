@@ -70,6 +70,20 @@ describe("egress decision tokens", () => {
     expect(await verifyEgressDecisionToken("sess-a", survivor)).toBe(true);
   });
 
+  it("answers every query that arrives during one recovery from that recovery", async () => {
+    const survivors = [mintEgressDecisionToken("sess-a"), mintEgressDecisionToken("sess-a")];
+    clearEgressDecisionTokens("sess-a");
+    const recover = vi.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return survivors;
+    });
+    setEgressDecisionTokenRecovery(recover);
+
+    await expect(Promise.all(survivors.map((token) => verifyEgressDecisionToken("sess-a", token))))
+      .resolves.toEqual([true, true]);
+    expect(recover).toHaveBeenCalledTimes(1);
+  });
+
   it("throttles recovery so a bad token cannot drive repeated inspections", async () => {
     vi.useFakeTimers();
     const recover = vi.fn(async () => []);

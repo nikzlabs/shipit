@@ -183,7 +183,7 @@ describe("container lifecycle integration", () => {
     const originalId = sc1!.id;
 
     await containerManager.startHealthMonitor();
-    fakeDocker._eventEmitter.emit("data", Buffer.from(JSON.stringify({
+    fakeDocker._eventEmitter.emit("data", Buffer.from(`${JSON.stringify({
       Action: "die",
       Actor: {
         Attributes: {
@@ -191,7 +191,7 @@ describe("container lifecycle integration", () => {
           exitCode: "137",
         },
       },
-    })));
+    })  }\n`));
 
     expect(containerManager.get(sessionId)).toBeUndefined();
 

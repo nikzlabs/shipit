@@ -117,43 +117,41 @@ export function provisionOpenCodeAccount(
 }
 
 function watchBinding(sourceRoot: string, binding: Binding): void {
-  let source = sources.get(sourceRoot);
-  if (!source) {
-    const bindings = new Map<string, Binding>();
-    const watcher = fs.watch(
-      path.join(sourceRoot, ".codex"),
-      { persistent: false },
-      () => {
-        for (const [dest, entry] of bindings) {
-          if (!currentBinding(entry)) bindings.delete(dest);
-          else {
-            try {
-              updateBinding(sourceRoot, entry);
-            } catch {
-              console.warn(
-                "[openai-account-delivery] could not update a consumer",
-              );
-            }
-          }
+  const previous = sources.get(sourceRoot);
+  const bindings = previous?.bindings ?? new Map<string, Binding>();
+  const update = (): void => {
+    for (const [dest, entry] of bindings) {
+      if (!currentBinding(entry)) bindings.delete(dest);
+      else {
+        try {
+          updateBinding(sourceRoot, entry);
+        } catch {
+          console.warn(
+            "[openai-account-delivery] could not update a consumer",
+          );
         }
-        if (bindings.size === 0) {
-          watcher.close();
-          sources.delete(sourceRoot);
-        }
-      },
-    );
-    watcher.on("error", () => {
-      for (const entry of bindings.values()) {
-        try { if (currentBinding(entry)) removeOpenCodeAccount(entry.dataHome); }
-        catch { console.warn("[openai-account-delivery] could not remove a consumer after watch failure"); }
       }
+    }
+    if (bindings.size === 0) {
       watcher.close();
       sources.delete(sourceRoot);
-    });
-    source = { watcher, bindings };
-    sources.set(sourceRoot, source);
-  }
-  source.bindings.set(binding.dataHome, binding);
+    }
+  };
+  // Watch anew for each binding: a directory deleted and made again sends no more events to the old watch.
+  const watcher = fs.watch(path.join(sourceRoot, ".codex"), { persistent: false }, update);
+  watcher.on("error", () => {
+    for (const entry of bindings.values()) {
+      try { if (currentBinding(entry)) removeOpenCodeAccount(entry.dataHome); }
+      catch { console.warn("[openai-account-delivery] could not remove a consumer after watch failure"); }
+    }
+    watcher.close();
+    sources.delete(sourceRoot);
+  });
+  previous?.watcher.close();
+  sources.set(sourceRoot, { watcher, bindings });
+  bindings.set(binding.dataHome, binding);
+  // Events the old watch had not delivered yet are lost with it.
+  if (previous) update();
 }
 
 export function restoreOpenCodeAccount(

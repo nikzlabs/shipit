@@ -426,7 +426,8 @@ export async function sanitizeContainerCreate(
       // `--cpus`: Docker refuses it beside a quota or a period. The limit is a quota per 100 ms.
       hostConfig.NanoCpus = Math.min(nanoCpus, limits.cpuQuota * 10_000);
     } else {
-      const period = !currentPeriod || currentPeriod <= 0 || currentPeriod > 100_000 ? 100_000 : currentPeriod;
+      // Docker's longest period is 1 s. The quota below is capped for the period in use.
+      const period = !currentPeriod || currentPeriod <= 0 || currentPeriod > 1_000_000 ? 100_000 : currentPeriod;
       const maxQuota = Math.floor(limits.cpuQuota * period / 100_000);
       hostConfig.CpuPeriod = period;
       if (!currentCpuQuota || currentCpuQuota <= 0 || currentCpuQuota > maxQuota) {

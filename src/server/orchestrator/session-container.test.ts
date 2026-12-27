@@ -1399,9 +1399,9 @@ describe("SessionContainerManager", () => {
 
   describe("health monitoring", () => {
     function emitDockerEvent(Action: string, sessionId: string, exitCode?: string): void {
-      mockDocker._eventEmitter.emit("data", Buffer.from(JSON.stringify({
+      mockDocker._eventEmitter.emit("data", Buffer.from(`${JSON.stringify({
         Action, Actor: { Attributes: { [CONTAINER_SESSION_ID_LABEL]: sessionId, exitCode } },
-      })));
+      })  }\n`));
     }
 
     it("emits container_exited when a container dies", async () => {
@@ -1461,7 +1461,7 @@ describe("SessionContainerManager", () => {
       const exited = vi.fn();
       manager.on("container_exited", exited);
 
-      mockDocker._eventEmitter.emit("data", Buffer.from("not json"));
+      mockDocker._eventEmitter.emit("data", Buffer.from("not json\n"));
 
       expect(exited).not.toHaveBeenCalled();
     });

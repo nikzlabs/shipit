@@ -513,6 +513,14 @@ function normalizePersistSubpath(serviceName: string, raw: string): string {
   return parts.join("/");
 }
 
+function assertSecretName(serviceName: string, name: string): void {
+  if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return;
+  throw new ComposeValidationError(
+    `Service \`${serviceName}\`: \`x-shipit-secrets\` entry \`${name}\` ` +
+    `is not a valid env var name.`,
+  );
+}
+
 function parseSecretEntries(
   serviceName: string,
   raw: unknown,
@@ -528,19 +536,15 @@ function parseSecretEntries(
     if (typeof entry === "string") {
       const trimmed = entry.trim();
       if (!trimmed) continue;
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(trimmed)) {
-        throw new ComposeValidationError(
-          `Service \`${serviceName}\`: \`x-shipit-secrets\` entry \`${trimmed}\` ` +
-          `is not a valid env var name.`,
-        );
-      }
+      assertSecretName(serviceName, trimmed);
       requirements.push({ name: trimmed });
     } else if (entry && typeof entry === "object") {
       const obj = entry as Record<string, unknown>;
       const n = obj.name;
       if (typeof n !== "string") continue;
       const trimmed = n.trim();
-      if (!trimmed || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(trimmed)) continue;
+      if (!trimmed) continue;
+      assertSecretName(serviceName, trimmed);
 
       const req: SecretRequirement = { name: trimmed };
       if (typeof obj.description === "string" && obj.description.trim()) {

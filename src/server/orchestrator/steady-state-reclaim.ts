@@ -10,6 +10,7 @@ import { isShipItOwnSession } from "./shipit-own-sessions.js";
 import { OVERLAY_BASE_SUBDIR } from "./overlay-volume.js";
 import { readBasePointerByHash, withScopeLock } from "./overlay-base.js";
 import { liveOverlayBaseClaims, overlayBaseGenKey } from "./overlay-base-claims.js";
+import { livePluginBaseClaims } from "./plugin-dep-store.js";
 import { retiredSharedPnpmStoreRoot } from "./overlay-session.js";
 import { getMessage, sleep, defaultRunDocker } from "./disk-utils.js";
 
@@ -429,7 +430,8 @@ async function sweepOrphanedOverlayBases(
       const claims = liveOverlayBaseClaims();
       const guarded = new Set([...seenGenKeys, ...claims]);
       const scopeIsLive =
-        liveScopeHashes.has(entry) || claims.some((k) => k.startsWith(`${entry}/`));
+        liveScopeHashes.has(entry) || claims.some((k) => k.startsWith(`${entry}/`))
+        || livePluginBaseClaims().includes(entry);
 
       const candidates = scopeIsLive
         ? await staleGenerationCandidates(stateDir, scopeDir, entry, guarded)
