@@ -640,6 +640,20 @@ describe("createHelperRunner — cleanup by name", () => {
     expect(removeContainer).toHaveBeenCalledWith("helper-b");
   });
 
+  it("keeps a character whose bytes arrive in two chunks", async () => {
+    const run = createHelperRunner({
+      spawn: node(
+        "for (const s of [process.stdout, process.stderr]) {"
+        + " s.write(Buffer.from([0xc3])); setTimeout(() => s.write(Buffer.from([0xa9])), 200); }",
+      ),
+      removeContainer: async () => {},
+    });
+    let seen = "";
+    const result = await run({ args: ["run"], containerName: "helper-e", onOutput: (text) => { seen += text; } });
+    expect(seen).toBe("éé");
+    expect(result.stderr).toBe("é");
+  });
+
   it("stops a run whose output passes the limit", async () => {
     const removeContainer = vi.fn(async () => {});
     const run = createHelperRunner({

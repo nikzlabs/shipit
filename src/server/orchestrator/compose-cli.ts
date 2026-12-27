@@ -9,6 +9,7 @@ import { COMPOSE_PROJECT_LABEL, composeProjectName } from "./compose-stack-reape
 import { composeStateDirForWorkspace } from "./session-state-dir.js";
 import type { ConfinedComposeApi } from "./compose-helper.js";
 import { killProcessTree } from "../shared/kill-child.js";
+import { onUtf8 } from "./stream-text.js";
 
 export interface ComposeOutputSink {
   (chunk: string): void;
@@ -585,11 +586,8 @@ export function defaultComposeRunner(
 
     let stderr = "";
     // Drain both pipes even without a sink, or a full pipe can block the process.
-    proc.stdout?.on("data", (chunk: Buffer) => {
-      onOutput?.(chunk.toString());
-    });
-    proc.stderr?.on("data", (chunk: Buffer) => {
-      const text = chunk.toString();
+    onUtf8(proc.stdout, (text) => onOutput?.(text));
+    onUtf8(proc.stderr, (text) => {
       stderr += text;
       if (stderr.length > MAX_ERROR_STDERR) stderr = stderr.slice(-MAX_ERROR_STDERR);
       onOutput?.(text);
@@ -618,12 +616,8 @@ function defaultComposeQuery(args: string[], cwd: string, signal?: AbortSignal):
 
     let stdout = "";
     let stderr = "";
-    proc.stdout?.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString();
-    });
-    proc.stderr?.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString();
-    });
+    onUtf8(proc.stdout, (text) => { stdout += text; });
+    onUtf8(proc.stderr, (text) => { stderr += text; });
 
     proc.on("close", (code) => {
       if (code === 0) {

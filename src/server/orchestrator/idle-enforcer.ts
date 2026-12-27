@@ -361,7 +361,7 @@ export function createIdleEnforcer(
     }
 
     if (reclaimedSomething) actedOn = stats;
-    else {
+    else if (need > 0) {
       console.log(
         `[idle-cleanup] Over memory budget by ≈${Math.round(need / 1024 / 1024)}MB`
         + ` with nothing idle to reclaim — every session is in use`,

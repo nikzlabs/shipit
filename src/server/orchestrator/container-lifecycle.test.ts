@@ -1,6 +1,8 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import type Docker from "dockerode";
@@ -11,6 +13,7 @@ import {
   buildContainerConfig,
   createContainer,
   resolveWorkerImageName,
+  waitForWorkerHealth,
   destroyContainer,
   ContainerCreateCancelledError,
   prepareOverlayDirs,
@@ -47,6 +50,20 @@ import {
   sessionConfig,
   sessionTmpDir,
 } from "./container-lifecycle-test-helpers.js";
+
+describe("waitForWorkerHealth", () => {
+  it("gives up at its limit when the worker takes the request and never answers", async () => {
+    const server = http.createServer(() => {});
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = server.address() as AddressInfo;
+      await expect(waitForWorkerHealth(`http://127.0.0.1:${port}`, 100)).rejects.toThrow("did not become healthy");
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+});
 
 function baseConfig(overrides?: Partial<ContainerConfig>): ContainerConfig {
   return {

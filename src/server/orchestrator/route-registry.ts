@@ -1074,12 +1074,16 @@ export async function registerRoutes(
         globalSystemPromptForTurn(workspaceDir, scope);
 
       const sessionBroadcastLog = (source: LogSource, text: string) => {
-        broadcastLog(sessionId, source, text);
+        // A send can move this socket to another session.
+        const sid = activeAppSessionId ?? sessionId;
+        broadcastLog(sid, source, text);
         const msg = agentLogAppend(source, text);
         if (attachedRunner) {
           attachedRunner.emitMessage(msg);
         } else {
           send(msg);
+          // After a close, work that this connection began still reports to the other viewers.
+          runnerRegistry.get(sid)?.emitMessage(msg);
         }
       };
 

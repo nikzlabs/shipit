@@ -26,7 +26,6 @@ import type { BillingMode } from "../shared/catalogue/index.js";
 import { getErrorMessage } from "./validation.js";
 import { markIssueStartedFromSeed } from "./issue-lifecycle.js";
 import { attachSeededIssue } from "./services/issue-sessions.js";
-import { toListRow } from "./sessions.js";
 import { dismissNonTurnFailure } from "./services/non-turn-work.js";
 
 /** `POST /api/sessions/headless`, as a JSON body or as multipart field names. */
@@ -147,7 +146,7 @@ export async function registerSessionCrudRoutes(
     async (request, reply) => {
       try {
         const session = renameSession(sessionManager, request.params.id, request.body.title);
-        deps.sseBroadcast("session_renamed", { session: toListRow(session) });
+        deps.sseBroadcast("session_renamed", { session: sessionManager.listRow(session) });
         return { session };
       } catch (err) {
         if (err instanceof ServiceError) {

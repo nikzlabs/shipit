@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AgentId } from "../shared/types.js";
 import { SessionRunner, type QueuedMessage, type SystemTurnDeps } from "./session-runner.js";
-import { deliverWaitingMessages, isSteerableDispatch, prepareSteer, userMessageWaits } from "./dispatch-steering.js";
+import { deliverWaitingMessages, isSteerableDispatch, prepareSteer, requeueDisplacedTurn, userMessageWaits } from "./dispatch-steering.js";
 import {
   beginTurnSetup,
   noteCompactionTurn,
@@ -242,6 +242,15 @@ describe("deliverWaitingMessages", () => {
 
     expect(sent).toEqual(["first"]);
     expect(runner.messageQueue.map((m) => m.text)).toEqual(["first", "second"]);
+  });
+
+  it("does not log a requeue for a displaced turn whose message was already dropped", () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    requeueDisplacedTurn(runner, undefined, deps());
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining("put a turn back"));
+    requeueDisplacedTurn(runner, typed("one"), deps());
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("put a turn back"));
+    log.mockRestore();
   });
 
   it("leaves a turn of another source in the queue, and takes the user's message from behind it", async () => {

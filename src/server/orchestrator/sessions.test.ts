@@ -1636,6 +1636,18 @@ describe("session list rows", () => {
     heavySession(mgr);
     expect(mgr.list()[0]).toEqual(toListRow(mgr.get("s1")!));
   });
+
+  it("keep the deletion date when one session is sent on its own", () => {
+    const mgr = new SessionManager(dbManager);
+    mgr.track("s1", "Merged");
+    dbManager.db.prepare("UPDATE sessions SET merged_at = ?, last_used_at = ? WHERE id = ?")
+      .run("2026-10-02T00:00:00.000Z", "2026-10-01T00:00:00.000Z", "s1");
+    mgr.setRetainedData("s1", 1024, "2026-10-03T00:00:00.000Z");
+    const renamed = mgr.rename("s1", "New name")!;
+
+    expect(mgr.list()[0].dataDeletesAt).toBeDefined();
+    expect(mgr.listRow(renamed)).toEqual(mgr.list()[0]);
+  });
 });
 
 describe("the conversation replay (docs/007)", () => {

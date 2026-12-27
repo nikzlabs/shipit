@@ -31,7 +31,8 @@ vi.mock("node:child_process", () => ({
           proc.emit("error", new Error("docker missing"));
           return;
         }
-        if (snapshotStdout) proc.stdout.emit("data", Buffer.from(snapshotStdout));
+        // One byte at a time, as a pipe may split a character anywhere.
+        for (const byte of Buffer.from(snapshotStdout)) proc.stdout.emit("data", Buffer.from([byte]));
         proc.emit("close", 0);
       });
     }
@@ -80,7 +81,7 @@ describe("ServiceManager.snapshotLogs", () => {
     const mgr = makeManager();
     (mgr as unknown as { logBuffers: Map<string, string> }).logBuffers.set("web", "STALE\n");
 
-    snapshotStdout = "line one\nline two\nline three\n";
+    snapshotStdout = "line one\nline → two\nline three\n";
     const out = await mgr.snapshotLogs("web", 500);
 
     expect(out).toBe(snapshotStdout);

@@ -340,10 +340,10 @@ export function requeueDisplacedTurn(
       text: queued.text,
       position: 1,
     });
+    console.log(
+      `[queue] runner=${runner.sessionId} put a turn back in the queue — the agent started a turn of its own during its setup`,
+    );
   }
-  console.log(
-    `[queue] runner=${runner.sessionId} put a turn back in the queue — the agent started a turn of its own during its setup`,
-  );
   if (!runner.running) {
     releaseQueuedTurn(runner);
     return;
