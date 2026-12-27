@@ -98,6 +98,7 @@ async function within(promise: Promise<void>, ms = ENDS_WITHIN_MS): Promise<bool
   return ended;
 }
 
+const ACCEPT = "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n";
 const REFUSAL = "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Type: text/html\r\nContent-Length: 11\r\n\r\nBad Request";
 
 describe("preview proxy — WebSocket upgrade", () => {
@@ -171,7 +172,7 @@ describe("preview proxy — WebSocket upgrade", () => {
   it("waits longer for an answer than for a connection", async () => {
     const proxy = await startProxy({ limits: { ...LIMITS, connectMs: 100, answerMs: 10_000 } });
     const upstream = await startUpstream((socket) => {
-      setTimeout(() => { socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"); }, 400);
+      setTimeout(() => { socket.write(ACCEPT); }, 400);
     });
 
     const browser = await openWebSocket(proxy.port, upstream.port);
@@ -200,7 +201,7 @@ describe("preview proxy — WebSocket upgrade", () => {
   it("leaves an open socket alone however long it stays quiet", async () => {
     const proxy = await startProxy();
     const upstream = await startUpstream((socket) => {
-      socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
+      socket.write(ACCEPT);
       socket.on("data", (chunk) => { socket.write(`echo ${chunk.toString()}`); });
     });
 
@@ -211,8 +212,6 @@ describe("preview proxy — WebSocket upgrade", () => {
 
     await vi.waitFor(() => { expect(browser.received()).toContain("echo still here"); });
   });
-
-  const ACCEPT = "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n";
 
   it("ends both sides of an open socket when the browser leaves and the service does not", async () => {
     const proxy = await startProxy();

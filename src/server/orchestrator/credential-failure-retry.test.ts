@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,36 +6,14 @@ import { execFileSync } from "node:child_process";
 import { SessionRunner } from "./session-runner.js";
 import type { SystemTurnDeps } from "./session-runner.js";
 import { executeAgentTurn, type TurnInput } from "./turn-executor.js";
+import {
+  makeFakeAgent,
+  flushTurn as flush,
+  waitForTurn as waitFor,
+  type FakeAgent,
+} from "./integration_tests/dispatch-test-helpers.js";
 import { buildParkedFailoverNotice } from "./account-failover-note.js";
 import type { AgentId, SessionInfo } from "../shared/types.js";
-
-interface FakeAgent extends EventEmitter {
-  run: ReturnType<typeof vi.fn>;
-  kill: ReturnType<typeof vi.fn>;
-  setPermissionMode: ReturnType<typeof vi.fn>;
-}
-
-function makeFakeAgent(): FakeAgent {
-  const agent = new EventEmitter() as FakeAgent;
-  agent.run = vi.fn();
-  agent.kill = vi.fn();
-  agent.setPermissionMode = vi.fn();
-  return agent;
-}
-
-async function flush(): Promise<void> {
-  await new Promise((r) => setImmediate(r));
-  await new Promise((r) => setTimeout(r, 0));
-}
-
-async function waitFor(fn: () => boolean, label: string, timeoutMs = 5000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fn()) return;
-    await flush();
-  }
-  throw new Error(`Timed out waiting for ${label}`);
-}
 
 // Past reset dates trigger the unknown-reset fallback.
 const RESET_AT = "2099-01-01T00:00:00.000Z";
@@ -367,20 +344,7 @@ describe("same-turn quota failover (docs/252 phase 5, req 12)", () => {
     deps.buildRunParams = vi.fn(async (_sessionId: string, _agentId: AgentId, prompt: string) => ({ prompt, cwd: repoDir }));
     const first = makeFakeAgent();
 
-    await executeAgentTurn(runner, deps, first as never, {
-      agentId: "claude" as AgentId,
-      sessionId: "s1",
-      prompt: "/goal ship the release",
-      verbatimCommand: true,
-      userText: "/goal ship the release",
-      emitUserEcho: false,
-      persistUserMessage: vi.fn(),
-      isNewSession: false,
-      turnStartHeadHash: null,
-      drainNext: async () => {},
-      emit: () => {},
-      useStreaming: true,
-    });
+    await start(runner, deps, first, { prompt: "/goal ship the release", userText: "/goal ship the release", verbatimCommand: true });
     first.emit("event", { type: "agent_background_tasks", tasks: [{ id: "t1", description: "sleep 600" }] });
     first.emit("event", { type: "agent_result", status: "error", error: EXHAUSTED });
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "retry started");
@@ -399,25 +363,12 @@ describe("same-turn quota failover (docs/252 phase 5, req 12)", () => {
     it(`keeps the task list of the process ${label} runs on`, async () => {
       const session = { billingMode: "sub", providerRouteBillingMode: "sub", serviceId: "anthropic" };
       const { deps, runner } = harness(session as Partial<SessionInfo>);
-      const resident = Object.assign(makeFakeAgent(), { sendUserMessage: vi.fn() });
+      const resident = makeFakeAgent();
       runner.setAgent(resident as never);
       runner.isStreamingActive = true;
       runner.setBackgroundTasks([{ id: "t1", description: "sleep 600" }]);
 
-      await executeAgentTurn(runner, deps, resident as never, {
-        agentId: "claude" as AgentId,
-        sessionId: "s1",
-        prompt: "p",
-        userText: "do work",
-        emitUserEcho: false,
-        persistUserMessage: vi.fn(),
-        isNewSession: false,
-        turnStartHeadHash: null,
-        drainNext: async () => {},
-        emit: () => {},
-        useStreaming: true,
-        ...extra,
-      });
+      await start(runner, deps, resident, extra);
 
       expect(runner.backgroundWorkDescriptions).toEqual(["sleep 600"]);
       runner.dispose({ force: true });

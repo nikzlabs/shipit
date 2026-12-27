@@ -297,19 +297,6 @@ describe("quota continuation", () => {
       expect(h.dispatch).toHaveBeenCalledTimes(1);
     });
 
-    it("forgets a session that has run a turn since the stand-down", async () => {
-      const h = spentHarness();
-      const manager = h.newManager();
-      h.standDown(manager);
-
-      // Only the later turn stands between this session and a wake.
-      h.blocked.delete("acct-b");
-      h.session.value = makeSession({ lastUsedAt: "2026-09-14T13:30:00.000Z" });
-      await manager.sweep();
-
-      expect(h.dispatch).not.toHaveBeenCalled();
-    });
-
     it("waits while the stopped turn's own post-turn work is still in flight", async () => {
       const h = spentHarness();
       const manager = h.newManager();

@@ -72,6 +72,21 @@ describe("AntigravityAdapter", () => {
     for (const line of lines) proc.stdout.write(`${line}\n`);
   }
 
+  function toolCalls() {
+    return events
+      .filter((e): e is Extract<AgentEvent, { type: "agent_assistant" }> => e.type === "agent_assistant")
+      .flatMap((e) => e.content)
+      .filter((b): b is { type: "tool_use"; id: string; name: string; input: Record<string, unknown> } =>
+        b.type === "tool_use");
+  }
+
+  function toolResults(): Map<string, string> {
+    return new Map(events
+      .filter((e): e is Extract<AgentEvent, { type: "agent_tool_result" }> => e.type === "agent_tool_result")
+      .flatMap((e) => e.content as { tool_use_id: string; content: string }[])
+      .map((b) => [b.tool_use_id, b.content]));
+  }
+
   /** Node's real order: `exit` carries the code, `close` follows once pipes drain. */
   function close(code: number | null): void {
     proc.emit("exit", code, code === null ? "SIGTERM" : null);
@@ -408,21 +423,14 @@ describe("AntigravityAdapter", () => {
       run();
       proc.stdout.write(fs.readFileSync(path.join(PROBES, "tour2.ndjson"), "utf8"));
       close(0);
-      const calls = events
-        .filter((e): e is Extract<AgentEvent, { type: "agent_assistant" }> => e.type === "agent_assistant")
-        .flatMap((e) => e.content)
-        .filter((b): b is { type: "tool_use"; id: string; name: string; input: Record<string, unknown> } =>
-          b.type === "tool_use");
+      const calls = toolCalls();
       expect(new Set(calls.map((c) => c.name)))
         .toEqual(new Set(["Write", "Edit", "Read", "Bash", "Grep", "Glob"]));
       expect(calls.find((c) => c.name === "Grep")?.input)
         .toMatchObject({ pattern: "conversion-probe", path: expect.stringContaining("tour-repo") });
       // Every call is answered: an unpaired id is a card that never stops spinning.
-      const answered = new Set(events
-        .filter((e): e is Extract<AgentEvent, { type: "agent_tool_result" }> => e.type === "agent_tool_result")
-        .flatMap((e) => e.content as { tool_use_id: string }[])
-        .map((b) => b.tool_use_id));
-      expect(calls.map((c) => c.id).filter((id) => !answered.has(id))).toEqual([]);
+      const results = toolResults();
+      expect(calls.map((c) => c.id).filter((id) => !results.has(id))).toEqual([]);
       expect((events.at(-1) as { status: string }).status).toBe("success");
     });
 
@@ -430,11 +438,7 @@ describe("AntigravityAdapter", () => {
       run();
       proc.stdout.write(fs.readFileSync(path.join(PROBES, "tour-1516.ndjson"), "utf8"));
       close(0);
-      const calls = events
-        .filter((e): e is Extract<AgentEvent, { type: "agent_assistant" }> => e.type === "agent_assistant")
-        .flatMap((e) => e.content)
-        .filter((b): b is { type: "tool_use"; id: string; name: string; input: Record<string, unknown> } =>
-          b.type === "tool_use");
+      const calls = toolCalls();
       expect(new Set(calls.map((c) => c.name)))
         .toEqual(new Set(["TodoWrite", "Read", "Write", "Edit", "Bash", "Agent"]));
       for (const name of ["Read", "Write", "Edit"]) {
@@ -442,10 +446,7 @@ describe("AntigravityAdapter", () => {
       }
       expect(calls.find((c) => c.name === "Agent")?.input)
         .toMatchObject({ subagent_type: "self", description: "Root File Counter" });
-      const results = new Map(events
-        .filter((e): e is Extract<AgentEvent, { type: "agent_tool_result" }> => e.type === "agent_tool_result")
-        .flatMap((e) => e.content as { tool_use_id: string; content: string }[])
-        .map((b) => [b.tool_use_id, b.content]));
+      const results = toolResults();
       expect(calls.filter((c) => !results.has(c.id))).toEqual([]);
       const shell = calls.find((c) => c.name === "Bash" && c.input.command === "echo conversion-probe");
       expect(results.get(shell?.id ?? "")).toBe(

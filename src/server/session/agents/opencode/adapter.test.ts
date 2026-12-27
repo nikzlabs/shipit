@@ -69,6 +69,34 @@ function makeAdapter(): { adapter: OpencodeAdapter; child: FakeChild; events: Ag
 
 const RUN_PARAMS: AgentRunParams = { prompt: "create hello.txt", cwd: "/tmp" };
 
+function makeSpawnCapture(deps: ConstructorParameters<typeof OpencodeAdapter>[0] = {}) {
+  const envs: Record<string, string>[] = [];
+  const child = new FakeChild();
+  const adapter = new OpencodeAdapter({
+    liveToolStarts: false,
+    spawnFn: (_cmd, _args, opts) => {
+      envs.push(opts.env as Record<string, string>);
+      return child as unknown as ChildProcess;
+    },
+    ...deps,
+  });
+  const spawnEnv = () => {
+    expect(envs).toEqual([expect.any(Object)]);
+    return envs[0];
+  };
+  return { adapter, child, spawnEnv };
+}
+
+function envFromSpawn(params: Partial<AgentRunParams>): Record<string, string> {
+  const { adapter, spawnEnv } = makeSpawnCapture();
+  try {
+    adapter.run({ ...RUN_PARAMS, ...params });
+    return spawnEnv();
+  } finally {
+    adapter.kill();
+  }
+}
+
 // The adapter writes XDG state even with a fake CLI; isolate it from real credentials.
 let testHome: string;
 beforeEach(() => {
@@ -364,15 +392,7 @@ describe("OpencodeAdapter", () => {
   it("delivers the Zen key through the provider block, never the CLI's own name (docs/272)", () => {
     vi.stubEnv("OPENCODE_ZEN_API_KEY", "sk-zen-secret");
     vi.stubEnv("OPENCODE_API_KEY", "sk-ambient-vendor-key");
-    let spawnEnv: Record<string, string> = {};
-    const child = new FakeChild();
-    const adapter = new OpencodeAdapter({
-      liveToolStarts: false,
-      spawnFn: (_cmd, _args, opts) => {
-        spawnEnv = (opts?.env ?? {}) as Record<string, string>;
-        return child as unknown as ChildProcess;
-      },
-    });
+    const { adapter, child, spawnEnv } = makeSpawnCapture();
     adapter.run({
       ...RUN_PARAMS,
       model: "glm-5.2",
@@ -386,26 +406,17 @@ describe("OpencodeAdapter", () => {
         credentialTarget: { kind: "env", name: "OPENCODE_PROVIDER_API_KEY" },
       },
     });
-    expect(spawnEnv.OPENCODE_PROVIDER_API_KEY).toBe("sk-zen-secret");
-    expect(spawnEnv.OPENCODE_API_KEY).toBeUndefined();
+    expect(spawnEnv().OPENCODE_PROVIDER_API_KEY).toBe("sk-zen-secret");
+    expect(spawnEnv().OPENCODE_API_KEY).toBeUndefined();
     child.close(0);
   });
 
   it("prefers a per-spawn homeDir over the resolver for the CLI's HOME", () => {
     const spawnHome = fs.mkdtempSync(path.join(os.tmpdir(), "oc-spawn-home-"));
     try {
-      let spawnEnv: Record<string, string> = {};
-      const child = new FakeChild();
-      const adapter = new OpencodeAdapter({
-      liveToolStarts: false,
-        resolveHome: () => "/credentials/provider-accounts/opencode/acct-a",
-        spawnFn: (_cmd, _args, opts) => {
-          spawnEnv = (opts?.env ?? {}) as Record<string, string>;
-          return child as unknown as ChildProcess;
-        },
-      });
+      const { adapter, child, spawnEnv } = makeSpawnCapture({ resolveHome: () => "/credentials/provider-accounts/opencode/acct-a" });
       adapter.run({ ...RUN_PARAMS, homeDir: spawnHome });
-      expect(spawnEnv.HOME).toBe(spawnHome);
+      expect(spawnEnv().HOME).toBe(spawnHome);
       expect(fs.existsSync(path.join(spawnHome, ".local", "share", "opencode"))).toBe(true);
       child.close(0);
     } finally {
@@ -437,15 +448,7 @@ describe("OpencodeAdapter", () => {
 
   it("shapes an openai-responses routing onto the Responses provider rather than refusing it (docs/310 req 1)", () => {
     vi.stubEnv("OPENAI_API_KEY", "sk-openai-secret");
-    let spawnEnv: Record<string, string> = {};
-    const child = new FakeChild();
-    const adapter = new OpencodeAdapter({
-      liveToolStarts: false,
-      spawnFn: (_cmd, _args, opts) => {
-        spawnEnv = (opts?.env ?? {}) as Record<string, string>;
-        return child as unknown as ChildProcess;
-      },
-    });
+    const { adapter, spawnEnv } = makeSpawnCapture();
     const errors: Error[] = [];
     adapter.on("error", (e) => errors.push(e));
     adapter.run({
@@ -462,9 +465,9 @@ describe("OpencodeAdapter", () => {
       },
     });
     expect(errors).toEqual([]);
-    expect(spawnEnv.OPENCODE_PROVIDER_API_KEY).toBe("sk-openai-secret");
+    expect(spawnEnv().OPENCODE_PROVIDER_API_KEY).toBe("sk-openai-secret");
     // @ai-sdk/openai-compatible would post to /chat/completions instead.
-    expect(JSON.parse(fs.readFileSync(spawnEnv.OPENCODE_CONFIG, "utf8"))).toMatchObject({
+    expect(JSON.parse(fs.readFileSync(spawnEnv().OPENCODE_CONFIG, "utf8"))).toMatchObject({
       provider: { shipit: { npm: "@ai-sdk/openai", options: { baseURL: "https://api.openai.com/v1" } } },
     });
   });
@@ -541,12 +544,7 @@ describe("OpencodeAdapter — compaction (docs/276)", () => {
       "fetch",
       vi.fn().mockResolvedValue({ ok: true, status: 200, text: () => Promise.resolve("true") }),
     );
-    const child = new FakeChild();
-    const { adapter, events } = {
-      adapter: new OpencodeAdapter({ liveToolStarts: false, spawnFn: () => child as unknown as ChildProcess }),
-      events: [] as AgentEvent[],
-    };
-    adapter.on("event", (e) => events.push(e));
+    const { adapter, child, events } = makeAdapter();
     const order = recordTerminals(adapter);
     adapter.run(COMPACT_PARAMS);
     child.stdout.emit("data", Buffer.from("opencode server listening on http://127.0.0.1:4096\n"));
@@ -568,10 +566,7 @@ describe("OpencodeAdapter — compaction (docs/276)", () => {
       "fetch",
       vi.fn().mockResolvedValue({ ok: false, status: 503, text: () => Promise.resolve("not available yet") }),
     );
-    const child = new FakeChild();
-    const events: AgentEvent[] = [];
-    const adapter = new OpencodeAdapter({ liveToolStarts: false, spawnFn: () => child as unknown as ChildProcess });
-    adapter.on("event", (e) => events.push(e));
+    const { adapter, child, events } = makeAdapter();
     const order = recordTerminals(adapter);
     adapter.run(COMPACT_PARAMS);
     child.stdout.emit("data", Buffer.from("opencode server listening on http://127.0.0.1:4096\n"));
@@ -588,10 +583,7 @@ describe("OpencodeAdapter — compaction (docs/276)", () => {
     vi.useRealTimers();
     let rejectFetch: ((e: Error) => void) | undefined;
     vi.stubGlobal("fetch", vi.fn(() => new Promise((_res, rej) => { rejectFetch = rej; })));
-    const child = new FakeChild();
-    const events: AgentEvent[] = [];
-    const adapter = new OpencodeAdapter({ liveToolStarts: false, spawnFn: () => child as unknown as ChildProcess });
-    adapter.on("event", (e) => events.push(e));
+    const { adapter, child, events } = makeAdapter();
     const order = recordTerminals(adapter);
     adapter.run(COMPACT_PARAMS);
     child.stdout.emit("data", Buffer.from("opencode server listening on http://127.0.0.1:4096\n"));
@@ -610,8 +602,7 @@ describe("OpencodeAdapter — compaction (docs/276)", () => {
   it("interrupt() stops the transient server too", async () => {
     vi.useRealTimers();
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => { /* never settles */ })));
-    const child = new FakeChild();
-    const adapter = new OpencodeAdapter({ liveToolStarts: false, spawnFn: () => child as unknown as ChildProcess });
+    const { adapter, child } = makeAdapter();
     adapter.run(COMPACT_PARAMS);
     child.stdout.emit("data", Buffer.from("opencode server listening on http://127.0.0.1:4096\n"));
     await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
@@ -911,16 +902,7 @@ describe("OpenCode ChatGPT account route", () => {
 // docs/299 — OpenCode takes no tool flags, so tools-off rides its config file.
 describe("OpencodeAdapter — tools off", () => {
   function configFromSpawn(params: Partial<AgentRunParams>): Record<string, unknown> {
-    const child = new FakeChild();
-    const spawnFn = vi.fn(() => child as unknown as ChildProcess);
-    const adapter = new OpencodeAdapter({ liveToolStarts: false, spawnFn });
-    try {
-      adapter.run({ ...RUN_PARAMS, ...params });
-      const call = (spawnFn.mock.calls as unknown as [string, string[], { env: Record<string, string> }][])[0];
-      return JSON.parse(fs.readFileSync(call[2].env.OPENCODE_CONFIG, "utf8")) as Record<string, unknown>;
-    } finally {
-      adapter.kill();
-    }
+    return JSON.parse(fs.readFileSync(envFromSpawn(params).OPENCODE_CONFIG, "utf8")) as Record<string, unknown>;
   }
 
   it("empties the tool set through the config wildcard", () => {
@@ -934,33 +916,15 @@ describe("OpencodeAdapter — tools off", () => {
 
 // docs/341-code-mode-setting — OpenCode 1's Code Mode is an experimental env flag.
 describe("OpencodeAdapter — Code Mode", () => {
-  function envFromSpawn(params: Partial<AgentRunParams>): Record<string, string> {
-    const child = new FakeChild();
-    const spawnFn = vi.fn(() => child as unknown as ChildProcess);
-    const adapter = new OpencodeAdapter({ liveToolStarts: false, spawnFn });
-    try {
-      adapter.run({ ...RUN_PARAMS, ...params });
-      return (spawnFn.mock.calls as unknown as [string, string[], { env: Record<string, string> }][])[0][2].env;
-    } finally {
-      adapter.kill();
-    }
-  }
-
   it("removes an inherited flag when the setting is off", () => {
     vi.stubEnv("OPENCODE_EXPERIMENTAL_CODE_MODE", "1");
-    try {
-      expect(envFromSpawn({ codeMode: false })).not.toHaveProperty("OPENCODE_EXPERIMENTAL_CODE_MODE");
-      expect(envFromSpawn({ codeMode: true, toolsOff: true })).not.toHaveProperty("OPENCODE_EXPERIMENTAL_CODE_MODE");
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    expect(envFromSpawn({ codeMode: false })).not.toHaveProperty("OPENCODE_EXPERIMENTAL_CODE_MODE");
+    expect(envFromSpawn({ codeMode: true, toolsOff: true })).not.toHaveProperty("OPENCODE_EXPERIMENTAL_CODE_MODE");
   });
 
   it("sets the flag only when the setting is on", () => {
     expect(envFromSpawn({ codeMode: true }).OPENCODE_EXPERIMENTAL_CODE_MODE).toBe("1");
-    expect(envFromSpawn({ codeMode: false })).not.toHaveProperty("OPENCODE_EXPERIMENTAL_CODE_MODE");
     expect(envFromSpawn({})).not.toHaveProperty("OPENCODE_EXPERIMENTAL_CODE_MODE");
-    expect(envFromSpawn({ codeMode: true, toolsOff: true })).not.toHaveProperty("OPENCODE_EXPERIMENTAL_CODE_MODE");
   });
 });
 
@@ -982,6 +946,16 @@ describe("OpencodeAdapter — tool calls shown as they start", () => {
       sessionID,
       part: { id: "prt_t", sessionID, messageID: "msg_1", type: "tool", callID, tool: "bash", state: { status, input } },
       time: 1,
+    },
+  });
+  const textPart = (
+    id: string, text: string, time: Record<string, number>, { sessionID = SESSION, messageID = "msg_1", eventTime = undefined as number | undefined } = {},
+  ) => ({
+    id: "evt_t",
+    type: "message.part.updated",
+    properties: {
+      sessionID, part: { id, sessionID, messageID, type: "text", text, time },
+      ...(eventTime === undefined ? {} : { time: eventTime }),
     },
   });
   const BASH_INPUT = { command: "sleep 4; echo done", description: "slow" };
@@ -1043,10 +1017,6 @@ describe("OpencodeAdapter — tool calls shown as they start", () => {
 
   beforeEach(() => {
     vi.mocked(killProcessTree).mockClear();
-  });
-
-  afterEach(() => {
-    vi.unstubAllEnvs();
   });
 
   it("runs the turn through a server whose events it reads before the turn is sent", async () => {
@@ -1130,17 +1100,13 @@ describe("OpencodeAdapter — tool calls shown as they start", () => {
   });
 
   it("shows a call below the text written before it, which the server closes after the call starts", async () => {
-    const textPart = (text: string, time: Record<string, number>, sessionID = SESSION, id = "prt_text") => ({
-      id: "evt_t", type: "message.part.updated",
-      properties: { sessionID, part: { id, sessionID, messageID: "msg_1", type: "text", text, time }, time: 1 },
-    });
     const h = start();
     await announce(h);
     h.client().emitStdout([TOOL_TURN[0]]);
-    h.serverEvent(textPart("", { start: 1 }, "ses_child", "prt_child"));
-    h.serverEvent(textPart("", { start: 1 }));
+    h.serverEvent(textPart("prt_child", "", { start: 1 }, { sessionID: "ses_child", eventTime: 1 }));
+    h.serverEvent(textPart("prt_text", "", { start: 1 }, { eventTime: 1 }));
     h.serverEvent(toolPart("running", BASH_INPUT));
-    h.serverEvent(textPart("Let me run it.", { start: 1, end: 2 }));
+    h.serverEvent(textPart("prt_text", "Let me run it.", { start: 1, end: 2 }, { eventTime: 1 }));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(toolUses(h)).toEqual([]);
 
@@ -1154,20 +1120,16 @@ describe("OpencodeAdapter — tool calls shown as they start", () => {
   });
 
   it("does not hold calls behind text that stdout never prints", async () => {
-    const text = (id: string, value: string, time: Record<string, number>) => ({
-      id: "evt_t", type: "message.part.updated",
-      properties: { sessionID: SESSION, part: { id, sessionID: SESSION, messageID: "msg_1", type: "text", text: value, time } },
-    });
     const h = start();
     await announce(h);
     h.client().emitStdout([TOOL_TURN[0]]);
-    h.serverEvent(text("prt_empty", "", { start: 1 }));
+    h.serverEvent(textPart("prt_empty", "", { start: 1 }));
     h.serverEvent(toolPart("running", BASH_INPUT));
-    h.serverEvent(text("prt_empty", " ", { start: 1, end: 2 }));
+    h.serverEvent(textPart("prt_empty", " ", { start: 1, end: 2 }));
     await vi.waitFor(() => expect(toolUses(h)).toHaveLength(1));
 
     // Text the server closed but stdout skipped stops holding once its step has printed.
-    h.serverEvent(text("prt_skipped", "unseen", { start: 2, end: 3 }));
+    h.serverEvent(textPart("prt_skipped", "unseen", { start: 2, end: 3 }));
     await new Promise((resolve) => setTimeout(resolve, 20));
     h.client().emitStdout(TOOL_TURN.slice(1, 3));
     h.serverEvent(toolPart("running", { command: "ls" }, SESSION, "call_next"));
@@ -1177,15 +1139,11 @@ describe("OpencodeAdapter — tool calls shown as they start", () => {
   });
 
   it("keeps holding for another message's text when one step ends", async () => {
-    const text = (id: string, messageID: string) => ({
-      id: "evt_t", type: "message.part.updated",
-      properties: { sessionID: SESSION, part: { id, sessionID: SESSION, messageID, type: "text", text: "", time: { start: 1 } } },
-    });
     const h = start();
     await announce(h);
     h.client().emitStdout([TOOL_TURN[0]]);
-    h.serverEvent(text("prt_a", "msg_1"));
-    h.serverEvent(text("prt_b", "msg_2"));
+    h.serverEvent(textPart("prt_a", "", { start: 1 }, { messageID: "msg_1" }));
+    h.serverEvent(textPart("prt_b", "", { start: 1 }, { messageID: "msg_2" }));
     h.serverEvent(toolPart("running", BASH_INPUT));
     await new Promise((resolve) => setTimeout(resolve, 20));
     h.client().emitStdout([TOOL_TURN[2]]);
@@ -1200,10 +1158,7 @@ describe("OpencodeAdapter — tool calls shown as they start", () => {
     const h = start();
     await announce(h);
     h.client().emitStdout(TOOL_TURN.slice(0, 3));
-    h.serverEvent({
-      id: "evt_t", type: "message.part.updated",
-      properties: { sessionID: SESSION, part: { id: "prt_late", sessionID: SESSION, messageID: "msg_1", type: "text", text: "late", time: { start: 1 } } },
-    });
+    h.serverEvent(textPart("prt_late", "late", { start: 1 }));
     h.serverEvent(toolPart("running", { command: "ls" }, SESSION, "call_next"));
     await vi.waitFor(() => expect(toolUses(h)).toHaveLength(2));
     h.client().close(0);

@@ -25,6 +25,17 @@ function makeSession(workspaceDir: string): string {
   return id;
 }
 
+function makeChild(id: string, parentId: string): string {
+  const workspaceDir = path.join(tmpDir, `${id}-ws`);
+  fs.mkdirSync(workspaceDir, { recursive: true });
+  sessionManager.track(id, `Title of ${id}`, workspaceDir);
+  sessionManager.setRemoteUrl(id, remoteUrl);
+  sessionManager.setParentSession(id, parentId);
+  return workspaceDir;
+}
+
+const archive = (id: string) => archiveSession(sessionManager, runnerRegistry, getBareCacheDir, id);
+
 beforeEach(() => {
   tmpDir = fs.mkdtempSync("/tmp/shipit-session-archive-test-");
   dbManager = createTestDatabaseManager();
@@ -85,12 +96,7 @@ describe("archiveSession container teardown", () => {
     const workspaceDir = path.join(tmpDir, "ws");
     const sessionId = makeSession(workspaceDir);
 
-    await archiveSession(
-      sessionManager,
-      runnerRegistry,
-      getBareCacheDir,
-      sessionId,
-    );
+    await archiveSession(sessionManager, runnerRegistry, getBareCacheDir, sessionId);
 
     expect(sessionManager.get(sessionId)?.archived).toBe(true);
     expect(fs.existsSync(workspaceDir)).toBe(false);
@@ -112,12 +118,7 @@ describe("archiveSession container teardown", () => {
     sessionManager.track(sessionId, "Archive session", workspaceDir);
     sessionManager.setRemoteUrl(sessionId, remoteUrl);
 
-    await archiveSession(
-      sessionManager,
-      runnerRegistry,
-      getBareCacheDir,
-      sessionId,
-    );
+    await archive(sessionId);
 
     expect(sessionManager.get(sessionId)?.archived).toBe(true);
     expect(fs.existsSync(workspaceDir)).toBe(false);
@@ -140,7 +141,7 @@ describe("archiveSession container teardown", () => {
     sessionManager.track(sessionId, "Plugin session", workspaceDir);
     sessionManager.setRemoteUrl(sessionId, remoteUrl);
 
-    await archiveSession(sessionManager, runnerRegistry, getBareCacheDir, sessionId);
+    await archive(sessionId);
 
     expect(fs.existsSync(workspaceDir)).toBe(false);
     expect(fs.existsSync(sessionStateFile)).toBe(false);
@@ -171,27 +172,12 @@ describe("archiveSession container teardown", () => {
   it("cascades to child sessions when archiving a parent", async () => {
     const parentWs = path.join(tmpDir, "parent-ws");
     const parentId = makeSession(parentWs);
-    const childWs = path.join(tmpDir, "child-ws");
-    const grandchildWs = path.join(tmpDir, "grandchild-ws");
-    fs.mkdirSync(childWs, { recursive: true });
-    fs.mkdirSync(grandchildWs, { recursive: true });
-
     const childId = "child-1";
-    sessionManager.track(childId, "Child", childWs);
-    sessionManager.setRemoteUrl(childId, remoteUrl);
-    sessionManager.setParentSession(childId, parentId);
-
+    const childWs = makeChild(childId, parentId);
     const grandchildId = "grandchild-1";
-    sessionManager.track(grandchildId, "Grandchild", grandchildWs);
-    sessionManager.setRemoteUrl(grandchildId, remoteUrl);
-    sessionManager.setParentSession(grandchildId, childId);
+    const grandchildWs = makeChild(grandchildId, childId);
 
-    await archiveSession(
-      sessionManager,
-      runnerRegistry,
-      getBareCacheDir,
-      parentId,
-    );
+    await archive(parentId);
 
     expect(sessionManager.get(parentId)?.archived).toBe(true);
     expect(sessionManager.get(childId)?.archived).toBe(true);
@@ -206,27 +192,12 @@ describe("archiveSession container teardown", () => {
     const opsId = makeSession(opsWs);
     sessionManager.setKind(opsId, "ops");
 
-    const fixWs = path.join(tmpDir, "fix-ws");
-    const grandchildWs = path.join(tmpDir, "fix-grandchild-ws");
-    fs.mkdirSync(fixWs, { recursive: true });
-    fs.mkdirSync(grandchildWs, { recursive: true });
-
     const fixId = "fix-1";
-    sessionManager.track(fixId, "ShipIt fix", fixWs);
-    sessionManager.setRemoteUrl(fixId, remoteUrl);
-    sessionManager.setParentSession(fixId, opsId);
-
+    const fixWs = makeChild(fixId, opsId);
     const grandchildId = "fix-grandchild-1";
-    sessionManager.track(grandchildId, "Fix grandchild", grandchildWs);
-    sessionManager.setRemoteUrl(grandchildId, remoteUrl);
-    sessionManager.setParentSession(grandchildId, fixId);
+    const grandchildWs = makeChild(grandchildId, fixId);
 
-    await archiveSession(
-      sessionManager,
-      runnerRegistry,
-      getBareCacheDir,
-      opsId,
-    );
+    await archive(opsId);
 
     expect(sessionManager.get(opsId)?.archived).toBe(true);
     expect(sessionManager.get(fixId)?.archived).toBeFalsy();
@@ -241,27 +212,12 @@ describe("archiveSession container teardown", () => {
     const opsId = makeSession(opsWs);
     sessionManager.setKind(opsId, "ops");
 
-    const fixWs = path.join(tmpDir, "fix-ws2");
-    const grandchildWs = path.join(tmpDir, "fix-grandchild-ws2");
-    fs.mkdirSync(fixWs, { recursive: true });
-    fs.mkdirSync(grandchildWs, { recursive: true });
-
     const fixId = "fix-2";
-    sessionManager.track(fixId, "ShipIt fix", fixWs);
-    sessionManager.setRemoteUrl(fixId, remoteUrl);
-    sessionManager.setParentSession(fixId, opsId);
-
+    makeChild(fixId, opsId);
     const grandchildId = "fix-grandchild-2";
-    sessionManager.track(grandchildId, "Fix grandchild", grandchildWs);
-    sessionManager.setRemoteUrl(grandchildId, remoteUrl);
-    sessionManager.setParentSession(grandchildId, fixId);
+    makeChild(grandchildId, fixId);
 
-    await archiveSession(
-      sessionManager,
-      runnerRegistry,
-      getBareCacheDir,
-      fixId,
-    );
+    await archive(fixId);
 
     expect(sessionManager.get(fixId)?.archived).toBe(true);
     expect(sessionManager.get(grandchildId)?.archived).toBe(true);
@@ -272,19 +228,10 @@ describe("archiveSession container teardown", () => {
   it("archiving a child does not affect its parent", async () => {
     const parentWs = path.join(tmpDir, "parent-ws");
     const parentId = makeSession(parentWs);
-    const childWs = path.join(tmpDir, "child-ws");
-    fs.mkdirSync(childWs, { recursive: true });
     const childId = "child-only";
-    sessionManager.track(childId, "Child", childWs);
-    sessionManager.setRemoteUrl(childId, remoteUrl);
-    sessionManager.setParentSession(childId, parentId);
+    makeChild(childId, parentId);
 
-    await archiveSession(
-      sessionManager,
-      runnerRegistry,
-      getBareCacheDir,
-      childId,
-    );
+    await archive(childId);
 
     expect(sessionManager.get(childId)?.archived).toBe(true);
     expect(sessionManager.get(parentId)?.archived).toBeFalsy();
@@ -391,12 +338,7 @@ describe("archiveSession container teardown", () => {
     const sessionId = makeSession(workspaceDir);
     sessionManager.setParentSession(sessionId, sessionId);
 
-    const result = await archiveSession(
-      sessionManager,
-      runnerRegistry,
-      getBareCacheDir,
-      sessionId,
-    );
+    const result = await archive(sessionId);
 
     expect(sessionManager.get(sessionId)?.archived).toBe(true);
     expect(result.sessions).toBeDefined();
@@ -414,7 +356,7 @@ describe("archiveSession container teardown", () => {
     sessionManager.setParentSession("sess-a", "sess-b");
     sessionManager.setParentSession("sess-b", "sess-a");
 
-    await archiveSession(sessionManager, runnerRegistry, getBareCacheDir, "sess-a");
+    await archive("sess-a");
 
     expect(sessionManager.get("sess-a")?.archived).toBe(true);
     expect(sessionManager.get("sess-b")?.archived).toBe(true);

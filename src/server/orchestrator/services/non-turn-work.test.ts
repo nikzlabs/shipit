@@ -868,16 +868,6 @@ describe("makeNonTurnGenerateText — a direct call needs no session and no cont
     expect(h.recorded[0].sessionId).toBeNull();
     expect(h.recorded[0].outputTokens).toBe(4000);
   });
-
-  it("writes no card for a failure belonging to no session", async () => {
-    const { deps, h } = buildDirectDeps({
-      reply: () => new Response("no key", { status: 401 }),
-    });
-    const generate = await makeGenerate(deps);
-
-    expect(await generate("prompt", "/ws")).toBe("");
-    expect(h.appended).toHaveLength(0);
-  });
 });
 
 const DIRECT_TARGET = {

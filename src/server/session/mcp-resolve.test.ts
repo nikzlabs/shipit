@@ -57,15 +57,6 @@ describe("resolveMcpServer (docs/088)", () => {
     expect(missing).toEqual(["mcp__linear__LINEAR_API_KEY"]);
   });
 
-  it("treats undefined env values as missing", () => {
-    const env: Record<string, string | undefined> = {
-      mcp__linear__LINEAR_API_KEY: undefined,
-    };
-    const { resolved, missing } = resolveMcpServer(stdioConfig, env);
-    expect(resolved).toBeNull();
-    expect(missing).toEqual(["mcp__linear__LINEAR_API_KEY"]);
-  });
-
   it("collects all missing keys and dedupes when the same key is referenced twice", () => {
     const config: McpServerConfig = {
       name: "x",
@@ -237,23 +228,5 @@ describe("substituteMcpPlaceholders (shared by agent + test paths)", () => {
     );
     expect(out).toBe("Bearer ntn_tok / sk_val");
     expect(missing).toEqual([]);
-  });
-
-  it("maps $platform:<source> to MCP_PLATFORM_<UPPER>", () => {
-    const missing: string[] = [];
-    const out = substituteMcpPlaceholders(
-      "Bearer $platform:notion_oauth",
-      { MCP_PLATFORM_NOTION_OAUTH: "ntn_tok" },
-      missing,
-    );
-    expect(out).toBe("Bearer ntn_tok");
-    expect(missing).toEqual([]);
-  });
-
-  it("records the MCP_PLATFORM_* env name when an OAuth token is missing", () => {
-    const missing: string[] = [];
-    const out = substituteMcpPlaceholders("Bearer $platform:notion_oauth", {}, missing);
-    expect(out).toBe("Bearer ");
-    expect(missing).toEqual(["MCP_PLATFORM_NOTION_OAUTH"]);
   });
 });

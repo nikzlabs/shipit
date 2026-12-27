@@ -26,6 +26,19 @@ describe("deployment/vps/update.sh (host self-updater)", () => {
 
   const head = (dir: string): string => run("git rev-parse HEAD", dir).trim();
 
+  const pushToMain = (label: string): string => {
+    fs.writeFileSync(path.join(seedDir, "v.txt"), `${label}\n`);
+    run(`git add -A && git commit -m c-${label} && git push origin main`, seedDir);
+    return head(seedDir);
+  };
+
+  const readFailure = () =>
+    JSON.parse(fs.readFileSync(path.join(shipitDir, ".update-failed"), "utf8")) as {
+      runningSha: string;
+      attemptedSha: string;
+      exitCode: number;
+    };
+
   const runUpdate = (
     channel: string,
     {
@@ -243,11 +256,7 @@ exec ${realGit} "$@"
   });
 
   it("edge channel advances to the origin/main tip", () => {
-    fs.writeFileSync(path.join(seedDir, "v.txt"), "edge\n");
-    run("git checkout main", seedDir);
-    run("git add -A && git commit -m c-edge", seedDir);
-    run("git push origin main", seedDir);
-    const target = head(seedDir);
+    const target = pushToMain("edge");
 
     const { code } = runUpdate("edge");
 
@@ -268,22 +277,15 @@ exec ${realGit} "$@"
 
     expect(code).not.toBe(0);
     expect(head(shipitDir)).toBe(prior);
-    const failPath = path.join(shipitDir, ".update-failed");
-    expect(fs.existsSync(failPath)).toBe(true);
-    const marker = JSON.parse(fs.readFileSync(failPath, "utf8")) as {
-      runningSha: string;
-      attemptedSha: string;
-    };
+    expect(fs.existsSync(path.join(shipitDir, ".update-failed"))).toBe(true);
+    const marker = readFailure();
     expect(marker.runningSha).toBe(prior);
     expect(marker.attemptedSha).toBe(target);
   });
 
   it("clears a stale failure breadcrumb on a subsequent successful update", () => {
     fs.writeFileSync(path.join(shipitDir, ".update-failed"), "{}");
-    fs.writeFileSync(path.join(seedDir, "v.txt"), "edge2\n");
-    run("git checkout main", seedDir);
-    run("git add -A && git commit -m c-edge2", seedDir);
-    run("git push origin main", seedDir);
+    pushToMain("edge2");
 
     const { code } = runUpdate("edge");
 
@@ -303,18 +305,12 @@ exec ${realGit} "$@"
     expect(stdout.match(/retrying in/g)).toHaveLength(2);
     expect(head(shipitDir)).toBe(before);
     expect(fs.existsSync(deployMarker)).toBe(false);
-    const marker = JSON.parse(
-      fs.readFileSync(path.join(shipitDir, ".update-failed"), "utf8"),
-    ) as { exitCode: number };
+    const marker = readFailure();
     expect(marker.exitCode).toBe(128);
   });
 
   it("recovers when a retry succeeds, with a single fetch per run", () => {
-    fs.writeFileSync(path.join(seedDir, "v.txt"), "edge3\n");
-    run("git checkout main", seedDir);
-    run("git add -A && git commit -m c-edge3", seedDir);
-    run("git push origin main", seedDir);
-    const target = head(seedDir);
+    const target = pushToMain("edge3");
 
     const shim = installGitShim({ failFirstFetch: true });
 
@@ -345,11 +341,7 @@ exec ${realGit} "$@"
   });
 
   it("abandons a fetch that stalls and retries it", () => {
-    fs.writeFileSync(path.join(seedDir, "v.txt"), "edge4\n");
-    run("git checkout main", seedDir);
-    run("git add -A && git commit -m c-edge4", seedDir);
-    run("git push origin main", seedDir);
-    const target = head(seedDir);
+    const target = pushToMain("edge4");
     const shim = installGitShim({ stallFetch: "first" });
 
     const startedAt = Date.now();
@@ -369,11 +361,7 @@ exec ${realGit} "$@"
   });
 
   it("kills a fetch that ignores the timeout's TERM", () => {
-    fs.writeFileSync(path.join(seedDir, "v.txt"), "edge5\n");
-    run("git checkout main", seedDir);
-    run("git add -A && git commit -m c-edge5", seedDir);
-    run("git push origin main", seedDir);
-    const target = head(seedDir);
+    const target = pushToMain("edge5");
     const shim = installGitShim({ stallFetch: "first", deafToTerm: true });
 
     const startedAt = Date.now();
@@ -408,36 +396,25 @@ exec ${realGit} "$@"
     expect(shim.fetchCount()).toBe(3);
     expect(head(shipitDir)).toBe(before);
     expect(fs.existsSync(deployMarker)).toBe(false);
-    const marker = JSON.parse(
-      fs.readFileSync(path.join(shipitDir, ".update-failed"), "utf8"),
-    ) as { exitCode: number };
+    const marker = readFailure();
     expect(marker.exitCode).toBe(124);
   });
 
   it("rolls back and records 143 when the run is killed mid-build", async () => {
     const prior = head(shipitDir);
-    fs.writeFileSync(path.join(seedDir, "v.txt"), "killed\n");
-    run("git checkout main", seedDir);
-    run("git add -A && git commit -m c-killed", seedDir);
-    run("git push origin main", seedDir);
+    pushToMain("killed");
 
     const code = await killDuringDeploy();
 
     expect(code).toBe(143);
     expect(head(shipitDir)).toBe(prior);
-    const marker = JSON.parse(
-      fs.readFileSync(path.join(shipitDir, ".update-failed"), "utf8"),
-    ) as { runningSha: string; exitCode: number };
+    const marker = readFailure();
     expect(marker.runningSha).toBe(prior);
     expect(marker.exitCode).toBe(143);
   });
 
   it("keeps the checkout when the kill lands AFTER the restart", async () => {
-    fs.writeFileSync(path.join(seedDir, "v.txt"), "restarted\n");
-    run("git checkout main", seedDir);
-    run("git add -A && git commit -m c-restarted", seedDir);
-    run("git push origin main", seedDir);
-    const target = head(seedDir);
+    const target = pushToMain("restarted");
 
     const code = await killDuringDeploy('echo built > "$SHIPIT_RESTART_MARKER"\n');
 

@@ -3,7 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  AUTH_URL_PATTERNS,
   AuthManager,
   extractAccessToken,
   extractAuthUrl,
@@ -32,33 +31,6 @@ vi.mock("node-pty", () => ({
   },
 }));
 
-describe("AUTH_URL_PATTERNS", () => {
-  it("matches Anthropic console URLs", () => {
-    const text = "Visit https://console.anthropic.com/verify?code=abc123 to authenticate";
-    const match = text.match(AUTH_URL_PATTERNS[0]);
-    expect(match).not.toBeNull();
-    expect(match![0]).toBe("https://console.anthropic.com/verify?code=abc123");
-  });
-
-  it("matches Claude AI OAuth URLs", () => {
-    const text = "Go to https://claude.ai/oauth/callback?state=xyz";
-    const match = text.match(AUTH_URL_PATTERNS[1]);
-    expect(match).not.toBeNull();
-  });
-
-  it("matches generic auth verify URLs", () => {
-    const text = "Open https://example.com/auth/verify/token123";
-    const match = text.match(AUTH_URL_PATTERNS[2]);
-    expect(match).not.toBeNull();
-  });
-
-  it("matches login URLs", () => {
-    const text = "Please visit https://example.com/login?redirect=app";
-    const match = text.match(AUTH_URL_PATTERNS[3]);
-    expect(match).not.toBeNull();
-  });
-});
-
 describe("extractAuthUrl", () => {
   it("extracts Anthropic console URL from text", () => {
     const text = "Please open https://console.anthropic.com/verify?code=abc123 in your browser";
@@ -68,11 +40,15 @@ describe("extractAuthUrl", () => {
   it("extracts Claude OAuth URL", () => {
     const text = "Redirecting to https://claude.ai/oauth/authorize?state=abc";
     expect(extractAuthUrl(text)).toBe("https://claude.ai/oauth/authorize?state=abc");
+    expect(extractAuthUrl("Go to https://claude.ai/oauth/callback?state=xyz")).toBe("https://claude.ai/oauth/callback?state=xyz");
   });
 
-  it("strips trailing punctuation from URLs", () => {
-    const text = 'Visit https://console.anthropic.com/verify?code=abc"';
-    expect(extractAuthUrl(text)).toBe("https://console.anthropic.com/verify?code=abc");
+  it("extracts a generic auth verify URL", () => {
+    expect(extractAuthUrl("Open https://example.com/auth/verify/token123")).toBe("https://example.com/auth/verify/token123");
+  });
+
+  it("extracts a generic login URL", () => {
+    expect(extractAuthUrl("Please visit https://example.com/login?redirect=app")).toBe("https://example.com/login?redirect=app");
   });
 
   it("strips trailing brackets and quotes", () => {
@@ -80,6 +56,7 @@ describe("extractAuthUrl", () => {
       ['See https://console.anthropic.com/verify)', "https://console.anthropic.com/verify"],
       ['See https://console.anthropic.com/verify]', "https://console.anthropic.com/verify"],
       ["See https://console.anthropic.com/verify'", "https://console.anthropic.com/verify"],
+      ['See https://console.anthropic.com/verify"', "https://console.anthropic.com/verify"],
     ];
     for (const [input, expected] of cases) {
       expect(extractAuthUrl(input)).toBe(expected);
@@ -90,9 +67,6 @@ describe("extractAuthUrl", () => {
     expect(extractAuthUrl("Hello world")).toBeNull();
     expect(extractAuthUrl("Visit https://example.com")).toBeNull();
     expect(extractAuthUrl("Just some random text")).toBeNull();
-  });
-
-  it("returns null for empty string", () => {
     expect(extractAuthUrl("")).toBeNull();
   });
 

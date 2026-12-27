@@ -1,9 +1,4 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { EventEmitter } from "node:events";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import type Docker from "dockerode";
 
 const { installEgressFirewall, buildTierAEgressInputs, launchEgressResolver } = vi.hoisted(() => ({
   installEgressFirewall: vi.fn(async () => {}),
@@ -20,9 +15,13 @@ vi.mock("./egress-dns-install.js", async (importActual) => {
 });
 
 import { createContainer, type LifecycleDeps } from "./container-lifecycle.js";
-import type { ContainerConfig } from "./session-container.js";
 import type { ResolvedEgressConfig } from "./egress-allowlist.js";
-import { TEST_CREDENTIALS_DIR } from "./credentials-test-helpers.js";
+import {
+  fakeCreatedContainer,
+  fakeLifecycleDocker,
+  lifecycleDeps,
+  sessionConfig,
+} from "./container-lifecycle-test-helpers.js";
 
 /**
  * `egressUserHostsExcluded` is what `services/settings-read.ts` tells the user
@@ -33,44 +32,7 @@ import { TEST_CREDENTIALS_DIR } from "./credentials-test-helpers.js";
  * that requirement exists to prevent.
  */
 
-const SESSION_ID = "sess-egress-record";
-
-function fakeDocker(): Docker {
-  return {
-    createVolume: async () => {},
-    getVolume: () => ({
-      inspect: async () => { throw Object.assign(new Error("none"), { statusCode: 404 }); },
-      remove: async () => {},
-    }),
-    listContainers: async () => [],
-    listNetworks: async () => [],
-    listVolumes: async () => ({ Volumes: [] }),
-    getNetwork: () => ({ remove: async () => {} }),
-    getContainer: () => ({
-      inspect: async () => { throw Object.assign(new Error("none"), { statusCode: 404 }); },
-      stop: async () => {},
-      remove: async () => {},
-    }),
-    createContainer: async () => ({
-      id: "cid-egress",
-      start: async () => {},
-      inspect: async () => ({
-        Config: { Labels: {} },
-        NetworkSettings: { Networks: { "shipit-net": { IPAddress: "172.20.0.9" } } },
-      }),
-    }),
-  } as unknown as Docker;
-}
-
-const tmpDirs: string[] = [];
-function tmpDir(): string {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-egress-record-"));
-  tmpDirs.push(d);
-  fs.mkdirSync(path.join(d, "session", "workspace"), { recursive: true });
-  return d;
-}
 afterEach(() => {
-  for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
   installEgressFirewall.mockClear();
 });
 
@@ -78,33 +40,11 @@ async function createWith(
   egress: ResolvedEgressConfig,
   over: Partial<LifecycleDeps> = {},
 ): Promise<{ egressUserHostsExcluded?: boolean; egressContainedAtStart?: boolean }> {
-  const tmp = tmpDir();
-  const deps = {
-    docker: fakeDocker(),
-    containers: new Map(),
-    standbySessionIds: new Set<string>(),
-    destroyEpochs: new Map<string, number>(),
-    emitter: new EventEmitter(),
-    baseLabels: () => ({ "shipit-managed": "true" }),
-    networkName: "shipit-net",
-    workerPort: 9100,
-    imageName: "shipit-worker:test",
-    skipHealthCheck: true,
-    resolveEgressConfig: () => egress,
-    ...over,
-  } as unknown as LifecycleDeps;
-  const config: ContainerConfig = {
-    sessionId: SESSION_ID,
-    sessionDir: path.join(tmp, "session"),
-    workspaceDir: path.join(tmp, "session", "workspace"),
-    sessionStateDir: path.join(tmp, "session", "state"),
-    credentialsDir: TEST_CREDENTIALS_DIR,
-    imageName: "shipit-worker:test",
-    memoryLimit: 512 * 1024 * 1024,
-    cpuQuota: 50_000,
-    pidsLimit: 256,
-  } as unknown as ContainerConfig;
-  return createContainer(deps, config);
+  const docker = fakeLifecycleDocker({ createContainer: async () => fakeCreatedContainer("cid-egress") });
+  return createContainer(
+    lifecycleDeps(docker, { resolveEgressConfig: () => egress, ...over }),
+    sessionConfig("sess-egress-record"),
+  );
 }
 
 const SEALED: ResolvedEgressConfig = {

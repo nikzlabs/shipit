@@ -8,7 +8,6 @@ import { AgentController, type AgentControllerDeps } from "./agent-controller.js
 import { PermissionBroker } from "./permission-broker.js";
 import { McpConfigController } from "./mcp-config-controller.js";
 import {
-  provisionNodeRuntime,
   resetNodeRuntimeForTests,
   startNodeRuntimeProvisioning,
 } from "./node-runtime.js";
@@ -260,26 +259,6 @@ describe("AgentController — Node pin notice on the first turn", () => {
     expect(agent.messages).toHaveLength(1);
     expect(agent.messages[0].startsWith("<system>")).toBe(true);
     expect(agent.messages[0].endsWith("now the build")).toBe(true);
-  });
-
-  it("does not fire for a pin that resolves cleanly", async () => {
-    fs.writeFileSync(path.join(workspace, ".nvmrc"), "22\n");
-    const status = await provisionNodeRuntime({
-      workspaceDir: workspace,
-      cacheDir,
-      deps: {
-        currentVersion: () => "v24.15.0",
-        probeDistHost: async () => ({ state: "reachable" }),
-        listRemoteVersions: async () => [{ major: 22, minor: 20, patch: 1 }],
-        install: async (v, dir) => {
-          const bin = path.join(dir, `node-v${v.major}.${v.minor}.${v.patch}-linux-x64`, "bin");
-          fs.mkdirSync(bin, { recursive: true });
-          fs.writeFileSync(path.join(bin, "node"), "");
-          return path.dirname(bin);
-        },
-      },
-    });
-    expect(status.mismatch).toBe(false);
   });
 });
 

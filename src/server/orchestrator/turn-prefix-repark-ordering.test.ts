@@ -1,10 +1,14 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { EventEmitter } from "node:events";
 import { SessionRunner } from "./session-runner.js";
 import type { SystemTurnDeps } from "./session-runner.js";
 import { executeAgentTurn } from "./turn-executor.js";
 import { createPromptRepark } from "./turn-settlement.js";
 import type { AgentId } from "../shared/types.js";
+import {
+  flushTurn as flush,
+  makeFakeAgent as makeBaseFakeAgent,
+  makeListenerDeps,
+} from "./integration_tests/dispatch-test-helpers.js";
 
 /**
  * planning#609 — WHERE in the terminal sequence a take goes back, which the end state
@@ -13,29 +17,14 @@ import type { AgentId } from "../shared/types.js";
  * is exactly the one that needs to be told its branch moved.
  */
 
-interface FakeAgent extends EventEmitter {
-  run: ReturnType<typeof vi.fn>;
-  kill: ReturnType<typeof vi.fn>;
-  setPermissionMode: ReturnType<typeof vi.fn>;
-  submissionSettled?: () => Promise<void>;
-}
-
-function makeFakeAgent(opts: { confirmsSubmission: boolean }): FakeAgent {
-  const agent = new EventEmitter() as FakeAgent;
-  agent.run = vi.fn();
-  agent.kill = vi.fn();
-  agent.setPermissionMode = vi.fn();
-  // A proxied submission answers separately from the process's own events, so a worker
-  // that never answers leaves the prompt unconfirmed however the process then ends.
-  agent.submissionSettled = opts.confirmsSubmission
-    ? () => Promise.resolve()
-    : () => new Promise<void>(() => { /* the worker never answers */ });
-  return agent;
-}
-
-async function flush(): Promise<void> {
-  await new Promise((r) => setImmediate(r));
-  await new Promise((r) => setTimeout(r, 0));
+function makeFakeAgent(opts: { confirmsSubmission: boolean }) {
+  return Object.assign(makeBaseFakeAgent(), {
+    // A proxied submission answers separately from the process's own events, so a worker
+    // that never answers leaves the prompt unconfirmed however the process then ends.
+    submissionSettled: opts.confirmsSubmission
+      ? () => Promise.resolve()
+      : () => new Promise<void>(() => { /* the worker never answers */ }),
+  });
 }
 
 function makeDeps(): SystemTurnDeps {
@@ -51,28 +40,7 @@ function makeDeps(): SystemTurnDeps {
       hookFailure: null,
     }),
     scheduleAutoPush: vi.fn(),
-    listenerDeps: {
-      sessionManager: {
-        setAgentSessionId: vi.fn(),
-        setLastTurnErrored: vi.fn(),
-        get: vi.fn(),
-        track: vi.fn(),
-        touchUnlessResolved: vi.fn(),
-        setMuted: vi.fn(),
-        list: vi.fn().mockReturnValue([]),
-      } as never,
-      chatHistoryManager: {
-        replaceInProgress: vi.fn(),
-        finalizeInProgress: vi.fn(),
-        append: vi.fn(),
-        updateLastMessage: vi.fn().mockReturnValue(null),
-        indexOfMessageId: vi.fn().mockReturnValue(-1),
-      } as never,
-      usageManager: { record: vi.fn(), getSessionUsage: vi.fn(), getSessionTokenTotals: vi.fn() } as never,
-      sseBroadcast: vi.fn(),
-      broadcastLog: vi.fn(),
-      getSelectedModel: () => undefined,
-    },
+    listenerDeps: makeListenerDeps(),
     buildRunParams: (async (_sid: string, _agentId: AgentId, prompt: string) => ({
       prompt,
       cwd: "/tmp/s1",

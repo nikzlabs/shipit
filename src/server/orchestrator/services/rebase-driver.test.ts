@@ -68,6 +68,29 @@ import type { ChatHistoryManager } from "../chat-history.js";
 import type { SessionManager } from "../sessions.js";
 import type { UsageManager } from "../usage.js";
 
+let tmpDir: string;
+let origGitConfigGlobal: string | undefined;
+let origGitEditor: string | undefined;
+
+beforeEach(() => {
+  vi.mocked(handWorkspaceBackToWorker).mockClear();
+  vi.mocked(restoreLfsAfterTreeRewrite).mockClear();
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-rebase-driver-"));
+  origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
+  origGitEditor = process.env.GIT_EDITOR;
+  initGlobalGitConfig(path.join(tmpDir, "credentials"));
+  setGitIdentity("Test User", "test@test.com");
+  process.env.GIT_EDITOR = "true";
+});
+
+afterEach(() => {
+  if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
+  else delete process.env.GIT_CONFIG_GLOBAL;
+  if (origGitEditor !== undefined) process.env.GIT_EDITOR = origGitEditor;
+  else delete process.env.GIT_EDITOR;
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
 class FakeRebaseAgent extends EventEmitter {
   readonly agentId = "claude" as const;
 
@@ -98,6 +121,16 @@ class FakeRebaseAgent extends EventEmitter {
   writeStdin(): void { /* no-op */ }
   interrupt(): void { /* no-op */ }
   kill(): void { /* no-op */ }
+}
+
+class HangingRebaseAgent extends FakeRebaseAgent {
+  constructor(private onRun: () => void) {
+    super(() => "unused");
+  }
+
+  override run(): void {
+    this.onRun();
+  }
 }
 
 /** A resolution turn that ends on a question card instead of resolving anything. */
@@ -147,14 +180,7 @@ function createConflictingDivergence(bareDir: string, workDir: string) {
   fs.writeFileSync(path.join(workDir, "shared.txt"), "feature edit\n");
   execSync("git add -A && git commit -m 'Feature change'", { cwd: workDir, stdio: "pipe" });
 
-  const tempClone = path.join(path.dirname(workDir), "temp-clone");
-  fs.mkdirSync(tempClone, { recursive: true });
-  execSync(`git clone ${bareDir} .`, { cwd: tempClone, stdio: "pipe" });
-  execSync("git checkout main", { cwd: tempClone, stdio: "pipe" });
-  fs.writeFileSync(path.join(tempClone, "shared.txt"), "upstream edit\n");
-  execSync("git add -A && git commit -m 'Upstream change'", { cwd: tempClone, stdio: "pipe" });
-  execSync("git push", { cwd: tempClone, stdio: "pipe" });
-  fs.rmSync(tempClone, { recursive: true, force: true });
+  advanceOriginMain(bareDir, workDir, "shared.txt", "upstream edit\n");
 }
 
 function createCleanDivergence(bareDir: string, workDir: string) {
@@ -162,14 +188,7 @@ function createCleanDivergence(bareDir: string, workDir: string) {
   fs.writeFileSync(path.join(workDir, "feature.txt"), "feature\n");
   execSync("git add -A && git commit -m 'Feature change'", { cwd: workDir, stdio: "pipe" });
 
-  const tempClone = path.join(path.dirname(workDir), "temp-clone");
-  fs.mkdirSync(tempClone, { recursive: true });
-  execSync(`git clone ${bareDir} .`, { cwd: tempClone, stdio: "pipe" });
-  execSync("git checkout main", { cwd: tempClone, stdio: "pipe" });
-  fs.writeFileSync(path.join(tempClone, "main-only.txt"), "main\n");
-  execSync("git add -A && git commit -m 'Upstream change'", { cwd: tempClone, stdio: "pipe" });
-  execSync("git push", { cwd: tempClone, stdio: "pipe" });
-  fs.rmSync(tempClone, { recursive: true, force: true });
+  advanceOriginMain(bareDir, workDir, "main-only.txt", "main\n");
 }
 
 // The branch committed a build cache, then ignored it; the files stay on disk,
@@ -229,10 +248,31 @@ function makeStubUsageManager(): UsageManager {
 }
 
 
-type FlowDeps = Parameters<typeof runRebaseFlow>[0] & {
+type FlowDeps = Parameters<typeof runAutoResolveAttempt>[0] & {
   agentFactory?: SystemTurnDeps["agentFactory"];
   usageManager: UsageManager;
 };
+
+function makeRunner(workDir: string, sessionId = "s1"): SessionRunner {
+  return new SessionRunner({ sessionId, sessionDir: workDir, defaultAgentId: "claude" });
+}
+
+/** `githubAuthManager` has no default: it decides whether the flow pushes. */
+function flowDeps(
+  git: GitManager,
+  runner: SessionRunner,
+  overrides: Pick<FlowDeps, "githubAuthManager"> & Partial<FlowDeps>,
+): FlowDeps {
+  return {
+    git,
+    runner,
+    sessionManager: makeStubSessionManager(),
+    chatHistoryManager: makeStubHistory([]),
+    agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
+    usageManager: makeStubUsageManager(),
+    ...overrides,
+  };
+}
 
 // Without this the runner has no system-turn deps, and a dispatch never starts a turn.
 function wireSystemTurnDeps(
@@ -269,49 +309,17 @@ async function runFlow(
 }
 
 describe("rebase-driver: runRebaseFlow", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-  let origGitEditor: string | undefined;
-
-  beforeEach(() => {
-    vi.mocked(handWorkspaceBackToWorker).mockClear();
-    vi.mocked(restoreLfsAfterTreeRewrite).mockClear();
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-rebase-driver-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-    origGitEditor = process.env.GIT_EDITOR;
-    initGlobalGitConfig(path.join(tmpDir, "credentials"));
-    setGitIdentity("Test User", "test@test.com");
-    process.env.GIT_EDITOR = "true";
-  });
-
-  afterEach(() => {
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    if (origGitEditor !== undefined) process.env.GIT_EDITOR = origGitEditor;
-    else delete process.env.GIT_EDITOR;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
   it("up-to-date branch — emits rebase_complete and skips agent", async () => {
     const { workDir, git } = setupRepoWithRemote(tmpDir);
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: workDir,
-      defaultAgentId: "claude",
-    });
+    const runner = makeRunner(workDir);
     const messages: WsServerMessage[] = [];
     runner.on("message", (m: WsServerMessage) => messages.push(m));
 
     const captured: { role: string; text: string }[] = [];
-    const result = await runFlow({
-      git,
+    const result = await runFlow(flowDeps(git, runner, {
       githubAuthManager: makeStubAuth(false),
-      runner,
-      sessionManager: makeStubSessionManager(),
       chatHistoryManager: makeStubHistory(captured),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    }, "main");
+    }), "main");
 
     expect(result.status).toBe("up_to_date");
     expect(messages.find((m) => m.type === "rebase_complete")).toBeDefined();
@@ -323,25 +331,13 @@ describe("rebase-driver: runRebaseFlow", () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createCleanDivergence(bareDir, workDir);
 
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: workDir,
-      defaultAgentId: "claude",
-    });
+    const runner = makeRunner(workDir);
     const messages: WsServerMessage[] = [];
     runner.on("message", (m: WsServerMessage) => messages.push(m));
 
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
 
-    const result = await runFlow({
-      git,
-      githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    }, "main");
+    const result = await runFlow(flowDeps(git, runner, { githubAuthManager: makeStubAuth(true) }), "main");
 
     expect(result.status).toBe("rebased");
     expect(result).toHaveProperty("forcePushed", true);
@@ -368,23 +364,11 @@ describe("rebase-driver: runRebaseFlow", () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createCleanDivergence(bareDir, workDir);
 
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: workDir,
-      defaultAgentId: "claude",
-    });
+    const runner = makeRunner(workDir);
     const reevaluate = vi.fn();
     (runner as unknown as { reevaluateWorkspaceConfig: () => void }).reevaluateWorkspaceConfig = reevaluate;
 
-    const result = await runFlow({
-      git,
-      githubAuthManager: makeStubAuth(false),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    }, "main");
+    const result = await runFlow(flowDeps(git, runner, { githubAuthManager: makeStubAuth(false) }), "main");
 
     expect(result.status).toBe("rebased");
     expect(reevaluate).toHaveBeenCalledTimes(1);
@@ -394,23 +378,11 @@ describe("rebase-driver: runRebaseFlow", () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createCleanDivergence(bareDir, workDir);
 
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: workDir,
-      defaultAgentId: "claude",
-    });
+    const runner = makeRunner(workDir);
     const rewritten = vi.fn();
     (runner as unknown as { notifyWorkspaceRewritten: () => void }).notifyWorkspaceRewritten = rewritten;
 
-    const result = await runFlow({
-      git,
-      githubAuthManager: makeStubAuth(false),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    }, "main");
+    const result = await runFlow(flowDeps(git, runner, { githubAuthManager: makeStubAuth(false) }), "main");
 
     expect(result.status).toBe("rebased");
     expect(rewritten).toHaveBeenCalledTimes(1);
@@ -419,25 +391,13 @@ describe("rebase-driver: runRebaseFlow", () => {
   it("up-to-date branch — does NOT re-evaluate config or dependencies (the tree never changed)", async () => {
     const { workDir, git } = setupRepoWithRemote(tmpDir);
 
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: workDir,
-      defaultAgentId: "claude",
-    });
+    const runner = makeRunner(workDir);
     const reevaluate = vi.fn();
     (runner as unknown as { reevaluateWorkspaceConfig: () => void }).reevaluateWorkspaceConfig = reevaluate;
     const rewritten = vi.fn();
     (runner as unknown as { notifyWorkspaceRewritten: () => void }).notifyWorkspaceRewritten = rewritten;
 
-    await runFlow({
-      git,
-      githubAuthManager: makeStubAuth(false),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    }, "main");
+    await runFlow(flowDeps(git, runner, { githubAuthManager: makeStubAuth(false) }), "main");
 
     expect(reevaluate).not.toHaveBeenCalled();
     expect(rewritten).not.toHaveBeenCalled();
@@ -448,11 +408,7 @@ describe("rebase-driver: runRebaseFlow", () => {
     createCleanDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
 
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: workDir,
-      defaultAgentId: "claude",
-    });
+    const runner = makeRunner(workDir);
     const messages: WsServerMessage[] = [];
     runner.on("message", (m: WsServerMessage) => messages.push(m));
 
@@ -461,15 +417,7 @@ describe("rebase-driver: runRebaseFlow", () => {
       .mockRejectedValue(new Error("simulated push failure: connection refused"));
 
     try {
-      const result = await runFlow({
-        git,
-        githubAuthManager: makeStubAuth(true),
-        runner,
-        sessionManager: makeStubSessionManager(),
-        chatHistoryManager: makeStubHistory([]),
-        agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-        usageManager: makeStubUsageManager(),
-      }, "main");
+      const result = await runFlow(flowDeps(git, runner, { githubAuthManager: makeStubAuth(true) }), "main");
 
       expect(result.status).toBe("rebased");
       expect(result).toHaveProperty("forcePushed", false);
@@ -492,23 +440,11 @@ describe("rebase-driver: runRebaseFlow", () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createCleanDivergence(bareDir, workDir);
 
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: workDir,
-      defaultAgentId: "claude",
-    });
+    const runner = makeRunner(workDir);
     const messages: WsServerMessage[] = [];
     runner.on("message", (m: WsServerMessage) => messages.push(m));
 
-    const result = await runFlow({
-      git,
-      githubAuthManager: makeStubAuth(false),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    }, "main");
+    const result = await runFlow(flowDeps(git, runner, { githubAuthManager: makeStubAuth(false) }), "main");
 
     expect(result.status).toBe("rebased");
     expect(result).toHaveProperty("forcePushed", false);
@@ -523,30 +459,22 @@ describe("rebase-driver: runRebaseFlow", () => {
     createConflictingDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
 
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: workDir,
-      defaultAgentId: "claude",
-    });
+    const runner = makeRunner(workDir);
     const messages: WsServerMessage[] = [];
     runner.on("message", (m: WsServerMessage) => messages.push(m));
 
     const captured: { role: string; text: string }[] = [];
     let agentInvocations = 0;
 
-    const result = await runFlow({
-      git,
+    const result = await runFlow(flowDeps(git, runner, {
       githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
       chatHistoryManager: makeStubHistory(captured),
       agentFactory: () => new FakeRebaseAgent((cwd) => {
         agentInvocations++;
         fs.writeFileSync(path.join(cwd, "shared.txt"), "merged result\n");
         return "Resolved shared.txt by merging both edits.";
       }) as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    }, "main");
+    }), "main");
 
     expect(result.status).toBe("conflicts_resolved");
     expect(agentInvocations).toBe(1);
@@ -572,21 +500,16 @@ describe("rebase-driver: runRebaseFlow", () => {
     createConflictingDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
 
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     let awaiting = false;
     let agentInvocations = 0;
-    const deps: FlowDeps = {
-      git,
+    const deps: FlowDeps = flowDeps(git, runner, {
       githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
       agentFactory: () => {
         agentInvocations++;
         return new AskingRebaseAgent(() => "") as unknown as AgentProcess;
       },
-      usageManager: makeStubUsageManager(),
-    };
+    });
     wireSystemTurnDeps(deps, {
       answerHold: {
         automaticTurnsHeld: () => awaiting,
@@ -616,11 +539,7 @@ describe("rebase-driver: runRebaseFlow", () => {
     createConflictingDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
 
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: workDir,
-      defaultAgentId: "claude",
-    });
+    const runner = makeRunner(workDir);
     const captured: { role: string; text: string; toolUse?: { id: string; name: string }[]; toolResults?: { toolUseId: string }[]; branchSynced?: unknown }[] = [];
 
     class FakeToolUsingAgent extends FakeRebaseAgent {
@@ -660,16 +579,12 @@ describe("rebase-driver: runRebaseFlow", () => {
       }
     }
 
-    const result = await runFlow({
-      git,
+    const result = await runFlow(flowDeps(git, runner, {
       githubAuthManager: makeStubAuth(false),
-      runner,
-      sessionManager: makeStubSessionManager(),
       chatHistoryManager: makeStubHistory(captured),
       agentFactory: () =>
         new FakeToolUsingAgent(path.join(workDir, "shared.txt"), "merged result\n") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    }, "main");
+    }), "main");
 
     expect(result.status).toBe("conflicts_resolved");
 
@@ -691,60 +606,19 @@ describe("rebase-driver: runRebaseFlow", () => {
 
   it("throws if agent is already running on the runner", async () => {
     const { workDir, git } = setupRepoWithRemote(tmpDir);
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: workDir,
-      defaultAgentId: "claude",
-    });
+    const runner = makeRunner(workDir);
     runner.running = true;
 
     await expect(
-      runFlow({
-        git,
-        githubAuthManager: makeStubAuth(false),
-        runner,
-        sessionManager: makeStubSessionManager(),
-        chatHistoryManager: makeStubHistory([]),
-        agentFactory: () => new FakeRebaseAgent(() => "ok") as unknown as AgentProcess,
-        usageManager: makeStubUsageManager(),
-      }, "main"),
+      runFlow(flowDeps(git, runner, { githubAuthManager: makeStubAuth(false) }), "main"),
     ).rejects.toThrow(/Cannot rebase while an agent turn is in progress/);
-  });
-
-  it("throws if base branch cannot be resolved", async () => {
-    const { workDir, git } = setupRepoWithRemote(tmpDir);
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: workDir,
-      defaultAgentId: "claude",
-    });
-
-    await expect(
-      runFlow({
-        git,
-        githubAuthManager: makeStubAuth(false),
-        runner,
-        sessionManager: makeStubSessionManager(),
-        chatHistoryManager: makeStubHistory([]),
-        agentFactory: () => new FakeRebaseAgent(() => "ok") as unknown as AgentProcess,
-        usageManager: makeStubUsageManager(),
-      }, "nonexistent-branch-xyz"),
-    ).rejects.toThrow(/Cannot resolve base branch/);
   });
 
   it("planning#146: hands .git AND worktree back to the worker uid on the up-to-date path", async () => {
     const { workDir, git } = setupRepoWithRemote(tmpDir);
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
 
-    const result = await runFlow({
-      git,
-      githubAuthManager: makeStubAuth(false),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    }, "main");
+    const result = await runFlow(flowDeps(git, runner, { githubAuthManager: makeStubAuth(false) }), "main");
 
     expect(result.status).toBe("up_to_date");
     expect(handWorkspaceBackToWorker).toHaveBeenCalledWith(workDir);
@@ -754,17 +628,9 @@ describe("rebase-driver: runRebaseFlow", () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createCleanDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
 
-    const result = await runFlow({
-      git,
-      githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    }, "main");
+    const result = await runFlow(flowDeps(git, runner, { githubAuthManager: makeStubAuth(true) }), "main");
 
     expect(result.status).toBe("rebased");
     expect(handWorkspaceBackToWorker).toHaveBeenCalledWith(workDir);
@@ -774,15 +640,11 @@ describe("rebase-driver: runRebaseFlow", () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createConflictingDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
 
     let worktreeHandedBackBeforeEdit = false;
-    const result = await runFlow({
-      git,
+    const result = await runFlow(flowDeps(git, runner, {
       githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent((cwd) => {
         worktreeHandedBackBeforeEdit = vi.mocked(handWorkspaceBackToWorker).mock.calls.some(
           ([dir]) => dir === workDir,
@@ -790,8 +652,7 @@ describe("rebase-driver: runRebaseFlow", () => {
         fs.writeFileSync(path.join(cwd, "shared.txt"), "merged result\n");
         return "Resolved.";
       }) as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    }, "main");
+    }), "main");
 
     expect(result.status).toBe("conflicts_resolved");
     expect(worktreeHandedBackBeforeEdit).toBe(true);
@@ -800,18 +661,10 @@ describe("rebase-driver: runRebaseFlow", () => {
 
   it("planning#146: hands .git AND worktree back even when the flow throws (unresolvable base)", async () => {
     const { workDir, git } = setupRepoWithRemote(tmpDir);
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
 
     await expect(
-      runFlow({
-        git,
-        githubAuthManager: makeStubAuth(false),
-        runner,
-        sessionManager: makeStubSessionManager(),
-        chatHistoryManager: makeStubHistory([]),
-        agentFactory: () => new FakeRebaseAgent(() => "ok") as unknown as AgentProcess,
-        usageManager: makeStubUsageManager(),
-      }, "nonexistent-branch-xyz"),
+      runFlow(flowDeps(git, runner, { githubAuthManager: makeStubAuth(false) }), "nonexistent-branch-xyz"),
     ).rejects.toThrow(/Cannot resolve base branch/);
 
     expect(handWorkspaceBackToWorker).toHaveBeenCalledWith(workDir);
@@ -821,17 +674,9 @@ describe("rebase-driver: runRebaseFlow", () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createCleanDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
 
-    const result = await runFlow({
-      git,
-      githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    }, "main");
+    const result = await runFlow(flowDeps(git, runner, { githubAuthManager: makeStubAuth(true) }), "main");
 
     expect(result.status).toBe("rebased");
     expect(restoreLfsAfterTreeRewrite).toHaveBeenCalledWith(
@@ -843,17 +688,9 @@ describe("rebase-driver: runRebaseFlow", () => {
 
   it("nikzlabs/shipit#2349: does NOT restore on the up-to-date path — nothing was rewritten", async () => {
     const { workDir, git } = setupRepoWithRemote(tmpDir);
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
 
-    const result = await runFlow({
-      git,
-      githubAuthManager: makeStubAuth(false),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    }, "main");
+    const result = await runFlow(flowDeps(git, runner, { githubAuthManager: makeStubAuth(false) }), "main");
 
     expect(result.status).toBe("up_to_date");
     expect(restoreLfsAfterTreeRewrite).not.toHaveBeenCalled();
@@ -863,22 +700,17 @@ describe("rebase-driver: runRebaseFlow", () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createConflictingDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
 
     let restoredBeforeResolution = false;
-    const result = await runFlow({
-      git,
+    const result = await runFlow(flowDeps(git, runner, {
       githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent((cwd) => {
         restoredBeforeResolution = vi.mocked(restoreLfsAfterTreeRewrite).mock.calls.length > 0;
         fs.writeFileSync(path.join(cwd, "shared.txt"), "merged result\n");
         return "Resolved.";
       }) as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    }, "main");
+    }), "main");
 
     expect(result.status).toBe("conflicts_resolved");
     expect(restoredBeforeResolution).toBe(false);
@@ -890,20 +722,15 @@ describe("rebase-driver: runRebaseFlow", () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createConflictingDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
 
     await expect(
-      runFlow({
-        git,
+      runFlow(flowDeps(git, runner, {
         githubAuthManager: makeStubAuth(true),
-        runner,
-        sessionManager: makeStubSessionManager(),
-        chatHistoryManager: makeStubHistory([]),
         agentFactory: () => new FakeRebaseAgent(() => {
           throw new Error("agent died mid-resolution");
         }) as unknown as AgentProcess,
-        usageManager: makeStubUsageManager(),
-      }, "main"),
+      }), "main"),
     ).rejects.toThrow();
 
     expect(restoreLfsAfterTreeRewrite).toHaveBeenCalledWith(
@@ -917,7 +744,7 @@ describe("rebase-driver: runRebaseFlow", () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createCleanDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
 
     let handbacksBefore = -1;
     let holdStillHeld = false;
@@ -927,15 +754,7 @@ describe("rebase-driver: runRebaseFlow", () => {
       return Promise.resolve({ status: "not-an-lfs-repo" as const, usesLfs: false });
     });
 
-    await runFlow({
-      git,
-      githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    }, "main");
+    await runFlow(flowDeps(git, runner, { githubAuthManager: makeStubAuth(true) }), "main");
 
     expect(handbacksBefore).toBe(0);
     expect(holdStillHeld).toBe(true);
@@ -946,7 +765,7 @@ describe("rebase-driver: runRebaseFlow", () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createCleanDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
 
     let heldDuringRestore = false;
     vi.mocked(restoreLfsAfterTreeRewrite).mockImplementation(() => {
@@ -954,15 +773,7 @@ describe("rebase-driver: runRebaseFlow", () => {
       return Promise.resolve({ status: "not-an-lfs-repo" as const, usesLfs: false });
     });
 
-    await runFlow({
-      git,
-      githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    }, "main");
+    await runFlow(flowDeps(git, runner, { githubAuthManager: makeStubAuth(true) }), "main");
 
     expect(heldDuringRestore).toBe(true);
     expect(runner.postTurnWorkInFlight).toBe(false);
@@ -976,7 +787,7 @@ describe("rebase-driver: runRebaseFlow", () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createCleanDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     let restores = 0;
     vi.mocked(restoreLfsAfterTreeRewrite).mockImplementation((_dir, operation, warn) => {
       restores += 1;
@@ -989,15 +800,10 @@ describe("rebase-driver: runRebaseFlow", () => {
 
     for (const file of ["one.txt", "two.txt"]) {
       advanceOriginMain(bareDir, workDir, file, "new\n");
-      const deps = {
-        git,
+      const deps = flowDeps(git, runner, {
         githubAuthManager: makeStubAuth(true),
-        runner,
-        sessionManager: makeStubSessionManager(),
         chatHistoryManager: makeStubHistory(captured),
-        agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-        usageManager: makeStubUsageManager(),
-      };
+      });
       if (automatic) await runAutoResolveAttempt(deps, "main");
       else await runFlow({ ...deps, recordSyncCard: true }, "main");
     }
@@ -1011,7 +817,7 @@ describe("rebase-driver: runRebaseFlow", () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createCleanDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     let restores = 0;
     vi.mocked(restoreLfsAfterTreeRewrite).mockImplementation((_dir, operation, warn) => {
       restores += 1;
@@ -1037,18 +843,10 @@ describe("rebase-driver: runRebaseFlow", () => {
 
   it("nikzlabs/shipit#2349: does NOT restore when the flow throws before touching the worktree", async () => {
     const { workDir, git } = setupRepoWithRemote(tmpDir);
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
 
     await expect(
-      runFlow({
-        git,
-        githubAuthManager: makeStubAuth(false),
-        runner,
-        sessionManager: makeStubSessionManager(),
-        chatHistoryManager: makeStubHistory([]),
-        agentFactory: () => new FakeRebaseAgent(() => "ok") as unknown as AgentProcess,
-        usageManager: makeStubUsageManager(),
-      }, "nonexistent-branch-xyz"),
+      runFlow(flowDeps(git, runner, { githubAuthManager: makeStubAuth(false) }), "nonexistent-branch-xyz"),
     ).rejects.toThrow(/Cannot resolve base branch/);
 
     expect(restoreLfsAfterTreeRewrite).not.toHaveBeenCalled();
@@ -1079,53 +877,18 @@ function makeStubPoller(): StubPoller {
 }
 
 describe("rebase-driver: planning#369 PR status refresh after a push", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-  let origGitEditor: string | undefined;
-
-  beforeEach(() => {
-    vi.mocked(handWorkspaceBackToWorker).mockClear();
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-rebase-refresh-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-    origGitEditor = process.env.GIT_EDITOR;
-    initGlobalGitConfig(path.join(tmpDir, "credentials"));
-    setGitIdentity("Test User", "test@test.com");
-    process.env.GIT_EDITOR = "true";
-  });
-
-  afterEach(() => {
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    if (origGitEditor !== undefined) process.env.GIT_EDITOR = origGitEditor;
-    else delete process.env.GIT_EDITOR;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  const depsWithPoller = (
-    git: GitManager,
-    runner: SessionRunner,
-    authed: boolean,
-    prStatusPoller: StubPoller | null,
-  ) => ({
-    git,
-    githubAuthManager: makeStubAuth(authed),
-    runner,
-    sessionManager: makeStubSessionManager(),
-    chatHistoryManager: makeStubHistory([]),
-    agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-    usageManager: makeStubUsageManager(),
-    prStatusPoller,
-  });
-
   it("clean rebase — bumps the session to fast cadence AND forces a refresh", async () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createCleanDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
 
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const poller = makeStubPoller();
 
-    const result = await runFlow(depsWithPoller(git, runner, true, poller), "main");
+    const result = await runFlow(flowDeps(git, runner, {
+      githubAuthManager: makeStubAuth(true),
+      prStatusPoller: poller,
+    }), "main");
 
     expect(result).toHaveProperty("forcePushed", true);
     expect(poller.notifyAutoPush).toHaveBeenCalledWith("s1");
@@ -1137,16 +900,17 @@ describe("rebase-driver: planning#369 PR status refresh after a push", () => {
     createConflictingDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
 
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const poller = makeStubPoller();
 
-    const result = await runFlow({
-      ...depsWithPoller(git, runner, true, poller),
+    const result = await runFlow(flowDeps(git, runner, {
+      githubAuthManager: makeStubAuth(true),
+      prStatusPoller: poller,
       agentFactory: () => new FakeRebaseAgent((cwd) => {
         fs.writeFileSync(path.join(cwd, "shared.txt"), "merged\n");
         return "Resolved";
       }) as unknown as AgentProcess,
-    }, "main");
+    }), "main");
 
     expect(result.status).toBe("conflicts_resolved");
     expect(poller.notifyAutoPush).toHaveBeenCalledWith("s1");
@@ -1157,10 +921,13 @@ describe("rebase-driver: planning#369 PR status refresh after a push", () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createCleanDivergence(bareDir, workDir);
 
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const poller = makeStubPoller();
 
-    const result = await runFlow(depsWithPoller(git, runner, false, poller), "main");
+    const result = await runFlow(flowDeps(git, runner, {
+      githubAuthManager: makeStubAuth(false),
+      prStatusPoller: poller,
+    }), "main");
 
     expect(result).toHaveProperty("forcePushed", false);
     expect(poller.notifyAutoPush).not.toHaveBeenCalled();
@@ -1172,9 +939,12 @@ describe("rebase-driver: planning#369 PR status refresh after a push", () => {
     createCleanDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
 
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
 
-    const result = await runFlow(depsWithPoller(git, runner, true, null), "main");
+    const result = await runFlow(flowDeps(git, runner, {
+      githubAuthManager: makeStubAuth(true),
+      prStatusPoller: null,
+    }), "main");
 
     expect(result).toHaveProperty("forcePushed", true);
   });
@@ -1184,54 +954,22 @@ describe("rebase-driver: planning#369 PR status refresh after a push", () => {
     createCleanDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
 
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const poller = makeStubPoller();
     poller.forceRefreshSession.mockRejectedValue(new Error("GitHub 502"));
 
-    const result = await runFlow(depsWithPoller(git, runner, true, poller), "main");
+    const result = await runFlow(flowDeps(git, runner, {
+      githubAuthManager: makeStubAuth(true),
+      prStatusPoller: poller,
+    }), "main");
 
     expect(result).toHaveProperty("forcePushed", true);
   });
 });
 
 describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-  let origGitEditor: string | undefined;
-
-  beforeEach(() => {
-    vi.mocked(handWorkspaceBackToWorker).mockClear();
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-rebase-unpushed-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-    origGitEditor = process.env.GIT_EDITOR;
-    initGlobalGitConfig(path.join(tmpDir, "credentials"));
-    setGitIdentity("Test User", "test@test.com");
-    process.env.GIT_EDITOR = "true";
-  });
-
-  afterEach(() => {
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    if (origGitEditor !== undefined) process.env.GIT_EDITOR = origGitEditor;
-    else delete process.env.GIT_EDITOR;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  const deps = (
-    git: GitManager,
-    runner: SessionRunner,
-    authed: boolean,
-    prStatusPoller: StubPoller | null = null,
-  ) => ({
-    git,
-    githubAuthManager: makeStubAuth(authed),
-    runner,
-    sessionManager: makeStubSessionManager(),
-    chatHistoryManager: makeStubHistory([]),
-    agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-    usageManager: makeStubUsageManager(),
-    prStatusPoller,
-  });
+  const depsWithoutPoller = (git: GitManager, runner: SessionRunner, overrides: Parameters<typeof flowDeps>[2]) =>
+    flowDeps(git, runner, { ...overrides, prStatusPoller: null });
 
   function setupUnpushedCommit(tmpDirPath: string) {
     const repo = setupRepoWithRemote(tmpDirPath);
@@ -1244,7 +982,7 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
 
   it("pushes the unpushed commit, reports forcePushed, and refreshes the PR status", async () => {
     const { workDir, git } = setupUnpushedCommit(tmpDir);
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const messages: WsServerMessage[] = [];
     runner.on("message", (m: WsServerMessage) => messages.push(m));
     const poller = makeStubPoller();
@@ -1252,7 +990,11 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
     const localHead = await git.getHeadHash();
     expect(await git.getRefHash("origin/feature")).not.toBe(localHead);
 
-    const result = await runFlow({ ...deps(git, runner, true, poller), recordSyncCard: true }, "main");
+    const result = await runFlow(flowDeps(git, runner, {
+      githubAuthManager: makeStubAuth(true),
+      prStatusPoller: poller,
+      recordSyncCard: true,
+    }), "main");
 
     expect(result.status).toBe("up_to_date");
     expect(await git.getRefHash("origin/feature")).toBe(localHead);
@@ -1276,12 +1018,15 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
     execSync("git checkout -b feature", { cwd: workDir, stdio: "pipe" });
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
 
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const messages: WsServerMessage[] = [];
     runner.on("message", (m: WsServerMessage) => messages.push(m));
     const poller = makeStubPoller();
 
-    const result = await runFlow(deps(git, runner, true, poller), "main");
+    const result = await runFlow(flowDeps(git, runner, {
+      githubAuthManager: makeStubAuth(true),
+      prStatusPoller: poller,
+    }), "main");
 
     expect(result.status).toBe("up_to_date");
     expect(messages.find((m) => m.type === "github_push_result")).toBeUndefined();
@@ -1294,11 +1039,11 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
     fs.writeFileSync(path.join(workDir, "local-only.txt"), "never pushed\n");
     execSync("git add -A && git commit -m 'Local only'", { cwd: workDir, stdio: "pipe" });
 
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const messages: WsServerMessage[] = [];
     runner.on("message", (m: WsServerMessage) => messages.push(m));
 
-    const result = await runFlow(deps(git, runner, true), "main");
+    const result = await runFlow(depsWithoutPoller(git, runner, { githubAuthManager: makeStubAuth(true) }), "main");
 
     expect(result.status).toBe("up_to_date");
     expect(await git.getRefHash("origin/feature")).toBeNull();
@@ -1310,12 +1055,12 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
     fs.writeFileSync(path.join(workDir, "local-only.txt"), "never pushed\n");
     execSync("git add -A && git commit -m 'Local only'", { cwd: workDir, stdio: "pipe" });
 
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const messages: WsServerMessage[] = [];
     runner.on("message", (m: WsServerMessage) => messages.push(m));
     const originMainBefore = await git.getRefHash("origin/main");
 
-    const result = await runFlow(deps(git, runner, true), "main");
+    const result = await runFlow(depsWithoutPoller(git, runner, { githubAuthManager: makeStubAuth(true) }), "main");
 
     expect(result.status).toBe("up_to_date");
     expect(await git.getRefHash("origin/main")).toBe(originMainBefore);
@@ -1331,10 +1076,10 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
     execSync("git add -A && git commit -m 'Detached commit'", { cwd: workDir, stdio: "pipe" });
     vi.spyOn(git, "getCurrentBranch").mockResolvedValue("feature");
 
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const originFeatureBefore = await git.getRefHash("origin/feature");
 
-    const result = await runFlow(deps(git, runner, true), "main");
+    const result = await runFlow(depsWithoutPoller(git, runner, { githubAuthManager: makeStubAuth(true) }), "main");
     vi.mocked(git.getCurrentBranch).mockRestore();
 
     expect(result).toHaveProperty("forcePushed", false);
@@ -1356,8 +1101,8 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
     const { workDir, bareDir, git } = setupUnpushedCommit(tmpDir);
     const racerSha = raceCommitOntoOriginFeature(bareDir);
 
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
-    const result = await runFlow(deps(git, runner, true), "main");
+    const runner = makeRunner(workDir);
+    const result = await runFlow(depsWithoutPoller(git, runner, { githubAuthManager: makeStubAuth(true) }), "main");
 
     expect(result).toHaveProperty("forcePushed", false);
     expect(await git.getRefHash("origin/feature")).toBe(racerSha);
@@ -1367,8 +1112,12 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
     function setupAmendedCommit() {
       const repo = setupUnpushedCommit(tmpDir);
       execSync("git push origin feature && git commit --amend -m 'Reworded'", { cwd: repo.workDir, stdio: "pipe" });
-      const runner = new SessionRunner({ sessionId: "s1", sessionDir: repo.workDir, defaultAgentId: "claude" });
-      const manual = { ...deps(repo.git, runner, true), recordSyncCard: true, userStarted: true };
+      const runner = makeRunner(repo.workDir);
+      const manual = depsWithoutPoller(repo.git, runner, {
+        githubAuthManager: makeStubAuth(true),
+        recordSyncCard: true,
+        userStarted: true,
+      });
       const remoteHead = () => execSync("git rev-parse refs/heads/feature", { cwd: repo.bareDir }).toString().trim();
       return { ...repo, runner, manual, remoteHead };
     }
@@ -1487,7 +1236,7 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
       const { git, runner, remoteHead } = setupAmendedCommit();
       const pushed = remoteHead();
 
-      const result = await runAutoResolveAttempt(deps(git, runner, true), "main");
+      const result = await runAutoResolveAttempt(depsWithoutPoller(git, runner, { githubAuthManager: makeStubAuth(true) }), "main");
 
       expect(result).toMatchObject({ outcome: "error", lastError: expect.stringContaining("never pushed") });
       expect(remoteHead()).toBe(pushed);
@@ -1503,11 +1252,11 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
     vi.spyOn(git, "getRefHash").mockImplementation(async (ref: string) =>
       (ref === "origin/feature" ? preRacer : realGetRefHash(ref)));
 
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const messages: WsServerMessage[] = [];
     runner.on("message", (m: WsServerMessage) => messages.push(m));
 
-    const result = await runFlow(deps(git, runner, true), "main");
+    const result = await runFlow(depsWithoutPoller(git, runner, { githubAuthManager: makeStubAuth(true) }), "main");
     vi.mocked(git.getRefHash).mockRestore();
 
     expect(result).toHaveProperty("forcePushed", false);
@@ -1518,9 +1267,9 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
 
   it("auto-resolve: an up-to-date flow that pushed is reported as success, not deferred", async () => {
     const { workDir, git } = setupUnpushedCommit(tmpDir);
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
 
-    const result = await runAutoResolveAttempt(deps(git, runner, true), "main");
+    const result = await runAutoResolveAttempt(depsWithoutPoller(git, runner, { githubAuthManager: makeStubAuth(true) }), "main");
 
     expect(result).toEqual({
       outcome: "success",
@@ -1535,7 +1284,7 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createConflictingDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
 
     const order: string[] = [];
     vi.mocked(restoreLfsAfterTreeRewrite).mockImplementation(() => {
@@ -1545,23 +1294,15 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
 
     // Counted: the deadline must expire after the agent ran.
     const runs = vi.fn();
-    const hangingAgent = () => Object.assign(new EventEmitter(), {
-      agentId: "claude" as const,
-      capabilities: {
-        supportsImages: false, supportedPermissionModes: [], toolNames: [],
-        models: [], supportsReview: true,
-      },
-      run: runs,
-      kill: () => {},
-    }) as unknown as AgentProcess;
+    const hangingAgent = () => new HangingRebaseAgent(runs) as unknown as AgentProcess;
 
-    const attemptDeps = {
-      ...deps(git, runner, true),
+    const attemptDeps = depsWithoutPoller(git, runner, {
+      githubAuthManager: makeStubAuth(true),
       agentFactory: hangingAgent,
       // Long enough for a loaded machine to reach the dispatch.
       timeoutMs: 3_000,
       drainQueue: () => { order.push("drain"); },
-    };
+    });
     // Wire the deps: without them the resolution turn is refused rather than started,
     // and the deadline this test is about would never be the thing that fires.
     wireSystemTurnDeps(attemptDeps);
@@ -1594,10 +1335,13 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
       // The abort is the slow half: it is doing real work on the tree.
       rebaseAbort: async () => { abortCalls++; await sleep(150); },
     } as unknown as GitManager;
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
 
     const result = await runAutoResolveAttempt(
-      { ...deps(git, runner, true), timeoutMs: 20 },
+      depsWithoutPoller(git, runner, {
+        githubAuthManager: makeStubAuth(true),
+        timeoutMs: 20,
+      }),
       "main",
     );
 
@@ -1610,20 +1354,20 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
     const { workDir, git } = setupRepoWithRemote(tmpDir);
     execSync("git checkout -b feature", { cwd: workDir, stdio: "pipe" });
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
 
-    const result = await runAutoResolveAttempt(deps(git, runner, true), "main");
+    const result = await runAutoResolveAttempt(depsWithoutPoller(git, runner, { githubAuthManager: makeStubAuth(true) }), "main");
 
     expect(result).toMatchObject({ outcome: "deferred", didWork: false, suppressEmit: true });
   });
 
   it("no GitHub auth — reports up-to-date without pretending it pushed", async () => {
     const { workDir, git } = setupUnpushedCommit(tmpDir);
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const messages: WsServerMessage[] = [];
     runner.on("message", (m: WsServerMessage) => messages.push(m));
 
-    const result = await runFlow(deps(git, runner, false), "main");
+    const result = await runFlow(depsWithoutPoller(git, runner, { githubAuthManager: makeStubAuth(false) }), "main");
 
     expect(result.status).toBe("up_to_date");
     const complete = messages.find((m) => m.type === "rebase_complete");
@@ -1632,49 +1376,21 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
 });
 
 describe("rebase-driver: docs/221 sync card + local base move", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-  let origGitEditor: string | undefined;
-
-  beforeEach(() => {
-    vi.mocked(handWorkspaceBackToWorker).mockClear();
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-rebase-sync-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-    origGitEditor = process.env.GIT_EDITOR;
-    initGlobalGitConfig(path.join(tmpDir, "credentials"));
-    setGitIdentity("Test User", "test@test.com");
-    process.env.GIT_EDITOR = "true";
-  });
-
-  afterEach(() => {
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    if (origGitEditor !== undefined) process.env.GIT_EDITOR = origGitEditor;
-    else delete process.env.GIT_EDITOR;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  const baseDeps = (git: GitManager, runner: SessionRunner, captured: { role: string; text: string }[], authed: boolean) => ({
-    git,
-    githubAuthManager: makeStubAuth(authed),
-    runner,
-    sessionManager: makeStubSessionManager(),
-    chatHistoryManager: makeStubHistory(captured),
-    agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-    usageManager: makeStubUsageManager(),
-  });
-
   it("clean rebase with recordSyncCard — emits a branch_synced_card, persists it, and advances local main", async () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createCleanDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
 
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const messages: WsServerMessage[] = [];
     runner.on("message", (m: WsServerMessage) => messages.push(m));
     const captured: { role: string; text: string; branchSynced?: { cardId: string } }[] = [];
 
-    const result = await runFlow({ ...baseDeps(git, runner, captured, true), recordSyncCard: true }, "main");
+    const result = await runFlow(flowDeps(git, runner, {
+      githubAuthManager: makeStubAuth(true),
+      chatHistoryManager: makeStubHistory(captured),
+      recordSyncCard: true,
+    }), "main");
 
     expect(result.status).toBe("rebased");
 
@@ -1695,12 +1411,15 @@ describe("rebase-driver: docs/221 sync card + local base move", () => {
     createCleanDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
 
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const messages: WsServerMessage[] = [];
     runner.on("message", (m: WsServerMessage) => messages.push(m));
     const captured: { role: string; text: string; branchSynced?: { cardId: string } }[] = [];
 
-    const result = await runFlow(baseDeps(git, runner, captured, true), "main");
+    const result = await runFlow(flowDeps(git, runner, {
+      githubAuthManager: makeStubAuth(true),
+      chatHistoryManager: makeStubHistory(captured),
+    }), "main");
 
     expect(result.status).toBe("rebased");
     const card = messages.find((m) => m.type === "branch_synced_card");
@@ -1718,16 +1437,17 @@ describe("rebase-driver: docs/221 sync card + local base move", () => {
     createConflictingDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
 
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const captured: { role: string; text: string; branchSynced?: { cardId: string } }[] = [];
 
-    const result = await runFlow({
-      ...baseDeps(git, runner, captured, true),
+    const result = await runFlow(flowDeps(git, runner, {
+      githubAuthManager: makeStubAuth(true),
+      chatHistoryManager: makeStubHistory(captured),
       agentFactory: () => new FakeRebaseAgent((cwd) => {
         fs.writeFileSync(path.join(cwd, "shared.txt"), "merged\n");
         return "Resolved the conflict.";
       }) as unknown as AgentProcess,
-    }, "main");
+    }), "main");
 
     expect(result.status).toBe("conflicts_resolved");
     expect(captured.length).toBeGreaterThan(1);
@@ -1739,8 +1459,8 @@ describe("rebase-driver: docs/221 sync card + local base move", () => {
     createCleanDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
 
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
-    const deps = baseDeps(git, runner, [], true);
+    const runner = makeRunner(workDir);
+    const deps = flowDeps(git, runner, { githubAuthManager: makeStubAuth(true) });
     const history = deps.chatHistoryManager as unknown as { append: () => void };
     history.append = () => { throw new Error("history is wedged"); };
 
@@ -1759,11 +1479,14 @@ describe("rebase-driver: docs/221 sync card + local base move", () => {
     const originMain = await git.getRefHash("origin/main");
     expect(await git.getRefHash("main")).not.toBe(originMain);
 
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const messages: WsServerMessage[] = [];
     runner.on("message", (m: WsServerMessage) => messages.push(m));
 
-    const result = await runFlow({ ...baseDeps(git, runner, [], true), recordSyncCard: true }, "main");
+    const result = await runFlow(flowDeps(git, runner, {
+      githubAuthManager: makeStubAuth(true),
+      recordSyncCard: true,
+    }), "main");
 
     expect(result.status).toBe("up_to_date");
     expect(await git.getRefHash("main")).toBe(originMain);
@@ -1781,11 +1504,14 @@ describe("rebase-driver: docs/221 sync card + local base move", () => {
 
   it("nothing to do (local main already current) — still records the manual sync", async () => {
     const { workDir, git } = setupRepoWithRemote(tmpDir);
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const messages: WsServerMessage[] = [];
     runner.on("message", (m: WsServerMessage) => messages.push(m));
 
-    const result = await runFlow({ ...baseDeps(git, runner, [], false), recordSyncCard: true }, "main");
+    const result = await runFlow(flowDeps(git, runner, {
+      githubAuthManager: makeStubAuth(false),
+      recordSyncCard: true,
+    }), "main");
 
     expect(result.status).toBe("up_to_date");
     const card = messages.find((m) => m.type === "branch_synced_card");
@@ -1802,53 +1528,20 @@ describe("rebase-driver: docs/221 sync card + local base move", () => {
 });
 
 describe("rebase-driver: docs/221 pending agent notice", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-  let origGitEditor: string | undefined;
-
-  beforeEach(() => {
-    vi.mocked(handWorkspaceBackToWorker).mockClear();
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-rebase-notice-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-    origGitEditor = process.env.GIT_EDITOR;
-    initGlobalGitConfig(path.join(tmpDir, "credentials"));
-    setGitIdentity("Test User", "test@test.com");
-    process.env.GIT_EDITOR = "true";
-  });
-
-  afterEach(() => {
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    if (origGitEditor !== undefined) process.env.GIT_EDITOR = origGitEditor;
-    else delete process.env.GIT_EDITOR;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  const depsWithNotices = (
-    git: GitManager,
-    runner: SessionRunner,
-    notices: string[],
-    authed: boolean,
-  ) => ({
-    git,
-    githubAuthManager: makeStubAuth(authed),
-    runner,
-    sessionManager: makeStubSessionManager(notices),
-    chatHistoryManager: makeStubHistory([]),
-    agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-    usageManager: makeStubUsageManager(),
-  });
-
   it("clean manual sync that moved the branch records a notice for the next turn", async () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createCleanDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
 
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const notices: string[] = [];
 
     const result = await runFlow(
-      { ...depsWithNotices(git, runner, notices, true), recordSyncCard: true },
+      flowDeps(git, runner, {
+        githubAuthManager: makeStubAuth(true),
+        sessionManager: makeStubSessionManager(notices),
+        recordSyncCard: true,
+      }),
       "main",
     );
 
@@ -1864,10 +1557,13 @@ describe("rebase-driver: docs/221 pending agent notice", () => {
     createCleanDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
 
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const notices: string[] = [];
 
-    const result = await runFlow(depsWithNotices(git, runner, notices, true), "main");
+    const result = await runFlow(flowDeps(git, runner, {
+      githubAuthManager: makeStubAuth(true),
+      sessionManager: makeStubSessionManager(notices),
+    }), "main");
 
     expect(result.status).toBe("rebased");
     expect(notices).toEqual([]);
@@ -1875,11 +1571,15 @@ describe("rebase-driver: docs/221 pending agent notice", () => {
 
   it("records no notice when the branch did not move (nothing the agent's context can be stale about)", async () => {
     const { workDir, git } = setupRepoWithRemote(tmpDir);
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const notices: string[] = [];
 
     const result = await runFlow(
-      { ...depsWithNotices(git, runner, notices, false), recordSyncCard: true },
+      flowDeps(git, runner, {
+        githubAuthManager: makeStubAuth(false),
+        sessionManager: makeStubSessionManager(notices),
+        recordSyncCard: true,
+      }),
       "main",
     );
 
@@ -1944,28 +1644,6 @@ describe("rebase-driver: constants", () => {
 });
 
 describe("rebase-driver: planning#338 displacement + queue hold", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-  let origGitEditor: string | undefined;
-
-  beforeEach(() => {
-    vi.mocked(handWorkspaceBackToWorker).mockClear();
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-rebase-displace-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-    origGitEditor = process.env.GIT_EDITOR;
-    initGlobalGitConfig(path.join(tmpDir, "credentials"));
-    setGitIdentity("Test User", "test@test.com");
-    process.env.GIT_EDITOR = "true";
-  });
-
-  afterEach(() => {
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    if (origGitEditor !== undefined) process.env.GIT_EDITOR = origGitEditor;
-    else delete process.env.GIT_EDITOR;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
   class FakeSupersededAgent extends EventEmitter {
     readonly agentId = "claude" as const;
     run(): void {
@@ -1980,19 +1658,15 @@ describe("rebase-driver: planning#338 displacement + queue hold", () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createConflictingDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const captured: { role: string; text: string }[] = [];
 
     await expect(
-      runFlow({
-        git,
+      runFlow(flowDeps(git, runner, {
         githubAuthManager: makeStubAuth(true),
-        runner,
-        sessionManager: makeStubSessionManager(),
         chatHistoryManager: makeStubHistory(captured),
         agentFactory: () => new FakeSupersededAgent() as unknown as AgentProcess,
-        usageManager: makeStubUsageManager(),
-      }, "main"),
+      }), "main"),
     ).rejects.toThrow(/interrupted/);
 
     expect(await git.isRebaseInProgress()).toBe(false);
@@ -2006,21 +1680,17 @@ describe("rebase-driver: planning#338 displacement + queue hold", () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createConflictingDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const captured: { role: string; text: string }[] = [];
 
     await expect(
-      runFlow({
-        git,
+      runFlow(flowDeps(git, runner, {
         githubAuthManager: makeStubAuth(true),
-        runner,
-        sessionManager: makeStubSessionManager(),
         chatHistoryManager: makeStubHistory(captured),
         agentFactory: () => new FakeRebaseAgent(() => {
           throw new Error("resolution agent crashed");
         }) as unknown as AgentProcess,
-        usageManager: makeStubUsageManager(),
-      }, "main"),
+      }), "main"),
     ).rejects.toThrow(/Agent error during rebase conflict resolution/);
 
     expect(await git.isRebaseInProgress()).toBe(false);
@@ -2032,18 +1702,14 @@ describe("rebase-driver: planning#338 displacement + queue hold", () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createConflictingDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const messages: WsServerMessage[] = [];
     runner.on("message", (m: WsServerMessage) => messages.push(m));
 
     let agentInvocations = 0;
     let queuedHandle: { settled: Promise<{ status: string }> } | null = null;
-    const result = await runFlow({
-      git,
+    const result = await runFlow(flowDeps(git, runner, {
       githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent((cwd) => {
         agentInvocations++;
         if (agentInvocations === 1) {
@@ -2053,8 +1719,7 @@ describe("rebase-driver: planning#338 displacement + queue hold", () => {
         }
         return "Ran the queued user turn.";
       }) as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    }, "main");
+    }), "main");
 
     expect(result.status).toBe("conflicts_resolved");
     expect(await git.isRebaseInProgress()).toBe(false);
@@ -2070,19 +1735,11 @@ describe("rebase-driver: planning#338 displacement + queue hold", () => {
 
   it("the hold is exclusive — a second flow entering while one holds the session is refused with 409", async () => {
     const { workDir, git } = setupRepoWithRemote(tmpDir);
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const other = takeSessionHold(runner);
 
     await expect(
-      runFlow({
-        git,
-        githubAuthManager: makeStubAuth(true),
-        runner,
-        sessionManager: makeStubSessionManager(),
-        chatHistoryManager: makeStubHistory([]),
-        agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-        usageManager: makeStubUsageManager(),
-      }, "main"),
+      runFlow(flowDeps(git, runner, { githubAuthManager: makeStubAuth(true) }), "main"),
     ).rejects.toThrow(/ShipIt is working on this session's branch/);
     expect(runner.sessionHold).toBe(other);
   });
@@ -2091,21 +1748,17 @@ describe("rebase-driver: planning#338 displacement + queue hold", () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createConflictingDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const captured: { role: string; text: string }[] = [];
 
     const abortSpy = vi.spyOn(git, "rebaseAbort").mockRejectedValue(new Error("cannot lock ref"));
 
     await expect(
-      runFlow({
-        git,
+      runFlow(flowDeps(git, runner, {
         githubAuthManager: makeStubAuth(true),
-        runner,
-        sessionManager: makeStubSessionManager(),
         chatHistoryManager: makeStubHistory(captured),
         agentFactory: () => new FakeSupersededAgent() as unknown as AgentProcess,
-        usageManager: makeStubUsageManager(),
-      }, "main"),
+      }), "main"),
     ).rejects.toThrow(/interrupted/);
     abortSpy.mockRestore();
 
@@ -2118,23 +1771,12 @@ describe("rebase-driver: planning#338 displacement + queue hold", () => {
   });
 
   it("dispatchOnRunner enqueues every dispatch but the flow's own step while the flow holds the session", async () => {
-    const { workDir } = setupRepoWithRemote(tmpDir);
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
-    runner.setSystemTurnDeps({
+    const { workDir, git } = setupRepoWithRemote(tmpDir);
+    const runner = makeRunner(workDir);
+    wireSystemTurnDeps(flowDeps(git, runner, {
+      githubAuthManager: makeStubAuth(false),
       agentFactory: () => new FakeRebaseAgent(() => "ok") as unknown as AgentProcess,
-      autoCommit: async () => ({ commitHash: null, parentHash: null, conflictedFiles: [], rebaseInProgress: false, secretFindings: [], unreadable: null, hookFailure: null }),
-      scheduleAutoPush: () => {},
-      listenerDeps: {
-        sessionManager: makeStubSessionManager(),
-        chatHistoryManager: makeStubHistory([]),
-        usageManager: makeStubUsageManager(),
-        sseBroadcast: () => {},
-        broadcastLog: () => {},
-        getSelectedModel: () => undefined,
-      },
-      buildRunParams: async (sessionId, _agentId, prompt) =>
-        ({ prompt, sessionId, cwd: workDir }) as AgentRunParams,
-    });
+    }));
 
     const hold = takeSessionHold(runner);
 
@@ -2187,7 +1829,7 @@ describe("rebase-driver: planning#338 displacement + queue hold", () => {
     it("refuses when the runner has no system-turn dependencies wired", async () => {
       const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
       createConflictingDivergence(bareDir, workDir);
-      const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+      const runner = makeRunner(workDir);
       const captured: { role: string; text: string }[] = [];
       const headBefore = execSync("git rev-parse HEAD", { cwd: workDir }).toString().trim();
 
@@ -2207,20 +1849,15 @@ describe("rebase-driver: planning#338 displacement + queue hold", () => {
     it("refuses while a merge is held for the session", async () => {
       const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
       createConflictingDivergence(bareDir, workDir);
-      const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+      const runner = makeRunner(workDir);
       const captured: { role: string; text: string }[] = [];
       runner.mergeHold = true;
 
-      await expectStrandFreeFailure(() => runFlow({
-        git,
+      await expectStrandFreeFailure(() => runFlow(flowDeps(git, runner, {
         githubAuthManager: makeStubAuth(false),
-        runner,
-        sessionManager: makeStubSessionManager(),
         chatHistoryManager: makeStubHistory(captured),
-        agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-        usageManager: makeStubUsageManager(),
         recordSyncCard: true,
-      }, "main"), { runner, git, captured });
+      }), "main"), { runner, git, captured });
 
       expect(runner.mergeHold).toBe(true);
     });
@@ -2228,7 +1865,7 @@ describe("rebase-driver: planning#338 displacement + queue hold", () => {
     it("refuses while the resident agent has background work that replacing it would end", async () => {
       const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
       createConflictingDivergence(bareDir, workDir);
-      const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+      const runner = makeRunner(workDir);
       const captured: { role: string; text: string }[] = [];
 
       // The observed trigger: the session opened its PR "while the suite and review finish".
@@ -2238,16 +1875,11 @@ describe("rebase-driver: planning#338 displacement + queue hold", () => {
       runner.setBackgroundTasks([{ id: "bg-1", description: "npm test" }]);
       expect(runner.backgroundWorkDescriptions).toEqual(["npm test"]);
 
-      await expectStrandFreeFailure(() => runFlow({
-        git,
+      await expectStrandFreeFailure(() => runFlow(flowDeps(git, runner, {
         githubAuthManager: makeStubAuth(false),
-        runner,
-        sessionManager: makeStubSessionManager(),
         chatHistoryManager: makeStubHistory(captured),
-        agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-        usageManager: makeStubUsageManager(),
         recordSyncCard: true,
-      }, "main"), { runner, git, captured });
+      }), "main"), { runner, git, captured });
 
       // Refusing is the point: the work the gate protects must still be there.
       expect(runner.getAgent()).toBe(resident);
@@ -2255,24 +1887,12 @@ describe("rebase-driver: planning#338 displacement + queue hold", () => {
     });
 
     it("is never steered into another turn, and never enters the queue", async () => {
-      const { workDir } = setupRepoWithRemote(tmpDir);
-      const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
-      runner.setSystemTurnDeps({
-        agentFactory: () => new FakeRebaseAgent(() => "ok") as unknown as AgentProcess,
-        autoCommit: async () => ({ commitHash: null, parentHash: null, conflictedFiles: [], rebaseInProgress: false, secretFindings: [], unreadable: null, hookFailure: null }),
-        scheduleAutoPush: () => {},
-        listenerDeps: {
-          sessionManager: makeStubSessionManager(),
-          chatHistoryManager: makeStubHistory([]),
-          usageManager: makeStubUsageManager(),
-          sseBroadcast: () => {},
-          broadcastLog: () => {},
-          getSelectedModel: () => undefined,
-        },
-        buildRunParams: async (sessionId, _agentId, prompt) =>
-          ({ prompt, sessionId, cwd: workDir }) as AgentRunParams,
-        steerInputs: () => ({ liveSteering: true, steeringCapable: true }),
-      });
+      const { workDir, git } = setupRepoWithRemote(tmpDir);
+      const runner = makeRunner(workDir);
+      wireSystemTurnDeps(
+        flowDeps(git, runner, { githubAuthManager: makeStubAuth(false) }),
+        { steerInputs: () => ({ liveSteering: true, steeringCapable: true }) },
+      );
 
       runner.running = true;
       runner.setAgent(new FakeRebaseAgent(() => "resident") as unknown as AgentProcess);
@@ -2291,29 +1911,6 @@ describe("rebase-driver: planning#338 displacement + queue hold", () => {
 // held an open background poll. Every cycle fetched, rebased and aborted under that agent,
 // and wrote the same warning into the chat.
 describe("rebase-driver: nikzlabs/shipit#2751 auto-resolve against a busy resident agent", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-  let origGitEditor: string | undefined;
-
-  beforeEach(() => {
-    vi.mocked(handWorkspaceBackToWorker).mockClear();
-    vi.mocked(restoreLfsAfterTreeRewrite).mockClear();
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-rebase-busy-agent-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-    origGitEditor = process.env.GIT_EDITOR;
-    initGlobalGitConfig(path.join(tmpDir, "credentials"));
-    setGitIdentity("Test User", "test@test.com");
-    process.env.GIT_EDITOR = "true";
-  });
-
-  afterEach(() => {
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    if (origGitEditor !== undefined) process.env.GIT_EDITOR = origGitEditor;
-    else delete process.env.GIT_EDITOR;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
   function conflictedSession(): {
     git: GitManager;
     workDir: string;
@@ -2323,7 +1920,7 @@ describe("rebase-driver: nikzlabs/shipit#2751 auto-resolve against a busy reside
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createConflictingDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     return { git, workDir, runner, captured: [] };
   }
 
@@ -2332,15 +1929,7 @@ describe("rebase-driver: nikzlabs/shipit#2751 auto-resolve against a busy reside
     runner: SessionRunner,
     captured: { role: string; text: string }[],
   ) {
-    return {
-      git,
-      githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory(captured),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    };
+    return flowDeps(git, runner, { githubAuthManager: makeStubAuth(true), chatHistoryManager: makeStubHistory(captured) });
   }
 
   it("defers on the pre-flight without fetching, rebasing or warning", async () => {
@@ -2700,32 +2289,6 @@ describe("rebase-driver: nikzlabs/shipit#2751 auto-resolve against a busy reside
 });
 
 describe("rebase-driver: pre-rebase workspace preparation", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-  let origGitEditor: string | undefined;
-
-  beforeEach(() => {
-    vi.mocked(handWorkspaceBackToWorker).mockClear();
-    vi.mocked(restoreLfsAfterTreeRewrite).mockClear();
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-rebase-prepare-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-    origGitEditor = process.env.GIT_EDITOR;
-    initGlobalGitConfig(path.join(tmpDir, "credentials"));
-    setGitIdentity("Test User", "test@test.com");
-    process.env.GIT_EDITOR = "true";
-  });
-
-  afterEach(() => {
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    if (origGitEditor !== undefined) process.env.GIT_EDITOR = origGitEditor;
-    else delete process.env.GIT_EDITOR;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  const makeRunner = (workDir: string): SessionRunner =>
-    new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
-
   it("waits out an in-flight post-turn commit instead of rebasing into its index", async () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createCleanDivergence(bareDir, workDir);
@@ -2747,16 +2310,7 @@ describe("rebase-driver: pre-rebase workspace preparation", () => {
       order.push("commit");
     });
 
-    const flow = runFlow({
-      git,
-      githubAuthManager: makeStubAuth(false),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-      recordSyncCard: true,
-    }, "main");
+    const flow = runFlow(flowDeps(git, runner, { githubAuthManager: makeStubAuth(false), recordSyncCard: true }), "main");
 
     const [result] = await Promise.all([flow, commitInFlight]);
 
@@ -2783,17 +2337,11 @@ describe("rebase-driver: pre-rebase workspace preparation", () => {
       return { commitHash: execSync("git rev-parse HEAD", { cwd: workDir }).toString().trim() };
     });
 
-    const result = await runFlow({
-      git,
+    const result = await runFlow(flowDeps(git, runner, {
       githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
       recordSyncCard: true,
       commitPendingWork,
-    }, "main");
+    }), "main");
 
     expect(commitPendingWork).toHaveBeenCalledTimes(1);
     expect(result.status).toBe("rebased");
@@ -2814,20 +2362,15 @@ describe("rebase-driver: pre-rebase workspace preparation", () => {
 
     const armPush = vi.fn();
     const captured: { role: string; text: string }[] = [];
-    await expect(runFlow({
-      git,
+    await expect(runFlow(flowDeps(git, runner, {
       githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
       chatHistoryManager: makeStubHistory(captured),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
       recordSyncCard: true,
       commitPendingWork: async (deferPushArm: (arm: () => void) => void) => {
         deferPushArm(armPush);
         return { commitHash: null };
       },
-    }, "main")).rejects.toMatchObject({ statusCode: 409 });
+    }), "main")).rejects.toMatchObject({ statusCode: 409 });
 
     expect(execSync("git rev-parse HEAD", { cwd: workDir }).toString().trim()).toBe(headBefore);
     expect(fs.readFileSync(path.join(workDir, "has-a-secret.txt"), "utf8")).toBe("sk-live-xxx\n");
@@ -2849,19 +2392,16 @@ describe("rebase-driver: pre-rebase workspace preparation", () => {
     const headBefore = execSync("git rev-parse HEAD", { cwd: workDir }).toString().trim();
 
     const captured: { role: string; text: string }[] = [];
-    await expect(runFlow({
-      git,
+    await expect(runFlow(flowDeps(git, runner, {
       githubAuthManager: makeStubAuth(false),
-      runner,
-      sessionManager: makeStubSessionManager(),
       chatHistoryManager: makeStubHistory(captured),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    }, "main")).rejects.toMatchObject({ statusCode: 409 });
+    }), "main")).rejects.toMatchObject({ statusCode: 409 });
 
     expect(execSync("git rev-parse HEAD", { cwd: workDir }).toString().trim()).toBe(headBefore);
     expect(fs.existsSync(path.join(workDir, "dirty.txt"))).toBe(true);
     expect(captured).toHaveLength(0);
+    expect(runner.sessionHold).toBeNull();
+    expect(runner.running).toBe(false);
   });
 
   it("names an already-in-progress rebase instead of blaming the working tree", async () => {
@@ -2876,70 +2416,19 @@ describe("rebase-driver: pre-rebase workspace preparation", () => {
     expect(await git.isRebaseInProgress()).toBe(true);
 
     const captured: { role: string; text: string }[] = [];
-    await expect(runFlow({
-      git,
+    await expect(runFlow(flowDeps(git, runner, {
       githubAuthManager: makeStubAuth(false),
-      runner,
-      sessionManager: makeStubSessionManager(),
       chatHistoryManager: makeStubHistory(captured),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
       recordSyncCard: true,
-    }, "main")).rejects.toMatchObject({ statusCode: 409 });
+    }), "main")).rejects.toMatchObject({ statusCode: 409 });
 
     const notice = captured.find((m) => m.text.includes("did not start"));
     expect(notice?.text).toContain("rebase is already in progress");
     expect(notice?.text).toContain("git rebase --abort");
   });
-
-  it("releases the session hold when preparation refuses", async () => {
-    const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
-    createCleanDivergence(bareDir, workDir);
-    const runner = makeRunner(workDir);
-    fs.writeFileSync(path.join(workDir, "dirty.txt"), "mine\n");
-
-    await expect(runFlow({
-      git,
-      githubAuthManager: makeStubAuth(false),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    }, "main")).rejects.toBeDefined();
-
-    expect(runner.sessionHold).toBeNull();
-    expect(runner.running).toBe(false);
-  });
 });
 
 describe("rebase-driver: pre-sync save — publication and handoff", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-  let origGitEditor: string | undefined;
-
-  beforeEach(() => {
-    vi.mocked(handWorkspaceBackToWorker).mockClear();
-    vi.mocked(restoreLfsAfterTreeRewrite).mockClear();
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-rebase-save-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-    origGitEditor = process.env.GIT_EDITOR;
-    initGlobalGitConfig(path.join(tmpDir, "credentials"));
-    setGitIdentity("Test User", "test@test.com");
-    process.env.GIT_EDITOR = "true";
-  });
-
-  afterEach(() => {
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    if (origGitEditor !== undefined) process.env.GIT_EDITOR = origGitEditor;
-    else delete process.env.GIT_EDITOR;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  const makeRunner = (workDir: string): SessionRunner =>
-    new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
-
   it("never publishes the pre-sync commit when the session is on the base branch", async () => {
     const { workDir, git } = setupRepoWithRemote(tmpDir);
     const runner = makeRunner(workDir);
@@ -2947,14 +2436,9 @@ describe("rebase-driver: pre-sync save — publication and handoff", () => {
     fs.writeFileSync(path.join(workDir, "dirty-on-main.txt"), "local\n");
 
     const armPush = vi.fn();
-    const result = await runFlow({
-      git,
+    const result = await runFlow(flowDeps(git, runner, {
       githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
       chatHistoryManager: makeStubHistory(captured),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
       recordSyncCard: true,
       commitPendingWork: async (deferPushArm: (arm: () => void) => void) => {
         execSync("git add -A && git commit -m 'Save work before syncing with main'", {
@@ -2964,7 +2448,7 @@ describe("rebase-driver: pre-sync save — publication and handoff", () => {
         deferPushArm(armPush);
         return { commitHash: execSync("git rev-parse HEAD", { cwd: workDir }).toString().trim() };
       },
-    }, "main");
+    }), "main");
 
     expect(result.status).toBe("up_to_date");
     expect(result).toHaveProperty("forcePushed", false);
@@ -2985,13 +2469,7 @@ describe("rebase-driver: pre-sync save — publication and handoff", () => {
 
     // Advance remote `main` so the local `main` is genuinely behind and the
     // flow rebases rather than reporting up-to-date.
-    const tempClone = path.join(path.dirname(workDir), "temp-clone-base");
-    fs.mkdirSync(tempClone, { recursive: true });
-    execSync(`git clone ${bareDir} .`, { cwd: tempClone, stdio: "pipe" });
-    fs.writeFileSync(path.join(tempClone, "upstream.txt"), "upstream\n");
-    execSync("git add -A && git commit -m 'Upstream change'", { cwd: tempClone, stdio: "pipe" });
-    execSync("git push", { cwd: tempClone, stdio: "pipe" });
-    fs.rmSync(tempClone, { recursive: true, force: true });
+    advanceOriginMain(bareDir, workDir, "upstream.txt", "upstream\n");
 
     const remoteTipBefore = execSync("git rev-parse refs/heads/main", { cwd: bareDir })
       .toString().trim();
@@ -2999,14 +2477,9 @@ describe("rebase-driver: pre-sync save — publication and handoff", () => {
     fs.writeFileSync(path.join(workDir, "dirty-on-main.txt"), "local\n");
     const armPush = vi.fn();
 
-    const result = await runFlow({
-      git,
+    const result = await runFlow(flowDeps(git, runner, {
       githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
       chatHistoryManager: makeStubHistory(captured),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
       recordSyncCard: true,
       commitPendingWork: async (deferPushArm: (arm: () => void) => void) => {
         execSync("git add -A && git commit -m 'Save work before syncing with main'", {
@@ -3016,7 +2489,7 @@ describe("rebase-driver: pre-sync save — publication and handoff", () => {
         deferPushArm(armPush);
         return { commitHash: execSync("git rev-parse HEAD", { cwd: workDir }).toString().trim() };
       },
-    }, "main");
+    }), "main");
 
     expect(result.status).toBe("rebased");
     expect(result).toHaveProperty("forcePushed", false);
@@ -3042,14 +2515,8 @@ describe("rebase-driver: pre-sync save — publication and handoff", () => {
       return realInspect();
     });
 
-    await expect(runFlow({
-      git,
+    await expect(runFlow(flowDeps(git, runner, {
       githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
       recordSyncCard: true,
       commitPendingWork: async (deferPushArm: (arm: () => void) => void) => {
         execSync("git add -A && git commit -m 'Save work before syncing with main'", {
@@ -3059,7 +2526,7 @@ describe("rebase-driver: pre-sync save — publication and handoff", () => {
         deferPushArm(armPush);
         return { commitHash: execSync("git rev-parse HEAD", { cwd: workDir }).toString().trim() };
       },
-    }, "main")).rejects.toBeDefined();
+    }), "main")).rejects.toBeDefined();
 
     expect(armPush).toHaveBeenCalledTimes(1);
   });
@@ -3077,16 +2544,11 @@ describe("rebase-driver: pre-sync save — publication and handoff", () => {
       execSync("git add -A", { cwd: workDir, stdio: "pipe" });
     });
 
-    await expect(runFlow({
-      git,
+    await expect(runFlow(flowDeps(git, runner, {
       githubAuthManager: makeStubAuth(false),
-      runner,
-      sessionManager: makeStubSessionManager(),
       chatHistoryManager: makeStubHistory(captured),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
       recordSyncCard: true,
-    }, "main")).rejects.toMatchObject({ statusCode: 409 });
+    }), "main")).rejects.toMatchObject({ statusCode: 409 });
 
     const notice = captured.find((m) => m.text.includes("did not start"));
     expect(notice?.text).toContain("changed while the sync was preparing");
@@ -3100,16 +2562,10 @@ describe("rebase-driver: pre-sync save — publication and handoff", () => {
     const runner = makeRunner(workDir);
     fs.writeFileSync(path.join(workDir, "dirty.txt"), "mine\n");
 
-    const explained = await runFlow({
-      git,
+    const explained = await runFlow(flowDeps(git, runner, {
       githubAuthManager: makeStubAuth(false),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
-      agentFactory: () => new FakeRebaseAgent(() => "x") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
       recordSyncCard: true,
-    }, "main").catch((err: unknown) => err);
+    }), "main").catch((err: unknown) => err);
     expect(syncFailureAlreadyExplained(explained)).toBe(true);
 
     expect(syncFailureAlreadyExplained(new Error("fetch died"))).toBe(false);
@@ -3118,29 +2574,6 @@ describe("rebase-driver: pre-sync save — publication and handoff", () => {
 });
 
 describe("rebase-driver: docs/303 post-rebase follow-up", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-  let origGitEditor: string | undefined;
-
-  beforeEach(() => {
-    vi.mocked(handWorkspaceBackToWorker).mockClear();
-    vi.mocked(restoreLfsAfterTreeRewrite).mockClear();
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-rebase-followup-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-    origGitEditor = process.env.GIT_EDITOR;
-    initGlobalGitConfig(path.join(tmpDir, "credentials"));
-    setGitIdentity("Test User", "test@test.com");
-    process.env.GIT_EDITOR = "true";
-  });
-
-  afterEach(() => {
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    if (origGitEditor !== undefined) process.env.GIT_EDITOR = origGitEditor;
-    else delete process.env.GIT_EDITOR;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
   // Two feature commits over one upstream commit on the same file: the rebase replays them
   // one at a time, so each conflicts in its own round.
   function createTwoRoundConflict(bareDir: string, workDir: string) {
@@ -3150,33 +2583,21 @@ describe("rebase-driver: docs/303 post-rebase follow-up", () => {
     fs.writeFileSync(path.join(workDir, "shared.txt"), "feature edit two\n");
     execSync("git add -A && git commit -m 'Feature two'", { cwd: workDir, stdio: "pipe" });
 
-    const tempClone = path.join(path.dirname(workDir), "temp-clone-2");
-    fs.mkdirSync(tempClone, { recursive: true });
-    execSync(`git clone ${bareDir} .`, { cwd: tempClone, stdio: "pipe" });
-    execSync("git checkout main", { cwd: tempClone, stdio: "pipe" });
-    fs.writeFileSync(path.join(tempClone, "shared.txt"), "upstream edit\n");
-    execSync("git add -A && git commit -m 'Upstream change'", { cwd: tempClone, stdio: "pipe" });
-    execSync("git push", { cwd: tempClone, stdio: "pipe" });
-    fs.rmSync(tempClone, { recursive: true, force: true });
+    advanceOriginMain(bareDir, workDir, "shared.txt", "upstream edit\n");
   }
 
   function baseDeps(git: GitManager, runner: SessionRunner, resolve: (cwd: string) => string) {
-    return {
-      git,
+    return flowDeps(git, runner, {
       githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent(resolve) as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    };
+    });
   }
 
   it("an arm made while resolving conflicts rides the concluded rebase", async () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createConflictingDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
 
     const result = await runFlow(baseDeps(git, runner, (cwd) => {
       armFollowupNote("s1", "re-run codegen over the merged result");
@@ -3200,7 +2621,7 @@ describe("rebase-driver: docs/303 post-rebase follow-up", () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createTwoRoundConflict(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s2", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir, "s2");
 
     let round = 0;
     const result = await runFlow(baseDeps(git, runner, (cwd) => {
@@ -3223,7 +2644,7 @@ describe("rebase-driver: docs/303 post-rebase follow-up", () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createCleanDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s3", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir, "s3");
 
     const result = await runFlow(baseDeps(git, runner, () => "should not run"), "main");
 
@@ -3236,7 +2657,7 @@ describe("rebase-driver: docs/303 post-rebase follow-up", () => {
     const { workDir, git } = setupRepoWithRemote(tmpDir);
     execSync("git checkout -b feature", { cwd: workDir, stdio: "pipe" });
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s4", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir, "s4");
 
     const result = await runFlow(baseDeps(git, runner, () => "should not run"), "main");
 
@@ -3249,7 +2670,7 @@ describe("rebase-driver: docs/303 post-rebase follow-up", () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createConflictingDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s5", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir, "s5");
 
     await expect(runFlow(baseDeps(git, runner, () => {
       armFollowupNote("s5", "never delivered");
@@ -3263,22 +2684,14 @@ describe("rebase-driver: docs/303 post-rebase follow-up", () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createConflictingDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s6", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir, "s6");
 
     // Arms, then hangs: the resolution turn settles only through its completion callback, so
     // the flow's `finally` never runs and cannot be what closes the window.
     let armed = false;
-    const hangingAgent = () => Object.assign(new EventEmitter(), {
-      agentId: "claude" as const,
-      capabilities: {
-        supportsImages: false, supportedPermissionModes: [], toolNames: [],
-        models: [], supportsReview: true,
-      },
-      run: () => {
-        armFollowupNote("s6", "would wake on someone else's rebase");
-        armed = true;
-      },
-      kill: () => {},
+    const hangingAgent = () => new HangingRebaseAgent(() => {
+      armFollowupNote("s6", "would wake on someone else's rebase");
+      armed = true;
     }) as unknown as AgentProcess;
 
     const attemptDeps = {
@@ -3301,7 +2714,7 @@ describe("rebase-driver: docs/303 post-rebase follow-up", () => {
     // The flow is raced, not cancelled, so it can reach its first conflict after the attempt
     // already returned "timeout" — with no deadline left to close what it opens.
     const workDir = fs.mkdtempSync(path.join(tmpDir, "late-window-"));
-    const runner = new SessionRunner({ sessionId: "s8", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir, "s8");
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
     let reachedConflict = false;
@@ -3328,15 +2741,7 @@ describe("rebase-driver: docs/303 post-rebase follow-up", () => {
         },
         rebaseAbort: () => { aborts += 1; return Promise.resolve(); },
       } as unknown as GitManager,
-      agentFactory: () => Object.assign(new EventEmitter(), {
-        agentId: "claude" as const,
-        capabilities: {
-          supportsImages: false, supportedPermissionModes: [], toolNames: [],
-          models: [], supportsReview: true,
-        },
-        run: () => { stepRan = true; },
-        kill: () => {},
-      }) as unknown as AgentProcess,
+      agentFactory: () => new HangingRebaseAgent(() => { stepRan = true; }) as unknown as AgentProcess,
       timeoutMs: 20,
     };
     wireSystemTurnDeps(attemptDeps);
@@ -3356,7 +2761,7 @@ describe("rebase-driver: docs/303 post-rebase follow-up", () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createConflictingDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s7", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir, "s7");
 
     const order: string[] = [];
     vi.mocked(restoreLfsAfterTreeRewrite).mockImplementation(() => {
@@ -3394,33 +2799,6 @@ describe("rebase-driver: docs/303 post-rebase follow-up", () => {
 describe("rebase-driver: planning#556 the runner is held across the rebase's publication segment", () => {
   const SESSION_ID = "22222222-2222-4222-8222-222222222222";
 
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-  let origGitEditor: string | undefined;
-
-  beforeEach(() => {
-    vi.mocked(handWorkspaceBackToWorker).mockClear();
-    vi.mocked(restoreLfsAfterTreeRewrite).mockClear();
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-rebase-hold-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-    origGitEditor = process.env.GIT_EDITOR;
-    initGlobalGitConfig(path.join(tmpDir, "credentials"));
-    setGitIdentity("Test User", "test@test.com");
-    process.env.GIT_EDITOR = "true";
-  });
-
-  afterEach(() => {
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    if (origGitEditor !== undefined) process.env.GIT_EDITOR = origGitEditor;
-    else delete process.env.GIT_EDITOR;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  function makeRunner(workDir: string): SessionRunner {
-    return new SessionRunner({ sessionId: SESSION_ID, sessionDir: workDir, defaultAgentId: "claude" });
-  }
-
   function resolvingAgentFactory(): () => AgentProcess {
     return () => new FakeRebaseAgent((cwd) => {
       fs.writeFileSync(path.join(cwd, "shared.txt"), "merged result\n");
@@ -3457,7 +2835,7 @@ describe("rebase-driver: planning#556 the runner is held across the rebase's pub
     createConflictingDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
 
-    const runner = makeRunner(workDir);
+    const runner = makeRunner(workDir, SESSION_ID);
     const busyAt: Record<string, boolean> = {};
     instrumentSegment(git, runner, (at) => { busyAt[at] = runner.agentBusy; });
 
@@ -3476,11 +2854,8 @@ describe("rebase-driver: planning#556 the runner is held across the rebase's pub
     let runningDuringTurn: boolean | null = null;
     let leasedDuringTurn: boolean | null = null;
 
-    const result = await runFlow({
-      git,
+    const result = await runFlow(flowDeps(git, runner, {
       githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
       chatHistoryManager: history,
       agentFactory: () => new FakeRebaseAgent((cwd) => {
         busyDuringTurn = runner.agentBusy;
@@ -3489,8 +2864,7 @@ describe("rebase-driver: planning#556 the runner is held across the rebase's pub
         fs.writeFileSync(path.join(cwd, "shared.txt"), "merged result\n");
         return "Resolved shared.txt.";
       }) as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    }, "main");
+    }), "main");
 
     expect(result.status).toBe("conflicts_resolved");
     expect(Object.keys(busyAt).sort()).toEqual(["forcePushWithLease", "rebase", "rebaseContinue", "stageAll"]);
@@ -3513,22 +2887,17 @@ describe("rebase-driver: planning#556 the runner is held across the rebase's pub
     createConflictingDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
 
-    const runner = makeRunner(workDir);
+    const runner = makeRunner(workDir, SESSION_ID);
     const declinedAt: string[] = [];
     instrumentSegment(git, runner, (at) => {
       runner.dispose();
       if (!runner.disposed) declinedAt.push(at);
     });
 
-    const result = await runFlow({
-      git,
+    const result = await runFlow(flowDeps(git, runner, {
       githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
       agentFactory: resolvingAgentFactory(),
-      usageManager: makeStubUsageManager(),
-    }, "main");
+    }), "main");
 
     expect(result.status).toBe("conflicts_resolved");
     expect(runner.disposed).toBe(false);
@@ -3540,7 +2909,7 @@ describe("rebase-driver: planning#556 the runner is held across the rebase's pub
     createConflictingDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
 
-    const runner = makeRunner(workDir);
+    const runner = makeRunner(workDir, SESSION_ID);
     const registry = new SessionRunnerRegistry({
       runnerFactory: () => runner as unknown as SessionRunnerInterface,
     });
@@ -3571,15 +2940,10 @@ describe("rebase-driver: planning#556 the runner is held across the rebase's pub
     const passes: string[] = [];
     instrumentSegment(git, runner, (at) => { passes.push(at); enforce(); });
 
-    const result = await runFlow({
-      git,
+    const result = await runFlow(flowDeps(git, runner, {
       githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
       agentFactory: resolvingAgentFactory(),
-      usageManager: makeStubUsageManager(),
-    }, "main");
+    }), "main");
 
     expect(result.status).toBe("conflicts_resolved");
     expect(passes).toHaveLength(4);
@@ -3596,29 +2960,7 @@ describe("rebase-driver: planning#556 the runner is held across the rebase's pub
 describe("rebase-driver: planning#556 leases that a neighbour can invalidate", () => {
   const SESSION_ID = "33333333-3333-4333-8333-333333333333";
 
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-  let origGitEditor: string | undefined;
-
-  beforeEach(() => {
-    vi.mocked(handWorkspaceBackToWorker).mockClear();
-    vi.mocked(restoreLfsAfterTreeRewrite).mockClear();
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-rebase-lease-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-    origGitEditor = process.env.GIT_EDITOR;
-    initGlobalGitConfig(path.join(tmpDir, "credentials"));
-    setGitIdentity("Test User", "test@test.com");
-    process.env.GIT_EDITOR = "true";
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    if (origGitEditor !== undefined) process.env.GIT_EDITOR = origGitEditor;
-    else delete process.env.GIT_EDITOR;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
+  afterEach(() => { vi.useRealTimers(); });
 
   it("a resolution turn whose own lease expired does not take the flow's with it", async () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
@@ -3628,9 +2970,7 @@ describe("rebase-driver: planning#556 leases that a neighbour can invalidate", (
     // Only Date is faked: the flow needs real timers for its git work to settle.
     vi.useFakeTimers({ toFake: ["Date"] });
 
-    const runner = new SessionRunner({
-      sessionId: SESSION_ID, sessionDir: workDir, defaultAgentId: "claude",
-    });
+    const runner = makeRunner(workDir, SESSION_ID);
 
     // PostTurnHold.begin() zeroes an expired depth, so the driver must take its lease again. Age the turn executor's lease past the
     // deadline while its turn still runs, which is the only way to produce that order.
@@ -3655,18 +2995,13 @@ describe("rebase-driver: planning#556 leases that a neighbour can invalidate", (
       };
     }
 
-    const result = await runFlow({
-      git,
+    const result = await runFlow(flowDeps(git, runner, {
       githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent((cwd) => {
         fs.writeFileSync(path.join(cwd, "shared.txt"), "merged result\n");
         return "Resolved shared.txt.";
       }) as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    }, "main");
+    }), "main");
 
     expect(result.status).toBe("conflicts_resolved");
     expect(aged).toBe(true);
@@ -3678,9 +3013,7 @@ describe("rebase-driver: planning#556 leases that a neighbour can invalidate", (
     createConflictingDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
 
-    const runner = new SessionRunner({
-      sessionId: SESSION_ID, sessionDir: workDir, defaultAgentId: "claude",
-    });
+    const runner = makeRunner(workDir, SESSION_ID);
 
     // onAgentFinished() emits `idle`, which the runner registry wires straight to the
     // idle enforcer — so this is the exact moment a reclaim would be decided.
@@ -3697,26 +3030,13 @@ describe("rebase-driver: planning#556 leases that a neighbour can invalidate", (
     // Counted below: a deadline that expires before the agent ever runs would measure
     // the wrong thing, so the headroom over real git setup is deliberate.
     const runs = vi.fn();
-    const hangingAgent = () => Object.assign(new EventEmitter(), {
-      agentId: "claude" as const,
-      capabilities: {
-        supportsImages: false, supportedPermissionModes: [], toolNames: [],
-        models: [], supportsReview: true,
-      },
-      run: runs,
-      kill: () => {},
-    }) as unknown as AgentProcess;
+    const hangingAgent = () => new HangingRebaseAgent(runs) as unknown as AgentProcess;
 
-    const attemptDeps = {
-      git,
+    const attemptDeps = flowDeps(git, runner, {
       githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
       agentFactory: hangingAgent,
-      usageManager: makeStubUsageManager(),
       timeoutMs: 3_000,
-    };
+    });
     wireSystemTurnDeps(attemptDeps);
 
     const result = await runAutoResolveAttempt(attemptDeps, "main");
@@ -3739,9 +3059,7 @@ describe("rebase-driver: planning#556 leases that a neighbour can invalidate", (
 
     vi.useFakeTimers({ toFake: ["Date"] });
 
-    const runner = new SessionRunner({
-      sessionId: SESSION_ID, sessionDir: workDir, defaultAgentId: "claude",
-    });
+    const runner = makeRunner(workDir, SESSION_ID);
 
     // No resolution turn on this path, so nothing else refreshes the lease taken at
     // the top of the flow. Age the clock across the rebase itself.
@@ -3770,15 +3088,7 @@ describe("rebase-driver: planning#556 leases that a neighbour can invalidate", (
       busyAtHandback.push(runner.agentBusy);
     });
 
-    const result = await runFlow({
-      git,
-      githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    }, "main");
+    const result = await runFlow(flowDeps(git, runner, { githubAuthManager: makeStubAuth(true) }), "main");
 
     expect(result.status).toBe("rebased");
     expect(busyAtPush).toBe(true);
@@ -3791,46 +3101,20 @@ describe("rebase-driver: planning#556 leases that a neighbour can invalidate", (
 // planning#554 — `!runner.running` is no ownership check for the hold: a turn can run without
 // owning it, and the hold can change hands with no turn running at all.
 describe("rebase-driver: the flow releases its own hold, not one that changed hands", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-  let origGitEditor: string | undefined;
-
-  beforeEach(() => {
-    vi.mocked(handWorkspaceBackToWorker).mockClear();
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-rebase-hold-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-    origGitEditor = process.env.GIT_EDITOR;
-    initGlobalGitConfig(path.join(tmpDir, "credentials"));
-    setGitIdentity("Test User", "test@test.com");
-    process.env.GIT_EDITOR = "true";
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    if (origGitEditor !== undefined) process.env.GIT_EDITOR = origGitEditor;
-    else delete process.env.GIT_EDITOR;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
+  afterEach(() => { vi.restoreAllMocks(); });
 
   function setupDivergedSession(): { git: GitManager; runner: SessionRunner; deps: FlowDeps } {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createCleanDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     return {
       git,
       runner,
-      deps: {
-        git,
+      deps: flowDeps(git, runner, {
         githubAuthManager: makeStubAuth(true),
-        runner,
-        sessionManager: makeStubSessionManager(),
-        chatHistoryManager: makeStubHistory([]),
         agentFactory: () => new FakeRebaseAgent(() => "Ran the queued user turn.") as unknown as AgentProcess,
-        usageManager: makeStubUsageManager(),
-      },
+      }),
     };
   }
 
@@ -3884,12 +3168,7 @@ describe("rebase-driver: the flow releases its own hold, not one that changed ha
     vi.mocked(handWorkspaceBackToWorker).mockImplementationOnce(() => { throw new Error("chown failed"); });
     const syncDeps = { ...deps, chatHistoryManager: makeStubHistory(history), recordSyncCard: true };
 
-    let err: unknown = null;
-    try {
-      await runFlow(syncDeps, "main");
-    } catch (e) {
-      err = e;
-    }
+    const err = await runFlow(syncDeps, "main").catch((e: unknown) => e);
     await reportSyncFailure({ runner, chatHistoryManager: syncDeps.chatHistoryManager, git, sessionId: "s1", baseBranch: "main", err });
 
     expect(fs.existsSync(path.join(runner.sessionDir, "main-only.txt"))).toBe(true);
@@ -3920,48 +3199,16 @@ describe("rebase-driver: the flow releases its own hold, not one that changed ha
 });
 
 describe("rebase-driver: a sync blocked by untracked files at paths a replayed commit adds", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-  let origGitEditor: string | undefined;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-rebase-untracked-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-    origGitEditor = process.env.GIT_EDITOR;
-    initGlobalGitConfig(path.join(tmpDir, "credentials"));
-    setGitIdentity("Test User", "test@test.com");
-    process.env.GIT_EDITOR = "true";
-  });
-
-  afterEach(() => {
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    if (origGitEditor !== undefined) process.env.GIT_EDITOR = origGitEditor;
-    else delete process.env.GIT_EDITOR;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
   it("leaves the branch as it was, and the notice explains the cause instead of dumping stderr", async () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     commitThenIgnoreCache(bareDir, workDir);
     const headBefore = execSync("git rev-parse HEAD", { cwd: workDir }).toString().trim();
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
 
-    let err: unknown = null;
-    try {
-      await runFlow({
-        git,
-        githubAuthManager: makeStubAuth(false),
-        runner,
-        sessionManager: makeStubSessionManager(),
-        chatHistoryManager: makeStubHistory([]),
-        agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-        usageManager: makeStubUsageManager(),
-        recordSyncCard: true,
-      }, "main");
-    } catch (e) {
-      err = e;
-    }
+    const err = await runFlow(flowDeps(git, runner, {
+      githubAuthManager: makeStubAuth(false),
+      recordSyncCard: true,
+    }), "main").catch((e: unknown) => e);
 
     expect(err).toBeInstanceOf(Error);
     // Left for the route to report, which is where the notice below is built.
@@ -3980,16 +3227,8 @@ describe("rebase-driver: a sync blocked by untracked files at paths a replayed c
   it("the automatic path counts the refusal, stores git's summary for the PR card, and logs the raw error once", async () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     commitThenIgnoreCache(bareDir, workDir);
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
-    const deps = {
-      git,
-      githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    };
+    const runner = makeRunner(workDir);
+    const deps = flowDeps(git, runner, { githubAuthManager: makeStubAuth(true) });
     wireSystemTurnDeps(deps);
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 
@@ -4060,27 +3299,7 @@ describe("rebase-driver: buildSyncFailureNotice", () => {
 });
 
 describe("rebase-driver: a .git/index.lock left by a git process that died (planning#714)", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-  let origGitEditor: string | undefined;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-rebase-index-lock-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-    origGitEditor = process.env.GIT_EDITOR;
-    initGlobalGitConfig(path.join(tmpDir, "credentials"));
-    setGitIdentity("Test User", "test@test.com");
-    process.env.GIT_EDITOR = "true";
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    if (origGitEditor !== undefined) process.env.GIT_EDITOR = origGitEditor;
-    else delete process.env.GIT_EDITOR;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
+  afterEach(() => { vi.restoreAllMocks(); });
 
   function writeIndexLock(workDir: string, ageMs: number): string {
     const lock = path.join(workDir, ".git", "index.lock");
@@ -4090,27 +3309,18 @@ describe("rebase-driver: a .git/index.lock left by a git process that died (plan
     return lock;
   }
 
-  function flowDeps(git: GitManager, runner: SessionRunner, githubAuthenticated = false) {
-    return {
-      git,
-      githubAuthManager: makeStubAuth(githubAuthenticated),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    };
-  }
-
   it("a manual sync removes a lock older than the threshold, logs it, and rebases on the retry", async () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createCleanDivergence(bareDir, workDir);
     const lock = writeIndexLock(workDir, STALE_INDEX_LOCK_MS + 60_000);
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const rebase = vi.spyOn(git, "rebase");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    const result = await runFlow({ ...flowDeps(git, runner), recordSyncCard: true }, "main");
+    const result = await runFlow(flowDeps(git, runner, {
+      githubAuthManager: makeStubAuth(false),
+      recordSyncCard: true,
+    }), "main");
 
     expect(result.status).toBe("rebased");
     // Real git refused the first rebase on the lock; the helper did not skip it.
@@ -4127,17 +3337,16 @@ describe("rebase-driver: a .git/index.lock left by a git process that died (plan
     createCleanDivergence(bareDir, workDir);
     const lock = writeIndexLock(workDir, 3 * 60_000 + 5_000);
     const headBefore = execSync("git rev-parse HEAD", { cwd: workDir }).toString().trim();
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const rebase = vi.spyOn(git, "rebase");
     const history: { role: string; text: string }[] = [];
-    const deps = { ...flowDeps(git, runner), chatHistoryManager: makeStubHistory(history), recordSyncCard: true };
+    const deps = flowDeps(git, runner, {
+      githubAuthManager: makeStubAuth(false),
+      chatHistoryManager: makeStubHistory(history),
+      recordSyncCard: true,
+    });
 
-    let err: unknown = null;
-    try {
-      await runFlow(deps, "main");
-    } catch (e) {
-      err = e;
-    }
+    const err = await runFlow(deps, "main").catch((e: unknown) => e);
     // What the sync route does with the flow's error.
     await reportSyncFailure({ runner, chatHistoryManager: deps.chatHistoryManager, git, sessionId: "s1", baseBranch: "main", err });
 
@@ -4163,18 +3372,8 @@ describe("rebase-driver: a .git/index.lock left by a git process that died (plan
     const ownLock = vi.fn(refusal(lock));
     const otherLock = vi.fn(refusal(path.join(tmpDir, "other", ".git", "index.lock")));
 
-    let duringTurn: unknown = null;
-    try {
-      await retryRemovingStaleIndexLock(workDir, () => true, ownLock);
-    } catch (e) {
-      duringTurn = e;
-    }
-    let elsewhere: unknown = null;
-    try {
-      await retryRemovingStaleIndexLock(workDir, () => false, otherLock);
-    } catch (e) {
-      elsewhere = e;
-    }
+    const duringTurn = await retryRemovingStaleIndexLock(workDir, () => true, ownLock).catch((e: unknown) => e);
+    const elsewhere = await retryRemovingStaleIndexLock(workDir, () => false, otherLock).catch((e: unknown) => e);
 
     expect(ownLock).toHaveBeenCalledTimes(1);
     expect(otherLock).toHaveBeenCalledTimes(1);
@@ -4192,12 +3391,7 @@ describe("rebase-driver: a .git/index.lock left by a git process that died (plan
     });
     vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    let err: unknown = null;
-    try {
-      await retryRemovingStaleIndexLock(workDir, () => false, step);
-    } catch (e) {
-      err = e;
-    }
+    const err = await retryRemovingStaleIndexLock(workDir, () => false, step).catch((e: unknown) => e);
 
     expect(step).toHaveBeenCalledTimes(2);
     expect(isStaleIndexLockKept(err)).toBe(true);
@@ -4207,8 +3401,8 @@ describe("rebase-driver: a .git/index.lock left by a git process that died (plan
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createCleanDivergence(bareDir, workDir);
     const lock = writeIndexLock(workDir, STALE_INDEX_LOCK_MS + 60_000);
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
-    const deps = flowDeps(git, runner, true);
+    const runner = makeRunner(workDir);
+    const deps = flowDeps(git, runner, { githubAuthManager: makeStubAuth(true) });
     wireSystemTurnDeps(deps);
     vi.spyOn(console, "error").mockImplementation(() => {});
     const realUnlink = fs.unlinkSync.bind(fs);
@@ -4236,28 +3430,6 @@ describe("rebase-driver: a .git/index.lock left by a git process that died (plan
 });
 
 describe("rebase-driver: ShipIt's plugin-skill copies across a skills root that becomes a symlink", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-  let origGitEditor: string | undefined;
-
-  beforeEach(() => {
-    vi.mocked(handWorkspaceBackToWorker).mockClear();
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-rebase-plugin-skills-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-    origGitEditor = process.env.GIT_EDITOR;
-    initGlobalGitConfig(path.join(tmpDir, "credentials"));
-    setGitIdentity("Test User", "test@test.com");
-    process.env.GIT_EDITOR = "true";
-  });
-
-  afterEach(() => {
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    if (origGitEditor !== undefined) process.env.GIT_EDITOR = origGitEditor;
-    else delete process.env.GIT_EDITOR;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
   const COPY = "plugins--tools--probe-0123456789ab";
   const STAGING = `.${COPY}.staging-1a2b3c4d`;
 
@@ -4298,21 +3470,12 @@ describe("rebase-driver: ShipIt's plugin-skill copies across a skills root that 
     );
   }
 
-  function flowDeps(git: GitManager, runner: SessionRunner, captured: { role: string; text: string }[] = []) {
-    return {
-      git,
-      githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory(captured),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-      recordSyncCard: true,
-    };
+  function syncDeps(git: GitManager, runner: SessionRunner) {
+    return flowDeps(git, runner, { githubAuthManager: makeStubAuth(true), recordSyncCard: true });
   }
 
   function runnerWithPrepare(workDir: string): { runner: SessionRunner; prepare: ReturnType<typeof vi.fn> } {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const prepare = vi.fn(() => Promise.resolve());
     Object.assign(runner, { preparePlugins: prepare });
     return { runner, prepare };
@@ -4344,7 +3507,7 @@ describe("rebase-driver: ShipIt's plugin-skill copies across a skills root that 
     materializeCopies(workDir);
     const { runner, prepare } = runnerWithPrepare(workDir);
 
-    const outcome = await runFlow(flowDeps(git, runner), "main");
+    const outcome = await runFlow(syncDeps(git, runner), "main");
 
     expect(outcome).toMatchObject({ status: "rebased" });
     expect(fs.existsSync(path.join(workDir, ".agents/skills", COPY))).toBe(false);
@@ -4361,7 +3524,7 @@ describe("rebase-driver: ShipIt's plugin-skill copies across a skills root that 
     };
     const { runner, prepare } = runnerWithPrepare(workDir);
 
-    const outcome = await runFlow(flowDeps(git, runner), "main");
+    const outcome = await runFlow(syncDeps(git, runner), "main");
 
     expect(outcome).toMatchObject({ status: "rebased" });
     expect(prepare).toHaveBeenCalledTimes(1);
@@ -4373,7 +3536,7 @@ describe("rebase-driver: ShipIt's plugin-skill copies across a skills root that 
     refuseLikeGit239(git, workDir);
     const { runner, prepare } = runnerWithPrepare(workDir);
 
-    const outcome = await runFlow(flowDeps(git, runner), "main");
+    const outcome = await runFlow(syncDeps(git, runner), "main");
 
     expect(outcome).toMatchObject({ status: "rebased", forcePushed: true });
     expect(fs.lstatSync(path.join(workDir, ".claude/skills")).isSymbolicLink()).toBe(true);
@@ -4394,7 +3557,7 @@ describe("rebase-driver: ShipIt's plugin-skill copies across a skills root that 
     prepare.mockImplementation(() => new Promise<void>((resolve) => { finishPrepare = resolve; }));
     let settled = false;
 
-    const flow = runFlow(flowDeps(git, runner), "main").finally(() => { settled = true; });
+    const flow = runFlow(syncDeps(git, runner), "main").finally(() => { settled = true; });
     // A real rebase and force push come first; on a loaded CI runner they outlast the 1 s default.
     await vi.waitFor(() => expect(prepare).toHaveBeenCalled(), { timeout: 10_000 });
     await new Promise((r) => setImmediate(r));
@@ -4421,7 +3584,7 @@ describe("rebase-driver: ShipIt's plugin-skill copies across a skills root that 
     });
 
     try {
-      const flow = runFlow(flowDeps(git, runner), "main");
+      const flow = runFlow(syncDeps(git, runner), "main");
       await called;
       await vi.advanceTimersByTimeAsync(PLUGIN_SKILL_RESTORE_WAIT_MS);
       await expect(flow).resolves.toMatchObject({ status: "rebased" });
@@ -4436,7 +3599,7 @@ describe("rebase-driver: ShipIt's plugin-skill copies across a skills root that 
     materializeCopies(workDir);
     refuseLikeGit239(git, workDir);
     const { runner, prepare } = runnerWithPrepare(workDir);
-    const deps = { ...flowDeps(git, runner), recordSyncCard: undefined };
+    const deps = flowDeps(git, runner, { githubAuthManager: makeStubAuth(true) });
     wireSystemTurnDeps(deps);
 
     const result = await runAutoResolveAttempt(deps, "main");
@@ -4457,7 +3620,7 @@ describe("rebase-driver: ShipIt's plugin-skill copies across a skills root that 
     materializeCopies(workDir);
     const { runner, prepare } = runnerWithPrepare(workDir);
 
-    const outcome = await runFlow(flowDeps(git, runner), "main");
+    const outcome = await runFlow(syncDeps(git, runner), "main");
 
     expect(outcome).toMatchObject({ status: "rebased" });
     expect(fs.existsSync(path.join(workDir, ".claude/skills", COPY, "SKILL.md"))).toBe(true);
@@ -4478,7 +3641,7 @@ describe("rebase-driver: ShipIt's plugin-skill copies across a skills root that 
     const headBefore = execSync("git rev-parse HEAD", { cwd: workDir }).toString().trim();
     const { runner, prepare } = runnerWithPrepare(workDir);
 
-    const err = await runFlow(flowDeps(git, runner), "main").catch((e: unknown) => e);
+    const err = await runFlow(syncDeps(git, runner), "main").catch((e: unknown) => e);
 
     expect(err).toBeInstanceOf(Error);
     expect(fs.readFileSync(path.join(notes, "todo.md"), "utf8")).toBe("mine\n");
@@ -4494,49 +3657,23 @@ describe("rebase-driver: ShipIt's plugin-skill copies across a skills root that 
 });
 
 describe("rebase-driver: the hold a reconnect's banner reconcile relies on", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-  let origGitEditor: string | undefined;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-rebase-reconcile-hold-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-    origGitEditor = process.env.GIT_EDITOR;
-    initGlobalGitConfig(path.join(tmpDir, "credentials"));
-    setGitIdentity("Test User", "test@test.com");
-    process.env.GIT_EDITOR = "true";
-  });
-
-  afterEach(() => {
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    if (origGitEditor !== undefined) process.env.GIT_EDITOR = origGitEditor;
-    else delete process.env.GIT_EDITOR;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
   // route-registry reads "neither running nor a session hold" as "no flow is left".
   it("the runner is running or held at every message of a conflict flow, and in its turn", async () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createConflictingDivergence(bareDir, workDir);
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const held = () => runner.running || runner.sessionHold !== null;
     const samples: { at: string; held: boolean }[] = [];
     runner.on("message", (msg: WsServerMessage) => samples.push({ at: msg.type, held: held() }));
 
-    await runFlow({
-      git,
+    await runFlow(flowDeps(git, runner, {
       githubAuthManager: makeStubAuth(false),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent((cwd) => {
         samples.push({ at: "resolution turn", held: held() });
         fs.writeFileSync(path.join(cwd, "shared.txt"), "merged\n");
         return "resolved";
       }) as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    }, "main");
+    }), "main");
 
     expect(samples.map((s) => s.at)).toEqual(expect.arrayContaining([
       "rebase_started", "rebase_conflicts", "resolution turn", "rebase_complete",
@@ -4547,27 +3684,7 @@ describe("rebase-driver: the hold a reconnect's banner reconcile relies on", () 
 });
 
 describe("rebase-driver: repeated automatic attempts that fail before any agent runs", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-  let origGitEditor: string | undefined;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-rebase-repeat-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-    origGitEditor = process.env.GIT_EDITOR;
-    initGlobalGitConfig(path.join(tmpDir, "credentials"));
-    setGitIdentity("Test User", "test@test.com");
-    process.env.GIT_EDITOR = "true";
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    if (origGitEditor !== undefined) process.env.GIT_EDITOR = origGitEditor;
-    else delete process.env.GIT_EDITOR;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
+  afterEach(() => { vi.restoreAllMocks(); });
 
   const BANNER_OPENERS = new Set(["auto_resolve_started", "rebase_started", "rebase_conflicts"]);
   const BANNER_TERMINATORS = new Set(["auto_resolve_result", "rebase_complete", "rebase_aborted"]);
@@ -4578,15 +3695,7 @@ describe("rebase-driver: repeated automatic attempts that fail before any agent 
 
   function wiredManager(git: GitManager, runner: SessionRunner) {
     let now = 1_000_000;
-    const deps = {
-      git,
-      githubAuthManager: makeStubAuth(true),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
-    };
+    const deps = flowDeps(git, runner, { githubAuthManager: makeStubAuth(true) });
     wireSystemTurnDeps(deps);
     const attempts = { count: 0 };
     const manager = new AutoConflictResolveManager(
@@ -4624,7 +3733,7 @@ describe("rebase-driver: repeated automatic attempts that fail before any agent 
   it("an identical deferral after rebase_started leaves nothing unterminated to replay on reconnect", async () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createCleanDivergence(bareDir, workDir);
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     // Transient, so it stays a free deferral with the same reason on every retry. Git appends
     // "could not detach HEAD" to any failed checkout, so that line alone must not count it.
     git.rebase = () => Promise.reject(new Error(
@@ -4647,7 +3756,7 @@ describe("rebase-driver: repeated automatic attempts that fail before any agent 
   it("a refusal git repeats every time is counted, exhausts, and names itself on the PR card", async () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     commitThenIgnoreCache(bareDir, workDir);
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { manager, attempts, poll, advance } = wiredManager(git, runner);
 
@@ -4668,28 +3777,7 @@ describe("rebase-driver: repeated automatic attempts that fail before any agent 
 // docs/329-user-steers-every-turn — the conflict-resolution turn is an ordinary turn (req 1):
 // the user steers it (req 2), and the flow ends its process before git goes on.
 describe("rebase-driver: the conflict-resolution turn is an ordinary turn", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-  let origGitEditor: string | undefined;
-
-  beforeEach(() => {
-    vi.mocked(handWorkspaceBackToWorker).mockClear();
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-rebase-ordinary-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-    origGitEditor = process.env.GIT_EDITOR;
-    initGlobalGitConfig(path.join(tmpDir, "credentials"));
-    setGitIdentity("Test User", "test@test.com");
-    process.env.GIT_EDITOR = "true";
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    if (origGitEditor !== undefined) process.env.GIT_EDITOR = origGitEditor;
-    else delete process.env.GIT_EDITOR;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
+  afterEach(() => { vi.restoreAllMocks(); });
 
   /** A streaming CLI: it stays up after its result, and exits only when it is stopped. */
   class StreamingRebaseAgent extends EventEmitter {
@@ -4741,7 +3829,7 @@ describe("rebase-driver: the conflict-resolution turn is an ordinary turn", () =
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createConflictingDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    const runner = makeRunner(workDir);
     const log: string[] = [];
     const agents: StreamingRebaseAgent[] = [];
     const stage = git.stageAll.bind(git);
@@ -4749,20 +3837,15 @@ describe("rebase-driver: the conflict-resolution turn is an ordinary turn", () =
       log.push("stage");
       await stage();
     });
-    const deps: FlowDeps = {
-      git,
+    const deps: FlowDeps = flowDeps(git, runner, {
       githubAuthManager: makeStubAuth(false),
-      runner,
-      sessionManager: makeStubSessionManager(),
-      chatHistoryManager: makeStubHistory([]),
       agentFactory: () => {
         const agent = new StreamingRebaseAgent(log);
         if (opts.unansweredStart) agent.submissionSettled = () => new Promise<void>(() => {});
         agents.push(agent);
         return agent as unknown as AgentProcess;
       },
-      usageManager: makeStubUsageManager(),
-    };
+    });
     wireSystemTurnDeps(deps, { steerInputs: () => ({ liveSteering: true, steeringCapable: true }) });
     return { git, runner, log, agents, deps };
   }
@@ -4944,56 +4027,36 @@ describe("rebase-driver: the conflict-resolution turn is an ordinary turn", () =
 });
 
 describe("docs/343-agent-merge-cancel-notice: a pending merge request follows ShipIt's own rebase", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-  let origGitEditor: string | undefined;
   let dbManager: DatabaseManager;
   let claims: AgentMergeClaimStore;
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-rebase-merge-claim-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-    origGitEditor = process.env.GIT_EDITOR;
-    initGlobalGitConfig(path.join(tmpDir, "credentials"));
-    setGitIdentity("Test User", "test@test.com");
-    process.env.GIT_EDITOR = "true";
     dbManager = new DatabaseManager(":memory:");
     new RealSessionManager(dbManager).track("s1", "A session");
     claims = new AgentMergeClaimStore(dbManager);
   });
 
-  afterEach(() => {
-    dbManager.close();
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    if (origGitEditor !== undefined) process.env.GIT_EDITOR = origGitEditor;
-    else delete process.env.GIT_EDITOR;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
+  afterEach(() => { dbManager.close(); });
 
   function arm(expectedSha: string): void {
     claims.arm({ sessionId: "s1", repoId: "github:acme/shipit", prNumber: 7, expectedSha, method: "squash" });
   }
 
-  function flowDeps(
+  function claimDeps(
     workDir: string,
     git: GitManager,
     captured: { role: string; text: string }[],
     opts: { authenticated?: boolean } = {},
   ): FlowDeps {
-    return {
-      git,
+    return flowDeps(git, makeRunner(workDir), {
       githubAuthManager: makeStubAuth(opts.authenticated ?? true),
-      runner: new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" }),
-      sessionManager: makeStubSessionManager(),
       chatHistoryManager: makeStubHistory(captured),
       agentFactory: () => new FakeRebaseAgent((cwd) => {
         fs.writeFileSync(path.join(cwd, "shared.txt"), "merged result\n");
         return "Resolved shared.txt.";
       }) as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
       agentMergeClaims: claims,
-    };
+    });
   }
 
   const head = (dir: string, ref = "HEAD"): string =>
@@ -5007,7 +4070,7 @@ describe("docs/343-agent-merge-cancel-notice: a pending merge request follows Sh
     arm(before);
     const captured: { role: string; text: string }[] = [];
 
-    const result = await runFlow(flowDeps(workDir, git, captured), "main");
+    const result = await runFlow(claimDeps(workDir, git, captured), "main");
 
     expect(result.status).toBe("rebased");
     const pushed = head(bareDir, "feature");
@@ -5024,7 +4087,7 @@ describe("docs/343-agent-merge-cancel-notice: a pending merge request follows Sh
     arm(before);
     const captured: { role: string; text: string }[] = [];
 
-    const result = await runFlow(flowDeps(workDir, git, captured), "main");
+    const result = await runFlow(claimDeps(workDir, git, captured), "main");
 
     expect(result.status).toBe("conflicts_resolved");
     const prompt = captured.find((m) => m.role === "user")?.text ?? "";
@@ -5039,7 +4102,7 @@ describe("docs/343-agent-merge-cancel-notice: a pending merge request follows Sh
     const older = head(workDir, "HEAD~1");
     arm(older);
 
-    await runFlow(flowDeps(workDir, git, []), "main");
+    await runFlow(claimDeps(workDir, git, []), "main");
 
     expect(claims.get("s1")).toMatchObject({ expectedSha: older });
   });
@@ -5057,7 +4120,7 @@ describe("docs/343-agent-merge-cancel-notice: a pending merge request follows Sh
     execSync("git add -A && git commit -m 'Their push' && git push", { cwd: other, stdio: "pipe" });
     const theirs = head(other);
 
-    await expect(runFlow(flowDeps(workDir, git, []), "main")).rejects.toThrow("does not have");
+    await expect(runFlow(claimDeps(workDir, git, []), "main")).rejects.toThrow("does not have");
 
     expect(head(workDir)).toBe(before);
     expect(head(bareDir, "feature")).toBe(theirs);
@@ -5071,7 +4134,7 @@ describe("docs/343-agent-merge-cancel-notice: a pending merge request follows Sh
     const before = head(workDir);
     arm(before);
 
-    const result = await runFlow(flowDeps(workDir, git, [], { authenticated: false }), "main");
+    const result = await runFlow(claimDeps(workDir, git, [], { authenticated: false }), "main");
 
     expect(result).toMatchObject({ status: "rebased", forcePushed: false });
     expect(claims.get("s1")).toMatchObject({ expectedSha: before });

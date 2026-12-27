@@ -24,6 +24,7 @@ import type { GitManager } from "../shared/git.js";
 import {
   makeFakeRegistry,
   makeGraphQLPrNode,
+  nodeWithChecks,
   makeSessionManager,
   makeGitHubAuth,
   ALWAYS_APPLIES,
@@ -38,6 +39,8 @@ vi.mock("./workflow-loader.js", async (importOriginal: () => Promise<typeof impo
     loadAndParseWorkflows: vi.fn(),
   };
 });
+
+type PollerOpts = Partial<ConstructorParameters<typeof PrStatusPoller>[0]>;
 
 const mockLoadWorkflows = vi.mocked(workflowLoader.loadAndParseWorkflows);
 
@@ -66,46 +69,20 @@ describe("parsePrNode", () => {
   });
 
   it("detects failed checks", () => {
-    const node = makeGraphQLPrNode({
-      commits: {
-        nodes: [{
-          commit: {
-            statusCheckRollup: {
-              state: "FAILURE",
-              contexts: {
-                nodes: [
-                  { name: "test", status: "COMPLETED", conclusion: "SUCCESS" },
-                  { name: "lint", status: "COMPLETED", conclusion: "FAILURE" },
-                ],
-              },
-            },
-          },
-        }],
-      },
-    });
+    const node = nodeWithChecks("FAILURE", [
+      { name: "test", status: "COMPLETED", conclusion: "SUCCESS" },
+      { name: "lint", status: "COMPLETED", conclusion: "FAILURE" },
+    ]);
 
     const result = parsePrNode(node as never, "session-1");
     expect(result.checks).toMatchObject({ state: "failure", total: 2, passed: 1, failed: 1, pending: 0 });
   });
 
   it("detects pending checks", () => {
-    const node = makeGraphQLPrNode({
-      commits: {
-        nodes: [{
-          commit: {
-            statusCheckRollup: {
-              state: "PENDING",
-              contexts: {
-                nodes: [
-                  { name: "test", status: "IN_PROGRESS", conclusion: null },
-                  { name: "lint", status: "COMPLETED", conclusion: "SUCCESS" },
-                ],
-              },
-            },
-          },
-        }],
-      },
-    });
+    const node = nodeWithChecks("PENDING", [
+      { name: "test", status: "IN_PROGRESS", conclusion: null },
+      { name: "lint", status: "COMPLETED", conclusion: "SUCCESS" },
+    ]);
 
     const result = parsePrNode(node as never, "session-1");
     expect(result.checks).toMatchObject({ state: "pending", total: 2, passed: 1, failed: 0, pending: 1 });
@@ -176,23 +153,10 @@ describe("parsePrNode", () => {
   });
 
   it("handles StatusContext nodes (legacy status API)", () => {
-    const node = makeGraphQLPrNode({
-      commits: {
-        nodes: [{
-          commit: {
-            statusCheckRollup: {
-              state: "FAILURE",
-              contexts: {
-                nodes: [
-                  { context: "ci/circleci", state: "SUCCESS" },
-                  { context: "deploy/vercel", state: "FAILURE" },
-                ],
-              },
-            },
-          },
-        }],
-      },
-    });
+    const node = nodeWithChecks("FAILURE", [
+      { context: "ci/circleci", state: "SUCCESS" },
+      { context: "deploy/vercel", state: "FAILURE" },
+    ]);
 
     const result = parsePrNode(node as never, "session-1");
     expect(result.checks).toMatchObject({ state: "failure", total: 2, passed: 1, failed: 1, pending: 0 });
@@ -309,22 +273,12 @@ describe("parsePrNode", () => {
 });
 
 describe("parsePrNode — the rollup covers checks that the page does not list", () => {
-  const checksFor = (state: string, listed: number) => parsePrNode(makeGraphQLPrNode({
-    commits: {
-      nodes: [{
-        commit: {
-          statusCheckRollup: {
-            state,
-            contexts: {
-              nodes: Array.from({ length: listed }, (_, i) => ({
-                name: `check-${i}`, status: "COMPLETED", conclusion: "SUCCESS",
-              })),
-            },
-          },
-        },
-      }],
-    },
-  }) as never, "s1").checks;
+  const checksFor = (state: string, listed: number) => parsePrNode(nodeWithChecks(
+    state,
+    Array.from({ length: listed }, (_, i) => ({
+      name: `check-${i}`, status: "COMPLETED", conclusion: "SUCCESS",
+    })),
+  ) as never, "s1").checks;
 
   it.each([
     ["FAILURE", "failure"], ["ERROR", "failure"], ["PENDING", "pending"], ["EXPECTED", "pending"],
@@ -339,13 +293,11 @@ describe("parsePrNode — the rollup covers checks that the page does not list",
   });
 
   it.each(["ACTION_REQUIRED", "STARTUP_FAILURE"])("counts and names a check that concluded %s", (conclusion) => {
-    const { checks } = parsePrNode(makeGraphQLPrNode({
-      commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE", contexts: { nodes: [
-        { name: "broken", status: "COMPLETED", conclusion },
-        { name: "test", status: "COMPLETED", conclusion: "FAILURE" },
-        { name: "lint", status: "COMPLETED", conclusion: "SUCCESS" },
-      ] } } } }] },
-    }) as never, "s1");
+    const { checks } = parsePrNode(nodeWithChecks("FAILURE", [
+      { name: "broken", status: "COMPLETED", conclusion },
+      { name: "test", status: "COMPLETED", conclusion: "FAILURE" },
+      { name: "lint", status: "COMPLETED", conclusion: "SUCCESS" },
+    ]) as never, "s1");
     expect(checks).toMatchObject({ state: "failure", total: 3, passed: 1, failed: 2 });
     expect(checks.failedChecks?.map((c) => c.name)).toEqual(["broken", "test"]);
   });
@@ -359,11 +311,9 @@ describe("parsePrNode — the rollup covers checks that the page does not list",
   });
 
   it("sees a change of only which check failed", () => {
-    const failing = (name: string) => parsePrNode(makeGraphQLPrNode({
-      commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE", contexts: { nodes: [
-        { name, status: "COMPLETED", conclusion: "FAILURE" },
-      ] } } } }] },
-    }) as never, "s1");
+    const failing = (name: string) => parsePrNode(nodeWithChecks("FAILURE", [
+      { name, status: "COMPLETED", conclusion: "FAILURE" },
+    ]) as never, "s1");
     expect(prStatusEqual(failing("lint"), failing("lint"))).toBe(true);
     expect(prStatusEqual(failing("lint"), failing("test"))).toBe(false);
   });
@@ -640,6 +590,42 @@ describe("PrStatusPoller", () => {
     vi.useRealTimers();
   });
 
+  async function startPoller(graphqlResult: unknown, rest: unknown = null, opts: PollerOpts = {}) {
+    githubAuth = makeGitHubAuth(graphqlResult, rest);
+    sessionManager = makeSessionManager([
+      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
+    ]);
+    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast, ...opts });
+    poller.trackSession("s1", "https://github.com/owner/repo");
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
+  function restPr(overrides: Record<string, unknown> = {}) {
+    return {
+      url: "https://github.com/owner/repo/pull/42",
+      number: 42,
+      base: "main",
+      title: "Add feature",
+      body: "",
+      state: "closed",
+      merged_at: "2026-05-19T12:00:00Z",
+      additions: 100,
+      deletions: 20,
+      ...overrides,
+    };
+  }
+
+  async function openThenVanish(rest: unknown, opts: PollerOpts = {}, whileOpen?: () => void) {
+    await startPoller({ data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } } }, rest, opts);
+    whileOpen?.();
+
+    (githubAuth.graphqlQuery as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: { repository: { pullRequests: { nodes: [] } } },
+    });
+    await vi.advanceTimersByTimeAsync(PR_STATUS_SLOW_INTERVAL_MS);
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
   it("starts polling when a session is tracked", async () => {
     const graphqlResult = {
       data: {
@@ -651,15 +637,7 @@ describe("PrStatusPoller", () => {
       },
     };
 
-    githubAuth = makeGitHubAuth(graphqlResult);
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
+    await startPoller(graphqlResult);
 
     expect(githubAuth.graphqlQuery).toHaveBeenCalled();
     expect(sseBroadcast).toHaveBeenCalledWith("pr_status", expect.objectContaining({
@@ -680,15 +658,7 @@ describe("PrStatusPoller", () => {
       },
     };
 
-    githubAuth = makeGitHubAuth(graphqlResult);
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
+    await startPoller(graphqlResult);
     expect(sseBroadcast).toHaveBeenCalledTimes(1);
 
     await vi.advanceTimersByTimeAsync(PR_STATUS_POLL_INTERVAL_MS);
@@ -696,7 +666,7 @@ describe("PrStatusPoller", () => {
   });
 
   it("force-refreshes a session even when idle polling would skip", async () => {
-    githubAuth = makeGitHubAuth({
+    await startPoller({
       data: {
         repository: {
           pullRequests: {
@@ -705,14 +675,6 @@ describe("PrStatusPoller", () => {
         },
       },
     });
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
     expect(sseBroadcast).toHaveBeenCalledTimes(1);
 
     await vi.advanceTimersByTimeAsync(31_000);
@@ -743,17 +705,10 @@ describe("PrStatusPoller", () => {
     const graphqlResult = {
       data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode(CONVERSATION_OVERRIDES)] } } },
     };
-    githubAuth = makeGitHubAuth(graphqlResult);
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
-    poller.trackSession("s1", "https://github.com/owner/repo");
+    await startPoller(graphqlResult);
 
     const calls = githubAuth.graphqlQuery as ReturnType<typeof vi.fn>;
 
-    await vi.advanceTimersByTimeAsync(0);
     const initialQuery = calls.mock.calls.at(-1)?.[0] as string;
     expect(initialQuery).toMatch(/pullRequests\(first: \d+, states: \[OPEN\]/);
     expect(initialQuery).not.toContain("focused");
@@ -773,14 +728,7 @@ describe("PrStatusPoller", () => {
   });
 
   it("caps bulk first:N to tracked-session count with a discovery floor", async () => {
-    githubAuth = makeGitHubAuth({ data: { repository: { pullRequests: { nodes: [] } } } });
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-    await vi.advanceTimersByTimeAsync(0);
+    await startPoller({ data: { repository: { pullRequests: { nodes: [] } } } });
 
     const calls = githubAuth.graphqlQuery as ReturnType<typeof vi.fn>;
     const query = calls.mock.calls.at(-1)?.[0] as string;
@@ -854,16 +802,9 @@ describe("PrStatusPoller", () => {
   });
 
   it("surfaces a tracked open PR via its coverage alias when it falls outside the bulk window", async () => {
-    githubAuth = makeGitHubAuth({
+    await startPoller({
       data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
     });
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
     expect(sseBroadcast).toHaveBeenCalledWith("pr_status", expect.objectContaining({
       updates: expect.arrayContaining([expect.objectContaining({ sessionId: "s1", prNumber: 42 })]),
     }));
@@ -900,15 +841,9 @@ describe("PrStatusPoller", () => {
   });
 
   it("does not surface a merged PR through its coverage alias — merged detection still owns terminal state", async () => {
-    githubAuth = makeGitHubAuth({
+    await startPoller({
       data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
     });
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-    await vi.advanceTimersByTimeAsync(0);
 
     (githubAuth.findPullRequestAnyState as ReturnType<typeof vi.fn>).mockResolvedValue({
       number: 42,
@@ -1062,7 +997,7 @@ describe("PrStatusPoller", () => {
     });
 
     it("is a no-op when nameWithOwner matches the polled key", async () => {
-      githubAuth = makeGitHubAuth({
+      await startPoller({
         data: {
           repository: {
             nameWithOwner: "owner/repo",
@@ -1070,13 +1005,6 @@ describe("PrStatusPoller", () => {
           },
         },
       });
-      sessionManager = makeSessionManager([
-        { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-      ]);
-
-      poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
-      poller.trackSession("s1", "https://github.com/owner/repo");
-      await vi.advanceTimersByTimeAsync(0);
 
       expect(sessionManager.setRemoteUrl).not.toHaveBeenCalled();
       expect(poller.getStatus("s1")?.prState).toBe("open");
@@ -1210,7 +1138,7 @@ describe("PrStatusPoller", () => {
     const heavyNode = makeGraphQLPrNode(CONVERSATION_OVERRIDES);
     const lightNode = makeGraphQLPrNode();
 
-    githubAuth = makeGitHubAuth({
+    await startPoller({
       data: {
         repository: {
           pullRequests: { nodes: [lightNode] },
@@ -1218,13 +1146,6 @@ describe("PrStatusPoller", () => {
         },
       },
     });
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-    await vi.advanceTimersByTimeAsync(0);
 
     poller.setPrTabActive("s1", true);
     await vi.advanceTimersByTimeAsync(0);
@@ -1242,17 +1163,9 @@ describe("PrStatusPoller", () => {
   });
 
   it("broadcasts when the PR title changes (edited on github.com or by the agent)", async () => {
-    githubAuth = makeGitHubAuth({
+    await startPoller({
       data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode({ title: "Original title" })] } } },
     });
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
     expect(sseBroadcast).toHaveBeenCalledTimes(1);
 
     (githubAuth.graphqlQuery as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -1269,17 +1182,9 @@ describe("PrStatusPoller", () => {
   });
 
   it("broadcasts when the PR body changes (edited on github.com or by the agent)", async () => {
-    githubAuth = makeGitHubAuth({
+    await startPoller({
       data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode({ body: "Old description" })] } } },
     });
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
     expect(sseBroadcast).toHaveBeenCalledTimes(1);
 
     (githubAuth.graphqlQuery as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -1412,38 +1317,7 @@ describe("PrStatusPoller", () => {
   });
 
   it("promotes to merged via REST verify when PR disappears from OPEN results", async () => {
-    const withPr = {
-      data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
-    };
-    const mergedRestResult = {
-      url: "https://github.com/owner/repo/pull/42",
-      number: 42,
-      base: "main",
-      title: "Add feature",
-      body: "",
-      state: "closed" as const,
-      merged_at: "2026-05-19T12:00:00Z",
-      additions: 100,
-      deletions: 20,
-    };
-    githubAuth = makeGitHubAuth(withPr, mergedRestResult);
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
-    expect(sseBroadcast).toHaveBeenCalledTimes(1);
-
-    const withoutPr = {
-      data: { repository: { pullRequests: { nodes: [] } } },
-    };
-    (githubAuth.graphqlQuery as ReturnType<typeof vi.fn>).mockResolvedValue(withoutPr);
-
-    await vi.advanceTimersByTimeAsync(PR_STATUS_SLOW_INTERVAL_MS);
-    await vi.advanceTimersByTimeAsync(0);
+    await openThenVanish(restPr(), {}, () => expect(sseBroadcast).toHaveBeenCalledTimes(1));
     expect(githubAuth.findPullRequestAnyState).toHaveBeenCalledTimes(1);
 
     const mergedCall = sseBroadcast.mock.calls.find(([, payload]) => {
@@ -1454,35 +1328,8 @@ describe("PrStatusPoller", () => {
   });
 
   it("fires onMergedPr with the merged PR body (docs/194 issue-lifecycle)", async () => {
-    const withPr = {
-      data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
-    };
-    const mergedRestResult = {
-      url: "https://github.com/owner/repo/pull/42",
-      number: 42,
-      base: "main",
-      title: "Add feature",
-      body: "## Summary\nDone.\n\nCloses SHI-9",
-      state: "closed" as const,
-      merged_at: "2026-05-19T12:00:00Z",
-      additions: 100,
-      deletions: 20,
-    };
-    githubAuth = makeGitHubAuth(withPr, mergedRestResult);
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
     const onMergedPr = vi.fn().mockResolvedValue(undefined);
-
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast, onMergedPr });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-    await vi.advanceTimersByTimeAsync(0);
-
-    (githubAuth.graphqlQuery as ReturnType<typeof vi.fn>).mockResolvedValue({
-      data: { repository: { pullRequests: { nodes: [] } } },
-    });
-    await vi.advanceTimersByTimeAsync(PR_STATUS_SLOW_INTERVAL_MS);
-    await vi.advanceTimersByTimeAsync(0);
+    await openThenVanish(restPr({ body: "## Summary\nDone.\n\nCloses SHI-9" }), { onMergedPr });
 
     expect(onMergedPr).toHaveBeenCalledTimes(1);
     expect(onMergedPr).toHaveBeenCalledWith(
@@ -1496,20 +1343,6 @@ describe("PrStatusPoller", () => {
   });
 
   it("does NOT re-fire the merge callback after trackSession re-attaches an already-merged session (docs/194)", async () => {
-    const withPr = {
-      data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
-    };
-    const mergedRest = {
-      url: "https://github.com/owner/repo/pull/42",
-      number: 42, base: "main", title: "Add feature", body: "Closes SHI-9",
-      state: "closed" as const, merged_at: "2026-05-19T12:00:00Z",
-      additions: 100, deletions: 20,
-    };
-    githubAuth = makeGitHubAuth(withPr, mergedRest);
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-
     const applied = new Set<string>();
     let effectRuns = 0;
     const onMergedPr = vi.fn(async (info: { sessionId: string; prNumber: number }) => {
@@ -1519,15 +1352,7 @@ describe("PrStatusPoller", () => {
       effectRuns++;
     });
 
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast, onMergedPr });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-    await vi.advanceTimersByTimeAsync(0);
-
-    (githubAuth.graphqlQuery as ReturnType<typeof vi.fn>).mockResolvedValue({
-      data: { repository: { pullRequests: { nodes: [] } } },
-    });
-    await vi.advanceTimersByTimeAsync(PR_STATUS_SLOW_INTERVAL_MS);
-    await vi.advanceTimersByTimeAsync(0);
+    await openThenVanish(restPr({ body: "Closes SHI-9" }), { onMergedPr });
     expect(effectRuns).toBe(1);
     const callsAfterMerge = onMergedPr.mock.calls.length;
 
@@ -1539,27 +1364,8 @@ describe("PrStatusPoller", () => {
   });
 
   it("fires onPrTerminalState with outcome 'merged' when a PR merges (docs/196)", async () => {
-    const withPr = { data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } } };
-    const mergedRest = {
-      url: "https://github.com/owner/repo/pull/42",
-      number: 42, base: "main", title: "Add feature", body: "x",
-      state: "closed" as const, merged_at: "2026-05-19T12:00:00Z",
-      merge_commit_sha: "abc123def456789", additions: 100, deletions: 20,
-    };
-    githubAuth = makeGitHubAuth(withPr, mergedRest);
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
     const onPrTerminalState = vi.fn().mockResolvedValue(undefined);
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast, onPrTerminalState });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-    await vi.advanceTimersByTimeAsync(0);
-
-    (githubAuth.graphqlQuery as ReturnType<typeof vi.fn>).mockResolvedValue({
-      data: { repository: { pullRequests: { nodes: [] } } },
-    });
-    await vi.advanceTimersByTimeAsync(PR_STATUS_SLOW_INTERVAL_MS);
-    await vi.advanceTimersByTimeAsync(0);
+    await openThenVanish(restPr({ merge_commit_sha: "abc123def456789" }), { onPrTerminalState });
 
     expect(onPrTerminalState).toHaveBeenCalledTimes(1);
     expect(onPrTerminalState).toHaveBeenCalledWith(
@@ -1576,26 +1382,7 @@ describe("PrStatusPoller", () => {
     }
 
     async function observeAMerge(): Promise<void> {
-      const withPr = { data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } } };
-      const mergedRest = {
-        url: "https://github.com/owner/repo/pull/42",
-        number: 42, base: "main", title: "Add feature", body: "x",
-        state: "closed" as const, merged_at: "2026-05-19T12:00:00Z",
-        merge_commit_sha: "abc123def456789", head_sha: "headsha1", additions: 1, deletions: 0,
-      };
-      githubAuth = makeGitHubAuth(withPr, mergedRest);
-      sessionManager = makeSessionManager([
-        { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-      ]);
-      poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
-      poller.trackSession("s1", "https://github.com/owner/repo");
-      await vi.advanceTimersByTimeAsync(0);
-
-      (githubAuth.graphqlQuery as ReturnType<typeof vi.fn>).mockResolvedValue({
-        data: { repository: { pullRequests: { nodes: [] } } },
-      });
-      await vi.advanceTimersByTimeAsync(PR_STATUS_SLOW_INTERVAL_MS);
-      await vi.advanceTimersByTimeAsync(0);
+      await openThenVanish(restPr({ merge_commit_sha: "abc123def456789", head_sha: "headsha1" }));
     }
 
     it("says the merge was observed, not performed here", async () => {
@@ -1647,25 +1434,7 @@ describe("PrStatusPoller", () => {
       resetMergeAttribution();
       const log = vi.spyOn(console, "log").mockImplementation(() => { /* silence */ });
       try {
-        const withPr = { data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } } };
-        const closedRest = {
-          url: "https://github.com/owner/repo/pull/42",
-          number: 42, base: "main", title: "Add feature", body: "x",
-          state: "closed" as const, merged_at: null, merge_commit_sha: null,
-          additions: 1, deletions: 0,
-        };
-        githubAuth = makeGitHubAuth(withPr, closedRest);
-        sessionManager = makeSessionManager([
-          { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-        ]);
-        poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
-        poller.trackSession("s1", "https://github.com/owner/repo");
-        await vi.advanceTimersByTimeAsync(0);
-        (githubAuth.graphqlQuery as ReturnType<typeof vi.fn>).mockResolvedValue({
-          data: { repository: { pullRequests: { nodes: [] } } },
-        });
-        await vi.advanceTimersByTimeAsync(PR_STATUS_SLOW_INTERVAL_MS);
-        await vi.advanceTimersByTimeAsync(0);
+        await openThenVanish(restPr({ merged_at: null, merge_commit_sha: null }));
 
         expect(mergeLines(log)).toEqual([]);
       } finally {
@@ -1675,27 +1444,8 @@ describe("PrStatusPoller", () => {
   });
 
   it("fires onPrTerminalState with outcome 'closed' when a PR closes unmerged (docs/196)", async () => {
-    const withPr = { data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } } };
-    const closedRest = {
-      url: "https://github.com/owner/repo/pull/42",
-      number: 42, base: "main", title: "Add feature", body: "x",
-      state: "closed" as const, merged_at: null, merge_commit_sha: null,
-      additions: 100, deletions: 20,
-    };
-    githubAuth = makeGitHubAuth(withPr, closedRest);
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
     const onPrTerminalState = vi.fn().mockResolvedValue(undefined);
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast, onPrTerminalState });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-    await vi.advanceTimersByTimeAsync(0);
-
-    (githubAuth.graphqlQuery as ReturnType<typeof vi.fn>).mockResolvedValue({
-      data: { repository: { pullRequests: { nodes: [] } } },
-    });
-    await vi.advanceTimersByTimeAsync(PR_STATUS_SLOW_INTERVAL_MS);
-    await vi.advanceTimersByTimeAsync(0);
+    await openThenVanish(restPr({ merged_at: null, merge_commit_sha: null }), { onPrTerminalState });
 
     expect(onPrTerminalState).toHaveBeenCalledTimes(1);
     expect(onPrTerminalState).toHaveBeenCalledWith(
@@ -1707,34 +1457,43 @@ describe("PrStatusPoller", () => {
     // Production always wires a git factory, and the merge gate holds when the
     // branch cannot be compared with the remote — so a fixture that asserts a
     // merge HAPPENS has to supply a readable checkout, or it proves nothing.
-    const inSyncGit = () => ({
+    const inSyncGit = (overrides: Partial<Record<keyof GitManager, unknown>> = {}) => ({
       diffStatVsBranch: vi.fn().mockResolvedValue({ insertions: 1, deletions: 0 }),
       currentBranchOrNull: vi.fn().mockResolvedValue("shipit/abc-feature"),
       aheadBehind: vi.fn().mockResolvedValue({ ahead: 0, behind: 0 }),
       fetchBranch: vi.fn().mockResolvedValue(undefined),
+      ...overrides,
     }) as unknown as GitManager;
 
-    async function pollGreenPr(opts: { busy: boolean; nodes?: unknown[]; aliases?: Record<string, unknown> }) {
+    async function pollGreenPr(opts: {
+      busy?: boolean;
+      nodes?: unknown[];
+      aliases?: Record<string, unknown>;
+      archived?: boolean;
+      publishedBranch?: ReturnType<SessionManager["publishedBranch"]>;
+      createGitManager?: () => GitManager;
+    } = {}) {
       const githubAuth = makeGitHubAuth({
         data: { repository: { pullRequests: { nodes: opts.nodes ?? [makeGraphQLPrNode()] }, ...opts.aliases } },
       });
       const sessionManager = makeSessionManager([
         {
           id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo",
-          workspaceDir: "/sessions/s1/workspace",
+          workspaceDir: "/sessions/s1/workspace", archived: opts.archived,
         },
       ]);
+      sessionManager.publishedBranch = () => opts.publishedBranch;
       const registry = makeFakeRegistry();
       registry.setViewers("s1", 1);
       // Model post-turn work: running is false while uncommitted edits keep it busy.
       registry.setRunning("s1", false);
-      registry.setBusy("s1", opts.busy);
+      registry.setBusy("s1", opts.busy ?? false);
       const poller = new PrStatusPoller({
         githubAuth,
         sessionManager,
         sseBroadcast: vi.fn(),
         runnerRegistry: registry,
-        createGitManager: inSyncGit,
+        createGitManager: opts.createGitManager ?? (() => inSyncGit()),
       });
       poller.setAutoMergeEnabled("s1", true);
       poller.setAutoMergeManaged("s1", true, { managedReason: "session-live" });
@@ -1761,33 +1520,13 @@ describe("PrStatusPoller", () => {
 
     it("still merges an armed PR after its session is archived", async () => {
       vi.useFakeTimers();
-      const published = { branch: "shipit/abc-feature", sha: "a1" };
-      const githubAuth = makeGitHubAuth({
-        data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode({ headRefOid: "a1" })] } } },
+      const { poller, mergePullRequest } = await pollGreenPr({
+        archived: true,
+        publishedBranch: { branch: "shipit/abc-feature", sha: "a1" },
+        nodes: [makeGraphQLPrNode({ headRefOid: "a1" })],
       });
-      const sessionManager = makeSessionManager([
-        {
-          id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo",
-          workspaceDir: "/sessions/s1/workspace", archived: true,
-        },
-      ]);
-      sessionManager.publishedBranch = () => published;
-      const registry = makeFakeRegistry();
-      registry.setViewers("s1", 1);
-      const poller = new PrStatusPoller({
-        githubAuth,
-        sessionManager,
-        sseBroadcast: vi.fn(),
-        runnerRegistry: registry,
-        createGitManager: inSyncGit,
-      });
-      poller.setAutoMergeEnabled("s1", true);
-      poller.setAutoMergeManaged("s1", true, { managedReason: "session-live" });
-      poller.trackSession("s1", "https://github.com/owner/repo");
-      await vi.advanceTimersByTimeAsync(0);
-      await vi.advanceTimersByTimeAsync(0);
 
-      expect(githubAuth.mergePullRequest).toHaveBeenCalledTimes(1);
+      expect(mergePullRequest).toHaveBeenCalledTimes(1);
       poller.destroy();
       vi.useRealTimers();
     });
@@ -1795,30 +1534,14 @@ describe("PrStatusPoller", () => {
     it("holds an armed merge when the archived session's checkout is gone from disk", async () => {
       // With no checkout on disk, the poller cannot rule out unpushed commits.
       vi.useFakeTimers();
-      const githubAuth = makeGitHubAuth({
-        data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
-      });
-      const sessionManager = makeSessionManager([
-        { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo", workspaceDir: "/sessions/s1/workspace", archived: true },
-      ]);
-      const registry = makeFakeRegistry();
-      registry.setViewers("s1", 1);
-      const poller = new PrStatusPoller({
-        githubAuth,
-        sessionManager,
-        sseBroadcast: vi.fn(),
-        runnerRegistry: registry,
+      const { poller, mergePullRequest } = await pollGreenPr({
+        archived: true,
         createGitManager: () => {
           throw new Error("Cannot use simple-git on a directory that does not exist");
         },
       });
-      poller.setAutoMergeEnabled("s1", true);
-      poller.setAutoMergeManaged("s1", true, { managedReason: "session-live" });
-      poller.trackSession("s1", "https://github.com/owner/repo");
-      await vi.advanceTimersByTimeAsync(0);
-      await vi.advanceTimersByTimeAsync(0);
 
-      expect(githubAuth.mergePullRequest).not.toHaveBeenCalled();
+      expect(mergePullRequest).not.toHaveBeenCalled();
       poller.destroy();
       vi.useRealTimers();
     });
@@ -1826,36 +1549,11 @@ describe("PrStatusPoller", () => {
     it("holds an armed merge when a live checkout cannot answer for the branch", async () => {
       // HEAD is detached, so the branch cannot be compared with the remote.
       vi.useFakeTimers();
-      const githubAuth = makeGitHubAuth({
-        data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
+      const { poller, mergePullRequest } = await pollGreenPr({
+        createGitManager: () => inSyncGit({ currentBranchOrNull: vi.fn().mockResolvedValue(null) }),
       });
-      const sessionManager = makeSessionManager([
-        {
-          id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo",
-          workspaceDir: "/sessions/s1/workspace",
-        },
-      ]);
-      const registry = makeFakeRegistry();
-      registry.setViewers("s1", 1);
-      const poller = new PrStatusPoller({
-        githubAuth,
-        sessionManager,
-        sseBroadcast: vi.fn(),
-        runnerRegistry: registry,
-        createGitManager: () => ({
-          diffStatVsBranch: vi.fn().mockResolvedValue({ insertions: 1, deletions: 0 }),
-          currentBranchOrNull: vi.fn().mockResolvedValue(null),
-          aheadBehind: vi.fn().mockResolvedValue({ ahead: 0, behind: 0 }),
-          fetchBranch: vi.fn().mockResolvedValue(undefined),
-        }) as unknown as GitManager,
-      });
-      poller.setAutoMergeEnabled("s1", true);
-      poller.setAutoMergeManaged("s1", true, { managedReason: "session-live" });
-      poller.trackSession("s1", "https://github.com/owner/repo");
-      await vi.advanceTimersByTimeAsync(0);
-      await vi.advanceTimersByTimeAsync(0);
 
-      expect(githubAuth.mergePullRequest).not.toHaveBeenCalled();
+      expect(mergePullRequest).not.toHaveBeenCalled();
       poller.destroy();
       vi.useRealTimers();
     });
@@ -1863,36 +1561,13 @@ describe("PrStatusPoller", () => {
     it("holds an armed merge when the pre-merge fetch fails, though local refs say in-sync", async () => {
       // Without `requireFetch`, a failed fetch would read as "in-sync" from stale tracking refs.
       vi.useFakeTimers();
-      const githubAuth = makeGitHubAuth({
-        data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
-      });
-      const sessionManager = makeSessionManager([
-        {
-          id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo",
-          workspaceDir: "/sessions/s1/workspace",
-        },
-      ]);
-      const registry = makeFakeRegistry();
-      registry.setViewers("s1", 1);
-      const poller = new PrStatusPoller({
-        githubAuth,
-        sessionManager,
-        sseBroadcast: vi.fn(),
-        runnerRegistry: registry,
-        createGitManager: () => ({
-          diffStatVsBranch: vi.fn().mockResolvedValue({ insertions: 1, deletions: 0 }),
-          currentBranchOrNull: vi.fn().mockResolvedValue("shipit/abc-feature"),
-          aheadBehind: vi.fn().mockResolvedValue({ ahead: 0, behind: 0 }),
+      const { poller, mergePullRequest } = await pollGreenPr({
+        createGitManager: () => inSyncGit({
           fetchBranch: vi.fn().mockRejectedValue(new Error("could not read from remote repository")),
-        }) as unknown as GitManager,
+        }),
       });
-      poller.setAutoMergeEnabled("s1", true);
-      poller.setAutoMergeManaged("s1", true, { managedReason: "session-live" });
-      poller.trackSession("s1", "https://github.com/owner/repo");
-      await vi.advanceTimersByTimeAsync(0);
-      await vi.advanceTimersByTimeAsync(0);
 
-      expect(githubAuth.mergePullRequest).not.toHaveBeenCalled();
+      expect(mergePullRequest).not.toHaveBeenCalled();
       poller.destroy();
       vi.useRealTimers();
     });
@@ -2068,48 +1743,25 @@ describe("PrStatusPoller", () => {
 
   describe("clears auto-merge arming when the PR goes terminal", () => {
     async function pollUntilTerminal(restResult: unknown) {
-      const withPr = { data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } } };
-      githubAuth = makeGitHubAuth(withPr, restResult);
-      sessionManager = makeSessionManager([
-        { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-      ]);
-      poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
-      poller.trackSession("s1", "https://github.com/owner/repo");
-      await vi.advanceTimersByTimeAsync(0);
-
-      poller.setAutoMergeEnabled("s1", true);
-      poller.setAutoMergeManaged("s1", true, {
-        settingsUrl: "https://github.com/owner/repo/settings",
-        reason: "Allow auto-merge is off",
+      await openThenVanish(restResult, {}, () => {
+        poller.setAutoMergeEnabled("s1", true);
+        poller.setAutoMergeManaged("s1", true, {
+          settingsUrl: "https://github.com/owner/repo/settings",
+          reason: "Allow auto-merge is off",
+        });
+        expect(poller.getAutoMergeState("s1")?.enabled).toBe(true);
       });
-      expect(poller.getAutoMergeState("s1")?.enabled).toBe(true);
-
-      (githubAuth.graphqlQuery as ReturnType<typeof vi.fn>).mockResolvedValue({
-        data: { repository: { pullRequests: { nodes: [] } } },
-      });
-      await vi.advanceTimersByTimeAsync(PR_STATUS_SLOW_INTERVAL_MS);
-      await vi.advanceTimersByTimeAsync(0);
     }
 
     it("drops the state on merge", async () => {
-      await pollUntilTerminal({
-        url: "https://github.com/owner/repo/pull/42",
-        number: 42, base: "main", title: "Add feature", body: "x",
-        state: "closed" as const, merged_at: "2026-05-19T12:00:00Z",
-        merge_commit_sha: "abc123", additions: 100, deletions: 20,
-      });
+      await pollUntilTerminal(restPr({ merge_commit_sha: "abc123" }));
 
       expect(poller.getStatus("s1")?.prState).toBe("merged");
       expect(poller.getAutoMergeState("s1")).toBeUndefined();
     });
 
     it("drops the state on close-without-merge", async () => {
-      await pollUntilTerminal({
-        url: "https://github.com/owner/repo/pull/42",
-        number: 42, base: "main", title: "Add feature", body: "x",
-        state: "closed" as const, merged_at: null, merge_commit_sha: null,
-        additions: 100, deletions: 20,
-      });
+      await pollUntilTerminal(restPr({ merged_at: null, merge_commit_sha: null }));
 
       expect(poller.getStatus("s1")?.prState).toBe("closed");
       expect(poller.getAutoMergeState("s1")).toBeUndefined();
@@ -2117,37 +1769,7 @@ describe("PrStatusPoller", () => {
   });
 
   it("does NOT promote to merged when REST verify reports the PR is still open (rate-limit poisoning)", async () => {
-    const withPr = {
-      data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
-    };
-    const stillOpenRestResult = {
-      url: "https://github.com/owner/repo/pull/42",
-      number: 42,
-      base: "main",
-      title: "Add feature",
-      body: "",
-      state: "open" as const,
-      merged_at: null,
-      additions: 100,
-      deletions: 20,
-    };
-    githubAuth = makeGitHubAuth(withPr, stillOpenRestResult);
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
-    sseBroadcast.mockClear();
-
-    (githubAuth.graphqlQuery as ReturnType<typeof vi.fn>).mockResolvedValue({
-      data: { repository: { pullRequests: { nodes: [] } } },
-    });
-
-    await vi.advanceTimersByTimeAsync(PR_STATUS_SLOW_INTERVAL_MS);
-    await vi.advanceTimersByTimeAsync(0);
+    await openThenVanish(restPr({ state: "open", merged_at: null }), {}, () => sseBroadcast.mockClear());
 
     expect(githubAuth.findPullRequestAnyState).toHaveBeenCalledTimes(1);
     const promotedToMerged = sseBroadcast.mock.calls.some(([, payload]) => {
@@ -2172,15 +1794,7 @@ describe("PrStatusPoller", () => {
       additions: 0,
       deletions: 0,
     };
-    githubAuth = makeGitHubAuth(withoutPr, stillOpenRestResult);
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
+    await startPoller(withoutPr, stillOpenRestResult);
     await vi.advanceTimersByTimeAsync(0);
     expect(githubAuth.findPullRequestAnyState).toHaveBeenCalledTimes(1);
 
@@ -2204,15 +1818,7 @@ describe("PrStatusPoller", () => {
       additions: 42,
       deletions: 3,
     };
-    githubAuth = makeGitHubAuth(withoutPr, freshlyCreatedPr);
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
+    await startPoller(withoutPr, freshlyCreatedPr);
     await vi.advanceTimersByTimeAsync(0);
 
     expect(sessionManager.setPrStatus).toHaveBeenCalledWith(
@@ -2301,15 +1907,7 @@ describe("PrStatusPoller", () => {
       const graphqlResult = {
         data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
       };
-      githubAuth = makeGitHubAuth(graphqlResult);
-      sessionManager = makeSessionManager([
-        { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-      ]);
-
-      poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
-      poller.trackSession("s1", "https://github.com/owner/repo");
-
-      await vi.advanceTimersByTimeAsync(0);
+      await startPoller(graphqlResult);
 
       expect(sessionManager.setPrStatus).toHaveBeenCalledWith(
         "s1",
@@ -2317,69 +1915,46 @@ describe("PrStatusPoller", () => {
       );
     });
 
-    it("loadPersisted seeds lastKnown so archived sessions appear in getStatusesFor", () => {
-      const persisted = [
-        {
-          sessionId: "archived-1",
-          prNumber: 7,
-          prUrl: "https://github.com/o/r/pull/7",
-          prTitle: "Old work",
-          prState: "merged" as const,
-          baseBranch: "main",
-          headBranch: "shipit/old",
-          insertions: 5,
-          deletions: 1,
-          checks: { state: "success" as const, total: 1, passed: 1, failed: 0, pending: 0 },
-          mergeable: "unknown" as const,
-          autoMergeEnabled: false,
-        },
-      ];
-      githubAuth = makeGitHubAuth();
-      sessionManager = {
-        list: () => [],
-        get: () => undefined,
-        setPrStatus: vi.fn(),
-        getAllPrStatuses: vi.fn().mockReturnValue(persisted),
-        listManagedAutoMerges: () => [],
-      } as unknown as SessionManager;
+    /** An older snapshot: it has no `prBody` and no `reviewDecision`. */
+    function persistedSummary(overrides: Record<string, unknown>) {
+      return {
+        sessionId: "s1",
+        prNumber: 7,
+        prUrl: "u",
+        prTitle: "t",
+        prState: "open",
+        baseBranch: "main",
+        headBranch: "h",
+        insertions: 0,
+        deletions: 0,
+        checks: { state: "success", total: 1, passed: 1, failed: 0, pending: 0 },
+        mergeable: "unknown",
+        autoMergeEnabled: false,
+        ...overrides,
+      } as unknown as PrStatusSummary;
+    }
 
+    function loadPersistedPoller(summary: PrStatusSummary) {
+      githubAuth = makeGitHubAuth();
+      sessionManager = makeSessionManager([]);
+      vi.mocked(sessionManager.getAllPrStatuses).mockReturnValue([summary]);
       poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
       poller.loadPersisted();
+    }
+
+    it("loadPersisted seeds lastKnown so archived sessions appear in getStatusesFor", () => {
+      loadPersistedPoller(persistedSummary({ sessionId: "archived-1", prState: "merged" }));
 
       const all = poller.getStatusesFor(["archived-1"]);
       expect(all).toHaveLength(1);
       expect(all[0]).toMatchObject({ sessionId: "archived-1", prState: "merged" });
+      expect(sessionManager.setManagedAutoMerge).not.toHaveBeenCalled();
     });
 
     it.each(["merged", "closed"] as const)(
       "never attaches auto-merge state onto a %s summary",
       (prState) => {
-        const persisted = [{
-          sessionId: "s1",
-          prNumber: 7,
-          prUrl: "u",
-          prTitle: "t",
-          prState,
-          baseBranch: "main",
-          headBranch: "h",
-          insertions: 0,
-          deletions: 0,
-          checks: { state: "success" as const, total: 1, passed: 1, failed: 0, pending: 0 },
-          mergeable: "unknown" as const,
-          autoMergeEnabled: false,
-        }];
-        githubAuth = makeGitHubAuth();
-        sessionManager = {
-          list: () => [],
-          get: () => undefined,
-          setPrStatus: vi.fn(),
-          getAllPrStatuses: vi.fn().mockReturnValue(persisted),
-          setManagedAutoMerge: vi.fn(),
-          listManagedAutoMerges: () => [],
-        } as unknown as SessionManager;
-
-        poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
-        poller.loadPersisted();
+        loadPersistedPoller(persistedSummary({ prState }));
         poller.setAutoMergeEnabled("s1", true);
         poller.setAutoMergeManaged("s1", true, { prNumber: 7 });
 
@@ -2389,69 +1964,23 @@ describe("PrStatusPoller", () => {
     );
 
     it("attaches auto-merge state onto an open summary", () => {
-      const persisted = [{
-        sessionId: "s1",
-        prNumber: 7,
-        prUrl: "u",
-        prTitle: "t",
-        prState: "open" as const,
-        baseBranch: "main",
-        headBranch: "h",
-        insertions: 0,
-        deletions: 0,
-        checks: { state: "success" as const, total: 1, passed: 1, failed: 0, pending: 0 },
-        mergeable: "unknown" as const,
-        autoMergeEnabled: false,
-      }];
-      githubAuth = makeGitHubAuth();
-      sessionManager = {
-        list: () => [],
-        get: () => undefined,
-        setPrStatus: vi.fn(),
-        getAllPrStatuses: vi.fn().mockReturnValue(persisted),
-        setManagedAutoMerge: vi.fn(),
-        listManagedAutoMerges: () => [],
-      } as unknown as SessionManager;
-
-      poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
-      poller.loadPersisted();
+      loadPersistedPoller(persistedSummary({ prState: "open" }));
       poller.setAutoMergeEnabled("s1", true);
 
       expect(poller.getStatusesFor(["s1"])[0].autoMerge?.enabled).toBe(true);
     });
 
     it("loadPersisted strips runtime-only autoFix/autoMerge fields", () => {
-      const persistedWithRuntime = [{
-        sessionId: "s1",
-        prNumber: 1,
-        prUrl: "u",
-        prTitle: "t",
-        prState: "open" as const,
-        baseBranch: "main",
-        headBranch: "h",
-        insertions: 0,
-        deletions: 0,
-        checks: { state: "none" as const, total: 0, passed: 0, failed: 0, pending: 0 },
-        mergeable: "unknown" as const,
-        autoMergeEnabled: false,
-        autoFix: { enabled: true, status: "running" as const, attemptCount: 1, maxAttempts: 3 },
-        autoMerge: { enabled: true, mergeMethod: "squash" as const },
-      }];
-      githubAuth = makeGitHubAuth();
-      sessionManager = {
-        list: () => [],
-        get: () => undefined,
-        setPrStatus: vi.fn(),
-        getAllPrStatuses: vi.fn().mockReturnValue(persistedWithRuntime),
-        listManagedAutoMerges: () => [],
-      } as unknown as SessionManager;
-
-      poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
-      poller.loadPersisted();
+      loadPersistedPoller(persistedSummary({
+        checks: { state: "none", total: 0, passed: 0, failed: 0, pending: 0 },
+        autoFix: { enabled: true, status: "running", attemptCount: 1, maxAttempts: 3 },
+        autoMerge: { enabled: true, mergeMethod: "squash" },
+      }));
 
       const all = poller.getStatusesFor(["s1"]);
       expect(all[0].autoFix).toBeUndefined();
       expect(all[0].autoMerge).toBeUndefined();
+      expect(sessionManager.setManagedAutoMerge).not.toHaveBeenCalled();
     });
 
     it("clearPersisted broadcasts a removal and clears from SessionManager", () => {
@@ -2473,15 +2002,7 @@ describe("PrStatusPoller", () => {
     const graphqlResult = {
       data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
     };
-    githubAuth = makeGitHubAuth(graphqlResult);
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
+    await startPoller(graphqlResult);
 
     const statuses = poller.getStatusesFor(["s1", "unknown"]);
     expect(statuses).toHaveLength(1);
@@ -2492,15 +2013,7 @@ describe("PrStatusPoller", () => {
     const graphqlResult = {
       data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
     };
-    githubAuth = makeGitHubAuth(graphqlResult);
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
+    await startPoller(graphqlResult);
     expect(githubAuth.graphqlQuery).toHaveBeenCalledTimes(1);
 
     poller.untrackSession("s1");
@@ -2527,25 +2040,11 @@ describe("PrStatusPoller", () => {
 
 describe("parsePrNode — failedChecks details", () => {
   it("populates failedChecks array from failing CheckRun nodes", () => {
-    const node = makeGraphQLPrNode({
-      commits: {
-        nodes: [{
-          commit: {
-            oid: "abc123",
-            statusCheckRollup: {
-              state: "FAILURE",
-              contexts: {
-                nodes: [
-                  { databaseId: 1, name: "test", status: "COMPLETED", conclusion: "FAILURE", title: "3 tests failed", detailsUrl: "https://example.com" },
-                  { databaseId: 2, name: "lint", status: "COMPLETED", conclusion: "SUCCESS", title: "OK" },
-                  { databaseId: 3, name: "build", status: "COMPLETED", conclusion: "CANCELLED", title: null },
-                ],
-              },
-            },
-          },
-        }],
-      },
-    });
+    const node = nodeWithChecks("FAILURE", [
+      { databaseId: 1, name: "test", status: "COMPLETED", conclusion: "FAILURE", title: "3 tests failed", detailsUrl: "https://example.com" },
+      { databaseId: 2, name: "lint", status: "COMPLETED", conclusion: "SUCCESS", title: "OK" },
+      { databaseId: 3, name: "build", status: "COMPLETED", conclusion: "CANCELLED", title: null },
+    ], { oid: "abc123" });
 
     const result = parsePrNode(node as never, "session-1");
     expect(result.checks.failedChecks).toEqual([
@@ -2561,23 +2060,7 @@ describe("parsePrNode — failedChecks details", () => {
   });
 
   it("includes StatusContext failures in failedChecks", () => {
-    const node = makeGraphQLPrNode({
-      commits: {
-        nodes: [{
-          commit: {
-            oid: "abc123",
-            statusCheckRollup: {
-              state: "FAILURE",
-              contexts: {
-                nodes: [
-                  { context: "ci/circleci", state: "FAILURE" },
-                ],
-              },
-            },
-          },
-        }],
-      },
-    });
+    const node = nodeWithChecks("FAILURE", [{ context: "ci/circleci", state: "FAILURE" }], { oid: "abc123" });
 
     const result = parsePrNode(node as never, "session-1");
     expect(result.checks.failedChecks).toEqual([
@@ -2611,25 +2094,11 @@ describe("extractBaseSha", () => {
 
 describe("extractFailedCheckRuns", () => {
   it("extracts failed check runs with databaseId", () => {
-    const node = makeGraphQLPrNode({
-      commits: {
-        nodes: [{
-          commit: {
-            oid: "abc",
-            statusCheckRollup: {
-              state: "FAILURE",
-              contexts: {
-                nodes: [
-                  { databaseId: 101, name: "test", status: "COMPLETED", conclusion: "FAILURE", title: "3 tests failed" },
-                  { databaseId: 102, name: "lint", status: "COMPLETED", conclusion: "SUCCESS", title: "OK" },
-                  { databaseId: 103, name: "build", status: "COMPLETED", conclusion: "TIMED_OUT", title: null },
-                ],
-              },
-            },
-          },
-        }],
-      },
-    });
+    const node = nodeWithChecks("FAILURE", [
+      { databaseId: 101, name: "test", status: "COMPLETED", conclusion: "FAILURE", title: "3 tests failed" },
+      { databaseId: 102, name: "lint", status: "COMPLETED", conclusion: "SUCCESS", title: "OK" },
+      { databaseId: 103, name: "build", status: "COMPLETED", conclusion: "TIMED_OUT", title: null },
+    ], { oid: "abc" });
 
     const result = extractFailedCheckRuns(node as never);
     expect(result).toEqual([
@@ -2646,63 +2115,21 @@ describe("extractFailedCheckRuns", () => {
 
 describe("PrStatusPoller — auto-fix state", () => {
   function makeFailingNode() {
-    return makeGraphQLPrNode({
-      commits: {
-        nodes: [{
-          commit: {
-            oid: "sha-fail",
-            statusCheckRollup: {
-              state: "FAILURE",
-              contexts: {
-                nodes: [
-                  { databaseId: 1, name: "test", status: "COMPLETED", conclusion: "FAILURE", title: "3 tests failed", detailsUrl: "https://example.com" },
-                ],
-              },
-            },
-          },
-        }],
-      },
-    });
+    return nodeWithChecks("FAILURE", [
+      { databaseId: 1, name: "test", status: "COMPLETED", conclusion: "FAILURE", title: "3 tests failed", detailsUrl: "https://example.com" },
+    ], { oid: "sha-fail" });
   }
 
   function makePassingNode() {
-    return makeGraphQLPrNode({
-      commits: {
-        nodes: [{
-          commit: {
-            oid: "sha-fail",
-            statusCheckRollup: {
-              state: "SUCCESS",
-              contexts: {
-                nodes: [
-                  { databaseId: 1, name: "test", status: "COMPLETED", conclusion: "SUCCESS", title: "all good", detailsUrl: "https://example.com" },
-                ],
-              },
-            },
-          },
-        }],
-      },
-    });
+    return nodeWithChecks("SUCCESS", [
+      { databaseId: 1, name: "test", status: "COMPLETED", conclusion: "SUCCESS", title: "all good", detailsUrl: "https://example.com" },
+    ], { oid: "sha-fail" });
   }
 
   function makePendingNode() {
-    return makeGraphQLPrNode({
-      commits: {
-        nodes: [{
-          commit: {
-            oid: "sha-fail",
-            statusCheckRollup: {
-              state: "PENDING",
-              contexts: {
-                nodes: [
-                  { databaseId: 2, name: "test", status: "IN_PROGRESS", conclusion: null, title: null, detailsUrl: "https://example.com" },
-                ],
-              },
-            },
-          },
-        }],
-      },
-    });
+    return nodeWithChecks("PENDING", [
+      { databaseId: 2, name: "test", status: "IN_PROGRESS", conclusion: null, title: null, detailsUrl: "https://example.com" },
+    ], { oid: "sha-fail" });
   }
 
   function makeRunningAutoFixPoller() {
@@ -3051,6 +2478,8 @@ describe("PrStatusPoller — turn-admission merge probe", () => {
 });
 
 describe("PrStatusPoller — workflow-aware CI state", () => {
+  let poller: PrStatusPoller | undefined;
+
   beforeEach(() => {
     vi.useFakeTimers();
     mockLoadWorkflows.mockReset();
@@ -3058,34 +2487,37 @@ describe("PrStatusPoller — workflow-aware CI state", () => {
   });
 
   afterEach(() => {
+    poller?.destroy();
+    poller = undefined;
     vi.useRealTimers();
   });
+
+  // Tracking a session loads its workflows at once, so set mockLoadWorkflows first.
+  async function startPoller(...nodes: unknown[]) {
+    const githubAuth = makeGitHubAuth({
+      data: { repository: { pullRequests: { nodes } } },
+    });
+    const sseBroadcast = vi.fn();
+    poller = new PrStatusPoller({
+      githubAuth,
+      sessionManager: makeSessionManager([
+        { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
+      ]),
+      sseBroadcast,
+      getSharedRepoDir: () => "/repos/owner/repo",
+    });
+    poller.trackSession("s1", "https://github.com/owner/repo");
+    await vi.advanceTimersByTimeAsync(0);
+    return { githubAuth, sseBroadcast };
+  }
 
   it("overrides checks.state to 'pending' when repo has workflow files and no checks reported", async () => {
     const noCiNode = makeGraphQLPrNode({
       commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
     });
-    const graphqlResult = {
-      data: { repository: { pullRequests: { nodes: [noCiNode] } } },
-    };
-
-    const githubAuth = makeGitHubAuth(graphqlResult);
-    const sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    const sseBroadcast = vi.fn();
-
     mockLoadWorkflows.mockResolvedValue([ALWAYS_APPLIES]);
 
-    const poller = new PrStatusPoller({
-      githubAuth,
-      sessionManager,
-      sseBroadcast,
-      getSharedRepoDir: () => "/repos/owner/repo",
-    });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
+    const { sseBroadcast } = await startPoller(noCiNode);
 
     expect(sseBroadcast).toHaveBeenCalledWith("pr_status", expect.objectContaining({
       updates: [expect.objectContaining({
@@ -3093,33 +2525,13 @@ describe("PrStatusPoller — workflow-aware CI state", () => {
         checks: expect.objectContaining({ state: "pending", total: 0 }),
       })],
     }));
-
-    poller.destroy();
   });
 
   it("keeps checks.state as 'none' when repo has no workflow files", async () => {
     const noCiNode = makeGraphQLPrNode({
       commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
     });
-    const graphqlResult = {
-      data: { repository: { pullRequests: { nodes: [noCiNode] } } },
-    };
-
-    const githubAuth = makeGitHubAuth(graphqlResult);
-    const sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    const sseBroadcast = vi.fn();
-
-    const poller = new PrStatusPoller({
-      githubAuth,
-      sessionManager,
-      sseBroadcast,
-      getSharedRepoDir: () => "/repos/owner/repo",
-    });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
+    const { sseBroadcast } = await startPoller(noCiNode);
 
     expect(sseBroadcast).toHaveBeenCalledWith("pr_status", expect.objectContaining({
       updates: [expect.objectContaining({
@@ -3127,40 +2539,18 @@ describe("PrStatusPoller — workflow-aware CI state", () => {
         checks: expect.objectContaining({ state: "none", total: 0 }),
       })],
     }));
-
-    poller.destroy();
   });
 
   it("does not override when checks already reported", async () => {
-    const graphqlResult = {
-      data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
-    };
-
-    const githubAuth = makeGitHubAuth(graphqlResult);
-    const sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    const sseBroadcast = vi.fn();
-
     mockLoadWorkflows.mockResolvedValue([ALWAYS_APPLIES]);
 
-    const poller = new PrStatusPoller({
-      githubAuth,
-      sessionManager,
-      sseBroadcast,
-      getSharedRepoDir: () => "/repos/owner/repo",
-    });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
+    const { sseBroadcast } = await startPoller(makeGraphQLPrNode());
 
     expect(sseBroadcast).toHaveBeenCalledWith("pr_status", expect.objectContaining({
       updates: [expect.objectContaining({
         checks: expect.objectContaining({ state: "success" }),
       })],
     }));
-
-    poller.destroy();
   });
 
   it("skips grace immediately when no workflow's filters match the PR's changed files (docs-only PR case)", async () => {
@@ -3168,16 +2558,6 @@ describe("PrStatusPoller — workflow-aware CI state", () => {
       commits: { nodes: [{ commit: { oid: "sha-1", statusCheckRollup: null } }] },
       files: { nodes: [{ path: "README.md" }, { path: "docs/intro.md" }] },
     });
-    const graphqlResult = {
-      data: { repository: { pullRequests: { nodes: [noCiNode] } } },
-    };
-
-    const githubAuth = makeGitHubAuth(graphqlResult);
-    const sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    const sseBroadcast = vi.fn();
-
     mockLoadWorkflows.mockResolvedValue([
       {
         unparseable: false,
@@ -3192,15 +2572,7 @@ describe("PrStatusPoller — workflow-aware CI state", () => {
       },
     ]);
 
-    const poller = new PrStatusPoller({
-      githubAuth,
-      sessionManager,
-      sseBroadcast,
-      getSharedRepoDir: () => "/repos/owner/repo",
-    });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
+    const { sseBroadcast } = await startPoller(noCiNode);
 
     expect(sseBroadcast).toHaveBeenCalledWith("pr_status", expect.objectContaining({
       updates: [expect.objectContaining({
@@ -3208,8 +2580,6 @@ describe("PrStatusPoller — workflow-aware CI state", () => {
         checks: expect.objectContaining({ state: "none" }),
       })],
     }));
-
-    poller.destroy();
   });
 
   it("still forces pending when at least one workflow's filters match the PR's changed files", async () => {
@@ -3217,16 +2587,6 @@ describe("PrStatusPoller — workflow-aware CI state", () => {
       commits: { nodes: [{ commit: { oid: "sha-1", statusCheckRollup: null } }] },
       files: { nodes: [{ path: "README.md" }, { path: "src/index.ts" }] },
     });
-    const graphqlResult = {
-      data: { repository: { pullRequests: { nodes: [noCiNode] } } },
-    };
-
-    const githubAuth = makeGitHubAuth(graphqlResult);
-    const sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    const sseBroadcast = vi.fn();
-
     mockLoadWorkflows.mockResolvedValue([
       {
         unparseable: false,
@@ -3241,15 +2601,7 @@ describe("PrStatusPoller — workflow-aware CI state", () => {
       },
     ]);
 
-    const poller = new PrStatusPoller({
-      githubAuth,
-      sessionManager,
-      sseBroadcast,
-      getSharedRepoDir: () => "/repos/owner/repo",
-    });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
+    const { sseBroadcast } = await startPoller(noCiNode);
 
     expect(sseBroadcast).toHaveBeenCalledWith("pr_status", expect.objectContaining({
       updates: [expect.objectContaining({
@@ -3257,8 +2609,6 @@ describe("PrStatusPoller — workflow-aware CI state", () => {
         checks: expect.objectContaining({ state: "pending" }),
       })],
     }));
-
-    poller.destroy();
   });
 
   it("skips grace when the repo's only workflow has no PR-relevant trigger (nikzlabs/shipit#1730)", async () => {
@@ -3266,31 +2616,13 @@ describe("PrStatusPoller — workflow-aware CI state", () => {
       commits: { nodes: [{ commit: { oid: "sha-1", statusCheckRollup: null } }] },
       files: { nodes: [{ path: "src/index.ts" }] },
     });
-    const graphqlResult = {
-      data: { repository: { pullRequests: { nodes: [noCiNode] } } },
-    };
-
-    const githubAuth = makeGitHubAuth(graphqlResult);
-    const sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    const sseBroadcast = vi.fn();
-
     mockLoadWorkflows.mockResolvedValue([
       workflowLoader.parseWorkflowContent(
         "on:\n  workflow_dispatch:\n  push:\n    branches:\n      - deploy\njobs: {}\n",
       ),
     ]);
 
-    const poller = new PrStatusPoller({
-      githubAuth,
-      sessionManager,
-      sseBroadcast,
-      getSharedRepoDir: () => "/repos/owner/repo",
-    });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
+    const { sseBroadcast } = await startPoller(noCiNode);
 
     expect(sseBroadcast).toHaveBeenCalledWith("pr_status", expect.objectContaining({
       updates: [expect.objectContaining({
@@ -3298,43 +2630,21 @@ describe("PrStatusPoller — workflow-aware CI state", () => {
         checks: expect.objectContaining({ state: "none", total: 0 }),
       })],
     }));
-
-    poller.destroy();
   });
 
   it("publishes a grace deadline alongside a forced-pending state", async () => {
     const noCiNode = makeGraphQLPrNode({
       commits: { nodes: [{ commit: { oid: "sha-1", statusCheckRollup: null } }] },
     });
-    const graphqlResult = {
-      data: { repository: { pullRequests: { nodes: [noCiNode] } } },
-    };
-
-    const githubAuth = makeGitHubAuth(graphqlResult);
-    const sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    const sseBroadcast = vi.fn();
-
     mockLoadWorkflows.mockResolvedValue([ALWAYS_APPLIES]);
 
-    const poller = new PrStatusPoller({
-      githubAuth,
-      sessionManager,
-      sseBroadcast,
-      getSharedRepoDir: () => "/repos/owner/repo",
-    });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
+    const { sseBroadcast } = await startPoller(noCiNode);
 
     const update = sseBroadcast.mock.calls
       .flatMap((call) => (call[1] as { updates?: PrStatusSummary[] }).updates ?? [])
       .find((u) => u.sessionId === "s1");
     expect(update?.checks.state).toBe("pending");
     expect(update?.checks.graceUntil).toBe(Date.now() + NO_CHECKS_GRACE_MS);
-
-    poller.destroy();
   });
 
   it("applies the grace to a REST-found open PR on a transferred repository", async () => {
@@ -3373,27 +2683,9 @@ describe("PrStatusPoller — workflow-aware CI state", () => {
     const noCiNode = makeGraphQLPrNode({
       commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
     });
-    const graphqlResult = {
-      data: { repository: { pullRequests: { nodes: [noCiNode] } } },
-    };
-
-    const githubAuth = makeGitHubAuth(graphqlResult);
-    const sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    const sseBroadcast = vi.fn();
-
     mockLoadWorkflows.mockResolvedValueOnce(null);
 
-    const poller = new PrStatusPoller({
-      githubAuth,
-      sessionManager,
-      sseBroadcast,
-      getSharedRepoDir: () => "/repos/owner/repo",
-    });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
+    const { sseBroadcast } = await startPoller(noCiNode);
 
     expect(sseBroadcast).toHaveBeenCalledWith("pr_status", expect.objectContaining({
       updates: [expect.objectContaining({
@@ -3413,8 +2705,6 @@ describe("PrStatusPoller — workflow-aware CI state", () => {
         checks: expect.objectContaining({ state: "pending" }),
       })],
     }));
-
-    poller.destroy();
   });
 
   it("treats 'none' as 'pending' when another PR in the same repo has observed checks (external CI)", async () => {
@@ -3423,41 +2713,12 @@ describe("PrStatusPoller — workflow-aware CI state", () => {
       headRefName: "shipit/abc-feature",
       commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
     });
-    const otherPrWithChecks = makeGraphQLPrNode({
+    const otherPrWithChecks = {
+      ...nodeWithChecks("SUCCESS", [{ name: "vercel", status: "COMPLETED", conclusion: "SUCCESS" }]),
       number: 99,
       headRefName: "other-branch",
-      commits: {
-        nodes: [{
-          commit: {
-            statusCheckRollup: {
-              state: "SUCCESS",
-              contexts: {
-                nodes: [{ name: "vercel", status: "COMPLETED", conclusion: "SUCCESS" }],
-              },
-            },
-          },
-        }],
-      },
-    });
-    const graphqlResult = {
-      data: { repository: { pullRequests: { nodes: [newPrNoChecks, otherPrWithChecks] } } },
     };
-
-    const githubAuth = makeGitHubAuth(graphqlResult);
-    const sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    const sseBroadcast = vi.fn();
-
-    const poller = new PrStatusPoller({
-      githubAuth,
-      sessionManager,
-      sseBroadcast,
-      getSharedRepoDir: () => "/repos/owner/repo",
-    });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
+    const { sseBroadcast } = await startPoller(newPrNoChecks, otherPrWithChecks);
 
     expect(sseBroadcast).toHaveBeenCalledWith("pr_status", expect.objectContaining({
       updates: [expect.objectContaining({
@@ -3465,33 +2726,13 @@ describe("PrStatusPoller — workflow-aware CI state", () => {
         checks: expect.objectContaining({ state: "pending" }),
       })],
     }));
-
-    poller.destroy();
   });
 
   it("keeps 'none' for repos that genuinely run no CI (no workflows, no observed checks anywhere)", async () => {
     const noCiNode = makeGraphQLPrNode({
       commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
     });
-    const graphqlResult = {
-      data: { repository: { pullRequests: { nodes: [noCiNode] } } },
-    };
-
-    const githubAuth = makeGitHubAuth(graphqlResult);
-    const sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    const sseBroadcast = vi.fn();
-
-    const poller = new PrStatusPoller({
-      githubAuth,
-      sessionManager,
-      sseBroadcast,
-      getSharedRepoDir: () => "/repos/owner/repo",
-    });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
+    const { sseBroadcast } = await startPoller(noCiNode);
 
     expect(sseBroadcast).toHaveBeenCalledWith("pr_status", expect.objectContaining({
       updates: [expect.objectContaining({
@@ -3499,35 +2740,15 @@ describe("PrStatusPoller — workflow-aware CI state", () => {
         checks: expect.objectContaining({ state: "none" }),
       })],
     }));
-
-    poller.destroy();
   });
 
   it("reverts pending → none after grace window when GitHub never registers checks (paths-filter no-op)", async () => {
     const noCiNode = makeGraphQLPrNode({
       commits: { nodes: [{ commit: { oid: "sha-1", statusCheckRollup: null } }] },
     });
-    const graphqlResult = {
-      data: { repository: { pullRequests: { nodes: [noCiNode] } } },
-    };
-
-    const githubAuth = makeGitHubAuth(graphqlResult);
-    const sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    const sseBroadcast = vi.fn();
-
     mockLoadWorkflows.mockResolvedValue([ALWAYS_APPLIES]);
 
-    const poller = new PrStatusPoller({
-      githubAuth,
-      sessionManager,
-      sseBroadcast,
-      getSharedRepoDir: () => "/repos/owner/repo",
-    });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
+    const { sseBroadcast } = await startPoller(noCiNode);
     expect(sseBroadcast).toHaveBeenCalledWith("pr_status", expect.objectContaining({
       updates: [expect.objectContaining({
         sessionId: "s1",
@@ -3544,8 +2765,6 @@ describe("PrStatusPoller — workflow-aware CI state", () => {
       return updates?.some((u) => u.checks?.state === "none");
     });
     expect(noneCall, "expected a broadcast flipping state to none after grace").toBeDefined();
-
-    poller.destroy();
   });
 
   it("resets grace window when head SHA changes (new push gives GitHub fresh time)", async () => {
@@ -3553,25 +2772,9 @@ describe("PrStatusPoller — workflow-aware CI state", () => {
       commits: { nodes: [{ commit: { oid: "sha-1", statusCheckRollup: null } }] },
     });
 
-    const githubAuth = makeGitHubAuth({
-      data: { repository: { pullRequests: { nodes: [sha1Node] } } },
-    });
-    const sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    const sseBroadcast = vi.fn();
-
     mockLoadWorkflows.mockResolvedValue([ALWAYS_APPLIES]);
 
-    const poller = new PrStatusPoller({
-      githubAuth,
-      sessionManager,
-      sseBroadcast,
-      getSharedRepoDir: () => "/repos/owner/repo",
-    });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
+    const { githubAuth, sseBroadcast } = await startPoller(sha1Node);
 
     await vi.advanceTimersByTimeAsync(10_000);
     const sha2Node = makeGraphQLPrNode({
@@ -3599,65 +2802,23 @@ describe("PrStatusPoller — workflow-aware CI state", () => {
       return updates?.some((u) => u.checks?.state === "none");
     });
     expect(flippedNow).toBe(true);
-
-    poller.destroy();
   });
 
   it("clears grace tracker when checks finally arrive — normal pending/success flow resumes", async () => {
     const noCiNode = makeGraphQLPrNode({
       commits: { nodes: [{ commit: { oid: "sha-1", statusCheckRollup: null } }] },
     });
-    const githubAuth = makeGitHubAuth({
-      data: { repository: { pullRequests: { nodes: [noCiNode] } } },
-    });
-    const sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    const sseBroadcast = vi.fn();
-
     mockLoadWorkflows.mockResolvedValue([ALWAYS_APPLIES]);
 
-    const poller = new PrStatusPoller({
-      githubAuth,
-      sessionManager,
-      sseBroadcast,
-      getSharedRepoDir: () => "/repos/owner/repo",
-    });
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
-    const pendingNode = makeGraphQLPrNode({
-      commits: {
-        nodes: [{
-          commit: {
-            oid: "sha-1",
-            statusCheckRollup: {
-              state: "PENDING",
-              contexts: { nodes: [{ name: "test", status: "IN_PROGRESS", conclusion: null }] },
-            },
-          },
-        }],
-      },
-    });
+    const { githubAuth, sseBroadcast } = await startPoller(noCiNode);
+    const pendingNode = nodeWithChecks("PENDING", [{ name: "test", status: "IN_PROGRESS", conclusion: null }], { oid: "sha-1" });
     (githubAuth.graphqlQuery as ReturnType<typeof vi.fn>).mockResolvedValue({
       data: { repository: { pullRequests: { nodes: [pendingNode] } } },
     });
 
     await vi.advanceTimersByTimeAsync(PR_STATUS_POLL_INTERVAL_MS);
 
-    const successNode = makeGraphQLPrNode({
-      commits: {
-        nodes: [{
-          commit: {
-            oid: "sha-1",
-            statusCheckRollup: {
-              state: "SUCCESS",
-              contexts: { nodes: [{ name: "test", status: "COMPLETED", conclusion: "SUCCESS" }] },
-            },
-          },
-        }],
-      },
-    });
+    const successNode = nodeWithChecks("SUCCESS", [{ name: "test", status: "COMPLETED", conclusion: "SUCCESS" }], { oid: "sha-1" });
     (githubAuth.graphqlQuery as ReturnType<typeof vi.fn>).mockResolvedValue({
       data: { repository: { pullRequests: { nodes: [successNode] } } },
     });
@@ -3670,8 +2831,6 @@ describe("PrStatusPoller — workflow-aware CI state", () => {
       return updates?.some((u) => u.checks?.state === "success");
     });
     expect(sawSuccess).toBe(true);
-
-    poller.destroy();
   });
 });
 

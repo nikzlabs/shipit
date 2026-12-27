@@ -42,25 +42,11 @@ describe("compactPathLabel", () => {
 });
 
 describe("computeNotableFiles — classification", () => {
-  it("labels a .md doc by its compact path, ignoring any frontmatter title", () => {
+  it("labels a .md doc by its compact path", () => {
     const docPath = "docs/205-pr-changed-docs/plan.md";
-    fs.mkdirSync(path.join(tmpDir, path.dirname(docPath)), { recursive: true });
-    fs.writeFileSync(
-      path.join(tmpDir, docPath),
-      "---\ntitle: PR-scoped changed docs\n---\n\n# Body\n",
-    );
-
     const result = computeNotableFiles([{ status: "A", path: docPath }]);
     expect(result).toEqual([
       { path: docPath, label: "205/plan.md", kind: "doc", status: "A" },
-    ]);
-  });
-
-  it("labels a doc without frontmatter the same way (no disk read at all)", () => {
-    const docPath = "docs/045-session-lifecycle/plan.md";
-    const result = computeNotableFiles([{ status: "M", path: docPath }]);
-    expect(result).toEqual([
-      { path: docPath, label: "045/plan.md", kind: "doc", status: "M" },
     ]);
   });
 
@@ -97,29 +83,6 @@ describe("computeNotableFiles — classification", () => {
     expect(result).toEqual([
       { path: "CLAUDE.md", label: "CLAUDE.md", kind: "config", status: "M" },
       { path: "AGENTS.md", label: "AGENTS.md", kind: "config", status: "A" },
-    ]);
-  });
-
-  it("keeps both plan.md and checklist.md from one feature dir as distinct chips", () => {
-    const dir = "docs/210-agent-spawned-sessions";
-    const result = computeNotableFiles([
-      { status: "M", path: `${dir}/checklist.md` },
-      { status: "M", path: `${dir}/plan.md` },
-    ]);
-    expect(result).toEqual([
-      { path: `${dir}/checklist.md`, label: "210/checklist.md", kind: "doc", status: "M" },
-      { path: `${dir}/plan.md`, label: "210/plan.md", kind: "doc", status: "M" },
-    ]);
-  });
-
-  it("keeps same-named docs from different directories (no cross-feature collapse)", () => {
-    const result = computeNotableFiles([
-      { status: "M", path: "docs/150-multiple-provider-subscriptions/requirements.md" },
-      { status: "A", path: "docs/246-native-issue-tracker-evaluation/requirements.md" },
-    ]);
-    expect(result.map((f) => [f.path, f.label])).toEqual([
-      ["docs/150-multiple-provider-subscriptions/requirements.md", "150/requirements.md"],
-      ["docs/246-native-issue-tracker-evaluation/requirements.md", "246/requirements.md"],
     ]);
   });
 

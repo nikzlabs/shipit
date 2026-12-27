@@ -82,6 +82,7 @@ const ROUTING: ServiceRouting = {
 interface Harness {
   adapter: Opencode2Adapter;
   events: AgentEvent[];
+  authRequests: () => number;
   spawns: { args: string[]; opts: SpawnOptions; child: FakeChild }[];
   server: () => FakeChild;
   client: () => FakeChild;
@@ -156,12 +157,14 @@ function makeAdapter(opts: { mcp?: boolean; messages?: unknown; holdCompaction?:
   }
   const events: AgentEvent[] = [];
   adapter.on("event", (e) => events.push(e));
+  let auths = 0;
+  adapter.on("auth_required", () => { auths++; });
   const pick = (verb: string) => (): FakeChild => {
     const found = spawns.find((s) => s.args[0] === verb);
     if (!found) throw new Error(`no ${verb} spawn yet`);
     return found.child;
   };
-  return { adapter, events, spawns, server: pick("serve"), client: pick("run"), requests, inbox, serverEvent };
+  return { adapter, events, authRequests: () => auths, spawns, server: pick("serve"), client: pick("run"), requests, inbox, serverEvent };
 }
 
 function start(h: Omit<Harness, "done">, params: AgentRunParams): Harness {
@@ -250,10 +253,10 @@ describe("Opencode2Adapter — per-turn server", () => {
     h.client().emitStdout(TOOL_TURN);
     h.client().emit("close", 0, null);
     await h.done;
-    const toolUse = h.events.flatMap((e) => (e.type === "agent_assistant" ? e.content : [])).find((b) => b.type === "tool_use");
-    const toolResult = h.events.flatMap((e) => (e.type === "agent_tool_result" ? e.content : [])).find((b) => (b as { type?: string }).type === "tool_result");
-    expect(toolUse).toEqual({ type: "tool_use", id: "call_phase0", name: "Bash", input: { command: "echo phase0-tool-ran" } });
-    expect(toolResult).toMatchObject({ tool_use_id: "call_phase0", content: "phase0-tool-ran\n" });
+    const toolUses = h.events.flatMap((e) => (e.type === "agent_assistant" ? e.content : [])).filter((b) => b.type === "tool_use");
+    const toolResults = h.events.flatMap((e) => (e.type === "agent_tool_result" ? e.content : [])).filter((b) => (b as { type?: string }).type === "tool_result");
+    expect(toolUses).toEqual([{ type: "tool_use", id: "call_phase0", name: "Bash", input: { command: "echo phase0-tool-ran" } }]);
+    expect(toolResults).toMatchObject([{ tool_use_id: "call_phase0", content: "phase0-tool-ran\n" }]);
     expect(h.events[0]).toMatchObject({ type: "agent_init", agentId: "opencode2", sessionId: SESSION, model: "deepseek-v4-flash" });
   });
 
@@ -559,16 +562,6 @@ describe("Opencode2Adapter — tool calls shown as they start", () => {
     ]);
     const kinds = h.events.map((e) => e.type).filter((t) => t === "agent_assistant" || t === "agent_tool_result");
     expect(kinds).toEqual(["agent_assistant", "agent_tool_result", "agent_assistant"]);
-  });
-
-  it("still emits both halves for a call whose start it never saw", async () => {
-    const h = start(makeAdapter(), PARAMS);
-    await announce(h);
-    h.client().emitStdout(TOOL_TURN);
-    h.client().emit("close", 0, null);
-    await h.done;
-    expect(toolUses(h).map((b) => (b as { id: string }).id)).toEqual(["call_phase0"]);
-    expect(toolResults(h)).toHaveLength(1);
   });
 
   it("ignores a start that arrives after the call finished", async () => {
@@ -991,18 +984,14 @@ describe("Opencode2Adapter — ChatGPT route", () => {
 
   it("asks for sign-in before spawning anything when no projection exists", () => {
     const h = makeAdapter();
-    let auth = 0;
-    h.adapter.on("auth_required", () => { auth++; });
     h.adapter.run({ ...PARAMS, model: "gpt-6-luna", serviceRouting: ACCOUNT_ROUTING });
-    expect(auth).toBe(1);
+    expect(h.authRequests()).toBe(1);
     expect(h.spawns).toEqual([]);
   });
 
   it("imports the token through the turn's server before the turn, and treats a 401 as a sign-in problem", async () => {
     project();
     const h = start(makeAdapter(), { ...PARAMS, model: "gpt-6-luna", reasoningEffort: "low", serviceRouting: ACCOUNT_ROUTING });
-    let auth = 0;
-    h.adapter.on("auth_required", () => { auth++; });
     await announce(h);
     const verbs = h.spawns.map((s) => s.args.slice(0, 2).join(" "));
     expect(verbs).toEqual(["serve --port", "auth import", "auth switch", "run --format"]);
@@ -1010,10 +999,11 @@ describe("Opencode2Adapter — ChatGPT route", () => {
     expect(h.spawns.find((s) => s.args[0] === "run")!.args).toContain("openai/gpt-6-luna#low");
     const env = h.spawns[0].opts.env as Record<string, string>;
     expect(Object.keys(env).filter((k) => k.startsWith("OPENAI_"))).toEqual([]);
+    expect(h.authRequests()).toBe(0);
     h.client().emitStdout(ERROR_401);
     h.client().emit("close", 1, null);
     await h.done;
-    expect(auth).toBe(1);
+    expect(h.authRequests()).toBe(1);
     const state = JSON.parse(fs.readFileSync(path.join(opencode2Roots(testHome).data, ".shipit-chatgpt-credential.json"), "utf8")) as { id: string };
     expect(state.id).toMatch(/^shipit-[0-9a-f]{24}$/);
   });
@@ -1036,10 +1026,8 @@ describe("Opencode2Adapter — Claude route (docs/340)", () => {
 
   it("asks for sign-in before spawning anything when the session holds no Claude login", () => {
     const h = makeAdapter();
-    let auth = 0;
-    h.adapter.on("auth_required", () => { auth++; });
     h.adapter.run({ ...PARAMS, model: "claude-opus-5-5", serviceRouting: CLAUDE_ROUTING });
-    expect(auth).toBe(1);
+    expect(h.authRequests()).toBe(1);
     expect(h.spawns).toEqual([]);
   });
 
@@ -1077,28 +1065,25 @@ describe("Opencode2Adapter — Claude route (docs/340)", () => {
   it("treats a 401 as a sign-in problem", async () => {
     provisionClaudeLogin();
     const h = start(makeAdapter(), { ...PARAMS, model: "claude-opus-5-5", reasoningEffort: "high", serviceRouting: CLAUDE_ROUTING });
-    let auth = 0;
-    h.adapter.on("auth_required", () => { auth++; });
     await announce(h);
     expect(h.spawns.find((s) => s.args[0] === "run")!.args).toContain("claude-agent/claude-opus-5-5#high");
+    expect(h.authRequests()).toBe(0);
     h.client().emitStdout(ERROR_401);
     h.client().emit("close", 1, null);
     await h.done;
-    expect(auth).toBe(1);
+    expect(h.authRequests()).toBe(1);
     expect(h.events.some((e) => e.type === "agent_assistant" && e.synthetic)).toBe(false);
   });
 
   it("shows a Cloudflare 403 block in the chat and does not ask for sign-in", async () => {
     provisionClaudeLogin();
     const h = start(makeAdapter(), { ...PARAMS, model: "claude-opus-5-5", serviceRouting: CLAUDE_ROUTING });
-    let auth = 0;
-    h.adapter.on("auth_required", () => { auth++; });
     await announce(h);
     // Reported twice, shown once.
     h.client().emitStdout([...ERROR_CLOUDFLARE_403, ERROR_CLOUDFLARE_403[ERROR_CLOUDFLARE_403.length - 1]]);
     h.client().emit("close", 1, null);
     await h.done;
-    expect(auth).toBe(0);
+    expect(h.authRequests()).toBe(0);
     const notices = h.events.filter((e) => e.type === "agent_assistant" && e.synthetic);
     expect(notices).toHaveLength(1);
     const notice = notices[0];
@@ -1112,11 +1097,12 @@ describe("Opencode2Adapter — Claude route (docs/340)", () => {
     expect(transientProviderErrorKind((result as { error?: string }).error)).toBe("edge-block");
   });
 
-  it("keeps a 5xx status on the result, which the provider's message can lack", async () => {
+  it.each([
+    ["keeps a 5xx status on the result, which the provider's message can lack", 503, "upstream connect error", "server-error"],
+    ["reports an overloaded model as a temporary error, not a sign-in problem", 529, "Overloaded", "overloaded"],
+  ])("%s", async (_title, status, message, kind) => {
     provisionClaudeLogin();
     const h = start(makeAdapter(), { ...PARAMS, model: "claude-opus-5-5", serviceRouting: CLAUDE_ROUTING });
-    let auth = 0;
-    h.adapter.on("auth_required", () => { auth++; });
     await announce(h);
     h.client().emitStdout([
       ...TOOL_TURN.slice(0, 4),
@@ -1124,38 +1110,15 @@ describe("Opencode2Adapter — Claude route (docs/340)", () => {
         type: "error",
         timestamp: 1793141022332,
         sessionID: SESSION,
-        error: { type: "provider.api", message: "upstream connect error", status: 503 },
+        error: { type: "provider.api", message, status },
       }),
     ]);
     h.client().emit("close", 1, null);
     await h.done;
-    expect(auth).toBe(0);
+    expect(h.authRequests()).toBe(0);
     const result = h.events.find((e) => e.type === "agent_result");
-    expect(result).toMatchObject({ status: "error", error: "API Error: 503 upstream connect error" });
-    expect(transientProviderErrorKind((result as { error?: string }).error)).toBe("server-error");
-  });
-
-  it("reports an overloaded model as a temporary error, not a sign-in problem", async () => {
-    provisionClaudeLogin();
-    const h = start(makeAdapter(), { ...PARAMS, model: "claude-opus-5-5", serviceRouting: CLAUDE_ROUTING });
-    let auth = 0;
-    h.adapter.on("auth_required", () => { auth++; });
-    await announce(h);
-    h.client().emitStdout([
-      ...TOOL_TURN.slice(0, 4),
-      JSON.stringify({
-        type: "error",
-        timestamp: 1793141022332,
-        sessionID: SESSION,
-        error: { type: "provider.api", message: "Overloaded", status: 529 },
-      }),
-    ]);
-    h.client().emit("close", 1, null);
-    await h.done;
-    expect(auth).toBe(0);
-    const result = h.events.find((e) => e.type === "agent_result");
-    expect(result).toMatchObject({ status: "error" });
-    expect(transientProviderErrorKind((result as { error?: string }).error)).toBe("overloaded");
+    expect(result).toMatchObject({ status: "error", error: `API Error: ${status} ${message}` });
+    expect(transientProviderErrorKind((result as { error?: string }).error)).toBe(kind);
   });
 });
 

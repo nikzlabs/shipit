@@ -130,23 +130,15 @@ describe("per-tool timing derivation (docs/185)", () => {
       expect(entry.durationMs).toBeUndefined();
     });
 
-    it("does not throw on a non-array content (string)", () => {
-      const event = { type: "agent_tool_result", content: "plain string result" } as unknown as AgentEvent;
-      expect(() => extractToolResults(event)).not.toThrow();
-      expect(extractToolResults(event)).toEqual([]);
-    });
-
     it("does not throw on other non-array content shapes", () => {
-      for (const content of [{ tool_use_id: "t1" }, 42, null, undefined, true]) {
+      for (const content of ["plain string result", { tool_use_id: "t1" }, 42, null, undefined, true]) {
         const event = { type: "agent_tool_result", content } as unknown as AgentEvent;
-        expect(() => extractToolResults(event)).not.toThrow();
         expect(extractToolResults(event)).toEqual([]);
       }
     });
 
     it("stampToolDurations also tolerates a non-array content", () => {
       const event = { type: "agent_tool_result", content: "plain string result" } as unknown as AgentEvent;
-      expect(() => stampToolDurations(event, new Map([["t1", 1]]), 2)).not.toThrow();
       expect(stampToolDurations(event, new Map([["t1", 1]]), 2)).toBe(event);
     });
   });

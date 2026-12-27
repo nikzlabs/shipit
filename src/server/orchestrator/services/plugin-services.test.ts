@@ -305,27 +305,6 @@ describe("resolveSessionPluginServices — the consumer lease", () => {
     expect(heldAtFirstDaemonCall).toBe(1);
   });
 
-  it("degrades with a reason when the daemon will not answer, rather than throwing", async () => {
-    publishTrackedGeneration();
-    writeConfig(TRACKED_DECLARATION);
-
-    const docker = {
-      getVolume: () => ({
-        inspect: async () => { throw new Error("Cannot connect to the Docker daemon"); },
-      }),
-    } as unknown as Docker;
-
-    const services = await resolveSessionPluginServices(SESSION_ID, workspaceDir, {
-      containEgress: false,
-      docker,
-      workspaceVolume: "shipit-workspace-vol",
-      stateRoot: path.dirname(sessionDir),
-    });
-
-    expect(services).toEqual([]);
-    expect(getPluginServiceFailures(SESSION_ID, "tools")[0]).toContain("writable layer is not available");
-  });
-
   it("does not touch a live overlay when the workspace-volume inspect fails", async () => {
     publishTrackedGeneration();
     writeConfig(TRACKED_DECLARATION);

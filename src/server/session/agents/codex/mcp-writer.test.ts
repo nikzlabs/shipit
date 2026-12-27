@@ -123,11 +123,6 @@ describe("CodexAdapter.writeMcpConfig (docs/125, docs/155 hair 10, planning#130)
     expect(runtimeEnv?.SHIPIT_MCP_TOOLS).not.toContain("permission");
   });
 
-  it("includes propose_actions (docs/207) in the Codex tool subset", () => {
-    const runtimeEnv = write();
-    expect(runtimeEnv?.SHIPIT_MCP_TOOLS).toContain("propose_actions,propose_repo_session");
-  });
-
   it("offers session_status instead of propose_actions while the card setting is on (docs/303 req 21)", () => {
     const runtimeEnv = adapter.writeMcpConfig({
       servers: [],

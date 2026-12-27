@@ -393,6 +393,12 @@ describe("MCP servers", () => {
     );
   });
 
+  const addStdio = (
+    name: string,
+    fields: Partial<McpStdioServerConfig>,
+    secrets: Record<string, string> = {},
+  ) => addMcpServer(credentialStore, { name, type: "stdio", command: "npx", enabled: true, ...fields }, secrets);
+
   it("names the servers and reads each one's transport and enabled flag", async () => {
     expect((await detail("mcp.servers")).value).toEqual(["local", "notion"]);
     expect(await itemDisplays("mcp.servers[].type")).toEqual({ local: '"stdio"', notion: '"http"' });
@@ -421,17 +427,7 @@ describe("MCP servers", () => {
     // The panel writes a `$secret:` reference for every key row even where the
     // user left the value blank, so the config alone says a name exists and not
     // that the server can start — which is the state an agent is asked about.
-    addMcpServer(
-      credentialStore,
-      {
-        name: "blank",
-        type: "stdio",
-        command: "npx",
-        env: { API_KEY: "$secret:mcp__blank__API_KEY" },
-        enabled: true,
-      },
-      {},
-    );
+    addStdio("blank", { env: { API_KEY: "$secret:mcp__blank__API_KEY" } });
     const entry = await detail("mcp.servers[].env");
     const item = entry.items?.find((i) => i.address === "blank");
     expect(item?.display).toBe("not configured");
@@ -441,14 +437,7 @@ describe("MCP servers", () => {
   it("reports arguments whose secret was never stored as NOT configured, as the runtime does", async () => {
     // `resolveMcpServer` substitutes `args` as it does `env`. That both layers agree is
     // pinned in `integration_tests/agent-settings-access.test.ts`.
-    const config: McpStdioServerConfig = {
-      name: "demo",
-      type: "stdio",
-      command: "npx",
-      args: ["--token", "$secret:mcp__demo__TOKEN"],
-      enabled: true,
-    };
-    addMcpServer(credentialStore, config, {});
+    addStdio("demo", { args: ["--token", "$secret:mcp__demo__TOKEN"] });
 
     const item = (await detail("mcp.servers[].args")).items?.find((i) => i.address === "demo");
     expect(item?.display).toBe("not configured");
@@ -456,14 +445,7 @@ describe("MCP servers", () => {
   });
 
   it("reports arguments as configured once the secret they refer to is stored", async () => {
-    const config: McpStdioServerConfig = {
-      name: "armed",
-      type: "stdio",
-      command: "npx",
-      args: ["--token", "$secret:mcp__armed__TOKEN"],
-      enabled: true,
-    };
-    addMcpServer(credentialStore, config, { mcp__armed__TOKEN: TOKEN });
+    addStdio("armed", { args: ["--token", "$secret:mcp__armed__TOKEN"] }, { mcp__armed__TOKEN: TOKEN });
 
     const entry = await detail("mcp.servers[].args");
     expect(entry.items?.find((i) => i.address === "armed")?.display).toBe("configured");
@@ -473,17 +455,7 @@ describe("MCP servers", () => {
   it("does not call a reference ShipIt does not store a blocker, and says it cannot tell", async () => {
     // Any other name resolves in the session's environment, which this read cannot
     // see, so "cannot start" could name a blocker the server does not have (req 3).
-    addMcpServer(
-      credentialStore,
-      {
-        name: "inherited",
-        type: "stdio",
-        command: "npx",
-        args: ["--token", "$secret:PROJECT_TOKEN"],
-        enabled: true,
-      },
-      {},
-    );
+    addStdio("inherited", { args: ["--token", "$secret:PROJECT_TOKEN"] });
 
     const item = (await detail("mcp.servers[].args")).items?.find((i) => i.address === "inherited");
     expect(item?.display).toBe("configured");
@@ -495,17 +467,7 @@ describe("MCP servers", () => {
     // The two ShipIt stores the value of are `mcp__<server>__<KEY>` and an MCP
     // OAuth `$platform:` source, and the panel writes nothing else — so the
     // state req 3 exists for stays a definite answer.
-    addMcpServer(
-      credentialStore,
-      {
-        name: "mixed",
-        type: "stdio",
-        command: "npx",
-        args: ["--token", "$secret:mcp__mixed__TOKEN", "--host", "$secret:PROJECT_HOST"],
-        enabled: true,
-      },
-      {},
-    );
+    addStdio("mixed", { args: ["--token", "$secret:mcp__mixed__TOKEN", "--host", "$secret:PROJECT_HOST"] });
 
     const item = (await detail("mcp.servers[].args")).items?.find((i) => i.address === "mixed");
     expect(item?.display).toBe("not configured");
@@ -516,17 +478,7 @@ describe("MCP servers", () => {
   });
 
   it("says both things when one argument carries a stored reference AND an unknown one", async () => {
-    addMcpServer(
-      credentialStore,
-      {
-        name: "both",
-        type: "stdio",
-        command: "npx",
-        args: ["$secret:mcp__both__TOKEN@$secret:PROJECT_HOST"],
-        enabled: true,
-      },
-      {},
-    );
+    addStdio("both", { args: ["$secret:mcp__both__TOKEN@$secret:PROJECT_HOST"] });
 
     const item = (await detail("mcp.servers[].args")).items?.find((i) => i.address === "both");
     expect(item?.display).toBe("not configured");
@@ -535,17 +487,7 @@ describe("MCP servers", () => {
   });
 
   it("reports an env bag as configured once the secret it refers to is stored", async () => {
-    addMcpServer(
-      credentialStore,
-      {
-        name: "filled",
-        type: "stdio",
-        command: "npx",
-        env: { API_KEY: "$secret:mcp__filled__API_KEY" },
-        enabled: true,
-      },
-      { mcp__filled__API_KEY: TOKEN },
-    );
+    addStdio("filled", { env: { API_KEY: "$secret:mcp__filled__API_KEY" } }, { mcp__filled__API_KEY: TOKEN });
     const entry = await detail("mcp.servers[].env");
     expect(entry.items?.find((i) => i.address === "filled")?.display).toBe("configured");
     expect(JSON.stringify(entry)).not.toContain(TOKEN);
@@ -728,6 +670,18 @@ describe("SSH destinations", () => {
 });
 
 describe("the global egress allowlist", () => {
+  const applied = (
+    container: {
+      status?: string;
+      egressContainedAtStart?: boolean;
+      egressUserHostsExcluded?: boolean;
+    } | undefined,
+    resolved: { contained: boolean; userHostsExcluded?: boolean },
+  ): Partial<SettingsReadDeps> => ({
+    egressEnforcementStatus: "active",
+    containerManager: { get: () => container, resolveEgress: () => resolved },
+  });
+
   it("reads the hosts that are allowed, addressed by host", async () => {
     hosts = ["api.example.com", ".internal.example.org"];
     const entry = await detail("network.egress.hosts");
@@ -742,13 +696,10 @@ describe("the global egress allowlist", () => {
     // The container took its allowlist when it started, so a host added now is
     // not reachable from it until it restarts — saying `live` would promise the
     // user the one thing they are asking about.
-    const entry = await detail("network.egress.hosts", {
-      egressEnforcementStatus: "active",
-      containerManager: {
-        get: () => ({ status: "running", egressContainedAtStart: true }),
-        resolveEgress: () => ({ contained: true }),
-      },
-    });
+    const entry = await detail("network.egress.hosts", applied(
+      { status: "running", egressContainedAtStart: true },
+      { contained: true },
+    ));
     expect(entry.effect.state).toBe("restart-dependent");
     expect(entry.effect.detail).toContain("next time it starts");
   });
@@ -758,65 +709,37 @@ describe("the global egress allowlist", () => {
     // resolver answers for its NEXT start while the running one still enforces
     // the list. "Its network access does not depend on the allowlist" is the
     // answer the user is unblocking against, and it would be false here.
-    const entry = await detail("network.egress.hosts", {
-      egressEnforcementStatus: "active",
-      containerManager: {
-        get: () => ({ status: "running", egressContainedAtStart: true }),
-        resolveEgress: () => ({ contained: false }),
-      },
-    });
+    const entry = await detail("network.egress.hosts", applied(
+      { status: "running", egressContainedAtStart: true },
+      { contained: false },
+    ));
     expect(entry.effect.state).toBe("restart-dependent");
     expect(entry.effect.detail).not.toContain("does not depend on the allowlist");
     expect(entry.effect.detail).toContain("still enforcing");
   });
 
   it("says the allowlist does not restrict a running container that started open", async () => {
-    const entry = await detail("network.egress.hosts", {
-      egressEnforcementStatus: "active",
-      containerManager: {
-        get: () => ({ status: "running", egressContainedAtStart: false }),
-        resolveEgress: () => ({ contained: true }),
-      },
-    });
+    const entry = await detail("network.egress.hosts", applied(
+      { status: "running", egressContainedAtStart: false },
+      { contained: true },
+    ));
     expect(entry.effect.state).toBe("restart-dependent");
     expect(entry.effect.detail).toContain("started open");
   });
 
   it("says it cannot tell for a container rediscovered after a ShipIt restart", async () => {
-    const entry = await detail("network.egress.hosts", {
-      egressEnforcementStatus: "active",
-      containerManager: {
-        get: () => ({ status: "running" }),
-        resolveEgress: () => ({ contained: true }),
-      },
-    });
+    const entry = await detail("network.egress.hosts", applied(
+      { status: "running" },
+      { contained: true },
+    ));
     expect(entry.effect.state).toBe("uncertain");
     expect(entry.effect.detail).toContain("rediscovered");
   });
 
   it("says the allowlist is excluded for a session nothing contains", async () => {
-    const entry = await detail("network.egress.hosts", {
-      egressEnforcementStatus: "active",
-      containerManager: {
-        get: () => undefined,
-        resolveEgress: () => ({ contained: false }),
-      },
-    });
+    const entry = await detail("network.egress.hosts", applied(undefined, { contained: false }));
     expect(entry.effect.state).toBe("excluded");
     expect(entry.effect.detail).toContain("not contained");
-  });
-
-  it("says the allowlist is excluded for a sandbox whose own capability decides", async () => {
-    const entry = await detail("network.egress.hosts[].host", {
-      egressEnforcementStatus: "active",
-      containerManager: {
-        // Sealed when its policy was applied too: nothing changed under it.
-        get: () => ({ status: "running", egressContainedAtStart: true, egressUserHostsExcluded: true }),
-        resolveEgress: () => ({ contained: true, userHostsExcluded: true }),
-      },
-    });
-    expect(entry.effect.state).toBe("excluded");
-    expect(entry.effect.detail).toContain("network capability");
   });
 
   /*
@@ -825,18 +748,6 @@ describe("the global egress allowlist", () => {
     can disagree.
   */
   describe("a policy that changed after the container was configured", () => {
-    const applied = (
-      container: {
-        status?: string;
-        egressContainedAtStart?: boolean;
-        egressUserHostsExcluded?: boolean;
-      } | undefined,
-      resolved: { contained: boolean; userHostsExcluded?: boolean },
-    ): Partial<SettingsReadDeps> => ({
-      egressEnforcementStatus: "active",
-      containerManager: { get: () => container, resolveEgress: () => resolved },
-    });
-
     it("does not tell a container that started open that it is sealed from the allowlist", async () => {
       const entry = await detail("network.egress.hosts", applied(
         { status: "running", egressContainedAtStart: false, egressUserHostsExcluded: false },
@@ -902,7 +813,7 @@ describe("the global egress allowlist", () => {
     });
 
     it("leaves a sandbox nothing changed under saying exactly what it said before", async () => {
-      const entry = await detail("network.egress.hosts", applied(
+      const entry = await detail("network.egress.hosts[].host", applied(
         { status: "running", egressContainedAtStart: true, egressUserHostsExcluded: true },
         { contained: true, userHostsExcluded: true },
       ));

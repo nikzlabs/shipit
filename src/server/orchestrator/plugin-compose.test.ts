@@ -68,6 +68,15 @@ plugins:
 `;
 }
 
+const PORTLESS_USE = `
+repos:
+  - repo: self
+    name: mine
+use:
+  - plugin: probe
+    from: mine
+`;
+
 const SELF_USE = `
 repos:
   - repo: self
@@ -111,13 +120,19 @@ function build(fragments: PluginFragmentService[], overrides: {
   });
 }
 
-function trackedVolumes(fragment: PluginFragmentService): Record<string, unknown>[] {
-  const built = buildPluginComposeServices([{ ...fragment, self: false, commit: "abc123" }], {
+function buildTracked(
+  fragment: PluginFragmentService,
+  pluginVolumes: ReadonlyMap<string, string> = new Map([["mine", "shipit-x_plugin-mine"]]),
+): ReturnType<typeof buildPluginComposeServices> {
+  return buildPluginComposeServices([{ ...fragment, self: false, commit: "abc123" }], {
     sessionDir,
     workspaceDir,
-    pluginVolumes: new Map([["mine", "shipit-x_plugin-mine"]]),
+    pluginVolumes,
   });
-  return built.services[0].definition.volumes as Record<string, unknown>[];
+}
+
+function trackedVolumes(fragment: PluginFragmentService): Record<string, unknown>[] {
+  return buildTracked(fragment).services[0].definition.volumes as Record<string, unknown>[];
 }
 
 describe("collectPluginFragments", () => {
@@ -158,28 +173,14 @@ services:
   });
 
   it("is not previewable when the consuming project names no port (docs/266-plugin-service-ports req 9)", () => {
-    const { services } = collect(`
-repos:
-  - repo: self
-    name: mine
-use:
-  - plugin: probe
-    from: mine
-`);
+    const { services } = collect(PORTLESS_USE);
     expect(services).toHaveLength(1);
     expect(services[0].port).toBeUndefined();
   });
 
   it("defaults a portless service to manual when the fragment says nothing", () => {
     writeFragment("services:\n  probe:\n    image: node:22-alpine\n");
-    const { services } = collect(`
-repos:
-  - repo: self
-    name: mine
-use:
-  - plugin: probe
-    from: mine
-`);
+    const { services } = collect(PORTLESS_USE);
     expect(services[0].preview).toBe("manual");
   });
 
@@ -300,14 +301,7 @@ services:
     image: node:22-alpine
     x-shipit-preview: auto
 `);
-    const { services } = collect(`
-repos:
-  - repo: self
-    name: mine
-use:
-  - plugin: probe
-    from: mine
-`);
+    const { services } = collect(PORTLESS_USE);
     expect(services[0].port).toBeUndefined();
     expect(services[0].preview).toBe("auto");
   });
@@ -887,14 +881,11 @@ describe("buildPluginComposeServices", () => {
     fs.mkdirSync(path.join(sessionDir, "plugin-data", "probe"), { recursive: true });
     fs.writeFileSync(path.join(sessionDir, "plugin-data", "probe", "settings.json"), "{}\n");
     const { services } = collect(SELF_USE);
-    const built = buildPluginComposeServices(services, {
-      sessionDir,
+    const built = build(services, {
       sessionSubpath: "sessions/abc",
-      workspaceDir,
       workspaceVolume: "shipit_workspace",
       workspaceSubpath: "sessions/abc/workspace",
-      pluginVolumes: new Map(),
-      });
+    });
     const volumes = built.services[0].definition.volumes as Record<string, unknown>[];
     expect(volumes).toContainEqual({
       type: "volume",
@@ -1051,11 +1042,7 @@ services:
     const { services } = collect(SELF_USE);
     expect(toComposeService(build(services).services[0]).dependsOnInstall).toBe(true);
 
-    const tracked = buildPluginComposeServices([{ ...services[0], self: false, commit: "abc123" }], {
-      sessionDir,
-      workspaceDir,
-      pluginVolumes: new Map([["mine", "shipit-x_plugin-mine"]]),
-      });
+    const tracked = buildTracked(services[0]);
     expect(toComposeService(tracked.services[0]).dependsOnInstall).toBe(false);
   });
 
@@ -1072,26 +1059,14 @@ services:
   });
 
   it("sets no port variable for a service the project named no port for (docs/266-plugin-service-ports req 9)", () => {
-    const { services } = collect(`
-repos:
-  - repo: self
-    name: mine
-use:
-  - plugin: probe
-    from: mine
-`);
+    const { services } = collect(PORTLESS_USE);
     const env = build(services).services[0].definition.environment as Record<string, string>;
     expect(env.SHIPIT_PLUGIN_PORT).toBeUndefined();
   });
 
   it("carries the commit for a tracked import (req 15)", () => {
     const { services } = collect(SELF_USE);
-    const tracked = { ...services[0], self: false, commit: "abc123" };
-    const built = buildPluginComposeServices([tracked], {
-      sessionDir,
-      workspaceDir,
-      pluginVolumes: new Map([["mine", "shipit-x_plugin-mine"]]),
-      });
+    const built = buildTracked(services[0]);
     const env = built.services[0].definition.environment as Record<string, string>;
     expect(env.SHIPIT_PLUGIN_COMMIT).toBe("abc123");
     const volumes = built.services[0].definition.volumes as Record<string, unknown>[];
@@ -1107,12 +1082,7 @@ use:
 
   it("drops a tracked plugin whose runtime layer is missing, with a reason", () => {
     const { services } = collect(SELF_USE);
-    const tracked = { ...services[0], self: false, commit: "abc123" };
-    const built = buildPluginComposeServices([tracked], {
-      sessionDir,
-      workspaceDir,
-      pluginVolumes: new Map(),
-      });
+    const built = buildTracked(services[0], new Map());
     expect(built.services).toHaveLength(0);
     expect(built.issuesByRepo.get("mine")?.[0]).toContain("writable layer is not available");
   });
@@ -1219,12 +1189,7 @@ ${fragmentEnvironment}
 
   it("declares the plugin's overlay volume external so compose only references it", () => {
     const { services } = collect(SELF_USE);
-    const tracked = { ...services[0], self: false, commit: "abc123" };
-    const built = buildPluginComposeServices([tracked], {
-      sessionDir,
-      workspaceDir,
-      pluginVolumes: new Map([["mine", "shipit-x_plugin-mine"]]),
-      });
+    const built = buildTracked(services[0]);
     const yaml = generateComposeOverride([toComposeService(built.services[0])], {
       sessionId: "session-1",
     });

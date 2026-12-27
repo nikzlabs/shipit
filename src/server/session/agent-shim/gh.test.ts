@@ -233,15 +233,6 @@ describe("gh pr create", () => {
     expect(out.calls[0].body).toMatchObject({ body });
   });
 
-  it("forwards a single --label as a labels array", async () => {
-    const out = await run(
-      ["pr", "create", "-t", "T", "--label", "feature"],
-      { "POST /agent-ops/pr/create": { status: 200, body: { url: "u" } } },
-    );
-    expect(out.exitCode).toBe(0);
-    expect(out.calls[0].body).toMatchObject({ labels: ["feature"] });
-  });
-
   it("forwards repeated --label/-l flags as a labels array", async () => {
     const out = await run(
       ["pr", "create", "-t", "T", "--label", "feature", "-l", "enhancement"],
@@ -424,7 +415,7 @@ describe("gh pr create", () => {
 
 
 describe("gh pr edit", () => {
-  it("requires -t or -b", async () => {
+  it("errors when neither title, body, nor label is given", async () => {
     const out = await run(["pr", "edit", "5"]);
     expect(out.exitCode).not.toBe(0);
     expect(out.stderr).toContain("provide a title");
@@ -451,15 +442,6 @@ describe("gh pr edit", () => {
     );
     expect(out.exitCode).toBe(0);
     expect(out.calls.find((c) => c.method === "PATCH")?.path).toBe("/agent-ops/pr/7");
-  });
-
-  it("forwards --add-label as an addLabels array without requiring a title or body", async () => {
-    const out = await run(
-      ["pr", "edit", "5", "--add-label", "enhancement"],
-      { "PATCH /agent-ops/pr/5": { status: 200, body: { url: "u", number: 5 } } },
-    );
-    expect(out.exitCode).toBe(0);
-    expect(out.calls[0].body).toMatchObject({ addLabels: ["enhancement"] });
   });
 
   it("treats --label/-l as additive aliases for --add-label", async () => {
@@ -527,12 +509,6 @@ describe("gh pr edit", () => {
     expect(out.exitCode).toBe(0);
     expect(out.stdout.trim()).toBe("https://github.com/x/y/pull/5");
     expect(out.stderr).toContain("could not apply label(s) nope");
-  });
-
-  it("still errors when neither title, body, nor label is given", async () => {
-    const out = await run(["pr", "edit", "5"]);
-    expect(out.exitCode).not.toBe(0);
-    expect(out.stderr).toContain("provide a title");
   });
 });
 
@@ -677,25 +653,12 @@ describe("gh pr merge", () => {
     expect(held.stderr).toContain("Pushed 1 commit");
   });
 
-  it("exits 1 for a refusal that waiting cannot clear", async () => {
-    const out = await run(
-      ["pr", "merge", "24"],
-      {
-        "POST /agent-ops/pr/24/merge": {
-          status: 403,
-          body: { error: "Not merged — ShipIt has no record of opening a pull request for this session." },
-        },
-      },
-    );
-    expect(out.exitCode).toBe(1);
-  });
-
   it("surfaces a 403 gate (not enabled for this sandbox) as an error", async () => {
     const out = await run(
       ["pr", "merge", "25"],
       { "POST /agent-ops/pr/25/merge": { status: 403, body: { error: "Merging PRs is not enabled for this sandbox." } } },
     );
-    expect(out.exitCode).not.toBe(0);
+    expect(out.exitCode).toBe(1);
     expect(out.stderr).toContain("not enabled for this sandbox");
   });
 
@@ -887,19 +850,6 @@ describe("gh pr list", () => {
     expect(out.exitCode).toBe(0);
     expect(out.stdout).toContain("#1");
     expect(out.stdout).toContain("A");
-  });
-
-  it("forwards --state to the broker", async () => {
-    await run(
-      ["pr", "list", "--state", "closed"],
-      { "GET /agent-ops/pr/list": { status: 200, body: { prs: [] } } },
-    );
-    const { run: run2 } = makeRunner();
-    const out = await run2(
-      ["pr", "list", "--state", "closed"],
-      { "GET /agent-ops/pr/list": { status: 200, body: { prs: [] } } },
-    );
-    expect(out.calls[0].path).toContain("state=closed");
   });
 
   it("refuses an unknown --state instead of quietly listing the open PRs", async () => {

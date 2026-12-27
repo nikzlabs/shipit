@@ -101,7 +101,7 @@ afterEach(() => {
 });
 
 describe("settleAgentMerge", () => {
-  it("promotes the pull request, records the merge, and releases the claim", async () => {
+  it("promotes the pull request, records the merge with its commit, and releases the claim (req 9)", async () => {
     const claim = claimOne();
     const p = poller();
     const out = await settleAgentMerge(deps({ prStatusPoller: p }), claim, { witnessed: true });
@@ -111,7 +111,7 @@ describe("settleAgentMerge", () => {
       expect.objectContaining({ sessionId: SESSION, owner: "acme", repo: "shipit", prNumber: 7 }),
     );
     expect(claims.get(SESSION)).toBeNull();
-    expect(notices().join("\n")).toContain("Merged pull request #7");
+    expect(notices().join("\n")).toContain("Merged pull request #7 at sha-head");
   });
 
   it("says only what it can prove when the merge was not witnessed", async () => {
@@ -121,14 +121,6 @@ describe("settleAgentMerge", () => {
     const text = notices().join("\n");
     expect(text).toContain("is now merged");
     expect(text).not.toContain("Merged pull request #7");
-  });
-
-  it("names the pull request and the commit in the record (req 9)", async () => {
-    const claim = claimOne();
-    await settleAgentMerge(deps(), claim, { witnessed: true });
-    const text = notices().join("\n");
-    expect(text).toContain("#7");
-    expect(text).toContain("sha-head".slice(0, 8));
   });
 
   it("drops the claim without recording when the pull request is still open", async () => {

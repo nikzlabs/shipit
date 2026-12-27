@@ -26,8 +26,18 @@ let sessionManager: SessionManager;
 
 const githubAuthManager = new StubGitHubAuthManager() as unknown as GitHubAuthManager;
 const repoStore = { add() {}, setReady() {} } as unknown as RepoStore;
-const createRepoGit = (dir: string): RepoGit => new RepoGit(dir);
-const createGitManager = (dir: string) => new GitManager(dir);
+
+function trackAndArchive(id: string, title: string, options?: { keepCheckout: boolean }): void {
+  sessionManager.track(id, title, workspaceDir);
+  sessionManager.setRemoteUrl(id, remoteDir);
+  sessionManager.setBranch(id, "shipit/kept");
+  sessionManager.archive(id, options);
+}
+
+const restore = (id: string, poller?: Parameters<typeof unarchiveSession>[6]) => unarchiveSession(
+  sessionManager, (dir) => new RepoGit(dir), () => path.join(tmpDir, "cache"),
+  githubAuthManager, repoStore, id, poller, (dir) => new GitManager(dir),
+);
 
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-restore-in-place-"));
@@ -64,16 +74,10 @@ describe("unarchiveSession with a checkout that is on no remote", () => {
     fs.rmSync(remoteDir, { recursive: true, force: true });
 
     const id = "sess-keep";
-    sessionManager.track(id, "Kept", workspaceDir);
-    sessionManager.setRemoteUrl(id, remoteDir);
-    sessionManager.setBranch(id, "shipit/kept");
-    sessionManager.archive(id, { keepCheckout: true });
+    trackAndArchive(id, "Kept", { keepCheckout: true });
     const poller = { clearPersisted: vi.fn(), dropAutoMerge: vi.fn() };
 
-    const { session } = await unarchiveSession(
-      sessionManager, createRepoGit, () => path.join(tmpDir, "cache"),
-      githubAuthManager, repoStore, id, poller, createGitManager,
-    );
+    const { session } = await restore(id, poller);
 
     // The files were kept because they may hold work that is not on GitHub.
     expect(poller.dropAutoMerge).toHaveBeenCalledWith(id);
@@ -98,17 +102,11 @@ describe("unarchiveSession with a checkout that is on no remote", () => {
     fs.rmSync(remoteDir, { recursive: true, force: true });
 
     const id = "sess-conflicted";
-    sessionManager.track(id, "Conflicted", workspaceDir);
-    sessionManager.setRemoteUrl(id, remoteDir);
-    sessionManager.setBranch(id, "shipit/kept");
-    sessionManager.archive(id, { keepCheckout: true });
+    trackAndArchive(id, "Conflicted", { keepCheckout: true });
 
     const mergeHead = execSync("git rev-parse MERGE_HEAD", { cwd: workspaceDir }).toString().trim();
 
-    const { session } = await unarchiveSession(
-      sessionManager, createRepoGit, () => path.join(tmpDir, "cache"),
-      githubAuthManager, repoStore, id, undefined, createGitManager,
-    );
+    const { session } = await restore(id);
 
     // The merge is still a merge: `git checkout -b` would have cleared MERGE_HEAD,
     // leaving conflicted files that can no longer be aborted or completed as one.
@@ -140,15 +138,9 @@ describe("unarchiveSession with a checkout that is on no remote", () => {
     fs.rmSync(remoteDir, { recursive: true, force: true });
 
     const id = "sess-stale-kept";
-    sessionManager.track(id, "Kept with a stale main", workspaceDir);
-    sessionManager.setRemoteUrl(id, remoteDir);
-    sessionManager.setBranch(id, "shipit/kept");
-    sessionManager.archive(id, { keepCheckout: true });
+    trackAndArchive(id, "Kept with a stale main", { keepCheckout: true });
 
-    await unarchiveSession(
-      sessionManager, createRepoGit, () => path.join(tmpDir, "cache"),
-      githubAuthManager, repoStore, id, undefined, createGitManager,
-    );
+    await restore(id);
 
     expect(rev("main")).toBe(rev("origin/main"));
     expect(rev("HEAD")).toBe(kept);
@@ -157,17 +149,11 @@ describe("unarchiveSession with a checkout that is on no remote", () => {
 
   it("still re-clones when everything is on the remote", async () => {
     const id = "sess-fresh";
-    sessionManager.track(id, "Fresh", workspaceDir);
-    sessionManager.setRemoteUrl(id, remoteDir);
-    sessionManager.setBranch(id, "shipit/kept");
-    sessionManager.archive(id);
+    trackAndArchive(id, "Fresh");
     fs.writeFileSync(path.join(workspaceDir, "stale.txt"), "from the old checkout");
     const poller = { clearPersisted: vi.fn(), dropAutoMerge: vi.fn() };
 
-    await unarchiveSession(
-      sessionManager, createRepoGit, () => path.join(tmpDir, "cache"),
-      githubAuthManager, repoStore, id, poller, createGitManager,
-    );
+    await restore(id, poller);
 
     // The next pull request comes from a new branch; the user did not turn auto-merge on for it.
     expect(poller.dropAutoMerge).toHaveBeenCalledWith(id);
@@ -184,10 +170,7 @@ describe("unarchiveSession for a sandbox session whose checkout the retention sw
     sessionManager.setKind("sandbox", "sandbox");
     sessionManager.archive("sandbox");
 
-    const result = await unarchiveSession(
-      sessionManager, createRepoGit, () => path.join(tmpDir, "cache"), githubAuthManager, repoStore,
-      "sandbox", undefined, createGitManager,
-    );
+    const result = await restore("sandbox");
 
     expect(result.session.userArchived).toBeUndefined();
     expect(fs.readdirSync(sandboxWorkspace)).toEqual([]);
@@ -202,10 +185,7 @@ describe("unarchiveSession for a sandbox session whose checkout the retention sw
     sessionManager.setKind("sandbox", "sandbox");
     sessionManager.archive("sandbox");
 
-    await unarchiveSession(
-      sessionManager, createRepoGit, () => path.join(tmpDir, "cache"), githubAuthManager, repoStore,
-      "sandbox", undefined, createGitManager,
-    );
+    await restore("sandbox");
 
     expect(fs.readFileSync(path.join(sandboxWorkspace, "notes.txt"), "utf8")).toBe("kept");
   });

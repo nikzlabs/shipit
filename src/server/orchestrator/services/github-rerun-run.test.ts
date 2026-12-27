@@ -69,19 +69,13 @@ describe("rerunWorkflowRun", () => {
     expect(github.rerunWorkflowRun).toHaveBeenCalledWith("o", "r", 99, { onlyFailed: false });
   });
 
-  it("refuses a run on another branch and never calls GitHub's rerun", async () => {
+  it("refuses a run on another branch, names both branches, and never calls GitHub's rerun", async () => {
     const github = makeGitHub({ getWorkflowRun: vi.fn(async () => run({ headBranch: "stable" })) });
-    await expect(rerunWorkflowRun(makeGit(), github, { runId: 42, remoteUrl: REMOTE }))
-      .rejects.toMatchObject({ statusCode: 403 });
+    const refusal = await rerunWorkflowRun(makeGit(), github, { runId: 42, remoteUrl: REMOTE })
+      .catch((err: unknown) => err);
+    expect(refusal).toMatchObject({ statusCode: 403, message: expect.stringContaining('"stable"') as unknown as string });
+    expect(refusal).toMatchObject({ message: expect.stringContaining(BRANCH) as unknown as string });
     expect(github.rerunWorkflowRun).not.toHaveBeenCalled();
-  });
-
-  it("names both branches when it refuses", async () => {
-    const github = makeGitHub({ getWorkflowRun: vi.fn(async () => run({ headBranch: "main" })) });
-    await expect(rerunWorkflowRun(makeGit(), github, { runId: 42, remoteUrl: REMOTE }))
-      .rejects.toMatchObject({ message: expect.stringContaining('"main"') as unknown as string });
-    await expect(rerunWorkflowRun(makeGit(), github, { runId: 42, remoteUrl: REMOTE }))
-      .rejects.toMatchObject({ message: expect.stringContaining(BRANCH) as unknown as string });
   });
 
   it("refuses a run for an older commit on the same branch", async () => {

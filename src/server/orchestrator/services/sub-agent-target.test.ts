@@ -1,6 +1,18 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type { AgentRole, CredentialRoute, ReviewerPin, ReviewerSlot } from "../../shared/types.js";
+import {
+  assertHarnessCanRunSelection,
+  parseSpawnTarget,
+  parseSubAgentSpawnTarget,
+  resolveSpawnTargetForChild,
+  resolveSubAgentSpawnTarget,
+} from "./sub-agent-target.js";
 import { ServiceError } from "./types.js";
+
+vi.mock("../../shared/installed-harnesses.js", () => ({
+  isHarnessInstalled: () => true,
+  readInstalledHarnesses: () => ["claude", "codex"],
+}));
 
 function route(serviceId: string, billingMode: "sub" | "key"): CredentialRoute {
   return {
@@ -55,8 +67,7 @@ const FULL = {
 };
 
 describe("parseSubAgentSpawnTarget — the explicit path (docs/261 req 7)", () => {
-  it("accepts a call that names every parameter", async () => {
-    const { parseSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("accepts a call that names every parameter", () => {
     expect(parseSubAgentSpawnTarget(FULL)).toEqual({
       kind: "explicit",
       harnessId: "codex",
@@ -68,8 +79,7 @@ describe("parseSubAgentSpawnTarget — the explicit path (docs/261 req 7)", () =
   });
 
   for (const field of ["agentId", "serviceId", "billingMode", "modelId", "reasoningEffort"]) {
-    it(`refuses a call missing ${field} rather than filling it in`, async () => {
-      const { parseSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+    it(`refuses a call missing ${field} rather than filling it in`, () => {
       const body: Record<string, unknown> = Object.fromEntries(
         Object.entries(FULL).filter(([key]) => key !== field),
       );
@@ -83,8 +93,7 @@ describe("parseSubAgentSpawnTarget — the explicit path (docs/261 req 7)", () =
     });
   }
 
-  it("names every missing flag at once, so one round trip fixes the call", async () => {
-    const { parseSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("names every missing flag at once, so one round trip fixes the call", () => {
     try {
       parseSubAgentSpawnTarget({ agentId: "codex" });
       throw new Error("expected a refusal");
@@ -97,13 +106,11 @@ describe("parseSubAgentSpawnTarget — the explicit path (docs/261 req 7)", () =
     }
   });
 
-  it("treats a blank string as absent — a quoted empty flag is not an answer", async () => {
-    const { parseSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("treats a blank string as absent — a quoted empty flag is not an answer", () => {
     expect(() => parseSubAgentSpawnTarget({ ...FULL, reasoningEffort: "  " })).toThrow(ServiceError);
   });
 
-  it("refuses a billing mode that is neither sub nor key", async () => {
-    const { parseSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("refuses a billing mode that is neither sub nor key", () => {
     expect(() => parseSubAgentSpawnTarget({ ...FULL, billingMode: "free" })).toThrow(/sub/);
   });
 });
@@ -116,8 +123,7 @@ describe("parseSpawnTarget — a harness with no reasoning levels (docs/275)", (
     modelId: "grok-4.6",
   };
 
-  it("accepts the four identity flags as a complete call (req 2)", async () => {
-    const { parseSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("accepts the four identity flags as a complete call (req 2)", () => {
     expect(parseSubAgentSpawnTarget(GROK_FULL)).toEqual({
       kind: "explicit",
       harnessId: "grok",
@@ -127,8 +133,7 @@ describe("parseSpawnTarget — a harness with no reasoning levels (docs/275)", (
     });
   });
 
-  it("still refuses an incomplete call, without asking for --effort (req 4)", async () => {
-    const { parseSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("still refuses an incomplete call, without asking for --effort (req 4)", () => {
     const body: Record<string, unknown> = { ...GROK_FULL };
     delete body.modelId;
     try {
@@ -141,15 +146,13 @@ describe("parseSpawnTarget — a harness with no reasoning levels (docs/275)", (
     }
   });
 
-  it("refuses a blank --effort as an empty value rather than reading it as absence (req 3)", async () => {
-    const { parseSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("refuses a blank --effort as an empty value rather than reading it as absence (req 3)", () => {
     expect(() => parseSubAgentSpawnTarget({ ...GROK_FULL, reasoningEffort: "  " })).toThrow(
       /--effort was given an empty value/,
     );
   });
 
-  it("lets a named effort ride through to resolution, which owns the refusal", async () => {
-    const { parseSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("lets a named effort ride through to resolution, which owns the refusal", () => {
     expect(parseSubAgentSpawnTarget({ ...GROK_FULL, reasoningEffort: "high" })).toEqual({
       kind: "explicit",
       harnessId: "grok",
@@ -160,8 +163,7 @@ describe("parseSpawnTarget — a harness with no reasoning levels (docs/275)", (
     });
   });
 
-  it("reads the complete four-flag call as explicit even over a parent (req 5)", async () => {
-    const { parseSpawnTarget } = await import("./sub-agent-target.js");
+  it("reads the complete four-flag call as explicit even over a parent (req 5)", () => {
     expect(parseSpawnTarget(GROK_FULL, { parentBase: true })).toEqual({
       kind: "explicit",
       harnessId: "grok",
@@ -171,8 +173,7 @@ describe("parseSpawnTarget — a harness with no reasoning levels (docs/275)", (
     });
   });
 
-  it("keeps the conservative five-flag message when no harness is named at all", async () => {
-    const { parseSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("keeps the conservative five-flag message when no harness is named at all", () => {
     try {
       parseSubAgentSpawnTarget({ serviceId: "xai" });
       throw new Error("expected a refusal");
@@ -183,8 +184,7 @@ describe("parseSpawnTarget — a harness with no reasoning levels (docs/275)", (
 });
 
 describe("parseSpawnTarget — the role path with overrides (docs/264-agent-roles reqs 10, 13, 18)", () => {
-  it("accepts a role on its own, with nothing overridden", async () => {
-    const { parseSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("accepts a role on its own, with nothing overridden", () => {
     expect(parseSubAgentSpawnTarget({ role: "reviewer" })).toEqual({
       kind: "role",
       role: "reviewer",
@@ -199,8 +199,7 @@ describe("parseSpawnTarget — the role path with overrides (docs/264-agent-role
     ["modelId", "modelId", "gpt-6.1-sol"],
     ["reasoningEffort", "reasoningEffort", "high"],
   ] as const) {
-    it(`carries a role plus ${field} as an override rather than refusing it`, async () => {
-      const { parseSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+    it(`carries a role plus ${field} as an override rather than refusing it`, () => {
       expect(parseSubAgentSpawnTarget({ role: "deep-dive", [field]: value })).toEqual({
         kind: "role",
         role: "deep-dive",
@@ -209,23 +208,13 @@ describe("parseSpawnTarget — the role path with overrides (docs/264-agent-role
     });
   }
 
-  it("passes an unknown role name through rather than rejecting it locally", async () => {
-    const { parseSubAgentSpawnTarget } = await import("./sub-agent-target.js");
-    expect(parseSubAgentSpawnTarget({ role: "deep dive, please" })).toEqual({
-      kind: "role",
-      role: "deep dive, please",
-      overrides: {},
-    });
-  });
-
   for (const [field, flag] of [
     ["agentId", "--agent"],
     ["serviceId", "--service"],
     ["modelId", "--model"],
     ["reasoningEffort", "--effort"],
   ] as const) {
-    it(`refuses a role whose ${flag} override is present but empty`, async () => {
-      const { parseSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+    it(`refuses a role whose ${flag} override is present but empty`, () => {
       expect(() => parseSubAgentSpawnTarget({ role: "reviewer", [field]: "   " })).toThrow(
         new RegExp(flag),
       );
@@ -235,9 +224,8 @@ describe("parseSpawnTarget — the role path with overrides (docs/264-agent-role
     });
   }
 
-  it("passes a role name through exactly as typed, spaces included (req 18)", async () => {
-    const { parseSubAgentSpawnTarget } = await import("./sub-agent-target.js");
-    for (const name of [" reviewer ", " deep dive ", "deep dive "]) {
+  it("passes a role name through exactly as typed, spaces included (req 18)", () => {
+    for (const name of [" reviewer ", " deep dive ", "deep dive ", "deep dive, please"]) {
       expect(parseSubAgentSpawnTarget({ role: name })).toEqual({
         kind: "role",
         role: name,
@@ -246,8 +234,7 @@ describe("parseSpawnTarget — the role path with overrides (docs/264-agent-role
     }
   });
 
-  it("refuses a --role that is present but empty rather than reading it as absent", async () => {
-    const { parseSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("refuses a --role that is present but empty rather than reading it as absent", () => {
     for (const value of ["", "   ", 42]) {
       expect(() => parseSubAgentSpawnTarget({ role: value })).toThrow(
         /--role was given an empty value/,
@@ -255,8 +242,7 @@ describe("parseSpawnTarget — the role path with overrides (docs/264-agent-role
     }
   });
 
-  it("reads an explicit null as absence, unlike a blank string", async () => {
-    const { parseSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("reads an explicit null as absence, unlike a blank string", () => {
     expect(parseSubAgentSpawnTarget({ role: "reviewer", modelId: null, agentId: null })).toEqual({
       kind: "role",
       role: "reviewer",
@@ -264,15 +250,13 @@ describe("parseSpawnTarget — the role path with overrides (docs/264-agent-role
     });
   });
 
-  it("still refuses a billing mode that is neither sub nor key, even as an override", async () => {
-    const { parseSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("still refuses a billing mode that is neither sub nor key, even as an override", () => {
     expect(() => parseSubAgentSpawnTarget({ role: "reviewer", billingMode: "free" })).toThrow(/sub/);
   });
 });
 
 describe("parseSpawnTarget — the parent base (req 16)", () => {
-  it("accepts a partial call when a parent is available, and refuses it when not", async () => {
-    const { parseSpawnTarget } = await import("./sub-agent-target.js");
+  it("accepts a partial call when a parent is available, and refuses it when not", () => {
     expect(parseSpawnTarget({ modelId: "gpt-6.1-sol" }, { parentBase: true })).toEqual({
       kind: "inherit",
       overrides: { modelId: "gpt-6.1-sol" },
@@ -282,13 +266,11 @@ describe("parseSpawnTarget — the parent base (req 16)", () => {
     );
   });
 
-  it("reads an empty call over a parent as inheriting everything", async () => {
-    const { parseSpawnTarget } = await import("./sub-agent-target.js");
+  it("reads an empty call over a parent as inheriting everything", () => {
     expect(parseSpawnTarget({}, { parentBase: true })).toEqual({ kind: "inherit", overrides: {} });
   });
 
-  it("reads a complete call as explicit even where a parent exists", async () => {
-    const { parseSpawnTarget } = await import("./sub-agent-target.js");
+  it("reads a complete call as explicit even where a parent exists", () => {
     expect(parseSpawnTarget(FULL, { parentBase: true })).toEqual({
       kind: "explicit",
       harnessId: "codex",
@@ -299,8 +281,7 @@ describe("parseSpawnTarget — the parent base (req 16)", () => {
     });
   });
 
-  it("prefers a role over the parent when both could apply", async () => {
-    const { parseSpawnTarget } = await import("./sub-agent-target.js");
+  it("prefers a role over the parent when both could apply", () => {
     expect(parseSpawnTarget({ role: "deep-dive", modelId: "x" }, { parentBase: true })).toEqual({
       kind: "role",
       role: "deep-dive",
@@ -309,8 +290,7 @@ describe("parseSpawnTarget — the parent base (req 16)", () => {
   });
 
   describe("--no-role (docs/264-agent-roles req 20)", () => {
-    it("carries the decline onto the inherit target, overrides and all", async () => {
-      const { parseSpawnTarget } = await import("./sub-agent-target.js");
+    it("carries the decline onto the inherit target, overrides and all", () => {
       expect(parseSpawnTarget({ noRole: true, modelId: "gpt-6.1-sol" }, { parentBase: true })).toEqual({
         kind: "inherit",
         overrides: { modelId: "gpt-6.1-sol" },
@@ -318,20 +298,13 @@ describe("parseSpawnTarget — the parent base (req 16)", () => {
       });
     });
 
-    it("leaves the flag off the target when it was not asked for", async () => {
-      const { parseSpawnTarget } = await import("./sub-agent-target.js");
-      expect(parseSpawnTarget({}, { parentBase: true })).toEqual({ kind: "inherit", overrides: {} });
-    });
-
-    it("refuses --no-role together with --role rather than picking one", async () => {
-      const { parseSpawnTarget } = await import("./sub-agent-target.js");
+    it("refuses --no-role together with --role rather than picking one", () => {
       expect(() =>
         parseSpawnTarget({ role: "deep-dive", noRole: true }, { parentBase: true }),
       ).toThrow(/opposite things/);
     });
 
-    it("refuses --no-role where there is no parent to inherit a role from", async () => {
-      const { parseSpawnTarget } = await import("./sub-agent-target.js");
+    it("refuses --no-role where there is no parent to inherit a role from", () => {
       expect(() => parseSpawnTarget({ ...FULL, noRole: true }, { parentBase: false })).toThrow(
         /one-shot run has no/,
       );
@@ -340,22 +313,7 @@ describe("parseSpawnTarget — the parent base (req 16)", () => {
 });
 
 describe("resolveSpawnTarget", () => {
-  beforeEach(() => {
-    vi.resetModules();
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.doUnmock("../../shared/installed-harnesses.js");
-  });
-
-  const installAll = () =>
-    vi.doMock("../../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: () => true,
-      readInstalledHarnesses: () => ["claude", "codex"],
-    }));
-
-  it("takes an explicit call literally — no route, no derivation", async () => {
-    const { resolveSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("takes an explicit call literally — no route, no derivation", () => {
     const resolved = resolveSubAgentSpawnTarget(
       {
         kind: "explicit",
@@ -379,8 +337,7 @@ describe("resolveSpawnTarget", () => {
     expect(resolved.roleName).toBeUndefined();
   });
 
-  it("refuses a triple the catalogue does not carry", async () => {
-    const { resolveSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("refuses a triple the catalogue does not carry", () => {
     expect(() =>
       resolveSubAgentSpawnTarget(
         {
@@ -397,8 +354,7 @@ describe("resolveSpawnTarget", () => {
     ).toThrow(/gpt-9-imaginary/);
   });
 
-  it("refuses a harness pointed at a model it shares no API style with", async () => {
-    const { resolveSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("refuses a harness pointed at a model it shares no API style with", () => {
     expect(() =>
       resolveSubAgentSpawnTarget(
         {
@@ -415,8 +371,7 @@ describe("resolveSpawnTarget", () => {
     ).toThrow(/cannot run/);
   });
 
-  it("refuses an effort the named harness does not offer", async () => {
-    const { resolveSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("refuses an effort the named harness does not offer", () => {
     expect(() =>
       resolveSubAgentSpawnTarget(
         {
@@ -433,10 +388,7 @@ describe("resolveSpawnTarget", () => {
     ).toThrow(/ludicrous/);
   });
 
-  it("resolves a complete target on a harness that declares no levels (docs/275)", async () => {
-    const { parseSubAgentSpawnTarget, resolveSubAgentSpawnTarget } = await import(
-      "./sub-agent-target.js"
-    );
+  it("resolves a complete target on a harness that declares no levels (docs/275)", () => {
     const resolved = resolveSubAgentSpawnTarget(
       parseSubAgentSpawnTarget({
         agentId: "grok",
@@ -456,8 +408,7 @@ describe("resolveSpawnTarget", () => {
     expect("reasoningEffort" in resolved).toBe(false);
   });
 
-  it("refuses an effort named on a harness that declares no levels (docs/275)", async () => {
-    const { resolveSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("refuses an effort named on a harness that declares no levels (docs/275)", () => {
     expect(() =>
       resolveSubAgentSpawnTarget(
         {
@@ -474,8 +425,7 @@ describe("resolveSpawnTarget", () => {
     ).toThrow(/offers no reasoning levels/);
   });
 
-  it("refuses an omitted effort on a harness that declares levels (docs/275)", async () => {
-    const { resolveSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("refuses an omitted effort on a harness that declares levels (docs/275)", () => {
     expect(() =>
       resolveSubAgentSpawnTarget(
         {
@@ -491,8 +441,7 @@ describe("resolveSpawnTarget", () => {
     ).toThrow(/must name --effort/);
   });
 
-  it("refuses an unknown harness by name (docs/275)", async () => {
-    const { resolveSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("refuses an unknown harness by name (docs/275)", () => {
     expect(() =>
       resolveSubAgentSpawnTarget(
         {
@@ -508,9 +457,7 @@ describe("resolveSpawnTarget", () => {
     ).toThrow(/Unknown agent: grokk/);
   });
 
-  it("refuses an --effort override on a role pinned to a no-levels harness (docs/275)", async () => {
-    installAll();
-    const { resolveSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("refuses an --effort override on a role pinned to a no-levels harness (docs/275)", () => {
     const XAI_KEY = route("xai", "key");
     const grokRole = {
       name: "grok-hand",
@@ -538,9 +485,7 @@ describe("resolveSpawnTarget", () => {
     ).toThrow(/no reasoning levels/);
   });
 
-  it("resolves a role to the reviewer furthest from the implementer", async () => {
-    installAll();
-    const { resolveSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("resolves a role to the reviewer furthest from the implementer", () => {
     const resolved = resolveSubAgentSpawnTarget(
       { kind: "role", role: "reviewer", overrides: {} },
       {
@@ -558,9 +503,7 @@ describe("resolveSpawnTarget", () => {
     expect(resolved.roleName).toBe("reviewer");
   });
 
-  it("picks a different reviewer for a different implementer, with nothing reconfigured", async () => {
-    installAll();
-    const { resolveSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("picks a different reviewer for a different implementer, with nothing reconfigured", () => {
     const deps = { credentialStore: storeWith([OPENAI_KEY, DEEPSEEK_KEY]), env: {} };
     const forClaude = resolveSubAgentSpawnTarget(
       { kind: "role", role: "reviewer", overrides: {} },
@@ -576,9 +519,7 @@ describe("resolveSpawnTarget", () => {
     expect(forCodex.harnessId).toBe("claude");
   });
 
-  it("refuses a role when no reviewer has a usable credential", async () => {
-    installAll();
-    const { resolveSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("refuses a role when no reviewer has a usable credential", () => {
     expect(() =>
       resolveSubAgentSpawnTarget(
         { kind: "role", role: "reviewer", overrides: {} },
@@ -588,11 +529,7 @@ describe("resolveSpawnTarget", () => {
     ).toThrow(/cannot run/);
   });
 
-  it("runs the role whose name matches exactly, not the reserved one it resembles", async () => {
-    installAll();
-    const { parseSubAgentSpawnTarget, resolveSubAgentSpawnTarget } = await import(
-      "./sub-agent-target.js"
-    );
+  it("runs the role whose name matches exactly, not the reserved one it resembles", () => {
     const spaced: AgentRole = {
       name: " reviewer ",
       params: {
@@ -618,9 +555,7 @@ describe("resolveSpawnTarget", () => {
     expect(resolved.reviewer).toBeUndefined();
   });
 
-  it("refuses an unknown role, naming the roles that exist", async () => {
-    installAll();
-    const { resolveSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("refuses an unknown role, naming the roles that exist", () => {
     expect(() =>
       resolveSubAgentSpawnTarget(
         { kind: "role", role: "critic", overrides: {} },
@@ -630,9 +565,7 @@ describe("resolveSpawnTarget", () => {
     ).toThrow(/critic.*reviewer/s);
   });
 
-  it("applies an override over a role, landing where the caller asked", async () => {
-    installAll();
-    const { resolveSubAgentSpawnTarget } = await import("./sub-agent-target.js");
+  it("applies an override over a role, landing where the caller asked", () => {
     const resolved = resolveSubAgentSpawnTarget(
       {
         kind: "role",
@@ -653,20 +586,7 @@ describe("resolveSpawnTarget", () => {
 });
 
 describe("resolveSpawnTargetForChild (req 11)", () => {
-  beforeEach(() => {
-    vi.resetModules();
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.doUnmock("../../shared/installed-harnesses.js");
-  });
-
-  it("drops the frozen route and the ranking, keeping the tuple and the role name", async () => {
-    vi.doMock("../../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: () => true,
-      readInstalledHarnesses: () => ["claude", "codex"],
-    }));
-    const { resolveSubAgentSpawnTarget, resolveSpawnTargetForChild } = await import("./sub-agent-target.js");
+  it("drops the frozen route and the ranking, keeping the tuple and the role name", () => {
     const args = [
       { kind: "role" as const, role: "reviewer", overrides: {} },
       {
@@ -692,20 +612,17 @@ describe("resolveSpawnTargetForChild (req 11)", () => {
 describe("assertHarnessCanRunSelection", () => {
   const selection = { serviceId: "openai", billingMode: "sub" as const, modelId: "gpt-6.1-sol" };
 
-  it("accepts a selection in the harness's eligible set", async () => {
-    const { assertHarnessCanRunSelection } = await import("./sub-agent-target.js");
+  it("accepts a selection in the harness's eligible set", () => {
     expect(() => assertHarnessCanRunSelection("Codex", [selection], selection)).not.toThrow();
   });
 
-  it("refuses a harness pointed at a model no credential of its own offers", async () => {
-    const { assertHarnessCanRunSelection } = await import("./sub-agent-target.js");
+  it("refuses a harness pointed at a model no credential of its own offers", () => {
     expect(() =>
       assertHarnessCanRunSelection("Claude Code", [selection], { ...selection, modelId: "gpt-6-luna" }),
     ).toThrow(/cannot run/);
   });
 
-  it("skips the check when the registry reports no eligible set at all", async () => {
-    const { assertHarnessCanRunSelection } = await import("./sub-agent-target.js");
+  it("skips the check when the registry reports no eligible set at all", () => {
     expect(() => assertHarnessCanRunSelection("codex", [], selection)).not.toThrow();
     expect(() => assertHarnessCanRunSelection("codex", undefined, selection)).not.toThrow();
   });

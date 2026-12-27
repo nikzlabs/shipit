@@ -52,6 +52,17 @@ afterEach(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
+/** Stops `command` on a conflict between two branches that change the same line. */
+function stopOnConflict(command: "merge" | "rebase"): void {
+  execSync("git checkout -b side", { cwd: workDir, stdio: "pipe" });
+  fs.writeFileSync(path.join(workDir, "README.md"), "side");
+  execSync("git commit -am side", { cwd: workDir, stdio: "pipe" });
+  execSync(`git checkout ${SESSION_BRANCH}`, { cwd: workDir, stdio: "pipe" });
+  fs.writeFileSync(path.join(workDir, "README.md"), "session");
+  execSync("git commit -am session", { cwd: workDir, stdio: "pipe" });
+  execSync(`git ${command} side || true`, { cwd: workDir, stdio: "pipe", shell: "/bin/bash" });
+}
+
 describe("ensureCheckoutDurable", () => {
   it("is durable when the tree is clean and the tip is on origin", async () => {
     const result = await ensureCheckoutDurable(new GitManager(workDir), "test");
@@ -116,14 +127,7 @@ describe("ensureCheckoutDurable", () => {
   });
 
   it("reports blocked-by-dirty while a conflicted merge is unresolved", async () => {
-    // Two branches touching the same line, merged without resolution.
-    execSync("git checkout -b side", { cwd: workDir, stdio: "pipe" });
-    fs.writeFileSync(path.join(workDir, "README.md"), "side");
-    execSync("git commit -am side", { cwd: workDir, stdio: "pipe" });
-    execSync(`git checkout ${SESSION_BRANCH}`, { cwd: workDir, stdio: "pipe" });
-    fs.writeFileSync(path.join(workDir, "README.md"), "session");
-    execSync("git commit -am session", { cwd: workDir, stdio: "pipe" });
-    execSync("git merge side || true", { cwd: workDir, stdio: "pipe", shell: "/bin/bash" });
+    stopOnConflict("merge");
 
     const result = await ensureCheckoutDurable(new GitManager(workDir), "test");
 
@@ -147,13 +151,7 @@ describe("inspectCheckoutBlock", () => {
   });
 
   it("reports conflict for the incident's shape: a tree stopped mid-rebase", async () => {
-    execSync("git checkout -b side", { cwd: workDir, stdio: "pipe" });
-    fs.writeFileSync(path.join(workDir, "README.md"), "side");
-    execSync("git commit -am side", { cwd: workDir, stdio: "pipe" });
-    execSync(`git checkout ${SESSION_BRANCH}`, { cwd: workDir, stdio: "pipe" });
-    fs.writeFileSync(path.join(workDir, "README.md"), "session");
-    execSync("git commit -am session", { cwd: workDir, stdio: "pipe" });
-    execSync("git rebase side || true", { cwd: workDir, stdio: "pipe", shell: "/bin/bash" });
+    stopOnConflict("rebase");
 
     expect(await inspectCheckoutBlock(new GitManager(workDir))).toMatchObject({
       kind: "conflict",
@@ -162,13 +160,7 @@ describe("inspectCheckoutBlock", () => {
   });
 
   it("reports conflict, naming the unmerged paths, for an unresolved merge", async () => {
-    execSync("git checkout -b side", { cwd: workDir, stdio: "pipe" });
-    fs.writeFileSync(path.join(workDir, "README.md"), "side");
-    execSync("git commit -am side", { cwd: workDir, stdio: "pipe" });
-    execSync(`git checkout ${SESSION_BRANCH}`, { cwd: workDir, stdio: "pipe" });
-    fs.writeFileSync(path.join(workDir, "README.md"), "session");
-    execSync("git commit -am session", { cwd: workDir, stdio: "pipe" });
-    execSync("git merge side || true", { cwd: workDir, stdio: "pipe", shell: "/bin/bash" });
+    stopOnConflict("merge");
 
     expect(await inspectCheckoutBlock(new GitManager(workDir))).toEqual({
       kind: "conflict",

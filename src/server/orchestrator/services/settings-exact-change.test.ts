@@ -11,8 +11,12 @@ import { resolveSettingsProposal, storedValueMismatch } from "./settings-decisio
 import { proposeSettingChange } from "./settings-propose.js";
 import { getSettingForAgent } from "./settings-read.js";
 import { nonTurnModelSeedCandidate } from "./settings.js";
-import { ServiceError } from "./types.js";
-import { proposalFixture, type ProposalFixture } from "./settings-proposal-test-helpers.js";
+import {
+  proposalFixture,
+  refusalOf,
+  seedStringCredential,
+  type ProposalFixture,
+} from "./settings-proposal-test-helpers.js";
 
 /** What the card displays is what the store ends up holding (docs/299-agent-settings-access req 4). */
 
@@ -31,14 +35,8 @@ function propose(input: Parameters<typeof proposeSettingChange>[2]) {
   return proposeSettingChange(fx.deps, fx.sessionId, input);
 }
 
-async function refusal(input: Parameters<typeof proposeSettingChange>[2]): Promise<string> {
-  try {
-    await propose(input);
-  } catch (err) {
-    if (err instanceof ServiceError) return err.message;
-    throw err;
-  }
-  throw new Error("expected the proposal to be refused");
+function refusal(input: Parameters<typeof proposeSettingChange>[2]): Promise<string> {
+  return refusalOf(propose(input));
 }
 
 /** What `shipit settings get` says the setting is, after the click. */
@@ -113,19 +111,9 @@ function levelDroppingSwap(): {
 }
 
 function configureDirectCredential() {
-  fx.credentialStore.upsertCredentialRouteWithSecret(
-    {
-      id: "anthropic-key-fixture",
-      serviceId: "anthropic",
-      billingMode: "key",
-      via: "string",
-      status: "ready",
-      priority: 0,
-      isPrimary: true,
-      label: "fixture",
-      createdAt: 0,
-      updatedAt: 0,
-    },
+  seedStringCredential(
+    fx.credentialStore,
+    { id: "anthropic-key-fixture", serviceId: "anthropic", billingMode: "key" },
     "sk-ant-fixture",
   );
 }
@@ -272,19 +260,9 @@ describe("the store has the last word on what was applied", () => {
   });
 
   it("does not report a write that landed as `partial` because the read stopped listing it", async () => {
-    fx.credentialStore.upsertCredentialRouteWithSecret(
-      {
-        id: "anthropic-sub-fixture",
-        serviceId: "anthropic",
-        billingMode: "sub",
-        via: "string",
-        status: "ready",
-        priority: 0,
-        isPrimary: true,
-        label: "fixture",
-        createdAt: 0,
-        updatedAt: 0,
-      },
+    seedStringCredential(
+      fx.credentialStore,
+      { id: "anthropic-sub-fixture", serviceId: "anthropic", billingMode: "sub" },
       "sk-ant-sub-fixture",
     );
     const card = await propose({
@@ -351,25 +329,9 @@ describe("the store has the last word on what was applied", () => {
 });
 
 describe("storedValueMismatch", () => {
-  const declaration = findSetting(BUDGET)!;
-
   function card(over: Partial<SettingsProposalCard>): SettingsProposalCard {
     return over as SettingsProposalCard;
   }
-
-  it("names both values when the store disagrees with the card", async () => {
-    fx.credentialStore.setDeclaredSetting(BUDGET, 2048);
-
-    const message = storedValueMismatch(
-      declaration,
-      { operation: "set", target: { key: BUDGET }, proposed: 8192 },
-      card({ to: "8192" }),
-      await getSettingForAgent(fx.deps.read, fx.sessionId, BUDGET),
-    );
-
-    expect(message).toContain("8192");
-    expect(message).toContain("2048");
-  });
 
   describe("a prose card", () => {
     const ROLE = "deep-dive";

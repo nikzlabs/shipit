@@ -121,20 +121,6 @@ describe("routeVoiceNote", () => {
     });
   });
 
-  it("does NOT record a card when delivery is external-only (no native bubble)", async () => {
-    const { runner } = fakeRunner();
-    const credentialStore = fakeCredentialStore({
-      mode: "external",
-      webhook: { url: "https://hook.example/notes", token: "t" },
-    });
-    const fetchImpl = (async () => new Response("{}", { status: 200 })) as unknown as typeof fetch;
-    await route(base(), {
-      runner, sessionId: "s1", credentialStore,
-      source: "authored", fetchImpl, idFactory: deterministicId, now: fixedNow,
-    });
-    expect(runner.recordedCards).toHaveLength(0);
-  });
-
   it("external mode posts to the webhook with bearer auth and v:1 body, no native note", async () => {
     const { runner, emitted } = fakeRunner();
     const credentialStore = fakeCredentialStore({
@@ -161,6 +147,7 @@ describe("routeVoiceNote", () => {
     expect(res.webhook).toBe(true);
     expect(res.webhookStatus).toBe(200);
     expect(emitted).toHaveLength(0);
+    expect(runner.recordedCards).toHaveLength(0);
     expect(captured!.url).toBe("https://hook.example/notes");
     expect((captured!.init.headers as Record<string, string>).Authorization).toBe("Bearer secret-token");
     const body = JSON.parse(captured!.init.body as string) as Record<string, unknown>;
@@ -238,24 +225,6 @@ describe("routeVoiceNote", () => {
     });
     expect(emitted).toHaveLength(1);
     expect(webhookCalls).toBe(1);
-  });
-
-  it("posts a constant needsAttention: true in the v1 webhook body", async () => {
-    const { runner } = fakeRunner();
-    const credentialStore = fakeCredentialStore({
-      mode: "external",
-      webhook: { url: "https://hook.example/notes", token: "t" },
-    });
-    let body: Record<string, unknown> = {};
-    const fetchImpl = (async (_url: string, init?: RequestInit) => {
-      body = JSON.parse(init?.body as string) as Record<string, unknown>;
-      return new Response("{}", { status: 200 });
-    }) as unknown as typeof fetch;
-    await route(base(), {
-      runner, sessionId: "s1", credentialStore, source: "authored", fetchImpl,
-      idFactory: deterministicId, now: fixedNow,
-    });
-    expect(body).toMatchObject({ v: 1, needsAttention: true });
   });
 
   it("authored source sets the per-turn authored flag", async () => {

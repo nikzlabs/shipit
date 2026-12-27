@@ -36,21 +36,26 @@ function storeWith(routes: CredentialRoute[], pinned?: ModelSelection) {
   };
 }
 
+beforeEach(() => {
+  vi.resetModules();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.doUnmock("../shared/installed-harnesses.js");
+});
+
+const mockHarnesses = (
+  listed: readonly string[],
+  isInstalled: (id: string) => boolean = (id) => listed.includes(id),
+) =>
+  vi.doMock("../shared/installed-harnesses.js", () => ({
+    isHarnessInstalled: isInstalled,
+    readInstalledHarnesses: () => [...listed],
+  }));
+
+const installAll = () => mockHarnesses(["claude", "codex"], () => true);
+
 describe("resolveNonTurnModel", () => {
-  beforeEach(() => {
-    vi.resetModules();
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.doUnmock("../shared/installed-harnesses.js");
-  });
-
-  const installAll = () =>
-    vi.doMock("../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: () => true,
-      readInstalledHarnesses: () => ["claude", "codex"],
-    }));
-
   it("with nothing pinned, derives the first eligible model of the first credentialed service", async () => {
     installAll();
     const { resolveNonTurnModel } = await import("./non-turn-model.js");
@@ -83,10 +88,7 @@ describe("resolveNonTurnModel", () => {
   });
 
   it("ignores a harness this deployment did not install", async () => {
-    vi.doMock("../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: (id: string) => id === "codex",
-      readInstalledHarnesses: () => ["codex"],
-    }));
+    mockHarnesses(["codex"]);
     const { resolveNonTurnModel } = await import("./non-turn-model.js");
     // Z.AI's coding plan is carried by Claude Code alone and permits no direct call.
     const result = resolveNonTurnModel({
@@ -180,21 +182,10 @@ describe("resolveNonTurnModel", () => {
 });
 
 describe("background work on a Claude subscription (docs/340 req 4)", () => {
-  beforeEach(() => {
-    vi.resetModules();
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.doUnmock("../shared/installed-harnesses.js");
-  });
-
   const pin = { serviceId: "anthropic", billingMode: "sub" as const, modelId: "claude-opus-5-5" };
 
   async function harnessFor(installed: readonly string[]): Promise<string | undefined> {
-    vi.doMock("../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: (id: string) => installed.includes(id),
-      readInstalledHarnesses: () => [...installed],
-    }));
+    mockHarnesses(installed);
     const { resolveNonTurnModel } = await import("./non-turn-model.js");
     const result = resolveNonTurnModel({
       credentialStore: storeWith([accountRoute({ serviceId: "anthropic", billingMode: "sub" })], pin),
@@ -213,19 +204,8 @@ describe("background work on a Claude subscription (docs/340 req 4)", () => {
 });
 
 describe("resolveNonTurnModel — why a pin cannot run background work", () => {
-  beforeEach(() => {
-    vi.resetModules();
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.doUnmock("../shared/installed-harnesses.js");
-  });
-
   it("reports a credential that really is gone as gone", async () => {
-    vi.doMock("../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: () => true,
-      readInstalledHarnesses: () => ["claude", "codex"],
-    }));
+    installAll();
     const { resolveNonTurnModel } = await import("./non-turn-model.js");
     const result = resolveNonTurnModel({
       credentialStore: storeWith([], {
@@ -246,10 +226,7 @@ describe("resolveNonTurnModel — why a pin cannot run background work", () => {
    * account is still in Settings, waiting to be reconnected.
    */
   it("reports a sign-in that failed as unusable, not as gone", async () => {
-    vi.doMock("../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: () => true,
-      readInstalledHarnesses: () => ["codex"],
-    }));
+    mockHarnesses(["codex"], () => true);
     const { resolveNonTurnModel } = await import("./non-turn-model.js");
     const account = accountRoute({ serviceId: "openai", billingMode: "sub" });
     const pin = { serviceId: "openai", billingMode: "sub" as const, modelId: "gpt-6-luna" };
@@ -268,10 +245,7 @@ describe("resolveNonTurnModel — why a pin cannot run background work", () => {
 
   // Antigravity refuses a tools-off run, so repairing the credential does not help this pin.
   it("never reports a present credential on an installed harness as gone", async () => {
-    vi.doMock("../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: () => true,
-      readInstalledHarnesses: () => ["antigravity"],
-    }));
+    mockHarnesses(["antigravity"], () => true);
     const { resolveNonTurnModel, harnessesForSelection } = await import("./non-turn-model.js");
     const selection = { serviceId: "google", billingMode: "sub" as const, modelId: "gemini-3.8-flash" };
     const credentials = [{ serviceId: "google", billingMode: "sub" as const, via: "account" as const }];
@@ -295,25 +269,7 @@ describe("resolveNonTurnModel — why a pin cannot run background work", () => {
  * installed harness to do it (req 4).
  */
 describe("resolveNonTurnModel — a direct call where the credential permits one", () => {
-  beforeEach(() => {
-    vi.resetModules();
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.doUnmock("../shared/installed-harnesses.js");
-  });
-
-  const installAll = () =>
-    vi.doMock("../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: () => true,
-      readInstalledHarnesses: () => ["claude", "codex"],
-    }));
-
-  const installNone = () =>
-    vi.doMock("../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: () => false,
-      readInstalledHarnesses: () => [],
-    }));
+  const installNone = () => mockHarnesses([]);
 
   it("prefers the direct call over a harness that could reach the same model", async () => {
     installAll();
@@ -413,13 +369,6 @@ describe("resolveNonTurnModel — a direct call where the credential permits one
 });
 
 describe("backgroundWorkOptions — what the selector may offer (docs/299 req 3)", () => {
-  beforeEach(() => {
-    vi.resetModules();
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
   const credential = (
     serviceId: string,
     billingMode: "sub" | "key",
@@ -476,7 +425,6 @@ describe("backgroundWorkOptions — what the selector may offer (docs/299 req 3)
     const { backgroundWorkOptions, runnerForNonTurnSelection } = await import("./non-turn-model.js");
     const { allServices, directCallPathFor, modeCredentialFor, resolveDirectCall } =
       await import("../shared/catalogue/index.js");
-    const noHarness = { isInstalled: () => false };
     const everyHarness = { isInstalled: () => true };
 
     let checked = 0;

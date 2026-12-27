@@ -40,30 +40,59 @@ const SCOPE: OverlayScope = {
   runtimeKey: "sha256:img|x64|glibc-2.39|node22",
 };
 
-describe("overlay-base: rolling-base publish CAS", () => {
-  let tmpDir: string;
-  let repoDir: string;
-  let commit: (msg: string) => string;
-  let stateDir: string;
-  let snapshotSeq: number;
+let tmpDir: string;
+let repoDir: string;
+let commit: (msg: string) => string;
+let stateDir: string;
+let snapshotSeq: number;
+let isAncestor: ReturnType<typeof ancestryOf>;
 
-  function snapshot(tag: string): string {
-    const dir = path.join(tmpDir, `snap-${++snapshotSeq}`);
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "node_modules.marker"), tag);
-    return dir;
-  }
-
-  function isAncestor(a: string, b: string): Promise<boolean> {
+function ancestryOf(dir: string) {
+  return (a: string, b: string): Promise<boolean> => {
     try {
-      execFileSync("git", ["-C", repoDir, "merge-base", "--is-ancestor", a, b], {
-        stdio: "ignore",
-      });
+      execFileSync("git", ["-C", dir, "merge-base", "--is-ancestor", a, b], { stdio: "ignore" });
       return Promise.resolve(true);
     } catch {
       return Promise.resolve(false);
     }
-  }
+  };
+}
+
+function usePublishFixture(): void {
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ob-state-"));
+    stateDir = path.join(tmpDir, "state");
+    fs.mkdirSync(stateDir, { recursive: true });
+    const repo = makeRepo();
+    repoDir = repo.dir;
+    commit = repo.commit;
+    isAncestor = ancestryOf(repoDir);
+    snapshotSeq = 0;
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  });
+}
+
+function snapshot(tag: string): string {
+  const dir = path.join(tmpDir, `snap-${++snapshotSeq}`);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "node_modules.marker"), tag);
+  return dir;
+}
+
+function forcePushDivergentHistory(): string {
+  git(repoDir, "checkout", "-q", "--orphan", "rewritten");
+  fs.writeFileSync(path.join(repoDir, "rewrite.txt"), "rewritten");
+  git(repoDir, "add", "-A");
+  git(repoDir, "commit", "-q", "-m", "rewritten");
+  return git(repoDir, "rev-parse", "HEAD");
+}
+
+describe("overlay-base: rolling-base publish CAS", () => {
+  usePublishFixture();
 
   function candidate(over: Partial<PublishCandidate> & { commit: string }): PublishCandidate {
     return {
@@ -74,21 +103,6 @@ describe("overlay-base: rolling-base publish CAS", () => {
       ...over,
     };
   }
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ob-state-"));
-    stateDir = path.join(tmpDir, "state");
-    fs.mkdirSync(stateDir, { recursive: true });
-    const repo = makeRepo();
-    repoDir = repo.dir;
-    commit = repo.commit;
-    snapshotSeq = 0;
-  });
-
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-    fs.rmSync(repoDir, { recursive: true, force: true });
-  });
 
   it("creates v0 from empty on the first publish", async () => {
     const c1 = commit("c1");
@@ -260,14 +274,6 @@ describe("overlay-base: rolling-base publish CAS", () => {
     const leaked = fs.readdirSync(path.join(stateDir, OVERLAY_BASE_SUBDIR, scopeHash)).filter((n) => n.startsWith(".tmp-"));
     expect(leaked).toEqual([]);
   });
-
-  function forcePushDivergentHistory(): string {
-    git(repoDir, "checkout", "-q", "--orphan", "rewritten");
-    fs.writeFileSync(path.join(repoDir, "rewrite.txt"), "rewritten");
-    git(repoDir, "add", "-A");
-    git(repoDir, "commit", "-q", "-m", "rewritten");
-    return git(repoDir, "rev-parse", "HEAD");
-  }
 
   it("lineage-resets when the candidate is the current default but diverged (force-push)", async () => {
     const c1 = commit("c1");
@@ -601,14 +607,7 @@ describe("overlay-base: hardlink-dedup materialize (docs/183 generation dedup)",
 
   it("publishBase advance dedups against the superseded generation end-to-end", async () => {
     const { dir: repoDir, commit } = makeRepo();
-    const isAncestor = async (anc: string, desc: string): Promise<boolean> => {
-      try {
-        execFileSync("git", ["-C", repoDir, "merge-base", "--is-ancestor", anc, desc]);
-        return true;
-      } catch {
-        return false;
-      }
-    };
+    const isAncestor = ancestryOf(repoDir);
     const candidate = (commitSha: string, dir: string): PublishCandidate => ({
       commit: commitSha,
       exitCode: 0,
@@ -642,30 +641,10 @@ describe("overlay-base: hardlink-dedup materialize (docs/183 generation dedup)",
 });
 
 describe("overlay-base: content-equal forward publishes do not rotate the generation", () => {
-  let tmpDir: string;
-  let repoDir: string;
-  let commit: (msg: string) => string;
-  let stateDir: string;
-  let snapshotSeq: number;
+  usePublishFixture();
 
   const RUNTIME_KEY = "worker|x64|glibc-2.39|node22";
   const INSTALL_COMMANDS = ["npm ci"];
-
-  function snapshot(tag: string): string {
-    const dir = path.join(tmpDir, `snap-${++snapshotSeq}`);
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "node_modules.marker"), tag);
-    return dir;
-  }
-
-  function isAncestor(a: string, b: string): Promise<boolean> {
-    try {
-      execFileSync("git", ["-C", repoDir, "merge-base", "--is-ancestor", a, b], { stdio: "ignore" });
-      return Promise.resolve(true);
-    } catch {
-      return Promise.resolve(false);
-    }
-  }
 
   function candidate(
     over: Partial<PublishCandidate> & { commit: string },
@@ -686,21 +665,6 @@ describe("overlay-base: content-equal forward publishes do not rotate the genera
       ...over,
     };
   }
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ob-ceq-"));
-    stateDir = path.join(tmpDir, "state");
-    fs.mkdirSync(stateDir, { recursive: true });
-    const repo = makeRepo();
-    repoDir = repo.dir;
-    commit = repo.commit;
-    snapshotSeq = 0;
-  });
-
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-    fs.rmSync(repoDir, { recursive: true, force: true });
-  });
 
   it("advances only the lineage: same generation, same baseDir, same depth, nothing materialized", async () => {
     const scopeHash = overlayScopeHash(SCOPE.repoUrl, SCOPE.runtimeKey);
@@ -861,12 +825,7 @@ describe("overlay-base: content-equal forward publishes do not rotate the genera
     const c1 = commit("deps land");
     await publishBase({ stateDir, scope: SCOPE, candidate: candidate({ commit: c1 }), isAncestor });
 
-    git(repoDir, "checkout", "-q", "--orphan", "rewritten");
-    fs.writeFileSync(path.join(repoDir, "rewrite.txt"), "rewritten");
-    git(repoDir, "add", "-A");
-    git(repoDir, "commit", "-q", "-m", "rewritten");
-    const rewritten = git(repoDir, "rev-parse", "HEAD");
-
+    const rewritten = forcePushDivergentHistory();
     const res = await publishBase({
       stateDir,
       scope: SCOPE,

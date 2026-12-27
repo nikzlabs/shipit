@@ -127,6 +127,8 @@ describe("detectAndReArmMergedSession (docs/202)", () => {
       advanced: true,
     });
     expect(await h.run()).toBe(true);
+    expect(h.fetch).toHaveBeenCalledWith("origin");
+    expect(h.advancedBeyondMergedBase).toHaveBeenCalledWith("release/v2");
     expect(h.clearMerged).toHaveBeenCalledWith("s1", {
       number: 42,
       url: "https://github.com/o/r/pull/42",
@@ -145,16 +147,6 @@ describe("detectAndReArmMergedSession (docs/202)", () => {
     });
     expect(await h.run()).toBe(true);
     expect(h.clearMerged).toHaveBeenCalledWith("s1", expect.objectContaining({ mergedHeadSha: "a1f3c9d0" }));
-  });
-
-  it("uses the prior PR's base branch for detection (not hardcoded main)", async () => {
-    const h = harness({
-      session: makeSession({ mergedAt: "2026-02-01" }),
-      priorStatus: makePrStatus({ baseBranch: "release/v2" }),
-      advanced: true,
-    });
-    await h.run();
-    expect(h.advancedBeyondMergedBase).toHaveBeenCalledWith("release/v2");
   });
 
   it("fails safe (no re-arm) when the local git check throws", async () => {
@@ -207,17 +199,6 @@ describe("detectAndReArmMergedSession (docs/202)", () => {
       expect(h.fetch).not.toHaveBeenCalled();
       expect(h.advancedBeyondMergedBase).not.toHaveBeenCalled();
       expect(h.clearMerged).not.toHaveBeenCalled();
-    });
-
-    it("falls through to fetch-then-compare when no merged-tip anchor is recorded", async () => {
-      const h = harness({
-        session: makeSession({ mergedAt: "2026-02-01", mergedHeadSha: undefined }),
-        priorStatus: makePrStatus(),
-        advanced: true,
-      });
-      expect(await h.run()).toBe(true);
-      expect(h.fetch).toHaveBeenCalledWith("origin");
-      expect(h.advancedBeyondMergedBase).toHaveBeenCalledWith("main");
     });
   });
 

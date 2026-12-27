@@ -4,6 +4,7 @@ import { PR_STATUS_POLL_INTERVAL_MS, PR_STATUS_SLOW_INTERVAL_MS } from "./pr-pol
 import {
   makeFakeRegistry,
   makeGraphQLPrNode,
+  makePendingPrNode,
   makeSessionManager,
   makeGitHubAuth,
 } from "./pr-poller-test-helpers.js";
@@ -26,12 +27,10 @@ describe("PrPollingSupervisor — per-repo cadence scaling (Strategy 2)", () => 
     vi.useRealTimers();
   });
 
-  it("settled PRs poll at slow cadence (120s), not fast (15s)", async () => {
-    const successNode = makeGraphQLPrNode();
-    const graphqlResult = {
-      data: { repository: { pullRequests: { nodes: [successNode] } } },
-    };
-    githubAuth = makeGitHubAuth(graphqlResult);
+  async function startWatchedPoller(node: unknown) {
+    githubAuth = makeGitHubAuth({
+      data: { repository: { pullRequests: { nodes: [node] } } },
+    });
     sessionManager = makeSessionManager([
       { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
     ]);
@@ -44,6 +43,10 @@ describe("PrPollingSupervisor — per-repo cadence scaling (Strategy 2)", () => 
 
     await vi.advanceTimersByTimeAsync(0);
     expect(githubAuth.graphqlQuery).toHaveBeenCalledTimes(1);
+  }
+
+  it("settled PRs poll at slow cadence (120s), not fast (15s)", async () => {
+    await startWatchedPoller(makeGraphQLPrNode());
 
     await vi.advanceTimersByTimeAsync(60_000);
     expect(githubAuth.graphqlQuery).toHaveBeenCalledTimes(1);
@@ -53,56 +56,14 @@ describe("PrPollingSupervisor — per-repo cadence scaling (Strategy 2)", () => 
   });
 
   it("pending CI forces fast cadence — every 15s", async () => {
-    const pendingNode = makeGraphQLPrNode({
-      commits: {
-        nodes: [{
-          commit: {
-            statusCheckRollup: {
-              state: "PENDING",
-              contexts: { nodes: [{ name: "test", status: "IN_PROGRESS", conclusion: null }] },
-            },
-          },
-        }],
-      },
-    });
-    const graphqlResult = {
-      data: { repository: { pullRequests: { nodes: [pendingNode] } } },
-    };
-    githubAuth = makeGitHubAuth(graphqlResult);
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    const registry = makeFakeRegistry();
-    registry.setViewers("s1", 1);
-
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast, runnerRegistry: registry });
-    poller.notifyViewerAttached();
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
-    expect(githubAuth.graphqlQuery).toHaveBeenCalledTimes(1);
+    await startWatchedPoller(makePendingPrNode());
 
     await vi.advanceTimersByTimeAsync(PR_STATUS_POLL_INTERVAL_MS);
     expect((githubAuth.graphqlQuery as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(1);
   });
 
   it("post-push transitions to fast cadence for 5 minutes, then back to slow", async () => {
-    const graphqlResult = {
-      data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
-    };
-    githubAuth = makeGitHubAuth(graphqlResult);
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    const registry = makeFakeRegistry();
-    registry.setViewers("s1", 1);
-
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast, runnerRegistry: registry });
-    poller.notifyViewerAttached();
-    poller.trackSession("s1", "https://github.com/owner/repo");
-
-    await vi.advanceTimersByTimeAsync(0);
-    expect(githubAuth.graphqlQuery).toHaveBeenCalledTimes(1);
+    await startWatchedPoller(makeGraphQLPrNode());
 
     await vi.advanceTimersByTimeAsync(60_000);
     expect(githubAuth.graphqlQuery).toHaveBeenCalledTimes(1);
@@ -119,19 +80,7 @@ describe("PrPollingSupervisor — per-repo cadence scaling (Strategy 2)", () => 
   });
 
   it("multi-repo: a pending-CI repo polls fast while a settled repo polls slow", async () => {
-    const pendingNode = makeGraphQLPrNode({
-      headRefName: "branch-a",
-      commits: {
-        nodes: [{
-          commit: {
-            statusCheckRollup: {
-              state: "PENDING",
-              contexts: { nodes: [{ name: "test", status: "IN_PROGRESS", conclusion: null }] },
-            },
-          },
-        }],
-      },
-    });
+    const pendingNode = makePendingPrNode({ headRefName: "branch-a" });
     const settledNode = makeGraphQLPrNode({ headRefName: "branch-b" });
     const graphql = vi.fn(async (_query: string, vars: { owner: string; name: string }) => {
       const node = vars.name === "repoA" ? pendingNode : settledNode;

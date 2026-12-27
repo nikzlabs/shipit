@@ -71,7 +71,6 @@ describe("createShipitBridgeServer — ListTools", () => {
     expect(tools.map((t) => t.name).sort()).toEqual(
       ["permission_prompt", "present", "propose_actions", "report_shipit_bug", "voice_note"],
     );
-    expect(tools.find((t) => t.name === "AskUserQuestion")).toBeUndefined();
   });
 
   it("declares the option bound `AskUserQuestion` actually enforces", async () => {

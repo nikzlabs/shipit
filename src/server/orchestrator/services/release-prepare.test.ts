@@ -69,22 +69,34 @@ function makeGit(over: GitOverrides = {}) {
 
 const githubAuth = { authenticated: true } as unknown as GitHubAuthManager;
 
+const prResult = (over: Record<string, unknown> = {}) => ({
+  number: 7,
+  url: "https://github.com/o/r/pull/7",
+  title: "Release v0.2.1",
+  baseBranch: "stable",
+  headBranch: "release/0.2.1",
+  insertions: 1,
+  deletions: 1,
+  alreadyExisted: false,
+  ...over,
+});
+
+async function messageFrom(promise: Promise<unknown>): Promise<string> {
+  try {
+    await promise;
+  } catch (err: unknown) {
+    return err instanceof Error ? err.message : String(err);
+  }
+  throw new Error("expected prepareRelease to refuse, but it resolved");
+}
+
 let dir: string;
 
 beforeEach(() => {
   agentCreatePrMock.mockReset();
   findBranchPullRequestMock.mockReset();
   findBranchPullRequestMock.mockResolvedValue(null);
-  agentCreatePrMock.mockResolvedValue({
-    number: 7,
-    url: "https://github.com/o/r/pull/7",
-    title: "Release v0.2.1",
-    baseBranch: "stable",
-    headBranch: "release/0.2.1",
-    insertions: 1,
-    deletions: 1,
-    alreadyExisted: false,
-  });
+  agentCreatePrMock.mockResolvedValue(prResult());
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "release-prepare-"));
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "x", version: "0.2.0" }, null, 2));
   // A release without notes is refused (docs/309 req 6), so every other case
@@ -104,17 +116,10 @@ describe("prepareRelease — content-free guard (docs/214)", () => {
     ).rejects.toMatchObject({ statusCode: 400 });
     await expect(
       prepareRelease(git, githubAuth, { dir, bump: "patch", releaseBranch: "stable" }),
-    ).rejects.toThrow(/no changes/i);
+    ).rejects.toThrow(/[Nn]o changes.*--from <branch>.*--allow-empty/s);
     expect(calls.commitPaths).not.toHaveBeenCalled();
     expect(calls.forcePush).not.toHaveBeenCalled();
     expect(agentCreatePrMock).not.toHaveBeenCalled();
-  });
-
-  it("names the fix (--from / --allow-empty) in the error", async () => {
-    const { git } = makeGit({ commitsAhead: 0 });
-    await expect(
-      prepareRelease(git, githubAuth, { dir, bump: "patch", releaseBranch: "stable" }),
-    ).rejects.toThrow(/--from <branch>.*--allow-empty/s);
   });
 
   it("--from overrides with the incoming tree (no merge, conflict-proof) and opens the PR", async () => {
@@ -186,14 +191,11 @@ describe("prepareRelease — only an OPEN release PR may be reported", () => {
   type DeadReason = "merged-not-progressed" | "closed-not-progressed";
   type NotProgressed = "base-not-contained" | "no-new-work" | "base-unknown" | "fetch-failed";
 
-  const deadPr = (alreadyExistedReason?: DeadReason, notProgressedBecause?: NotProgressed) => ({
+  const deadPr = (alreadyExistedReason?: DeadReason, notProgressedBecause?: NotProgressed) => prResult({
     number: 12,
     url: "https://github.com/o/r/pull/12",
     title: "Release v0.2.0",
     baseBranch: "stable",
-    headBranch: "release/0.2.1",
-    insertions: 1,
-    deletions: 1,
     alreadyExisted: true,
     ...(alreadyExistedReason ? { alreadyExistedReason } : {}),
     ...(notProgressedBecause ? { notProgressedBecause } : {}),
@@ -207,27 +209,10 @@ describe("prepareRelease — only an OPEN release PR may be reported", () => {
       from: "main",
     });
 
-  async function refusalMessage(): Promise<string> {
-    try {
-      await prepareAgainstOtherBase();
-    } catch (err: unknown) {
-      return err instanceof Error ? err.message : String(err);
-    }
-    throw new Error("expected prepareRelease to refuse, but it resolved");
-  }
+  const refusalMessage = () => messageFrom(prepareAgainstOtherBase());
 
   it("forwards an updated OPEN PR as alreadyExisted", async () => {
-    agentCreatePrMock.mockResolvedValue({
-      number: 7,
-      url: "https://github.com/o/r/pull/7",
-      title: "Release v0.2.1",
-      baseBranch: "stable",
-      headBranch: "release/0.2.1",
-      insertions: 1,
-      deletions: 1,
-      alreadyExisted: true,
-      alreadyExistedReason: "open",
-    });
+    agentCreatePrMock.mockResolvedValue(prResult({ alreadyExisted: true, alreadyExistedReason: "open" }));
     const { git } = makeGit({ diffFiles: 4 });
     const res = await prepareRelease(git, githubAuth, {
       dir,
@@ -245,9 +230,9 @@ describe("prepareRelease — only an OPEN release PR may be reported", () => {
 
   it("says merged, names the PR and its base, and cannot be reopened", async () => {
     agentCreatePrMock.mockResolvedValue(deadPr("merged-not-progressed", "base-not-contained"));
-    await expect(prepareAgainstOtherBase()).rejects.toThrow(
-      /merged pull request \(#12 into "stable"\), which GitHub cannot reopen/,
-    );
+    const message = await refusalMessage();
+    expect(message).toMatch(/merged pull request \(#12 into "stable"\), which GitHub cannot reopen/);
+    expect(message).toMatch(/--release-branch stable,/);
   });
 
   it("says a CLOSED PR is one ShipIt won't reuse, not one GitHub can't reopen", async () => {
@@ -255,11 +240,6 @@ describe("prepareRelease — only an OPEN release PR may be reported", () => {
     const message = await refusalMessage();
     expect(message).toMatch(/closed pull request \(#12 into "stable"\), which ShipIt won't reuse/);
     expect(message).not.toMatch(/GitHub cannot reopen/);
-  });
-
-  it("base-not-contained points at the release branch the dead PR targeted", async () => {
-    agentCreatePrMock.mockResolvedValue(deadPr("merged-not-progressed", "base-not-contained"));
-    await expect(prepareAgainstOtherBase()).rejects.toThrow(/--release-branch stable/);
   });
 
   it("no-new-work asks for content rather than a re-run against the same base", async () => {
@@ -299,32 +279,14 @@ describe("prepareRelease — only an OPEN release PR may be reported", () => {
 });
 
 describe("prepareRelease — the release PR must target the requested release branch", () => {
-  const openPrInto = (baseBranch: string) => ({
-    number: 7,
-    url: "https://github.com/o/r/pull/7",
-    title: "Release v0.2.1",
-    baseBranch,
-    headBranch: "release/0.2.1",
-    insertions: 1,
-    deletions: 1,
-    alreadyExisted: true,
-    alreadyExistedReason: "open",
-  });
+  const openPrInto = (baseBranch: string) =>
+    prResult({ baseBranch, alreadyExisted: true, alreadyExistedReason: "open" });
 
   const prepareInto = (releaseBranch: string) => {
     const { git, calls } = makeGit({ diffFiles: 4, remoteBranches: ["main", "stable", "stable-2"] });
     const promise = prepareRelease(git, githubAuth, { dir, bump: "patch", releaseBranch, from: "main" });
     return { promise, calls };
   };
-
-  async function messageFrom(promise: Promise<unknown>): Promise<string> {
-    try {
-      await promise;
-    } catch (err: unknown) {
-      return err instanceof Error ? err.message : String(err);
-    }
-    throw new Error("expected prepareRelease to refuse, but it resolved");
-  }
 
   it("refuses before touching the branch when the open PR targets another base", async () => {
     findBranchPullRequestMock.mockResolvedValue({ number: 7, base: "stable", state: "open", merged: false });
@@ -379,16 +341,11 @@ describe("prepareRelease — the release PR must target the requested release br
   });
 
   it("lets a newly opened PR through", async () => {
-    agentCreatePrMock.mockResolvedValue({
+    agentCreatePrMock.mockResolvedValue(prResult({
       number: 9,
       url: "https://github.com/o/r/pull/9",
-      title: "Release v0.2.1",
-      baseBranch: "stable",
-      headBranch: "release/0.2.1",
-      insertions: 1,
-      deletions: 1,
       alreadyExisted: false,
-    });
+    }));
     await expect(prepareInto("stable").promise).resolves.toMatchObject({
       kind: "pr-opened",
       prNumber: 9,
@@ -752,36 +709,20 @@ describe("prepareRelease — authored release notes (docs/309)", () => {
   it("refuses a release with no notes rather than publishing the generated list", async () => {
     fs.rmSync(draft());
     const { git, calls } = makeGit({ diffFiles: 4 });
-
-    await expect(
-      prepareRelease(git, githubAuth, { dir, bump: "patch", releaseBranch: "stable", from: "main" }),
-    ).rejects.toMatchObject({ statusCode: 400 });
-
-    expect(calls.commitPaths).not.toHaveBeenCalled();
-    expect(agentCreatePrMock).not.toHaveBeenCalled();
-  });
-
-  it("refuses before rewriting the tree, so a fixable mistake costs no checkout", async () => {
-    fs.rmSync(draft());
-    const { git, calls } = makeGit({ diffFiles: 4 });
     const onTreeRewrite = vi.fn();
 
-    await expect(
-      prepareRelease(git, githubAuth, { dir, bump: "patch", releaseBranch: "stable", from: "main", onTreeRewrite }),
-    ).rejects.toThrow(/no notes/i);
+    const err = await prepareRelease(git, githubAuth, {
+      dir, bump: "patch", releaseBranch: "stable", from: "main", onTreeRewrite,
+    }).catch((e: unknown) => e);
 
+    expect(err).toMatchObject({ statusCode: 400 });
+    expect((err as Error).message).toMatch(/no notes.*RELEASE_NOTES\.draft\.md/s);
+    // Refused before the tree is rewritten, so a fixable mistake costs no checkout.
     expect(calls.createBranchFrom).not.toHaveBeenCalled();
     expect(calls.mergeOverride).not.toHaveBeenCalled();
     expect(onTreeRewrite).not.toHaveBeenCalled();
-  });
-
-  it("names the draft file in the refusal, so the fix is one write away", async () => {
-    fs.rmSync(draft());
-    const { git } = makeGit({ diffFiles: 4 });
-
-    await expect(
-      prepareRelease(git, githubAuth, { dir, bump: "patch", releaseBranch: "stable", from: "main" }),
-    ).rejects.toThrow(/RELEASE_NOTES\.draft\.md/);
+    expect(calls.commitPaths).not.toHaveBeenCalled();
+    expect(agentCreatePrMock).not.toHaveBeenCalled();
   });
 
   it("treats a whitespace-only draft as no draft", async () => {

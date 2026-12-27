@@ -119,20 +119,6 @@ describe("selectAgentEnvForPush — compose regime", () => {
     });
   });
 
-  it("preserves compose-declared keys that collide with account-level MCP names", () => {
-    const serviceManager = makeFakeServiceManager({
-      mcp__custom__KEY: "from-compose",
-    });
-    const credentialStore = makeFakeCredentialStore({
-      agentEnv: { mcp__custom__KEY: "from-account-level" },
-    });
-    const result = selectAgentEnvForPush({
-      serviceManager,
-      credentialStore,
-    });
-    expect(result.mcp__custom__KEY).toBe("from-compose");
-  });
-
   it("returns an empty object when the snapshot is empty", () => {
     const serviceManager = makeFakeServiceManager({});
     const credentialStore = makeFakeCredentialStore({

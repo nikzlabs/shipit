@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,63 +8,15 @@ import type { SystemTurnDeps } from "./session-runner.js";
 import type { AgentId } from "../shared/types.js";
 import { GitManager } from "../shared/git.js";
 import { POST_TURN_HOLD_MAX_MS } from "./post-turn-hold.js";
-import { testDispatch } from "./integration_tests/dispatch-test-helpers.js";
+import {
+  flushTurn as flush,
+  makeFakeAgent,
+  makeListenerDeps,
+  testDispatch,
+  waitForTurn as waitFor,
+  type FakeAgent,
+} from "./integration_tests/dispatch-test-helpers.js";
 import { takeSessionHold } from "./session-hold.js";
-
-interface FakeAgent extends EventEmitter {
-  run: ReturnType<typeof vi.fn>;
-  kill: ReturnType<typeof vi.fn>;
-  setPermissionMode: ReturnType<typeof vi.fn>;
-  sendUserMessage: ReturnType<typeof vi.fn>;
-}
-
-function makeFakeAgent(onRun?: () => void): FakeAgent {
-  const agent = new EventEmitter() as FakeAgent;
-  agent.run = vi.fn(() => onRun?.());
-  agent.kill = vi.fn();
-  agent.setPermissionMode = vi.fn();
-  agent.sendUserMessage = vi.fn();
-  return agent;
-}
-
-async function flush(): Promise<void> {
-  await new Promise((r) => setImmediate(r));
-  await new Promise((r) => setTimeout(r, 0));
-}
-
-async function waitFor(fn: () => boolean, label = "condition", timeoutMs = 5000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fn()) return;
-    await flush();
-  }
-  throw new Error(`Timed out waiting for ${label}`);
-}
-
-function makeListenerDeps(): SystemTurnDeps["listenerDeps"] {
-  return {
-    sessionManager: {
-      setAgentSessionId: vi.fn(),
-      setLastTurnErrored: vi.fn(),
-      get: vi.fn(),
-      track: vi.fn(),
-      touchUnlessResolved: vi.fn(),
-      setMuted: vi.fn(),
-      list: vi.fn().mockReturnValue([]),
-    } as never,
-    chatHistoryManager: {
-      replaceInProgress: vi.fn(),
-      finalizeInProgress: vi.fn(),
-      append: vi.fn(),
-      updateLastMessage: vi.fn().mockReturnValue(null),
-      indexOfMessageId: vi.fn().mockReturnValue(-1),
-    } as never,
-    usageManager: { record: vi.fn(), getSessionUsage: vi.fn(), getSessionTokenTotals: vi.fn() } as never,
-    sseBroadcast: vi.fn(),
-    broadcastLog: vi.fn(),
-    getSelectedModel: () => undefined,
-  };
-}
 
 const RESULT = { type: "agent_result", status: "success", sessionId: "agent-sid" };
 const STREAMING = { steerInputs: () => ({ liveSteering: true, steeringCapable: true }) };
@@ -306,8 +257,10 @@ describe("turn admission while the finished turn's commit is pending", () => {
   });
 
   // The hold is deadline-bounded and expires without an event. Setup only needs microtasks, so
-  // these two run on fake timers and step with `setImmediate`.
+  // these run on fake timers and step with `setImmediate`.
   describe("when the commit hold expires unreleased", () => {
+    beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] }); });
+
     const step = async (until: () => boolean, label = "condition"): Promise<void> => {
       const deadline = performance.now() + 10_000;
       while (!until()) {
@@ -322,9 +275,23 @@ describe("turn admission while the finished turn's commit is pending", () => {
       await step(() => commit.landed === 1, "the first commit landed");
       await new Promise((r) => setTimeout(r, 100));
     };
+    /** A `preTurnReset` that parks each setup `parks` selects until `finishSetup`. */
+    const gatedReset = (parks: (nth: number) => boolean) => {
+      let finishSetup = (): void => {};
+      const inSetup = new Promise<void>((resolve) => { finishSetup = resolve; });
+      const gate = {
+        resets: 0,
+        finishSetup,
+        preTurnReset: async () => {
+          gate.resets += 1;
+          if (parks(gate.resets)) await inSetup;
+          return { agentPrefix: "" };
+        },
+      };
+      return gate;
+    };
 
     it("starts a dispatch queued behind a one-shot turn whose exit never arrives", async () => {
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
       const { runner, agents, started } = setup();
       runner.dispatch(testDispatch({ text: "make an edit" }));
       await step(() => started(1));
@@ -346,7 +313,6 @@ describe("turn admission while the finished turn's commit is pending", () => {
     // The deadline belongs to the runner, not to one hold: a second hold moves it, and that
     // hold's own timer goes when it is released.
     it("comes back for the entry when another hold extended the deadline and was released", async () => {
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
       const { runner, agents, started } = setup();
       runner.dispatch(testDispatch({ text: "make an edit" }));
       await step(() => started(1));
@@ -369,17 +335,8 @@ describe("turn admission while the finished turn's commit is pending", () => {
     // when the commit settles. The turn the expiry started is still in setup then, so the turn
     // epoch has not moved and only its claim on the runner tells the drain to stand down.
     it("starts one successor when the commit of a draining turn settles after the expiry", async () => {
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-      let resets = 0;
-      let finishSetup = (): void => {};
-      const inSetup = new Promise<void>((resolve) => { finishSetup = resolve; });
-      const { runner, agents, commit, started } = setup({
-        preTurnReset: async () => {
-          resets += 1;
-          if (resets > 1) await inSetup;
-          return { agentPrefix: "" };
-        },
-      });
+      const gate = gatedReset((nth) => nth > 1);
+      const { runner, agents, commit, started } = setup({ preTurnReset: gate.preTurnReset });
       runner.dispatch(testDispatch({ text: "make an edit" }));
       await step(() => started(1));
       runner.dispatch(testDispatch({ text: "queued by the user" }));
@@ -389,14 +346,14 @@ describe("turn admission while the finished turn's commit is pending", () => {
       expect(runner.messageQueue.map((m) => m.text)).toEqual(["queued by the user", "wake"]);
 
       await vi.advanceTimersByTimeAsync(POST_TURN_HOLD_MAX_MS + 5000);
-      await step(() => resets === 2);
-      expect([resets, runner.running]).toEqual([2, true]);
+      await step(() => gate.resets === 2);
+      expect([gate.resets, runner.running]).toEqual([2, true]);
 
       await landOnRealTimers(commit);
-      expect([commit.landed, resets]).toEqual([1, 2]);
+      expect([commit.landed, gate.resets]).toEqual([1, 2]);
       expect(runner.messageQueue.map((m) => m.text)).toEqual(["wake"]);
 
-      finishSetup();
+      gate.finishSetup();
       await step(() => started(2));
       expect(agents).toHaveLength(2);
       runner.dispose({ force: true });
@@ -406,19 +363,12 @@ describe("turn admission while the finished turn's commit is pending", () => {
     // start another: here it is the turn BEFORE the draining one, whose late commit releases
     // the queue in the second between the hold's expiry and the draining turn's own timer.
     it("lets a parked drain stand down when another turn's release claimed the runner first", async () => {
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-      let resets = 0;
-      let finishSetup = (): void => {};
-      const inSetup = new Promise<void>((resolve) => { finishSetup = resolve; });
+      const gate = gatedReset((nth) => nth === 3);
       const lands: (() => void)[] = [];
       const nothing = { commitHash: null, parentHash: null, conflictedFiles: [], rebaseInProgress: false, secretFindings: [] };
       const { runner, agents, started } = setup({
         autoCommit: (() => new Promise((resolve) => { lands.push(() => resolve(nothing)); })) as never,
-        preTurnReset: async () => {
-          resets += 1;
-          if (resets === 3) await inSetup;
-          return { agentPrefix: "" };
-        },
+        preTurnReset: gate.preTurnReset,
       });
       runner.dispatch(testDispatch({ text: "first turn" }));
       await step(() => started(1));
@@ -437,15 +387,15 @@ describe("turn admission while the finished turn's commit is pending", () => {
       await vi.advanceTimersByTimeAsync(POST_TURN_HOLD_MAX_MS + 500);
       expect(runner.turnCommitPending).toBe(false);
       lands[0]!();
-      await step(() => resets === 3, "the first turn's release started the third");
+      await step(() => gate.resets === 3, "the first turn's release started the third");
       expect(runner.running).toBe(true);
 
       lands[1]!();
       for (let i = 0; i < 100; i++) await new Promise((r) => setImmediate(r));
-      expect(resets).toBe(3);
+      expect(gate.resets).toBe(3);
       expect(runner.messageQueue.map((m) => m.text)).toEqual(["fourth turn"]);
 
-      finishSetup();
+      gate.finishSetup();
       await step(() => started(3));
       runner.dispose({ force: true });
     });
@@ -453,7 +403,6 @@ describe("turn admission while the finished turn's commit is pending", () => {
     // `PostTurnHold` writes expired depth off at the next `begin`, so an `end` from the turn
     // that expired would otherwise come out of the hold of the turn after it.
     it("does not end the commit hold of the turn that the expiry started", async () => {
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
       const { runner, agents, commit, started } = setup({}, 2);
       runner.dispatch(testDispatch({ text: "make an edit" }));
       await step(() => started(1));
@@ -483,18 +432,8 @@ describe("turn admission while the finished turn's commit is pending", () => {
     // A streaming process can exit long after its result. The turn that the expiry started is
     // still in setup then, and the exit must not clear the claim it holds on the runner.
     it("keeps the claim of a successor in setup when the finished streaming process exits", async () => {
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-      let resets = 0;
-      let finishSetup = (): void => {};
-      const inSetup = new Promise<void>((resolve) => { finishSetup = resolve; });
-      const { runner, agents, commit, started } = setup({
-        ...STREAMING,
-        preTurnReset: async () => {
-          resets += 1;
-          if (resets > 1) await inSetup;
-          return { agentPrefix: "" };
-        },
-      });
+      const gate = gatedReset((nth) => nth > 1);
+      const { runner, agents, commit, started } = setup({ ...STREAMING, preTurnReset: gate.preTurnReset });
       runner.dispatch(testDispatch({ text: "make an edit" }));
       await step(() => started(1));
       agents[0]!.emit("event", RESULT);
@@ -503,16 +442,16 @@ describe("turn admission while the finished turn's commit is pending", () => {
       runner.dispatch(testDispatch({ text: "third turn" }));
 
       await vi.advanceTimersByTimeAsync(POST_TURN_HOLD_MAX_MS + 5000);
-      await step(() => resets === 2);
+      await step(() => gate.resets === 2);
       agents[0]!.emit("done", 0);
       for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
       expect(runner.running).toBe(true);
 
       await landOnRealTimers(commit);
-      expect(resets).toBe(2);
+      expect(gate.resets).toBe(2);
       expect(runner.messageQueue.map((m) => m.text)).toEqual(["third turn"]);
 
-      finishSetup();
+      gate.finishSetup();
       await step(() => started(2));
       runner.dispose({ force: true });
     });

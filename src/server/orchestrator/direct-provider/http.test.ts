@@ -114,7 +114,19 @@ describe("postJson — a call whose amount can no longer be read", () => {
       throw new TypeError("fetch failed");
     }) as unknown as typeof fetch;
 
-    expect((await expectPostJsonError(fetchImpl, new AbortController().signal)).spendUnknown).toBe(false);
+    const err = await expectPostJsonError(fetchImpl, new AbortController().signal);
+    expect(err).toBeInstanceOf(DirectCallError);
+    expect(err.status).toBe(502);
+    expect(err.spendUnknown).toBe(false);
+  });
+
+  it("keeps the provider's status on a refusal, with no counts", async () => {
+    const fetchImpl = (async () => new Response("nope", { status: 429 })) as unknown as typeof fetch;
+
+    const err = await expectPostJsonError(fetchImpl, new AbortController().signal);
+    expect(err).toBeInstanceOf(DirectCallError);
+    expect(err.status).toBe(429);
+    expect(err.usage).toBeUndefined();
   });
 
   // The whole body arrived, so it was read to the end and no model wrote it —

@@ -34,6 +34,16 @@ const ROUTING: ServiceRouting = {
   credentialTarget: { kind: "env", name: "OPENCODE_PROVIDER_API_KEY" },
 };
 
+const ANTHROPIC_KEY: StringServiceRouting = {
+  serviceId: "anthropic",
+  serviceName: "Anthropic",
+  billingMode: "key",
+  style: "anthropic-messages",
+  baseUrl: "https://api.anthropic.com",
+  credentialSourceEnv: "ANTHROPIC_API_KEY",
+  credentialTarget: { kind: "env", name: "OPENCODE_PROVIDER_API_KEY" },
+};
+
 function block(routing: ServiceRouting, modelId = "claude-haiku-4-5") {
   const config = opencodeProviderConfig(routing, modelId);
   return (config?.shipit ?? {}) as {
@@ -132,16 +142,6 @@ describe("opencodeProviderConfig", () => {
 // Measured against opencode 1.18.30: a model entry without `id` posts its key as
 // the Messages API `model`, so the Haiku 4.5 row sent `haiku`.
 describe("the model id OpenCode sends", () => {
-  const ANTHROPIC_KEY: StringServiceRouting = {
-    serviceId: "anthropic",
-    serviceName: "Anthropic",
-    billingMode: "key",
-    style: "anthropic-messages",
-    baseUrl: "https://api.anthropic.com",
-    credentialSourceEnv: "ANTHROPIC_API_KEY",
-    credentialTarget: { kind: "env", name: "OPENCODE_PROVIDER_API_KEY" },
-  };
-
   const label = (e: CatalogueEntry) => `${e.selection.serviceId}/${e.selection.billingMode}/${e.selection.modelId}`;
 
   function sentModelId(entry: CatalogueEntry): string | undefined {
@@ -209,15 +209,6 @@ describe("OpenCode 2 shaping (docs/269)", () => {
 // Without a declared limit OpenCode 2 assumes 200K and compacts near 170K, even for a 1M model.
 describe("OpenCode 2 context window", () => {
   interface Limited { limit?: { context: number; input?: number; output: number } }
-  const ANTHROPIC_KEY: ServiceRouting = {
-    serviceId: "anthropic",
-    serviceName: "Anthropic",
-    billingMode: "key",
-    style: "anthropic-messages",
-    baseUrl: "https://api.anthropic.com",
-    credentialSourceEnv: "ANTHROPIC_API_KEY",
-    credentialTarget: { kind: "env", name: "OPENCODE_PROVIDER_API_KEY" },
-  };
   const keyModel = (routing: ServiceRouting, modelId: string, harness?: "opencode" | "opencode2") =>
     (opencodeProviderConfig(routing, modelId, harness) as { shipit: { models: Record<string, Limited> } }).shipit.models[modelId];
   const accountModel = (modelId: string) =>

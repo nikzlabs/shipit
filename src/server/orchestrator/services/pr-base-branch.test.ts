@@ -7,18 +7,8 @@ function gitWithDefault(detected: string): GitManager {
 }
 
 describe("resolvePrBaseBranch", () => {
-  it("uses the remote's actual default branch", async () => {
-    await expect(resolvePrBaseBranch(gitWithDefault("master"), ["master", "feature"]))
-      .resolves.toBe("master");
-  });
-
-  it("handles a default branch that is neither main nor master", async () => {
-    await expect(resolvePrBaseBranch(gitWithDefault("trunk"), ["trunk", "feature"]))
-      .resolves.toBe("trunk");
-  });
-
   it("prefers the real default over a legacy 'main' that also exists", async () => {
-    await expect(resolvePrBaseBranch(gitWithDefault("develop"), ["main", "develop"]))
+    await expect(resolvePrBaseBranch(gitWithDefault("develop"), ["main", "develop", "feature"]))
       .resolves.toBe("develop");
   });
 

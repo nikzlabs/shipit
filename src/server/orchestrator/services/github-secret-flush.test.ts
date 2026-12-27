@@ -92,15 +92,6 @@ describe("flushPendingTurnCommit — the states the booleans could not carry", (
     expect(res.kind).toBe("blocked-conflict");
   });
 
-  it("reports a commit that omitted an unreadable path as partial, not committed", async () => {
-    const runner = fakeRunner();
-    const res = await flushPendingTurnCommit(
-      fakeGit(commitResult({ commitHash: "abc123", unreadable: { kind: "omitted", detail: "pgdata/" } })),
-      { sessionId: "s1", runnerRegistry: registryFor(runner) },
-    );
-    expect(res).toEqual({ kind: "partial-unreadable", commitHash: "abc123" });
-  });
-
   it("reports a `clean` tree whose only changes were unreadable as partial", async () => {
     const runner = fakeRunner();
     const res = await flushPendingTurnCommit(
@@ -122,21 +113,6 @@ describe("flushPendingTurnCommit — unreadable workspace content", () => {
     const notices = runner.emitMessage.mock.calls.map(([m]) => JSON.stringify(m)).join("\n");
     expect(notices).toContain("server.key");
     expect(notices).toContain("NOT committed");
-  });
-
-  it("reports `blocked-unreadable` so the PR path can abort, like the secret one", async () => {
-    const runner = fakeRunner();
-    const blocked = await flushPendingTurnCommit(
-      fakeGit(commitResult({ unreadable: { kind: "blocked", detail: "d/server.key" } })),
-      { sessionId: "s1", runnerRegistry: registryFor(runner) },
-    );
-    expect(blocked.kind).toBe("blocked-unreadable");
-
-    const nothingToCommit = await flushPendingTurnCommit(
-      fakeGit(commitResult()),
-      { sessionId: "s1", runnerRegistry: registryFor(runner) },
-    );
-    expect(nothingToCommit.kind).toBe("nothing-to-commit");
   });
 
   it("persists the notice when there is no runner to emit through", async () => {

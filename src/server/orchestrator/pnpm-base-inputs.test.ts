@@ -1,5 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { execFileSync } from "node:child_process";
+import { describe, it, expect, afterEach } from "vitest";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -15,6 +14,7 @@ import {
   type PnpmIneligible,
   type StagedPnpmInputs,
 } from "./pnpm-base-inputs.js";
+import { makeRepo } from "./pnpm-repo-test-helpers.js";
 
 const REGISTRY_URL = "https://registry.npmjs.org/";
 
@@ -34,30 +34,18 @@ packages:
     resolution: {integrity: sha512-XI5MPzVNApjAyhQzphX8Bkm==}
 `;
 
-function git(dir: string, ...args: string[]): string {
-  return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
-}
+const dirs: string[] = [];
 
-function makeRepo(files: Record<string, string>): { dir: string; commit: string } {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pnpm-in-"));
-  git(dir, "init", "-q", "-b", "main");
-  git(dir, "config", "user.email", "test@ship-it.ai");
-  git(dir, "config", "user.name", "test");
-  for (const [rel, text] of Object.entries(files)) {
-    const p = path.join(dir, rel);
-    fs.mkdirSync(path.dirname(p), { recursive: true });
-    fs.writeFileSync(p, text);
-  }
-  git(dir, "add", "-A", "-f");
-  git(dir, "commit", "-q", "-m", "seed");
-  return { dir, commit: git(dir, "rev-parse", "HEAD") };
-}
+afterEach(() => {
+  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
 
 async function stageRaw(
   files: Record<string, string>,
 ): Promise<StagedPnpmInputs | PnpmIneligible> {
   const repo = makeRepo(files);
   const destDir = fs.mkdtempSync(path.join(os.tmpdir(), "pnpm-stage-"));
+  dirs.push(repo.dir, destDir);
   return stagePnpmInputs({ repoDir: repo.dir, commit: repo.commit, destDir });
 }
 
@@ -77,12 +65,6 @@ const BASE_FILES = {
 };
 
 describe("stagePnpmInputs", () => {
-  const dirs: string[] = [];
-  beforeEach(() => dirs.splice(0));
-  afterEach(() => {
-    for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
-  });
-
   it("stages every input out of the commit, not out of the working tree", async () => {
     const repo = makeRepo({
       ...BASE_FILES,
@@ -109,11 +91,7 @@ describe("stagePnpmInputs", () => {
   });
 
   it("refuses a commit with no lockfile", async () => {
-    const repo = makeRepo({ "package.json": "{}" });
-    dirs.push(repo.dir);
-    const destDir = fs.mkdtempSync(path.join(os.tmpdir(), "pnpm-stage-"));
-    dirs.push(destDir);
-    const staged = await stagePnpmInputs({ repoDir: repo.dir, commit: repo.commit, destDir });
+    const staged = await stageRaw({ "package.json": "{}" });
     expect(staged).toMatchObject({ eligible: false, code: "no-lockfile" });
   });
 
@@ -652,9 +630,7 @@ patchedDependencies:
   });
 
   it("refuses an unparseable pnpm-workspace.yaml rather than treating it as absent", async () => {
-    const repo = makeRepo({ ...BASE_FILES, [PNPM_WORKSPACE_YAML]: "a: [\n" });
-    const destDir = fs.mkdtempSync(path.join(os.tmpdir(), "pnpm-stage-"));
-    const staged = await stagePnpmInputs({ repoDir: repo.dir, commit: repo.commit, destDir });
+    const staged = await stageRaw({ ...BASE_FILES, [PNPM_WORKSPACE_YAML]: "a: [\n" });
     expect(staged).toMatchObject({ eligible: false, code: "unreadable-input" });
   });
 

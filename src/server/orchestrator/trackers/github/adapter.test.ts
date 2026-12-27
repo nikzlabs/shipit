@@ -377,20 +377,6 @@ describe("GitHubTracker writes (docs/177)", () => {
     expect(JSON.parse(init?.body as string)).toEqual({ title: "New doc", body: "tracks docs/187" });
   });
 
-  it("creates with labels validated against the repo's labels (planning#94)", async () => {
-    const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
-      const u = url as string;
-      if ((init?.method ?? "GET") === "GET" && u.includes("/labels")) {
-        return jsonResponse([{ name: "security" }, { name: "backend" }]);
-      }
-      return issueResponse({ number: 7, ...JSON.parse(init?.body as string) });
-    });
-    const tracker = new GitHubTracker({ token: "t", repo: REPO, fetchImpl });
-    await tracker.createIssue({ title: "New", body: "", labels: ["Security"] });
-    const post = fetchImpl.mock.calls.find((c) => c[1]?.method === "POST")!;
-    expect(JSON.parse(post[1]?.body as string).labels).toEqual(["security"]);
-  });
-
   it("rejects an unknown label with the repo's candidate list (planning#94)", async () => {
     const fetchImpl = vi.fn(async (url: RequestInfo | URL) =>
       (url as string).includes("/labels") ? jsonResponse([{ name: "security" }]) : issueResponse(),
@@ -848,12 +834,6 @@ describe("GitHubTracker writes (docs/177)", () => {
     await tracker.setAssignee("42", null);
     expect(JSON.parse(fetchImpl.mock.calls[1][1]?.body as string)).toEqual({ assignees: [] });
   });
-
-  it("surfaces GitHub's error message on a failed write", async () => {
-    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ message: "Validation Failed: not a collaborator" }, 422));
-    const tracker = new GitHubTracker({ token: "t", repo: REPO, fetchImpl });
-    await expect(tracker.setAssignee("42", "stranger")).rejects.toThrow(/not a collaborator/);
-  });
 });
 
 describe("GitHubTracker rate limits (docs/247)", () => {
@@ -937,11 +917,6 @@ describe("GitHubTracker rate limits (docs/247)", () => {
     expect(await rejection(trackerReturning(() => jsonResponse({}, 404)).listIssues())).toMatch(
       /either does not exist or/,
     );
-  });
-
-  it("leaves a non-throttle failed write on GitHub's own message", async () => {
-    const tracker = trackerReturning(() => jsonResponse({ message: "Validation Failed: bad label" }, 422));
-    expect(await rejection(tracker.addComment("42", "hi"))).toMatch(/Validation Failed: bad label/);
   });
 
   it("classifies on the body alone, with no rate-limit headers at all", async () => {

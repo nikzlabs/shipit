@@ -10,6 +10,7 @@ import { initGlobalGitConfig, setGitIdentity } from "../orchestrator/git-config.
 describe("RepoGit: clone-based operations", () => {
   let tmpDir: string;
   let parentDir: string;
+  let cacheDir: string;
   let origGitConfigGlobal: string | undefined;
 
   beforeEach(() => {
@@ -19,6 +20,7 @@ describe("RepoGit: clone-based operations", () => {
     setGitIdentity("Test", "test@test.com");
     parentDir = path.join(tmpDir, "parent");
     fs.mkdirSync(parentDir);
+    cacheDir = path.join(tmpDir, "cache.git");
   });
 
   afterEach(() => {
@@ -27,16 +29,19 @@ describe("RepoGit: clone-based operations", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("clones from a bare cache with hardlinked objects", async () => {
+  async function cacheWith(file: string, content: string): Promise<RepoGit> {
     const git = new GitManager(parentDir);
     await git.init();
-    fs.writeFileSync(path.join(parentDir, "file.txt"), "hello");
-    await git.autoCommit("Add file");
-
-    const cacheDir = path.join(tmpDir, "cache.git");
+    fs.writeFileSync(path.join(parentDir, file), content);
+    await git.autoCommit("Base commit");
     fs.mkdirSync(cacheDir);
     const cacheGit = new RepoGit(cacheDir);
     await cacheGit.cloneBare(parentDir);
+    return cacheGit;
+  }
+
+  it("clones from a bare cache with hardlinked objects", async () => {
+    const cacheGit = await cacheWith("file.txt", "hello");
 
     const sessionDir = path.join(tmpDir, "session-1");
     await cacheGit.cloneFromCache(sessionDir);
@@ -52,15 +57,7 @@ describe("RepoGit: clone-based operations", () => {
   });
 
   it("fetches bare cache with TTL-based deduplication", async () => {
-    const git = new GitManager(parentDir);
-    await git.init();
-    fs.writeFileSync(path.join(parentDir, "file.txt"), "hello");
-    await git.autoCommit("Add file");
-
-    const cacheDir = path.join(tmpDir, "cache.git");
-    fs.mkdirSync(cacheDir);
-    const cacheGit = new RepoGit(cacheDir);
-    await cacheGit.cloneBare(parentDir);
+    const cacheGit = await cacheWith("file.txt", "hello");
 
     await cacheGit.fetchCache(60_000);
     const markerPath = path.join(cacheDir, ".shipit-last-fetch");
@@ -73,16 +70,7 @@ describe("RepoGit: clone-based operations", () => {
   });
 
   it("merges a branch successfully", async () => {
-    const git = new GitManager(parentDir);
-    await git.init();
-
-    fs.writeFileSync(path.join(parentDir, "base.txt"), "base");
-    await git.autoCommit("Base commit");
-
-    const cacheDir = path.join(tmpDir, "cache.git");
-    fs.mkdirSync(cacheDir);
-    const cacheGit = new RepoGit(cacheDir);
-    await cacheGit.cloneBare(parentDir);
+    const cacheGit = await cacheWith("base.txt", "base");
 
     const cloneDir = path.join(tmpDir, "clone-1");
     await cacheGit.cloneFromCache(cloneDir);
@@ -100,16 +88,7 @@ describe("RepoGit: clone-based operations", () => {
   });
 
   it("reports merge conflicts", async () => {
-    const git = new GitManager(parentDir);
-    await git.init();
-
-    fs.writeFileSync(path.join(parentDir, "shared.txt"), "original");
-    await git.autoCommit("Base");
-
-    const cacheDir = path.join(tmpDir, "cache.git");
-    fs.mkdirSync(cacheDir);
-    const cacheGit = new RepoGit(cacheDir);
-    await cacheGit.cloneBare(parentDir);
+    const cacheGit = await cacheWith("shared.txt", "original");
 
     const cloneDir = path.join(tmpDir, "clone-conflict");
     await cacheGit.cloneFromCache(cloneDir);
@@ -142,16 +121,7 @@ describe("RepoGit: clone-based operations", () => {
   });
 
   it("changes in one clone do not affect another clone", async () => {
-    const git = new GitManager(parentDir);
-    await git.init();
-
-    fs.writeFileSync(path.join(parentDir, "base.txt"), "base");
-    await git.autoCommit("Base");
-
-    const cacheDir = path.join(tmpDir, "cache.git");
-    fs.mkdirSync(cacheDir);
-    const cacheGit = new RepoGit(cacheDir);
-    await cacheGit.cloneBare(parentDir);
+    const cacheGit = await cacheWith("base.txt", "base");
 
     const clone1Dir = path.join(tmpDir, "clone-1");
     const clone2Dir = path.join(tmpDir, "clone-2");

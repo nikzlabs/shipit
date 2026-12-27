@@ -158,6 +158,7 @@ describe("compose-stack-reaper", () => {
     runners?: Record<string, object>;
     serviceManagers?: Map<string, unknown>;
     unprobed?: Set<string>;
+    liveWork?: Set<string>;
     stackName?: string;
   }) {
     const sessions = opts.sessions ?? { [SID]: session() };
@@ -167,6 +168,7 @@ describe("compose-stack-reaper", () => {
       runnerRegistry: { get: (id: string) => opts.runners?.[id] } as unknown as SessionRunnerRegistry,
       serviceManagers: opts.serviceManagers ?? new Map<string, unknown>(),
       ...(opts.unprobed ? { unprobed: opts.unprobed } : {}),
+      ...(opts.liveWork ? { liveWork: opts.liveWork } : {}),
       ...(opts.stackName ? { stackName: opts.stackName } : {}),
     };
   }
@@ -402,32 +404,29 @@ describe("compose-stack-reaper", () => {
       expect(h.stopped).toEqual([]);
     });
 
-    it("keeps a stack whose session has a live runner (its turn was adopted at boot)", async () => {
+    async function expectKept(state: Omit<Parameters<typeof deps>[0], "docker">) {
       const h = fakeDocker({ containers: [serviceContainer(SID, "c1")] });
-      const reaped = await reapSurvivingComposeStacks(
-        deps({ docker: h.docker, runners: { [SID]: {} } }),
-      );
-      expect(reaped).toBe(0);
+      expect(await reapSurvivingComposeStacks(deps({ docker: h.docker, ...state }))).toBe(0);
       expect(h.removed).toEqual([]);
-    });
+    }
 
-    it("keeps a stack this process already owns (the warm pre-start's shape)", async () => {
-      const h = fakeDocker({ containers: [serviceContainer(SID, "c1")] });
-      const reaped = await reapSurvivingComposeStacks(
-        deps({ docker: h.docker, serviceManagers: new Map([[SID, {}]]) }),
-      );
-      expect(reaped).toBe(0);
-      expect(h.removed).toEqual([]);
-    });
+    it("keeps a stack whose session has a live runner (its turn was adopted at boot)", () =>
+      expectKept({ runners: { [SID]: {} } }));
 
-    it("keeps a stack whose session holds an always-on preview reservation", async () => {
-      const h = fakeDocker({ containers: [serviceContainer(SID, "c1")] });
-      const reaped = await reapSurvivingComposeStacks(
-        deps({ docker: h.docker, sessions: { [SID]: session({ keepPreviewRunning: true }) } }),
-      );
-      expect(reaped).toBe(0);
-      expect(h.removed).toEqual([]);
-    });
+    it("keeps a stack this process already owns (the warm pre-start's shape)", () =>
+      expectKept({ serviceManagers: new Map([[SID, {}]]) }));
+
+    it("keeps a stack whose session holds an always-on preview reservation", () =>
+      expectKept({ sessions: { [SID]: session({ keepPreviewRunning: true }) } }));
+
+    it("keeps a stack the boot adoption sweep held for live work it did not adopt", () =>
+      expectKept({ liveWork: new Set([SID]) }));
+
+    it("keeps a stack whose worker never answered the boot probe", () =>
+      expectKept({ unprobed: new Set([SID]) }));
+
+    it("leaves an untracked session's stack to the orphan sweep, which also owns its volumes", () =>
+      expectKept({ sessions: {} }));
 
     it("reaps a session whose reservation flag is stale on an archived row", async () => {
       const h = fakeDocker({ containers: [serviceContainer(SID, "c1")] });
@@ -438,16 +437,6 @@ describe("compose-stack-reaper", () => {
         }),
       );
       expect(reaped).toBe(1);
-    });
-
-    it("keeps a stack the boot adoption sweep held for live work it did not adopt", async () => {
-      const h = fakeDocker({ containers: [serviceContainer(SID, "c1")] });
-      const reaped = await reapSurvivingComposeStacks({
-        ...deps({ docker: h.docker }),
-        liveWork: new Set([SID]),
-      });
-      expect(reaped).toBe(0);
-      expect(h.removed).toEqual([]);
     });
 
     it("keeps a stack when an activation takes the session's stack queue first", async () => {
@@ -476,22 +465,6 @@ describe("compose-stack-reaper", () => {
       expect(reaped).toBe(1);
       expect(h.removed).toEqual(["c1"]);
       expect(ranAfter).toBe(true);
-    });
-
-    it("keeps a stack whose worker never answered the boot probe", async () => {
-      const h = fakeDocker({ containers: [serviceContainer(SID, "c1")] });
-      const reaped = await reapSurvivingComposeStacks(
-        deps({ docker: h.docker, unprobed: new Set([SID]) }),
-      );
-      expect(reaped).toBe(0);
-      expect(h.removed).toEqual([]);
-    });
-
-    it("leaves an untracked session's stack to the orphan sweep, which also owns its volumes", async () => {
-      const h = fakeDocker({ containers: [serviceContainer(SID, "c1")] });
-      const reaped = await reapSurvivingComposeStacks(deps({ docker: h.docker, sessions: {} }));
-      expect(reaped).toBe(0);
-      expect(h.removed).toEqual([]);
     });
 
     it("never touches an egress sidecar — it carries the parent label but no compose project", async () => {

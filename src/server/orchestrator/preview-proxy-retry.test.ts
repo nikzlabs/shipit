@@ -20,12 +20,16 @@ afterEach(async () => {
 });
 
 async function startProxy(
-  opts: { connectRetryMs?: number; webrtcRelay?: Parameters<typeof registerPreviewProxy>[1]["webrtcRelay"] } = {},
+  opts: {
+    containerIp?: string;
+    connectRetryMs?: number;
+    webrtcRelay?: Parameters<typeof registerPreviewProxy>[1]["webrtcRelay"];
+  } = {},
 ): Promise<string> {
   const app: FastifyInstance = Fastify();
   registerPreviewProxy(app, {
     containerManager: {
-      get: () => ({ containerIp: "127.0.0.1" }),
+      get: () => ({ containerIp: opts.containerIp ?? "127.0.0.1" }),
     } as unknown as SessionContainerManager,
     serviceManagers: new Map<string, ServiceManager>(),
     upgradeRefusal: async () => undefined,
@@ -37,18 +41,27 @@ async function startProxy(
   return `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
 }
 
+async function listen(handler: http.RequestListener, port = 0): Promise<number> {
+  const server = http.createServer(handler);
+  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+  teardown.push(() => new Promise<void>((resolve) => { server.close(() => resolve()); }));
+  return (server.address() as AddressInfo).port;
+}
+
+/** Resolves to the headers of each request, filled in as the requests arrive. */
 async function startUpstream(
   port: number,
   body: string,
   contentType = "text/html",
   extraHeaders: http.OutgoingHttpHeaders = {},
-): Promise<void> {
-  const server = http.createServer((_req, res) => {
+): Promise<http.IncomingHttpHeaders[]> {
+  const seen: http.IncomingHttpHeaders[] = [];
+  await listen((req, res) => {
+    seen.push(req.headers);
     res.writeHead(200, { "Content-Type": contentType, ...extraHeaders });
     res.end(body);
-  });
-  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
-  teardown.push(() => new Promise<void>((resolve) => { server.close(() => resolve()); }));
+  }, port);
+  return seen;
 }
 
 // Avoid ephemeral-port reuse by another test when a refused connection is needed.
@@ -104,16 +117,13 @@ function previewRequest(
 describe("preview proxy — a dev server that dies during a response", () => {
   async function startDyingUpstream(contentType: string, opts: { deaths?: number } = {}): Promise<number> {
     let deathsLeft = opts.deaths ?? Infinity;
-    const server = http.createServer((_req, res) => {
+    return listen((_req, res) => {
       const body = "<html><head></head><body>whole</body></html>";
       res.writeHead(200, { "Content-Type": contentType, "Content-Length": body.length });
       if (deathsLeft-- <= 0) { res.end(body); return; }
       res.write(body.slice(0, 10));
       setTimeout(() => res.socket?.destroy(), 20);
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    teardown.push(() => new Promise<void>((resolve) => { server.close(() => resolve()); }));
-    return (server.address() as AddressInfo).port;
   }
 
   it("answers a page with the connecting page", async () => {
@@ -131,30 +141,25 @@ describe("preview proxy — a dev server that dies during a response", () => {
   });
 
   it.each(["text/javascript", "text/event-stream"])("ends a chunked %s response as a failed load after a reset", async (type) => {
-    const server = http.createServer((_req, res) => {
+    const port = await listen((_req, res) => {
       res.writeHead(200, { "Content-Type": type });
       res.write("data: part\n\n");
       setTimeout(() => res.socket!.resetAndDestroy(), 50);
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    teardown.push(() => new Promise<void>((resolve) => { server.close(() => resolve()); }));
-    const { port } = server.address() as AddressInfo;
     await expect(previewRequest(await startProxy({ connectRetryMs: 0 }), port, { accept: "*/*" }))
       .rejects.toThrow("aborted");
   });
 
   it("retries a page once for one reset", async () => {
     let requests = 0;
-    const server = http.createServer((_req, res) => {
+    const port = await listen((_req, res) => {
       requests++;
       res.writeHead(200, { "Content-Type": "text/html" });
       if (requests > 1) { res.end("<html><head></head><body>whole</body></html>"); return; }
       res.write("<html>");
       setTimeout(() => res.socket!.resetAndDestroy(), 50);
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    teardown.push(() => new Promise<void>((resolve) => { server.close(() => resolve()); }));
-    const res = await previewRequest(await startProxy(), (server.address() as AddressInfo).port);
+    const res = await previewRequest(await startProxy(), port);
     expect(res.status).toBe(200);
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(requests).toBe(2);
@@ -206,16 +211,7 @@ describe("preview proxy — connect retry", () => {
   });
 
   it("gives up inside the window when the target never answers the connect", async () => {
-    const app: FastifyInstance = Fastify();
-    registerPreviewProxy(app, {
-      containerManager: { get: () => ({ containerIp: "203.0.113.1" }) } as unknown as SessionContainerManager,
-      serviceManagers: new Map<string, ServiceManager>(),
-      connectRetryMs: 0,
-      upgradeRefusal: async () => undefined,
-    });
-    await app.listen({ port: 0, host: "127.0.0.1" });
-    teardown.push(async () => { await app.close(); });
-    const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+    const base = await startProxy({ containerIp: "203.0.113.1", connectRetryMs: 0 });
 
     const res = await previewRequest(base, 3000);
     expect(res.status).toBe(503);
@@ -318,13 +314,7 @@ describe("preview proxy — WebRTC relay", () => {
 
   it("asks the app for the whole page, not whether an older one is still valid", async () => {
     const port = await reservePort();
-    const seen: http.IncomingHttpHeaders[] = [];
-    const server = http.createServer((req, res) => {
-      seen.push(req.headers);
-      res.writeHead(200, { "Content-Type": "text/html" }).end(page);
-    });
-    await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
-    teardown.push(() => new Promise<void>((resolve) => { server.close(() => resolve()); }));
+    const seen = await startUpstream(port, page);
 
     await previewRequest(await startProxy({ webrtcRelay }), port, { etag: "old" });
     await previewRequest(await startProxy(), port, { etag: "old" });

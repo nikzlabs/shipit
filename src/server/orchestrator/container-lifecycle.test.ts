@@ -40,6 +40,13 @@ import { OVERLAY_VERIFY_FAILURE } from "./overlay-volume.js";
 import { linkSessionNpmCache } from "../shared/npm-cache.js";
 import type { HostMount } from "../shared/shipit-config.js";
 import { TEST_CREDENTIALS_DIR } from "./credentials-test-helpers.js";
+import {
+  fakeCreatedContainer,
+  fakeLifecycleDocker,
+  lifecycleDeps,
+  sessionConfig,
+  sessionTmpDir,
+} from "./container-lifecycle-test-helpers.js";
 
 function baseConfig(overrides?: Partial<ContainerConfig>): ContainerConfig {
   return {
@@ -715,92 +722,52 @@ describe("buildContainerConfig", () => {
     defaultCpuQuota: 50_000,
     defaultPidsLimit: 256,
   };
+  const base = {
+    sessionId: "s1",
+    sessionDir: "/workspace/sessions/s1",
+    workspaceDir: "/workspace/sessions/s1/workspace",
+    credentialsDir: TEST_CREDENTIALS_DIR,
+  };
 
   it("passes through depCacheDir", () => {
-    const config = buildContainerConfig(deps, {
-      sessionId: "s1",
-      sessionDir: "/workspace/sessions/s1",
-      workspaceDir: "/workspace/sessions/s1/workspace",
-      credentialsDir: TEST_CREDENTIALS_DIR,
-      depCacheDir: "/workspace/dep-cache/hash",
-    });
+    const config = buildContainerConfig(deps, { ...base, depCacheDir: "/workspace/dep-cache/hash" });
     expect(config.depCacheDir).toBe("/workspace/dep-cache/hash");
   });
 
   it("leaves depCacheDir undefined when not provided", () => {
-    const config = buildContainerConfig(deps, {
-      sessionId: "s1",
-      sessionDir: "/workspace/sessions/s1",
-      workspaceDir: "/workspace/sessions/s1/workspace",
-      credentialsDir: TEST_CREDENTIALS_DIR,
-    });
+    const config = buildContainerConfig(deps, base);
     expect(config.depCacheDir).toBeUndefined();
   });
 
   it("derives scratchDir as a sessionDir sibling by default", () => {
-    const config = buildContainerConfig(deps, {
-      sessionId: "s1",
-      sessionDir: "/workspace/sessions/s1",
-      workspaceDir: "/workspace/sessions/s1/workspace",
-      credentialsDir: TEST_CREDENTIALS_DIR,
-    });
+    const config = buildContainerConfig(deps, base);
     expect(config.scratchDir).toBe("/workspace/sessions/s1/scratch");
     expect(config.scratchDir).not.toContain("/workspace/sessions/s1/workspace/");
   });
 
   it("passes through an explicit scratchDir", () => {
-    const config = buildContainerConfig(deps, {
-      sessionId: "s1",
-      sessionDir: "/workspace/sessions/s1",
-      workspaceDir: "/workspace/sessions/s1/workspace",
-      credentialsDir: TEST_CREDENTIALS_DIR,
-      scratchDir: "/custom/scratch",
-    });
+    const config = buildContainerConfig(deps, { ...base, scratchDir: "/custom/scratch" });
     expect(config.scratchDir).toBe("/custom/scratch");
   });
 
   it("forces dockerAccess off for an ops session even when the caller passes dockerAccess: true", () => {
-    const config = buildContainerConfig(deps, {
-      sessionId: "s1",
-      sessionDir: "/workspace/sessions/s1",
-      workspaceDir: "/workspace/sessions/s1/workspace",
-      credentialsDir: TEST_CREDENTIALS_DIR,
-      dockerAccess: true,
-      opsSession: true,
-    });
+    const config = buildContainerConfig(deps, { ...base, dockerAccess: true, opsSession: true });
     expect(config.dockerAccess).toBe(false);
     expect(config.opsSession).toBe(true);
   });
 
   it("preserves dockerAccess for an ordinary (non-ops) docker-socket session", () => {
-    const config = buildContainerConfig(deps, {
-      sessionId: "s1",
-      sessionDir: "/workspace/sessions/s1",
-      workspaceDir: "/workspace/sessions/s1/workspace",
-      credentialsDir: TEST_CREDENTIALS_DIR,
-      dockerAccess: true,
-    });
+    const config = buildContainerConfig(deps, { ...base, dockerAccess: true });
     expect(config.dockerAccess).toBe(true);
   });
 
   it("derives sessionStateDir as a `state/` sibling of the clone", () => {
-    const config = buildContainerConfig(deps, {
-      sessionId: "s1",
-      sessionDir: "/workspace/sessions/s1",
-      workspaceDir: "/workspace/sessions/s1/workspace",
-      credentialsDir: TEST_CREDENTIALS_DIR,
-    });
+    const config = buildContainerConfig(deps, base);
     expect(config.sessionStateDir).toBe("/workspace/sessions/s1/state");
   });
 
   it("always derives the state dir from the clone, ignoring any sibling override", () => {
-    const config = buildContainerConfig(deps, {
-      sessionId: "s1",
-      sessionDir: "/workspace/sessions/s1",
-      workspaceDir: "/workspace/sessions/s1/workspace",
-      scratchDir: "/custom/scratch",
-      credentialsDir: TEST_CREDENTIALS_DIR,
-    });
+    const config = buildContainerConfig(deps, { ...base, scratchDir: "/custom/scratch" });
     expect(config.scratchDir).toBe("/custom/scratch");
     expect(config.sessionStateDir).toBe("/workspace/sessions/s1/state");
   });
@@ -848,70 +815,70 @@ describe("resolveWorkerImageName (docs/128)", () => {
   );
 });
 
+function fakeTeardownDocker(
+  removedVolumes: string[],
+  opts: {
+    children?: { Id: string; State?: string }[];
+    removedContainers?: string[];
+    listFilters?: unknown[];
+    removeErrors?: Record<string, Error>;
+    requestedContainerIds?: string[];
+  } = {},
+): Docker {
+  const noop = async (): Promise<void> => {};
+  return {
+    getContainer: (id: string) => {
+      opts.requestedContainerIds?.push(id);
+      return {
+        stop: noop,
+        remove: async () => {
+          const err = opts.removeErrors?.[id];
+          if (err) throw err;
+          opts.removedContainers?.push(id);
+        },
+      };
+    },
+    listContainers: async (o: { filters?: unknown }) => {
+      opts.listFilters?.push(o?.filters);
+      return opts.children ?? [];
+    },
+    listNetworks: async () => [],
+    getNetwork: () => ({ remove: noop }),
+    listVolumes: async () => ({ Volumes: [] }),
+    getVolume: (name: string) => ({ remove: async () => { removedVolumes.push(name); } }),
+  } as unknown as Docker;
+}
+
+function teardownDeps(
+  removedVolumes: string[],
+  sc: SessionContainer,
+  dockerOpts: Parameters<typeof fakeTeardownDocker>[1] = {},
+): { deps: LifecycleDeps; emitter: EventEmitter } {
+  const emitter = new EventEmitter();
+  const deps = {
+    docker: fakeTeardownDocker(removedVolumes, dockerOpts),
+    containers: new Map([[sc.sessionId, sc]]),
+    standbySessionIds: new Set<string>(),
+    destroyEpochs: new Map<string, number>(),
+    emitter,
+  } as unknown as LifecycleDeps;
+  return { deps, emitter };
+}
+
+function runningContainer(overlayVolumeNames?: string[]): SessionContainer {
+  return {
+    id: "cid-1",
+    sessionId: "sess-x",
+    containerIp: "",
+    workerUrl: "",
+    status: "running",
+    hostWorkspaceDir: "/workspace/sessions/sess-x/workspace",
+    dockerAccess: false,
+    ...(overlayVolumeNames ? { overlayVolumeNames } : {}),
+  } as unknown as SessionContainer;
+}
+
 describe("destroyContainer — overlay volume teardown", () => {
-  function fakeDocker(
-    removedVolumes: string[],
-    opts: {
-      children?: { Id: string; State?: string }[];
-      removedContainers?: string[];
-      listFilters?: unknown[];
-      removeErrors?: Record<string, Error>;
-      requestedContainerIds?: string[];
-    } = {},
-  ): Docker {
-    const noop = async (): Promise<void> => {};
-    return {
-      getContainer: (id: string) => {
-        opts.requestedContainerIds?.push(id);
-        return {
-          stop: noop,
-          remove: async () => {
-            const err = opts.removeErrors?.[id];
-            if (err) throw err;
-            opts.removedContainers?.push(id);
-          },
-        };
-      },
-      listContainers: async (o: { filters?: unknown }) => {
-        opts.listFilters?.push(o?.filters);
-        return opts.children ?? [];
-      },
-      listNetworks: async () => [],
-      getNetwork: () => ({ remove: noop }),
-      listVolumes: async () => ({ Volumes: [] }),
-      getVolume: (name: string) => ({ remove: async () => { removedVolumes.push(name); } }),
-    } as unknown as Docker;
-  }
-
-  function makeDeps(
-    removedVolumes: string[],
-    sc: SessionContainer,
-    dockerOpts: Parameters<typeof fakeDocker>[1] = {},
-  ): { deps: LifecycleDeps; emitter: EventEmitter } {
-    const emitter = new EventEmitter();
-    const deps = {
-      docker: fakeDocker(removedVolumes, dockerOpts),
-      containers: new Map([[sc.sessionId, sc]]),
-      standbySessionIds: new Set<string>(),
-      destroyEpochs: new Map<string, number>(),
-      emitter,
-    } as unknown as LifecycleDeps;
-    return { deps, emitter };
-  }
-
-  function makeContainer(overlayVolumeNames?: string[]): SessionContainer {
-    return {
-      id: "cid-1",
-      sessionId: "sess-x",
-      containerIp: "",
-      workerUrl: "",
-      status: "running",
-      hostWorkspaceDir: "/workspace/sessions/sess-x/workspace",
-      dockerAccess: false,
-      ...(overlayVolumeNames ? { overlayVolumeNames } : {}),
-    } as unknown as SessionContainer;
-  }
-
   it("removes ALL N per-dep-dir overlay volumes on teardown", async () => {
     const names = [
       "shipit-abcdef012345_overlay-aaaa1111",
@@ -919,7 +886,7 @@ describe("destroyContainer — overlay volume teardown", () => {
       "shipit-abcdef012345_overlay-cccc3333",
     ];
     const removed: string[] = [];
-    const { deps, emitter } = makeDeps(removed, makeContainer(names));
+    const { deps, emitter } = teardownDeps(removed, runningContainer(names));
     let destroyed: string | undefined;
     emitter.on("container_destroyed", (id: string) => { destroyed = id; });
 
@@ -932,7 +899,7 @@ describe("destroyContainer — overlay volume teardown", () => {
 
   it("removes no overlay volumes for a non-overlay session", async () => {
     const removed: string[] = [];
-    const { deps } = makeDeps(removed, makeContainer(undefined));
+    const { deps } = teardownDeps(removed, runningContainer(undefined));
 
     await destroyContainer(deps, "sess-x");
 
@@ -943,7 +910,7 @@ describe("destroyContainer — overlay volume teardown", () => {
   it("sweeps the session's child containers — egress sidecars included — before removing the agent", async () => {
     const removedContainers: string[] = [];
     const listFilters: unknown[] = [];
-    const { deps } = makeDeps([], makeContainer(undefined), {
+    const { deps } = teardownDeps([], runningContainer(undefined), {
       children: [
         { Id: "egress-resolver-1", State: "running" },
         { Id: "egress-proxy-1", State: "running" },
@@ -963,7 +930,7 @@ describe("destroyContainer — overlay volume teardown", () => {
   it("preserves Compose child resources during an agent-only container restart", async () => {
     const removedContainers: string[] = [];
     const listFilters: unknown[] = [];
-    const { deps } = makeDeps([], makeContainer(undefined), {
+    const { deps } = teardownDeps([], runningContainer(undefined), {
       children: [{ Id: "compose-preview-1", State: "running" }],
       removedContainers,
       listFilters,
@@ -979,7 +946,7 @@ describe("destroyContainer — overlay volume teardown", () => {
   it("does NOT warn when a child was already removed by the crash-site reaper (404)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
-      const { deps } = makeDeps([], makeContainer(undefined), {
+      const { deps } = teardownDeps([], runningContainer(undefined), {
         children: [{ Id: "egress-resolver-1", State: "running" }],
         removedContainers: [],
         removeErrors: {
@@ -999,7 +966,7 @@ describe("destroyContainer — overlay volume teardown", () => {
   it("still warns when a child removal fails for a real reason (500)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
-      const { deps } = makeDeps([], makeContainer(undefined), {
+      const { deps } = teardownDeps([], runningContainer(undefined), {
         children: [{ Id: "egress-resolver-1", State: "running" }],
         removedContainers: [],
         removeErrors: {
@@ -1018,14 +985,14 @@ describe("destroyContainer — overlay volume teardown", () => {
 
   describe("archive racing container creation", () => {
     function creatingContainer(): SessionContainer {
-      return { ...makeContainer(undefined), id: "", status: "starting" } as SessionContainer;
+      return { ...runningContainer(undefined), id: "", status: "starting" } as SessionContainer;
     }
 
     it("never dials Docker with an empty container id", async () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       try {
         const requestedContainerIds: string[] = [];
-        const { deps } = makeDeps([], creatingContainer(), { requestedContainerIds });
+        const { deps } = teardownDeps([], creatingContainer(), { requestedContainerIds });
 
         await destroyContainer(deps, "sess-x");
 
@@ -1039,7 +1006,7 @@ describe("destroyContainer — overlay volume teardown", () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       try {
         const removedContainers: string[] = [];
-        const { deps, emitter } = makeDeps([], creatingContainer(), {
+        const { deps, emitter } = teardownDeps([], creatingContainer(), {
           children: [{ Id: "egress-resolver-1", State: "running" }],
           removedContainers,
         });
@@ -1059,7 +1026,7 @@ describe("destroyContainer — overlay volume teardown", () => {
     it("says so, so the skip is visible rather than silent", async () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       try {
-        const { deps } = makeDeps([], creatingContainer());
+        const { deps } = teardownDeps([], creatingContainer());
 
         await destroyContainer(deps, "sess-x");
 
@@ -1123,21 +1090,6 @@ describe("createContainer — overlay volume re-verification (nikzlabs/shipit#24
     return { docker, store, removedVolumes, started, wasContainerRemoved: () => containerRemoved };
   }
 
-  function makeDeps(docker: Docker): LifecycleDeps {
-    return {
-      docker,
-      containers: new Map(),
-      standbySessionIds: new Set<string>(),
-      destroyEpochs: new Map<string, number>(),
-      emitter: new EventEmitter(),
-      baseLabels: () => ({ "shipit-managed": "true" }),
-      networkName: "shipit-net",
-      workerPort: 9100,
-      imageName: "shipit-worker:test",
-      skipHealthCheck: true,
-    } as unknown as LifecycleDeps;
-  }
-
   function overlaySpec(depDir: string, volumeName: string): DepDirOverlaySpec {
     return {
       depDir,
@@ -1154,33 +1106,14 @@ describe("createContainer — overlay volume re-verification (nikzlabs/shipit#24
   const NODE_MODULES_VOL = "shipit-3f6d1497-c46_overlay-dba27c31";
   const DIST_VOL = "shipit-3f6d1497-c46_overlay-bcae0416";
 
-  function configWithSpecs(tmp: string, specs: DepDirOverlaySpec[]): ContainerConfig {
-    return baseConfig({
-      sessionId: "3f6d1497-c466-4b2c-b9af-0f1800fbf759",
-      sessionDir: path.join(tmp, "session"),
-      workspaceDir: path.join(tmp, "session", "workspace"),
-      sessionStateDir: path.join(tmp, "session", "state"),
-      overlaySpecs: specs,
-    });
-  }
-
-  const tmpDirs: string[] = [];
-  function tmpDir(): string {
-    const d = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-create-"));
-    tmpDirs.push(d);
-    fs.mkdirSync(path.join(d, "session", "workspace"), { recursive: true });
-    return d;
-  }
-  afterEach(() => {
-    for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
-  });
+  const configWithSpecs = (specs: DepDirOverlaySpec[]): ContainerConfig =>
+    sessionConfig("3f6d1497-c466-4b2c-b9af-0f1800fbf759", { overlaySpecs: specs });
 
   it("starts the container when every dep-dir volume is still the overlay we created", async () => {
     const daemon = fakeDaemon();
-    const deps = makeDeps(daemon.docker);
-    const tmp = tmpDir();
+    const deps = lifecycleDeps(daemon.docker);
 
-    const sc = await createContainer(deps, configWithSpecs(tmp, [
+    const sc = await createContainer(deps, configWithSpecs([
       overlaySpec("node_modules", NODE_MODULES_VOL),
       overlaySpec("dist", DIST_VOL),
     ]));
@@ -1192,10 +1125,9 @@ describe("createContainer — overlay volume re-verification (nikzlabs/shipit#24
 
   it("refuses to start when a dep-dir volume was auto-created by Docker mid-window", async () => {
     const daemon = fakeDaemon({ vanishBeforeContainerCreate: [NODE_MODULES_VOL] });
-    const deps = makeDeps(daemon.docker);
-    const tmp = tmpDir();
+    const deps = lifecycleDeps(daemon.docker);
 
-    await expect(createContainer(deps, configWithSpecs(tmp, [
+    await expect(createContainer(deps, configWithSpecs([
       overlaySpec("node_modules", NODE_MODULES_VOL),
       overlaySpec("dist", DIST_VOL),
     ]))).rejects.toThrow(OVERLAY_VERIFY_FAILURE);
@@ -1211,8 +1143,7 @@ describe("createContainer — overlay volume re-verification (nikzlabs/shipit#24
   // after that install dropped the marker would survive its failure.
   it("is not running until the install-marker pre-stamp has finished", async () => {
     const daemon = fakeDaemon();
-    const deps = { ...makeDeps(daemon.docker), stateDir: tmpDir() } as LifecycleDeps;
-    const tmp = tmpDir();
+    const deps = lifecycleDeps(daemon.docker, { stateDir: sessionTmpDir() });
     const sessionId = "3f6d1497-c466-4b2c-b9af-0f1800fbf759";
     const spec = {
       ...overlaySpec("node_modules", NODE_MODULES_VOL),
@@ -1225,7 +1156,7 @@ describe("createContainer — overlay volume re-verification (nikzlabs/shipit#24
       return realExists(p);
     });
     try {
-      const sc = await createContainer(deps, configWithSpecs(tmp, [spec]));
+      const sc = await createContainer(deps, configWithSpecs([spec]));
       expect(statusAtStamp).toEqual(["starting"]);
       expect(sc.status).toBe("running");
     } finally {
@@ -1235,15 +1166,9 @@ describe("createContainer — overlay volume re-verification (nikzlabs/shipit#24
 
   it("leaves a non-overlay session's create path untouched", async () => {
     const daemon = fakeDaemon();
-    const deps = makeDeps(daemon.docker);
-    const tmp = tmpDir();
+    const deps = lifecycleDeps(daemon.docker);
 
-    const sc = await createContainer(deps, baseConfig({
-      sessionId: "plain-session",
-      sessionDir: path.join(tmp, "session"),
-      workspaceDir: path.join(tmp, "session", "workspace"),
-      sessionStateDir: path.join(tmp, "session", "state"),
-    }));
+    const sc = await createContainer(deps, sessionConfig("plain-session"));
 
     expect(daemon.started).toEqual(["cid-new"]);
     expect(sc.status).toBe("running");
@@ -1251,55 +1176,18 @@ describe("createContainer — overlay volume re-verification (nikzlabs/shipit#24
 });
 
 describe("createContainer — an ops session's worker image (docs/128)", () => {
-  const tmpDirs: string[] = [];
-  afterEach(() => {
-    for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
-  });
-
   async function createdImage(dockerImageName: string | undefined): Promise<string | undefined> {
     let image: string | undefined;
-    const docker = {
-      listContainers: async () => [],
-      getContainer: () => ({
-        inspect: async () => { throw Object.assign(new Error("no such container"), { statusCode: 404 }); },
-        stop: async () => {},
-        remove: async () => {},
-      }),
+    const docker = fakeLifecycleDocker({
       createContainer: async (cfg: { Image?: string }) => {
         image = cfg.Image;
-        return {
-          id: "cid-new",
-          start: async () => {},
-          inspect: async () => ({
-            Config: { Labels: {} },
-            NetworkSettings: { Networks: { "shipit-net": { IPAddress: "172.20.0.9" } } },
-          }),
-        };
+        return fakeCreatedContainer("cid-new");
       },
-    } as unknown as Docker;
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-ops-image-"));
-    tmpDirs.push(tmp);
-    fs.mkdirSync(path.join(tmp, "session", "workspace"), { recursive: true });
-
-    await createContainer({
-      docker,
-      containers: new Map(),
-      standbySessionIds: new Set<string>(),
-      destroyEpochs: new Map<string, number>(),
-      emitter: new EventEmitter(),
-      baseLabels: () => ({ "shipit-managed": "true" }),
-      networkName: "shipit-net",
-      workerPort: 9100,
-      imageName: "shipit-worker:test",
-      skipHealthCheck: true,
-      dockerImageName,
-    } as unknown as LifecycleDeps, baseConfig({
-      sessionId: "3f6d1497-c466-4b2c-b9af-0f1800fbf759",
-      sessionDir: path.join(tmp, "session"),
-      workspaceDir: path.join(tmp, "session", "workspace"),
-      sessionStateDir: path.join(tmp, "session", "state"),
-      opsSession: true,
-    }));
+    });
+    await createContainer(
+      lifecycleDeps(docker, { dockerImageName }),
+      sessionConfig("3f6d1497-c466-4b2c-b9af-0f1800fbf759", { opsSession: true }),
+    );
     return image;
   }
 
@@ -1772,83 +1660,42 @@ describe("selfHealWorkspaceOwnership", () => {
   });
 });
 
+/** Holds `createContainer` until `release()`, so a test can act while a create is under way. */
+function pausableDaemon(id: string) {
+  let release!: () => void;
+  const paused = new Promise<void>((resolve) => { release = resolve; });
+  let reachedCreate!: () => void;
+  const atCreate = new Promise<void>((resolve) => { reachedCreate = resolve; });
+  const started: string[] = [];
+  const removed: string[] = [];
+  const removedVolumes: string[] = [];
+  const listFilters: unknown[] = [];
+
+  const docker = fakeLifecycleDocker({
+    listContainers: async (o: { filters?: unknown }) => {
+      listFilters.push(o?.filters);
+      return [];
+    },
+    getVolume: (name: string) => ({ remove: async () => { removedVolumes.push(name); } }),
+    createContainer: async () => {
+      reachedCreate();
+      await paused;
+      return fakeCreatedContainer(id, { start: async () => { started.push(id); } });
+    },
+  }, removed);
+
+  return { docker, release, atCreate, started, removed, removedVolumes, listFilters };
+}
+
 describe("createContainer — cancelled by a concurrent destroy", () => {
   const SESSION = "3f6d1497-c466-4b2c-b9af-0f1800fbf759";
 
-  function pausableDaemon() {
-    let release!: () => void;
-    const paused = new Promise<void>((resolve) => { release = resolve; });
-    let reachedCreate!: () => void;
-    const atCreate = new Promise<void>((resolve) => { reachedCreate = resolve; });
-    const started: string[] = [];
-    const removed: string[] = [];
-
-    const docker = {
-      listContainers: async () => [],
-      listNetworks: async () => [],
-      listVolumes: async () => ({ Volumes: [] }),
-      getNetwork: () => ({ remove: async () => {} }),
-      getVolume: () => ({ remove: async () => {} }),
-      getContainer: (id: string) => ({
-        inspect: async () => { throw Object.assign(new Error("no such container"), { statusCode: 404 }); },
-        stop: async () => {},
-        remove: async () => { removed.push(id); },
-      }),
-      createContainer: async () => {
-        reachedCreate();
-        await paused;
-        return {
-          id: "cid-new",
-          start: async () => { started.push("cid-new"); },
-          inspect: async () => ({
-            Config: { Labels: {} },
-            NetworkSettings: { Networks: { "shipit-net": { IPAddress: "172.20.0.9" } } },
-          }),
-        };
-      },
-    } as unknown as Docker;
-
-    return { docker, release, atCreate, started, removed };
-  }
-
-  function raceDeps(docker: Docker): LifecycleDeps {
-    return {
-      docker,
-      containers: new Map(),
-      standbySessionIds: new Set<string>(),
-      destroyEpochs: new Map<string, number>(),
-      emitter: new EventEmitter(),
-      baseLabels: () => ({ "shipit-managed": "true" }),
-      networkName: "shipit-net",
-      workerPort: 9100,
-      imageName: "shipit-worker:test",
-      skipHealthCheck: true,
-    } as unknown as LifecycleDeps;
-  }
-
-  const raceTmpDirs: string[] = [];
-  function raceTmpDir(): string {
-    const d = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-race-"));
-    raceTmpDirs.push(d);
-    fs.mkdirSync(path.join(d, "session", "workspace"), { recursive: true });
-    return d;
-  }
-  afterEach(() => {
-    for (const d of raceTmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
-  });
-
   async function archiveMidCreate() {
-    const daemon = pausableDaemon();
-    const deps = raceDeps(daemon.docker);
-    const tmp = raceTmpDir();
+    const daemon = pausableDaemon("cid-new");
+    const deps = lifecycleDeps(daemon.docker);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    const creating = createContainer(deps, baseConfig({
-      sessionId: SESSION,
-      sessionDir: path.join(tmp, "session"),
-      workspaceDir: path.join(tmp, "session", "workspace"),
-      sessionStateDir: path.join(tmp, "session", "state"),
-    }));
+    const creating = createContainer(deps, sessionConfig(SESSION));
     const settled: Promise<unknown> = (async () => {
       try { await creating; return null; } catch (e) { return e; }
     })();
@@ -1881,8 +1728,8 @@ describe("createContainer — cancelled by a concurrent destroy", () => {
   });
 
   it("releases the address of a container it started, before it stops it", async () => {
-    const daemon = pausableDaemon();
-    const deps = raceDeps(daemon.docker);
+    const daemon = pausableDaemon("cid-new");
+    const deps = lifecycleDeps(daemon.docker);
     const steps: string[] = [];
     const getContainer = daemon.docker.getContainer.bind(daemon.docker);
     daemon.docker.getContainer = (id) => {
@@ -1902,34 +1749,22 @@ describe("createContainer — cancelled by a concurrent destroy", () => {
       created.inspect = async () => { deps.destroyEpochs.set(SESSION, 1); return inspect(); };
       return created;
     }) as never;
-    const tmp = raceTmpDir();
     daemon.release();
 
-    await expect(createContainer(deps, baseConfig({
-      sessionId: SESSION,
-      sessionDir: path.join(tmp, "session"),
-      workspaceDir: path.join(tmp, "session", "workspace"),
-      sessionStateDir: path.join(tmp, "session", "state"),
-    }))).rejects.toThrow("after reading its address");
+    await expect(createContainer(deps, sessionConfig(SESSION))).rejects.toThrow("after reading its address");
 
     expect(steps).toEqual(["release 172.20.0.9", "stop", "end after 1 removal"]);
   });
 
   it("does not cancel a create that STARTED after the destroy", async () => {
-    const daemon = pausableDaemon();
-    const deps = raceDeps(daemon.docker);
-    const tmp = raceTmpDir();
+    const daemon = pausableDaemon("cid-new");
+    const deps = lifecycleDeps(daemon.docker);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       await destroyContainer(deps, SESSION);
 
       daemon.release();
-      const sc = await createContainer(deps, baseConfig({
-        sessionId: SESSION,
-        sessionDir: path.join(tmp, "session"),
-        workspaceDir: path.join(tmp, "session", "workspace"),
-        sessionStateDir: path.join(tmp, "session", "state"),
-      }));
+      const sc = await createContainer(deps, sessionConfig(SESSION));
 
       expect(sc.status).toBe("running");
       expect(daemon.started).toEqual(["cid-new"]);
@@ -1944,58 +1779,8 @@ describe("createContainer — cleanup after a newer incarnation took over", () =
   const OVERLAY_VOL = "shipit-3f6d1497-c46_overlay-dba27c31";
 
   it("skips the session-wide sweep when another container owns the session", async () => {
-    const sweeps: string[] = [];
-    const removedVolumes: string[] = [];
-    const removedContainers: string[] = [];
-    let release!: () => void;
-    const paused = new Promise<void>((resolve) => { release = resolve; });
-    let reachedCreate!: () => void;
-    const atCreate = new Promise<void>((resolve) => { reachedCreate = resolve; });
-
-    const docker = {
-      listContainers: async (o: { filters?: { label?: string[] } }) => {
-        sweeps.push(JSON.stringify(o?.filters ?? {}));
-        return [];
-      },
-      listNetworks: async () => [],
-      listVolumes: async () => ({ Volumes: [] }),
-      getNetwork: () => ({ remove: async () => {} }),
-      getVolume: (name: string) => ({ remove: async () => { removedVolumes.push(name); } }),
-      getContainer: (id: string) => ({
-        inspect: async () => { throw Object.assign(new Error("no such container"), { statusCode: 404 }); },
-        stop: async () => {},
-        remove: async () => { removedContainers.push(id); },
-      }),
-      createContainer: async () => {
-        reachedCreate();
-        await paused;
-        return {
-          id: "cid-old",
-          start: async () => {},
-          inspect: async () => ({
-            Config: { Labels: {} },
-            NetworkSettings: { Networks: { "shipit-net": { IPAddress: "172.20.0.9" } } },
-          }),
-        };
-      },
-    } as unknown as Docker;
-
-    const containers = new Map<string, SessionContainer>();
-    const deps = {
-      docker,
-      containers,
-      standbySessionIds: new Set<string>(),
-      destroyEpochs: new Map<string, number>(),
-      emitter: new EventEmitter(),
-      baseLabels: () => ({ "shipit-managed": "true" }),
-      networkName: "shipit-net",
-      workerPort: 9100,
-      imageName: "shipit-worker:test",
-      skipHealthCheck: true,
-    } as unknown as LifecycleDeps;
-
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-supersede-"));
-    fs.mkdirSync(path.join(tmp, "session", "workspace"), { recursive: true });
+    const daemon = pausableDaemon("cid-old");
+    const deps = lifecycleDeps(daemon.docker);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       const replacement = {
@@ -2003,65 +1788,31 @@ describe("createContainer — cleanup after a newer incarnation took over", () =
         overlayVolumeNames: [OVERLAY_VOL],
       } as unknown as SessionContainer;
 
-      const failing = createContainer(deps, baseConfig({
-        sessionId: SESSION,
-        sessionDir: path.join(tmp, "session"),
-        workspaceDir: path.join(tmp, "session", "workspace"),
-        sessionStateDir: path.join(tmp, "session", "state"),
-      }));
-      await atCreate;
-      containers.set(SESSION, replacement);
+      const failing = createContainer(deps, sessionConfig(SESSION));
+      await daemon.atCreate;
+      deps.containers.set(SESSION, replacement);
       deps.destroyEpochs.set(SESSION, 1);
-      release();
+      daemon.release();
 
       await expect(failing).rejects.toBeInstanceOf(ContainerCreateCancelledError);
 
-      expect(removedContainers).not.toContain("cid-new");
-      expect(removedVolumes).not.toContain(OVERLAY_VOL);
-      expect(sweeps).toEqual([]);
-      expect(containers.get(SESSION)).toBe(replacement);
+      expect(daemon.removed).not.toContain("cid-new");
+      expect(daemon.removedVolumes).not.toContain(OVERLAY_VOL);
+      expect(daemon.listFilters).toEqual([]);
+      expect(deps.containers.get(SESSION)).toBe(replacement);
     } finally {
       warn.mockRestore();
-      fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
 });
 
 describe("destroyContainer — previewsStopped flag on container_destroyed", () => {
-  function fakeDocker(): Docker {
-    const noop = async (): Promise<void> => {};
-    return {
-      getContainer: () => ({ stop: noop, remove: noop }),
-      listContainers: async () => [],
-      listNetworks: async () => [],
-      getNetwork: () => ({ remove: noop }),
-      listVolumes: async () => ({ Volumes: [] }),
-      getVolume: () => ({ remove: noop }),
-    } as unknown as Docker;
-  }
-
   function setup(): { deps: LifecycleDeps; events: { sessionId: string; previewsStopped: unknown }[] } {
-    const emitter = new EventEmitter();
+    const { deps, emitter } = teardownDeps([], runningContainer());
     const events: { sessionId: string; previewsStopped: unknown }[] = [];
     emitter.on("container_destroyed", (sessionId: string, previewsStopped: unknown) => {
       events.push({ sessionId, previewsStopped });
     });
-    const sc = {
-      id: "cid-1",
-      sessionId: "sess-x",
-      containerIp: "",
-      workerUrl: "",
-      status: "running",
-      hostWorkspaceDir: "/workspace/sessions/sess-x/workspace",
-      dockerAccess: false,
-    } as unknown as SessionContainer;
-    const deps = {
-      docker: fakeDocker(),
-      containers: new Map([[sc.sessionId, sc]]),
-      standbySessionIds: new Set<string>(),
-      destroyEpochs: new Map<string, number>(),
-      emitter,
-    } as unknown as LifecycleDeps;
     return { deps, events };
   }
 

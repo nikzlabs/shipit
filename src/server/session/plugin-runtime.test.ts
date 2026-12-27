@@ -95,6 +95,7 @@ describe("preparePlugins — the agent-facing surface", () => {
     const result = preparePlugins(opts());
     expect(result.missing).toEqual(["tools"]);
     expect(result.linked).toEqual([]);
+    expect(result.linkFailed).toEqual([]);
   });
 
   it("skips `repo: self` — it has no generation (req 27)", () => {
@@ -125,13 +126,6 @@ describe("preparePlugins — the agent-facing surface", () => {
     expect(result.linkFailed).toEqual([
       { repo: "tools", reason: expect.stringContaining("not a link ShipIt made") },
     ]);
-  });
-
-  it("does not report a repo with no live generation as a link failure", () => {
-    declare();
-    const result = preparePlugins(opts());
-    expect(result.missing).toEqual(["tools"]);
-    expect(result.linkFailed).toEqual([]);
   });
 });
 
@@ -173,6 +167,8 @@ describe("preparePlugins — skills (req 22)", () => {
     const name = namespacedName("probe", "probe");
     expect(result.skills).toEqual([name]);
     expect(result.skillsFailed).toEqual([]);
+    expect(result.missing).toEqual([]);
+    expect(result.linkFailed).toEqual([]);
     for (const dir of [".claude", ".codex"]) {
       expect(fs.existsSync(path.join(workspaceDir, dir, "skills", name, "SKILL.md"))).toBe(true);
     }
@@ -270,7 +266,6 @@ describe("preparePlugins — skills (req 22)", () => {
     const result = preparePlugins(opts());
 
     expect(result.skills).toEqual([]);
-    expect(result.skillsFailed[0]?.reason).toContain("out of this clone's git");
     expect(result.skillsFailed).toEqual([
       { repo: "tools", skill: "(all)", reason: expect.stringContaining("out of this clone's git") },
     ]);
@@ -437,19 +432,6 @@ describe("preparePlugins — a generation belongs to the repository the declarat
     publishGeneration("tools", "a".repeat(40), SKILLS_MANIFEST, FILES);
 
     expect(preparePlugins(opts()).linked).toEqual(["tools"]);
-  });
-
-  it("has nothing to refuse for `repo: self`, which has no generation (req 27)", () => {
-    declare("exports:\n  plugins:\n    probe:\n      skills: pkg/skills\n"
-      + "plugins:\n  repos:\n    - repo: self\n      name: dev\n"
-      + "  use:\n    - plugin: probe\n      from: dev\n");
-    fs.mkdirSync(path.join(workspaceDir, "pkg", "skills", "probe"), { recursive: true });
-    fs.writeFileSync(path.join(workspaceDir, "pkg", "skills", "probe", "SKILL.md"), "---\nname: probe\n---\n");
-
-    const result = preparePlugins(opts());
-
-    expect(result.missing).toEqual([]);
-    expect(result.linkFailed).toEqual([]);
   });
 });
 

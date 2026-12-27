@@ -63,14 +63,8 @@ function deps(roles: AgentRole[], routes?: CredentialRoute[]) {
 describe("listUserSelectableRoles", () => {
   it("never offers the reviewer (req 10)", async () => {
     const { listUserSelectableRoles } = await import("./session-role.js");
-    const names = listUserSelectableRoles(deps([REVIEWER, DEEP_DIVE])).map((r) => r.name);
-    expect(names).toEqual(["deep dive"]);
-  });
-
-  it("does not count the reviewer towards 'the user has a role' (req 16)", async () => {
-    const { listUserSelectableRoles } = await import("./session-role.js");
-    expect(listUserSelectableRoles(deps([REVIEWER]))).toEqual([]);
     expect(listUserSelectableRoles(deps([REVIEWER, DEEP_DIVE]))).toEqual([DEEP_DIVE]);
+    expect(listUserSelectableRoles(deps([REVIEWER]))).toEqual([]);
   });
 });
 

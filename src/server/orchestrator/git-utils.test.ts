@@ -35,6 +35,32 @@ function commitFile(repoDir: string, name: string, content: string, message: str
   return git(repoDir, "rev-parse HEAD");
 }
 
+let tmpDir: string;
+let remoteDir: string;
+let cacheDir: string;
+let workspaceDir: string;
+
+function useRemoteRepo(): void {
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-git-utils-"));
+    remoteDir = path.join(tmpDir, "remote");
+    cacheDir = path.join(tmpDir, "cache");
+    workspaceDir = path.join(tmpDir, "workspace");
+
+    fs.mkdirSync(remoteDir, { recursive: true });
+    git(remoteDir, "init");
+    git(remoteDir, "checkout -b main");
+    git(remoteDir, "config user.email test@test");
+    git(remoteDir, "config user.name test");
+  });
+
+  afterEach(() => {
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    } catch { /* ignore */ }
+  });
+}
+
 describe("stripRemoteUrlCredentials", () => {
   it("removes every shape a credential reaches a stored remote URL in", () => {
     for (const [typed, stored] of [
@@ -174,33 +200,13 @@ describe("canonicalRepoKey", () => {
 });
 
 describe("fetchAndResolveDefaultBranch", () => {
-  let tmpDir: string;
-  let remoteDir: string;
-  let cloneDir: string;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-fetch-resolve-"));
-    remoteDir = path.join(tmpDir, "remote");
-    cloneDir = path.join(tmpDir, "clone");
-
-    fs.mkdirSync(remoteDir, { recursive: true });
-    git(remoteDir, "init");
-    git(remoteDir, "checkout -b main");
-    git(remoteDir, "config user.email test@test");
-    git(remoteDir, "config user.name test");
-  });
-
-  afterEach(() => {
-    try {
-      fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-    } catch { /* ignore */ }
-  });
+  useRemoteRepo();
 
   it("resolves to the remote's latest commit after fetching — not the stale clone's HEAD", async () => {
     const c1 = commitFile(remoteDir, "shipit.yaml", "agent:\n  memory: 1024\n", "c1");
 
-    git(tmpDir, `clone "${remoteDir}" "${cloneDir}"`);
-    expect(git(cloneDir, "rev-parse HEAD")).toBe(c1);
+    git(tmpDir, `clone "${remoteDir}" "${workspaceDir}"`);
+    expect(git(workspaceDir, "rev-parse HEAD")).toBe(c1);
 
     const c2 = commitFile(remoteDir, "shipit.yaml", "agent:\n  memory: 3072\n", "c2");
     expect(c2).not.toBe(c1);
@@ -209,7 +215,7 @@ describe("fetchAndResolveDefaultBranch", () => {
     vi.stubEnv("GIT_PAGER", "cat");
     let result: Awaited<ReturnType<typeof fetchAndResolveDefaultBranch>>;
     try {
-      result = await fetchAndResolveDefaultBranch(cloneDir);
+      result = await fetchAndResolveDefaultBranch(workspaceDir);
     } finally {
       vi.unstubAllEnvs();
     }
@@ -217,19 +223,19 @@ describe("fetchAndResolveDefaultBranch", () => {
 
     expect(fetched).toBe(true);
     expect(resetTarget).toBe(c2);
-    expect(git(cloneDir, `rev-parse ${resetTarget}`)).toBe(c2);
+    expect(git(workspaceDir, `rev-parse ${resetTarget}`)).toBe(c2);
   });
 
   it("skipFetch resolves from local refs without hitting the network (docs/145)", async () => {
     const c1 = commitFile(remoteDir, "shipit.yaml", "agent:\n  memory: 1024\n", "c1");
-    git(tmpDir, `clone "${remoteDir}" "${cloneDir}"`);
-    expect(git(cloneDir, "rev-parse HEAD")).toBe(c1);
+    git(tmpDir, `clone "${remoteDir}" "${workspaceDir}"`);
+    expect(git(workspaceDir, "rev-parse HEAD")).toBe(c1);
 
     const c2 = commitFile(remoteDir, "shipit.yaml", "agent:\n  memory: 3072\n", "c2");
     expect(c2).not.toBe(c1);
 
     const { resetTarget, fetched, authError } = await fetchAndResolveDefaultBranch(
-      cloneDir,
+      workspaceDir,
       undefined,
       { skipFetch: true },
     );
@@ -237,48 +243,26 @@ describe("fetchAndResolveDefaultBranch", () => {
     expect(fetched).toBe(false);
     expect(authError).toBe(false);
     expect(resetTarget).toBeDefined();
-    expect(git(cloneDir, `rev-parse ${resetTarget}`)).toBe(c1);
+    expect(git(workspaceDir, `rev-parse ${resetTarget}`)).toBe(c1);
   });
 
   it("falls back to local origin refs when the remote is unreachable (fetched: false)", async () => {
     const c1 = commitFile(remoteDir, "shipit.yaml", "agent:\n  memory: 1024\n", "c1");
-    git(tmpDir, `clone "${remoteDir}" "${cloneDir}"`);
+    git(tmpDir, `clone "${remoteDir}" "${workspaceDir}"`);
 
-    git(cloneDir, `remote set-url origin "${path.join(tmpDir, "does-not-exist")}"`);
+    git(workspaceDir, `remote set-url origin "${path.join(tmpDir, "does-not-exist")}"`);
 
-    const { resetTarget, fetched, authError } = await fetchAndResolveDefaultBranch(cloneDir);
+    const { resetTarget, fetched, authError } = await fetchAndResolveDefaultBranch(workspaceDir);
 
     expect(fetched).toBe(false);
     expect(authError).toBe(false);
     expect(resetTarget).toBeDefined();
-    expect(git(cloneDir, `rev-parse ${resetTarget}`)).toBe(c1);
+    expect(git(workspaceDir, `rev-parse ${resetTarget}`)).toBe(c1);
   });
 });
 
 describe("isWorkspaceCloneInSyncWithCache", () => {
-  let tmpDir: string;
-  let remoteDir: string;
-  let cacheDir: string;
-  let workspaceDir: string;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-clone-sync-"));
-    remoteDir = path.join(tmpDir, "remote");
-    cacheDir = path.join(tmpDir, "cache");
-    workspaceDir = path.join(tmpDir, "workspace");
-
-    fs.mkdirSync(remoteDir, { recursive: true });
-    git(remoteDir, "init");
-    git(remoteDir, "checkout -b main");
-    git(remoteDir, "config user.email test@test");
-    git(remoteDir, "config user.name test");
-  });
-
-  afterEach(() => {
-    try {
-      fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-    } catch { /* ignore */ }
-  });
+  useRemoteRepo();
 
   it("returns true when the clone was just cut from the bare cache (HEADs agree)", async () => {
     commitFile(remoteDir, "README.md", "# c1\n", "c1");
@@ -318,29 +302,7 @@ describe("isWorkspaceCloneInSyncWithCache", () => {
 });
 
 describe("syncLocalDefaultBranchToOrigin", () => {
-  let tmpDir: string;
-  let remoteDir: string;
-  let cacheDir: string;
-  let workspaceDir: string;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-sync-main-"));
-    remoteDir = path.join(tmpDir, "remote");
-    cacheDir = path.join(tmpDir, "cache");
-    workspaceDir = path.join(tmpDir, "workspace");
-
-    fs.mkdirSync(remoteDir, { recursive: true });
-    git(remoteDir, "init");
-    git(remoteDir, "checkout -b main");
-    git(remoteDir, "config user.email test@test");
-    git(remoteDir, "config user.name test");
-  });
-
-  afterEach(() => {
-    try {
-      fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-    } catch { /* ignore */ }
-  });
+  useRemoteRepo();
 
   it("moves local `main` up to origin/main after the branch was cut from a stale snapshot", async () => {
     const c1 = commitFile(remoteDir, "README.md", "# c1\n", "c1");
