@@ -4,6 +4,7 @@ import type { AgentId } from "../shared/types.js";
 import type { PreTurnResetHookResult } from "./pre-turn-reset-hook.js";
 import { ProviderRouteUnavailableError } from "./provider-route-preflight.js";
 import {
+  capturePrompts,
   testDispatch,
   makeDispatchTurnDeps,
   flushTurn,
@@ -46,11 +47,7 @@ describe("dispatched turn — pre-turn merged-branch reset (planning#333)", () =
     const { deps } = makeDispatchTurnDeps(agents, []);
     const { hook, calls } = makeResetHook();
     deps.preTurnReset = hook;
-    let promptSeen = "";
-    deps.buildRunParams = vi.fn(async (_sid, _agentId, prompt) => {
-      promptSeen = prompt;
-      return { prompt, cwd: "/tmp/s1" } as never;
-    });
+    const prompts = capturePrompts(deps);
 
     runner = makeRunner();
     runner.setSystemTurnDeps(deps);
@@ -61,8 +58,9 @@ describe("dispatched turn — pre-turn merged-branch reset (planning#333)", () =
     await flushTurn();
 
     expect(calls).toEqual([{ sessionId: "s1", sessionDir: "/tmp/s1" }]);
-    expect(promptSeen.startsWith("[System] Your previous pull request (#482) was merged into main.")).toBe(true);
-    expect(promptSeen).toContain("Retry the failed import");
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0].startsWith("[System] Your previous pull request (#482) was merged into main.")).toBe(true);
+    expect(prompts[0]).toContain("Retry the failed import");
   });
 
   it("delivers the branch-updated record exactly once", async () => {
@@ -170,11 +168,7 @@ describe("dispatched turn — pre-turn merged-branch reset (planning#333)", () =
     const { deps } = makeDispatchTurnDeps(agents, []);
     const { hook, calls } = makeResetHook();
     deps.preTurnReset = hook;
-    let promptSeen = "";
-    deps.buildRunParams = vi.fn(async (_sid, _agentId, prompt) => {
-      promptSeen = prompt;
-      return { prompt, cwd: "/tmp/s1" } as never;
-    });
+    const prompts = capturePrompts(deps);
 
     runner = makeRunner();
     runner.setSystemTurnDeps(deps);
@@ -182,24 +176,20 @@ describe("dispatched turn — pre-turn merged-branch reset (planning#333)", () =
     await flushTurn();
 
     expect(calls).toHaveLength(0);
-    expect(promptSeen).toBe("resolve the conflicts");
+    expect(prompts).toEqual(["resolve the conflicts"]);
   });
 
   it("is a no-op when the runtime wires no hook (minimal setups)", async () => {
     const agents: FakeAgent[] = [];
     const { deps } = makeDispatchTurnDeps(agents, []);
-    let promptSeen = "";
-    deps.buildRunParams = vi.fn(async (_sid, _agentId, prompt) => {
-      promptSeen = prompt;
-      return { prompt, cwd: "/tmp/s1" } as never;
-    });
+    const prompts = capturePrompts(deps);
 
     runner = makeRunner();
     runner.setSystemTurnDeps(deps);
     runner.dispatch(testDispatch({ text: "keep going" }));
     await flushTurn();
 
-    expect(promptSeen).toBe("keep going");
+    expect(prompts).toEqual(["keep going"]);
   });
 });
 
@@ -220,11 +210,7 @@ describe("dispatched turn — the parked sync notice (docs/221, nikzlabs/shipit#
       remaining = undefined;
       return value;
     };
-    let promptSeen = "";
-    deps.buildRunParams = vi.fn(async (_sid, _agentId, prompt) => {
-      promptSeen = prompt;
-      return { prompt, cwd: "/tmp/s1" } as never;
-    });
+    const prompts = capturePrompts(deps);
 
     runner = makeRunner();
     runner.setSystemTurnDeps(deps);
@@ -232,8 +218,9 @@ describe("dispatched turn — the parked sync notice (docs/221, nikzlabs/shipit#
     await flushTurn();
 
     expect(consumed).toEqual(["s1"]);
-    expect(promptSeen.startsWith(NOTICE)).toBe(true);
-    expect(promptSeen).toContain("carry on");
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0].startsWith(NOTICE)).toBe(true);
+    expect(prompts[0]).toContain("carry on");
   });
 
   it("puts the notice ahead of a reset prefix — the sync happened first", async () => {
@@ -242,19 +229,16 @@ describe("dispatched turn — the parked sync notice (docs/221, nikzlabs/shipit#
     deps.consumePendingAgentNotice = () => NOTICE;
     const { hook } = makeResetHook();
     deps.preTurnReset = hook;
-    let promptSeen = "";
-    deps.buildRunParams = vi.fn(async (_sid, _agentId, prompt) => {
-      promptSeen = prompt;
-      return { prompt, cwd: "/tmp/s1" } as never;
-    });
+    const prompts = capturePrompts(deps);
 
     runner = makeRunner();
     runner.setSystemTurnDeps(deps);
     runner.dispatch(testDispatch({ text: "carry on" }));
     await flushTurn();
 
-    expect(promptSeen.indexOf(NOTICE)).toBe(0);
-    expect(promptSeen.indexOf(NOTICE)).toBeLessThan(promptSeen.indexOf("was merged into main"));
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0].indexOf(NOTICE)).toBe(0);
+    expect(prompts[0].indexOf(NOTICE)).toBeLessThan(prompts[0].indexOf("was merged into main"));
   });
 
   it("does NOT consume it for a rebase-resolution turn (postTurn: none)", async () => {
@@ -262,11 +246,7 @@ describe("dispatched turn — the parked sync notice (docs/221, nikzlabs/shipit#
     const { deps } = makeDispatchTurnDeps(agents, []);
     const consumed: string[] = [];
     deps.consumePendingAgentNotice = (sessionId) => { consumed.push(sessionId); return NOTICE; };
-    let promptSeen = "";
-    deps.buildRunParams = vi.fn(async (_sid, _agentId, prompt) => {
-      promptSeen = prompt;
-      return { prompt, cwd: "/tmp/s1" } as never;
-    });
+    const prompts = capturePrompts(deps);
 
     runner = makeRunner();
     runner.setSystemTurnDeps(deps);
@@ -274,7 +254,7 @@ describe("dispatched turn — the parked sync notice (docs/221, nikzlabs/shipit#
     await flushTurn();
 
     expect(consumed).toEqual([]);
-    expect(promptSeen).toBe("resolve the conflicts");
+    expect(prompts).toEqual(["resolve the conflicts"]);
   });
 
   it("puts the notice BACK when the turn dies before the agent sees it", async () => {
@@ -311,18 +291,14 @@ describe("dispatched turn — the parked sync notice (docs/221, nikzlabs/shipit#
   it("is a no-op when the runtime wires no consumer (minimal setups)", async () => {
     const agents: FakeAgent[] = [];
     const { deps } = makeDispatchTurnDeps(agents, []);
-    let promptSeen = "";
-    deps.buildRunParams = vi.fn(async (_sid, _agentId, prompt) => {
-      promptSeen = prompt;
-      return { prompt, cwd: "/tmp/s1" } as never;
-    });
+    const prompts = capturePrompts(deps);
 
     runner = makeRunner();
     runner.setSystemTurnDeps(deps);
     runner.dispatch(testDispatch({ text: "keep going" }));
     await flushTurn();
 
-    expect(promptSeen).toBe("keep going");
+    expect(prompts).toEqual(["keep going"]);
   });
 });
 
@@ -352,11 +328,7 @@ describe("dispatched turn — a resolved bug-report card (nikzlabs/shipit#2350)"
       remaining = [];
       return value;
     };
-    let promptSeen = "";
-    deps.buildRunParams = vi.fn(async (_sid, _agentId, prompt) => {
-      promptSeen = prompt;
-      return { prompt, cwd: "/tmp/s1" } as never;
-    });
+    const prompts = capturePrompts(deps);
 
     runner = makeRunner();
     runner.setSystemTurnDeps(deps);
@@ -364,8 +336,9 @@ describe("dispatched turn — a resolved bug-report card (nikzlabs/shipit#2350)"
     await flushTurn();
 
     expect(consumed).toEqual(["s1"]);
-    expect(promptSeen).toContain("FILED as issue #1234");
-    expect(promptSeen).toContain("carry on");
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("FILED as issue #1234");
+    expect(prompts[0]).toContain("carry on");
   });
 
   it("does NOT consume it for a driver-owned turn — that is ShipIt talking to itself", async () => {
@@ -373,11 +346,7 @@ describe("dispatched turn — a resolved bug-report card (nikzlabs/shipit#2350)"
     const { deps } = makeDispatchTurnDeps(agents, []);
     const consumed: string[] = [];
     deps.consumeBugOutcomes = (sessionId) => { consumed.push(sessionId); return FILED; };
-    let promptSeen = "";
-    deps.buildRunParams = vi.fn(async (_sid, _agentId, prompt) => {
-      promptSeen = prompt;
-      return { prompt, cwd: "/tmp/s1" } as never;
-    });
+    const prompts = capturePrompts(deps);
 
     runner = makeRunner();
     runner.setSystemTurnDeps(deps);
@@ -385,24 +354,21 @@ describe("dispatched turn — a resolved bug-report card (nikzlabs/shipit#2350)"
     await flushTurn();
 
     expect(consumed).toEqual([]);
-    expect(promptSeen).not.toContain("FILED as issue");
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).not.toContain("FILED as issue");
   });
 
   it("is a no-op when the runtime wires no consumer (minimal setups)", async () => {
     const agents: FakeAgent[] = [];
     const { deps } = makeDispatchTurnDeps(agents, []);
-    let promptSeen = "";
-    deps.buildRunParams = vi.fn(async (_sid, _agentId, prompt) => {
-      promptSeen = prompt;
-      return { prompt, cwd: "/tmp/s1" } as never;
-    });
+    const prompts = capturePrompts(deps);
 
     runner = makeRunner();
     runner.setSystemTurnDeps(deps);
     runner.dispatch(testDispatch({ text: "keep going" }));
     await flushTurn();
 
-    expect(promptSeen).toBe("keep going");
+    expect(prompts).toEqual(["keep going"]);
   });
 });
 

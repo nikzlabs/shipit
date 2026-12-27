@@ -1,61 +1,17 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { SessionRunner } from "./session-runner.js";
 import type { SystemTurnDeps } from "./session-runner.js";
 import type { AgentId } from "../shared/types.js";
-import { testDispatch } from "./integration_tests/dispatch-test-helpers.js";
-
-interface FakeAgent extends EventEmitter {
-  run: ReturnType<typeof vi.fn>;
-  kill: ReturnType<typeof vi.fn>;
-  setPermissionMode: ReturnType<typeof vi.fn>;
-}
-
-function makeFakeAgent(): FakeAgent {
-  const agent = new EventEmitter() as FakeAgent;
-  agent.run = vi.fn();
-  agent.kill = vi.fn();
-  agent.setPermissionMode = vi.fn();
-  return agent;
-}
-
-async function waitFor(fn: () => boolean, label: string, timeoutMs = 5000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fn()) return;
-    await new Promise((r) => setImmediate(r));
-    await new Promise((r) => setTimeout(r, 0));
-  }
-  throw new Error(`Timed out waiting for ${label}`);
-}
-
-function makeListenerDeps(): SystemTurnDeps["listenerDeps"] {
-  return {
-    sessionManager: {
-      setAgentSessionId: vi.fn(),
-      setLastTurnErrored: vi.fn(),
-      get: vi.fn(),
-      track: vi.fn(),
-      touchUnlessResolved: vi.fn(),
-      setMuted: vi.fn(),
-      list: vi.fn().mockReturnValue([]),
-    } as never,
-    chatHistoryManager: {
-      replaceInProgress: vi.fn(),
-      finalizeInProgress: vi.fn(),
-      append: vi.fn(),
-      updateLastMessage: vi.fn().mockReturnValue(null),
-      indexOfMessageId: vi.fn().mockReturnValue(-1),
-    } as never,
-    usageManager: { record: vi.fn(), getSessionUsage: vi.fn(), getSessionTokenTotals: vi.fn() } as never,
-    sseBroadcast: vi.fn(),
-    broadcastLog: vi.fn(),
-    getSelectedModel: () => undefined,
-  };
-}
+import {
+  makeFakeAgent,
+  makeListenerDeps,
+  testDispatch,
+  waitForTurn as waitFor,
+  type FakeAgent,
+} from "./integration_tests/dispatch-test-helpers.js";
 
 // The release flow runs after the drain, so a queued successor can start — and
 // finish — before the finished turn's release flow reads its text.

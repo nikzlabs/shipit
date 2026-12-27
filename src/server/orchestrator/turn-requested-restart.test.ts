@@ -2,7 +2,6 @@
 // docs/324-agent-requested-compaction step after it) sits in a turn's terminal sequence, on
 // each way a turn can end.
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,69 +10,15 @@ import { SessionRunner } from "./session-runner.js";
 import type { SystemTurnDeps } from "./session-runner.js";
 import { executeAgentTurn } from "./turn-executor.js";
 import type { AgentId } from "../shared/types.js";
-import { GitManager } from "../shared/git.js";
 import type { RequestedRestartTurn } from "./services/agent-restart-request.js";
 import { takeSessionHold } from "./session-hold.js";
-
-interface FakeAgent extends EventEmitter {
-  run: ReturnType<typeof vi.fn>;
-  kill: ReturnType<typeof vi.fn>;
-  setPermissionMode: ReturnType<typeof vi.fn>;
-}
-
-function makeFakeAgent(onRun?: () => void): FakeAgent {
-  const agent = new EventEmitter() as FakeAgent;
-  agent.run = vi.fn(() => onRun?.());
-  agent.kill = vi.fn();
-  agent.setPermissionMode = vi.fn();
-  return agent;
-}
-
-async function flush(): Promise<void> {
-  await new Promise((r) => setImmediate(r));
-  await new Promise((r) => setTimeout(r, 0));
-}
-
-async function waitFor(fn: () => boolean, label = "condition", timeoutMs = 5000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fn()) return;
-    await flush();
-  }
-  throw new Error(`Timed out waiting for ${label}`);
-}
-
-function makeListenerDeps(): SystemTurnDeps["listenerDeps"] {
-  return {
-    sessionManager: {
-      setAgentSessionId: vi.fn(),
-      setLastTurnErrored: vi.fn(),
-      get: vi.fn(),
-      track: vi.fn(),
-      touchUnlessResolved: vi.fn(),
-      setMuted: vi.fn(),
-      list: vi.fn().mockReturnValue([]),
-    } as never,
-    chatHistoryManager: {
-      replaceInProgress: vi.fn(),
-      finalizeInProgress: vi.fn(),
-      append: vi.fn(),
-      updateLastMessage: vi.fn().mockReturnValue(null),
-      indexOfMessageId: vi.fn().mockReturnValue(-1),
-    } as never,
-    usageManager: { record: vi.fn(), getSessionUsage: vi.fn(), getSessionTokenTotals: vi.fn() } as never,
-    sseBroadcast: vi.fn(),
-    broadcastLog: vi.fn(),
-    getSelectedModel: () => undefined,
-  };
-}
-
-const realAutoCommit = async (sessionDir: string, summary: string) => {
-  const git = new GitManager(sessionDir);
-  const parentHash = await git.getHeadHash();
-  const r = await git.autoCommit(summary);
-  return { ...r, parentHash };
-};
+import {
+  flushTurn as flush,
+  makeFakeAgent,
+  makeListenerDeps,
+  realAutoCommit,
+  waitForTurn as waitFor,
+} from "./integration_tests/dispatch-test-helpers.js";
 
 describe("the requested-restart step in a turn's terminal sequence", () => {
   let repoDir: string;

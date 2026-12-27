@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,63 +6,15 @@ import { execFileSync } from "node:child_process";
 import { SessionRunner } from "./session-runner.js";
 import type { SystemTurnDeps } from "./session-runner.js";
 import type { AgentId } from "../shared/types.js";
-import { GitManager } from "../shared/git.js";
-import { testDispatch } from "./integration_tests/dispatch-test-helpers.js";
-
-interface FakeAgent extends EventEmitter {
-  run: ReturnType<typeof vi.fn>;
-  kill: ReturnType<typeof vi.fn>;
-  setPermissionMode: ReturnType<typeof vi.fn>;
-  sendUserMessage: ReturnType<typeof vi.fn>;
-}
-
-function makeFakeAgent(onRun?: () => void): FakeAgent {
-  const agent = new EventEmitter() as FakeAgent;
-  agent.run = vi.fn(() => onRun?.());
-  agent.kill = vi.fn();
-  agent.setPermissionMode = vi.fn();
-  agent.sendUserMessage = vi.fn();
-  return agent;
-}
-
-async function flush(): Promise<void> {
-  await new Promise((r) => setImmediate(r));
-  await new Promise((r) => setTimeout(r, 0));
-}
-
-async function waitFor(fn: () => boolean, label = "condition", timeoutMs = 5000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fn()) return;
-    await flush();
-  }
-  throw new Error(`Timed out waiting for ${label}`);
-}
-
-function makeListenerDeps(sseBroadcast = vi.fn()): SystemTurnDeps["listenerDeps"] {
-  return {
-    sessionManager: {
-      setAgentSessionId: vi.fn(),
-      setLastTurnErrored: vi.fn(),
-      get: vi.fn(),
-      track: vi.fn(),
-      touchUnlessResolved: vi.fn(),
-      setMuted: vi.fn(),
-      list: vi.fn().mockReturnValue([]),
-    } as never,
-    chatHistoryManager: {
-      replaceInProgress: vi.fn(),
-      finalizeInProgress: vi.fn(),
-      append: vi.fn(),
-      updateLastMessage: vi.fn().mockReturnValue(null),
-      indexOfMessageId: vi.fn().mockReturnValue(-1),
-    } as never,
-    usageManager: { record: vi.fn(), getSessionUsage: vi.fn(), getSessionTokenTotals: vi.fn() } as never,
-    sseBroadcast,
-    broadcastLog: vi.fn(),
-    getSelectedModel: () => undefined,
-  };
-}
+import {
+  flushTurn as flush,
+  makeFakeAgent,
+  makeListenerDeps,
+  realAutoCommit,
+  testDispatch,
+  waitForTurn as waitFor,
+  type FakeAgent,
+} from "./integration_tests/dispatch-test-helpers.js";
 
 describe("queue drain vs. post-turn commit ordering (planning#264)", () => {
   let repoDir: string;
@@ -84,34 +35,33 @@ describe("queue drain vs. post-turn commit ordering (planning#264)", () => {
     fs.rmSync(repoDir, { recursive: true, force: true });
   });
 
-  it("commits the finished turn's edits BEFORE a queued turn that resets the working tree runs", async () => {
+  /** `onRunByTurn[i]` is the work of the i-th agent. */
+  function setup({ onRunByTurn = [], ...over }: Partial<SystemTurnDeps> & { onRunByTurn?: (() => void)[] } = {}) {
     const runner = new SessionRunner({ sessionId: "s1", sessionDir: repoDir, defaultAgentId: "claude" as AgentId });
     const agents: FakeAgent[] = [];
-    const filePath = path.join(repoDir, "file.txt");
-
-    const onRunByTurn = [
-      () => fs.writeFileSync(filePath, "turn-1 work\n"),
-      () => execFileSync("git", ["reset", "--hard", "HEAD"], { cwd: repoDir, stdio: "pipe" }),
-    ];
-
-    const deps: SystemTurnDeps = {
+    runner.setSystemTurnDeps({
       agentFactory: () => {
-        const idx = agents.length;
-        const a = makeFakeAgent(() => onRunByTurn[idx]?.());
+        const a = makeFakeAgent(onRunByTurn[agents.length]);
         agents.push(a);
         return a as unknown as ReturnType<SystemTurnDeps["agentFactory"]>;
       },
-      autoCommit: async (sessionDir: string, summary: string) => {
-        const git = new GitManager(sessionDir);
-        const parentHash = await git.getHeadHash();
-        const r = await git.autoCommit(summary);
-        return { ...r, parentHash };
-      },
+      autoCommit: realAutoCommit,
       scheduleAutoPush: vi.fn(),
       listenerDeps: makeListenerDeps(),
       buildRunParams: vi.fn().mockResolvedValue({ prompt: "p", cwd: repoDir }),
-    };
-    runner.setSystemTurnDeps(deps);
+      ...over,
+    });
+    return { runner, agents };
+  }
+
+  it("commits the finished turn's edits BEFORE a queued turn that resets the working tree runs", async () => {
+    const filePath = path.join(repoDir, "file.txt");
+    const { runner, agents } = setup({
+      onRunByTurn: [
+        () => fs.writeFileSync(filePath, "turn-1 work\n"),
+        () => execFileSync("git", ["reset", "--hard", "HEAD"], { cwd: repoDir, stdio: "pipe" }),
+      ],
+    });
 
     runner.dispatch(testDispatch({ text: "make an edit" }));
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "turn 1 started");
@@ -137,33 +87,12 @@ describe("queue drain vs. post-turn commit ordering (planning#264)", () => {
   });
 
   it("commits before the drain on the STREAMING branch too (post-turn flow runs off agent_result)", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: repoDir, defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
     const filePath = path.join(repoDir, "file.txt");
-    const onRunByTurn = [
-      () => fs.writeFileSync(filePath, "turn-1 work\n"),
-      () => execFileSync("git", ["reset", "--hard", "HEAD"], { cwd: repoDir, stdio: "pipe" }),
-    ];
-
-    const deps: SystemTurnDeps = {
-      agentFactory: () => {
-        const idx = agents.length;
-        const a = makeFakeAgent(() => onRunByTurn[idx]?.());
-        agents.push(a);
-        return a as unknown as ReturnType<SystemTurnDeps["agentFactory"]>;
-      },
-      autoCommit: async (sessionDir: string, summary: string) => {
-        const git = new GitManager(sessionDir);
-        const parentHash = await git.getHeadHash();
-        const r = await git.autoCommit(summary);
-        return { ...r, parentHash };
-      },
-      scheduleAutoPush: vi.fn(),
+    const resetTree = () => execFileSync("git", ["reset", "--hard", "HEAD"], { cwd: repoDir, stdio: "pipe" });
+    const { runner, agents } = setup({
+      onRunByTurn: [() => fs.writeFileSync(filePath, "turn-1 work\n"), resetTree],
       steerInputs: () => ({ liveSteering: true, steeringCapable: true }),
-      listenerDeps: makeListenerDeps(),
-      buildRunParams: vi.fn().mockResolvedValue({ prompt: "p", cwd: repoDir }),
-    };
-    runner.setSystemTurnDeps(deps);
+    });
 
     runner.dispatch(testDispatch({ text: "make an edit" }));
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "turn 1 started");
@@ -171,7 +100,7 @@ describe("queue drain vs. post-turn commit ordering (planning#264)", () => {
 
     // A dispatch that asks for a turn of its own queues instead of steering the streaming turn,
     // and then enters the same process.
-    agents[0]!.sendUserMessage.mockImplementation(() => onRunByTurn[1]!());
+    agents[0]!.sendUserMessage.mockImplementation(resetTree);
     runner.dispatch(testDispatch({ text: "reset the tree" }), { whenBusy: "queue" });
     expect(runner.queueLength).toBe(1);
 
@@ -188,31 +117,21 @@ describe("queue drain vs. post-turn commit ordering (planning#264)", () => {
   });
 
   it("does not put a GitHub round-trip between two ordinary queued messages", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: repoDir, defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
     const order: string[] = [];
     let releasePrFlow: (() => void) | undefined;
 
-    const deps: SystemTurnDeps = {
-      agentFactory: () => {
-        const idx = agents.length;
-        const a = makeFakeAgent(() => order.push(`turn-${idx + 1}-started`));
-        agents.push(a);
-        return a as unknown as ReturnType<SystemTurnDeps["agentFactory"]>;
-      },
+    const postTurnPrFlow = vi.fn(() => {
+      order.push("pr-flow-entered");
+      return new Promise<void>((resolve) => { releasePrFlow = resolve; });
+    });
+    const { runner, agents } = setup({
+      onRunByTurn: [() => order.push("turn-1-started"), () => order.push("turn-2-started")],
       autoCommit: async () => {
         order.push("commit");
         return { commitHash: "abc1234", parentHash: "def5678", conflictedFiles: [], rebaseInProgress: false, secretFindings: [], unreadable: null, hookFailure: null };
       },
-      scheduleAutoPush: vi.fn(),
-      postTurnPrFlow: vi.fn(() => {
-        order.push("pr-flow-entered");
-        return new Promise<void>((resolve) => { releasePrFlow = resolve; });
-      }),
-      listenerDeps: makeListenerDeps(),
-      buildRunParams: vi.fn().mockResolvedValue({ prompt: "p", cwd: repoDir }),
-    };
-    runner.setSystemTurnDeps(deps);
+      postTurnPrFlow,
+    });
 
     runner.dispatch(testDispatch({ text: "first" }));
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "turn 1 started");
@@ -226,7 +145,7 @@ describe("queue drain vs. post-turn commit ordering (planning#264)", () => {
 
     expect(order.indexOf("turn-1-started")).toBe(0);
     expect(order.indexOf("commit")).toBeLessThan(order.indexOf("turn-2-started"));
-    expect(deps.postTurnPrFlow).toHaveBeenCalledTimes(1);
+    expect(postTurnPrFlow).toHaveBeenCalledTimes(1);
 
     releasePrFlow?.();
     agents[1]!.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
@@ -237,26 +156,11 @@ describe("queue drain vs. post-turn commit ordering (planning#264)", () => {
   });
 
   it("commits exactly once when a queued turn drains (the drain-time commit is reused by the PR flow)", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: repoDir, defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
     const autoCommit = vi.fn(async () => ({
       commitHash: "abc1234", parentHash: "def5678", conflictedFiles: [], rebaseInProgress: false, secretFindings: [],
     }));
     const postTurnPrFlow = vi.fn(async () => {});
-
-    const deps: SystemTurnDeps = {
-      agentFactory: () => {
-        const a = makeFakeAgent();
-        agents.push(a);
-        return a as unknown as ReturnType<SystemTurnDeps["agentFactory"]>;
-      },
-      autoCommit: autoCommit as never,
-      scheduleAutoPush: vi.fn(),
-      postTurnPrFlow,
-      listenerDeps: makeListenerDeps(),
-      buildRunParams: vi.fn().mockResolvedValue({ prompt: "p", cwd: repoDir }),
-    };
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents } = setup({ autoCommit: autoCommit as never, postTurnPrFlow });
 
     runner.dispatch(testDispatch({ text: "first" }));
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "turn 1 started");
@@ -278,33 +182,13 @@ describe("queue drain vs. post-turn commit ordering (planning#264)", () => {
 
   // The adapter-error path reaches finishTurn BEFORE its drain and commit (planning#562).
   it("a turn that ERRORS still commits before the queued turn that resets the tree runs", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: repoDir, defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
     const filePath = path.join(repoDir, "file.txt");
-
-    const onRunByTurn = [
-      () => fs.writeFileSync(filePath, "first turn's work\n"),
-      () => execFileSync("git", ["reset", "--hard", "HEAD"], { cwd: repoDir, stdio: "pipe" }),
-    ];
-
-    const deps: SystemTurnDeps = {
-      agentFactory: () => {
-        const idx = agents.length;
-        const a = makeFakeAgent(() => onRunByTurn[idx]?.());
-        agents.push(a);
-        return a as unknown as ReturnType<SystemTurnDeps["agentFactory"]>;
-      },
-      autoCommit: async (sessionDir: string, summary: string) => {
-        const git = new GitManager(sessionDir);
-        const parentHash = await git.getHeadHash();
-        const r = await git.autoCommit(summary);
-        return { ...r, parentHash };
-      },
-      scheduleAutoPush: vi.fn(),
-      listenerDeps: makeListenerDeps(),
-      buildRunParams: vi.fn().mockResolvedValue({ prompt: "p", cwd: repoDir }),
-    };
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents } = setup({
+      onRunByTurn: [
+        () => fs.writeFileSync(filePath, "first turn's work\n"),
+        () => execFileSync("git", ["reset", "--hard", "HEAD"], { cwd: repoDir, stdio: "pipe" }),
+      ],
+    });
 
     runner.dispatch(testDispatch({ text: "fix CI", automatic: true }));
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first turn started");
@@ -328,26 +212,7 @@ describe("queue drain vs. post-turn commit ordering (planning#264)", () => {
 
   // The error path's drain is the one trigger: a second one would start two successors.
   it("starts exactly one successor when a turn errors with two entries queued", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: repoDir, defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-
-    const deps: SystemTurnDeps = {
-      agentFactory: () => {
-        const a = makeFakeAgent();
-        agents.push(a);
-        return a as unknown as ReturnType<SystemTurnDeps["agentFactory"]>;
-      },
-      autoCommit: async (sessionDir: string, summary: string) => {
-        const git = new GitManager(sessionDir);
-        const parentHash = await git.getHeadHash();
-        const r = await git.autoCommit(summary);
-        return { ...r, parentHash };
-      },
-      scheduleAutoPush: vi.fn(),
-      listenerDeps: makeListenerDeps(),
-      buildRunParams: vi.fn().mockResolvedValue({ prompt: "p", cwd: repoDir }),
-    };
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents } = setup();
 
     runner.dispatch(testDispatch({ text: "fix CI", automatic: true }));
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first turn started");
@@ -378,38 +243,21 @@ describe("queue drain vs. post-turn commit ordering (planning#264)", () => {
   // `drainFired` is set before the commit it awaits, so an error landing in that window must
   // not free the queue early.
   it("holds the queue while the erroring turn's commit is still in flight", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: repoDir, defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
     const filePath = path.join(repoDir, "file.txt");
-    const onRunByTurn = [
-      () => fs.writeFileSync(filePath, "first turn's work\n"),
-      () => execFileSync("git", ["reset", "--hard", "HEAD"], { cwd: repoDir, stdio: "pipe" }),
-    ];
-
     let releaseCommit = (): void => {};
     const commitGate = new Promise<void>((resolve) => { releaseCommit = resolve; });
     let commitStarted = false;
-
-    const deps: SystemTurnDeps = {
-      agentFactory: () => {
-        const idx = agents.length;
-        const a = makeFakeAgent(() => onRunByTurn[idx]?.());
-        agents.push(a);
-        return a as unknown as ReturnType<SystemTurnDeps["agentFactory"]>;
-      },
+    const { runner, agents } = setup({
+      onRunByTurn: [
+        () => fs.writeFileSync(filePath, "first turn's work\n"),
+        () => execFileSync("git", ["reset", "--hard", "HEAD"], { cwd: repoDir, stdio: "pipe" }),
+      ],
       autoCommit: async (sessionDir: string, summary: string) => {
         commitStarted = true;
         await commitGate;
-        const git = new GitManager(sessionDir);
-        const parentHash = await git.getHeadHash();
-        const r = await git.autoCommit(summary);
-        return { ...r, parentHash };
+        return realAutoCommit(sessionDir, summary);
       },
-      scheduleAutoPush: vi.fn(),
-      listenerDeps: makeListenerDeps(),
-      buildRunParams: vi.fn().mockResolvedValue({ prompt: "p", cwd: repoDir }),
-    };
-    runner.setSystemTurnDeps(deps);
+    });
 
     runner.dispatch(testDispatch({ text: "fix CI", automatic: true }));
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first turn started");
@@ -440,28 +288,17 @@ describe("queue drain vs. post-turn commit ordering (planning#264)", () => {
   });
 
   it("leaves the empty-queue turn end untouched — the commit still runs after the finished SSE", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: repoDir, defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
     const order: string[] = [];
     const sseBroadcast = vi.fn((event: string) => {
       if (event === "session_agent_finished") order.push("finished");
     });
-
-    const deps: SystemTurnDeps = {
-      agentFactory: () => {
-        const a = makeFakeAgent();
-        agents.push(a);
-        return a as unknown as ReturnType<SystemTurnDeps["agentFactory"]>;
-      },
+    const { runner, agents } = setup({
       autoCommit: (async () => {
         order.push("commit");
         return { commitHash: null, parentHash: null, conflictedFiles: [], rebaseInProgress: false, secretFindings: [] };
       }) as never,
-      scheduleAutoPush: vi.fn(),
-      listenerDeps: makeListenerDeps(sseBroadcast),
-      buildRunParams: vi.fn().mockResolvedValue({ prompt: "p", cwd: repoDir }),
-    };
-    runner.setSystemTurnDeps(deps);
+      listenerDeps: makeListenerDeps({ sseBroadcast }),
+    });
 
     runner.dispatch(testDispatch({ text: "only turn" }));
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "turn started");
@@ -481,34 +318,19 @@ describe("queue drain vs. post-turn commit ordering (planning#264)", () => {
   describe("the rewind hold", () => {
     const committed = { commitHash: "abc1234", parentHash: null, conflictedFiles: [], rebaseInProgress: false, secretFindings: [] };
 
-    function setup(extra: Partial<SystemTurnDeps> = {}) {
-      const runner = new SessionRunner({ sessionId: "s1", sessionDir: repoDir, defaultAgentId: "claude" as AgentId });
-      const agents: FakeAgent[] = [];
+    function setupGated(extra: Partial<SystemTurnDeps> = {}) {
       const gates = { landCommit: (): void => {}, finishPrFlow: (): void => {} };
       const autoCommit = vi.fn(async () => {
         await new Promise<void>((resolve) => { gates.landCommit = resolve; });
         return committed;
       });
       const postTurnPrFlow = vi.fn(() => new Promise<void>((resolve) => { gates.finishPrFlow = resolve; }));
-      runner.setSystemTurnDeps({
-        agentFactory: () => {
-          const a = makeFakeAgent();
-          agents.push(a);
-          return a as unknown as ReturnType<SystemTurnDeps["agentFactory"]>;
-        },
-        autoCommit: autoCommit as never,
-        scheduleAutoPush: vi.fn(),
-        postTurnPrFlow,
-        listenerDeps: makeListenerDeps(),
-        buildRunParams: vi.fn().mockResolvedValue({ prompt: "p", cwd: repoDir }),
-        ...extra,
-      });
-      return { runner, agents, gates, autoCommit, postTurnPrFlow };
+      return { ...setup({ autoCommit: autoCommit as never, postTurnPrFlow, ...extra }), gates, autoCommit, postTurnPrFlow };
     }
 
     // Result only: a resident streaming process sends no `done`, so the result must take the hold.
     it("lasts from a streaming result until the local commit settles, and no longer", async () => {
-      const { runner, agents, gates, autoCommit, postTurnPrFlow } = setup({
+      const { runner, agents, gates, autoCommit, postTurnPrFlow } = setupGated({
         steerInputs: () => ({ liveSteering: true, steeringCapable: true }),
       });
       runner.dispatch(testDispatch({ text: "only turn" }));
@@ -533,7 +355,7 @@ describe("queue drain vs. post-turn commit ordering (planning#264)", () => {
 
     // The one-shot turn committed before it drained the queue; its `done` comes later.
     it("is not taken again by a late done, after the commit", async () => {
-      const { runner, agents, gates, autoCommit, postTurnPrFlow } = setup();
+      const { runner, agents, gates, autoCommit, postTurnPrFlow } = setupGated();
       runner.dispatch(testDispatch({ text: "first" }));
       await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "turn 1 started");
       runner.dispatch(testDispatch({ text: "second" }));
