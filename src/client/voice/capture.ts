@@ -78,29 +78,25 @@ export async function startCapture(): Promise<ActiveCapture> {
   recorder.addEventListener("dataavailable", (e) => {
     if (e.data && e.data.size > 0) chunks.push(e.data);
   });
+  // From the start: the browser also ends the recording itself, when the microphone goes away.
+  const ended = new Promise<void>((resolve) => {
+    recorder.addEventListener("stop", () => resolve());
+  });
 
   return {
-    stop(): Promise<CaptureResult> {
-      if (stopped) return Promise.reject(new Error("Capture already stopped"));
+    async stop(): Promise<CaptureResult> {
+      if (stopped) throw new Error("Capture already stopped");
       stopped = true;
-      return new Promise<CaptureResult>((resolve, reject) => {
-        recorder.addEventListener("stop", () => {
-          releaseStream();
-          const type = recorder.mimeType || mimeType || "audio/webm";
-          const blob = new Blob(chunks, { type });
-          if (blob.size === 0) {
-            reject(new Error("No audio captured"));
-            return;
-          }
-          resolve({ blob, mimeType: type });
-        });
-        try {
-          recorder.stop();
-        } catch (err) {
-          releaseStream();
-          reject(err instanceof Error ? err : new Error(String(err)));
-        }
-      });
+      try {
+        if (recorder.state !== "inactive") recorder.stop();
+        await ended;
+      } finally {
+        releaseStream();
+      }
+      const type = recorder.mimeType || mimeType || "audio/webm";
+      const blob = new Blob(chunks, { type });
+      if (blob.size === 0) throw new Error("No audio captured");
+      return { blob, mimeType: type };
     },
     abort(): void {
       if (stopped) return;

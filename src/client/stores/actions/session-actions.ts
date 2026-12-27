@@ -41,6 +41,9 @@ export function scopeIssuesOnLeave(sessionId: string | undefined) {
 
 /** `newSessionRepoUrl` is the repository of the session about to be claimed, if any. */
 export function resetSessionState(newSessionRepoUrl?: string) {
+  discardHeldFirstMessage(
+    "Your message wasn't sent — you left the session before it was ready.",
+  );
   useSessionStore.getState().reset();
   useGitStore.getState().reset();
   useFileStore.getState().reset();
@@ -75,7 +78,7 @@ export function discardHeldFirstMessage(reason: string) {
   if (typeof requestId === "string") dropPredictedQueueEntry(requestId);
   session.setIsLoading(false);
   session.setActivity(undefined);
-  useUiStore.getState().setToast({ message: reason });
+  useUiStore.getState().setToast({ message: reason, variant: "error" });
 }
 
 export function resumeSessionInternal(sessionId: string) {

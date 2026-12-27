@@ -85,6 +85,34 @@ describe("usePreviewLinkIntent — starting a stopped service (req 12)", () => {
     expect(usePreviewStore.getState().previewLinkIntent).not.toBeNull();
   });
 
+  it("starts a service of the same name in the session the user switched to", () => {
+    const send = vi.fn(() => true);
+    usePreviewStore.setState({ services: [WEB], previewLinkIntent: intent() });
+    const { rerender } = renderHook(({ id }) => usePreviewLinkIntent(id, send), { initialProps: { id: "sess-1" } });
+    usePreviewStore.setState({ previewLinkIntent: null });
+    rerender({ id: "sess-2" });
+
+    usePreviewStore.setState({ previewLinkIntent: intent({ sessionId: "sess-2", clickId: 2 }) });
+    rerender({ id: "sess-2" });
+
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["running", "error"] as const)("starts it again when it was %s after the link was dropped", (status) => {
+    const send = vi.fn(() => true);
+    usePreviewStore.setState({ services: [WEB], previewLinkIntent: intent() });
+    const { rerender } = mount(send);
+    usePreviewStore.setState({ previewLinkIntent: null });
+    rerender();
+    usePreviewStore.setState({ services: [{ ...WEB, status }] });
+    rerender();
+
+    usePreviewStore.setState({ services: [WEB], previewLinkIntent: intent({ clickId: 2 }) });
+    rerender();
+
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
   it("reports a refused send — the socket was closed", () => {
     usePreviewStore.setState({ services: [WEB], previewLinkIntent: intent() });
     mount(() => false);

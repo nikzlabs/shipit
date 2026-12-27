@@ -17,4 +17,30 @@ describe("startCapture", () => {
     await expect(startCapture()).rejects.toThrow("no codec");
     expect(stop).toHaveBeenCalledTimes(1);
   });
+
+  it("returns the audio when the recorder ended before Stop was pressed", async () => {
+    const recorders: FakeRecorder[] = [];
+    class FakeRecorder extends EventTarget {
+      static isTypeSupported = () => false;
+      state = "inactive";
+      mimeType = "audio/webm";
+      constructor() { super(); recorders.push(this); }
+      start() { this.state = "recording"; }
+      stop() { /* an inactive recorder fires no event */ }
+    }
+    vi.stubGlobal("navigator", {
+      mediaDevices: { getUserMedia: () => Promise.resolve({ getTracks: () => [] }) },
+    });
+    vi.stubGlobal("MediaRecorder", FakeRecorder);
+
+    const capture = await startCapture();
+    // The microphone was unplugged: the browser ends the recording by itself.
+    const [recorder] = recorders;
+    recorder.state = "inactive";
+    recorder.dispatchEvent(Object.assign(new Event("dataavailable"), { data: new Blob(["audio"]) }));
+    recorder.dispatchEvent(new Event("stop"));
+
+    const result = await capture.stop();
+    expect(result.blob.size).toBe(5);
+  }, 1000);
 });

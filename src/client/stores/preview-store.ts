@@ -275,7 +275,6 @@ export function checkDuplicate(type: string, message: string, source?: string, l
 
 export function resetDedupState(): void {
   recentKeys.clear();
-  idCounter = 0;
 }
 
 export const VIEWPORT_FLUSH_DEBOUNCE_MS = 300;

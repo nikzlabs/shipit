@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StaleContainerBanner } from "./StaleContainerBanner.js";
 import { useSessionStore } from "../stores/session-store.js";
+import { useUiStore } from "../stores/ui-store.js";
 
 const post = vi.fn();
 const del = vi.fn();
@@ -167,6 +168,7 @@ describe("StaleContainerBanner", () => {
     post.mockResolvedValue({ ok: true, newContainerState: "running", error: null });
     const reconnect = vi.fn();
     window.addEventListener("shipit:reconnect-ws", reconnect);
+    useSessionStore.getState().setSessionId("s1");
     useSessionStore.getState().setContainerFreshness(STALE);
     useSessionStore.getState().setIsLoading(true);
     render(<StaleContainerBanner sessionId="s1" />);
@@ -201,5 +203,24 @@ describe("StaleContainerBanner", () => {
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Restart after turn" })).toBeEnabled());
     expect(useSessionStore.getState().restartScheduled).toBe(false);
+  });
+
+  it("does not report a failed restart in the session the user switched to", async () => {
+    let fail: (error: Error) => void = () => {};
+    post.mockReturnValue(new Promise((_resolve, reject) => { fail = reject; }));
+    useSessionStore.getState().setSessionId("s1");
+    useSessionStore.getState().setContainerFreshness(STALE);
+    render(<StaleContainerBanner sessionId="s1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Restart agent container" }));
+
+    // As the switch does: the next session starts with no recovery state.
+    useSessionStore.getState().setSessionId("s2");
+    useSessionStore.getState().setRescueState(null);
+    fail(new Error("network down"));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Restart agent container" })).toBeEnabled());
+    expect(useSessionStore.getState().recoveryActionError).toBeNull();
+    expect(useSessionStore.getState().rescueState).toBeNull();
+    expect(useUiStore.getState().toast?.message).toContain("network down");
   });
 });

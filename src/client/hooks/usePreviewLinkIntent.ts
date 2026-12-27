@@ -27,9 +27,20 @@ export function usePreviewLinkIntent(
    * the intent, so a second click does not send a second start.
    */
   const startRequested = useRef<Set<string>>(new Set());
+  const startRequestedIn = useRef(sessionId);
 
   // eslint-disable-next-line no-restricted-syntax -- reacts to service status arriving over WS
   useEffect(() => {
+    if (startRequestedIn.current !== sessionId) {
+      startRequestedIn.current = sessionId;
+      startRequested.current.clear();
+    }
+    // A start that ended while no link waited for it must not hold back the next one.
+    for (const s of services) {
+      if (s.name !== intent?.service && (s.status === "running" || s.status === "error")) {
+        startRequested.current.delete(s.name);
+      }
+    }
     if (!intent) return;
     const store = usePreviewStore.getState();
 

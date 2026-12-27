@@ -49,9 +49,14 @@ describe("RepoSessionProposalCard — proposed", () => {
     await waitFor(() => expect(onStart).toHaveBeenCalledWith("rsp-1"));
   });
 
-  it("can show a long prompt in full, since the click approves that exact text", () => {
-    const long = "Refactor the events endpoint. ".repeat(20);
-    render(<RepoSessionProposalCard card={card({ prompt: long })} />);
+  it("can show a clipped prompt in full, however short, since the click approves that exact text", () => {
+    const lines = "1\n2\n3\n4\n5\n6\nand the part that matters";
+    const { rerender } = render(<RepoSessionProposalCard card={card({ prompt: lines })} />);
+    // jsdom lays nothing out, so give the clamped text its overflow.
+    const body = screen.getByTestId("repo-session-proposal-prompt");
+    Object.defineProperty(body, "scrollHeight", { value: 200, configurable: true });
+    Object.defineProperty(body, "clientHeight", { value: 40, configurable: true });
+    rerender(<RepoSessionProposalCard card={card({ prompt: `${lines} ` })} />);
 
     expect(screen.getByTestId("repo-session-proposal-prompt")).toHaveClass("line-clamp-6");
     fireEvent.click(screen.getByRole("button", { name: /Show the whole prompt/ }));

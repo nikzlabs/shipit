@@ -105,4 +105,17 @@ describe("service messages are scoped to their session", () => {
 
     expect(usePreviewStore.getState().startupSteps.map((s) => s.stepId)).toEqual(["install"]);
   });
+
+  it("does not clear the next session's startup overlay after an install", () => {
+    vi.useFakeTimers();
+    dispatchMessage(ctx, { type: "install_status", sessionId: "active", status: "complete" });
+
+    useSessionStore.setState({ sessionId: "other" });
+    usePreviewStore.setState({
+      startupSteps: [{ stepId: "dev_server", status: "running", logLines: [] }],
+    });
+    vi.advanceTimersByTime(6000);
+
+    expect(usePreviewStore.getState().startupSteps).toHaveLength(1);
+  });
 });
