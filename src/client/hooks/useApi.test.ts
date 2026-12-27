@@ -106,18 +106,6 @@ describe("useApi", () => {
     });
   });
 
-  it("post() sends without body when none provided", async () => {
-    mockFetch(200, { ok: true });
-    const { result } = renderHook(() => useApi());
-
-    await result.current.post("/api/action");
-
-    expect(globalThis.fetch).toHaveBeenCalledWith("/api/action", expect.objectContaining({
-      method: "POST",
-      body: undefined,
-    }));
-  });
-
   it("post() omits Content-Type header when no body is provided", async () => {
     // Fastify rejects an empty body sent as application/json (FST_ERR_CTP_EMPTY_JSON_BODY, HTTP
     // 400).
@@ -130,6 +118,10 @@ describe("useApi", () => {
     const headers = (call?.[1] as RequestInit | undefined)?.headers as Record<string, string>;
     expect(headers["Content-Type"]).toBeUndefined();
     expect(headers.Accept).toBe("application/json");
+    expect(globalThis.fetch).toHaveBeenCalledWith("/api/action", expect.objectContaining({
+      method: "POST",
+      body: undefined,
+    }));
   });
 
   it("post() includes Content-Type header when a body is provided", async () => {

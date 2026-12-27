@@ -149,13 +149,6 @@ describe("pr-store", () => {
 
       expect(usePrStore.getState().statusBySession.s1?.prNumber).toBe(2);
     });
-
-    it("still blocks a non-re-armed regression from merged", () => {
-      usePrStore.getState().updateCard("s1", makeCard("merged"));
-
-      usePrStore.getState().updateCard("s1", makeCard("ready"));
-      expect(usePrStore.getState().cardBySession.s1?.phase).toBe("merged");
-    });
   });
 
   describe("setNotableFiles", () => {

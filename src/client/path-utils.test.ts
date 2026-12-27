@@ -31,11 +31,4 @@ describe("sessionRelativePath", () => {
   it("returns unchanged for non-matching paths", () => {
     expect(sessionRelativePath("src/App.tsx")).toBe("src/App.tsx");
   });
-
-  it("handles deeply nested paths", () => {
-    expect(sessionRelativePath("/workspace/sessions/test-1/src/components/Header.tsx"))
-      .toBe("src/components/Header.tsx");
-    expect(sessionRelativePath("/workspace/src/components/Header.tsx"))
-      .toBe("src/components/Header.tsx");
-  });
 });

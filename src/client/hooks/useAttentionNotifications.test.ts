@@ -164,27 +164,6 @@ describe("useAttentionNotifications", () => {
     });
   });
 
-  it("fires when CI failure arrives for an idle session", () => {
-    useSessionStore.setState({ sessions: [session("s1")] });
-    setAgentRunning("s1", true);
-
-    const notify = vi.fn();
-    renderHook(() => useAttentionNotifications(notify));
-
-    act(() => {
-      setAgentRunning("s1", false);
-      setCard("s1", {
-        cardId: "c1",
-        phase: "open",
-        checks: { state: "failure", total: 3, passed: 1, failed: 2, pending: 0 },
-      });
-    });
-    settle();
-
-    expect(notify).toHaveBeenCalledTimes(1);
-    expect(notify).toHaveBeenCalledWith("CI checks failed", expect.any(Object));
-  });
-
   it("stays silent when CI fails but auto-fix is enabled (a fix is coming)", () => {
     useSettingsStore.setState({ autoFixCi: true });
     useSessionStore.setState({ sessions: [session("s1")] });

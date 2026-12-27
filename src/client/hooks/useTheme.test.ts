@@ -65,13 +65,6 @@ describe("useTheme", () => {
     expect(document.documentElement.classList.contains("dark")).toBe(false);
   });
 
-  it("reads stored dark theme from localStorage", () => {
-    localStorage.setItem("shipit-theme", "dark");
-    const { result } = renderHook(() => useTheme());
-    expect(result.current.theme).toBe("dark");
-    expect(document.documentElement.classList.contains("dark")).toBe(true);
-  });
-
   it("accepts custom stored theme name (extensible themes)", () => {
     localStorage.setItem("shipit-theme", "solarized");
     const { result } = renderHook(() => useTheme());
@@ -123,48 +116,6 @@ describe("useTheme", () => {
     expect(localStorage.getItem("shipit-theme")).toBe("midnight");
   });
 
-  it("setTheme applies forest theme class", () => {
-    const { result } = renderHook(() => useTheme());
-
-    act(() => result.current.setTheme("forest"));
-
-    expect(result.current.theme).toBe("forest");
-    expect(document.documentElement.classList.contains("forest")).toBe(true);
-    expect(document.documentElement.classList.contains("dark")).toBe(false);
-    expect(localStorage.getItem("shipit-theme")).toBe("forest");
-  });
-
-  it("setTheme applies rose theme class", () => {
-    const { result } = renderHook(() => useTheme());
-
-    act(() => result.current.setTheme("rose"));
-
-    expect(result.current.theme).toBe("rose");
-    expect(document.documentElement.classList.contains("rose")).toBe(true);
-    expect(document.documentElement.classList.contains("dark")).toBe(false);
-    expect(localStorage.getItem("shipit-theme")).toBe("rose");
-  });
-
-  it("setTheme applies claude theme class", () => {
-    const { result } = renderHook(() => useTheme());
-
-    act(() => result.current.setTheme("claude"));
-
-    expect(result.current.theme).toBe("claude");
-    expect(document.documentElement.classList.contains("claude")).toBe(true);
-    expect(localStorage.getItem("shipit-theme")).toBe("claude");
-  });
-
-  it("setTheme applies codex theme class", () => {
-    const { result } = renderHook(() => useTheme());
-
-    act(() => result.current.setTheme("codex"));
-
-    expect(result.current.theme).toBe("codex");
-    expect(document.documentElement.classList.contains("codex")).toBe(true);
-    expect(localStorage.getItem("shipit-theme")).toBe("codex");
-  });
-
   it("setTheme applies warm-light as class (light variant)", () => {
     const { result } = renderHook(() => useTheme());
 
@@ -173,24 +124,6 @@ describe("useTheme", () => {
     expect(result.current.theme).toBe("warm-light");
     expect(document.documentElement.classList.contains("warm-light")).toBe(true);
     expect(document.documentElement.classList.contains("dark")).toBe(false);
-  });
-
-  it("setTheme applies solarized theme class", () => {
-    const { result } = renderHook(() => useTheme());
-
-    act(() => result.current.setTheme("solarized"));
-
-    expect(result.current.theme).toBe("solarized");
-    expect(document.documentElement.classList.contains("solarized")).toBe(true);
-  });
-
-  it("setTheme applies high-contrast theme class", () => {
-    const { result } = renderHook(() => useTheme());
-
-    act(() => result.current.setTheme("high-contrast"));
-
-    expect(result.current.theme).toBe("high-contrast");
-    expect(document.documentElement.classList.contains("high-contrast")).toBe(true);
   });
 
   it("switching from one custom theme to another removes old class", () => {

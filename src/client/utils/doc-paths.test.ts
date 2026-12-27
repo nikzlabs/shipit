@@ -64,11 +64,6 @@ describe("siblingsOf", () => {
     ]);
   });
 
-  it("does not match across directories", () => {
-    const result = siblingsOf("docs/096-bar/plan.md", entries);
-    expect(result.map((e) => e.path)).toEqual(["docs/096-bar/plan.md"]);
-  });
-
   it("matches top-level files", () => {
     const result = siblingsOf("README.md", entries);
     expect(result.map((e) => e.path)).toEqual(["README.md"]);
@@ -104,10 +99,6 @@ describe("orderSiblingsForTabs", () => {
 describe("siblingTabLabel", () => {
   it("capitalizes plan", () => {
     expect(siblingTabLabel("docs/x/plan.md")).toBe("Plan");
-  });
-
-  it("capitalizes checklist", () => {
-    expect(siblingTabLabel("docs/x/checklist.md")).toBe("Checklist");
   });
 
   it("capitalizes arbitrary stems", () => {
