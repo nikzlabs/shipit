@@ -111,7 +111,7 @@ export function MessageList({
 
   onSendFollowUp?: (
     text: string,
-    options?: { actionChecklistCardId?: string; sessionStatusOfferIds?: string[] },
+    options?: { actionChecklistCardId?: string; sessionStatusOfferIds?: string[]; planToolUseId?: string },
   ) => boolean;
   rewindPreviews?: Record<string, WsRewindPreview>;
   sessionTitle?: string;

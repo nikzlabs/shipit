@@ -738,7 +738,7 @@ export default function App() {
   const handleSendFollowUp = useCallback(
     (
       text: string,
-      options?: { actionChecklistCardId?: string; sessionStatusOfferIds?: string[] },
+      options?: { actionChecklistCardId?: string; sessionStatusOfferIds?: string[]; planToolUseId?: string },
     ): boolean => {
       const session = useSessionStore.getState();
       const pm = useSettingsStore
@@ -763,6 +763,7 @@ export default function App() {
         },
         bubble: { role: "user", text },
         activity: "Thinking...",
+        ...(options?.planToolUseId ? { requestId: answerRequestId(options.planToolUseId) } : {}),
         dispatch: (frame) => send(frame),
       });
     },

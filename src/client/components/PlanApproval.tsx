@@ -14,6 +14,8 @@ import { useUiStore } from "../stores/ui-store.js";
 import { MarkdownContent } from "./message-markdown.js";
 import { isImeKeydown } from "../utils/ime.js";
 
+const ACCEPT_TEXT = "Execute the plan you just described.";
+
 interface PlanApprovalProps {
   /** False when the message did not leave the browser: the card then stays open for another try. */
   onSend: (text: string) => boolean;
@@ -21,11 +23,13 @@ interface PlanApprovalProps {
   planContent?: string;
 
   resolved?: boolean;
+  /** The message that answered this plan, when the saved chat holds it. */
+  savedAnswer?: string | undefined;
   /** docs/337-waiting-card-stays-last req 2 — a newer question or plan card replaced this one. */
   replaced?: boolean;
 }
 
-export function PlanApproval({ onSend, disabled: disabledProp, planContent, resolved, replaced }: PlanApprovalProps) {
+export function PlanApproval({ onSend, disabled: disabledProp, planContent, resolved, savedAnswer, replaced }: PlanApprovalProps) {
   const disabled = disabledProp || !!replaced;
   const [submitted, setSubmitted] = useState<"accepted" | "feedback" | null>(null);
   const [showFeedback, setShowFeedback] = useState(false);
@@ -47,7 +51,7 @@ export function PlanApproval({ onSend, disabled: disabledProp, planContent, reso
       const settings = useSettingsStore.getState();
       const previousMode = settings.getPermissionMode(sid);
       settings.setPermissionMode(sid, mode);
-      if (!onSend("Execute the plan you just described.")) {
+      if (!onSend(ACCEPT_TEXT)) {
         settings.setPermissionMode(sid, previousMode);
         return;
       }
@@ -75,15 +79,15 @@ export function PlanApproval({ onSend, disabled: disabledProp, planContent, reso
             <CheckCircleIcon size={ICON_SIZE.SM} weight="fill" />
             <span>Plan accepted — executing...</span>
           </div>
-        ) : submitted === "feedback" ? (
+        ) : submitted === "feedback" || (savedAnswer !== undefined && savedAnswer !== ACCEPT_TEXT) ? (
           <div className="text-sm">
             <span className="text-(--color-text-secondary)">Feedback sent:</span>
-            <span className="ml-1 text-(--color-text-primary)">{feedbackText}</span>
+            <span className="ml-1 text-(--color-text-primary)">{submitted ? feedbackText : savedAnswer}</span>
           </div>
         ) : (
           <div className="flex items-center gap-2 text-sm text-(--color-success)">
             <CheckCircleIcon size={ICON_SIZE.SM} weight="fill" />
-            <span>Plan resolved.</span>
+            <span>{savedAnswer === undefined ? "Plan resolved." : "Plan accepted."}</span>
           </div>
         )}
       </div>
