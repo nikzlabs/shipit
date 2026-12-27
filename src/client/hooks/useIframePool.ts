@@ -137,7 +137,8 @@ export function useIframePool(): IframePool {
     // Slot keys are `${sessionId}:${port}` and a session id never contains a
     // colon, so the prefix cannot match a different session.
     const prefix = `${sessionId}:`;
-    const doomed = [...slotsRef.current.keys()].filter((k) => k.startsWith(prefix));
+    const doomed = [...slotsRef.current.keys()]
+      .filter((k) => k.startsWith(prefix) && !slotsRef.current.get(k)?.hosted);
     for (const key of doomed) dropSlot(key);
     return doomed;
   }, [dropSlot]);

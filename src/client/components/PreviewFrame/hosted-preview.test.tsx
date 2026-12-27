@@ -4,7 +4,9 @@ import userEvent from "@testing-library/user-event";
 import { PreviewFrame, type PreviewStatus } from "../PreviewFrame.js";
 import { usePreviewStore } from "../../stores/preview-store.js";
 import { useSessionStore } from "../../stores/session-store.js";
-import { isMixedContentBlocked } from "../../hooks/useHostedPreviewSlot.js";
+import { isFromHostedPreview, isMixedContentBlocked } from "../../hooks/useHostedPreviewSlot.js";
+import { usePreviewErrors } from "../../hooks/usePreviewErrors.js";
+import { notifyPreviewsStopped } from "../../hooks/usePreviewsStopped.js";
 import { dispatchMessage } from "../../hooks/message-handlers/index.js";
 
 class ResizeObserverStub {
@@ -117,6 +119,84 @@ describe("hosted previews", () => {
       window.dispatchEvent(new MessageEvent("message", {
         source: first.contentWindow,
         origin: "https://planning.example",
+        data: { source: "shipit-preview", ...agentMessage },
+      }));
+    });
+    expect(onMessage).not.toHaveBeenCalled();
+  });
+
+  it("keeps a retained frame's errors out of the open session's Auto-fix", () => {
+    usePreviewStore.setState({ hostedPreviews: [PLANNING], composeNotConfigured: true });
+    function Errors() { usePreviewErrors(); return null; }
+    render(<><Errors /><Pane /></>);
+    post({ type: "error", message: "boom" });
+    expect(usePreviewStore.getState().errors).toEqual([]);
+  });
+
+  it("does not tell the app why a message was refused", async () => {
+    usePreviewStore.setState({ hostedPreviews: [PLANNING], composeNotConfigured: true });
+    render(<Pane onMessage={vi.fn().mockRejectedValue(new Error("Anthropic is not signed in"))} />);
+    const reply = vi.spyOn(frame().contentWindow!, "postMessage").mockImplementation(() => undefined);
+    post(agentMessage);
+    await waitFor(() => expect(reply).toHaveBeenCalledWith(
+      expect.objectContaining({ ok: false, error: "ShipIt did not accept the message" }), "https://planning.example",
+    ));
+  });
+
+  it("keeps the frame when a background session's services stop", () => {
+    usePreviewStore.setState({ hostedPreviews: [PLANNING], composeNotConfigured: true });
+    const { rerender } = render(<Pane />);
+    const first = frame();
+    rerender(<Pane sessionId="s2" />);
+    act(() => notifyPreviewsStopped("s1"));
+    rerender(<Pane />);
+    expect(frame()).toBe(first);
+  });
+
+  it("removing Compose drops its services, and only for the open session", () => {
+    const ctx = { terminalRef: { current: null }, queuedMessageStash: new Map() };
+    usePreviewStore.setState({
+      status: running,
+      services: [{ name: "web", status: "running", port: 3000, preview: "auto" }],
+    });
+    dispatchMessage(ctx, { type: "compose_not_configured", sessionId: "s2" });
+    expect(usePreviewStore.getState()).toMatchObject({ composeNotConfigured: false, status: running });
+    dispatchMessage(ctx, { type: "compose_not_configured", sessionId: "s1" });
+    expect(usePreviewStore.getState()).toMatchObject({ composeNotConfigured: true, status: null, services: [] });
+  });
+
+  it("still knows a removed frame's window as hosted", async () => {
+    usePreviewStore.setState({ hostedPreviews: [PLANNING], composeNotConfigured: true });
+    render(<Pane />);
+    const old = frame().contentWindow;
+    await userEvent.click(screen.getByTitle("Refresh preview"));
+    expect(isFromHostedPreview(old)).toBe(true);
+  });
+
+  it("offers a way back to a Compose failure", async () => {
+    usePreviewStore.setState({ hostedPreviews: [PLANNING], composeError: "no such file: docker-compose.yml" });
+    render(<Pane />);
+    await userEvent.click(screen.getByLabelText("Select preview port"));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /planning/ }));
+    expect(screen.queryByText(/no such file/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText("Select preview port"));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /Services/ }));
+    expect(screen.getByText(/no such file/)).toBeInTheDocument();
+  });
+
+  it("a service removed with Compose can no longer message the agent", () => {
+    const onMessage = vi.fn().mockResolvedValue(undefined);
+    usePreviewStore.setState({ services: [{ name: "web", status: "running", port: 3000, preview: "auto" }] });
+    const { rerender } = render(<Pane preview={running} onMessage={onMessage} />);
+    const old = frame();
+    act(() => usePreviewStore.getState().setComposeNotConfigured(true));
+    const oldWindow = old.contentWindow;
+    rerender(<Pane onMessage={onMessage} />);
+    expect(old.isConnected).toBe(false);
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        source: oldWindow,
+        origin: new URL(old.src).origin,
         data: { source: "shipit-preview", ...agentMessage },
       }));
     });

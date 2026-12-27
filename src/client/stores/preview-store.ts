@@ -192,7 +192,8 @@ interface PreviewState {
 
   setSelectedPort: (port: number | null) => void;
 
-  selectHostedPreview: (name: string) => void;
+  /** Null goes back to the services. */
+  selectHostedPreview: (name: string | null) => void;
 
   setHostedPreviews: (previews: HostedPreview[]) => void;
 
@@ -573,7 +574,11 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
 
   setComposeError: (composeError) => set({ composeError }),
 
-  setComposeNotConfigured: (composeNotConfigured) => set({ composeNotConfigured }),
+  // Also sent when a running stack was removed, and nothing else reports its services as gone.
+  setComposeNotConfigured: (composeNotConfigured) =>
+    set({ composeNotConfigured, ...(composeNotConfigured
+      ? { services: [], status: null, secrets: emptySecretsState }
+      : {}) }),
 
   setDevicePreset: (devicePreset) => {
     set((state) => {

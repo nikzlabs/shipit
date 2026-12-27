@@ -49,13 +49,15 @@ inject `window.shipit` into it. The app includes it:
 2. Load it before the page's own scripts:
    `<script src="/agent-interface-sdk.js"></script>`.
 3. Let ShipIt frame the app: send no `X-Frame-Options`, and send
-   `Content-Security-Policy: frame-ancestors https://<your ShipIt host>`. Name the
-   host, not `*`: the SDK answers whichever page frames the app. When the header is
-   missing or wrong the pane shows the browser's own "refused to connect" page.
+   `Content-Security-Policy: frame-ancestors https://<your ShipIt host>`. Without
+   that header any site can frame the app, and the SDK answers whichever page does.
+   When a header forbids ShipIt, the pane shows the browser's own "refused to
+   connect" page.
 
 The API is the one above, with the same limits. The app does **not** learn which
 session, repository or branch it is shown in; a message goes to the session the
-user has open. Two more differences from a Compose preview:
+user has open. A refused message gives the app no reason; ShipIt shows the reason to
+the user. Two more differences from a Compose preview:
 
 - **Sign-in happens inside a frame on another site.** The app's session cookie
   needs `SameSite=None; Secure`, and some browsers block such cookies anyway.

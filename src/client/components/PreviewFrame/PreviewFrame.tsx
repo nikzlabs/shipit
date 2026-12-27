@@ -15,7 +15,7 @@ import { useIframePool } from "../../hooks/useIframePool.js";
 import { useSlotPermissions } from "../../hooks/useSlotPermissions.js";
 import { useReleaseStoppedPreviews } from "../../hooks/usePreviewsStopped.js";
 import { usePreviewSlot, buildSubdomainUrl } from "../../hooks/usePreviewSlot.js";
-import { hostedSlotKey, isMixedContentBlocked, useHostedPreviewSlot } from "../../hooks/useHostedPreviewSlot.js";
+import { hostedSlotKey, isMixedContentBlocked, registerHostedFrame, useHostedPreviewSlot } from "../../hooks/useHostedPreviewSlot.js";
 import { useDeviceFrame } from "./DeviceFrame.js";
 import { ViewportResizeHandles } from "./ViewportResizeHandles.js";
 import { CUSTOM_SIZE_MIN, CUSTOM_SIZE_MAX } from "../device-presets.js";
@@ -154,7 +154,11 @@ export function PreviewFrame({
   const hosted = usePreviewStore((s) => activeHostedPreview(s, sessionId));
   const hostedBlocked = !!hosted && isMixedContentBlocked(hosted.url);
 
-  const activePort = hosted ? 0 : preview?.running ? (selectedPort ?? preview.port) : (selectedPort ?? 0);
+  const composeNotConfigured = usePreviewStore((s) => s.composeNotConfigured);
+  // A removed stack leaves its remembered port and its frame, which must not stay active.
+  const noServices = composeNotConfigured && !preview?.running;
+
+  const activePort = hosted || noServices ? 0 : preview?.running ? (selectedPort ?? preview.port) : (selectedPort ?? 0);
 
   // Host + protocol for container-mode subdomain URLs (e.g. "localhost:3001").
 
@@ -177,6 +181,12 @@ export function PreviewFrame({
     return dropped;
   }, [dropSessionSlots]);
   useReleaseStoppedPreviews(sessionId, releaseStoppedSession);
+
+  // Its frames would keep reporting errors, and come back stale with a service of the same name.
+  // eslint-disable-next-line no-restricted-syntax -- drops iframes, a DOM-backed store, when the stack is removed
+  useEffect(() => {
+    if (noServices && sessionId) releaseStoppedSession(sessionId);
+  }, [noServices, sessionId, releaseStoppedSession]);
 
   const activeSlotKey = hosted ? hostedSlotKey(sessionId, hosted) : activePort ? `${sessionId ?? "_"}:${activePort}` : null;
   const activeSlot = activeSlotKey ? slots.get(activeSlotKey) ?? null : null;
@@ -238,7 +248,6 @@ export function PreviewFrame({
     slotKey: hosted && !hostedBlocked ? activeSlotKey : null,
     url: hosted?.url,
     slots,
-    createdSlotsRef,
     setSlot,
     promoteSlot,
   });
@@ -394,7 +403,16 @@ export function PreviewFrame({
           iframe,
           expectedOrigin,
           surface: "preview",
-          dispatch: onAgentInterfaceMessage,
+          // The reason can name the session's provider or account; ShipIt shows it in a toast.
+          dispatch: slot?.hosted
+            ? async (text, provenance) => {
+              try {
+                await onAgentInterfaceMessage(text, provenance);
+              } catch {
+                throw new Error("ShipIt did not accept the message");
+              }
+            }
+            : onAgentInterfaceMessage,
         });
       }
       return;
@@ -614,11 +632,11 @@ export function PreviewFrame({
   const currentPortLabel = hosted ? hosted.name : activePort
     ? (activeServiceState?.name ?? serviceForPort(activePort)?.name ?? (preview?.url?.startsWith("/preview/") ? `port ${activePort}` : `localhost:${activePort}`))
     : null;
-  if (currentPortLabel) {
+  if (currentPortLabel && !hosted) {
     lastPortLabel.current = currentPortLabel;
   }
 
-  const portLabel = currentPortLabel ?? (showIframe ? lastPortLabel.current : null);
+  const portLabel = currentPortLabel ?? (showIframe && !noServices ? lastPortLabel.current : null);
 
   const allPorts: PortInfo[] = [];
   if (servicesRunning) {
@@ -631,8 +649,10 @@ export function PreviewFrame({
   if (servicesRunning && activeServiceState && !allPorts.some(p => p.port === activePort)) {
     allPorts.push({ port: activePort, label: activeServiceState.name, status: activeServiceState.status });
   }
+  // Without a running service, the way back to its error or its start controls.
+  const canLeaveHosted = !!hosted && !composeNotConfigured && allPorts.length === 0;
   const showSelector = hostedPreviews.length > 0
-    ? allPorts.length + hostedPreviews.length > (isRunning ? 1 : 0)
+    ? canLeaveHosted || allPorts.length + hostedPreviews.length > (isRunning ? 1 : 0)
     : isRunning && allPorts.length > 1;
 
   // The service's own status first: a parked port must show that its service is stopped.
@@ -642,11 +662,10 @@ export function PreviewFrame({
 
   const hasErrors = errors.length > 0;
   const composeError = usePreviewStore((s) => s.composeError);
-  const composeNotConfigured = usePreviewStore((s) => s.composeNotConfigured);
   const showComposeError = !!composeError && !isRunning;
   const showComposeHint = composeNotConfigured && !isRunning && !showComposeError;
   const showStartupSteps = startupSteps.length > 0 && !isRunning && !showComposeError && !showComposeHint;
-  const showStarting = !showStartupSteps && !showComposeError && !showComposeHint && !preview && !!sessionId;
+  const showStarting = !showStartupSteps && !showComposeError && !showComposeHint && !preview && !hosted && !!sessionId;
   const showServices = services.length > 0 && !isRunning && !showComposeError && !showStartupSteps && !showComposeHint;
 
   const cannotSubdomainPreview = isContainerMode && isRunning && !!activePort && !!sessionId && previewSubdomainUrl === null;
@@ -820,6 +839,7 @@ export function PreviewFrame({
         activePort={activePort}
         onSelectPort={onSelectPort}
         hostedPreviews={hostedPreviews}
+        canLeaveHosted={canLeaveHosted}
         activeHosted={hosted?.name ?? null}
         onSelectHosted={(name) => usePreviewStore.getState().selectHostedPreview(name)}
         deviceFrameActive={deviceFrameActive}
@@ -919,6 +939,7 @@ export function PreviewFrame({
               key={slot.generation ? `${key}#${slot.generation}` : key}
               ref={(el) => {
                 iframeRefs.current.set(key, el);
+                if (el && slot.hosted) registerHostedFrame(el);
                 if (el) drainPendingReady();
               }}
               src={slot.url}

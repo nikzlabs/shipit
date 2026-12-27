@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { expectInvalidShipitConfig } from "../shared/shipit-config-test-guard.js";
-import { hostedPreviewsMessage } from "./hosted-previews.js";
+import { hostedPreviewsMessage, offeredHostedPreviews } from "./hosted-previews.js";
 import type { SessionManager } from "./sessions.js";
 
 let dir: string;
@@ -29,6 +29,13 @@ describe("hostedPreviewsMessage", () => {
 
   it("offers nothing before the repository is trusted", () => {
     expect(message(false)).toMatchObject({ previews: [] });
+  });
+
+  it("offers nothing in a session without a Preview tab", () => {
+    const previews = [{ name: "a", url: "https://a.example/" }];
+    expect(offeredHostedPreviews({ kind: "sandbox" }, previews)).toEqual([]);
+    expect(offeredHostedPreviews({ kind: "ops" }, previews)).toEqual([]);
+    expect(offeredHostedPreviews(undefined, previews)).toEqual(previews);
   });
 
   it("sends nothing while shipit.yaml is invalid, so the viewer keeps its list", () => {

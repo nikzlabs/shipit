@@ -855,8 +855,9 @@ export async function registerRoutes(
           if (buffered.type === "terminal_reconnecting") continue;
           // HTTP history carries the current tasks; buffered ones can be stale.
           if (buffered.type === "background_tasks") continue;
-          // Sent below.
+          // Sent below. A stale "not configured" would drop the frames of a running preview.
           if (buffered.type === "armed_items") continue;
+          if (buffered.type === "compose_not_configured" || buffered.type === "hosted_previews") continue;
           // The returned messages are state: the snapshot below names those that still wait.
           if (buffered.type === "queue_updated" && buffered.returned) {
             const { returned: _taken, ...rest } = buffered;
@@ -906,7 +907,7 @@ export async function registerRoutes(
             message: warning,
           });
         }
-        if (!mgr && !warning && composeNotConfigured.has(runner.sessionId)) {
+        if (!mgr && composeNotConfigured.has(runner.sessionId)) {
           send({
             type: "compose_not_configured",
             sessionId: runner.sessionId,

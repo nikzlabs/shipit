@@ -47,7 +47,8 @@ interface PreviewToolbarProps {
 
   hostedPreviews: HostedPreview[];
   activeHosted: string | null;
-  onSelectHosted: (name: string) => void;
+  canLeaveHosted: boolean;
+  onSelectHosted: (name: string | null) => void;
 
   deviceFrameActive: boolean;
   deviceWidth: number;
@@ -93,6 +94,7 @@ export function PreviewToolbar({
   onSelectPort,
   hostedPreviews,
   activeHosted,
+  canLeaveHosted,
   onSelectHosted,
   deviceFrameActive,
   deviceWidth,
@@ -185,6 +187,15 @@ export function PreviewToolbar({
                   </DropdownMenuItem>
                 );
               })}
+              {canLeaveHosted && (
+                <DropdownMenuItem
+                  onSelect={() => onSelectHosted(null)}
+                  className="text-xs text-(--color-text-secondary)"
+                >
+                  <StatusDot status="info" />
+                  <span className="flex-1">Services</span>
+                </DropdownMenuItem>
+              )}
               {hostedPreviews.map(({ name }) => {
                 const isActive = name === activeHosted;
                 return (

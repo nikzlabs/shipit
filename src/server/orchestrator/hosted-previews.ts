@@ -1,7 +1,15 @@
-import { resolveShipitConfig } from "../shared/shipit-config.js";
-import type { WsServerMessage } from "../shared/types.js";
+import { resolveShipitConfig, type HostedPreview } from "../shared/shipit-config.js";
+import type { SessionInfo, WsServerMessage } from "../shared/types.js";
 import type { RepoStore } from "./repo-store.js";
 import type { SessionManager } from "./sessions.js";
+
+/** None in a session without a Preview tab: the app would load unseen, and no trust gate covers it. */
+export function offeredHostedPreviews(
+  session: Pick<SessionInfo, "kind"> | undefined,
+  previews: HostedPreview[],
+): HostedPreview[] {
+  return session?.kind === "sandbox" || session?.kind === "ops" ? [] : previews;
+}
 
 /**
  * The hosted previews a viewer gets when it attaches (docs/356-hosted-previews). Null when
@@ -18,7 +26,7 @@ export function hostedPreviewsMessage(
   }
   try {
     const { hostedPreviews } = resolveShipitConfig(session?.workspaceDir ?? runner.sessionDir);
-    return { type: "hosted_previews", sessionId, previews: hostedPreviews };
+    return { type: "hosted_previews", sessionId, previews: offeredHostedPreviews(session, hostedPreviews) };
   } catch {
     return null;
   }

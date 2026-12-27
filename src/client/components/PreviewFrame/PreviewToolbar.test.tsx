@@ -22,6 +22,7 @@ const baseProps = {
   onSelectPort: vi.fn(),
   hostedPreviews: [],
   activeHosted: null,
+  canLeaveHosted: false,
   onSelectHosted: vi.fn(),
   deviceFrameActive: false,
   deviceWidth: 390,

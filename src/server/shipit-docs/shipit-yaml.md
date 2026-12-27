@@ -588,11 +588,12 @@ hosted-previews:
   over `https`, except from `localhost`.
 - **Write the final address.** If it redirects to another origin (`example.com` →
   `www.example.com`), the page shows but its messages are refused.
-- With no Compose services in the project, the first app opens by default.
+- With no `compose` key and no plugins in use, the first app opens by default.
   Otherwise the user picks it in the pane's first control.
 - The list is offered only after the user has accepted **Trust this
   repository**, and there is no further approval. The app can change without a
   commit here, so list only addresses the project controls or trusts.
+- Ops and sandbox sessions have no Preview pane, so the list does nothing there.
 - Never put a token in the address: this file is committed.
 - An invalid entry is skipped with a warning; the rest of the file still applies.
 

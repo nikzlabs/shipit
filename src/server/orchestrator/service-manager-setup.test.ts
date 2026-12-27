@@ -150,6 +150,17 @@ describe("setupServiceManager trust gate (docs/178)", () => {
     });
   });
 
+  it("tells the viewer when a project without Compose gets it", () => {
+    const runner = makeRunner();
+    const workspaceDir = path.join(tmpDir, "workspace");
+    fs.mkdirSync(workspaceDir);
+    const deps = { ...makeDeps(""), sessionManager: { get: () => ({ workspaceDir }) } as unknown as SessionManager };
+    setupServiceManager(runner, deps);
+    fs.writeFileSync(path.join(workspaceDir, "shipit.yaml"), "compose: missing.yml\n");
+    applyShipitConfigChange(runner, deps);
+    expect(runner.emitMessage).toHaveBeenCalledWith({ type: "service_list", sessionId: "s1", services: [] });
+  });
+
   it("treats a session with no remote as trusted (locally authored)", () => {
     const runner = makeRunner();
     const deps = makeDeps("");
