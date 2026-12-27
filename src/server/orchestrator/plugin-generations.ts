@@ -300,13 +300,13 @@ async function activateOnce(repo: DeclaredPluginRepo, deps: ActivateDeps): Promi
     await fsp.mkdir(generationsRoot(stateDir, repo.name), { recursive: true });
     await checkoutCommit(bareCacheDir, stagingDir, commit);
 
-    const { exports: exportsList, warnings: manifestWarnings } = readManifest(stagingDir);
+    const { exports: exportsList, warnings: manifestWarnings, parseError } = readManifest(stagingDir);
     const missing = missingSelectors(deps.selectedExports, exportsList.map((e) => e.name));
     if (missing.length > 0) {
       await fsp.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
       return {
         status: "failed",
-        reason: selectorError(missing),
+        reason: parseError ?? selectorError(missing),
         missingSelectors: missing,
         ...withPrevious,
         ...warningField,
@@ -552,7 +552,7 @@ async function checkoutCommit(bareCacheDir: string, targetDir: string, commit: s
 function readManifest(
   checkoutDir: string,
   log = true,
-): { exports: PluginExport[]; warnings: string[] } {
+): { exports: PluginExport[]; warnings: string[]; parseError?: string } {
   let raw: string;
   try {
     raw = readTreeFile(checkoutDir, "shipit.yaml").toString("utf-8");
@@ -564,7 +564,9 @@ function readManifest(
   try {
     doc = parseYaml(raw);
   } catch (err) {
-    return { exports: [], warnings: [`This repository's shipit.yaml could not be parsed: ${message(err)}`] };
+    const parseError = `This repository's shipit.yaml could not be parsed: ${message(err)}`;
+    if (log) console.warn(`[plugins] ${checkoutDir}: ${parseError}`);
+    return { exports: [], warnings: [parseError], parseError };
   }
   const exportsBlock = doc && typeof doc === "object" && !Array.isArray(doc)
     ? (doc as Record<string, unknown>).exports

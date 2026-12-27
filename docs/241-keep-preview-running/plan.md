@@ -142,7 +142,8 @@ reservations. An operator can still stop ShipIt or its containers explicitly.
 - `keep-preview-running.ts` restores missing reserved runtimes after Docker
   rediscovery and supervises unexpected exits with three bounded attempts. A
   successful `container_started` cancels the remaining timers; exhaustion keeps
-  the reservation enabled and writes to the existing Logs surface.
+  the reservation enabled and writes to the existing Logs surface, two minutes
+  after the last attempt, because an attempt only begins a start.
 
 ## Implemented touchpoints
 

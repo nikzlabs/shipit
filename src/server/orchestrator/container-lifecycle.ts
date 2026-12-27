@@ -493,14 +493,15 @@ export async function buildOrchestratorCallbackEnv(sessionId: string): Promise<s
   return env;
 }
 
-export async function waitForWorkerHealth(workerUrl: string): Promise<void> {
-  const maxWaitMs = 30_000;
+export async function waitForWorkerHealth(workerUrl: string, maxWaitMs = 30_000): Promise<void> {
   const intervalMs = 500;
   const deadline = Date.now() + maxWaitMs;
 
   while (Date.now() < deadline) {
     try {
-      const res = await fetch(`${workerUrl}/health`);
+      const res = await fetch(`${workerUrl}/health`, {
+        signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
+      });
       if (res.ok) return;
     } catch {
       // Worker not up yet — retry

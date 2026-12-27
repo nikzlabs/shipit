@@ -417,9 +417,12 @@ describe("docs/333-idle-compaction req 8 — sessions that wait for their idle c
     expect(fire.mock.calls.map(([id]) => id)).toEqual([OLDEST]);
 
     // Still compacting: its memory is on its way back, so nobody else is touched.
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
     await pass(50);
     expect(stopped.size).toBe(0);
     expect(fire).toHaveBeenCalledTimes(1);
+    expect(log).not.toHaveBeenCalled();
+    log.mockRestore();
 
     runners.get(OLDEST)!.agentBusy = false;
     await pass(50);

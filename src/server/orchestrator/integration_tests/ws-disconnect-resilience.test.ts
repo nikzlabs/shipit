@@ -112,6 +112,24 @@ describe("Integration: WebSocket disconnect resilience", () => {
     expect(res.json().running).toBe(false);
   });
 
+  it("a log line of a turn whose tab closed still reaches the other viewers", async () => {
+    const client = await TestClient.connect(port);
+    await client.receive();
+    client.send({ type: "send_message", text: "Hello" });
+    const claude = await waitForClaude(() => lastClaude);
+    const other = await TestClient.connect(port, client.sessionId);
+    await drainUntil(other, (m) => m.type === "queue_updated");
+
+    client.close();
+    await settle();
+    claude.emit("event", { type: "system", subtype: "init", session_id: "agent-1" });
+
+    const line = await drainUntil(other, (m) =>
+      m.type === "log_append" && m.records.some((r: AnyMsg) => r.text === "Agent process started"));
+    expect(line).not.toBeNull();
+    other.close();
+  });
+
   it("post-turn events emitted after WS close are buffered and replayed on reconnect", async () => {
     const client1 = await TestClient.connect(port);
     await client1.receive();

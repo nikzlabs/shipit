@@ -105,6 +105,7 @@ describe("injectPreviewBootstrap", () => {
 
   it.each([
     ["a head", '<!doctype html>\n<html lang="en">\n<head>', "<title>App</title></head><body></body></html>"],
+    ["a head after a byte order mark read as latin1", "\u00EF\u00BB\u00BF<!doctype html><html><head>", "<title>App</title></head>"],
     ["a head after comments", "\uFEFF<!-- <head> --><!DOCTYPE html><!--\n<head>--><HTML><HEAD\n>", "<title>App</title></HEAD>"],
     ["a > in an attribute", '<!doctype html><html data-a="a>b"><head data-b=\'<head>\'>', "<title>App</title></head>"],
     ["an XML declaration", '<?xml version="1.0"?>\n<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "x"><html><head>', "<title>App</title></head>"],

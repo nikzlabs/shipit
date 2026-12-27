@@ -6,6 +6,9 @@ import { isArchived } from "./archived-session.js";
 
 const KEEP_PREVIEW_RESTART_DELAYS_MS = [1_000, 10_000, 30_000] as const;
 
+// An attempt only begins a start, which itself makes up to three tries of 30 s each.
+const KEEP_PREVIEW_GIVE_UP_AFTER_MS = 120_000;
+
 interface KeepPreviewRuntimeDeps {
   sessionManager: SessionManager;
   runnerRegistry: SessionRunnerRegistry;
@@ -52,6 +55,16 @@ export function createKeepPreviewRestartSupervisor(deps: KeepPreviewRuntimeDeps)
     for (const timer of timers.get(sessionId) ?? []) clearTimeout(timer);
     timers.delete(sessionId);
   };
+  const reportGivenUp = (sessionId: string): void => {
+    timers.delete(sessionId);
+    if (!deps.sessionManager.get(sessionId)?.keepPreviewRunning) return;
+    if (deps.containerManager.get(sessionId)?.status === "running") return;
+    deps.broadcastLog?.(
+      sessionId,
+      "server",
+      "Reserved preview runtime could not be restored after bounded retries. The reservation remains enabled; check session and service logs.",
+    );
+  };
   const onStarted = (sessionId: string): void => clear(sessionId);
   deps.containerManager.on("container_started", onStarted);
 
@@ -81,12 +94,7 @@ export function createKeepPreviewRestartSupervisor(deps: KeepPreviewRuntimeDeps)
             `Restarting reserved preview runtime (attempt ${index + 1}/${delays.length}).`,
           );
           if (index === delays.length - 1) {
-            deps.broadcastLog?.(
-              sessionId,
-              "server",
-              "Reserved preview runtime could not be restored after bounded retries. The reservation remains enabled; check session and service logs.",
-            );
-            timers.delete(sessionId);
+            pending.add(schedule(() => reportGivenUp(sessionId), KEEP_PREVIEW_GIVE_UP_AFTER_MS));
           }
         }, delayMs);
         pending.add(timer);

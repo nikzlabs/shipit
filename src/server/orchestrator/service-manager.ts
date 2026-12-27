@@ -10,6 +10,7 @@ import { parse as parseYaml } from "yaml";
 import type { ComposeConfig } from "../shared/shipit-config.js";
 import type { ComposeServiceOriginView } from "../shared/types/ws-server-messages/service.js";
 import { killChild } from "../shared/kill-child.js";
+import { onUtf8 } from "./stream-text.js";
 import { tailLines, truncateTerminalBuffer } from "./terminal-buffer.js";
 import type { LogStore } from "./log-store.js";
 import {
@@ -950,9 +951,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
           stdio: ["ignore", "pipe", "pipe"],
         });
         let out = "";
-        const onData = (chunk: Buffer) => { out += chunk.toString(); };
-        proc.stdout?.on("data", onData);
-        proc.stderr?.on("data", onData);
+        onUtf8(proc.stdout, (text) => { out += text; });
+        onUtf8(proc.stderr, (text) => { out += text; });
         proc.on("error", () => finish(""));
         proc.on("close", () => finish(out));
       } catch {
@@ -1399,8 +1399,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       stdio: ["ignore", "pipe", "pipe"],
     });
 
-    const handleData = (chunk: Buffer) => {
-      const text = chunk.toString();
+    const handleData = (text: string) => {
       this.logStore?.append(this.sessionId, channel, text);
       // A failed build must not stay below the newer lines of a container that still runs.
       if (this.startOutput.get(name)?.ended) this.startOutput.delete(name);
@@ -1412,11 +1411,11 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     // Only container output proves the follower attached, and so restores its re-arm budget. A
     // `docker compose logs` that writes a diagnostic to stderr and exits proves the opposite, and
     // crediting it would make the bound meaningless — one spawn every two seconds, for ever.
-    proc.stdout?.on("data", (chunk: Buffer) => {
+    onUtf8(proc.stdout, (text) => {
       this.followerRearmAttempts.delete(name);
-      handleData(chunk);
+      handleData(text);
     });
-    proc.stderr?.on("data", handleData);
+    onUtf8(proc.stderr, handleData);
 
     proc.on("error", (err: Error) => {
       console.warn(`[compose:${this.sessionId}] log follower for ${name} failed to start:`, err.message);

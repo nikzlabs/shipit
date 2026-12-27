@@ -176,6 +176,8 @@ const HMR_WS_PATCH = `<script>(function(){` +
   `})()</script>`;
 
 const BEFORE_HEAD = [/<!doctype[^>]*>/iy, startTag("html"), startTag("head")];
+// UTF-8's, read as latin1.
+const BYTE_ORDER_MARK = /\u00EF\u00BB\u00BF/y;
 const COMMENTS_AND_SPACE = /(?:\s+|<!--(?:-?>|[^]*?--!?>)|<\?[^>]*>)*/y;
 
 function startTag(name: string): RegExp {
@@ -193,6 +195,7 @@ function endOfHeadStart(html: string): number {
     pattern.lastIndex = at;
     if (pattern.test(html)) at = pattern.lastIndex;
   };
+  take(BYTE_ORDER_MARK);
   for (const part of BEFORE_HEAD) {
     take(COMMENTS_AND_SPACE);
     take(part);
@@ -375,7 +378,11 @@ function proxyHttpAttempt(
         proxyRes.on("data", (chunk: Buffer) => chunks.push(chunk));
         proxyRes.on("end", () => {
           onSuccess?.();
-          const html = injectPreviewBootstrap(Buffer.concat(chunks).toString("utf-8"), servicePorts, webrtc?.relay);
+          // Latin1 keeps every byte in any charset, and the injected scripts are ASCII.
+          const html = Buffer.from(
+            injectPreviewBootstrap(Buffer.concat(chunks).toString("latin1"), servicePorts, webrtc?.relay),
+            "latin1",
+          );
           const outHeaders = { ...proxyRes.headers };
           if (webrtc) {
             outHeaders.vary = [outHeaders.vary, "Origin"].filter(Boolean).join(", ");
@@ -391,7 +398,7 @@ function proxyHttpAttempt(
           }
           delete outHeaders["content-encoding"];
           delete outHeaders["transfer-encoding"];
-          outHeaders["content-length"] = String(Buffer.byteLength(html));
+          outHeaders["content-length"] = String(html.length);
           rawRes.writeHead(proxyRes.statusCode ?? 200, withOriginIsolation(outHeaders));
           rawRes.end(html);
         });

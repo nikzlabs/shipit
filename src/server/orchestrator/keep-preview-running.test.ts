@@ -32,6 +32,8 @@ function deps(current = session(), runners: Record<string, object> = {}) {
 }
 
 describe("keep-preview-running lifecycle", () => {
+  const gaveUp: unknown = expect.stringContaining("could not be restored");
+
   it("restores a reserved session without a running container at startup", () => {
     const d = deps();
     expect(restoreReservedPreviews(d.value)).toEqual(["s1"]);
@@ -77,9 +79,24 @@ describe("keep-preview-running lifecycle", () => {
     supervisor.handleUnexpectedExit("s1");
     vi.advanceTimersByTime(30);
     expect(d.getOrCreate).toHaveBeenCalledTimes(3);
-    expect(d.value.broadcastLog).toHaveBeenCalledWith(
-      "s1", "server", expect.stringContaining("could not be restored"),
-    );
+    vi.advanceTimersByTime(119_999);
+    expect(d.value.broadcastLog).not.toHaveBeenCalledWith("s1", "server", gaveUp);
+    vi.advanceTimersByTime(1);
+    expect(d.value.broadcastLog).toHaveBeenCalledWith("s1", "server", gaveUp);
+    supervisor.dispose();
+    vi.useRealTimers();
+  });
+
+  it("does not report exhaustion when the last attempt starts the container", () => {
+    vi.useFakeTimers();
+    const d = deps();
+    const supervisor = createKeepPreviewRestartSupervisor({ ...d.value, delaysMs: [10] });
+    supervisor.handleUnexpectedExit("s1");
+    vi.advanceTimersByTime(30);
+    d.emitter.emit("container_started", "s1");
+    vi.advanceTimersByTime(200_000);
+    expect(d.getOrCreate).toHaveBeenCalledTimes(1);
+    expect(d.value.broadcastLog).not.toHaveBeenCalledWith("s1", "server", gaveUp);
     supervisor.dispose();
     vi.useRealTimers();
   });

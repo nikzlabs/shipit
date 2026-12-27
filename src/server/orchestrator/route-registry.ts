@@ -1079,6 +1079,8 @@ export async function registerRoutes(
           attachedRunner.emitMessage(msg);
         } else {
           send(msg);
+          // After a close, work that this connection began still reports to the other viewers.
+          runnerRegistry.get(sessionId)?.emitMessage(msg);
         }
       };
 

@@ -5,7 +5,7 @@ import { persistCardTransition } from "../chat-card-persistence.js";
 import { allowEgressHost } from "../egress-policy.js";
 import { EGRESS_GLOBAL_SCOPE } from "../egress-allowlist-store.js";
 import type { PersistedEgressPrompt } from "../chat-history.js";
-import { agentLogAppend } from "../log-emit.js";
+import { getErrorMessage } from "../validation.js";
 import { applyEgressHostAdd } from "../services/settings-apply.js";
 
 type EgressCtx = ConnectionCtx &
@@ -47,9 +47,8 @@ export async function handleEgressDecision(ctx: EgressCtx, msg: WsEgressDecision
     }
     // Adding a global host reloads no session, but this one must pick the host up mid-turn.
     void ctx.containerManager?.reloadEgress(sessionId).catch((error: unknown) => {
-      const message = `Allowlist saved, but running services were stopped because policy refresh failed: ${error instanceof Error ? error.message : String(error)}`;
+      const message = `${added ? "Allowlist saved, but refreshing" : "Refreshing"} the network policy of this session failed: ${getErrorMessage(error)}`;
       ctx.broadcastLog("server", `[compose] Stack error: ${message}`);
-      runner.emitMessage(agentLogAppend("server", `[compose] Stack error: ${message}`));
     });
   }
   const phase: PersistedEgressPrompt["phase"] =

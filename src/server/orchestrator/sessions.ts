@@ -1101,6 +1101,12 @@ export class SessionManager {
     return this.withDataDeletionDates(rows.map((r) => this.listRowFromRow(r)));
   }
 
+  /** toListRow() with the deletion date, which only the whole list can give. */
+  listRow(session: SessionInfo): SessionListRow {
+    const listed = session.retainedDataBytes ? this.listAll().find((s) => s.id === session.id) : undefined;
+    return listed ?? toListRow(session);
+  }
+
   // What listAll() leaves out: pool standbys and drafts claimed before their first message.
   listWarm(): SessionInfo[] {
     const rows = this.db.prepare("SELECT * FROM sessions WHERE warm = 1").all() as SessionRow[];

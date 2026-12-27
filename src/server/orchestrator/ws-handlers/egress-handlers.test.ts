@@ -15,6 +15,8 @@ function makeCtx(store: EgressAllowlistStore, reloadEgress: ReturnType<typeof vi
     getRunner: () => runner,
     send: vi.fn(),
     sseBroadcast: vi.fn(),
+    // As the route registry's: it sends the line to the viewers itself.
+    broadcastLog: (source: string, text: string) => emitted.push({ type: "log_append", source, text }),
     chatHistoryManager: {
       updateEgressPromptCard: (_sid: string, _cardId: string, patch: unknown) => updates.push(patch),
     },
@@ -46,6 +48,22 @@ describe("handleEgressDecision", () => {
     expect(store.listHosts(EGRESS_GLOBAL_SCOPE)).toEqual(["cdn.example.com"]);
     expect(reloadEgress).toHaveBeenCalledWith("s1");
     expect(updates).toContainEqual({ phase: "added" });
+  });
+
+  it.each([true, false])("reports a failed reload once, and says what was saved (saved: %s)", async (saved) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    if (!saved) vi.spyOn(store, "addHost").mockImplementation(() => { throw new Error("disk full"); });
+    reloadEgress.mockRejectedValue(new Error("sidecar gone"));
+    const { ctx, emitted } = makeCtx(store, reloadEgress);
+    await handleEgressDecision(ctx, { type: "egress_decision", action: "add", host: "cdn.example.com", cardId: "c1" });
+    await new Promise((r) => setImmediate(r));
+
+    const lines = emitted.filter((m) => (m as { type: string }).type === "log_append") as { text: string }[];
+    expect(lines).toHaveLength(1);
+    expect(lines[0].text).toContain("sidecar gone");
+    expect(lines[0].text.includes("Allowlist saved")).toBe(saved);
+    expect(lines[0].text).not.toContain("were stopped");
+    vi.restoreAllMocks();
   });
 
   it("'allow-once' grants live but does NOT persist or reload", async () => {
