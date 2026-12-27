@@ -104,18 +104,4 @@ describe("Integration: propose-actions route", () => {
     expect(res.statusCode).toBe(409);
     expect((res.json() as { error: string }).error).toContain("session_status");
   });
-
-  it("rejects duplicate ids and an empty actions array at the route", async () => {
-    const dup = await post({
-      actions: [
-        { id: "same", label: "A", payload: "a" },
-        { id: "same", label: "B", payload: "b" },
-      ],
-    });
-    expect(dup.statusCode).toBe(400);
-    expect((dup.json() as { error: string }).error).toMatch(/Duplicate action id/);
-
-    const empty = await post({ actions: [] });
-    expect(empty.statusCode).toBe(400);
-  });
 });

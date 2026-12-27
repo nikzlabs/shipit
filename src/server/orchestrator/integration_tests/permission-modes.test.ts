@@ -80,32 +80,6 @@ describe("Integration: Permission modes", () => {
     client.close();
   });
 
-  it("plan mode passes permissionMode 'plan' to ClaudeProcess", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "Analyze the codebase", permissionMode: "plan" });
-    await waitForClaude(() => lastClaude);
-
-    expect(lastClaude.lastPrompt).toBe("Analyze the codebase");
-    expect(lastClaude.lastPermissionMode).toBe("plan");
-
-    client.close();
-  });
-
-  it("guarded mode passes permissionMode 'guarded' to ClaudeProcess", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "Build it safely", permissionMode: "guarded" });
-    await waitForClaude(() => lastClaude);
-
-    expect(lastClaude.lastPrompt).toBe("Build it safely");
-    expect(lastClaude.lastPermissionMode).toBe("guarded");
-
-    client.close();
-  });
-
   it("falls back to auto + emits a notice when guarded is unavailable, then downgrades subsequent turns", async () => {
     const client = await TestClient.connect(port);
     await client.receive();
@@ -113,6 +87,7 @@ describe("Integration: Permission modes", () => {
     client.send({ type: "send_message", text: "Try guarded", permissionMode: "guarded" });
     await waitForClaude(() => lastClaude);
     expect(lastClaude.lastPermissionMode).toBe("guarded");
+    expect(lastClaude.lastPrompt).toBe("Try guarded");
     const firstClaude = lastClaude;
 
     firstClaude.emit("event", {
@@ -204,6 +179,7 @@ describe("Integration: Permission modes", () => {
     const planClaude = lastClaude;
 
     expect(planClaude.lastPermissionMode).toBe("plan");
+    expect(planClaude.lastPrompt).toBe("Plan first");
 
     planClaude.emit("event", {
       type: "system",

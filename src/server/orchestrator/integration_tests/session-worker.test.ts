@@ -277,26 +277,16 @@ describe("Integration: Session Worker IPC", () => {
     expect(res.json().error).toContain("No agent running");
   });
 
-  it("rejects /agent/message with a non-string text", async () => {
+  it.each([
+    ["non-string", 42],
+    ["empty", ""],
+  ])("rejects /agent/message with %s text", async (_case, text) => {
     await postAgentStart(worker);
 
     const res = await worker.getApp().inject({
       method: "POST",
       url: "/agent/message",
-      payload: { text: 42 },
-    });
-    expect(res.statusCode).toBe(400);
-    expect(res.json().error).toContain("text is required");
-    expect(lastAgent.sentMessages).toEqual([]);
-  });
-
-  it("rejects /agent/message with empty text", async () => {
-    await postAgentStart(worker);
-
-    const res = await worker.getApp().inject({
-      method: "POST",
-      url: "/agent/message",
-      payload: { text: "" },
+      payload: { text },
     });
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toContain("text is required");
@@ -917,24 +907,12 @@ describe("Integration: Session Worker permission-mode mapping", () => {
     await new Promise((r) => setTimeout(r, 50));
   });
 
-  it("returns 400 for a mode outside the allowed set", async () => {
+  it.each(["bogus", 7])("returns 400 for the invalid mode %j", async (mode) => {
     await postAgentStart(worker);
     const res = await worker.getApp().inject({
       method: "POST",
       url: "/agent/permission-mode",
-      payload: { mode: "bogus" },
-    });
-    expect(res.statusCode).toBe(400);
-    expect(res.json().error).toContain("Invalid mode");
-    expect(lastAgent.permissionModeCalls).toEqual([]);
-  });
-
-  it("returns 400 for a non-string, non-null mode", async () => {
-    await postAgentStart(worker);
-    const res = await worker.getApp().inject({
-      method: "POST",
-      url: "/agent/permission-mode",
-      payload: { mode: 7 },
+      payload: { mode },
     });
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toContain("Invalid mode");
@@ -1017,14 +995,6 @@ describe("Integration: Session Worker install endpoint", () => {
     expect(res.json()).toEqual({ running: false, lastResult: null });
   });
 
-  it("POST /install records a successful result that /install/status surfaces", async () => {
-    const res = await install("true");
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ started: true });
-
-    await awaitInstallOk();
-  });
-
   it("POST /install records a failure result with the failing command", async () => {
     const res = await install("sh -c 'exit 7'");
     expect(res.statusCode).toBe(200);
@@ -1071,9 +1041,10 @@ describe("Integration: Session Worker install endpoint", () => {
     runner.dispose();
   });
 
-  it("plain install: a successful command writes the marker so a re-run skips", async () => {
+  it("plain install: a successful command writes the marker so a re-run skips, also with no dep dir (legit dep-less repo)", async () => {
     const res = await install("true");
     expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ started: true });
 
     await awaitInstallOk();
 
@@ -1134,14 +1105,6 @@ describe("Integration: Session Worker install endpoint", () => {
 
     fs.mkdirSync(path.join(installWorkspaceDir, "node_modules"));
     fs.writeFileSync(path.join(installWorkspaceDir, "node_modules", "dep.js"), "//");
-
-    const second = await install("true");
-    expect(second.json()).toEqual({ skipped: true, reason: "marker" });
-  });
-
-  it("preserves the marker-skip when the dep dir is absent (legit dep-less repo)", async () => {
-    await install("true");
-    await awaitInstallOk();
 
     const second = await install("true");
     expect(second.json()).toEqual({ skipped: true, reason: "marker" });

@@ -359,19 +359,13 @@ plugins:
       from: dev
 `;
 
-    it("surfaces the declared host on the plugin that declares it", async () => {
+    it("surfaces the declared host as allowed, with no issue, in a session with no containment", async () => {
       writeConfig(WITH_HOST);
       const snap = await snapshot();
       expect(snap.repos[0].uses[0]).toMatchObject({
         alias: "probe",
         hosts: [{ host: "fal.run", reach: "allowed", optional: false }],
       });
-    });
-
-    it("a session with no containment reports no gap — nothing is denied there", async () => {
-      writeConfig(WITH_HOST);
-      const snap = await snapshot();
-      expect(snap.repos[0].uses[0].hosts.every((h) => h.reach === "allowed")).toBe(true);
       expect(snap.repos[0].issues).toEqual([]);
     });
 

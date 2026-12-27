@@ -530,6 +530,7 @@ describe("Integration: rewind and fork", () => {
       type: "error",
       message: "Cannot rewind while a turn is running.",
     });
+    expect(chatHistoryManager.load(sessionId)).toHaveLength(2);
 
     client.send({ type: "rewind_at_gap", gapPosition: 1, action: "fork", sessionName: "Mid-turn fork" });
     const forked = await client.receiveType("session_forked");
@@ -565,26 +566,6 @@ describe("Integration: rewind and fork", () => {
     });
     expect(sessionManager.get(forked.childSessionId)?.archived).toBe(true);
     expect(chatHistoryManager.load(sessionId).some((m) => m.forkChild?.childSessionId === forked.childSessionId)).toBe(false);
-
-    client.close();
-  });
-
-  it("rejects rewind while a turn is running", async () => {
-    const { sessionId } = await createSession();
-    chatHistoryManager.append(sessionId, { role: "user", text: "keep" });
-    chatHistoryManager.append(sessionId, { role: "assistant", text: "kept response", agentMessageId: "msg-kept" });
-
-    const client = await TestClient.connect(port, sessionId);
-    await client.receiveType("preview_status");
-
-    await setRunning(sessionId, true);
-
-    client.send({ type: "rewind_at_gap", gapPosition: 1, action: "chat" });
-    await expect(client.receiveType("error")).resolves.toMatchObject({
-      type: "error",
-      message: "Cannot rewind while a turn is running.",
-    });
-    expect(chatHistoryManager.load(sessionId)).toHaveLength(2);
 
     client.close();
   });

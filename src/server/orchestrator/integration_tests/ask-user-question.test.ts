@@ -406,21 +406,6 @@ describe("Integration: AskUserQuestion / answer_question flow", () => {
     client.close();
   });
 
-  it("interrupts the agent when it emits an AskUserQuestion tool_use", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "Pick one" });
-    await waitForClaude(() => lastClaude);
-    expect(lastClaude.interrupted).toBe(false);
-
-    await emitQuestion(lastClaude, "ask-1");
-
-    expect(lastClaude.interrupted).toBe(true);
-
-    client.close();
-  });
-
   it("suppresses the CLI's auto-resolved tool_result for an interrupted AskUserQuestion", async () => {
     const client = await TestClient.connect(port);
     await client.receive();

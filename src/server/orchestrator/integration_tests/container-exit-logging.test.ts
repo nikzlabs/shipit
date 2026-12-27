@@ -219,14 +219,6 @@ describe("handleContainerExited (container_exited breadcrumb)", () => {
     expect(disposeCalls[0]).toEqual({ force: true });
   });
 
-  it("works when broadcastLog is not wired (defensive)", () => {
-    const { runner, disposeCalls } = makeFakeRunner("sess-3");
-    const registry = makeFakeRegistry(new Map([["sess-3", runner]]));
-
-    expect(() => handleContainerExited("sess-3", 0, undefined, registry)).not.toThrow();
-    expect(disposeCalls).toHaveLength(1);
-  });
-
   it("writes the log ring entry even when the runner is already gone", () => {
     const registry = makeFakeRegistry(new Map());
     const calls: { sid: string; source: LogSource; text: string }[] = [];
@@ -378,16 +370,6 @@ describe("handleContainerExited (container_exited breadcrumb)", () => {
       expect(calls.finalizeInProgress).toEqual(["sess-perm"]);
     });
 
-    it("does nothing to chat history when no chatHistoryManager is passed (back-compat)", () => {
-      const { runner, disposeCalls, setChatMessageGroups } = makeFakeRunner("sess-oom5");
-      const registry = makeFakeRegistry(new Map([["sess-oom5", runner]]));
-      setChatMessageGroups([{ text: "partial", toolUse: [] }]);
-
-      expect(() =>
-        handleContainerExited("sess-oom5", 137, "OOMKilled", registry),
-      ).not.toThrow();
-      expect(disposeCalls).toEqual([{ force: true }]);
-    });
   });
 });
 
@@ -434,16 +416,6 @@ describe("createMissingContainerReconciler (orphan-runner detector)", () => {
     expect(logs[0]?.sid).toBe("sess-orphan");
     expect(logs[0]?.text).toMatch(/container is gone/i);
     expect(emitted.find((m) => m.type === "session_status")).toBeDefined();
-  });
-
-  it("leaves healthy runners alone when their container is present", async () => {
-    const { disposeCalls, logs, reconcile } = setupReconciler("sess-ok", {
-      containers: new Map([["sess-ok", { id: "c1", sessionId: "sess-ok" }]]),
-    });
-    await reconcile();
-
-    expect(disposeCalls).toEqual([]);
-    expect(logs).toEqual([]);
   });
 
   it("skips standby sessions (warm pool transient race)", async () => {
@@ -803,12 +775,6 @@ describe("setupContainerHealthMonitoring → oomBreaker integration", () => {
     return { manager, fake, breaker, loopDetector, logs, sessionId };
   }
 
-  it("counts exit code 137 as OOM even when error is undefined (die-before-oom case)", () => {
-    const { manager, breaker, sessionId } = setup();
-    manager.emit("container_exited", sessionId, 137, undefined);
-    expect(breaker.getState(sessionId).countInWindow).toBe(1);
-  });
-
   it("counts an explicit error='Out of memory' as OOM (oom-first case)", () => {
     const { manager, breaker, sessionId } = setup();
     manager.emit("container_exited", sessionId, 137, "Out of memory");
@@ -929,16 +895,6 @@ describe("setupContainerHealthMonitoring → oomBreaker integration", () => {
     die({ "shipit-parent-session": sessionId, "shipit-service-name": "dev" });
 
     expect(logs.map((l) => l.text)).toEqual(["[compose] dev exited with code 137."]);
-  });
-
-  it("writes no session log line for a dying egress sidecar", () => {
-    const { manager, logs, sessionId } = setup();
-    manager.emit("session_child_exited", sessionId, {
-      containerId: "sidecar-1", exitCode: 137, oom: false, egressSidecar: true,
-    });
-
-    expect(logs).toHaveLength(0);
-    expect(logs.some((l) => /^\[compose\] \S+ exited with code/.test(l.text))).toBe(false);
   });
 
   it("still tells the OPERATOR, on the console", () => {

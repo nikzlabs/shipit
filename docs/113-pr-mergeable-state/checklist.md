@@ -46,7 +46,7 @@
 - [x] Client: Resolve button disabled while agent running
 - [x] Client: Resolve button click calls `startRebase(sessionId, pr.baseBranch)` directly — no toast/prefill
 - [x] Client: defensive — Resolve does not fire `startRebase` even if click handler is invoked while disabled
-- [x] Integration: `pr-mergeable.test.ts` — poller broadcasts the new tri-state on the SSE wire (mergeable / conflicting / unknown)
+- [x] `pr-status-poller.test.ts` — poller maps the new tri-state (mergeable / conflicting / unknown) and sends it on the SSE wire
 
 ## Phase 7: Quality gate
 - [x] `npm run lint` — clean

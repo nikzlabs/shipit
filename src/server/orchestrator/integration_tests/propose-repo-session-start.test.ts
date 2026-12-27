@@ -192,16 +192,6 @@ describe("Integration: starting a proposed cross-repo session", () => {
     expect(sessionManager.get(startedSessionId)?.originRoleName).toBe("critic");
   });
 
-  it("records the started session on the card, so a reload can still open it", { timeout: 30_000 }, async () => {
-    const { cardId, startedSessionId } = await proposeAndStart();
-
-    expect(chatHistory.findRepoSessionProposalCard(parentId, cardId)).toMatchObject({
-      state: "started",
-      startedSessionId,
-      repo: "acme/api",
-    });
-  });
-
   describe("an untrusted target (docs/243, docs/303 req 12)", () => {
     let cardId: string;
     const start = (payload?: Record<string, unknown>) => app.inject({
@@ -321,7 +311,7 @@ describe("Integration: starting a proposed cross-repo session", () => {
 
       const { startedSessionId } = started.json() as { startedSessionId: string };
       expect(recorded).toEqual([{ pending: startedSessionId, agentStarted: false }]);
-      expect(storedCard()).toMatchObject({ state: "started", startedSessionId });
+      expect(storedCard()).toMatchObject({ state: "started", startedSessionId, repo: "acme/api" });
       expect(storedCard().pendingSessionId).toBeUndefined();
     });
 

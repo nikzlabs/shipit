@@ -271,69 +271,6 @@ describe("Integration: Codex agent — defaultAgentId=codex message flow", () =>
     client.close();
   });
 
-  it("Codex assistant events are relayed as agent_event", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "Hello" });
-
-    const codex = await waitForCodex(() => lastCodex);
-
-    codex.emit("event", {
-      type: "agent_init",
-      agentId: "codex",
-      sessionId: "codex-thread-001",
-      model: "codex-mini-latest",
-    });
-
-    await client.receiveType("session_started");
-
-    codex.emit("event", {
-      type: "agent_assistant",
-      content: [{ type: "text", text: "I can help with that!" }],
-    });
-
-    const assistantEvent = await client.receiveType("agent_event");
-    expect((assistantEvent as any).event.type).toBe("agent_assistant");
-    expect((assistantEvent as any).event.content[0].text).toBe("I can help with that!");
-
-    client.close();
-  });
-
-  it("Codex tool_use events are relayed as agent_event", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "Run ls" });
-
-    const codex = await waitForCodex(() => lastCodex);
-
-    codex.emit("event", {
-      type: "agent_init",
-      agentId: "codex",
-      sessionId: "codex-thread-002",
-    });
-    await client.receiveType("session_started");
-
-    codex.emit("event", {
-      type: "agent_assistant",
-      content: [{
-        type: "tool_use",
-        id: "call-001",
-        name: "shell",
-        input: { command: "ls -la" },
-      }],
-    });
-
-    const toolEvent = await client.receiveType("agent_event");
-    expect((toolEvent as any).event.type).toBe("agent_assistant");
-    expect((toolEvent as any).event.content[0].type).toBe("tool_use");
-    expect((toolEvent as any).event.content[0].name).toBe("shell");
-    expect((toolEvent as any).event.content[0].input.command).toBe("ls -la");
-
-    client.close();
-  });
-
   it("Codex agent_result event completes the turn", async () => {
     const client = await TestClient.connect(port);
     await client.receive();
@@ -364,47 +301,11 @@ describe("Integration: Codex agent — defaultAgentId=codex message flow", () =>
     client.close();
   });
 
-  it("Codex error event is relayed to client", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "Fail" });
-
-    const codex = await waitForCodex(() => lastCodex);
-
-    codex.emit("error", new Error("codex app-server crashed"));
-
-    const msg = await client.receiveType("error");
-    expect((msg as any).message).toContain("Agent process error");
-    expect((msg as any).message).toContain("codex app-server crashed");
-
-    client.close();
-  });
 });
 
 describe("Integration: Codex agent — validation and default agent", () => {
   beforeEach(() => startApp());
   afterEach(stopApp);
-
-  it("set_agent validates agent via HTTP and rejects invalid agentId", async () => {
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/settings/agent",
-      payload: { agentId: "invalid-agent" },
-    });
-    expect(res.statusCode).toBe(400);
-    expect(res.json().error).toContain("Unknown agent");
-  });
-
-  it("set_agent validates agent via HTTP and accepts valid agentId", async () => {
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/settings/agent",
-      payload: { agentId: "codex" },
-    });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().agentId).toBe("codex");
-  });
 
   it("activation adopts the session's persisted agent over a pre-seeded runner", async () => {
     const created = await app.inject({

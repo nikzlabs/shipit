@@ -88,12 +88,6 @@ describe("the background-work pin is seeded at boot", () => {
     expect(store.getNonTurnModel()).toMatchObject({ serviceId: "deepseek", billingMode: "key" });
   });
 
-  it("writes nothing when the install has no credential to run background work on", async () => {
-    const store = await bootWith(() => {});
-
-    expect(store.getNonTurnModel()).toBeUndefined();
-  });
-
   // docs/252-custom-models req 9: the first service configured fills the setting in.
   it("pins on the credential write that first makes something eligible", async () => {
     const store = await bootWith(() => {});

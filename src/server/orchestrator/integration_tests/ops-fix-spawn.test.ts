@@ -139,6 +139,7 @@ describe("Integration: Ops ShipIt fix-session spawn (docs/162)", () => {
 
     const child = sessionManager.get(body.sessionId);
     expect(child?.remoteUrl).toBe(SHIPIT_REPO_URL);
+    expect(child?.title).toBe("Fix container recreate loop");
 
     const childWorkspace = path.join(tmpDir, "sessions", body.sessionId, "workspace");
     const childHead = execSync("git rev-parse HEAD", { cwd: childWorkspace, encoding: "utf8" }).trim();
@@ -169,23 +170,6 @@ describe("Integration: Ops ShipIt fix-session spawn (docs/162)", () => {
     } finally {
       setNotice.mockRestore();
     }
-  });
-
-  it("requires an explicit --title and uses it verbatim (not the incident-packet header)", { timeout: 20_000 }, async () => {
-    const parentId = await createOpsParent();
-    github.setRepoWriteAccess(true);
-
-    const res = await spawnFix(parentId, {
-      prompt: "Preview pane never reloads after editing shipit.yaml\n\nrepro steps...",
-      title: "Fix preview reload on shipit.yaml edit",
-      spawnedByTurn: "turn-1",
-    });
-    expect(res.statusCode).toBe(200);
-    const { sessionId } = res.json() as { sessionId: string };
-
-    const child = sessionManager.get(sessionId);
-    expect(child?.title).toBe("Fix preview reload on shipit.yaml edit");
-    expect(child?.title).not.toMatch(/Ops remediation/);
   });
 
   it("rejects a ShipIt fix spawn with no title (400) before creating a child", { timeout: 20_000 }, async () => {

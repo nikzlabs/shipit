@@ -329,7 +329,7 @@ The per-connection `activeAgentId` state (set via the `set_agent` WebSocket mess
 | `src/server/agents/tool-map.ts` | Canonical tool name mapping for all agents |
 | `src/server/index.ts` | `agentFactory` dispatch, `set_agent` handler, event relay |
 | `src/server/agents/codex-adapter.test.ts` | 23 unit tests — protocol handshake, event mapping |
-| `src/server/integration_tests/codex-agent.test.ts` | 10 integration tests — agent switching, message flow |
+| `src/server/integration_tests/codex-agent.test.ts` | Integration tests — agent switching, message flow |
 
 ---
 
@@ -353,10 +353,8 @@ Mock `child_process.spawn` to return a `FakeChildProcess` with controllable stdi
 Use `FakeCodexProcess` (implementing `AgentProcess` directly) injected via `agentFactory` into `buildApp()`. Tests verify the full server flow:
 
 - `set_agent` → `send_message` routes to correct adapter
-- Invalid agent IDs return errors
 - Agent events are relayed to WebSocket clients as `agent_event` messages
 - Agent switching (Codex → Claude → Codex) works within a connection
-- Error events are properly relayed
 - Default agent is Claude when no `set_agent` is sent
 
 ---

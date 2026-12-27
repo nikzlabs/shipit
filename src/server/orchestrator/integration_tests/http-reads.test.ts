@@ -27,7 +27,6 @@ describe("Integration: HTTP GET endpoints", () => {
   let sessionManager: SessionManager;
   let githubAuthManager: StubGitHubAuthManager;
   let credentialStore: CredentialStore;
-  let chatHistoryManager: ChatHistoryManager;
   let dbManager: DatabaseManager;
 
   beforeEach(async () => {
@@ -37,7 +36,6 @@ describe("Integration: HTTP GET endpoints", () => {
     sessionManager = new SessionManager(dbManager);
     githubAuthManager = new StubGitHubAuthManager();
     credentialStore = createTestCredentialStore(tmpDir);
-    chatHistoryManager = new ChatHistoryManager(dbManager);
 
     app = await buildApp({
       createGitManager: (dir: string) => new GitManager(dir),
@@ -46,7 +44,7 @@ describe("Integration: HTTP GET endpoints", () => {
       githubAuthManager: githubAuthManager as unknown as GitHubAuthManager,
       agentFactory: () => new FakeClaudeProcess() as any,
       credentialStore,
-      chatHistoryManager,
+      chatHistoryManager: new ChatHistoryManager(dbManager),
       workspaceDir: tmpDir,
       serveStatic: false,
     });
@@ -136,15 +134,19 @@ describe("Integration: HTTP GET endpoints", () => {
     const dir = await createSession("s1", "Session 1");
     const git = new GitManager(dir);
     fs.writeFileSync(path.join(dir, "file.txt"), "data");
-    await git.autoCommit("Initial commit");
+    await git.autoCommit("Second commit");
 
     const res = await app.inject({ method: "GET", url: "/api/sessions/s1/git/log" });
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(body).toHaveProperty("commits");
-    expect(body.commits.length).toBeGreaterThan(0);
     expect(body.commits[0]).toHaveProperty("hash");
-    expect(body.commits[0]).toHaveProperty("message");
+    expect(body.commits.map((c: { message: string }) => c.message)).toEqual(["Second commit", "Initial commit"]);
+  });
+
+  it("GET /api/sessions/:id/git/log returns 404 for missing session", async () => {
+    const res = await app.inject({ method: "GET", url: "/api/sessions/nonexistent/git/log" });
+    expect(res.statusCode).toBe(404);
   });
 
   it("GET /api/sessions/:id/git/diff returns diff between commits", async () => {
@@ -253,21 +255,4 @@ describe("Integration: HTTP GET endpoints", () => {
     expect(body.messages).toEqual([]);
   });
 
-  it("GET /api/sessions/:id/history returns persisted messages", async () => {
-    await createSession("s1", "Session 1");
-    chatHistoryManager.append("s1", { role: "user", text: "Hello" });
-    chatHistoryManager.append("s1", { role: "assistant", text: "Hi there!" });
-
-    const res = await app.inject({ method: "GET", url: "/api/sessions/s1/history" });
-    expect(res.statusCode).toBe(200);
-    const body = res.json();
-    expect(body.messages).toHaveLength(2);
-    expect(body.messages[0]).toMatchObject({ role: "user", text: "Hello" });
-    expect(body.messages[1]).toMatchObject({ role: "assistant", text: "Hi there!" });
-  });
-
-  it("GET /api/sessions/:id/history returns 404 for missing session", async () => {
-    const res = await app.inject({ method: "GET", url: "/api/sessions/nonexistent/history" });
-    expect(res.statusCode).toBe(404);
-  });
 });

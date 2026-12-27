@@ -186,14 +186,6 @@ describe("Integration: propose-repo-session route", () => {
     const res = await propose(validProposal);
     expect(res.statusCode).toBe(400);
     expect((res.json() as { error: string }).error).toMatch(/already on/);
-  });
-
-  it("refuses the session's own repository, because that work belongs here", async () => {
-    sessionManager.setRemoteUrl(sessionId, TARGET_URL);
-
-    const res = await propose(validProposal);
-    expect(res.statusCode).toBe(400);
-    expect((res.json() as { error: string }).error).toMatch(/already on/);
     expect(accessChecks).toEqual([]);
   });
 

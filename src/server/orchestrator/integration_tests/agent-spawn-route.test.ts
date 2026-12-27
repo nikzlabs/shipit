@@ -91,18 +91,6 @@ describe("Integration: POST /api/sessions/:id/agent/spawn — the spawn target (
     expect(res.json().error as string).toMatch(/session not found/i);
   });
 
-  it("passes a complete explicit call through to the service's own gates", async () => {
-    const res = await post(COMPLETE);
-    expect(res.statusCode).toBe(404);
-    expect(res.json().error as string).toMatch(/session not found/i);
-  });
-
-  it("passes a role through to the service's own gates", async () => {
-    const res = await post({ role: "reviewer", prompt: "review this", depth: 0 });
-    expect(res.statusCode).toBe(404);
-    expect(res.json().error as string).toMatch(/session not found/i);
-  });
-
   describe("against a live, pinned session", () => {
     let client: TestClient;
 

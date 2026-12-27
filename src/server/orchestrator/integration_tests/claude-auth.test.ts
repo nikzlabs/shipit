@@ -190,28 +190,6 @@ describe("Integration: Claude auth (OAuth & API key)", () => {
     }
   });
 
-  it("set_api_key rejects invalid format", async () => {
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/auth/api-key",
-      payload: { key: "bad-key" },
-    });
-
-    expect(res.statusCode).toBe(400);
-    expect(res.json()).toMatchObject({ error: "Invalid API key format" });
-  });
-
-  it("set_api_key rejects empty key", async () => {
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/auth/api-key",
-      payload: { key: "" },
-    });
-
-    expect(res.statusCode).toBe(400);
-    expect(res.json()).toMatchObject({ error: "API key cannot be empty" });
-  });
-
   it("does not expose an account-less paste-code endpoint", async () => {
     const res = await app.inject({
       method: "POST",

@@ -32,7 +32,7 @@
 - [x] Extend `agent-spawned-session.test.ts`: run-params parity (system prompt, settings, model, MCP, autoCreatePr).
 - [x] Add: rotated OAuth token freshness on spawned first turn (covered in unit-test `session-agent-env.test.ts` — the integration path uses in-process runners that bypass container creds).
 - [x] Add: post-turn `syncAgentTokenBack` runs on system turns (unit test for `finalizeSessionAgentEnvironment`).
-- [x] Add: `prepareSessionAgentEnvironment` is idempotent (second call doesn't re-provision creds).
+- [x] Add: `prepareSessionAgentEnvironment` is idempotent (second call doesn't re-provision creds; covered in `session-agent-env.test.ts`).
 - [x] Verify CI auto-fix tests still pass and pick up the new env prep / run params.
 
 ## Quality

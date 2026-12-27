@@ -107,6 +107,7 @@ describe("Integration: session history and repo creation over HTTP", () => {
 
       expect(body.messages).toHaveLength(2);
       expect(body.messages[0]).toMatchObject({ role: "user", text: "Hello" });
+      expect(body.messages[1]).toMatchObject({ role: "assistant", text: "Hi there!" });
       expect(body.commits.length).toBeGreaterThanOrEqual(1);
       expect(body.commits.some((c: any) => c.message === "initial commit")).toBe(true);
       expect(body.fileTree).toBeUndefined();

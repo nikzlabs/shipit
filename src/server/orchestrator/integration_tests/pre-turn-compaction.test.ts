@@ -271,13 +271,15 @@ describe("Integration: the pre-turn compaction of a merged session (docs/295)", 
     client.close();
   });
 
-  it("does not compact a later message when the first unticked it and its reset failed (docs/218 req 6)", async () => {
+  it("does not compact a later message when the first unticked it and its reset failed (docs/218 req 6, docs/295 req 5)", async () => {
     const client = await TestClient.connect(port, SESSION_ID);
     await client.receive();
 
     client.send({ type: "send_message", text: "first", compactContext: false });
     const first = await waitForClaude(() => spawns.at(-1) ?? (null as never));
     expect(first.lastCompact).toBeFalsy();
+    expect(first.lastPrompt).toContain("first");
+    expect(spawns).toHaveLength(1);
     first.initSession("agent-a");
     first.finish("agent-a");
     await client.receiveType("session_status");
@@ -564,20 +566,6 @@ describe("Integration: the pre-turn compaction of a merged session (docs/295)", 
     const only = await waitForClaude(() => spawns.at(-1) ?? (null as never));
     expect(only.lastCompact).toBe(true);
     expect(only.lastPrompt).toBe("/compact");
-    expect(spawns).toHaveLength(1);
-
-    client.close();
-  });
-
-  it("does not compact when the user unticked the control for that message (req 5)", async () => {
-    const client = await TestClient.connect(port, SESSION_ID);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "start the next slice", compactContext: false });
-
-    const only = await waitForClaude(() => spawns.at(-1) ?? (null as never));
-    expect(only.lastCompact).toBeFalsy();
-    expect(only.lastPrompt).toContain("start the next slice");
     expect(spawns).toHaveLength(1);
 
     client.close();

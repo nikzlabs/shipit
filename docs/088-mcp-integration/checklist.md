@@ -60,9 +60,10 @@
   status back to `loaded` via the existing last-write-wins `applyStatus()`.
   Built-in (non-`mcp__*`) tool failures are ignored — they're not
   attributable to any MCP server. Covered by
-  `integration_tests/mcp-crash-detection.test.ts` (6 cases: single failure,
-  per-turn dedup, multi-server attribution, non-MCP-tool no-op,
-  successful-call no-op, long-error reason truncation).
+  `integration_tests/mcp-crash-detection.test.ts` (single failure,
+  per-turn dedup, multi-server attribution, successful-call no-op) and
+  `ws-handlers/agent-event-normalizer.test.ts` (non-MCP-tool no-op,
+  long-error reason truncation).
 - [x] Integration tests for `/api/mcp-servers` routes (CRUD, secret non-echo,
   cap enforcement, test-endpoint 409 with no active session). Landed in
   `integration_tests/mcp-routes.test.ts` — 16 cases covering name/type

@@ -145,6 +145,9 @@ describe("rerunWorkflowRun", () => {
     await expect(rerunWorkflowRun(makeGit(), github, { remoteUrl: REMOTE })).rejects.toMatchObject({
       message: expect.stringContaining("gh run view 42") as unknown as string,
     });
+    await expect(rerunWorkflowRun(makeGit(), github, { remoteUrl: REMOTE })).rejects.toMatchObject({
+      message: expect.stringContaining("Resource not accessible by integration") as unknown as string,
+    });
   });
 
   it("surfaces a non-403 GitHub failure verbatim", async () => {

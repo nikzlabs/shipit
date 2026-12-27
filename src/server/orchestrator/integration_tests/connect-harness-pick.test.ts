@@ -132,7 +132,7 @@ describe("Integration: WS connect honours an explicit harness pick (planning#389
     client.close();
   });
 
-  it("still refuses to pin a stale agent param that cannot run the model (docs/142 C)", async () => {
+  it("tells the user when it reroutes off the harness they asked for (planning#389)", async () => {
     const client = await TestClient.connect(port, undefined, {
       agent: "codex",
       model: CLAUDE_ONLY_MODEL,
@@ -141,18 +141,7 @@ describe("Integration: WS connect honours an explicit harness pick (planning#389
 
     const row = sessions.get(client.sessionId!);
     expect(row?.agentId).toBe("claude");
-
-    client.close();
-  });
-
-  it("tells the user when it reroutes off the harness they asked for (planning#389)", async () => {
-    const client = await TestClient.connect(port, undefined, {
-      agent: "codex",
-      model: CLAUDE_ONLY_MODEL,
-    });
-    await client.receive();
-
-    const notice = sessions.get(client.sessionId!)?.pendingAgentNotice;
+    const notice = row?.pendingAgentNotice;
     expect(notice).toBeDefined();
     expect(notice).toContain("Codex");
     expect(notice).toContain("Claude Code");
@@ -187,7 +176,6 @@ describe("Integration: WS connect honours an explicit harness pick (planning#389
     await client.receive();
 
     const row = sessions.get(client.sessionId!);
-    expect(row?.agentId).not.toBe("opencode");
     expect(row?.agentId).toBe("claude");
 
     client.close();

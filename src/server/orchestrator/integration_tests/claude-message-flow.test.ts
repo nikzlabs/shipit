@@ -140,21 +140,6 @@ describe("Integration: Claude message flow — basics", () => {
     client.close();
   });
 
-  it("send_message with sessionId passes it to ClaudeProcess.run()", async () => {
-    sessionManager.track("existing-session", "Test session", tmpDir);
-    sessionManager.setAgentSessionId("existing-session", "agent-session-abc");
-
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "Resume", sessionId: "existing-session" });
-    await waitForClaude(() => lastClaude);
-
-    expect(lastClaude.lastSessionId).toBe("agent-session-abc");
-
-    client.close();
-  });
-
   it("claude done event triggers git auto-commit", async () => {
     const client = await TestClient.connect(port);
     await client.receive();
@@ -290,19 +275,6 @@ describe("Integration: Claude message flow — basics", () => {
     expect(lastClaude).toBe(firstClaude);
 
     client.close();
-  });
-
-  it("multiple clients each receive their own preview_status on connect", async () => {
-    const client1 = await TestClient.connect(port);
-    const msg1 = await client1.receiveType("preview_status");
-    expect(msg1.type).toBe("preview_status");
-
-    const client2 = await TestClient.connect(port);
-    const msg2 = await client2.receiveType("preview_status");
-    expect(msg2.type).toBe("preview_status");
-
-    client1.close();
-    client2.close();
   });
 
   it("disconnecting detaches from runner but does NOT kill the agent (persistent runner)", async () => {

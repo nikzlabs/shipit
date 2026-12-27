@@ -51,12 +51,6 @@ describe("Integration: bootstrap sessions remoteUrl caching", () => {
     }
   });
 
-  it("bootstrap returns empty session list initially", async () => {
-    const res = await app.inject({ method: "GET", url: "/api/bootstrap" });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().sessions).toEqual([]);
-  });
-
   it("bootstrap returns cached remoteUrl from session metadata", async () => {
     sessionManager.track("sess-remote", "My repo", path.join(tmpDir, "sess-remote"));
     sessionManager.setRemoteUrl("sess-remote", "https://github.com/owner/repo.git");
@@ -85,16 +79,6 @@ describe("Integration: bootstrap sessions remoteUrl caching", () => {
     expect(session?.remoteUrl).toBe("");
 
     expect(sessionManager.get("sess-git")?.remoteUrl).toBe("");
-  });
-
-  it("bootstrap handles sessions with missing workspace dirs gracefully", async () => {
-    sessionManager.track("sess-missing", "Gone session", path.join(tmpDir, "does-not-exist"));
-
-    const res = await app.inject({ method: "GET", url: "/api/bootstrap" });
-    expect(res.statusCode).toBe(200);
-    const sessions = res.json().sessions as { id: string; remoteUrl: string }[];
-    const session = sessions.find((s) => s.id === "sess-missing");
-    expect(session?.remoteUrl).toBe("");
   });
 
 });

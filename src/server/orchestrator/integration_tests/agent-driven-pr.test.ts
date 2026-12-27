@@ -1322,24 +1322,6 @@ describe("repo-aware PR brokering (docs/211)", () => {
   );
 
   it(
-    "leaves the claim standing when the merge outcome is indeterminate (req 9)",
-    { timeout: 15_000 },
-    async () => {
-      const { sessionId, head } = await setupGrantedSession();
-      githubAuth.setMergeGateResult({ headRefOid: head, rollupState: "SUCCESS" });
-      githubAuth.setMergeAttempt({
-        outcome: "indeterminate", message: "ShipIt did not hear back from GitHub",
-      });
-
-      const res = await mergeInTurn(sessionId);
-
-      expect(res.json()).toMatchObject({ success: false });
-      const claim = new AgentMergeClaimStore(dbManager).get(sessionId);
-      expect(claim).toMatchObject({ prNumber: 7, expectedSha: head, state: "merging" });
-    },
-  );
-
-  it(
     "drops the claim when GitHub definitively refuses (req 9)",
     { timeout: 15_000 },
     async () => {
@@ -1422,9 +1404,10 @@ describe("repo-aware PR brokering (docs/211)", () => {
       githubAuth.setMergeAttempt({
         outcome: "indeterminate", message: "ShipIt did not hear back from GitHub",
       });
-      await mergeInTurn(sessionId);
+      const first = await mergeInTurn(sessionId);
+      expect(first.json()).toMatchObject({ success: false });
       const outstanding = new AgentMergeClaimStore(dbManager).get(sessionId);
-      expect(outstanding).toMatchObject({ expectedSha: head, state: "merging" });
+      expect(outstanding).toMatchObject({ prNumber: 7, expectedSha: head, state: "merging" });
 
       githubAuth.setMergeAttempt({ outcome: "merged", message: "Pull request merged", mergeCommitSha: "m" });
       const before = githubAuth.mergePullRequestCalls.length;
@@ -1618,7 +1601,9 @@ describe("GET /pr/list state handling", () => {
       const { sessionId } = await setupPrimedSession();
       const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/pr/list` });
       expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({ prs: [] });
       expect(githubAuth.listPullRequestsCalls.at(-1)?.state).toBe("open");
+      expect(githubAuth.listPullRequestsCalls.at(-1)?.limit).toBeUndefined();
     },
   );
 
@@ -1689,17 +1674,6 @@ describe("GET /pr/list state handling", () => {
   );
 
   it(
-    "leaves the limit undefined when the parameter is absent",
-    { timeout: 15_000 },
-    async () => {
-      await githubAuth.setToken("test-token");
-      const { sessionId } = await setupPrimedSession();
-      await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/pr/list` });
-      expect(githubAuth.listPullRequestsCalls.at(-1)?.limit).toBeUndefined();
-    },
-  );
-
-  it(
     "refuses a malformed ?repo= instead of listing the session's own PRs",
     { timeout: 15_000 },
     async () => {
@@ -1721,18 +1695,6 @@ describe("GET /pr/list state handling", () => {
       const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/pr/status?repo=octocat` });
       expect(res.statusCode).toBe(400);
       expect(res.json().error).toContain("Invalid --repo");
-    },
-  );
-
-  it(
-    "still answers 200 with an empty list for a repo that genuinely has none",
-    { timeout: 15_000 },
-    async () => {
-      await githubAuth.setToken("test-token");
-      const { sessionId } = await setupPrimedSession();
-      const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/pr/list` });
-      expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual({ prs: [] });
     },
   );
 });

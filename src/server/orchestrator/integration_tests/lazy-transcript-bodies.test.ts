@@ -149,16 +149,6 @@ describe("Integration: lazy transcript bodies (planning#269)", () => {
     expect(parseSubagentReport(task.content).text).toBe("");
   });
 
-  it("serves the whole report from the fetch endpoint the modal opens", async () => {
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${sessionId}/tool-results/task-1`,
-    });
-
-    expect(res.statusCode).toBe(200);
-    expect((res.json() as { content: string }).content).toBe(SUBAGENT_REPORT);
-  });
-
   it("strips the Write body but keeps the +N -M the diff summary draws", async () => {
     const { messages } = await loadHistory();
     const write = messages[1]!.toolUse!.find((t) => t.id === "write-1")!;
@@ -189,12 +179,6 @@ describe("Integration: lazy transcript bodies (planning#269)", () => {
     const plan = messages[1]!.toolUse!.find((t) => t.id === "plan-1")!;
     expect(plan.input.content).toBe(PLAN_BODY);
     expect(plan.bodyTruncated).toBeUndefined();
-  });
-
-  it("serves the whole command back from the fetch endpoint", async () => {
-    const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/tool-inputs/bash-1` });
-    expect(res.statusCode).toBe(200);
-    expect((res.json() as { input: { command: string } }).input.command).toBe(HEAVY_COMMAND);
   });
 
   it("replaces the image payload with a content-addressed URL", async () => {

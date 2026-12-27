@@ -25,7 +25,6 @@ const REMOTE = "https://github.com/o/r.git";
 class ActionsStub extends StubGitHubAuthManager {
   run: Record<string, unknown> | null = null;
   rerunCalls: { runId: number; onlyFailed: boolean }[] = [];
-  rerunResult = { ok: true, status: 201, message: "" };
 
   async listWorkflowRuns(): Promise<unknown[]> {
     return this.run ? [this.run] : [];
@@ -40,7 +39,7 @@ class ActionsStub extends StubGitHubAuthManager {
     opts: { onlyFailed?: boolean } = {},
   ): Promise<{ ok: boolean; status: number; message: string }> {
     this.rerunCalls.push({ runId, onlyFailed: opts.onlyFailed === true });
-    return this.rerunResult;
+    return { ok: true, status: 201, message: "" };
   }
 }
 
@@ -177,16 +176,6 @@ describe("Integration: POST /actions/runs/rerun", () => {
     github.run = null;
     const res = await post({});
     expect(res.statusCode).toBe(404);
-  });
-
-  it("surfaces GitHub's own 403 with the token/run guidance", async () => {
-    github.run = makeRun();
-    github.rerunResult = { ok: false, status: 403, message: "Resource not accessible by personal access token" };
-    const res = await post({});
-    expect(res.statusCode).toBe(403);
-    const error = res.json().error as string;
-    expect(error).toContain("Resource not accessible by personal access token");
-    expect(error).toContain("Actions");
   });
 
   it("401s when GitHub is not connected", async () => {

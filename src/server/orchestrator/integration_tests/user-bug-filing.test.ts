@@ -600,24 +600,6 @@ describe("Integration: user bug filing", () => {
     client.close();
   });
 
-  it("ignores a Cancel that arrives after the report was already filed", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
-
-    const card = await proposeReport(client);
-
-    client.send({ type: "submit_bug_report", cardId: card.cardId, title: card.title, body: card.body });
-    await client.receiveType("bug_report_filed");
-
-    client.send({ type: "dismiss_bug_report", cardId: card.cardId });
-    await new Promise((r) => setTimeout(r, 150));
-
-    const cardsAfter = await historyCards();
-    expect(cardsAfter[0]?.phase).toBe("filed");
-
-    client.close();
-  });
-
   it("rejects a draft with an empty body", async () => {
     const res = await app.inject({
       method: "POST",

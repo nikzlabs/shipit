@@ -67,19 +67,6 @@ describe("Integration: a command invocation reaches the harness alone (docs/299)
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
 
-  it("sends a skill invocation alone, leaving the pending notice for the next turn", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-    sessions.setPendingAgentNotice(client.sessionId, NOTICE);
-
-    client.send({ type: "send_message", text: "/code-review high" });
-    const claude = await waitForClaude(() => lastClaude);
-
-    expect(claude.lastPrompt).toBe("/code-review high");
-    expect(sessions.consumePendingAgentNotice(client.sessionId)).toBe(NOTICE);
-    client.close();
-  });
-
   it("leaves a role's brief untaken by a command turn, and delivers it on the next one", async () => {
     credentialStore.setRole("Reviewer", {
       name: "Reviewer",
@@ -177,9 +164,9 @@ describe("Integration: a command invocation reaches the harness alone (docs/299)
     await client.receive();
     sessions.setPendingAgentNotice(client.sessionId, NOTICE);
 
-    client.send({ type: "send_message", text: "/code-review" });
+    client.send({ type: "send_message", text: "/code-review high" });
     const commandTurn = await waitForClaude(() => lastClaude);
-    expect(commandTurn.lastPrompt).toBe("/code-review");
+    expect(commandTurn.lastPrompt).toBe("/code-review high");
     commandTurn.finish("native-command-thread");
 
     client.send({ type: "send_message", text: "now review the auth module" });
