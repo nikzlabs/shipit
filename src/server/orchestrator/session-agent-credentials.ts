@@ -28,7 +28,7 @@ import {
   writeSessionAccountMarker,
   writeSessionGitConfig,
 } from "./session-credentials-scaffold.js";
-import { abortStagedSpawnHomes, withSpawnHomeStaging } from "./spawn-home-staging.js";
+import { abortStagedSpawnHomes, discardSpawnHome, withSpawnHomeStaging } from "./spawn-home-staging.js";
 import { chownTrustedTree, copyTrustedTree } from "./tree-walk.js";
 import { chownTreeToSessionWorker, identityForTarget } from "./session-worker-uid.js";
 import {
@@ -434,7 +434,8 @@ export async function provisionSubAgentSpawnHome(
 function removeSpawnHome(credentialsRoot: string, sessionId: string, spawnId: string): void {
   try {
     withTreeDir(perSessionCredentialsDir(credentialsRoot, sessionId), SUB_AGENT_HOME_SUBDIR, (dir) => {
-      fs.rmSync(path.join(dir, spawnId), { recursive: true, force: true });
+      const home = path.join(dir, spawnId);
+      if (!discardSpawnHome(credentialsRoot, home)) fs.rmSync(home, { recursive: true, force: true });
     });
   } catch {
     // Retry at the next container create.
@@ -500,7 +501,7 @@ export function removeSubAgentSpawnHomesOf(
   /** Only the homes provisioned from these accounts; every home of the agent when absent. */
   accountIds?: ReadonlySet<string>,
 ): void {
-  abortStagedSpawnHomes(sessionId, subAgentId, accountIds);
+  abortStagedSpawnHomes(subAgentId, { sessionId, accountIds });
   for (const entry of listSpawnHomes(credentialsRoot, sessionId)) {
     const home = subAgentSpawnHomeDir(credentialsRoot, sessionId, entry);
     let provenance: SpawnHomeProvenance | null = null;

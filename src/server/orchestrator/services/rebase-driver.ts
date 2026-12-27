@@ -1393,9 +1393,15 @@ export async function runAutoResolveAttempt(
   if (timedOut) winner = await timeoutPromise;
   settled = true;
   if (timeoutHandle) clearTimeout(timeoutHandle);
-  await handWorkspaceBackToWorker(runner.sessionDir);
-  // Timeout aborts can outlast the flow's restoration. Restore again before draining.
-  await restoreLfsForSync(deps, baseBranch, { report: true });
+  // The flow and the timeout have both ended their leases.
+  const lease = runner.beginPostTurnWork();
+  try {
+    await handWorkspaceBackToWorker(runner.sessionDir);
+    // Timeout aborts can outlast the flow's restoration. Restore again before draining.
+    await restoreLfsForSync(deps, baseBranch, { report: true });
+  } finally {
+    runner.endPostTurnWork(lease);
+  }
   try {
     await deps.drainQueue?.();
   } catch (err) {

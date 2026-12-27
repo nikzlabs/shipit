@@ -446,7 +446,9 @@ in a home of its own.
   with one rename. In the same tick as the rename, the code checks that the
   session still has its directory and that the credentials were not revoked
   during the copy. The catalogue is copied and not left out, because Codex
-  downloads it from GitHub again at each start in a home without it. A copy that
+  downloads it from GitHub again at each start in a home without it. A release
+  takes the home out of the session with a rename to the same directory, and
+  deletes it there off the event loop. A copy or a delete that
   an orchestrator restart cut off is removed at the next start
   (`sweepSpawnHomeStaging`). The OpenCode account projection is a few files and
   is still written in place.

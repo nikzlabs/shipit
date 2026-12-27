@@ -4,8 +4,10 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
+  chownSessionCredentialsTree,
   perSessionCredentialsDir,
   provisionSubAgentSpawnHome,
+  releaseSubAgentSpawnHome,
   removeSessionCredentials,
   removeSubAgentSpawnHomesOf,
   subAgentSpawnHomeDir,
@@ -123,6 +125,28 @@ describe("provisionSubAgentSpawnHome — a large account directory", () => {
     await sweep;
     expect(fs.existsSync(left)).toBe(false);
     expect(homes()).toEqual(["run"]);
+  });
+
+  it("takes a released home out of the session at once, and deletes it", async () => {
+    await provisionSubAgentSpawnHome(root, SESSION, "run", "codex", ACCOUNT);
+    releaseSubAgentSpawnHome(root, SESSION, "run");
+    expect(homes()).toEqual([]);
+    await vi.waitFor(() => { expect(fs.readdirSync(stagingDir())).toEqual([]); });
+  });
+
+  it("is left out when the session's other credentials are handed over", async () => {
+    process.env.SHIPIT_SESSION_WORKER_UID = String((process.getuid?.() ?? 0) + 1);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await provisionSubAgentSpawnHome(root, SESSION, "run", "codex", ACCOUNT);
+      fs.writeFileSync(path.join(sessionDir(), ".claude.json"), "{}");
+      const chown = vi.spyOn(fs, "lchownSync").mockImplementation(() => undefined);
+      chownSessionCredentialsTree(root, SESSION);
+      expect(chown.mock.calls.map(([target]) => target)).toEqual([sessionDir(), path.join(sessionDir(), ".claude.json")]);
+    } finally {
+      delete process.env.SHIPIT_SESSION_WORKER_UID;
+      warn.mockRestore();
+    }
   });
 
   it("has nothing to sweep before the first run", async () => {

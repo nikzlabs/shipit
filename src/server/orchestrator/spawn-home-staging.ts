@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import type { AgentId } from "../shared/types/agent-types.js";
@@ -20,7 +21,7 @@ interface StagedHome extends SpawnHomeOwner {
 const inFlight = new Set<StagedHome>();
 
 /**
- * Runs `fn` with a new directory that no session can reach. `signal` also aborts when the
+ * Runs `fn` with a new directory that no session can reach, and that `fn` moves to its place. `signal` also aborts when the
  * credentials being copied are revoked, so `fn` must check it in the same tick as it publishes.
  */
 export async function withSpawnHomeStaging(
@@ -43,19 +44,50 @@ export async function withSpawnHomeStaging(
     await fsp.mkdir(path.dirname(staged.dir), { recursive: true, mode: 0o700 });
     await fsp.mkdir(staged.dir);
     await fn(staged.dir, signal);
+  } catch (err) {
+    await removeStaged(staged.dir);
+    throw err;
   } finally {
-    await fsp.rm(staged.dir, { recursive: true, force: true }).catch((err: unknown) => {
-      console.warn(`[session-credentials] could not remove ${staged.dir}; the next start does:`, err);
-    });
     inFlight.delete(staged);
   }
 }
 
-/** A home that is still being copied is in no session's directory, so a revocation cannot find it there. */
-export function abortStagedSpawnHomes(sessionId: string, agentId: AgentId, accountIds?: ReadonlySet<string>): void {
+async function removeStaged(dir: string): Promise<void> {
+  try {
+    await fsp.rm(dir, { recursive: true, force: true });
+  } catch (err) {
+    console.warn(`[session-credentials] could not remove ${dir}; the next start does:`, err);
+  }
+}
+
+/**
+ * Takes `home` out of its session at once and deletes it off the event loop. `home` can be a path
+ * bound to a descriptor. False when it could not be moved.
+ */
+export function discardSpawnHome(credentialsRoot: string, home: string): boolean {
+  const dir = path.join(credentialsRoot, STAGING_SUBDIR, randomUUID());
+  try {
+    fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
+    fs.renameSync(home, dir);
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT";
+  }
+  void removeStaged(dir);
+  return true;
+}
+
+/**
+ * A home that is still being copied is in no session's directory, so a revocation cannot find it
+ * there. Without `sessionId` it stops the copies of every session, and of runs that have none.
+ */
+export function abortStagedSpawnHomes(
+  agentId: AgentId,
+  scope: { sessionId?: string; accountIds?: ReadonlySet<string> | undefined },
+): void {
   for (const staged of inFlight) {
-    if (staged.sessionId !== sessionId || staged.agentId !== agentId) continue;
-    if (accountIds && !(staged.accountId !== null && accountIds.has(staged.accountId))) continue;
+    if (staged.agentId !== agentId) continue;
+    if (scope.sessionId !== undefined && staged.sessionId !== scope.sessionId) continue;
+    if (scope.accountIds && !(staged.accountId !== null && scope.accountIds.has(staged.accountId))) continue;
     staged.controller.abort(new Error(`The ${agentId} credentials were removed while they were copied for this run.`));
   }
 }

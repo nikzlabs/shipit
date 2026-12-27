@@ -1768,6 +1768,34 @@ describe("createContainer — cancelled by a concurrent destroy", () => {
     expect(steps).toEqual(["release 172.20.0.9", "stop", "end after 1 removal"]);
   });
 
+  it("stops after the workspace handback, before it removes anything by a shared name", async () => {
+    const daemon = pausableDaemon("cid-new");
+    const deps = lifecycleDeps(daemon.docker);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let destroyed: Promise<void> | undefined;
+    const publish = deps.containers.set.bind(deps.containers);
+    vi.spyOn(deps.containers, "set").mockImplementation((id, record) => {
+      publish(id, record);
+      destroyed = destroyContainer(deps, SESSION, { preserveChildResources: true });
+      return deps.containers;
+    });
+    await expect(createContainer(deps, sessionConfig(SESSION))).rejects.toThrow("after the workspace handback");
+    await destroyed;
+    warn.mockRestore();
+    expect(daemon.removed).toEqual([]);
+    // No sweep of the session's Compose stack: an agent-only restart keeps it.
+    expect(daemon.listFilters).toEqual([]);
+  });
+
+  it("still sweeps when the teardown came before the create had a record", async () => {
+    const daemon = pausableDaemon("cid-new");
+    const deps = lifecycleDeps(daemon.docker);
+    const creating = createContainer(deps, sessionConfig(SESSION));
+    deps.destroyEpochs.set(SESSION, 1);
+    await expect(creating).rejects.toThrow("after the workspace handback");
+    expect(daemon.listFilters).not.toEqual([]);
+  });
+
   it("does not cancel a create that STARTED after the destroy", async () => {
     const daemon = pausableDaemon("cid-new");
     const deps = lifecycleDeps(daemon.docker);

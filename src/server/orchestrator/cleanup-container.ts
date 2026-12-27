@@ -66,10 +66,8 @@ export class CleanupContainerManager implements BackgroundHarnessRunner {
    * this process created on its first failed run.
    */
   private adoptedUnverifiedId: string | null = null;
-  /** Spawns awaiting the worker right now; a replacement waits for zero. */
+  /** Runs that prepare their credentials or await the worker right now; a replacement waits for zero. */
   private inFlightSpawns = 0;
-  /** Runs whose credentials are still being copied; a replacement waits for these too. */
-  private preparingRuns = 0;
   private stopped = false;
   private readonly onContainerExited: (sessionId: string) => void;
   private readonly onHealthMonitorResumed: () => void;
@@ -268,12 +266,8 @@ export class CleanupContainerManager implements BackgroundHarnessRunner {
     if (req.signal?.aborted) {
       return failedRun("The cleanup run was abandoned before it started.", startedAt);
     }
-    this.preparingRuns += 1;
-    let preparing = true;
-    const prepared = (): void => {
-      if (preparing) this.preparingRuns -= 1;
-      preparing = false;
-    };
+    this.inFlightSpawns += 1;
+    let outcome: SubAgentRunResult | undefined;
     try {
       return await withSpawnHome(
         this.deps.credentialsDir,
@@ -282,14 +276,15 @@ export class CleanupContainerManager implements BackgroundHarnessRunner {
         req.accountId,
         req.signal,
         async (spawnId) => {
-          prepared();
-          return this.spawn(sc, spawnId, req, startedAt);
+          outcome = await this.spawn(sc, spawnId, req, startedAt);
+          return outcome;
         },
       );
     } catch (err) {
       return failedRun(getErrorMessage(err), startedAt);
     } finally {
-      prepared();
+      this.inFlightSpawns -= 1;
+      if (outcome) this.noteRunOutcome(sc, outcome);
     }
   }
 
@@ -306,10 +301,8 @@ export class CleanupContainerManager implements BackgroundHarnessRunner {
     // waiting so the spawn home is released only once the CLI has actually gone.
     const onAbort = (): void => { void this.cancelSpawn(sc, spawnId); };
     req.signal?.addEventListener("abort", onAbort, { once: true });
-    this.inFlightSpawns += 1;
-    let outcome: SubAgentRunResult;
     try {
-      outcome = await workerPost(
+      return await workerPost(
         sc.workerUrl,
         "/agent/spawn",
         {
@@ -333,13 +326,10 @@ export class CleanupContainerManager implements BackgroundHarnessRunner {
       ) as SubAgentRunResult;
     } catch (err) {
       await this.forgetIfGone(sc);
-      outcome = failedRun(getErrorMessage(err), startedAt);
+      return failedRun(getErrorMessage(err), startedAt);
     } finally {
       req.signal?.removeEventListener("abort", onAbort);
-      this.inFlightSpawns -= 1;
     }
-    this.noteRunOutcome(sc, outcome);
-    return outcome;
   }
 
   /**
@@ -360,7 +350,7 @@ export class CleanupContainerManager implements BackgroundHarnessRunner {
     // container takes any dictation still running in it, and one request's
     // failure must disturb no other work (req 9). Waiting loses nothing — the
     // id stays provisional until a run succeeds, so the next failure acts.
-    if (this.inFlightSpawns > 0 || this.preparingRuns > 0) return;
+    if (this.inFlightSpawns > 0) return;
     void this.replaceUnverifiedAdoption(sc);
   }
 

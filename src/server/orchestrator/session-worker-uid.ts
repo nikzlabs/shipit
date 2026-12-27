@@ -202,6 +202,15 @@ function spawnSetfacl(dirs: readonly FileHandle[]): Promise<void> {
   });
 }
 
+/** Never throws: a walk that stopped here would leave its other directories open. */
+async function closeDir(dir: FileHandle): Promise<void> {
+  try {
+    await dir.close();
+  } catch (err) {
+    console.warn("[session-worker-uid] could not close a directory:", err);
+  }
+}
+
 /** Gives each added directory the default group ACL, in batches. */
 export class DefaultGroupAclPass {
   private batch: FileHandle[] = [];
@@ -237,7 +246,7 @@ export class DefaultGroupAclPass {
       // Missing setfacl affects every batch; another failure affects only its batch.
       if ((err as NodeJS.ErrnoException).code === "ENOENT") this.toolMissing = true;
     } finally {
-      await Promise.all(dirs.map((dir) => dir.close()));
+      await Promise.all(dirs.map(closeDir));
     }
   }
 }
@@ -297,9 +306,11 @@ export function chownToSessionWorker(targetPath: string): void {
 export function chownTreeToSessionWorker(
   targetPath: string,
   owner: SessionIdentity | null = identityForTarget(targetPath),
+  /** Left out with everything below it. */
+  exclude?: string,
 ): void {
   if (owner === null) return;
-  chownRecursive(targetPath, owner);
+  chownRecursive(targetPath, owner, exclude);
 }
 
 export async function chownWorkspaceGitToSessionWorker(workspaceDir: string, deps?: GitTreeUidDeps): Promise<void> {
@@ -470,7 +481,7 @@ async function handOver(
       return [];
     } finally {
       item.dir.entriesLeft -= 1;
-      if (item.dir.entriesLeft === 0) await item.dir.handle.close();
+      if (item.dir.entriesLeft === 0) await closeDir(item.dir.handle);
     }
   };
 
@@ -491,7 +502,7 @@ async function openEntries(at: string, rel: string, acl: DefaultGroupAclPass | u
     if (acl) await acl.add(await fsp.open(boundTo(handle), O_RDONLY | O_DIRECTORY));
     names = await fsp.readdir(boundTo(handle));
   } finally {
-    if (names.length === 0) await handle.close();
+    if (names.length === 0) await closeDir(handle);
   }
   const dir: OpenDir = { handle, entriesLeft: names.length };
   return names.map((name) => ({ dir, name, rel: rel === "" ? name : `${rel}/${name}` }));
@@ -518,7 +529,8 @@ function warnUnlessGone(what: string, root: string, rel: string, err: unknown): 
   console.warn(`[session-worker-uid] ${what} failed for ${path.join(root, rel)}:`, err);
 }
 
-function chownRecursive(p: string, owner: SessionIdentity): void {
+function chownRecursive(p: string, owner: SessionIdentity, exclude?: string): void {
+  if (p === exclude) return;
   let stat: fs.Stats;
   try {
     stat = fs.lstatSync(p);
@@ -539,7 +551,7 @@ function chownRecursive(p: string, owner: SessionIdentity): void {
       return;
     }
     for (const entry of entries) {
-      chownRecursive(path.join(p, entry), owner);
+      chownRecursive(path.join(p, entry), owner, exclude);
     }
   }
 }

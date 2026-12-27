@@ -927,7 +927,7 @@ export class SessionRunner extends EventEmitter<SessionRunnerEvents> implements 
   private _detectedPorts: number[] = [];
   private _disposed = false;
   pendingCommitLink: { commitHash: string; parentCommitHash: string } | null = null;
-  private _subAgentHandles = new Map<SubAgentRunHandle, AgentId>();
+  private _subAgentHandles = new Map<Pick<SubAgentRunHandle, "cancel">, AgentId>();
   private _lastAnnouncedWork = "[]";
   private _postTurnHold = new PostTurnHold();
   private _turnCommitHold = new PostTurnHold();
@@ -1042,7 +1042,28 @@ export class SessionRunner extends EventEmitter<SessionRunnerEvents> implements 
     if (!factory) {
       return { status: "error", text: "", truncated: false, durationMs: 0, costUsd: 0, error: "Sub-agent factory unavailable" };
     }
-    await req.prepareHome?.();
+    if (!req.prepareHome) return this.runLocalSubAgent(req, factory);
+    // In flight from here until the CLI's own handle takes over: a dispose waits for it or cancels it.
+    const controller = new AbortController();
+    const preparing = { cancel: () => { controller.abort(new Error("The session's runner was disposed.")); } };
+    this._subAgentHandles.set(preparing, req.agentId);
+    this.announceBackgroundWork();
+    try {
+      await req.prepareHome(controller.signal);
+      controller.signal.throwIfAborted();
+      return await this.runLocalSubAgent(req, factory, preparing);
+    } finally {
+      this._subAgentHandles.delete(preparing);
+      this.announceBackgroundWork();
+    }
+  }
+
+  private async runLocalSubAgent(
+    req: SubAgentSpawnRequest,
+    factory: (agentId: AgentId) => AgentProcess,
+    /** The handle that this run's own one replaces. */
+    preparing?: Pick<SubAgentRunHandle, "cancel">,
+  ): Promise<SubAgentRunResult> {
     const agent = factory(req.agentId);
     const runOpts = {
       prompt: req.prompt,
@@ -1058,6 +1079,7 @@ export class SessionRunner extends EventEmitter<SessionRunnerEvents> implements 
     };
     const handle = runAgentToCompletion(agent, runOpts, Date.now());
     this._subAgentHandles.set(handle, req.agentId);
+    if (preparing) this._subAgentHandles.delete(preparing);
     this.announceBackgroundWork();
     const prev = process.env.SHIPIT_AGENT_DEPTH;
     try {

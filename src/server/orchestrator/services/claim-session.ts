@@ -179,6 +179,14 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
     }
   }
 
+  /** Removing a repository deletes its drafts, also one that a claim is refreshing. */
+  function assertStillThere(url: string, sessionId: string): void {
+    if (!deps.repoStore.get(url)) throw new ServiceError(404, "Repository not found");
+    if (!deps.sessionManager.get(sessionId)) {
+      throw new ServiceError(409, "The session was removed while its files were prepared. Start a new one.");
+    }
+  }
+
   function rewarmPool(url: string): void {
     if (deps.warmSessionForRepo) void deps.warmSessionForRepo(url);
   }
@@ -257,6 +265,7 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
             return { sessionId: reusable.id, workspaceDir: reusable.workspaceDir, fetchDurationMs: 0 };
           }
           const fetchDurationMs = await refreshClaimedSession(url, reusable.id, reusable.workspaceDir, forceFetch);
+          assertStillThere(url, reusable.id);
           return { sessionId: reusable.id, workspaceDir: reusable.workspaceDir, fetchDurationMs };
         }
 
@@ -268,6 +277,7 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
             const sessionId = currentRepo.warmSessionId;
             deps.repoStore.setWarmSessionId(url, undefined);
             const fetchDurationMs = await refreshClaimedSession(url, sessionId, warmSession.workspaceDir, forceFetch);
+            assertStillThere(url, sessionId);
             rewarmPool(url);
             return { sessionId, workspaceDir: warmSession.workspaceDir, fetchDurationMs };
           }
@@ -327,8 +337,7 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
           );
           await handWorkspaceBackToWorker(workspaceDir);
 
-          // Removed during the clone: its removal did not see this session.
-          if (!deps.repoStore.get(url)) throw new ServiceError(404, "Repository not found");
+          assertStillThere(url, appSessionId);
 
           deps.sessionManager.setBranch(appSessionId, branchPrefix);
           // Last, because the catch below removes the session but not its chat rows.

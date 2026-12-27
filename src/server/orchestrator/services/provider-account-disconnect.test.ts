@@ -152,6 +152,18 @@ describe("deleteProviderAccount", () => {
     ).toBe("tok-b");
   });
 
+  // Dictation cleanup runs under an id that no session row has.
+  it("stops a copy of the account that is in progress for a run without a session", async () => {
+    const a = connect("A");
+    seedAccount(a.id, "tok-a");
+    const copy = provisionSubAgentSpawnHome(root, "no-session-row", "run", "claude", a.id);
+
+    disconnect(a.id);
+
+    await expect(copy).rejects.toThrow(/credentials were removed/);
+    expect(fs.existsSync(subAgentSpawnHomeDir(root, "no-session-row", "run"))).toBe(false);
+  });
+
   it("refuses while a process on the account is running a turn, naming the session", () => {
     const a = connect("A");
     sessions.track("busy", "busy");

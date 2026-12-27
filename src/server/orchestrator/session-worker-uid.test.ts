@@ -432,6 +432,7 @@ describe("session-worker-uid (docs/150 §7)", () => {
       });
       try {
         await handedOver(() => chownWorktreeToSessionWorker(work));
+        expect(fs.existsSync(work)).toBe(false);
         expect(warn.mock.calls.filter(([line]) => !String(line).includes("default-ACL"))).toEqual([]);
         expect(openInWork()).toEqual([]);
       } finally {
@@ -901,6 +902,21 @@ describe("default group ACLs on the worktree (docs/271 §3)", () => {
       expect(closed()).toBe(600);
       expect(warn).toHaveBeenCalledOnce();
       expect(String(warn.mock.calls[0]?.[0])).toContain("256 of 600");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("does not fail the pass, nor leave other directories open, when one does not close", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const close = vi.fn(async () => undefined);
+    const bad = vi.fn(async () => { throw new Error("EIO"); });
+    try {
+      const pass = new DefaultGroupAclPass(async () => undefined);
+      await pass.add({ close: bad } as unknown as FileHandle);
+      await pass.add({ close } as unknown as FileHandle);
+      await pass.finish();
+      expect(close).toHaveBeenCalledOnce();
     } finally {
       warn.mockRestore();
     }

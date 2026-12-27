@@ -51,15 +51,18 @@ export async function postTurnCommit(
   }
   // Share the install lock: path-scoped staging must not race git add -A.
   return withWorkspaceLock(opts.sessionDir, async () => {
-    if (opts.abortIfStale?.()) {
+    const isStale = (): boolean => {
+      if (!opts.abortIfStale?.()) return false;
       console.warn(
         `[git] abandoning a post-turn commit for ${opts.sessionId ?? "(no session)"}:`
-        + " the runner it belonged to was replaced while it waited for the workspace lock.",
+        + " the runner it belonged to was replaced before the commit could start.",
       );
-      return null;
-    }
+      return true;
+    };
+    if (isStale()) return null;
     // Repair before git drops to the tree owner; post-commit repair would be too late.
     await chownWorkspaceGitToSessionWorker(opts.sessionDir);
+    if (isStale()) return null;
     try {
       return await commitInLock();
     } finally {

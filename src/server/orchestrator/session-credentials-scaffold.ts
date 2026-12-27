@@ -57,7 +57,8 @@ export function perSessionCredentialsRoot(credentialsRoot: string): string {
 // Every orchestrator-side credential writer must hand new files back to the worker.
 export function chownSessionCredentialsTree(credentialsRoot: string, sessionId: string): void {
   const dir = perSessionCredentialsDir(credentialsRoot, sessionId);
-  chownTreeToSessionWorker(dir);
+  // A spawn home can hold thousands of files, and its own provision gives it to the worker.
+  chownTreeToSessionWorker(dir, undefined, path.join(dir, SUB_AGENT_HOME_SUBDIR));
   sealDirMode(dir);
 }
 
