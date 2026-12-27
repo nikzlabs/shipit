@@ -2,9 +2,14 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { gitArgsWithHooksDisabled } from "../shared/git-hooks-args.js";
+import { gitSpawnOverridesForTree } from "../shared/git-tree-uid.js";
 
 function git(dir: string, ...args: string[]): string {
-  return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
+  return execFileSync("git", gitArgsWithHooksDisabled(["-C", dir, ...args]), {
+    encoding: "utf8",
+    ...gitSpawnOverridesForTree(dir),
+  }).trim();
 }
 
 export function makeRepo(files: Record<string, string>): { dir: string; commit: string } {
