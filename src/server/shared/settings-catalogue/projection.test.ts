@@ -239,7 +239,7 @@ describe("every other derived projection", () => {
     for (const value of ["my_api.example.com", "._internal.example.com"]) {
       expect(projectSetting(host, value), value).toEqual({ readable: true, value });
     }
-    for (const value of [`ghp_${"a".repeat(36)}`, `eyj_${"a".repeat(20)}.eyj${"b".repeat(20)}.${"c".repeat(43)}`]) {
+    for (const value of [`ghp_${"a".repeat(36)}`, `ghp_${"a".repeat(36)}.example.com`, `eyj_${"a".repeat(20)}.eyj${"b".repeat(20)}.${"c".repeat(43)}`]) {
       expect(projectSetting(host, value), value).toEqual({ readable: true, value: null });
     }
   });

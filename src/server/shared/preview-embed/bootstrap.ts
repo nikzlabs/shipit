@@ -190,10 +190,10 @@ function installShipItEmbedResolver(): void {
     }
     const observer = new IntersectionObserver((entries) => {
       for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        cancelPending(element);
         // The element may have been pointed elsewhere while it waited.
-        if (element.getAttribute("data-shipit-service") === service) requestStart(service);
+        if (!entry.isIntersecting || pending.get(element) !== observer) continue;
+        cancelPending(element);
+        requestStart(service);
         return;
       }
     });
@@ -202,11 +202,6 @@ function installShipItEmbedResolver(): void {
   };
 
   const rewritten = new WeakMap<Element, string>();
-
-  const leaveService = (element: Element): void => {
-    cancelPending(element);
-    element.removeAttribute("data-shipit-service");
-  };
 
   const isIframe = (element: Element): boolean =>
     element.tagName?.toLowerCase() === "iframe";
@@ -217,12 +212,12 @@ function installShipItEmbedResolver(): void {
     const href = element.getAttribute("src");
     if (!href || !looksLikeScheme(href)) {
       // The observer also reports the address set below, which is still the same embed.
-      if (href !== rewritten.get(element)) leaveService(element);
+      if (href !== rewritten.get(element)) cancelPending(element);
       return;
     }
     const resolved = resolve(href);
     if (!resolved) {
-      leaveService(element);
+      cancelPending(element);
       return;
     }
     element.setAttribute("data-shipit-service", resolved.service);

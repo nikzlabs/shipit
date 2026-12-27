@@ -178,13 +178,14 @@ async function testHttpServer(
       const text = await res.text();
       // Accept SSE-framed or plain JSON responses.
       if (text.trimStart().startsWith("{")) return JSON.parse(text) as JsonRpcResponse;
-      const jsonLine = text
-        .split("\n")
-        .map((l) => l.replace(/^data:\s*/, "").trim())
-        .filter((l) => l.startsWith("{"))
+      // An event can hold its data in several lines.
+      const data = text
+        .split(/\r?\n\r?\n/)
+        .map((event) => event.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => l.slice(5)).join("\n").trim())
+        .filter((d) => d.startsWith("{"))
         .pop();
-      if (!jsonLine) throw new Error("Empty response from MCP server");
-      return JSON.parse(jsonLine) as JsonRpcResponse;
+      if (!data) throw new Error("Empty response from MCP server");
+      return JSON.parse(data) as JsonRpcResponse;
     };
 
     const initRes = await post({

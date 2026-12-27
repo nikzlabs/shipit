@@ -76,6 +76,20 @@ describe("parsePrBodyIssueRefs", () => {
     expect(parsePrBodyIssueRefs(body).closes.map((r) => r.identifier)).toEqual(["SHI-43"]);
   });
 
+  it("reads the address of a link whose label is no pointer, and no pointer from a pattern in code", () => {
+    expect(parsePrBodyIssueRefs("Closes [#43](https://github.com/acme/app/issues/43)").closes[0]?.identifier).toBe("acme/app#43");
+    for (const pattern of ["`planning#12*`", "(`planning#12*`)", "**`planning#12*`**", "`[planning#12](url)`", '"planning#12*"']) {
+      expect(parsePrBodyIssueRefs(`Fixes ${pattern} matching`).closes, pattern).toEqual([]);
+    }
+    expect(parsePrBodyIssueRefs("Fixes **`planning#12`**.").closes[0]?.identifier).toBe("planning#12");
+    expect(parsePrBodyIssueRefs("Closes [ticket](https://github.com/acme/app/issues/12x)").closes).toEqual([]);
+  });
+
+  it.each(["**What this fixes**\n\nCloses SHI-43", "**Issues resolved:** Fixes SHI-43"])(
+    "reads the pointer after a heading that ends with a keyword: %j", (body) => {
+      expect(parsePrBodyIssueRefs(body).closes.map((r) => r.identifier)).toEqual(["SHI-43"]);
+    });
+
   it("tolerates a colon after the keyword", () => {
     expect(parsePrBodyIssueRefs("Closes: SHI-43").closes[0]?.identifier).toBe("SHI-43");
   });

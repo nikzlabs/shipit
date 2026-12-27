@@ -1,3 +1,4 @@
+import { redactCredentials } from "../credential-redaction.js";
 import {
   joinRendered,
   renderAddress,
@@ -190,7 +191,8 @@ const UNDERSCORE_HOST_ENTRY = /^\.?(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)
 export function hostEntryProjection(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const entry = raw.trim().toLowerCase();
-  return HOST_ENTRY.test(entry) || UNDERSCORE_HOST_ENTRY.test(entry) ? entry : null;
+  if (HOST_ENTRY.test(entry)) return entry;
+  return UNDERSCORE_HOST_ENTRY.test(entry) && redactCredentials(raw).redactedCount === 0 ? entry : null;
 }
 
 /**

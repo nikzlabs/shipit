@@ -144,6 +144,8 @@ export class OAuthBridge {
       });
       try {
         await Promise.race([handshake(), deadline]);
+        // stop() ran meanwhile.
+        if (this.upstream !== gone) throw new Error("the MCP connection is not open");
       } catch (err) {
         await transport.close().catch(() => undefined);
         throw err;

@@ -178,6 +178,8 @@ describe("embed start requests", () => {
     })()`);
 
     expect(state().posted).toEqual([]);
+    run('window.__stale = window.__watcherFor(document.getElementById("f"))');
+    expect(state().staleDisconnected).toBe(false);
   });
 
   it("asks for nothing when the address never resolved", async () => {

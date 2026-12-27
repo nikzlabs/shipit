@@ -63,11 +63,11 @@ export class Opencode2Account {
       } finally {
         fs.rmSync(file, { force: true });
       }
-      // Recorded before the switch, so a later turn can remove it when the switch fails.
-      const stale = state.stale.filter((old) => old !== id);
-      this.writeState({ ...state, stale: [...stale, id] });
+      const stale = [...state.stale, ...(state.id ? [state.id] : [])].filter((old) => old !== id);
+      // A failed switch leaves it unknown which one is active: record both, and neither as active.
+      this.writeState({ stale: [...stale, id] });
       await this.auth(["switch", INTEGRATION, id]);
-      await this.retire({ id, stale: state.id ? [...stale, state.id] : stale });
+      await this.retire({ id, stale });
     });
   }
 
