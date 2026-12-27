@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { ResolvedChildMessageError, sendChildMessage } from "./child-sessions.js";
+import { sendChildMessage } from "./child-sessions.js";
 import type { SessionManager } from "../sessions.js";
 import type { SessionRunnerRegistry } from "../session-runner.js";
 import type { SessionInfo } from "../../shared/types.js";
@@ -35,15 +35,32 @@ const CHILD: Partial<SessionInfo> = {
 };
 
 describe("sendChildMessage — which child may get a message (docs/233-child-session-report)", () => {
-  it("rejects a resolved child before it stores a message for it", async () => {
+  it("delivers to a resolved child: its PR merged after its last turn", async () => {
     const inbox = stubInbox();
 
-    await expect(sendChildMessage(
+    const result = await sendChildMessage(
       { ...inbox.deps, sessionManager: stubSessionManager({ ...CHILD, mergedAt: "2026-08-14 11:00:00" }) },
       "parent-1",
       "child-1",
+      "start the second PR",
+    );
+
+    expect(result.told).toBe("started");
+    expect(inbox.post).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["archived", { archived: true }],
+    ["archived by the user", { userArchived: true }],
+  ])("rejects a child that is %s before it stores a message for it", async (_label, over) => {
+    const inbox = stubInbox();
+
+    await expect(sendChildMessage(
+      { ...inbox.deps, sessionManager: stubSessionManager({ ...CHILD, ...over }) },
+      "parent-1",
+      "child-1",
       "keep going",
-    )).rejects.toBeInstanceOf(ResolvedChildMessageError);
+    )).rejects.toMatchObject({ statusCode: 400, message: "Child session is archived" });
 
     expect(inbox.post).not.toHaveBeenCalled();
   });
@@ -66,7 +83,7 @@ describe("sendChildMessage — which child may get a message (docs/233-child-ses
   });
 
   // docs/298 — a blocked checkout is unfinished work, and instructing the child
-  // to repair it is the repair path. The same predicate undemotes it in the sidebar.
+  // to repair it is the repair path.
   it("delivers to a merged child whose workspace is blocked", async () => {
     const inbox = stubInbox();
 

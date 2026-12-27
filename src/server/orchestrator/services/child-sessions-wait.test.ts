@@ -391,7 +391,7 @@ describe("registerMergeWatch — a resolved child (docs/196-session-notify-on-me
     expect(error).toBeInstanceOf(ResolvedChildWatchError);
     expect((error as ServiceError).statusCode).toBe(409);
     expect((error as Error).message).toContain("#12, merged");
-    expect((error as Error).message).toContain("propose_session_message");
+    expect((error as Error).message).toContain("shipit session message");
     expect(sessionManager.getMergeWatch(CHILD)).toEqual(delivered);
     expect(sessionManager.armedChildWatches(PARENT)).toEqual([]);
   });

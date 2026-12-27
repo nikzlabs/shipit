@@ -22,7 +22,7 @@
 - [x] Independent design reviews addressed
 - [x] Single shared resolved-session classifier + client/server consumer migration + tests
 - [x] Every turn start updates `lastUsedAt`, including abnormal-exit coverage
-- [x] Direct parent-message resolved-child guard + service tests
+- [x] ~~Direct parent-message resolved-child guard + service tests~~ — removed 2026-12-27: a parent reaches every non-archived child (req 1)
 - [x] ~~Cohort resolved-sibling skip result + service tests~~ — superseded by parent-only reports
 - [x] Agent-facing docs updated for resolved-child command outcomes and `whoami` visibility
 - [x] Independent implementation review findings addressed

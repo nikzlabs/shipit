@@ -981,8 +981,7 @@ describe("shipit session view", () => {
     expect(out.stdout).not.toContain("resolved:");
   });
 
-  // nikzlabs/shipit#3316 — the state `shipit session message` refuses on, with its way out.
-  it("marks a resolved child and names the card that reaches it", async () => {
+  it("marks a resolved child", async () => {
     const { run } = makeRunner();
     const out = await run(
       ["session", "view", "ses_a"],
@@ -995,7 +994,7 @@ describe("shipit session view", () => {
     );
     expect(out.exitCode).toBe(0);
     expect(out.stdout).toContain("resolved:   yes");
-    expect(out.stdout).toContain("propose_session_message");
+    expect(out.stdout).not.toContain("propose_session_message");
   });
 
   it("--json prints just the child object", async () => {
@@ -1211,32 +1210,6 @@ describe("shipit session message", () => {
     );
     expect(out.exitCode).toBe(0);
     expect(JSON.parse(out.stdout)).toEqual({ queuePosition: 1, enqueued: true });
-  });
-
-  it("prints the resolved-child rejection and preserves its JSON body", async () => {
-    const response = {
-      status: 409,
-      body: {
-        error: "Child A is resolved; no message, card, or wake turn was sent.",
-        sessionId: "ses_a",
-        title: "Child A",
-        reason: "resolved",
-        delivered: false,
-      },
-    };
-    const { run } = makeRunner();
-    const human = await run(["session", "message", "ses_a", "-m", "Hi"], {
-      "POST /agent-ops/session/message/ses_a": response,
-    });
-    expect(human.exitCode).toBe(1);
-    expect(human.stderr).toContain("no message, card, or wake turn was sent");
-
-    const { run: runJson } = makeRunner();
-    const json = await runJson(["session", "message", "ses_a", "-m", "Hi", "--json"], {
-      "POST /agent-ops/session/message/ses_a": response,
-    });
-    expect(json.exitCode).toBe(1);
-    expect(JSON.parse(json.stdout)).toEqual(response.body);
   });
 
   it("replaces a 404 with the not-a-direct-child refusal and the way out", async () => {

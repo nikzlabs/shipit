@@ -546,8 +546,11 @@ the delivery*, above).
   ended, and the new watch skips the PR already reported (req 3, req 4).
 - **Armed on a resolved child with nothing left to report** (req 5) →
   `registerMergeWatch` throws `ResolvedChildWatchError` (409) and writes
-  nothing. "Resolved" is `isChildResolved`, the rule that also refuses
-  `shipit session message`; "nothing left" is `hasPrToReport`, which mirrors
+  nothing. "Resolved" is `isChildResolved`, which also sets `resolved` in
+  `shipit session view` (it no longer refuses `shipit session message`, which
+  reaches every child that is not archived: docs/233-child-session-report req 1).
+  The refusal points to `shipit session message` as the way to give the child
+  more work. "Nothing left" is `hasPrToReport`, which mirrors
   `MergeWatchManager.unreportedPrFor`: no PR kept for this arm, no previous
   merge newer than the reported PR, and no ended PR snapshot other than the
   reported one. An arm that has one is not refused, because the register-time

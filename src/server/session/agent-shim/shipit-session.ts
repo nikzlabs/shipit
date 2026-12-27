@@ -587,7 +587,7 @@ export async function handleSessionView(args: string[], deps: RunDeps): Promise<
     `spawned-at: ${asString(child.spawnedAt)}`,
   ];
   if (child.resolved === true) {
-    lines.push("resolved:   yes — `shipit session message` refuses it; reach it with `propose_session_message`");
+    lines.push("resolved:   yes");
   }
   if (child.agent) {
     lines.push(`agent:      ${asString(child.agent)}`);
@@ -646,14 +646,6 @@ export async function handleSessionMessage(args: string[], deps: RunDeps): Promi
   );
   if (res.status === 404) {
     fail(deps.io, `${CHILD_NOT_FOUND}\n${WHOAMI_HINT}`, 1);
-  }
-  if (res.status === 409 && res.body.reason === "resolved") {
-    if (parsed.booleans.has("json")) {
-      deps.io.stdout(`${JSON.stringify(res.body)}\n`);
-      deps.io.exit(1);
-      return;
-    }
-    fail(deps.io, asString(res.body.error), 1);
   }
   if (res.status < 200 || res.status >= 300) {
     fail(deps.io, formatError(res, "Failed to send message to spawned session"), 1);

@@ -276,16 +276,16 @@ broken session lands near the bottom of the active list rather than the top.
 That is the existing rule; `useSessionGrouping`'s header comment rejects an
 urgency sort because it re-orders rows under the user's cursor.
 
-**`isResolvedForGrouping` has a fourth caller, and the change reaches it
-deliberately:** `sendChildMessage` (`services/child-sessions.ts`) throws
-`ResolvedChildMessageError` when a parent messages a resolved child. A parent can
-now message a child whose workspace is blocked. That is the intent — a child with
-an unresolved rebase is precisely one a parent instructs to repair itself, and it
-is not finished. A second grouping-only predicate was rejected twice over:
-near-identical copies are how these exemptions drifted apart in the first place,
-and `docs/233-child-session-report req 5` makes the sharing a *requirement* —
-"the shared resolved-session classification controls eligibility" — so a
-grouping-only fork would have put this file in breach of it.
+**`isResolvedForGrouping` had a fourth caller, and the change reached it
+deliberately:** `sendChildMessage` (`services/child-sessions.ts`) refused a
+parent's message to a resolved child, so a blocked-workspace child, which is not
+finished, became one a parent could instruct to repair itself. A second
+grouping-only predicate was rejected: near-identical copies are how these
+exemptions drifted apart in the first place. Since 2026-12-27 `sendChildMessage`
+no longer asks the question at all — every child that is not archived is
+reachable (docs/233-child-session-report req 1) — so a blocked child is reachable
+regardless; the predicate still drives `shipit session view`'s `resolved`, the
+merge watch and the spawn cap.
 
 `computeAttentionReason` gains `workspaceBlockKind`, placed:
 
