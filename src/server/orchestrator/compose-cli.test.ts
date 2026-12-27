@@ -166,8 +166,6 @@ describe("ComposeCli.killStaleContainers — egress sidecar keep-list (planning#
     await cli.killStaleContainers();
 
     expect(removed).toEqual(["stale-web"]);
-    expect(removed).not.toContain("res-1");
-    expect(removed).not.toContain("proxy-1");
   });
 
   it("is a no-op when the session has no stale containers at all", async () => {
@@ -208,8 +206,6 @@ describe("ComposeCli.killStaleContainers — egress sidecar keep-list (planning#
     await cli.killStaleContainers();
 
     expect(removed).toEqual(["stale-web"]);
-    expect(removed).not.toContain("res-1");
-    expect(removed).not.toContain("proxy-1");
   });
 });
 
@@ -394,7 +390,7 @@ describe("ComposeCli — container-topology bracket", () => {
     tmp = undefined;
   });
 
-  function makeCli(bracketed: boolean) {
+  function makeCli() {
     let open = 0;
     const openWhileRunning: number[] = [];
     const runner: ComposeRunner = async () => { openWhileRunning.push(open); };
@@ -406,13 +402,13 @@ describe("ComposeCli — container-topology bracket", () => {
       confined: confinedVia(runner),
       composeQuery: vi.fn(async () => ""),
       composeRunner: runner,
-      ...(bracketed ? { onTopologyChange: () => { open++; return () => { open--; }; } } : {}),
+      onTopologyChange: () => { open++; return () => { open--; }; },
     });
     return { cli, openWhileRunning, open: () => open };
   }
 
   it("holds a bracket open across each `up`", async () => {
-    const { cli, openWhileRunning, open } = makeCli(true);
+    const { cli, openWhileRunning, open } = makeCli();
 
     await cli.up(["web"], START);
     await cli.up(["db"], START);
@@ -422,7 +418,7 @@ describe("ComposeCli — container-topology bracket", () => {
   });
 
   it("does not bracket `stop` or `down`", async () => {
-    const { cli, openWhileRunning } = makeCli(true);
+    const { cli, openWhileRunning } = makeCli();
 
     await cli.stopFrom("dev", START.model);
     await cli.downModelFree({ removeVolumes: false });
@@ -466,12 +462,6 @@ describe("ComposeCli — container-topology bracket", () => {
 
     await expect(cli.up([], START)).rejects.toThrow(/compose exploded/);
     expect(open).toBe(0);
-  });
-
-  it("runs unbracketed when no manager supplied one", async () => {
-    const { cli, openWhileRunning } = makeCli(false);
-    await expect(cli.up(["web"], START)).resolves.toBeUndefined();
-    expect(openWhileRunning).toEqual([0]);
   });
 });
 
@@ -897,13 +887,10 @@ echo "ERROR: failed to solve: process did not complete successfully" >&2
 exit 17
 `);
 
-    await expect(runStop()).rejects.toThrow(/exit 17/);
-    await expect(runStop()).rejects.toThrow(
-      /failed to solve: process did not complete successfully/,
-    );
-
-    const err = await runStop().catch((e: unknown) => e);
-    expect((err as Error).message.length).toBeLessThan(10_000);
+    const err = await runStop().catch((e: unknown) => e) as Error;
+    expect(err.message).toMatch(/exit 17/);
+    expect(err.message).toMatch(/failed to solve: process did not complete successfully/);
+    expect(err.message.length).toBeLessThan(10_000);
   });
 
   it("hands the docker child a minimal environment, not the orchestrator's", async () => {

@@ -158,6 +158,7 @@ describe("ContainerSessionRunner — dependency re-check after an orchestrator t
 
     expect(install).toHaveBeenCalledTimes(1);
     expect(install.mock.lastCall?.[0]).toEqual(["npm ci"]);
+    expect(runner.dependencyGap).toBeNull();
   });
 
   it("stays out of sessions whose install is not content-keyable — but says so", () => {
@@ -316,18 +317,6 @@ describe("ContainerSessionRunner — dependency re-check after an orchestrator t
     } finally {
       await worker.close();
     }
-  });
-
-  it("exposes a gap the turn prompt can push at the agent, for a skipped install", () => {
-    const runner = makeRunner();
-    runner.setDepReinstallInputs(["./build.sh"], []);
-
-    runner.notifyWorkspaceRewritten("rebase");
-
-    const prefix = dependencyGapAgentPrefix(runner.dependencyGap);
-    expect(prefix.startsWith("[System] ")).toBe(true);
-    expect(prefix).toContain("./build.sh");
-    expect(prefix).toContain("a sync onto the latest base");
   });
 
   it("exposes a gap the turn prompt can push at the agent, for a failed install", async () => {

@@ -100,7 +100,6 @@ describe("createContainer — the GPU", () => {
     expect(created).toHaveLength(1);
     // Spelled out, so a change to the shared constant cannot pass by changing both sides.
     expect(requested(created[0])).toEqual([{ Driver: "", Count: -1, Capabilities: [["gpu"]] }]);
-    expect(requested(created[0])).toEqual([GPU_DEVICE_REQUEST]);
     expect(env(created[0])).toContain("SHIPIT_GPU=granted");
     expect(sc.gpu).toEqual({ state: "granted" });
     expect(sc.id).toBe("cid-1");

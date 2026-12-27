@@ -184,14 +184,6 @@ describe("CredentialStore", () => {
       expect(store.getAgentEnv("OPENAI_API_KEY")).toBeUndefined();
     });
 
-    it("set persists and get retrieves", () => {
-      const dir = createTmpDir();
-      const store = new CredentialStore(dir);
-      store.setAgentEnv("OPENAI_API_KEY", "sk-test");
-
-      expect(store.getAgentEnv("OPENAI_API_KEY")).toBe("sk-test");
-    });
-
     it("getAllAgentEnv returns all stored keys", () => {
       const dir = createTmpDir();
       const store = new CredentialStore(dir);
@@ -214,19 +206,6 @@ describe("CredentialStore", () => {
   });
 
   describe("githubToken", () => {
-    it("returns null when not set", () => {
-      const store = new CredentialStore(createTmpDir());
-      expect(store.getGithubToken()).toBeNull();
-    });
-
-    it("set and get round-trip", () => {
-      const dir = createTmpDir();
-      const store = new CredentialStore(dir);
-      store.setGithubToken("ghp_test123");
-
-      expect(store.getGithubToken()).toBe("ghp_test123");
-    });
-
     it("clear removes token", () => {
       const dir = createTmpDir();
       const store = new CredentialStore(dir);

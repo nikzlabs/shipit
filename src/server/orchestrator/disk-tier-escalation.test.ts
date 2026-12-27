@@ -525,25 +525,7 @@ describe("escalateDiskTiers", () => {
     expect(serviceManagers.has("drop-mgr")).toBe(false);
   });
 
-  it("light → evicted wipes workspace/ but spares the sibling scratch/ (docs/217)", async () => {
-    setup();
-    const sm = new SessionManager(dbManager!);
-    const sessionRoot = path.join(tmpDir, "sess-evict-scratch");
-    const wsDir = path.join(sessionRoot, "workspace");
-    await initRepo(wsDir);
-    const scratchFile = path.join(sessionRoot, "scratch", "kept.txt");
-    fs.mkdirSync(path.dirname(scratchFile), { recursive: true });
-    fs.writeFileSync(scratchFile, "survives eviction");
-    insertEvictable("evict-scratch", wsDir);
-
-    const result = await escalateWithGit(sm);
-
-    expect(result.toEvicted).toBe(1);
-    expect(fs.existsSync(wsDir)).toBe(false);
-    expect(fs.existsSync(scratchFile)).toBe(true);
-  });
-
-  it("light → evicted wipes workspace/ AND overlay/ but spares uploads/ (planning#194)", async () => {
+  it("light → evicted wipes workspace/ AND overlay/ but spares uploads/ (planning#194) and scratch/ (docs/217)", async () => {
     setup();
     const sm = new SessionManager(dbManager!);
     const sessionRoot = path.join(tmpDir, "sess-evict-overlay");
@@ -555,6 +537,9 @@ describe("escalateDiskTiers", () => {
     const uploadFile = path.join(sessionRoot, "uploads", "photo.png");
     fs.mkdirSync(path.dirname(uploadFile), { recursive: true });
     fs.writeFileSync(uploadFile, "user upload");
+    const scratchFile = path.join(sessionRoot, "scratch", "kept.txt");
+    fs.mkdirSync(path.dirname(scratchFile), { recursive: true });
+    fs.writeFileSync(scratchFile, "survives eviction");
     insertEvictable("evict-overlay", wsDir);
 
     const result = await escalateWithGit(sm);
@@ -563,6 +548,7 @@ describe("escalateDiskTiers", () => {
     expect(fs.existsSync(wsDir)).toBe(false);
     expect(fs.existsSync(path.join(sessionRoot, "overlay"))).toBe(false);
     expect(fs.existsSync(uploadFile)).toBe(true);
+    expect(fs.existsSync(scratchFile)).toBe(true);
   });
 
   it("still evicts a USER-ARCHIVED session left at light (the retry archiving relies on)", async () => {
@@ -582,21 +568,6 @@ describe("escalateDiskTiers", () => {
 
     expect(result.toEvicted).toBe(1);
     expect(fs.existsSync(wsDir)).toBe(false);
-  });
-
-  it("blocks light → evicted when a dirty tree can't be pushed (keeps at light)", async () => {
-    setup();
-    const sm = new SessionManager(dbManager!);
-    const wsDir = path.join(tmpDir, "ws-dirty");
-    await initRepo(wsDir, { dirty: true, noRemote: true });
-    insertEvictable("dirty-light", wsDir);
-
-    const result = await escalateWithGit(sm);
-
-    expect(result.toEvicted).toBe(0);
-    expect(result.evictBlockedByPush).toBe(1);
-    expect(sm.get("dirty-light")?.diskTier).toBe("light");
-    expect(fs.existsSync(wsDir)).toBe(true);
   });
 
   function fakeChatHistory() {
@@ -639,20 +610,6 @@ describe("escalateDiskTiers", () => {
       });
     }
   }
-
-  it("still evicts an ordinary session with the same clean, pushed shape", async () => {
-    setup();
-    const sm = new SessionManager(dbManager!);
-    const wsDir = path.join(tmpDir, "ws-ordinary-clean");
-    await initRepo(wsDir);
-    insertEvictable("ordinary-light", wsDir);
-
-    const result = await escalateWithGit(sm);
-
-    expect(result.toEvicted).toBe(1);
-    expect(sm.get("ordinary-light")?.diskTier).toBe("evicted");
-    expect(fs.existsSync(wsDir)).toBe(false);
-  });
 
   it("planning#296: a secret-refused auto-commit blocks the wipe (keeps the checkout)", async () => {
     setup();

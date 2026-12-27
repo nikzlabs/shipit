@@ -126,12 +126,6 @@ describe("shipit_docker_build_with_retry", () => {
     expect(calls()).toBe(1);
   });
 
-  it("does not retry a DNS failure on a full disk", () => {
-    fakeDocker(`${APT_DNS_FAILURE}\nfailed to solve: write /var/lib/docker/tmp/x: no space left on device`);
-    expect(runHelper().status).not.toBe(0);
-    expect(calls()).toBe(1);
-  });
-
   it("does not retry a deterministic build failure, and preserves its exit status", () => {
     fakeDocker("npm ERR! code E404\nnpm ERR! notarget No matching version found", { exitCode: 17 });
     expect(runHelper().status).toBe(17);
@@ -156,6 +150,7 @@ describe("shipit_docker_build_with_retry", () => {
     fakeDocker(
       [
         "failed to do request: Head https://ghcr.io/v2/...: net/http: TLS handshake timeout",
+        APT_DNS_FAILURE,
         "failed to solve: write /var/lib/docker/tmp/x: no space left on device",
       ].join("\n"),
     );

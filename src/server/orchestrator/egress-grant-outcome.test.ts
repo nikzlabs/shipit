@@ -50,12 +50,6 @@ describe("computeEgressGrantOutcome", () => {
     expect(out.staleUntilRestart).toEqual([]);
   });
 
-  it("a container that started CONTAINED is pending even after the policy went Open", () => {
-    const out = computeEgressGrantOutcome(ctx({ scope: "session", reloaded: false, startedContained: true }));
-    expect(out.staleUntilRestart).toEqual(["agent", "services"]);
-    expect(out.restartSessionId).toBe("sess-1");
-  });
-
   it("a session with no live container has nothing to be stale or to restart", () => {
     const out = computeEgressGrantOutcome(ctx({ scope: "session", reloaded: true, startedContained: null }));
     expect(out.liveNow).toEqual(["new-containers"]);

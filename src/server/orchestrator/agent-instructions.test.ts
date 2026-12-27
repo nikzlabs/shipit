@@ -8,26 +8,6 @@ import { operationsFor } from "./services/settings-operations.js";
 import { ADVERTISED_STATUS_LEN, MAX_STATUS_LEN } from "../shared/session-status-validation.js";
 
 describe("buildAgentSystemInstructions", () => {
-  it("every variant is a precomputed constant — same reference each call (cache stability)", () => {
-    const variants: AgentSystemInstructionOptions[] = [
-      {},
-      { agentId: "claude" },
-      { agentId: "codex" },
-      { isOps: true },
-      { agentId: "claude", isOps: true },
-      { agentId: "codex", isOps: true },
-      { isOps: false },
-    ];
-    for (const opts of variants) {
-      expect(buildAgentSystemInstructions(opts)).toBe(
-        buildAgentSystemInstructions(opts),
-      );
-    }
-    expect(buildAgentSystemInstructions({ isOps: false })).toBe(
-      buildAgentSystemInstructions(),
-    );
-  });
-
   it("renders every variant with the .md fragments loaded and no unresolved tokens", () => {
     const variants: AgentSystemInstructionOptions[] = [
       {},
@@ -45,13 +25,19 @@ describe("buildAgentSystemInstructions", () => {
     }
   });
 
-  it("composes a distinct variant per agentId, and omits per-agent guidance when none is given", () => {
-    const none = buildAgentSystemInstructions();
-    const claude = buildAgentSystemInstructions({ agentId: "claude" });
-    const codex = buildAgentSystemInstructions({ agentId: "codex" });
-    expect(claude).not.toBe(none);
-    expect(codex).not.toBe(none);
-    expect(claude).not.toBe(codex);
+  it("renders a distinct variant per agent, mode and status card, the same on every lookup", () => {
+    const rendered: string[] = [];
+    for (const agentId of [undefined, "claude", "codex", "opencode", "opencode2", "grok", "antigravity"] as const) {
+      for (const mode of [{}, { isOps: true }, { isSandbox: true }]) {
+        for (const sessionStatusCard of [false, true]) {
+          const opts = { agentId, ...mode, sessionStatusCard };
+          const out = buildAgentSystemInstructions(opts);
+          expect(buildAgentSystemInstructions(opts)).toBe(out);
+          rendered.push(out);
+        }
+      }
+    }
+    expect(new Set(rendered).size).toBe(rendered.length);
   });
 
   it("tells Codex, but not Claude, to execute clearly implied in-scope actions", () => {
@@ -94,17 +80,9 @@ describe("buildAgentSystemInstructions", () => {
     expect(buildAgentSystemInstructions({ isSandbox: false })).toBe(
       buildAgentSystemInstructions(),
     );
-  });
-
-  it("ops, sandbox, and the default are three distinct precomputed variants", () => {
-    const std = buildAgentSystemInstructions();
-    const ops = buildAgentSystemInstructions({ isOps: true });
-    const sandbox = buildAgentSystemInstructions({ isSandbox: true });
-    expect(ops).not.toBe(std);
-    expect(sandbox).not.toBe(std);
-    expect(sandbox).not.toBe(ops);
-    expect(buildAgentSystemInstructions({ isOps: true })).toBe(ops);
-    expect(buildAgentSystemInstructions({ isSandbox: true })).toBe(sandbox);
+    expect(buildAgentSystemInstructions({ sessionStatusCard: false })).toBe(
+      buildAgentSystemInstructions(),
+    );
   });
 
   it("ops wins when both ops and sandbox flags are set (mutually exclusive at the source)", () => {
@@ -212,15 +190,6 @@ describe("buildAgentSystemInstructions", () => {
     expect(sessionStatus).not.toContain(String(MAX_STATUS_LEN));
   });
 
-  it("makes the flag-off variant the default, and keeps each variant distinct", () => {
-    expect(buildAgentSystemInstructions({ sessionStatusCard: false })).toBe(
-      buildAgentSystemInstructions(),
-    );
-    const on = buildAgentSystemInstructions({ agentId: "claude", sessionStatusCard: true });
-    expect(buildAgentSystemInstructions({ agentId: "claude", sessionStatusCard: true })).toBe(on);
-    expect(on).not.toBe(buildAgentSystemInstructions({ agentId: "claude" }));
-  });
-
   // Structural guard only: it cannot tell whether the surrounding prose still agrees.
   it("names the settings write path in every variant, and only proposals a card can make", () => {
     const kindOf = { "=": "set", " --add": "add", " --remove": "remove" } as const;
@@ -239,13 +208,5 @@ describe("buildAgentSystemInstructions", () => {
         }
       }
     }
-  });
-
-  it("composes each overlay with the per-agent axis into a distinct variant", () => {
-    const opsClaude = buildAgentSystemInstructions({ agentId: "claude", isOps: true });
-    const sandboxClaude = buildAgentSystemInstructions({ agentId: "claude", isSandbox: true });
-    expect(opsClaude).not.toBe(buildAgentSystemInstructions({ isOps: true }));
-    expect(sandboxClaude).not.toBe(buildAgentSystemInstructions({ isSandbox: true }));
-    expect(opsClaude).not.toBe(sandboxClaude);
   });
 });

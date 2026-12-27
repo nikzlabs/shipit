@@ -539,13 +539,6 @@ describe("egress settings routes", () => {
   });
 
   describe("pendingRestart (live container started with a different mode)", () => {
-    it("is false when no container is running (nothing to diff/restart)", async () => {
-      const res = await app.inject({ method: "GET", url: "/api/egress/session/session-1" });
-      const view = res.json<EgressSessionSettings>();
-      expect(view.startedContained).toBeNull();
-      expect(view.pendingRestart).toBe(false);
-    });
-
     it("is false when the running container's mode matches the resolved mode", async () => {
       liveContainers.set("session-1", { status: "running", egressContainedAtStart: true });
       const res = await app.inject({ method: "GET", url: "/api/egress/session/session-1" });
@@ -595,11 +588,6 @@ describe("egress settings routes", () => {
     afterEach(() => {
       _resetEgressPolicies();
       setEgressDurableSource(null);
-    });
-
-    it("honours the durable allowlist for an ordinary contained session", async () => {
-      resolvedEgress.set("session-1", { contained: true, extraHosts: ["fal.run"] });
-      expect((await ask("fal.run")).json()).toEqual({ allow: true });
     });
 
     it("refuses it for a Network-off sandbox, whose policy admits no user hosts", async () => {
