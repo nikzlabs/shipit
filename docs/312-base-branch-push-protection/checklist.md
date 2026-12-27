@@ -36,3 +36,4 @@
 - [x] Third independent review, and its confirmed findings fixed
 - [x] Move the one eviction fixture that actually pushes off `branch: "main"`
 - [x] Refuse to force-push a branch that is neither recorded for the session nor published by its clone
+- [x] Refuse ShipIt's own ordinary pushes of new commits to such a branch, with a chat notice

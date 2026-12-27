@@ -14,6 +14,7 @@ function makeGit(over: Partial<Record<keyof GitManager, unknown>> = {}): GitMana
     push: vi.fn(async () => "pushed"),
     forcePush: vi.fn(async () => "force pushed"),
     remoteBranchMadeElsewhere: vi.fn(async () => false),
+    isAncestor: vi.fn(async () => false),
     listRemoteBranches: vi.fn(async () => ["main", "release/v2"]),
     getDefaultBranch: vi.fn(async () => "main"),
     fetchBranch: vi.fn(async () => {}),
@@ -60,16 +61,16 @@ describe("quickCreatePr (docs/202 re-arm overrides)", () => {
     expect(result.number).toBe(99);
   });
 
-  it("does not force-push a branch that the remote had before the session", async () => {
+  it("does not push new commits to a branch that the remote had before the session", async () => {
     const git = makeGit({ remoteBranchMadeElsewhere: vi.fn(async () => true) });
 
-    await quickCreatePr(
+    await expect(quickCreatePr(
       git, makeGitHub(), chatHistory, generateText,
       "s1", "Title", "/ws/s1", REMOTE,
       { baseBranch: "release/v2", forceWithLease: true, sessionBranch: "shipit/own" },
-    );
+    )).rejects.toMatchObject({ statusCode: 409 });
 
-    expect(git.push).toHaveBeenCalledWith("origin", "shipit/x");
+    expect(git.push).not.toHaveBeenCalled();
     expect(git.forcePush).not.toHaveBeenCalled();
   });
 

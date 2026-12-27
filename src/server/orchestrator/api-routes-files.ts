@@ -70,10 +70,11 @@ async function commitManualEdit(
       notify(message);
     }
     if (commitHash && deps.githubAuthManager.authenticated) {
-      void pushToOrigin(git, (skip) => {
+      void pushToOrigin(git, deps.sessionManager.get(sessionId)?.branch, (skip) => {
         console.warn(
           `[files] manual-edit auto-push skipped for ${sessionId} [${skip.reason}]: ${skip.message}`,
         );
+        if (skip.reason === "shared-branch") notify(skip.message);
       }).catch((err: unknown) => {
         console.warn("[files] manual-edit auto-push failed:", getErrorMessage(err));
       });

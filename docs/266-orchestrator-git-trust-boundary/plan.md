@@ -624,7 +624,7 @@ question.
    **stricter than the `--no-verify` this plan originally specified**:
    `--no-verify` skips `pre-commit` and `commit-msg` but still runs
    `post-commit`, while the override runs nothing.
-7. Report `hookFailure: { kind: "failed" | "timeout"; output }` — the hook's own
+7. Report `hookFailure: { kind: "failed" | "timeout"; output; commit? }` — the hook's own
    output, redacted through `redactSecretsInText` and capped — which every
    caller that has a transcript renders as a **persisted** system notice via
    `emitNoticePostTurn` (persisted, not emit-only: `CLAUDE.md`, "Chat transcript
@@ -632,9 +632,10 @@ question.
    migration: a system notice is already a persisted row. The notice states
    whether a commit landed rather than asserting one.
 
-   A returned `hookFailure` therefore always has a commit behind it — the one
-   case ShipIt cannot commit throws instead — so the notice states that plainly
-   rather than hedging.
+   A returned `hookFailure` has a commit behind it, with one exception: a likely
+   secret in what the hook wrote. `hookFailure.commit` says which: unset is a
+   commit without hooks, `hooked` is a commit that already existed when a
+   `post-commit` hook was stopped, and `none` is the refusal for a secret.
 
    **Four callers surface it**, which is the whole set that has somewhere to
    surface to: `post-turn.ts` (the auto-commit), `turn-executor.ts` (the

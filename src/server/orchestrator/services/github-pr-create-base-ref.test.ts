@@ -34,6 +34,7 @@ function fakeGit(overrides: Record<string, unknown> = {}) {
     push: vi.fn(async () => {}),
     forcePush: vi.fn(async () => {}),
     remoteBranchMadeElsewhere: vi.fn(async () => false),
+    isAncestor: vi.fn(async () => true),
     fetch: vi.fn(async () => {}),
     fetchBranch: vi.fn(async () => {}),
     diffStatVsBranch: vi.fn(async () => ({ insertions: 1, deletions: 0 })),
@@ -154,18 +155,30 @@ describe("agentCreatePr — the base ref is freshened before the progress gate",
   });
 
   it.each([
-    ["a branch the remote already had is pushed without force", "shipit/own", "push"],
-    ["the session's own branch is still force-pushed", "shipit/feature", "forcePush"],
-  ] as const)("past a merged PR, %s", async (_name, sessionBranch, method) => {
+    ["a branch the remote already had, with nothing new on it, is not pushed", "shipit/own", 0],
+    ["the session's own branch is still force-pushed", "shipit/feature", 1],
+  ])("past a merged PR, %s", async (_name, sessionBranch, forcePushes) => {
     const git = fakeGit({ remoteBranchMadeElsewhere: vi.fn(async () => true) });
 
-    await agentCreatePr(
+    const result = await agentCreatePr(
       git as unknown as GitManager, authManager(null, MERGED_PR) as unknown as GitHubAuthManager,
       { ...opts, sessionBranch },
     );
 
-    expect(git[method]).toHaveBeenCalledTimes(1);
-    expect(git[method === "push" ? "forcePush" : "push"]).not.toHaveBeenCalled();
+    expect(result.alreadyExisted).toBe(false);
+    expect(git.forcePush).toHaveBeenCalledTimes(forcePushes);
+    expect(git.push).not.toHaveBeenCalled();
+  });
+
+  it("refuses to open a PR that would push new commits to a branch the remote already had", async () => {
+    const git = fakeGit({
+      remoteBranchMadeElsewhere: vi.fn(async () => true),
+      isAncestor: vi.fn(async () => false),
+    });
+
+    await expect(call(git, authManager(null, null)))
+      .rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining("`shipit/feature`") });
+    expect(git.push).not.toHaveBeenCalled();
   });
 
   it.each([

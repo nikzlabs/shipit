@@ -34,12 +34,22 @@ ShipIt.
    branch name from its caller — forking — refuses one.
 9. A repository that has never been published is not a shared branch. A new
    project can push its first branch to the empty remote it was just pointed at.
+10. ShipIt also refuses to put new commits, by an ordinary push that it makes
+    itself, on any other branch that is not the session's own, for example
+    `stable` or a colleague's branch. The commits stay in the session, and the
+    chat says so. The user can still push such a branch deliberately.
 
 ## Open questions
 
 _None._
 
 ## Resolved questions
+
+- 2026-12-27 — Should an ORDINARY push to a shared branch other than the default,
+  such as `stable`, be refused too? Yes: every branch that is not the session's
+  own, by the same rule as a force-push, with a chat notice. Offered beside
+  refusing only the pull request's base, and leaving it as it was. Accepted cost:
+  work done directly on a colleague's branch stays local until the user pushes it.
 
 - 2026-09-21 — Should an ORDINARY (fast-forward) push also refuse a shared
   branch? Yes, everywhere ShipIt pushes: the auto-push, the durability push that

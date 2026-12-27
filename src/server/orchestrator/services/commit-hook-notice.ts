@@ -3,10 +3,10 @@ import { COMMIT_HOOK_TIMEOUT_MS } from "../../shared/git.js";
 
 /**
  * A hook may not cost the turn its work
- * (docs/266-orchestrator-git-trust-boundary req 10), so a returned failure
- * always has a commit behind it: the one case ShipIt cannot commit — a hook
- * that stashes or reverts the tree — throws out of `autoCommit` instead, and
- * is reported as an uncommitted turn (req 15).
+ * (docs/266-orchestrator-git-trust-boundary req 10), so a returned failure has
+ * a commit behind it, unless a likely secret stopped the commit. A hook that
+ * stashes or reverts the tree throws out of `autoCommit` instead, and is
+ * reported as an uncommitted turn (req 15).
  */
 export function formatCommitHookNotice(
   failure: CommitHookFailure,

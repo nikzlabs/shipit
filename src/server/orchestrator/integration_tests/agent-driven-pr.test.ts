@@ -62,6 +62,7 @@ beforeEach(async () => {
       const real = new GitManager(dir);
       return new Proxy(real, {
         get(target, prop) {
+          if (prop === "remoteBranchMadeElsewhere") return async () => false;
           if (prop === "push") return async (...args: string[]) => { pushCalls.push(args.join(" ")); };
           if (prop === "forcePush") return async () => {};
           if (prop === "listRemoteBranches") return async () => ["main"];

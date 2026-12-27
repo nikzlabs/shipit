@@ -177,6 +177,7 @@ export async function registerGitHubRoutes(
           session.title,
           dir,
           session.remoteUrl,
+          { sessionBranch: session.branch },
         );
 
         recordWitnessedPrCreate(sessionManager, request.params.id, result);
@@ -1134,7 +1135,7 @@ export async function registerGitHubRoutes(
 
         const git = createGitManager(dir);
 
-        const verdict = await guardMergeSync(git);
+        const verdict = await guardMergeSync(git, session?.branch);
         if (verdict.action === "hold") {
           if (poller && session?.remoteUrl) {
             await poller.forceRefreshSession(request.params.id).catch(() => {});
@@ -1298,7 +1299,7 @@ export async function registerGitHubRoutes(
           return;
         }
 
-        const verdict = await guardMergeSync(createGitManager(dir));
+        const verdict = await guardMergeSync(createGitManager(dir), session?.branch);
         if (verdict.action === "hold") {
           // Keep the scheduled retry unless the synchronous push succeeded.
           if (verdict.pushed) deps.cancelAutoPush?.(request.params.id);

@@ -930,6 +930,21 @@ export class GitManager {
     }
   }
 
+  /** Local branches that origin also has, with commits that no branch of origin holds. */
+  async publishedBranchesWithLocalCommits(): Promise<string[]> {
+    const names = async (root: string): Promise<string[]> =>
+      (await this.git.raw(["for-each-ref", "--format=%(refname)", root]))
+        .split("\n").filter(Boolean).map((ref) => ref.slice(root.length + 1));
+    const onOrigin = new Set(await names("refs/remotes/origin"));
+    const ahead: string[] = [];
+    for (const branch of await names("refs/heads")) {
+      if (!onOrigin.has(branch)) continue;
+      const count = await this.git.raw(["rev-list", "--count", `refs/heads/${branch}`, "--not", "--remotes=origin"]);
+      if (Number(count.trim()) > 0) ahead.push(branch);
+    }
+    return ahead;
+  }
+
   async currentBranchOrNull(): Promise<string | null> {
     try {
       const ref = (await this.git.revparse(["--abbrev-ref", "HEAD"])).trim();

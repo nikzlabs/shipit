@@ -70,6 +70,31 @@ export async function isForeignBranch(
   return branch !== sessionBranch && git.remoteBranchMadeElsewhere(branch);
 }
 
+/**
+ * Refuses a push without force that ShipIt starts by itself. `null` for the session's own branch, and
+ * for one with nothing new on it. Throws when the remote cannot be read.
+ */
+export async function findUnownedPushRefusal(
+  git: PushTargetGit & {
+    remoteBranchMadeElsewhere(branch: string): Promise<boolean>;
+    isAncestor(ancestor: string, descendant: string): Promise<boolean>;
+    fetchBranch(remote: string, branch: string): Promise<void>;
+  },
+  branch: string,
+  sessionBranch: string | undefined,
+): Promise<string | null> {
+  const shared = await findSharedBranchRefusal(git, branch, undefined, { requireVerifiedDefault: true });
+  if (shared) return shared.message;
+  if (!(await isForeignBranch(git, branch, sessionBranch))) return null;
+  // A stale tracking ref could pass commits that were removed; a missing one hides the branch from
+  // `ensureCheckoutDurable` once another branch is checked out.
+  await git.fetchBranch("origin", branch);
+  if (await git.isAncestor(`refs/heads/${branch}`, `refs/remotes/origin/${branch}`)) return null;
+  return `Not pushed: this session is checked out on \`${branch}\`, which was already on the remote and is `
+    + "not the session's own branch. The new commits stay in this session. To put them in a pull request, "
+    + "move them to a new branch. If they belong on this one, push it from the terminal.";
+}
+
 // A tracking ref is the proof: it exists only because origin reported that branch.
 async function originHasBranch(git: PushTargetGit, branch: string): Promise<boolean> {
   if (!git.getRefHash) return true;

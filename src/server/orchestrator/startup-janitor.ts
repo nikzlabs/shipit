@@ -474,6 +474,7 @@ async function archivedWorkspaceIsDurable(
   try {
     const durability = await ensureCheckoutDurable(
       createGitManager(session.workspaceDir), "Auto-commit before archived-workspace cleanup",
+      session.branch,
     );
     if (durability.state === "durable") return true;
     console.warn(

@@ -38,6 +38,13 @@ from your turn summary. If your turn
 moves HEAD cleanly yourself, for example with a rebase, ShipIt still detects
 the new branch tip and pushes it. You do not need to manage git yourself.
 
+ShipIt pushes only a branch of the session's own. When another branch that was
+already on the remote is checked out, such as `stable` or a colleague's branch,
+its new commits stay in the session, and a chat notice says so. `gh pr create`
+and the push before a merge refuse for the same reason. To ship that work, put it
+on the session's own branch or a new one. Push such a branch with `git push`
+only when the user wants the commits there.
+
 ## Pull requests
 
 You can open and manage PRs directly from your bash tool using `gh`. ShipIt's

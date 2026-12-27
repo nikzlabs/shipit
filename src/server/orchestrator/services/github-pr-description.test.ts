@@ -37,6 +37,7 @@ describe("the description of a new pull request covers the commits of the branch
     commit("client.ts", "Change the client");
     git = new GitManager(dir);
     vi.spyOn(git, "push").mockResolvedValue("");
+    vi.spyOn(git, "remoteBranchMadeElsewhere").mockResolvedValue(false);
     vi.spyOn(git, "listRemoteBranches").mockResolvedValue(["main"]);
     vi.spyOn(git, "fetchBranch").mockResolvedValue();
     createPullRequest = vi.fn(async () => ({ success: true, url: "https://github.com/o/r/pull/1", number: 1 }));

@@ -25,6 +25,7 @@ function fakeGit(overrides: Partial<Record<keyof GitManager, unknown>> = {}): Gi
     mergeBase: vi.fn(async () => "abc1234"),
     commitSubjects: vi.fn(async () => []),
     branchHasContained: vi.fn(async () => true),
+    remoteBranchMadeElsewhere: vi.fn(async () => false),
     ...overrides,
   } as unknown as GitManager;
 }
@@ -66,6 +67,7 @@ function makeDeps(overrides: Partial<AutoPushDeps> = {}): TestDeps {
     broadcastLog: vi.fn(),
     chatHistory: { append: vi.fn((_sessionId: string, m: AppendedRow) => { appended.push(m); }) },
     sessionManager: {
+      get: () => ({ branch: "shipit/feature" }),
       appendPendingAgentNotice: vi.fn((_sessionId: string, notice: string) => { agentNotices.push(notice); }),
     },
     notifyAutoPush: vi.fn(),
@@ -636,6 +638,24 @@ describe("auto-push scheduler — a push that cannot happen is never silent", ()
     const warned = warn.mock.calls.flat().join(" ");
     expect(warned).toContain("s1");
     expect(warned).toContain("diverged");
+  });
+
+  it("tells the user once, in chat, that a shared branch was not pushed", async () => {
+    const deps = makeDeps();
+    const git = fakeGit({
+      getCurrentBranch: vi.fn(async () => "stable"),
+      getDefaultBranch: vi.fn(async () => "main"),
+      remoteBranchMadeElsewhere: vi.fn(async () => true),
+      isAncestor: vi.fn(async () => false),
+    });
+    const scheduler = createAutoPushScheduler(deps);
+    scheduler.schedule(git, "s1");
+    await fireDebounce();
+    scheduler.schedule(git, "s1");
+    await fireDebounce();
+
+    expect(git.push).not.toHaveBeenCalled();
+    expect(appendedNotices(deps)).toEqual([expect.stringContaining("`stable`")]);
   });
 
   it("names WHICH condition made pushToOrigin skip — no origin, or no branch", async () => {

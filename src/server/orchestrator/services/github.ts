@@ -11,7 +11,7 @@ import type { SessionManager } from "../sessions.js";
 import { parseGitHubRemote } from "../git-utils.js";
 import type { GitRemoteCredentialResolver } from "../../shared/git-remote-credential.js";
 import { isWorkflowScopeRefusal, resolvePrBaseBranch } from "./git.js";
-import { findSharedBranchRefusal, isForeignBranch } from "./push-target-guard.js";
+import { findSharedBranchRefusal, findUnownedPushRefusal, isForeignBranch } from "./push-target-guard.js";
 import { rankRepoSearchResults } from "./repo-search-ranking.js";
 import { ServiceError } from "./types.js";
 import { validateNonEmptyString } from "./validation.js";
@@ -551,11 +551,15 @@ export async function quickCreatePr(
 
   const shared = await findSharedBranchRefusal(git, head, reArm?.baseBranch);
   if (shared) throw new ServiceError(409, shared.message);
+  const unowned = await findUnownedPushRefusal(git, head, reArm?.sessionBranch);
+  if (unowned) throw new ServiceError(409, unowned);
 
   try {
-    if (reArm?.forceWithLease && !(await isForeignBranch(git, head, reArm.sessionBranch))) {
+    // A branch that is not the session's own has nothing new here: `findUnownedPushRefusal` passed it.
+    const foreign = await isForeignBranch(git, head, reArm?.sessionBranch);
+    if (!foreign && reArm?.forceWithLease) {
       await git.forcePush("origin", head);
-    } else {
+    } else if (!foreign) {
       await git.push("origin", head);
     }
   } catch (err) {
@@ -834,11 +838,15 @@ export async function agentCreatePr(
   // all, and both exits below this point push it.
   const sharedHead = await findSharedBranchRefusal(git, head, options.base);
   if (sharedHead) throw new ServiceError(409, sharedHead.message);
+  const unowned = await findUnownedPushRefusal(git, head, options.sessionBranch);
+  if (unowned) throw new ServiceError(409, unowned);
+  // Such a branch has nothing new here, or it was refused above.
+  const foreign = await isForeignBranch(git, head, options.sessionBranch);
 
   // Leave the scheduled push armed on paths that return without pushing.
   const { sessionId, cancelAutoPush } = options;
   const dropPendingAutoPush = (): void => {
-    if (sessionId) cancelAutoPush?.(sessionId);
+    if (sessionId && !foreign) cancelAutoPush?.(sessionId);
   };
 
   // Reuse an open PR; require new work on the current base to replace a terminal PR.
@@ -874,7 +882,7 @@ export async function agentCreatePr(
 
     if (existingPr.state === "open") {
       try {
-        await git.push("origin", head);
+        if (!foreign) await git.push("origin", head);
       } catch (err) {
         if (err instanceof SecretPushRefusedError) throw new ServiceError(422, err.message);
         const msg = getErrorMessage(err);
@@ -918,9 +926,9 @@ export async function agentCreatePr(
 
   // The remote branch can retain old commits after a merged session returns to base.
   try {
-    if (reArmedPastDeadPr && !(await isForeignBranch(git, head, options.sessionBranch))) {
+    if (!foreign && reArmedPastDeadPr) {
       await git.forcePush("origin", head);
-    } else {
+    } else if (!foreign) {
       await git.push("origin", head);
     }
   } catch (err) {

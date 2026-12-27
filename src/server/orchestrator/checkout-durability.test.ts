@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { execSync } from "node:child_process";
 import { ensureCheckoutDurable, inspectCheckoutBlock } from "./checkout-durability.js";
+import { pushToOrigin } from "./git-utils.js";
 import { GitManager } from "../shared/git.js";
 import { initGlobalGitConfig, setGitIdentity } from "./git-config.js";
 
@@ -116,6 +117,43 @@ describe("ensureCheckoutDurable", () => {
 
     expect(result).toMatchObject({ state: "blocked-by-push", cause: "shared-branch" });
     expect(execSync("git rev-parse refs/heads/main", { cwd: remoteDir }).toString()).toBe(remoteMain);
+  });
+
+  it("refuses to make a checkout durable by pushing a branch that is not the session's own", async () => {
+    execSync("git branch stable main", { cwd: remoteDir, stdio: "pipe" });
+    execSync("git fetch && git checkout stable", { cwd: workDir, stdio: "pipe" });
+    fs.writeFileSync(path.join(workDir, "new.txt"), "new");
+
+    const result = await ensureCheckoutDurable(new GitManager(workDir), "test", SESSION_BRANCH);
+
+    expect(result).toMatchObject({ state: "blocked-by-push", cause: "shared-branch" });
+    expect(execSync("git rev-parse stable", { cwd: remoteDir }).toString())
+      .toBe(execSync("git rev-parse main", { cwd: remoteDir }).toString());
+  });
+
+  it("keeps the checkout while another branch holds commits that were not pushed", async () => {
+    execSync("git branch stable main", { cwd: remoteDir, stdio: "pipe" });
+    execSync(`git fetch && git checkout stable && git commit --allow-empty -m kept && git checkout ${SESSION_BRANCH}`, {
+      cwd: workDir, stdio: "pipe",
+    });
+    const git = new GitManager(workDir);
+
+    expect(await ensureCheckoutDurable(git, "test", SESSION_BRANCH)).toMatchObject({
+      state: "blocked-by-push", cause: "shared-branch", message: expect.stringContaining("`stable`"),
+    });
+
+    execSync("git push origin stable", { cwd: workDir, stdio: "pipe" });
+    expect((await ensureCheckoutDurable(git, "test", SESSION_BRANCH)).state).toBe("durable");
+  });
+
+  it("keeps commits refused on a branch that was never fetched, after the session leaves it", async () => {
+    execSync("git branch stable main", { cwd: remoteDir, stdio: "pipe" });
+    execSync("git checkout -b stable main && git commit --allow-empty -m kept", { cwd: workDir, stdio: "pipe" });
+    const git = new GitManager(workDir);
+    expect(await pushToOrigin(git, SESSION_BRANCH)).toBeNull();
+    execSync(`git checkout ${SESSION_BRANCH}`, { cwd: workDir, stdio: "pipe" });
+
+    expect((await ensureCheckoutDurable(git, "test", SESSION_BRANCH)).state).toBe("blocked-by-push");
   });
 
   it("reports blocked-by-push for a detached HEAD, whose commits belong to no branch", async () => {

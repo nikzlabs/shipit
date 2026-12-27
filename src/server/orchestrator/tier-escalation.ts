@@ -240,7 +240,7 @@ async function reclaimToEvicted(
       const git = createGitManager(session.workspaceDir);
 
       const durability = await ensureCheckoutDurable(
-        git, "Auto-commit before disk eviction (docs/161)",
+        git, "Auto-commit before disk eviction (docs/161)", session.branch,
       );
       if (durability.state === "blocked-by-dirty") {
         return await blockedEvict(session, deps, "blocked-by-dirty", durability.reason);

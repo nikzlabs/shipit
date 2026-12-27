@@ -360,8 +360,9 @@ branch tip is on the remote.
 | Their project's database contents | In that project's own Compose volumes, which are per-session and which ShipIt can delete when the session is archived or idles for a day. Never durable, backup or no backup. Files a service keeps through a `persist` mount are in the workspace volume instead. |
 
 **The push is not guaranteed, so do not promise it as one.** Auto-push does
-nothing at all when GitHub is not connected, and a push that fails leaves the
-commit in local history with the failure reported in the session. Both cases
+nothing at all when GitHub is not connected, a push that fails leaves the
+commit in local history with the failure reported in the session, and commits on
+a branch that is not the session's own are not pushed. These cases
 leave work that exists only in the workspace volume. The honest sentence is that
 everything that reached GitHub is safe there, and that a session ShipIt has
 warned about is the exception — which is exactly what the warning was for.
