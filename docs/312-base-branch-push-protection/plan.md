@@ -304,9 +304,11 @@ test — and it moved to a `shipit/*` branch. The rest are untouched.
   still refuses a sync over commits that the session never had.
 - **A shared branch that this clone itself created counts as published here**, for
   example the release branch that `shipit release prepare --bootstrap` pushes.
-- **A branch that somebody creates on the remote between this clone's last fetch
-  and its first push of the same name counts as published here.** That push is
-  accepted only as a fast-forward, so nothing is discarded at that point.
+- **The evidence is about a name, not about who holds it now.** A branch counts as
+  published here when somebody else creates it on the remote just before this
+  clone's first push of that name, or deletes and recreates it after this clone
+  published it. Sync still refuses over commits that the session never had; the
+  push that opens a pull request past a merged one does not check that.
 - **A release branch pushed by someone else while `shipit release prepare` runs**
   can be overwritten: its check and its push are not one step.
 

@@ -404,6 +404,8 @@ export async function autoResetMergedBranchOnContinue(
       return NOT_MOVED;
     }
 
+    // Read before the reset: a terminal can check out another branch before the push.
+    const branch = (await git.currentBranchOrNull()) ?? undefined;
     const { from, to } = await git.resetHardToRemoteBase(base);
     due = null;
 
@@ -417,7 +419,7 @@ export async function autoResetMergedBranchOnContinue(
     // The rewind is the point: the reset dropped commits above the base, and
     // `checkResetPreconditions` has verified this is the session's own branch.
     try {
-      await git.forcePush("origin", undefined, { allowRewind: true });
+      await git.forcePush("origin", branch, { allowRewind: true });
     } catch (err) {
       console.warn(
         `[pre-turn-reset] remote heal force-push failed for ${sessionId} ` +
@@ -794,6 +796,8 @@ export async function resetBranchToBaseExplicit(
       if (blocker) return refuse(sessionId, blocker.clause, buildExplicitRefusal(blocker));
     }
 
+    // Read before the reset: a terminal can check out another branch before the push.
+    const branch = (await git.currentBranchOrNull()) ?? undefined;
     const { from, to } = await git.resetHardToRemoteBase(base);
     moved = { base, fromSha: from, toSha: to };
 
@@ -804,7 +808,7 @@ export async function resetBranchToBaseExplicit(
     // Explicit callers must see push failure before continuing work on a diverged branch.
     // Rewind allowed for the same reason as the automatic heal above.
     try {
-      await git.forcePush("origin", undefined, { allowRewind: true });
+      await git.forcePush("origin", branch, { allowRewind: true });
     } catch (err) {
       return {
         ...refuse(

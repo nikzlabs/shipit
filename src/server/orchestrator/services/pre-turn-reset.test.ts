@@ -262,7 +262,7 @@ describe("autoResetMergedBranchOnContinue", () => {
     const out = await autoResetMergedBranchOnContinue(makeDeps({ createGitManager: () => git }), "s1", "/ws");
     expect(git.fetch).toHaveBeenCalledWith("origin");
     expect(git.resetHardToRemoteBase).toHaveBeenCalledWith("main");
-    expect(git.forcePush).toHaveBeenCalledWith("origin", undefined, { allowRewind: true });
+    expect(git.forcePush).toHaveBeenCalledWith("origin", "shipit/fix-login", { allowRewind: true });
     expect(out).toMatchObject({
       moved: true,
       base: "main",
