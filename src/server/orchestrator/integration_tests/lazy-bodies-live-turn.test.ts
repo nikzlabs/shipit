@@ -26,7 +26,6 @@ describe("Integration: lazy bodies on a live turn (planning#269)", () => {
   let port: number;
   let tmpDir: string;
   let sessionManager: SessionManager;
-  let chatHistoryManager: ChatHistoryManager;
   let lastClaude: FakeClaudeProcess = null as unknown as FakeClaudeProcess;
   let dbManager: DatabaseManager;
 
@@ -35,13 +34,12 @@ describe("Integration: lazy bodies on a live turn (planning#269)", () => {
     lastClaude = null as unknown as FakeClaudeProcess;
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "lazy-live-"));
     sessionManager = new SessionManager(dbManager);
-    chatHistoryManager = new ChatHistoryManager(dbManager);
 
     app = await buildApp({
       credentialStore: createTestCredentialStore(tmpDir),
       createGitManager: (dir: string) => new GitManager(dir),
       sessionManager,
-      chatHistoryManager,
+      chatHistoryManager: new ChatHistoryManager(dbManager),
       authManager: new StubAuthManager() as unknown as AuthManager,
       agentFactory: () => {
         lastClaude = new FakeClaudeProcess();
@@ -170,14 +168,5 @@ describe("Integration: lazy bodies on a live turn (planning#269)", () => {
     expect(res.statusCode).toBe(200);
     expect((res.json() as { input: { content: string } }).input.content).toBe(FILE_BODY);
     back.close();
-  });
-
-  it("persists the whole body even though the wire copy was emptied", async () => {
-    const { client, sessionId } = await runTurnWithToolResult();
-
-    const stored = chatHistoryManager.load(sessionId) as { toolResults?: { toolUseId: string; content: string }[] }[];
-    const bash = stored.flatMap((m) => m.toolResults ?? []).find((r) => r.toolUseId === "bash-live");
-    expect(bash?.content).toBe(HEAVY);
-    client.close();
   });
 });

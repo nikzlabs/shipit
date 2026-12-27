@@ -151,8 +151,8 @@ If the rebase aborts (agent gives up after `MAX_REBASE_ITERATIONS = 10`, or user
 - "Resolve conflicts" button disabled when `activeRunnerSessions.has(sessionId)`.
 - "Resolve conflicts" button click calls `startRebase(sessionId, pr.baseBranch)` directly — no chat prefill, no toast confirmation.
 
-**Integration (`pr-mergeable.test.ts`, new file under `integration_tests/`):**
-- Poller emits `mergeable: "conflicting"` → WS `pr_status` carries the new value → store updates → PR card renders conflict UI.
+**Integration:**
+- `pr-status-poller.test.ts`: the poller maps all three values, and `pr_status` carries `mergeable`.
 - "Resolve conflicts" click → `POST /api/sessions/:id/git/rebase` → existing rebase flow fires (covered end-to-end by `rebase-flow.test.ts` from 094 — we just need to verify the PR-card entry point reaches it).
 
 ## Chat-input exception
@@ -210,7 +210,6 @@ Phase 2 is folded into Phase 4–5 since `mergeable` is read directly from `stat
 | `src/client/components/PrLifecycleCard.tsx` | Read `mergeable` from store; gate `canMerge`; render `MergeConflictIndicator` and `ResolveConflictsButton`; coordinate with `rebaseStatus` |
 | `src/client/components/PrLifecycleCard.test.tsx` | Cover button-gate, indicator visibility, and resolve-button click behavior |
 | `src/client/components/RebaseBanner.tsx` | (Follow-up only) accept `baseBranch` from PR data instead of hardcoded `"main"` |
-| `src/server/orchestrator/integration_tests/pr-mergeable.test.ts` | New: end-to-end `CONFLICTING` → card UI → rebase trigger |
 
 ## Out of scope
 

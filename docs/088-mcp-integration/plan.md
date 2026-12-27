@@ -721,7 +721,8 @@ Covers ~80% of MCP servers. Users paste API keys or pre-obtained tokens. Builds 
   clear the badge back to `loaded`. Built-in (non-`mcp__*`) tool failures
   are ignored. The reason string is the first line of the error content,
   capped to ~240 chars so a megabyte stack trace can't bloat the WS
-  payload. Covered by `integration_tests/mcp-crash-detection.test.ts`.
+  payload. Covered by `integration_tests/mcp-crash-detection.test.ts` and
+  `ws-handlers/agent-event-normalizer.test.ts`.
 - [x] **Per-turn awaited `PUT /secrets` for compose sessions.** The
   awaited push in `agent-execution.ts` now covers both compose-less and
   compose `ContainerSessionRunner`s — closing the activation-time race

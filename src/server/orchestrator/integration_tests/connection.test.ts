@@ -73,6 +73,10 @@ describe("Integration: Connection", () => {
       port: 5173,
     });
 
+    const second = await TestClient.connect(port);
+    expect((await second.receiveType("preview_status")).type).toBe("preview_status");
+
+    second.close();
     client.close();
   });
 

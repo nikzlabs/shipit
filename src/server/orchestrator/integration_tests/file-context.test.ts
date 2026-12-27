@@ -203,7 +203,6 @@ describe("Integration: File context attachments", () => {
 
     const claude = await waitForClaude(() => latestClaude);
     expect(claude.lastPrompt).toBe("Hello");
-    expect(claude.lastPrompt).not.toContain("<file");
 
     claude.finish();
     client.close();

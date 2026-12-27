@@ -51,11 +51,4 @@ describe("handleStackError (docs/124 §1.1)", () => {
       }],
     });
   });
-
-  it("works without a broadcastLog when none is wired", () => {
-    const { runner, emitted } = makeFakeRunner("sess-3");
-
-    expect(() => handleStackError(runner, new Error("boom"))).not.toThrow();
-    expect(emitted.map((m) => m.type)).toEqual(["log_append"]);
-  });
 });

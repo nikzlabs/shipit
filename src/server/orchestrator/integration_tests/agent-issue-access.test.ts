@@ -243,12 +243,6 @@ describe("Integration: agent issue access (docs/175)", () => {
     expect(stdout).toContain("The GitHub body.");
   });
 
-  it("view 42 with --tracker github resolves the bare number", async () => {
-    const { stdout, exitCode } = await runIssueShim(["issue", "view", "42"]);
-    expect(exitCode).toBe(0);
-    expect(stdout).toContain("octocat/hello-world#42");
-  });
-
   it("view --json emits the TrackerIssue object", async () => {
     const { stdout, exitCode } = await runIssueShim(["issue", "view", "octocat/hello-world#42", "--json"]);
     expect(exitCode).toBe(0);
@@ -300,12 +294,6 @@ describe("Integration: agent issue access (docs/175)", () => {
     expect(stdout).toContain("Nik · 2026-01-01T00:00:00Z");
     expect(stdout).toContain("first Linear comment");
     expect(stdout).toContain("second Linear comment");
-  });
-
-  it("view --comments errors (exit 1) when Linear is unconfigured", async () => {
-    const { exitCode, stderr } = await runIssueShim(["issue", "view", "TRACKER-28", "--comments"]);
-    expect(exitCode).toBe(1);
-    expect(stderr).toMatch(/not configured/i);
   });
 
   it("view errors (exit 1) when Linear is unconfigured", async () => {
@@ -519,7 +507,7 @@ describe("Integration: agent issue access (docs/175)", () => {
     it("still reaches the session's own repository with a bare number", async () => {
       const { stdout, exitCode } = await runIssueShim(["issue", "view", "42", "--json"]);
       expect(exitCode).toBe(0);
-      expect((JSON.parse(stdout) as { title: string }).title).toBe("An open issue");
+      expect(JSON.parse(stdout)).toMatchObject({ identifier: "octocat/hello-world#42", title: "An open issue" });
     });
 
     it("rejects `--repo` as an unsupported flag", async () => {

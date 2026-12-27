@@ -282,18 +282,6 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     expect(res.statusCode).toBe(404);
   });
 
-  it("POST /spawn enforces the per-turn quota and surfaces 429", { timeout: 30_000 }, async () => {
-    const parentId = await createParentSession();
-
-    for (let i = 0; i < DEFAULT_MAX_SPAWNED_SESSIONS_PER_TURN; i++) {
-      const ok = await spawn(parentId, { prompt: `child-${i}`, title: `Child ${i}`, spawnedByTurn: "turn-1" });
-      expect(ok.statusCode).toBe(200);
-    }
-    const limited = await spawn(parentId, { prompt: "child-over-cap", spawnedByTurn: "turn-1" });
-    expect(limited.statusCode).toBe(429);
-    expect(limited.json().error).toContain("Per-turn spawn limit");
-  });
-
   it("GET /children lists spawned children with most-recent first", { timeout: 15_000 }, async () => {
     const parentId = await createParentSession();
 
@@ -1122,46 +1110,6 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     expect(child.model).toBe("gpt-6.1-sol");
   });
 
-  it("prepareSessionAgentEnvironment is idempotent: provisioning runs once, pin sticks", { timeout: 15_000 }, async () => {
-    const { prepareSessionAgentEnvironment } = await import("../session-agent-env.js");
-    const { SessionRunner } = await import("../session-runner.js");
-
-    const parentId = await createParentSession();
-    const session = sessionManager.get(parentId);
-    expect(session?.agentPinned).toBeFalsy();
-
-    const runner = new SessionRunner({
-      sessionId: parentId,
-      sessionDir: session!.workspaceDir!,
-      defaultAgentId: "claude",
-    });
-    const deps = {
-      credentialsDir: tmpDir,
-      credentialStore: createTestCredentialStore(tmpDir),
-      sessionManager,
-    };
-
-    // Warm-up does not pin an agent; exercise turn preparation.
-    await prepareSessionAgentEnvironment(runner, {
-      sessionId: parentId,
-      agentId: "claude",
-      enforceAccountRouting: true,
-      deps,
-    });
-    expect(sessionManager.get(parentId)?.agentPinned).toBe(true);
-    expect(sessionManager.get(parentId)?.agentId).toBe("claude");
-
-    await prepareSessionAgentEnvironment(runner, {
-      sessionId: parentId,
-      agentId: "claude",
-      enforceAccountRouting: true,
-      deps,
-    });
-    expect(sessionManager.get(parentId)?.agentPinned).toBe(true);
-
-    runner.dispose();
-  });
-
   async function claimGraduatedParent(): Promise<{ parentId: string; workspaceDir: string }> {
     await waitFor(() => !!repoStore.get(SPAWN_REPO_URL)?.warmSessionId, 10000, "warm session");
     const claimRes = await app.inject({
@@ -1382,7 +1330,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
       expect(det.statusCode).toBe(200);
     }
 
-    const limited = await spawn(parentId, { prompt: "detached-over-cap", title: "Detached over cap", detached: true, spawnedByTurn: "turn-1" });
+    const limited = await spawn(parentId, { prompt: "detached-over-cap", detached: true, spawnedByTurn: "turn-1" });
     expect(limited.statusCode).toBe(429);
     expect(limited.json().error).toContain("Per-turn spawn limit");
   });

@@ -468,6 +468,7 @@ describe("runtime-401 auto-retry (docs/179)", () => {
 
     await waitFor(() => agents.length === 2 && agents[1]!.run.mock.calls.length === 1, "re-dispatched agent run");
     expect(ensureAgentTokenFresh).toHaveBeenCalledTimes(1);
+    expect(ensureAgentTokenFresh).toHaveBeenCalledWith("claude", undefined, { force: true });
     expect(agents[0]!.kill).toHaveBeenCalled();
 
     expect(messages.some((m) => m.type === "auth_required")).toBe(false);
@@ -810,19 +811,6 @@ describe("runtime-401 auto-retry (docs/179)", () => {
     expect(durableHistory().map((m) => m.text)).toContain("Visible before auth failed");
     expect(durableHistory().some((m) => String(m.text).includes("retry spawn failed"))).toBe(true);
     expect(durableHistory().every((m) => !m.inProgress)).toBe(true);
-
-    runner.dispose({ force: true });
-  });
-
-  it("forces the heal rather than letting it short-circuit on source expiry", async () => {
-    const ensureAgentTokenFresh = vi.fn().mockResolvedValue(true);
-    const { runner, agents } = await startTurn(ensureAgentTokenFresh);
-
-    agents[0]!.emit("auth_required");
-    agents[0]!.emit("done", 0);
-    await waitFor(() => agents.length === 2, "re-dispatched agent");
-
-    expect(ensureAgentTokenFresh).toHaveBeenCalledWith("claude", undefined, { force: true });
 
     runner.dispose({ force: true });
   });

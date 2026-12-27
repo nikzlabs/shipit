@@ -10,11 +10,6 @@ import { AuthManager } from "../agents/claude/auth-manager.js";
 import { GitHubAuthManager } from "../github-auth.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { UsageManager } from "../usage.js";
-import {
-  modelContextWindows,
-  DEFAULT_CONTEXT_WINDOW_TOKENS,
-  getContextWindowForModel,
-} from "../../shared/agent-registry.js";
 import type { FastifyInstance } from "fastify";
 import type { WsTurnUsageUpdate, AgentProcess, AgentId } from "../../shared/types.js";
 import {
@@ -314,18 +309,4 @@ describe("Integration: Context window usage (105)", () => {
     lastClaude.emit("done", 0);
     client.close();
   });
-
-  it("modelContextWindows resolves known and unknown models", () => {
-    expect(getContextWindowForModel("sonnet")).toBe(modelContextWindows().sonnet);
-    expect(getContextWindowForModel("opus-1m")).toBe(1_000_000);
-    expect(getContextWindowForModel("claude-sonnet-4-20250514")).toBe(200_000);
-    expect(getContextWindowForModel("gpt-5.4-mini-2025")).toBe(272_000);
-    expect(getContextWindowForModel("claude-sonnet-5")).toBe(1_000_000);
-    expect(getContextWindowForModel("gpt-5.6-sol")).toBe(272_000);
-    expect(getContextWindowForModel("gpt-5.6-terra")).toBe(272_000);
-    expect(getContextWindowForModel("claude-opus-4-8")).toBe(1_000_000);
-    expect(getContextWindowForModel("unknown-model-xyz")).toBe(DEFAULT_CONTEXT_WINDOW_TOKENS);
-    expect(getContextWindowForModel(undefined)).toBe(DEFAULT_CONTEXT_WINDOW_TOKENS);
-  });
-
 });

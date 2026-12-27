@@ -219,45 +219,6 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
     });
   });
 
-  it("proxy receives events via SSE after run()", async () => {
-    const runner = await attachedRunner("test-proxy-events", workerUrl);
-
-    const proxy = runner.createAgent("claude");
-
-    const events: { type: string }[] = [];
-    proxy.on("event", (event: { type: string }) => events.push(event));
-
-    const donePromise = new Promise<number>((resolve) => {
-      proxy.on("done", (code: number) => resolve(code));
-    });
-
-    proxy.run({ prompt: "Event test", cwd: "/workspace" });
-    await waitFor(() => lastAgent?.runCalled, 3000, "agent.run()");
-
-    lastAgent.emit("event", {
-      type: "agent_init",
-      agentId: "claude",
-      sessionId: "s1",
-      model: "claude-sonnet-4-6",
-      tools: ["Read"],
-    });
-
-    lastAgent.emit("event", {
-      type: "agent_result",
-      status: "success",
-      sessionId: "s1",
-    });
-
-    lastAgent.emit("done", 0);
-
-    const exitCode = await donePromise;
-    expect(exitCode).toBe(0);
-    expect(events.some((e) => e.type === "agent_init")).toBe(true);
-    expect(events.some((e) => e.type === "agent_result")).toBe(true);
-
-    runner.dispose();
-  });
-
   it("proxy.run() receives events when called without prior attachViewer (spawn-path)", async () => {
     const runner = makeRunner("test-proxy-no-attach", workerUrl);
 
@@ -433,30 +394,6 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
     await waitFor(() => newEvents.includes("agent_result"), 3000, "new spawn's events still delivered");
 
     runner.dispose({ force: true });
-  });
-
-  it("supports sequential agent runs (new proxy after done)", async () => {
-    const runner = await attachedRunner("test-proxy-sequential", workerUrl);
-
-    const proxy1 = runner.createAgent("claude");
-    proxy1.run({ prompt: "First run", cwd: "/workspace" });
-    await waitFor(() => lastAgent?.runCalled, 3000, "first agent.run()");
-
-    const firstAgent = lastAgent;
-    expect(firstAgent.lastParams?.prompt).toBe("First run");
-
-    firstAgent.emit("event", { type: "agent_result", status: "success", sessionId: "s1" });
-    firstAgent.emit("done", 0);
-
-    await new Promise((r) => setTimeout(r, 200));
-
-    const proxy2 = runner.createAgent("claude");
-    proxy2.run({ prompt: "Second run", sessionId: "s1", cwd: "/workspace" });
-    await waitFor(() => lastAgent?.runCalled && lastAgent !== firstAgent, 3000, "second agent.run()");
-
-    expect(lastAgent.lastParams?.prompt).toBe("Second run");
-
-    runner.dispose();
   });
 
   it("proxy.run() emits error when worker is unreachable", async () => {

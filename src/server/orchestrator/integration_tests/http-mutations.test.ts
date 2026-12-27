@@ -332,22 +332,6 @@ describe("Integration: HTTP mutation endpoints", () => {
     });
   });
 
-  describe("DELETE /api/sessions/:id (archive)", () => {
-    it("archives a session and returns updated list", async () => {
-      await createSession("s1", "Session 1");
-      await createSession("s2", "Session 2");
-      const res = await app.inject({
-        method: "DELETE",
-        url: "/api/sessions/s1",
-      });
-      expect(res.statusCode).toBe(200);
-      const body = res.json();
-      const ids = body.sessions.map((s: any) => s.id);
-      expect(ids).not.toContain("s1");
-      expect(ids).toContain("s2");
-    });
-  });
-
   describe("POST /api/sessions/:id/unarchive", () => {
     it("unarchives a session and returns updated list", async () => {
       await createSession("s1", "Session 1");
@@ -357,7 +341,9 @@ describe("Integration: HTTP mutation endpoints", () => {
         url: "/api/sessions/s1",
       });
       expect(archiveRes.statusCode).toBe(200);
-      expect(archiveRes.json().sessions.map((s: any) => s.id)).not.toContain("s1");
+      const remaining = archiveRes.json().sessions.map((s: any) => s.id);
+      expect(remaining).not.toContain("s1");
+      expect(remaining).toContain("s2");
 
       const res = await app.inject({
         method: "POST",
@@ -421,32 +407,22 @@ describe("Integration: HTTP mutation endpoints", () => {
   });
 
   describe("POST /api/settings/git-identity", () => {
-    it("sets git identity", async () => {
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/settings/git-identity",
-        payload: { name: "Test User", email: "test@example.com" },
-      });
-      expect(res.statusCode).toBe(200);
-      const body = res.json();
-      expect(body.name).toBe("Test User");
-      expect(body.email).toBe("test@example.com");
-    });
-
     it("persists identity to global git config", async () => {
-      await app.inject({
+      const res = await app.inject({
         method: "POST",
         url: "/api/settings/git-identity",
         payload: { name: "Global User", email: "global@example.com" },
       });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ name: "Global User", email: "global@example.com" });
       expect(getGitIdentity()).toEqual({ name: "Global User", email: "global@example.com" });
     });
 
-    it("returns 400 for empty name", async () => {
+    it.each([["empty", ""], ["whitespace-only", "   "]])("returns 400 for %s name", async (_label, name) => {
       const res = await app.inject({
         method: "POST",
         url: "/api/settings/git-identity",
-        payload: { name: "", email: "test@example.com" },
+        payload: { name, email: "test@example.com" },
       });
       expect(res.statusCode).toBe(400);
     });
@@ -460,34 +436,17 @@ describe("Integration: HTTP mutation endpoints", () => {
       expect(res.statusCode).toBe(400);
     });
 
-    it("returns 400 for whitespace-only name", async () => {
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/settings/git-identity",
-        payload: { name: "   ", email: "test@example.com" },
-      });
-      expect(res.statusCode).toBe(400);
-    });
   });
 
   describe("PUT /api/settings", () => {
-    it("saves system prompt", async () => {
-      const res = await app.inject({
-        method: "PUT",
-        url: "/api/settings",
-        payload: { systemPrompt: "Be helpful" },
-      });
-      expect(res.statusCode).toBe(200);
-      const body = res.json();
-      expect(body.systemPrompt).toBe("Be helpful");
-    });
-
     it("persists system prompt to disk", async () => {
-      await app.inject({
+      const res = await app.inject({
         method: "PUT",
         url: "/api/settings",
         payload: { systemPrompt: "Always use TypeScript." },
       });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().systemPrompt).toBe("Always use TypeScript.");
       const filePath = path.join(tmpDir, ".shipit", "system-prompt.md");
       expect(fs.existsSync(filePath)).toBe(true);
       expect(fs.readFileSync(filePath, "utf-8")).toBe("Always use TypeScript.\n");
@@ -529,24 +488,14 @@ describe("Integration: HTTP mutation endpoints", () => {
       expect(res.json().systemPrompt).toBe("Use strict mode.");
     });
 
-    it("saves git identity via settings", async () => {
-      const res = await app.inject({
-        method: "PUT",
-        url: "/api/settings",
-        payload: { gitIdentity: { name: "New Name", email: "new@test.com" } },
-      });
-      expect(res.statusCode).toBe(200);
-      const body = res.json();
-      expect(body.gitIdentity.name).toBe("New Name");
-      expect(body.gitIdentity.email).toBe("new@test.com");
-    });
-
     it("persists git identity to global git config via settings", async () => {
-      await app.inject({
+      const res = await app.inject({
         method: "PUT",
         url: "/api/settings",
         payload: { gitIdentity: { name: "Global User", email: "global@test.com" } },
       });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().gitIdentity).toMatchObject({ name: "Global User", email: "global@test.com" });
       expect(getGitIdentity()).toEqual({ name: "Global User", email: "global@test.com" });
     });
 
@@ -577,6 +526,7 @@ describe("Integration: HTTP mutation endpoints", () => {
         payload: { agentId: "nonexistent" },
       });
       expect(res.statusCode).toBe(400);
+      expect(res.json().error).toContain("Unknown agent");
     });
   });
 
@@ -590,7 +540,7 @@ describe("Integration: HTTP mutation endpoints", () => {
       return (res.json() as { account: { id: string } }).account.id;
     }
 
-    it("creates, renames, reorders, and disconnects provider accounts", async () => {
+    it("creates, renames, and disconnects provider accounts", async () => {
       const created = await app.inject({
         method: "POST",
         url: "/api/provider-accounts",
@@ -613,24 +563,14 @@ describe("Integration: HTTP mutation endpoints", () => {
 
       const secondId = await createAccount("claude", "Backup Anthropic");
 
-      const primary = await app.inject({
-        method: "PUT",
-        url: "/api/provider-accounts/claude/order",
-        payload: { accountIds: [secondId, accountId] },
-      });
-      expect(primary.statusCode).toBe(200);
-      const primaryAccounts = (primary.json() as { accounts: { id: string; isPrimary: boolean }[] }).accounts;
-      expect(primaryAccounts.find((account) => account.id === secondId)?.isPrimary).toBe(true);
-      expect(primaryAccounts.find((account) => account.id === accountId)?.isPrimary).toBe(false);
-
       const deleted = await app.inject({
         method: "DELETE",
-        url: `/api/provider-accounts/claude/${accountId}`,
+        url: `/api/provider-accounts/claude/${secondId}`,
       });
       expect(deleted.statusCode).toBe(200);
       expect((deleted.json() as { accounts: { serviceId: string; id: string }[] }).accounts
         .filter((account) => account.serviceId === "anthropic")
-        .map((account) => account.id)).toEqual([secondId]);
+        .map((account) => account.id)).toEqual([accountId]);
     });
 
     it("disconnects the last account over HTTP: {accounts} only, no stranded/switched reporting (docs/260-turn-level-account-routing req 3)", async () => {
@@ -707,9 +647,13 @@ describe("Integration: HTTP mutation endpoints", () => {
       expect(claudeIds(reordered.json())).toEqual([c, a, b]);
       expect(claudeIds((await app.inject({ method: "GET", url: "/api/provider-accounts" })).json()))
         .toEqual([c, a, b]);
+      const reorderedRows = (reordered.json() as { accounts: { id: string; isPrimary?: boolean }[] }).accounts;
+      expect(reorderedRows.find((row) => row.id === c)?.isPrimary).toBe(true);
+      expect(reorderedRows.find((row) => row.id === a)?.isPrimary).toBe(false);
       const rows = ((await app.inject({ method: "GET", url: "/api/provider-accounts" })).json() as
         { accounts: { id: string; isPrimary?: boolean }[] }).accounts;
       expect(rows.find((row) => row.id === c)?.isPrimary).toBe(true);
+      expect(rows.find((row) => row.id === a)?.isPrimary).toBe(false);
     });
 
     it("starts, feeds a code to, and cancels an account-scoped login (docs/150)", async () => {
@@ -805,6 +749,7 @@ describe("Integration: HTTP mutation endpoints", () => {
         payload: { key: "not-a-valid-key" },
       });
       expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ error: "Invalid API key format" });
     });
 
     it("returns 400 for empty key", async () => {
@@ -814,6 +759,7 @@ describe("Integration: HTTP mutation endpoints", () => {
         payload: { key: "" },
       });
       expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ error: "API key cannot be empty" });
     });
   });
 
@@ -1151,16 +1097,6 @@ describe("Integration: HTTP mutation endpoints", () => {
   });
 
   describe("POST /api/reset", () => {
-    it("resets and returns success", async () => {
-      await createSession("s1", "Session 1");
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/reset",
-      });
-      expect(res.statusCode).toBe(200);
-      expect(res.json().success).toBe(true);
-    });
-
     it("deletes all persistent data from workspace", async () => {
       const sessionsDir = path.join(tmpDir, "sessions", "test-session");
       fs.mkdirSync(sessionsDir, { recursive: true });
@@ -1172,16 +1108,16 @@ describe("Integration: HTTP mutation endpoints", () => {
 
       const res = await app.inject({ method: "POST", url: "/api/reset" });
       expect(res.statusCode).toBe(200);
+      expect(res.json().success).toBe(true);
 
       const remaining = fs.readdirSync(tmpDir);
       expect(remaining).toEqual([]);
+
+      const again = await app.inject({ method: "POST", url: "/api/reset" });
+      expect(again.statusCode).toBe(200);
+      expect(again.json().success).toBe(true);
     });
 
-    it("succeeds on already-clean workspace (idempotent)", async () => {
-      const res = await app.inject({ method: "POST", url: "/api/reset" });
-      expect(res.statusCode).toBe(200);
-      expect(res.json().success).toBe(true);
-    });
   });
 });
 
@@ -1262,6 +1198,14 @@ describe("Integration: HTTP agent mutations", () => {
       const afterRes = await app.inject({ method: "GET", url: "/api/bootstrap" });
       const codexAfter = afterRes.json().agents.find((a: any) => a.id === "codex");
       expect(codexAfter.hasRunnableModels).toBe(true);
+
+      const setRes = await app.inject({
+        method: "POST",
+        url: "/api/settings/agent",
+        payload: { agentId: "codex" },
+      });
+      expect(setRes.statusCode).toBe(200);
+      expect(setRes.json().agentId).toBe("codex");
     });
 
     it("returns 400 for disallowed env key", async () => {

@@ -82,31 +82,6 @@ describe("Integration: persistent session runners", () => {
     expect(claude.interrupted).toBe(false);
   });
 
-  it("reconnecting to a session with a running agent sends session_status", async () => {
-    const client1 = await TestClient.connect(port);
-    await client1.receive();
-    const sessionId = client1.sessionId;
-
-    client1.send({ type: "send_message", text: "Hello" });
-    const claude = await waitForClaude(() => lastClaude);
-
-    claude.emit("event", { type: "system", subtype: "init", session_id: "agent-session-1" });
-
-    await client1.receiveType("session_started", 5000);
-
-    client1.close();
-    await new Promise((r) => setTimeout(r, 50));
-
-    const client2 = await TestClient.connect(port, sessionId);
-
-    const statusMsg: AnyMsg = await client2.receiveType("session_status", 5000);
-    expect(statusMsg.sessionId).toBe(sessionId);
-    expect(statusMsg.running).toBe(true);
-
-    claude.finish("test-session-id");
-    client2.close();
-  });
-
   it("reconnecting to same session sees running status", async () => {
     const client1 = await TestClient.connect(port);
     await client1.receive();
@@ -160,6 +135,7 @@ describe("Integration: persistent session runners", () => {
 
     const client2 = await TestClient.connect(port, sessionId);
     const statusMsg: AnyMsg = await client2.receiveType("session_status", 5000);
+    expect(statusMsg.sessionId).toBe(sessionId);
     expect(statusMsg.running).toBe(true);
 
     const historyRes = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/history` });
@@ -217,21 +193,6 @@ describe("Integration: persistent session runners", () => {
     expect(claude1.interrupted).toBe(false);
 
     claude1.finish("test-session-id");
-  });
-
-  it("interrupt works via runner", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "Hello" });
-    const claude = await waitForClaude(() => lastClaude);
-
-    client.send({ type: "interrupt_agent" } as any);
-
-    await client.receiveType("agent_interrupted", 5000);
-
-    claude.finish("test-session-id");
-    client.close();
   });
 
   it("archive kills runner", async () => {

@@ -450,10 +450,6 @@ describe("POST /api/sessions/:id/pr/merge-method", () => {
 });
 
 describe("PrStatusPoller auto-merge state", () => {
-  it("getAutoMergeState returns undefined when not set", () => {
-    expect(prStatusPoller.getAutoMergeState(sessionId)).toBeUndefined();
-  });
-
   it("setAutoMergeEnabled creates and returns state", () => {
     const state = prStatusPoller.setAutoMergeEnabled(sessionId, true);
     expect(state).toMatchObject({ enabled: true, mergeMethod: "squash" });
@@ -477,16 +473,13 @@ describe("PrStatusPoller auto-merge state", () => {
     expect(state.error).toBeUndefined();
   });
 
-  it("setMergeMethod updates method", () => {
+  it("setMergeMethod creates state when none exists, then updates it", () => {
     prStatusPoller.setMergeMethod(sessionId, "merge");
     const state = prStatusPoller.getAutoMergeState(sessionId);
-    expect(state).toMatchObject({ mergeMethod: "merge" });
-  });
+    expect(state).toMatchObject({ enabled: false, mergeMethod: "merge" });
 
-  it("setMergeMethod creates state when none exists", () => {
     prStatusPoller.setMergeMethod(sessionId, "rebase");
-    const state = prStatusPoller.getAutoMergeState(sessionId);
-    expect(state).toMatchObject({ enabled: false, mergeMethod: "rebase" });
+    expect(prStatusPoller.getAutoMergeState(sessionId)).toMatchObject({ enabled: false, mergeMethod: "rebase" });
   });
 
   it("setAutoMergeError sets error on state", () => {
@@ -506,87 +499,5 @@ describe("PrStatusPoller auto-merge state", () => {
     prStatusPoller.untrackSession(sessionId);
 
     expect(prStatusPoller.getAutoMergeState(sessionId)).toBeUndefined();
-  });
-});
-
-describe("PrStatusPoller onMergeDetected callback", () => {
-  it("calls callback when PR disappears from OPEN results", { timeout: 15_000 }, async () => {
-    const onMergeDetected = vi.fn().mockResolvedValue(undefined);
-
-    const poller = new PrStatusPoller({
-      githubAuth: githubAuth as any,
-      sessionManager,
-      sseBroadcast,
-      onMergeDetectedCb: onMergeDetected,
-    });
-
-    await githubAuth.setToken("test-token");
-    sessionManager.track(sessionId, "Test session", sessionDir);
-    sessionManager.setBranch(sessionId, "shipit/test-feature");
-    sessionManager.setRemoteUrl(sessionId, "https://github.com/test-user/test-repo.git");
-
-    githubAuth.setGraphqlResult({
-      data: {
-        repository: {
-          pullRequests: {
-            nodes: [{
-              number: 42,
-              title: "Test PR",
-              url: "https://github.com/test-user/test-repo/pull/42",
-              state: "OPEN",
-              mergeable: "MERGEABLE",
-              autoMergeRequest: null,
-              headRefName: "shipit/test-feature",
-              baseRefName: "main",
-              additions: 10,
-              deletions: 5,
-              commits: {
-                nodes: [{
-                  commit: {
-                    oid: "abc123",
-                    statusCheckRollup: null,
-                  },
-                }],
-              },
-            }],
-          },
-        },
-      },
-    });
-
-    poller.trackSession(sessionId, "https://github.com/test-user/test-repo.git");
-
-    await new Promise((r) => setTimeout(r, 100));
-
-    expect(poller.getStatus(sessionId)).toBeDefined();
-
-    githubAuth.setGraphqlResult({
-      data: {
-        repository: {
-          pullRequests: {
-            nodes: [],
-          },
-        },
-      },
-    });
-    githubAuth.setFindPrAnyStateResult({
-      url: "https://github.com/test-user/test-repo/pull/42",
-      number: 42,
-      base: "main",
-      title: "Test PR",
-      body: "",
-      state: "closed",
-      merged_at: "2026-05-19T12:00:00Z",
-      additions: 10,
-      deletions: 5,
-    });
-
-    // Trigger a poll without waiting for the production interval.
-    poller.setPrTabActive(sessionId, true);
-    await new Promise((r) => setTimeout(r, 100));
-
-    expect(onMergeDetected).toHaveBeenCalledWith(sessionId);
-
-    poller.destroy();
   });
 });

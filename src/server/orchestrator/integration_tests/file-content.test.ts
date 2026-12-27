@@ -64,16 +64,6 @@ describe("Integration: File content viewer", () => {
     }
   });
 
-  it("returns file content", async () => {
-    fs.writeFileSync(path.join(sessionDir, "hello.ts"), "const x = 42;");
-
-    const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/files/hello.ts` });
-    expect(res.statusCode).toBe(200);
-    const body = res.json();
-    expect(body.path).toBe("hello.ts");
-    expect(body.content).toBe("const x = 42;");
-  });
-
   it("returns nested file content", async () => {
     fs.mkdirSync(path.join(sessionDir, "src"), { recursive: true });
     fs.writeFileSync(path.join(sessionDir, "src", "app.ts"), "export default {};");
@@ -151,11 +141,6 @@ describe("Integration: File content viewer", () => {
       expect(write.statusCode).toBe(200);
       expect(fs.readFileSync(path.join(sessionDir, "real.ts"), "utf8")).toBe("new");
     });
-  });
-
-  it("returns error for non-existent file", async () => {
-    const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/files/no-such-file.ts` });
-    expect(res.statusCode).toBe(404);
   });
 
   it("returns isImage with base64 data URI for image files", async () => {

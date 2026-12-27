@@ -534,7 +534,7 @@ Operations like `get_file_tree`, `get_git_log`, `read_file` are stateless reads 
   - Reconnection replays buffered events
   - Session switch doesn't kill previous session's agent
   - Multiple concurrent agents across sessions
-  - Interrupt works via runner
+  - Interrupt works via runner (in `interrupt.test.ts`)
   - Archive kills runner
   - Queue persists across connection drops
   - Sidebar activity broadcast messages

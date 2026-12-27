@@ -214,18 +214,6 @@ describe("Integration: present tool pipeline (worker → SSE → runner WS)", ()
     expect((await fetchRaw(workerUrl, first.presentId)).content).toBe("<p>v2</p>");
   });
 
-  it("presenting two distinct files keeps both as separate carousel entries", async () => {
-    const a = await submitPresent(workerUrl, { content: "<p>a</p>", mimeType: "text/html", title: "A" });
-    const b = await submitPresent(workerUrl, { content: "<p>b</p>", mimeType: "text/html", title: "B" });
-    expect(a.presentId).not.toBe(b.presentId);
-    await waitFor(
-      () => runner.presentations.length >= 2,
-      3000,
-      "both present_content entries cached",
-    );
-    expect(runner.presentations.map((p) => p.presentId)).toEqual([a.presentId, b.presentId]);
-  });
-
   it("keeps every presented artifact — no size or count eviction", async () => {
     const ids: string[] = [];
     for (let i = 0; i < 25; i++) {

@@ -633,13 +633,6 @@ describe("Integration: WebSocket disconnect resilience", () => {
       return r.json().messages.some((m: AnyMsg) => m.commitHash);
     }, "post-turn commit persisted to history");
 
-    const historyRes = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/history` });
-    expect(historyRes.statusCode).toBe(200);
-    const history = historyRes.json();
-    const commitMsgs = history.messages.filter((m: AnyMsg) => m.commitHash);
-    expect(commitMsgs.length).toBeGreaterThan(0);
-
-    const { GitManager } = await import("../../shared/git.js");
     const git = new GitManager(sessionDir);
     const log = await git.log(1);
     expect(log[0]?.message).toContain("Created important.txt for you");

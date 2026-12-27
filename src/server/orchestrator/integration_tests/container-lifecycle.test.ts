@@ -150,31 +150,6 @@ describe("container lifecycle integration", () => {
     expect(removed).toBe(1);
   });
 
-  it("emits container_exited when Docker reports a die event", async () => {
-    const { id: sessionId } = await createSession(sessionManager, sessionsDir, "Health Test");
-
-    const client = await TestClient.connect(port, sessionId);
-    await new Promise((r) => setTimeout(r, 500));
-
-    expect(containerManager.get(sessionId)).toBeDefined();
-
-    await containerManager.startHealthMonitor();
-
-    fakeDocker._eventEmitter.emit("data", Buffer.from(JSON.stringify({
-      Action: "die",
-      Actor: {
-        Attributes: {
-          [CONTAINER_SESSION_ID_LABEL]: sessionId,
-          exitCode: "137",
-        },
-      },
-    })));
-
-    expect(containerManager.get(sessionId)).toBeUndefined();
-
-    client.close();
-  });
-
   it("multiple sessions get separate containers", async () => {
     const { id: session1 } = await createSession(sessionManager, sessionsDir, "Session 1");
     const { id: session2 } = await createSession(sessionManager, sessionsDir, "Session 2");

@@ -175,10 +175,6 @@ describe("Integration: declared issue trackers (docs/248)", () => {
     expect(destinationsIds(await destinations())).toContain("github");
   });
 
-  it("shows only the session's own repository when nothing is declared", async () => {
-    expect((await trackers()).map((t) => t.id)).toEqual(["github"]);
-  });
-
   it("reflects an edited shipit.yaml on the next request, with no restart", async () => {
     writeConfig(DECLARE_PLANNING);
     expect((await trackers()).map((t) => t.id)).toContain("github:planning-owner/planning");

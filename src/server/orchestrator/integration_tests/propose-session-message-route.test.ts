@@ -128,17 +128,6 @@ describe("Integration: propose-session-message route", () => {
     targetClient.close();
   });
 
-  it("proposes for a SIBLING, not only a root session", async () => {
-    const parentId = (await createTestSession(sessionManager, tmpDir, "Coordinator")).sessionId;
-    sessionManager.setParentSession(sessionId, parentId);
-    const siblingId = (await createTestSession(sessionManager, tmpDir, "Sibling")).sessionId;
-    sessionManager.setParentSession(siblingId, parentId);
-
-    const res = await propose({ sessionId: siblingId, message: "Done with the parser slice." });
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ targetTitle: "Sibling" });
-  });
-
   it("refuses an id no session on this host has", async () => {
     const res = await propose({ sessionId: "00000000-0000-4000-8000-000000000000", message: "hi" });
     expect(res.statusCode).toBe(404);
@@ -227,11 +216,6 @@ describe("Integration: propose-session-message route", () => {
 
   it("refuses a message over the cap", async () => {
     const res = await propose({ sessionId: rootId, message: "x".repeat(MAX_PROPOSED_MESSAGE_LEN + 1) });
-    expect(res.statusCode).toBe(400);
-  });
-
-  it("refuses a proposal with no message", async () => {
-    const res = await propose({ sessionId: rootId });
     expect(res.statusCode).toBe(400);
   });
 

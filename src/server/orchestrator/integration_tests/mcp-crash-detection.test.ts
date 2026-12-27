@@ -190,7 +190,7 @@ describe("Integration: MCP mid-turn crash detection", () => {
       type: "user",
       message: {
         content: [
-          { type: "tool_result", tool_use_id: "linear-1", content: "linear down", is_error: true },
+          { type: "tool_result", tool_use_id: "linear-1", content: "linear down\n    at connect (server.js:1)", is_error: true },
           { type: "tool_result", tool_use_id: "sentry-1", content: "sentry down", is_error: true },
         ],
       },
@@ -215,53 +215,6 @@ describe("Integration: MCP mid-turn crash detection", () => {
     expect(byName.get("sentry")).toMatchObject({ state: "crashed", reason: "sentry down" });
 
     lastClaude.finish("multi-session");
-    client.close();
-  });
-
-  it("does not emit crashed for non-MCP tool failures", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "regular tool" });
-    await waitForClaude(() => lastClaude);
-    lastClaude.initSession("non-mcp-session");
-    await client.receiveType("session_started");
-
-    lastClaude.emit("event", {
-      type: "assistant",
-      message: {
-        content: [
-          {
-            type: "tool_use",
-            id: "read-1",
-            name: "Read",
-            input: { file_path: "/missing.txt" },
-          },
-        ],
-      },
-    });
-    await client.receiveType("agent_event");
-
-    lastClaude.emit("event", {
-      type: "user",
-      message: {
-        content: [
-          {
-            type: "tool_result",
-            tool_use_id: "read-1",
-            content: "ENOENT: no such file",
-            is_error: true,
-          },
-        ],
-      },
-    });
-    await client.receiveType("agent_event");
-
-    await expect(client.receiveType("mcp_server_status", 200)).rejects.toThrow(
-      /timed out/,
-    );
-
-    lastClaude.finish("non-mcp-session");
     client.close();
   });
 
@@ -304,47 +257,6 @@ describe("Integration: MCP mid-turn crash detection", () => {
     );
 
     lastClaude.finish("ok-session");
-    client.close();
-  });
-
-  it("truncates absurdly long error reasons to a single line summary", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "long error" });
-    await waitForClaude(() => lastClaude);
-    lastClaude.initSession("long-error-session");
-    await client.receiveType("session_started");
-
-    lastClaude.emit("event", {
-      type: "assistant",
-      message: {
-        content: [
-          { type: "tool_use", id: "long-1", name: "mcp__linear__list_issues", input: {} },
-        ],
-      },
-    });
-    await client.receiveType("agent_event");
-
-    const huge = "x".repeat(1024);
-    lastClaude.emit("event", {
-      type: "user",
-      message: {
-        content: [
-          { type: "tool_result", tool_use_id: "long-1", content: huge, is_error: true },
-        ],
-      },
-    });
-    await client.receiveType("agent_event");
-
-    const status = (await client.receiveType("mcp_server_status")) as {
-      reason?: string;
-    };
-    expect(status.reason).toBeDefined();
-    expect(status.reason!.length).toBeLessThan(huge.length);
-    expect(status.reason!.startsWith("x")).toBe(true);
-
-    lastClaude.finish("long-error-session");
     client.close();
   });
 });

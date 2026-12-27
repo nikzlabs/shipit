@@ -52,6 +52,10 @@ describe("context windows survive the catalogue derivation unchanged", () => {
     expect(getContextWindowForModel(model)).toBe(preCatalogueLookup(model));
   });
 
+  it("falls back to the default window when no model is named", () => {
+    expect(getContextWindowForModel(undefined)).toBe(200_000);
+  });
+
   it("only ADDS keys — never changes one that already existed", () => {
     for (const [key, value] of Object.entries(PRE_CATALOGUE_WINDOWS)) {
       expect(modelContextWindows()[key], key).toBe(value);

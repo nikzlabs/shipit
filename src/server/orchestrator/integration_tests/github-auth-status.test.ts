@@ -51,19 +51,12 @@ describe("Integration: GitHub auth status & tokens", () => {
       serveStatic: false,
     });
 
-    await app.listen({ port: 0, host: "127.0.0.1" });
   });
 
   afterEach(async () => {
     await app.close();
     dbManager.close();
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-  });
-
-  it("bootstrap returns unauthenticated GitHub status by default", async () => {
-    const res = await app.inject({ method: "GET", url: "/api/bootstrap" });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().githubStatus.authenticated).toBe(false);
   });
 
   it("counts an install that already has repositories as past the first-run GitHub step", () => {

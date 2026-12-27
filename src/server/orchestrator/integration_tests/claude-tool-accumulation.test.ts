@@ -178,7 +178,7 @@ describe("Integration: Claude tool use accumulation", () => {
     const content1 = (event1 as any).event.content;
     expect(content1).toHaveLength(2);
     expect(content1[0]).toMatchObject({ type: "text", text: "Reading file" });
-    expect(content1[1]).toMatchObject({ type: "tool_use", id: "t1", name: "Read" });
+    expect(content1[1]).toMatchObject({ type: "tool_use", id: "t1", name: "Read", input: { file_path: "/a.ts" } });
 
     lastClaude.emit("event", {
       type: "assistant",

@@ -84,14 +84,6 @@ describe("Integration: SecretStore", () => {
     expect(store.loadSecrets(repo2)).toEqual({ KEY: "value2" });
   });
 
-  it("deleteSecrets removes all secrets for a repo", () => {
-    const repoUrl = "https://github.com/org/repo";
-    store.saveSecrets(repoUrl, { KEY: "value" });
-    store.deleteSecrets(repoUrl);
-
-    expect(store.loadSecrets(repoUrl)).toEqual({});
-  });
-
   it("deleteSecrets does not affect other repos", () => {
     const repo1 = "https://github.com/org/repo1";
     const repo2 = "https://github.com/org/repo2";

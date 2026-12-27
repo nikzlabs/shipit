@@ -69,12 +69,6 @@ describe("Integration: GET /api/bootstrap", () => {
     expect(res.statusCode).toBe(200);
     const body = res.json();
 
-    expect(body).toHaveProperty("sessions");
-    expect(body).toHaveProperty("agents");
-    expect(body).toHaveProperty("templates");
-    expect(body).toHaveProperty("githubStatus");
-    expect(body).toHaveProperty("settings");
-
     expect(body.sessions).toEqual([]);
     expect(body.githubStatus.authenticated).toBe(false);
     expect(Array.isArray(body.templates)).toBe(true);
@@ -182,6 +176,7 @@ describe("Integration: GET /api/bootstrap", () => {
     expect(res.statusCode).toBe(200);
     const body = res.json();
 
+    expect(body.templates.length).toBeGreaterThanOrEqual(12);
     for (const template of body.templates) {
       expect(template).toHaveProperty("id");
       expect(template).toHaveProperty("name");

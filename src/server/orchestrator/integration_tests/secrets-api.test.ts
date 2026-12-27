@@ -70,11 +70,13 @@ describe("Integration: Secrets API routes", () => {
 
   it("GET /api/secrets returns key names only — never values", async () => {
     const repoUrl = "https://github.com/org/repo";
-    await app.inject({
+    const putRes = await app.inject({
       method: "PUT",
       url: "/api/secrets",
       payload: { repoUrl, set: { API_KEY: "supersecret", DB_URL: "postgres://localhost" } },
     });
+    expect(putRes.statusCode).toBe(200);
+    expect(putRes.json().saved).toBe(true);
 
     const res = await app.inject({
       method: "GET",
@@ -114,28 +116,6 @@ describe("Integration: Secrets API routes", () => {
     });
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toContain("set");
-  });
-
-  it("PUT /api/secrets saves typed values and GET lists their names", async () => {
-    const repoUrl = "https://github.com/org/repo";
-
-    const putRes = await app.inject({
-      method: "PUT",
-      url: "/api/secrets",
-      payload: {
-        repoUrl,
-        set: { API_KEY: "test123", DB_URL: "postgres://localhost" },
-      },
-    });
-    expect(putRes.statusCode).toBe(200);
-    expect(putRes.json().saved).toBe(true);
-
-    const getRes = await app.inject({
-      method: "GET",
-      url: `/api/secrets?repoUrl=${encodeURIComponent(repoUrl)}`,
-    });
-    expect(getRes.statusCode).toBe(200);
-    expect(getRes.json().keys.sort()).toEqual(["API_KEY", "DB_URL"]);
   });
 
   it("PUT /api/secrets keeps existing values via `keep` without resending them", async () => {

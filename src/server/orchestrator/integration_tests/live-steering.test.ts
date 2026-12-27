@@ -74,35 +74,6 @@ describe("Integration: live steering (docs/140)", () => {
     }
   });
 
-  it("starts the agent with useStreaming=true when liveSteering is on and agent supports it", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "Hello" });
-    const claude = await waitForClaude(() => lastClaude);
-    expect((claude as any).lastUseStreaming).toBe(true);
-
-    client.close();
-  });
-
-  it("steers a mid-turn message via sendUserMessage and emits message_steered (not message_queued)", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "First message" });
-    const claude = await waitForClaude(() => lastClaude);
-    claude.initSession("steer-session-1");
-
-    client.send({ type: "send_message", text: "Steer me" });
-
-    const steered = await client.receiveType("message_steered");
-    expect(steered).toMatchObject({ type: "message_steered", text: "Steer me" });
-
-    expect(claude.stdinData).toContain("Steer me");
-
-    client.close();
-  });
-
   it("echoes a steered image as a content-addressed URL, not base64 (docs/244, planning#299)", async () => {
     const png = Buffer.from("steered-png-bytes").toString("base64");
 
@@ -219,29 +190,6 @@ describe("Integration: live steering (docs/140)", () => {
     const history = chatHistoryManager.load(client.sessionId);
     const userTexts = history.filter((m) => m.role === "user").map((m) => m.text);
     expect(userTexts.filter((t) => t === "acknowledged steer").length).toBe(1);
-
-    client.close();
-  });
-
-  it("runs the post-turn flow (session_agent_finished, queue drain) on agent_result without waiting for done — streaming path", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "Turn one" });
-    const claude = await waitForClaude(() => lastClaude);
-    claude.initSession("steer-session-2");
-
-    claude.emit("event", {
-      type: "result",
-      subtype: "success",
-      session_id: "steer-session-2",
-      duration_ms: 100,
-    });
-
-    const status = await client.receiveUntil((m) => m.type === "session_status" && (m as AnyMsg).running === false);
-    expect(status).toMatchObject({ type: "session_status", running: false });
-
-    expect(claude.killed).toBe(false);
 
     client.close();
   });
@@ -634,41 +582,15 @@ describe("Integration: live steering (docs/140)", () => {
     client.close();
   });
 
-  it("interrupts the agent when it emits an ExitPlanMode tool_use under live steering", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "Plan it", permissionMode: "plan" });
-    const claude = await waitForClaude(() => lastClaude);
-    expect(claude.lastUseStreaming).toBe(true);
-    claude.initSession("plan-interrupt-session");
-    expect(claude.interrupted).toBe(false);
-
-    claude.emit("event", {
-      type: "assistant",
-      message: {
-        content: [{
-          type: "tool_use",
-          id: "exit-1",
-          name: "ExitPlanMode",
-          input: { plan: "Step 1: do the thing" },
-        }],
-      },
-    });
-    await new Promise((r) => setTimeout(r, 30));
-
-    expect(claude.interrupted).toBe(true);
-
-    client.close();
-  });
-
   it("suppresses the CLI's auto-resolved tool_result for an interrupted ExitPlanMode", async () => {
     const client = await TestClient.connect(port);
     await client.receive();
 
     client.send({ type: "send_message", text: "Plan it", permissionMode: "plan" });
     const claude = await waitForClaude(() => lastClaude);
+    expect(claude.lastUseStreaming).toBe(true);
     claude.initSession("plan-suppress-session");
+    expect(claude.interrupted).toBe(false);
 
     claude.emit("event", {
       type: "assistant",

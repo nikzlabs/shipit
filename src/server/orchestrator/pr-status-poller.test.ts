@@ -664,7 +664,7 @@ describe("PrStatusPoller", () => {
     expect(githubAuth.graphqlQuery).toHaveBeenCalled();
     expect(sseBroadcast).toHaveBeenCalledWith("pr_status", expect.objectContaining({
       updates: expect.arrayContaining([
-        expect.objectContaining({ sessionId: "s1", prNumber: 42 }),
+        expect.objectContaining({ sessionId: "s1", prNumber: 42, mergeable: "mergeable" }),
       ]),
     }));
   });
