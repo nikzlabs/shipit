@@ -1,8 +1,14 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type { CredentialRoute } from "../../shared/types.js";
 import type { ModelSelection } from "../../shared/catalogue/index.js";
 import type { CredentialStore } from "../credential-store.js";
 import type { AgentRegistry } from "../../shared/agent-registry.js";
+import { seedNonTurnModel } from "./settings.js";
+
+vi.mock("../../shared/installed-harnesses.js", () => ({
+  isHarnessInstalled: () => true,
+  readInstalledHarnesses: () => ["claude", "codex"],
+}));
 
 function route(over: Partial<CredentialRoute> & Pick<CredentialRoute, "serviceId" | "billingMode">): CredentialRoute {
   return {
@@ -65,20 +71,7 @@ function storeWith(
 }
 
 describe("seedNonTurnModel", () => {
-  beforeEach(() => {
-    vi.resetModules();
-    vi.doMock("../../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: () => true,
-      readInstalledHarnesses: () => ["claude", "codex"],
-    }));
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.doUnmock("../../shared/installed-harnesses.js");
-  });
-
-  it("writes the first eligible model once the install has a credential", async () => {
-    const { seedNonTurnModel } = await import("./settings.js");
+  it("writes the first eligible model once the install has a credential", () => {
     const { store, writes } = storeWith([route({ serviceId: "deepseek", billingMode: "key" })]);
 
     seedNonTurnModel(store, registry(), {});
@@ -88,8 +81,7 @@ describe("seedNonTurnModel", () => {
     expect(typeof writes[0]!.modelId).toBe("string");
   });
 
-  it("writes nothing on a later read, because a value is already stored", async () => {
-    const { seedNonTurnModel } = await import("./settings.js");
+  it("writes nothing on a later read, because a value is already stored", () => {
     const { store, writes } = storeWith([route({ serviceId: "deepseek", billingMode: "key" })]);
 
     seedNonTurnModel(store, registry(), {});
@@ -99,8 +91,7 @@ describe("seedNonTurnModel", () => {
     expect(writes).toHaveLength(1);
   });
 
-  it("never writes over a value the user chose", async () => {
-    const { seedNonTurnModel } = await import("./settings.js");
+  it("never writes over a value the user chose", () => {
     const chosen = { serviceId: "anthropic", billingMode: "sub" as const, modelId: "claude-opus-5" };
     const { store, writes } = storeWith(
       [route({ serviceId: "deepseek", billingMode: "key" })],
@@ -113,8 +104,7 @@ describe("seedNonTurnModel", () => {
     expect(store.getNonTurnModel()).toEqual(chosen);
   });
 
-  it("writes nothing when there is nothing to run it on", async () => {
-    const { seedNonTurnModel } = await import("./settings.js");
+  it("writes nothing when there is nothing to run it on", () => {
     const { store, writes } = storeWith([]);
 
     seedNonTurnModel(store, registry(), {});
@@ -123,8 +113,7 @@ describe("seedNonTurnModel", () => {
     expect(store.getNonTurnModel()).toBeUndefined();
   });
 
-  it("does not seed from a sign-in that has not finished", async () => {
-    const { seedNonTurnModel } = await import("./settings.js");
+  it("does not seed from a sign-in that has not finished", () => {
     const { store, writes } = storeWith([
       route({ serviceId: "anthropic", billingMode: "sub", via: "account", status: "authenticating" }),
     ]);
@@ -134,8 +123,7 @@ describe("seedNonTurnModel", () => {
     expect(writes).toEqual([]);
   });
 
-  it("seeds from the same account once it is ready", async () => {
-    const { seedNonTurnModel } = await import("./settings.js");
+  it("seeds from the same account once it is ready", () => {
     const { store, writes } = storeWith([
       route({ serviceId: "anthropic", billingMode: "sub", via: "account", status: "ready" }),
     ]);
@@ -146,8 +134,7 @@ describe("seedNonTurnModel", () => {
     expect(writes[0]).toMatchObject({ serviceId: "anthropic", billingMode: "sub" });
   });
 
-  it("does not freeze a harness the registry says is absent", async () => {
-    const { seedNonTurnModel } = await import("./settings.js");
+  it("does not freeze a harness the registry says is absent", () => {
     const { store, writes } = storeWith([
       route({ serviceId: "anthropic", billingMode: "sub", via: "account", status: "ready" }),
     ]);
@@ -157,8 +144,7 @@ describe("seedNonTurnModel", () => {
     expect(writes).toEqual([]);
   });
 
-  it("keeps walking to a harness that is installed, rather than declining", async () => {
-    const { seedNonTurnModel } = await import("./settings.js");
+  it("keeps walking to a harness that is installed, rather than declining", () => {
     const { store, writes } = storeWith([
       route({ serviceId: "anthropic", billingMode: "sub", via: "account", status: "ready" }),
       route({ serviceId: "openai", billingMode: "key" }),
@@ -170,8 +156,7 @@ describe("seedNonTurnModel", () => {
     expect(writes[0]).toMatchObject({ serviceId: "openai", billingMode: "key" });
   });
 
-  it("leaves nothing behind when the write fails", async () => {
-    const { seedNonTurnModel } = await import("./settings.js");
+  it("leaves nothing behind when the write fails", () => {
     const { store, writes, read } = storeWith(
       [route({ serviceId: "deepseek", billingMode: "key" })],
       undefined,
@@ -184,8 +169,7 @@ describe("seedNonTurnModel", () => {
     expect(read()).toBeUndefined();
   });
 
-  it("tolerates an install with no credential store at all", async () => {
-    const { seedNonTurnModel } = await import("./settings.js");
+  it("tolerates an install with no credential store at all", () => {
     expect(() => { seedNonTurnModel(undefined, registry(), {}); }).not.toThrow();
   });
 });

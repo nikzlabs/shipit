@@ -49,22 +49,25 @@ describe("applyTemplate (service) — ops session", () => {
     return dir;
   }
 
-  it("stamps kind=ops and writes the privileged workspace on a fresh session", async () => {
-    const state: FakeSessionState = { kinds: {}, sessions: {} };
-    const sessionDir = freshSessionDir();
-    const createSessionDir = async (title: string) => {
-      expect(title).toContain("Ops —");
+  function sessionDirFactory(state: FakeSessionState, sessionDir: string) {
+    return async (title: string) => {
       state.sessions["new-sess"] = { id: "new-sess", title, workspaceDir: sessionDir };
       return { appSessionId: "new-sess", sessionDir, workspaceDir: sessionDir };
     };
+  }
+
+  it("stamps kind=ops and writes the privileged workspace on a fresh session", async () => {
+    const state: FakeSessionState = { kinds: {}, sessions: {} };
+    const sessionDir = freshSessionDir();
 
     const result = await applyTemplate(
       fakeSessionManager(state),
       () => fakeGitManager(),
-      createSessionDir,
+      sessionDirFactory(state, sessionDir),
       "ops",
     );
 
+    expect(state.sessions["new-sess"].title).toContain("Ops —");
     expect(state.kinds["new-sess"]).toBe("ops");
     expect(result.session?.kind).toBe("ops");
     expect(fs.existsSync(path.join(sessionDir, "shipit.yaml"))).toBe(true);
@@ -86,10 +89,7 @@ describe("applyTemplate (service) — ops session", () => {
     await applyTemplate(
       fakeSessionManager(state),
       () => recordingGit,
-      async (title: string) => {
-        state.sessions["new-sess"] = { id: "new-sess", title, workspaceDir: sessionDir };
-        return { appSessionId: "new-sess", sessionDir, workspaceDir: sessionDir };
-      },
+      sessionDirFactory(state, sessionDir),
       "ops",
     );
 
@@ -129,25 +129,18 @@ describe("applyTemplate (service) — ops session", () => {
         },
       },
     };
-    const sessionDir = freshSessionDir();
-    let createdTitle = "";
-    const createSessionDir = async (title: string) => {
-      createdTitle = title;
-      state.sessions["new-sess"] = { id: "new-sess", title, workspaceDir: sessionDir };
-      return { appSessionId: "new-sess", sessionDir, workspaceDir: sessionDir };
-    };
 
     const result = await applyTemplate(
       fakeSessionManager(state),
       () => fakeGitManager(),
-      createSessionDir,
+      sessionDirFactory(state, freshSessionDir()),
       "ops",
       undefined,
       "target-sess",
     );
 
     expect(state.kinds["new-sess"]).toBe("ops");
-    expect(createdTitle).toBe("Ops — debug: Flaky checkout flow");
+    expect(state.sessions["new-sess"].title).toBe("Ops — debug: Flaky checkout flow");
     expect(result.seedPrompt).toBeDefined();
     expect(result.seedPrompt).toBe(
       'Investigate the session "Flaky checkout flow" (id `target-sess`, branch `fix/checkout`, https://github.com/owner/shop.git). This is a read-only investigation.\n\nContext: ',
@@ -158,18 +151,11 @@ describe("applyTemplate (service) — ops session", () => {
 
   it("ignores an unknown targetSessionId and falls back to a generic ops session", async () => {
     const state: FakeSessionState = { kinds: {}, sessions: {} };
-    const sessionDir = freshSessionDir();
-    let createdTitle = "";
-    const createSessionDir = async (title: string) => {
-      createdTitle = title;
-      state.sessions["new-sess"] = { id: "new-sess", title, workspaceDir: sessionDir };
-      return { appSessionId: "new-sess", sessionDir, workspaceDir: sessionDir };
-    };
 
     const result = await applyTemplate(
       fakeSessionManager(state),
       () => fakeGitManager(),
-      createSessionDir,
+      sessionDirFactory(state, freshSessionDir()),
       "ops",
       undefined,
       "does-not-exist",
@@ -177,22 +163,17 @@ describe("applyTemplate (service) — ops session", () => {
 
     expect(state.kinds["new-sess"]).toBe("ops");
     expect(result.seedPrompt).toBeUndefined();
-    expect(createdTitle).toContain("Ops —");
-    expect(createdTitle).not.toContain("debug:");
+    expect(state.sessions["new-sess"].title).toContain("Ops —");
+    expect(state.sessions["new-sess"].title).not.toContain("debug:");
   });
 
   it("does NOT set kind for an ordinary template", async () => {
     const state: FakeSessionState = { kinds: {}, sessions: {} };
-    const sessionDir = freshSessionDir();
-    const createSessionDir = async (title: string) => {
-      state.sessions["new-sess"] = { id: "new-sess", title, workspaceDir: sessionDir };
-      return { appSessionId: "new-sess", sessionDir, workspaceDir: sessionDir };
-    };
 
     await applyTemplate(
       fakeSessionManager(state),
       () => fakeGitManager(),
-      createSessionDir,
+      sessionDirFactory(state, freshSessionDir()),
       "static-html",
     );
 

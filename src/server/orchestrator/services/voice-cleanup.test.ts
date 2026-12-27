@@ -1,9 +1,16 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type { CredentialRoute } from "../../shared/types.js";
 import type { SubAgentRunResult } from "../../shared/sub-agent-run.js";
-import type { BackgroundHarnessRun } from "../background-harness-run.js";
-import type { ModelSelection } from "../../shared/catalogue/index.js";
-import type { CleanupRequest } from "../voice/cleanup.js";
+import { getMode, type ModelSelection } from "../../shared/catalogue/index.js";
+import { BACKGROUND_HARNESS_MAX_OUTPUT_CHARS, type BackgroundHarnessRun } from "../background-harness-run.js";
+import { CLEANUP_TIMEOUT_MS, type CleanupRequest } from "../voice/cleanup.js";
+import { planCleanup } from "./voice-cleanup.js";
+import { getCleanupStatus } from "./voice.js";
+
+vi.mock("../../shared/installed-harnesses.js", () => ({
+  isHarnessInstalled: () => true,
+  readInstalledHarnesses: () => ["claude", "codex"],
+}));
 
 function keyRoute(serviceId: string, billingMode: "key" | "sub" = "key"): CredentialRoute {
   return {
@@ -108,20 +115,7 @@ function buildDeps(opts: {
 }
 
 describe("planCleanup (docs/299-direct-provider-calls req 5)", () => {
-  beforeEach(() => {
-    vi.resetModules();
-    vi.doMock("../../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: () => true,
-      readInstalledHarnesses: () => ["claude", "codex"],
-    }));
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.doUnmock("../../shared/installed-harnesses.js");
-  });
-
   it("runs the background-work model as a direct call where the credential permits one", async () => {
-    const { planCleanup } = await import("./voice-cleanup.js");
     const { deps, h } = buildDeps({
       routes: [keyRoute("anthropic")],
       pinned: { serviceId: "anthropic", billingMode: "key", modelId: "haiku" },
@@ -138,7 +132,6 @@ describe("planCleanup (docs/299-direct-provider-calls req 5)", () => {
   });
 
   it("runs a subscription choice on the background harness, never the session's container", async () => {
-    const { planCleanup } = await import("./voice-cleanup.js");
     const { deps, h } = buildDeps({});
 
     const plan = planCleanup(deps)!;
@@ -156,8 +149,6 @@ describe("planCleanup (docs/299-direct-provider-calls req 5)", () => {
   // How long the user waits is a property of their patience, not of the
   // transport, so the two executions are held to the same deadline.
   it("gives both executions the one cleanup deadline", async () => {
-    const { planCleanup } = await import("./voice-cleanup.js");
-    const { CLEANUP_TIMEOUT_MS } = await import("../voice/cleanup.js");
     const { deps, h } = buildDeps({});
     const { deps: directDeps } = buildDeps({
       routes: [keyRoute("anthropic")],
@@ -174,7 +165,6 @@ describe("planCleanup (docs/299-direct-provider-calls req 5)", () => {
   });
 
   it("passes the abort signal down so the deadline cancels the run", async () => {
-    const { planCleanup } = await import("./voice-cleanup.js");
     const { deps, h } = buildDeps({});
     const controller = new AbortController();
 
@@ -186,8 +176,6 @@ describe("planCleanup (docs/299-direct-provider-calls req 5)", () => {
   // Cleanup sizing its own budget from the transcript is what broke it: vendors
   // bill reasoning against the cap that produced. It now asks for nothing.
   it("asks for no output budget of its own, on either execution", async () => {
-    const { planCleanup } = await import("./voice-cleanup.js");
-    const { BACKGROUND_HARNESS_MAX_OUTPUT_CHARS } = await import("../background-harness-run.js");
     const { deps, h } = buildDeps({});
     const { deps: directDeps, h: directH } = buildDeps({
       routes: [keyRoute("anthropic")],
@@ -205,7 +193,6 @@ describe("planCleanup (docs/299-direct-provider-calls req 5)", () => {
   });
 
   it("refuses a harness answer the harness itself cut short", async () => {
-    const { planCleanup } = await import("./voice-cleanup.js");
     const { deps } = buildDeps({
       harnessResult: async () => ({ ...OK_RUN, truncated: true, text: "Add a React use" }),
     });
@@ -216,7 +203,6 @@ describe("planCleanup (docs/299-direct-provider-calls req 5)", () => {
   // The provider's own limit can be lower than the flat cap we send, so a wide
   // cap is not what makes this safe: only the provider says it stopped.
   it("refuses a direct answer the provider cut off on its output limit", async () => {
-    const { planCleanup } = await import("./voice-cleanup.js");
     const { deps } = buildDeps({
       routes: [keyRoute("anthropic")],
       pinned: { serviceId: "anthropic", billingMode: "key", modelId: "haiku" },
@@ -234,21 +220,18 @@ describe("planCleanup (docs/299-direct-provider-calls req 5)", () => {
   });
 
   it("reports nothing to run when the choice needs a harness and none can run without a session", async () => {
-    const { planCleanup } = await import("./voice-cleanup.js");
     const { deps } = buildDeps({ noHarnessRunner: true });
 
     expect(planCleanup(deps)).toBeNull();
   });
 
   it("reports nothing to run when no credential is configured at all", async () => {
-    const { planCleanup } = await import("./voice-cleanup.js");
     const { deps } = buildDeps({ routes: [] });
 
     expect(planCleanup(deps)).toBeNull();
   });
 
   it("records a harness run as install-level spend naming the harness (docs/299-direct-provider-calls req 7)", async () => {
-    const { planCleanup } = await import("./voice-cleanup.js");
     const { deps, h } = buildDeps({});
 
     await planCleanup(deps)!.run(cleanupRequest());
@@ -260,7 +243,6 @@ describe("planCleanup (docs/299-direct-provider-calls req 5)", () => {
   });
 
   it("records what a failed harness run spent, and reports the failure to the caller", async () => {
-    const { planCleanup } = await import("./voice-cleanup.js");
     const { deps, h } = buildDeps({
       harnessResult: async () => ({ ...OK_RUN, status: "error", text: "", error: "401 Unauthorized" }),
     });
@@ -270,7 +252,6 @@ describe("planCleanup (docs/299-direct-provider-calls req 5)", () => {
   });
 
   it("reports a failed direct call to the caller rather than returning empty text", async () => {
-    const { planCleanup } = await import("./voice-cleanup.js");
     const { deps } = buildDeps({
       routes: [keyRoute("anthropic")],
       pinned: { serviceId: "anthropic", billingMode: "key", modelId: "haiku" },
@@ -282,20 +263,7 @@ describe("planCleanup (docs/299-direct-provider-calls req 5)", () => {
 });
 
 describe("getCleanupStatus", () => {
-  beforeEach(() => {
-    vi.resetModules();
-    vi.doMock("../../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: () => true,
-      readInstalledHarnesses: () => ["claude", "codex"],
-    }));
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.doUnmock("../../shared/installed-harnesses.js");
-  });
-
   it("names the model that would actually clean the next dictation, and the harness it waits on", async () => {
-    const { getCleanupStatus } = await import("./voice.js");
     const { deps } = buildDeps({});
 
     expect(getCleanupStatus(deps).model).toEqual({
@@ -310,7 +278,6 @@ describe("getCleanupStatus", () => {
   // The line promises a quick cleanup here and a few seconds above, so the two
   // must be told apart by what will actually run, not by the model's name.
   it("reports a direct call as direct, with no harness to name", async () => {
-    const { getCleanupStatus } = await import("./voice.js");
     const { deps } = buildDeps({
       routes: [keyRoute("anthropic")],
       pinned: { serviceId: "anthropic", billingMode: "key", modelId: "haiku" },
@@ -325,7 +292,6 @@ describe("getCleanupStatus", () => {
   });
 
   it("says nothing can clean when no background-work model is configured", async () => {
-    const { getCleanupStatus } = await import("./voice.js");
     const { deps } = buildDeps({ routes: [] });
 
     expect(getCleanupStatus(deps).model).toBeNull();
@@ -338,20 +304,7 @@ describe("getCleanupStatus", () => {
  * differently.
  */
 describe("findVoiceKeyAdoptionOffer", () => {
-  beforeEach(() => {
-    vi.resetModules();
-    vi.doMock("../../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: () => true,
-      readInstalledHarnesses: () => ["claude", "codex"],
-    }));
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.doUnmock("../../shared/installed-harnesses.js");
-  });
-
   it("offers the OpenAI voice key to an install whose cleanup has nothing to run on", async () => {
-    const { getCleanupStatus } = await import("./voice.js");
     const { deps } = buildDeps({ routes: [], voiceKeys: { openai: "sk-voice" } });
 
     const status = getCleanupStatus(deps);
@@ -364,7 +317,6 @@ describe("findVoiceKeyAdoptionOffer", () => {
   });
 
   it("offers nothing where there is no voice key at all", async () => {
-    const { getCleanupStatus } = await import("./voice.js");
     const { deps } = buildDeps({ routes: [] });
 
     expect(getCleanupStatus(deps).adoptableVoiceKey).toBeNull();
@@ -373,14 +325,12 @@ describe("findVoiceKeyAdoptionOffer", () => {
   // Deepgram is a voice provider and not a model provider, so there is no
   // credential to adopt it into and no cleanup its key could buy.
   it("offers nothing for a voice key whose provider runs no models", async () => {
-    const { getCleanupStatus } = await import("./voice.js");
     const { deps } = buildDeps({ routes: [], voiceKeys: { deepgram: "dg-voice" } });
 
     expect(getCleanupStatus(deps).adoptableVoiceKey).toBeNull();
   });
 
   it("offers nothing while cleanup already runs, since adoption would not change it", async () => {
-    const { getCleanupStatus } = await import("./voice.js");
     const { deps } = buildDeps({ voiceKeys: { openai: "sk-voice" } });
 
     expect(getCleanupStatus(deps).model).not.toBeNull();
@@ -390,7 +340,6 @@ describe("findVoiceKeyAdoptionOffer", () => {
   // Adoption seeds only where nothing is set, so with a pin pointing elsewhere
   // it cannot deliver the cleanup the offer's copy promises.
   it("offers nothing where a pin on another provider would keep cleanup broken", async () => {
-    const { getCleanupStatus } = await import("./voice.js");
     const { deps } = buildDeps({
       routes: [],
       voiceKeys: { openai: "sk-voice" },
@@ -407,8 +356,6 @@ describe("findVoiceKeyAdoptionOffer", () => {
    * written here, so this case moves with the catalogue instead of pinning it.
    */
   it("offers the key where the pin is a retired model the credential still reaches", async () => {
-    const { getMode } = await import("../../shared/catalogue/index.js");
-    const { getCleanupStatus } = await import("./voice.js");
     const retiredId = getMode("openai", "key")?.retired[0]?.id;
     expect(retiredId, "OpenAI's key mode must declare a retired model for this case to exist").toBeTruthy();
     const { deps } = buildDeps({
@@ -421,7 +368,6 @@ describe("findVoiceKeyAdoptionOffer", () => {
   });
 
   it("offers the key where the pin is that very credential", async () => {
-    const { getCleanupStatus } = await import("./voice.js");
     const { deps } = buildDeps({
       routes: [],
       voiceKeys: { openai: "sk-voice" },

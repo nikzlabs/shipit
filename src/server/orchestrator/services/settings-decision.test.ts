@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { persistTurnInProgress } from "../chat-card-persistence.js";
 import { addMcpServer } from "./mcp.js";
@@ -8,10 +7,15 @@ import { SETTINGS_CHANGED_EVENT } from "./settings-apply.js";
 import { recoverInterruptedProposals, resolveSettingsProposal } from "./settings-decision.js";
 import { proposeSettingChange } from "./settings-propose.js";
 import { settingsPayloadDomain, withConflictDomains } from "./settings-conflict-domain.js";
-import { ServiceError } from "./types.js";
 import { claimSettingsProposal } from "./settings-proposal.js";
 import { listRolesForAgent } from "./spawn-inventory.js";
-import { proposalFixture, type ProposalFixture } from "./settings-proposal-test-helpers.js";
+import {
+  installReport,
+  proposalFixture,
+  refusalOf,
+  seedStringCredential,
+  type ProposalFixture,
+} from "./settings-proposal-test-helpers.js";
 
 /**
  * The click (docs/299-agent-settings-access req 4, plan.md → Applying).
@@ -38,14 +42,8 @@ function decide(cardId: string, action: "apply" | "dismiss" = "apply") {
 }
 
 /** A proposal refused before any card exists; the message is the agent's answer. */
-async function proposeRefusal(over: Partial<Parameters<typeof post>[0]>): Promise<string> {
-  try {
-    await post(over);
-  } catch (err) {
-    if (err instanceof ServiceError) return err.message;
-    throw err;
-  }
-  throw new Error("expected the proposal to be refused");
+function proposeRefusal(over: Partial<Parameters<typeof post>[0]>): Promise<string> {
+  return refusalOf(post(over));
 }
 
 function settingsBroadcasts(): unknown[] {
@@ -286,36 +284,19 @@ describe("resolveSettingsProposal — the Docker socket grant (docs/318-compose-
 
 // docs/299-agent-settings-access req 14: one click pins a slot's model and level.
 describe("resolveSettingsProposal — a reviewer slot pinned in one card", () => {
-  let reportDir: string;
-  let previousReport: string | undefined;
+  let report: { restore: () => void };
 
   beforeEach(() => {
-    previousReport = process.env.SHIPIT_AGENTS_INSTALL_REPORT;
-    reportDir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-installed-"));
-    const file = path.join(reportDir, "installed.json");
-    fs.writeFileSync(file, JSON.stringify({ harnesses: ["claude"] }));
-    process.env.SHIPIT_AGENTS_INSTALL_REPORT = file;
-    fx.credentialStore.upsertCredentialRouteWithSecret(
-      {
-        id: "anthropic-key-fixture",
-        serviceId: "anthropic",
-        billingMode: "key",
-        via: "string",
-        status: "ready",
-        priority: 0,
-        isPrimary: true,
-        label: "fixture",
-        createdAt: 0,
-        updatedAt: 0,
-      },
+    report = installReport(["claude"]);
+    seedStringCredential(
+      fx.credentialStore,
+      { id: "anthropic-key-fixture", serviceId: "anthropic", billingMode: "key" },
       "sk-ant-fixture",
     );
   });
 
   afterEach(() => {
-    if (previousReport === undefined) delete process.env.SHIPIT_AGENTS_INSTALL_REPORT;
-    else process.env.SHIPIT_AGENTS_INSTALL_REPORT = previousReport;
-    fs.rmSync(reportDir, { recursive: true, force: true });
+    report.restore();
   });
 
   it("stores the model and the level together, and reads back as the card said", async () => {
@@ -475,21 +456,6 @@ describe("recoverInterruptedProposals", () => {
  * from live state the baseline does not cover — which harnesses are installed,
  * which levels a selection offers (docs/299-agent-settings-access req 4).
  */
-function installReport(harnesses: string[]): { restore: () => void } {
-  const previous = process.env.SHIPIT_AGENTS_INSTALL_REPORT;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-installed-"));
-  const file = path.join(dir, "installed.json");
-  fs.writeFileSync(file, JSON.stringify({ harnesses }));
-  process.env.SHIPIT_AGENTS_INSTALL_REPORT = file;
-  return {
-    restore: () => {
-      if (previous === undefined) delete process.env.SHIPIT_AGENTS_INSTALL_REPORT;
-      else process.env.SHIPIT_AGENTS_INSTALL_REPORT = previous;
-      fs.rmSync(dir, { recursive: true, force: true });
-    },
-  };
-}
-
 describe("the click applies what the card showed, and nothing more", () => {
   /**
    * The registry guard says an operation is registered; only propose-then-click
@@ -498,19 +464,9 @@ describe("the click applies what the card showed, and nothing more", () => {
    * it.
    */
   it("carries a credential rename from the proposal to the stored row", async () => {
-    fx.credentialStore.upsertCredentialRouteWithSecret(
-      {
-        id: "anthropic-key-fixture",
-        serviceId: "anthropic",
-        billingMode: "key",
-        via: "string",
-        status: "ready",
-        priority: 0,
-        isPrimary: true,
-        label: "the old name",
-        createdAt: 0,
-        updatedAt: 0,
-      },
+    seedStringCredential(
+      fx.credentialStore,
+      { id: "anthropic-key-fixture", serviceId: "anthropic", billingMode: "key", label: "the old name" },
       "sk-ant-fixture",
     );
 

@@ -6,6 +6,7 @@ import { execSync } from "node:child_process";
 import { unarchiveSession } from "./session.js";
 import { computeResetBlocker } from "./pre-turn-reset.js";
 import type { GitManager } from "../../shared/git.js";
+import type { PrStatusSummary } from "../../shared/types.js";
 import { pluginStateDir } from "../plugin-state.js";
 import { RepoGit } from "../repo-git.js";
 import { SessionManager } from "../sessions.js";
@@ -13,6 +14,7 @@ import { DatabaseManager } from "../../shared/database.js";
 import { createTestDatabaseManager, StubGitHubAuthManager } from "../integration_tests/test-helpers.js";
 import type { GitHubAuthManager } from "../github-auth.js";
 import type { RepoStore } from "../repo-store.js";
+import { recordViewedAtClone } from "./session-restore-test-helpers.js";
 
 let tmpDir: string;
 let seedDir: string;
@@ -34,6 +36,19 @@ function advanceRemote(content: string): string {
   execSync("git add . && git commit -m advance --no-gpg-sign", { cwd: seedDir, stdio: "ignore" });
   execSync(`git push ${remoteUrl} HEAD:main --force`, { cwd: seedDir, stdio: "ignore" });
   return execSync("git rev-parse HEAD", { cwd: seedDir }).toString().trim();
+}
+
+function prStatus(
+  id: string, { prNumber, prTitle, prState }: Pick<PrStatusSummary, "prNumber" | "prTitle" | "prState">,
+): PrStatusSummary {
+  return {
+    sessionId: id, prNumber, prUrl: `https://github.com/o/r/pull/${prNumber}`,
+    prTitle, prBody: "", prState,
+    baseBranch: "main", headBranch: "shipit/old",
+    insertions: 1, deletions: 0,
+    checks: { state: "none", total: 0, passed: 0, failed: 0, pending: 0 },
+    mergeable: "unknown", reviewDecision: "none", autoMergeEnabled: false,
+  };
 }
 
 beforeEach(async () => {
@@ -97,20 +112,11 @@ describe("unarchiveSession restore freshness (docs/161)", () => {
     sessionManager.setLastViewedAt(id, longAgo);
     dbManager.db.prepare("UPDATE sessions SET disk_tier = 'evicted', last_used_at = ? WHERE id = ?").run(longAgo, id);
 
-    let viewedAtClone: string | undefined;
-    const recordingRepoGit = (dir: string): RepoGit => {
-      const git = createRepoGit(dir);
-      const cloneFromCache = git.cloneFromCache.bind(git);
-      git.cloneFromCache = (...args) => {
-        viewedAtClone = sessionManager.get(id)?.lastViewedAt;
-        return cloneFromCache(...args);
-      };
-      return git;
-    };
+    const recording = recordViewedAtClone(sessionManager, id);
 
-    await unarchiveSession(sessionManager, recordingRepoGit, () => cacheDir, githubAuthManager, repoStore, id);
+    await unarchiveSession(sessionManager, recording.createRepoGit, () => cacheDir, githubAuthManager, repoStore, id);
 
-    expect(Date.parse(viewedAtClone!)).toBeGreaterThan(Date.parse(longAgo));
+    expect(Date.parse(recording.viewedAtClone()!)).toBeGreaterThan(Date.parse(longAgo));
   });
 });
 
@@ -140,14 +146,7 @@ describe("unarchiveSession drops the previous pull request", () => {
     sessionManager.setBranch(id, "shipit/old");
     sessionManager.markMerged(id);
     sessionManager.setMergedHeadSha(id, "0000000000000000000000000000000000000000");
-    sessionManager.setPrStatus(id, {
-      sessionId: id, prNumber: 2483, prUrl: "https://github.com/o/r/pull/2483",
-      prTitle: "Shipped", prBody: "", prState: "merged",
-      baseBranch: "main", headBranch: "shipit/old",
-      insertions: 1, deletions: 0,
-      checks: { state: "none", total: 0, passed: 0, failed: 0, pending: 0 },
-      mergeable: "unknown", reviewDecision: "none", autoMergeEnabled: false,
-    });
+    sessionManager.setPrStatus(id, prStatus(id, { prNumber: 2483, prTitle: "Shipped", prState: "merged" }));
     dbManager.db.prepare("UPDATE sessions SET user_archived = 1, disk_tier = 'evicted' WHERE id = ?").run(id);
   }
 
@@ -200,14 +199,7 @@ describe("unarchiveSession drops the previous pull request", () => {
     sessionManager.track(id, "Open PR, then archived", workspaceDir);
     sessionManager.setRemoteUrl(id, remoteUrl);
     sessionManager.setBranch(id, "shipit/old");
-    sessionManager.setPrStatus(id, {
-      sessionId: id, prNumber: 2484, prUrl: "https://github.com/o/r/pull/2484",
-      prTitle: "In flight", prBody: "", prState: "open",
-      baseBranch: "main", headBranch: "shipit/old",
-      insertions: 1, deletions: 0,
-      checks: { state: "none", total: 0, passed: 0, failed: 0, pending: 0 },
-      mergeable: "unknown", reviewDecision: "none", autoMergeEnabled: false,
-    });
+    sessionManager.setPrStatus(id, prStatus(id, { prNumber: 2484, prTitle: "In flight", prState: "open" }));
     dbManager.db.prepare("UPDATE sessions SET user_archived = 1 WHERE id = ?").run(id);
 
     const { session } = await unarchiveSession(

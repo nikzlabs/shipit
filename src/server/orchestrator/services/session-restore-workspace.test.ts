@@ -11,6 +11,7 @@ import { DatabaseManager } from "../../shared/database.js";
 import { createTestDatabaseManager, StubGitHubAuthManager } from "../integration_tests/test-helpers.js";
 import type { GitHubAuthManager } from "../github-auth.js";
 import type { RepoStore } from "../repo-store.js";
+import { recordViewedAtClone } from "./session-restore-test-helpers.js";
 
 const unreadable = vi.hoisted(() => ({ path: null as string | null }));
 vi.mock("../checkout-durability.js", async (load) => {
@@ -110,23 +111,14 @@ describe("restoreSessionWorkspace (planning#181)", () => {
     sessionManager.setLastViewedAt(id, longAgo);
     dbManager.db.prepare("UPDATE sessions SET disk_tier = 'evicted', last_used_at = ? WHERE id = ?").run(longAgo, id);
 
-    let viewedAtClone: string | undefined;
-    const recordingRepoGit = (dir: string): RepoGit => {
-      const git = createRepoGit(dir);
-      const cloneFromCache = git.cloneFromCache.bind(git);
-      git.cloneFromCache = (...args) => {
-        viewedAtClone = sessionManager.get(id)?.lastViewedAt;
-        return cloneFromCache(...args);
-      };
-      return git;
-    };
+    const recording = recordViewedAtClone(sessionManager, id);
 
     const restored = await restoreSessionWorkspace(
-      sessionManager, recordingRepoGit, () => cacheDir, githubAuthManager, repoStore, id,
+      sessionManager, recording.createRepoGit, () => cacheDir, githubAuthManager, repoStore, id,
     );
 
     expect(restored).toBe(true);
-    expect(Date.parse(viewedAtClone!)).toBeGreaterThan(Date.parse(longAgo));
+    expect(Date.parse(recording.viewedAtClone()!)).toBeGreaterThan(Date.parse(longAgo));
   });
 
   it("docs/298: withdraws a broken-workspace marker the fresh clone cannot still have", async () => {

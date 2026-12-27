@@ -21,7 +21,10 @@ let sessionManager: SessionManager;
 let runnerRegistry: SessionRunnerRegistry;
 let origGitConfigGlobal: string | undefined;
 
-const createGitManager = (dir: string) => new GitManager(dir);
+const archive = (id: string) => archiveSession(
+  sessionManager, runnerRegistry, () => path.join(tmpDir, "cache"),
+  id, undefined, undefined, undefined, (dir) => new GitManager(dir),
+);
 
 function commit(dir: string, file: string, body: string): void {
   fs.writeFileSync(path.join(dir, file), body);
@@ -93,10 +96,7 @@ describe("archiveSession: commits that are on no remote", () => {
     commit(workspaceDir, "work.txt", "unpushed work");
     const head = execSync("git rev-parse HEAD", { cwd: workspaceDir }).toString().trim();
 
-    const result = await archiveSession(
-      sessionManager, runnerRegistry, (_url: string) => path.join(tmpDir, "cache"),
-      "sess-push", undefined, undefined, undefined, createGitManager,
-    );
+    const result = await archive("sess-push");
 
     const onRemote = execSync("git rev-parse refs/heads/shipit/test-branch", { cwd: remoteDir })
       .toString().trim();
@@ -113,10 +113,7 @@ describe("archiveSession: commits that are on no remote", () => {
     // The remote is gone: the push fails and these commits exist nowhere else.
     fs.rmSync(remoteDir, { recursive: true, force: true });
 
-    const result = await archiveSession(
-      sessionManager, runnerRegistry, (_url: string) => path.join(tmpDir, "cache"),
-      "sess-keep", undefined, undefined, undefined, createGitManager,
-    );
+    const result = await archive("sess-keep");
 
     expect(fs.existsSync(path.join(workspaceDir, "work.txt"))).toBe(true);
     expect(result.checkoutsRetained?.[0].sessionId).toBe("sess-keep");
@@ -132,10 +129,7 @@ describe("archiveSession: commits that are on no remote", () => {
     const { workspaceDir } = makeClonedSession("sess-dirty", remoteDir);
     fs.writeFileSync(path.join(workspaceDir, "scratch.txt"), "never committed");
 
-    await archiveSession(
-      sessionManager, runnerRegistry, (_url: string) => path.join(tmpDir, "cache"),
-      "sess-dirty", undefined, undefined, undefined, createGitManager,
-    );
+    await archive("sess-dirty");
 
     const files = execSync("git ls-tree -r --name-only refs/heads/shipit/test-branch", { cwd: remoteDir })
       .toString();
@@ -151,10 +145,7 @@ describe("archiveSession: commits that are on no remote", () => {
     // The tracking ref answers the question; an unreachable remote must not block.
     fs.rmSync(remoteDir, { recursive: true, force: true });
 
-    const result = await archiveSession(
-      sessionManager, runnerRegistry, (_url: string) => path.join(tmpDir, "cache"),
-      "sess-synced", undefined, undefined, undefined, createGitManager,
-    );
+    const result = await archive("sess-synced");
 
     expect(fs.existsSync(workspaceDir)).toBe(false);
     expect(result.checkoutsRetained).toBeUndefined();
@@ -167,10 +158,7 @@ describe("archiveSession: commits that are on no remote", () => {
     commit(workspaceDir, "work.txt", "unpushed work");
     fs.rmSync(remoteDir, { recursive: true, force: true });
 
-    const result = await archiveSession(
-      sessionManager, runnerRegistry, (_url: string) => path.join(tmpDir, "cache"),
-      "sess-ops", undefined, undefined, undefined, createGitManager,
-    );
+    const result = await archive("sess-ops");
 
     expect(fs.existsSync(workspaceDir)).toBe(false);
     expect(result.checkoutsRetained).toBeUndefined();
@@ -185,10 +173,7 @@ describe("archiveSession: commits that are on no remote", () => {
     conflict(workspaceDir);
     const sideCommit = execSync("git rev-parse side", { cwd: workspaceDir }).toString().trim();
 
-    const result = await archiveSession(
-      sessionManager, runnerRegistry, (_url: string) => path.join(tmpDir, "cache"),
-      "sess-conflicted", undefined, undefined, undefined, createGitManager,
-    );
+    const result = await archive("sess-conflicted");
 
     expect(result.checkoutsRetained?.[0].sessionId).toBe("sess-conflicted");
     // The side of the merge that exists nowhere else is still reachable.
@@ -206,10 +191,7 @@ describe("archiveSession: commits that are on no remote", () => {
     sessionManager.track("sess-unreadable", "Unreadable", unreadable);
     sessionManager.setRemoteUrl("sess-unreadable", path.join(tmpDir, "nowhere.git"));
 
-    const result = await archiveSession(
-      sessionManager, runnerRegistry, (_url: string) => path.join(tmpDir, "cache"),
-      "sess-unreadable", undefined, undefined, undefined, createGitManager,
-    );
+    const result = await archive("sess-unreadable");
 
     expect(result.checkoutsRetained?.[0].sessionId).toBe("sess-unreadable");
     expect(sessionManager.get("sess-unreadable")?.diskTier).toBe("light");
@@ -224,10 +206,7 @@ describe("archiveSession: commits that are on no remote", () => {
     commit(childWs, "work.txt", "unpushed work");
     fs.rmSync(childRemote, { recursive: true, force: true });
 
-    const result = await archiveSession(
-      sessionManager, runnerRegistry, (_url: string) => path.join(tmpDir, "cache"),
-      "sess-parent", undefined, undefined, undefined, createGitManager,
-    );
+    const result = await archive("sess-parent");
 
     expect(result.checkoutsRetained?.map((r) => r.sessionId)).toEqual(["sess-child"]);
     expect(fs.existsSync(path.join(childWs, "work.txt"))).toBe(true);
@@ -238,10 +217,7 @@ describe("archiveSession: commits that are on no remote", () => {
     const { workspaceDir } = makeClonedSession("sess-evicted", remoteDir);
     fs.rmSync(workspaceDir, { recursive: true, force: true });
 
-    const result = await archiveSession(
-      sessionManager, runnerRegistry, (_url: string) => path.join(tmpDir, "cache"),
-      "sess-evicted", undefined, undefined, undefined, createGitManager,
-    );
+    const result = await archive("sess-evicted");
 
     expect(result.checkoutsRetained).toBeUndefined();
     expect(sessionManager.get("sess-evicted")?.diskTier).toBe("evicted");

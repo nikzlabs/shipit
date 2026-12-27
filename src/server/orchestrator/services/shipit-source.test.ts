@@ -30,6 +30,13 @@ function fakeGit(map: Record<string, string | Error>): ShipitSourceDeps["runGit"
 }
 
 const BUILD_SHA = "abc123def4567890abc123def4567890abc12345";
+const SHA2 = "1111222233334444555566667777888899990000";
+
+const base = {
+  "rev-parse --is-inside-work-tree": "true\n",
+  [`cat-file -e ${BUILD_SHA}^{commit}`]: "",
+  "remote get-url origin": "https://github.com/acme/shipit.git\n",
+};
 
 function depsWithBuildId(map: Record<string, string | Error>): ShipitSourceDeps {
   return {
@@ -127,12 +134,6 @@ describe("getShipitSourceStatus", () => {
 });
 
 describe("listShipitSourceTree", () => {
-  const base = {
-    "rev-parse --is-inside-work-tree": "true\n",
-    [`cat-file -e ${BUILD_SHA}^{commit}`]: "",
-    "remote get-url origin": "https://github.com/acme/shipit.git\n",
-  };
-
   it("lists directory entries and filters redacted paths, dirs first", async () => {
     const lsOut =
       `040000 tree aaa\tsrc/server\n` +
@@ -164,12 +165,6 @@ describe("listShipitSourceTree", () => {
 });
 
 describe("searchShipitSource", () => {
-  const base = {
-    "rev-parse --is-inside-work-tree": "true\n",
-    [`cat-file -e ${BUILD_SHA}^{commit}`]: "",
-    "remote get-url origin": "https://github.com/acme/shipit.git\n",
-  };
-
   it("parses git grep output and skips redacted files", async () => {
     const grepOut =
       `${BUILD_SHA}:src/a.ts:12:const Foo = 1\n` +
@@ -197,12 +192,6 @@ describe("searchShipitSource", () => {
 });
 
 describe("catShipitSource", () => {
-  const base = {
-    "rev-parse --is-inside-work-tree": "true\n",
-    [`cat-file -e ${BUILD_SHA}^{commit}`]: "",
-    "remote get-url origin": "https://github.com/acme/shipit.git\n",
-  };
-
   it("returns file content at the snapshot ref", async () => {
     const result = await catShipitSource("src/index.ts", depsWithBuildId({
       ...base,
@@ -229,13 +218,6 @@ describe("catShipitSource", () => {
 });
 
 describe("logShipitSource", () => {
-  const base = {
-    "rev-parse --is-inside-work-tree": "true\n",
-    [`cat-file -e ${BUILD_SHA}^{commit}`]: "",
-    "remote get-url origin": "https://github.com/acme/shipit.git\n",
-  };
-  const SHA2 = "1111222233334444555566667777888899990000";
-
   it("parses NUL-delimited commit records", async () => {
     const out =
       `${BUILD_SHA}\x00Alice\x002026-01-02T03:04:05Z\x00Fix the bug\x1e\n` +
@@ -273,13 +255,6 @@ describe("logShipitSource", () => {
 });
 
 describe("blameShipitSource", () => {
-  const base = {
-    "rev-parse --is-inside-work-tree": "true\n",
-    [`cat-file -e ${BUILD_SHA}^{commit}`]: "",
-    "remote get-url origin": "https://github.com/acme/shipit.git\n",
-  };
-  const SHA2 = "1111222233334444555566667777888899990000";
-
   it("parses line-porcelain into per-line attribution", async () => {
     const porcelain =
       `${BUILD_SHA} 1 1 1\n` +
@@ -306,12 +281,6 @@ describe("blameShipitSource", () => {
 });
 
 describe("showShipitSource", () => {
-  const base = {
-    "rev-parse --is-inside-work-tree": "true\n",
-    [`cat-file -e ${BUILD_SHA}^{commit}`]: "",
-    "remote get-url origin": "https://github.com/acme/shipit.git\n",
-  };
-
   it("returns commit metadata + diff, hiding redacted file diffs", async () => {
     const showOut =
       `commit abc123\nAuthor: A\n\n    msg\n\n` +
@@ -360,14 +329,8 @@ describe("filterRedactedDiff", () => {
 });
 
 describe("resolveShipitFixTarget", () => {
-  const exactBase = {
-    "rev-parse --is-inside-work-tree": "true\n",
-    [`cat-file -e ${BUILD_SHA}^{commit}`]: "",
-    "remote get-url origin": "https://github.com/acme/shipit.git\n",
-  };
-
   it("returns the exact ref + repo URL for an exact source", async () => {
-    const target = await resolveShipitFixTarget(false, depsWithBuildId(exactBase));
+    const target = await resolveShipitFixTarget(false, depsWithBuildId(base));
     expect(target).toEqual({
       ref: BUILD_SHA,
       exact: true,

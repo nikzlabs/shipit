@@ -140,6 +140,12 @@ const sessionManager = {
       : undefined,
 } as unknown as SessionManager;
 
+const recoveryDeps = (
+  containerManager: SessionContainerManager,
+  runnerRegistry: SessionRunnerRegistry,
+  over: Partial<Parameters<typeof restartAgent>[0]> = {},
+) => ({ sessionManager, containerManager, runnerRegistry, defaultAgentId: "claude" as const, ...over });
+
 describe("restartContainer (docs/124 §3.1, §3.2)", () => {
   it("emits phases in order and exercises the deep-restart flow", async () => {
     const oldRunner = makeStubRunner("rescue-1", true);
@@ -147,15 +153,7 @@ describe("restartContainer (docs/124 §3.1, §3.2)", () => {
     const registry = makeStubRegistry({ "rescue-1": oldRunner }, freshRunner);
     const cm = makeStubContainerManager({ hasExisting: true, finalState: "running" });
 
-    const result = await restartContainer(
-      {
-        sessionManager,
-        containerManager: cm,
-        runnerRegistry: registry,
-        defaultAgentId: "claude" as never,
-      },
-      "rescue-1",
-    );
+    const result = await restartContainer(recoveryDeps(cm, registry), "rescue-1");
 
     expect(result).toMatchObject({ ok: true, newContainerState: "running", noContainer: false });
 
@@ -192,15 +190,7 @@ describe("restartContainer (docs/124 §3.1, §3.2)", () => {
     const registry = makeStubRegistry({ "rescue-1": oldRunner }, freshRunner);
     const cm = makeStubContainerManager({ hasExisting: true, finalState: "missing", createError: "no docker daemon" });
 
-    const result = await restartContainer(
-      {
-        sessionManager,
-        containerManager: cm,
-        runnerRegistry: registry,
-        defaultAgentId: "claude" as never,
-      },
-      "rescue-1",
-    );
+    const result = await restartContainer(recoveryDeps(cm, registry), "rescue-1");
 
     expect(result.newContainerState).toBe("missing");
     expect(result.error).toBe("no docker daemon");
@@ -219,15 +209,7 @@ describe("restartContainer (docs/124 §3.1, §3.2)", () => {
     const registry = makeStubRegistry({ "rescue-1": oldRunner }, freshRunner);
     const cm = makeStubContainerManager({ hasExisting: true, finalState: "running" });
 
-    await restartContainer(
-      {
-        sessionManager,
-        containerManager: cm,
-        runnerRegistry: registry,
-        defaultAgentId: "claude" as never,
-      },
-      "rescue-1",
-    );
+    await restartContainer(recoveryDeps(cm, registry), "rescue-1");
 
     const sessionStatus = oldRunner.emitted.find(
       (m): m is Extract<WsServerMessage, { type: "session_status" }> => m.type === "session_status",
@@ -242,15 +224,7 @@ describe("restartContainer (docs/124 §3.1, §3.2)", () => {
     const registry = makeStubRegistry({ "rescue-1": oldRunner }, freshRunner);
     const cm = makeStubContainerManager({ hasExisting: false, finalState: "running" });
 
-    const result = await restartContainer(
-      {
-        sessionManager,
-        containerManager: cm,
-        runnerRegistry: registry,
-        defaultAgentId: "claude" as never,
-      },
-      "rescue-1",
-    );
+    const result = await restartContainer(recoveryDeps(cm, registry), "rescue-1");
 
     expect(result.noContainer).toBe(true);
     const cmAny = cm as unknown as { _destroyCalls: () => number; _reapCalls: () => number };
@@ -266,15 +240,7 @@ describe("restartAgent (docs/127)", () => {
     const registry = makeStubRegistry({ "rescue-1": oldRunner }, freshRunner);
     const cm = makeStubContainerManager({ hasExisting: true, finalState: "running" });
 
-    const result = await restartAgent(
-      {
-        sessionManager,
-        containerManager: cm,
-        runnerRegistry: registry,
-        defaultAgentId: "claude" as never,
-      },
-      "rescue-1",
-    );
+    const result = await restartAgent(recoveryDeps(cm, registry), "rescue-1");
 
     expect(result).toMatchObject({ ok: true, newContainerState: "running" });
 
@@ -340,15 +306,7 @@ describe("restartAgent (docs/127)", () => {
       createError: "image pull failed",
     });
 
-    const result = await restartAgent(
-      {
-        sessionManager,
-        containerManager: cm,
-        runnerRegistry: registry,
-        defaultAgentId: "claude" as never,
-      },
-      "rescue-1",
-    );
+    const result = await restartAgent(recoveryDeps(cm, registry), "rescue-1");
 
     expect(result.newContainerState).toBe("missing");
     expect(result.error).toBe("image pull failed");
@@ -370,15 +328,7 @@ describe("restartAgent (docs/127)", () => {
     const registry = makeStubRegistry({ "rescue-1": oldRunner }, freshRunner);
     const cm = makeStubContainerManager({ hasExisting: true, finalState: "running" });
 
-    const result = await restartAgent(
-      {
-        sessionManager,
-        containerManager: cm,
-        runnerRegistry: registry,
-        defaultAgentId: "claude" as never,
-      },
-      "rescue-1",
-    );
+    const result = await restartAgent(recoveryDeps(cm, registry), "rescue-1");
 
     expect(result.newContainerState).toBe("running");
 
@@ -415,29 +365,13 @@ describe("restartAgent (docs/127)", () => {
     } as unknown as SessionRunnerRegistry;
 
     const cm1 = makeStubContainerManager({ hasExisting: true, finalState: "running" });
-    const result1 = await restartAgent(
-      {
-        sessionManager,
-        containerManager: cm1,
-        runnerRegistry: registry,
-        defaultAgentId: "claude" as never,
-      },
-      "rescue-1",
-    );
+    const result1 = await restartAgent(recoveryDeps(cm1, registry), "rescue-1");
     expect(result1.newContainerState).toBe("running");
     expect((r0 as unknown as { preserveComposeOnDispose: boolean }).preserveComposeOnDispose).toBe(true);
     expect((r1 as unknown as { preserveComposeOnDispose: boolean }).preserveComposeOnDispose).toBe(false);
 
     const cm2 = makeStubContainerManager({ hasExisting: true, finalState: "running" });
-    const result2 = await restartAgent(
-      {
-        sessionManager,
-        containerManager: cm2,
-        runnerRegistry: registry,
-        defaultAgentId: "claude" as never,
-      },
-      "rescue-1",
-    );
+    const result2 = await restartAgent(recoveryDeps(cm2, registry), "rescue-1");
     expect(result2.newContainerState).toBe("running");
     expect((r1 as unknown as { preserveComposeOnDispose: boolean }).preserveComposeOnDispose).toBe(true);
     expect((r2 as unknown as { preserveComposeOnDispose: boolean }).preserveComposeOnDispose).toBe(false);
@@ -469,17 +403,7 @@ describe("recovery clears BOTH the OOM breaker and the loop detector", () => {
     const registry = makeStubRegistry({ "rescue-1": oldRunner }, freshRunner);
     const cm = makeStubContainerManager({ hasExisting: true, finalState: "running" });
 
-    await restartContainer(
-      {
-        sessionManager,
-        containerManager: cm,
-        runnerRegistry: registry,
-        defaultAgentId: "claude" as never,
-        oomBreaker,
-        loopDetector,
-      },
-      "rescue-1",
-    );
+    await restartContainer(recoveryDeps(cm, registry, { oomBreaker, loopDetector }), "rescue-1");
 
     expect(oomBreaker.isTripped("rescue-1")).toBe(false);
     // Without forget() the alert cooldown would also return null for the third start.
@@ -503,17 +427,7 @@ describe("recovery clears BOTH the OOM breaker and the loop detector", () => {
     const registry = makeStubRegistry({ "rescue-1": oldRunner }, freshRunner);
     const cm = makeStubContainerManager({ hasExisting: true, finalState: "running" });
 
-    await restartAgent(
-      {
-        sessionManager,
-        containerManager: cm,
-        runnerRegistry: registry,
-        defaultAgentId: "claude" as never,
-        oomBreaker,
-        loopDetector,
-      },
-      "rescue-1",
-    );
+    await restartAgent(recoveryDeps(cm, registry, { oomBreaker, loopDetector }), "rescue-1");
 
     expect(oomBreaker.isTripped("rescue-1")).toBe(false);
     // Without forget() the alert cooldown would also return null for the third start.
@@ -577,13 +491,7 @@ describe("a restart flushes the killed turn's work before the runner goes away",
     };
 
     await restart(
-      {
-        sessionManager,
-        containerManager: makeStubContainerManager({ hasExisting: true, finalState: "running" }),
-        runnerRegistry: registry,
-        defaultAgentId: "claude" as never,
-        postInterruptCommitDeps,
-      },
+      recoveryDeps(makeStubContainerManager({ hasExisting: true, finalState: "running" }), registry, { postInterruptCommitDeps }),
       "rescue-1",
     );
 
@@ -599,13 +507,7 @@ describe("a restart flushes the killed turn's work before the runner goes away",
     const { calls, postInterruptCommitDeps } = makeFlushDeps({ ahead: 1 });
 
     await restartAgent(
-      {
-        sessionManager,
-        containerManager: makeStubContainerManager({ hasExisting: true, finalState: "running" }),
-        runnerRegistry: registry,
-        defaultAgentId: "claude" as never,
-        postInterruptCommitDeps,
-      },
+      recoveryDeps(makeStubContainerManager({ hasExisting: true, finalState: "running" }), registry, { postInterruptCommitDeps }),
       "rescue-1",
     );
 
@@ -618,13 +520,7 @@ describe("a restart flushes the killed turn's work before the runner goes away",
     const registry = makeStubRegistry({ "rescue-1": oldRunner }, makeStubRunner("rescue-1", false));
     const { calls, postInterruptCommitDeps } = makeFlushDeps({ ahead: 1, commitHash: "abc1234" });
     await restartContainer(
-      {
-        sessionManager,
-        containerManager: makeStubContainerManager({ hasExisting: true, finalState: "running" }),
-        runnerRegistry: registry,
-        defaultAgentId: "claude" as never,
-        postInterruptCommitDeps,
-      },
+      recoveryDeps(makeStubContainerManager({ hasExisting: true, finalState: "running" }), registry, { postInterruptCommitDeps }),
       "rescue-1",
     );
     expect(calls).toEqual(["autoCommit", "scheduleAutoPush"]);
@@ -635,12 +531,7 @@ describe("a restart flushes the killed turn's work before the runner goes away",
     const registry = makeStubRegistry({ "rescue-1": oldRunner }, makeStubRunner("rescue-1", false));
 
     const result = await restartAgent(
-      {
-        sessionManager,
-        containerManager: makeStubContainerManager({ hasExisting: true, finalState: "running" }),
-        runnerRegistry: registry,
-        defaultAgentId: "claude" as never,
-      },
+      recoveryDeps(makeStubContainerManager({ hasExisting: true, finalState: "running" }), registry),
       "rescue-1",
     );
 
@@ -666,12 +557,7 @@ describe("restartAgent carryQueue — queued messages survive an agent-requested
     const counts = queueTwo(old);
 
     const result = await restartAgent(
-      {
-        sessionManager,
-        containerManager: makeStubContainerManager({ hasExisting: true, finalState: "running" }),
-        runnerRegistry: registry,
-        defaultAgentId: "claude" as never,
-      },
+      recoveryDeps(makeStubContainerManager({ hasExisting: true, finalState: "running" }), registry),
       "rescue-1",
       { carryQueue: true },
     );
@@ -707,11 +593,7 @@ describe("restartAgent carryQueue — queued messages survive an agent-requested
         await destroy(id);
       };
 
-    await restartAgent(
-      { sessionManager, containerManager: cm, runnerRegistry: registry, defaultAgentId: "claude" as never },
-      "rescue-1",
-      { carryQueue: true },
-    );
+    await restartAgent(recoveryDeps(cm, registry), "rescue-1", { carryQueue: true });
 
     expect(registry.get("rescue-1")!.messageQueue.map((m) => m.text)).toEqual(["sent in the gap"]);
   });
@@ -729,11 +611,7 @@ describe("restartAgent carryQueue — queued messages survive an agent-requested
         await destroy(id);
       };
 
-    const result = await restartAgent(
-      { sessionManager, containerManager: cm, runnerRegistry: registry, defaultAgentId: "claude" as never },
-      "rescue-1",
-      { carryQueue: true },
-    );
+    const result = await restartAgent(recoveryDeps(cm, registry), "rescue-1", { carryQueue: true });
 
     const replacement = registry.get("rescue-1")!;
     expect(replacement.queueLength).toBe(51);
@@ -749,12 +627,7 @@ describe("restartAgent carryQueue — queued messages survive an agent-requested
     const counts = queueTwo(old);
 
     const result = await restartAgent(
-      {
-        sessionManager,
-        containerManager: makeStubContainerManager({ hasExisting: true, finalState: "running" }),
-        runnerRegistry: registry,
-        defaultAgentId: "claude" as never,
-      },
+      recoveryDeps(makeStubContainerManager({ hasExisting: true, finalState: "running" }), registry),
       "rescue-1",
     );
 

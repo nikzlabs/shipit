@@ -18,6 +18,25 @@ function route(serviceId: string, billingMode: "sub" | "key"): CredentialRoute {
 
 const REVIEWER: AgentRole = { name: "reviewer", params: { kind: "auto" } };
 
+async function loadInventory(
+  readInstalledHarnesses: string[],
+  isHarnessInstalled: (id: string) => boolean = () => true,
+) {
+  vi.doMock("../../shared/installed-harnesses.js", () => ({
+    isHarnessInstalled,
+    readInstalledHarnesses: () => readInstalledHarnesses,
+  }));
+  return import("./spawn-inventory.js");
+}
+
+beforeEach(() => {
+  vi.resetModules();
+});
+
+afterEach(() => {
+  vi.doUnmock("../../shared/installed-harnesses.js");
+});
+
 function storeWith(routes: CredentialRoute[], roles: AgentRole[]) {
   const all = [...roles, REVIEWER];
   return {
@@ -39,45 +58,29 @@ function storeWith(routes: CredentialRoute[], roles: AgentRole[]) {
 
 const ANTHROPIC_KEY = route("anthropic", "key");
 
+const PINNED = {
+  kind: "pinned",
+  harnessId: "claude",
+  serviceId: "anthropic",
+  billingMode: "key",
+  modelId: "claude-opus-5",
+  reasoningEffort: "high",
+} as const;
+
 const RUNNABLE: AgentRole = {
   name: "deep dive",
   description: "Slow, thorough review",
-  params: {
-    kind: "pinned",
-    harnessId: "claude",
-    serviceId: "anthropic",
-    billingMode: "key",
-    modelId: "claude-opus-5",
-    reasoningEffort: "high",
-  },
+  params: PINNED,
 };
 
 const STRANDED: AgentRole = {
   name: "ghost",
-  params: {
-    kind: "pinned",
-    harnessId: "claude",
-    serviceId: "anthropic",
-    billingMode: "key",
-    modelId: "claude-opus-1-imaginary",
-    reasoningEffort: "high",
-  },
+  params: { ...PINNED, modelId: "claude-opus-1-imaginary" },
 };
 
 describe("listRolesForAgent (req 12)", () => {
-  beforeEach(() => {
-    vi.resetModules();
-  });
-  afterEach(() => {
-    vi.doUnmock("../../shared/installed-harnesses.js");
-  });
-
   it("lists every role with what it is for and what it runs on", async () => {
-    vi.doMock("../../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: () => true,
-      readInstalledHarnesses: () => ["claude", "codex"],
-    }));
-    const { listRolesForAgent } = await import("./spawn-inventory.js");
+    const { listRolesForAgent } = await loadInventory(["claude", "codex"]);
     const roles = listRolesForAgent({
       credentialStore: storeWith([ANTHROPIC_KEY], [RUNNABLE]),
       env: {},
@@ -89,11 +92,7 @@ describe("listRolesForAgent (req 12)", () => {
   });
 
   it("always includes the reviewer, with no fixed model", async () => {
-    vi.doMock("../../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: () => true,
-      readInstalledHarnesses: () => ["claude", "codex"],
-    }));
-    const { listRolesForAgent } = await import("./spawn-inventory.js");
+    const { listRolesForAgent } = await loadInventory(["claude", "codex"]);
     const roles = listRolesForAgent({ credentialStore: storeWith([], []), env: {} });
     const reviewer = roles.find((r) => r.name === "reviewer");
     expect(reviewer).toBeDefined();
@@ -101,11 +100,7 @@ describe("listRolesForAgent (req 12)", () => {
   });
 
   it("keeps an unrunnable role listed, carrying its reason", async () => {
-    vi.doMock("../../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: () => true,
-      readInstalledHarnesses: () => ["claude", "codex"],
-    }));
-    const { listRolesForAgent } = await import("./spawn-inventory.js");
+    const { listRolesForAgent } = await loadInventory(["claude", "codex"]);
     const roles = listRolesForAgent({
       credentialStore: storeWith([ANTHROPIC_KEY], [STRANDED]),
       env: {},
@@ -118,80 +113,40 @@ describe("listRolesForAgent (req 12)", () => {
 });
 
 describe("listSpawnParameters (req 12)", () => {
-  beforeEach(() => {
-    vi.resetModules();
-  });
-  afterEach(() => {
-    vi.doUnmock("../../shared/installed-harnesses.js");
-  });
-
   const registryWith = (harnesses: unknown[]) => ({ list: () => harnesses }) as never;
 
+  const grokWith = (billingMode: "key" | "sub") => ({
+    id: "grok",
+    name: "Grok Build",
+    capabilities: {
+      reasoning: {
+        label: "Reasoning",
+        options: [{ value: "xhigh", label: "Extra high" }, { value: "high", label: "High" }],
+      },
+    },
+    eligibleModels: [
+      {
+        serviceId: "xai",
+        billingMode,
+        modelId: "grok-4.6",
+        label: "Grok 4.6",
+        serviceName: "xAI",
+        canonicalModelKey: "grok-4.6",
+      },
+    ],
+  });
+
   it("offers no level for a harness whose only rows discard the flag", async () => {
-    vi.doMock("../../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: () => true,
-      readInstalledHarnesses: () => ["grok"],
-    }));
-    const { listSpawnParameters } = await import("./spawn-inventory.js");
-    const keyOnly = listSpawnParameters(
-      registryWith([
-        {
-          id: "grok",
-          name: "Grok Build",
-          capabilities: {
-            reasoning: {
-              label: "Reasoning",
-              options: [{ value: "xhigh", label: "Extra high" }, { value: "high", label: "High" }],
-            },
-          },
-          eligibleModels: [
-            {
-              serviceId: "xai",
-              billingMode: "key",
-              modelId: "grok-4.6",
-              label: "Grok 4.6",
-              serviceName: "xAI",
-              canonicalModelKey: "grok-4.6",
-            },
-          ],
-        },
-      ]),
-    );
+    const { listSpawnParameters } = await loadInventory(["grok"]);
+    const keyOnly = listSpawnParameters(registryWith([grokWith("key")]));
     expect(keyOnly.harnesses[0].reasoningLevels).toEqual([]);
 
-    const withSub = listSpawnParameters(
-      registryWith([
-        {
-          id: "grok",
-          name: "Grok Build",
-          capabilities: {
-            reasoning: {
-              label: "Reasoning",
-              options: [{ value: "xhigh", label: "Extra high" }, { value: "high", label: "High" }],
-            },
-          },
-          eligibleModels: [
-            {
-              serviceId: "xai",
-              billingMode: "sub",
-              modelId: "grok-4.6",
-              label: "Grok 4.6",
-              serviceName: "xAI",
-              canonicalModelKey: "grok-4.6",
-            },
-          ],
-        },
-      ]),
-    );
+    const withSub = listSpawnParameters(registryWith([grokWith("sub")]));
     expect(withSub.harnesses[0].reasoningLevels).toEqual(["xhigh", "high"]);
   });
 
   it("reports each installed harness's levels and credentialed models", async () => {
-    vi.doMock("../../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: () => true,
-      readInstalledHarnesses: () => ["claude", "codex"],
-    }));
-    const { listSpawnParameters } = await import("./spawn-inventory.js");
+    const { listSpawnParameters } = await loadInventory(["claude", "codex"]);
     const inventory = listSpawnParameters(
       registryWith([
         {
@@ -222,11 +177,7 @@ describe("listSpawnParameters (req 12)", () => {
   });
 
   it("omits a harness this deployment did not install", async () => {
-    vi.doMock("../../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: (id: string) => id === "codex",
-      readInstalledHarnesses: () => ["codex"],
-    }));
-    const { listSpawnParameters } = await import("./spawn-inventory.js");
+    const { listSpawnParameters } = await loadInventory(["codex"], (id) => id === "codex");
     const inventory = listSpawnParameters(
       registryWith([
         { id: "claude", name: "Claude Code", capabilities: {}, eligibleModels: [] },
@@ -237,11 +188,7 @@ describe("listSpawnParameters (req 12)", () => {
   });
 
   it("lists an installed harness with no eligible model as having none", async () => {
-    vi.doMock("../../shared/installed-harnesses.js", () => ({
-      isHarnessInstalled: () => true,
-      readInstalledHarnesses: () => ["claude"],
-    }));
-    const { listSpawnParameters } = await import("./spawn-inventory.js");
+    const { listSpawnParameters } = await loadInventory(["claude"]);
     const inventory = listSpawnParameters(
       registryWith([{ id: "claude", name: "Claude Code", capabilities: {}, eligibleModels: [] }]),
     );
