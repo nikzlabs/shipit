@@ -26,22 +26,14 @@ describe("StaleContainerBanner", () => {
     const { rerender } = render(<StaleContainerBanner sessionId="session one" />);
     expect(screen.queryByTestId("stale-container-banner")).not.toBeInTheDocument();
 
-    useSessionStore.getState().setContainerFreshness({
-      state: "stale",
-      workerBuildId: "old",
-      orchestratorBuildId: "new",
-    });
+    useSessionStore.getState().setContainerFreshness(STALE);
     rerender(<StaleContainerBanner sessionId="session one" />);
     expect(screen.getByText("Update available for this session")).toBeInTheDocument();
   });
 
   it("uses the agent-only restart path and keeps the warning until fresh state arrives", async () => {
     post.mockResolvedValue({ ok: true, newContainerState: "running", error: null });
-    useSessionStore.getState().setContainerFreshness({
-      state: "stale",
-      workerBuildId: "old",
-      orchestratorBuildId: "new",
-    });
+    useSessionStore.getState().setContainerFreshness(STALE);
     render(<StaleContainerBanner sessionId="session one" />);
 
     fireEvent.click(screen.getByRole("button", { name: "Restart agent container" }));

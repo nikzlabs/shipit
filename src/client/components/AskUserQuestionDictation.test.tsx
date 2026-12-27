@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
 import type { VoiceInputApi } from "../voice/use-voice-input.js";
 import type { AskQuestionItem } from "./AskUserQuestion.js";
@@ -48,18 +48,6 @@ const question: AskQuestionItem[] = [
 afterEach(() => {
   cleanup();
   subscribers.clear();
-});
-
-beforeEach(() => {
-  Object.defineProperty(window, "matchMedia", {
-    writable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
-      matches: false,
-      media: query,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    })),
-  });
 });
 
 describe("AskUserQuestion dictation provenance (docs/144)", () => {

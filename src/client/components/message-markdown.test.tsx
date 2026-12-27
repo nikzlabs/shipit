@@ -8,6 +8,7 @@ import { useIssuesStore } from "../stores/issues-store.js";
 import { useUiStore } from "../stores/ui-store.js";
 import type { TrackerInfo } from "../../server/shared/types.js";
 import { highlightCode } from "../syntax-highlight.js";
+import { asRendered } from "./highlight.testing.js";
 
 afterEach(() => {
   cleanup();
@@ -315,14 +316,6 @@ describe("MarkdownContent tracker-issue links", () => {
 });
 
 describe("MarkdownContent code blocks", () => {
-
-  function asRendered(html: string | null): string | null {
-    if (html === null) return null;
-    const el = document.createElement("code");
-    el.innerHTML = html;
-    return el.innerHTML;
-  }
-
   const codeIn = (container: HTMLElement) => container.querySelector("pre code.hljs");
 
   it("highlights a labeled fence with the language the fence names", () => {

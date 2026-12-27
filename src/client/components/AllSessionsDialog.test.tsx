@@ -1,29 +1,8 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AllSessionsDialog } from "./AllSessionsDialog.js";
 import type { SessionInfo } from "../../server/shared/types.js";
-
-function mockMatchMedia() {
-  Object.defineProperty(window, "matchMedia", {
-    writable: true,
-    configurable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
-      matches: false,
-      media: query,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-    })),
-  });
-}
-
-beforeEach(() => {
-  mockMatchMedia();
-});
-
-afterEach(cleanup);
 
 const baseSession = (overrides: Partial<SessionInfo> = {}): SessionInfo => ({
   id: "sess-1",

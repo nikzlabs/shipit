@@ -14,6 +14,25 @@ const stdioConfig: McpServerConfig = {
   enabled: true,
 };
 
+const notionServer: McpServerConfig = {
+  name: "notion",
+  type: "http",
+  url: "https://mcp.notion.com/mcp",
+  headers: { Authorization: "Bearer $platform:notion_oauth" },
+  enabled: true,
+};
+
+function notionProvider(connected: boolean) {
+  return {
+    id: "notion_oauth",
+    label: "Notion",
+    description: "Connect to your Notion workspace.",
+    mcpUrl: "https://mcp.notion.com/mcp",
+    defaultServerName: "notion",
+    status: { source: "notion_oauth", connected },
+  };
+}
+
 const originalFetch = globalThis.fetch;
 
 class FakeFetch {
@@ -51,6 +70,31 @@ class FakeFetch {
   }
 }
 
+function fakeServers(servers: McpServerConfig[], providers: ReturnType<typeof notionProvider>[] = []): FakeFetch {
+  const fake = new FakeFetch();
+  fake.on("GET", /^\/api\/mcp-servers$/, () => ({ servers }));
+  fake.on("GET", /\/oauth\/providers$/, () => ({ providers }));
+  fake.install();
+  return fake;
+}
+
+async function openEditor(name: string): Promise<void> {
+  await waitFor(() => {
+    expect(screen.getByTestId(`mcp-server-${name}`)).toBeInTheDocument();
+  });
+  fireEvent.click(screen.getByRole("button", { name: `Edit ${name}` }));
+}
+
+async function savedBody(fake: FakeFetch) {
+  await waitFor(() => {
+    expect(fake.calls.some((c) => c.method === "PUT")).toBe(true);
+  });
+  return fake.calls.find((c) => c.method === "PUT")!.body as {
+    config: { env: Record<string, string>; headers: Record<string, string> };
+    secrets: Record<string, string>;
+  };
+}
+
 function renderPanel({ activeSession = false } = {}) {
   useSessionStore.getState().setSessionId(activeSession ? "session-1" : undefined);
   render(<McpServerSettings />);
@@ -70,11 +114,7 @@ describe("McpServerSettings (docs/088)", () => {
   });
 
   it("renders the empty state when no servers exist", async () => {
-    const fake = new FakeFetch();
-    fake.on("GET", /^\/api\/mcp-servers$/, () => ({ servers: [] }));
-    fake.on("GET", /\/oauth\/providers$/, () => ({ providers: [] }));
-    fake.install();
-
+    fakeServers([]);
     renderPanel();
     await waitFor(() => {
       expect(screen.getByText(/No MCP servers configured/)).toBeInTheDocument();
@@ -82,11 +122,7 @@ describe("McpServerSettings (docs/088)", () => {
   });
 
   it("lists existing servers and shows the add button", async () => {
-    const fake = new FakeFetch();
-    fake.on("GET", /^\/api\/mcp-servers$/, () => ({ servers: [stdioConfig] }));
-    fake.on("GET", /\/oauth\/providers$/, () => ({ providers: [] }));
-    fake.install();
-
+    fakeServers([stdioConfig]);
     renderPanel({ activeSession: true });
     await waitFor(() => {
       expect(screen.getByTestId("mcp-server-linear")).toBeInTheDocument();
@@ -95,11 +131,7 @@ describe("McpServerSettings (docs/088)", () => {
   });
 
   it("renders a per-server status badge from useMcpStore.statuses", async () => {
-    const fake = new FakeFetch();
-    fake.on("GET", /^\/api\/mcp-servers$/, () => ({ servers: [stdioConfig] }));
-    fake.on("GET", /\/oauth\/providers$/, () => ({ providers: [] }));
-    fake.install();
-
+    fakeServers([stdioConfig]);
     renderPanel({ activeSession: true });
     await waitFor(() => {
       expect(screen.getByTestId("mcp-server-linear")).toBeInTheDocument();
@@ -113,11 +145,7 @@ describe("McpServerSettings (docs/088)", () => {
   });
 
   it("disables the Test button when no session is active", async () => {
-    const fake = new FakeFetch();
-    fake.on("GET", /^\/api\/mcp-servers$/, () => ({ servers: [stdioConfig] }));
-    fake.on("GET", /\/oauth\/providers$/, () => ({ providers: [] }));
-    fake.install();
-
+    fakeServers([stdioConfig]);
     renderPanel();
     await waitFor(() => {
       expect(screen.getByTestId("mcp-server-linear")).toBeInTheDocument();
@@ -127,11 +155,7 @@ describe("McpServerSettings (docs/088)", () => {
   });
 
   it("shows the add form when '+ Add MCP Server' is clicked", async () => {
-    const fake = new FakeFetch();
-    fake.on("GET", /^\/api\/mcp-servers$/, () => ({ servers: [] }));
-    fake.on("GET", /\/oauth\/providers$/, () => ({ providers: [] }));
-    fake.install();
-
+    fakeServers([]);
     renderPanel();
     await waitFor(() => {
       expect(screen.getByTestId("mcp-add-server")).toBeInTheDocument();
@@ -142,11 +166,7 @@ describe("McpServerSettings (docs/088)", () => {
   });
 
   it("surfaces a validation error for invalid names", async () => {
-    const fake = new FakeFetch();
-    fake.on("GET", /^\/api\/mcp-servers$/, () => ({ servers: [] }));
-    fake.on("GET", /\/oauth\/providers$/, () => ({ providers: [] }));
-    fake.install();
-
+    fakeServers([]);
     renderPanel();
     await waitFor(() => {
       expect(screen.getByTestId("mcp-add-server")).toBeInTheDocument();
@@ -166,11 +186,7 @@ describe("McpServerSettings (docs/088)", () => {
   });
 
   it("requires a command for stdio servers", async () => {
-    const fake = new FakeFetch();
-    fake.on("GET", /^\/api\/mcp-servers$/, () => ({ servers: [] }));
-    fake.on("GET", /\/oauth\/providers$/, () => ({ providers: [] }));
-    fake.install();
-
+    fakeServers([]);
     renderPanel();
     fireEvent.click(await screen.findByTestId("mcp-add-server"));
 
@@ -206,17 +222,9 @@ describe("McpServerSettings (docs/088)", () => {
   });
 
   it("populates the form when editing an existing server (secrets are NOT echoed)", async () => {
-    const fake = new FakeFetch();
-    fake.on("GET", /^\/api\/mcp-servers$/, () => ({ servers: [stdioConfig] }));
-    fake.on("GET", /\/oauth\/providers$/, () => ({ providers: [] }));
-    fake.install();
-
+    fakeServers([stdioConfig]);
     renderPanel();
-    await waitFor(() => {
-      expect(screen.getByTestId("mcp-server-linear")).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Edit linear" }));
+    await openEditor("linear");
     expect(screen.getByText('Edit "linear"')).toBeInTheDocument();
 
     expect((screen.getByDisplayValue("LINEAR_API_KEY") as HTMLInputElement).value).toBe(
@@ -228,29 +236,15 @@ describe("McpServerSettings (docs/088)", () => {
   });
 
   it("submits a rename with no secrets at all, so the server must carry them (planning#565)", async () => {
-    const fake = new FakeFetch();
-    fake.on("GET", /^\/api\/mcp-servers$/, () => ({ servers: [stdioConfig] }));
-    fake.on("GET", /\/oauth\/providers$/, () => ({ providers: [] }));
+    const fake = fakeServers([stdioConfig]);
     fake.on("PUT", /\/api\/mcp-servers\/linear$/, () => ({ server: stdioConfig }));
-    fake.install();
-
     renderPanel();
-    await waitFor(() => {
-      expect(screen.getByTestId("mcp-server-linear")).toBeInTheDocument();
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Edit linear" }));
+    await openEditor("linear");
 
     fireEvent.change(screen.getByDisplayValue("linear"), { target: { value: "linearprod" } });
     fireEvent.click(screen.getByRole("button", { name: "Save MCP server" }));
 
-    await waitFor(() => {
-      expect(fake.calls.some((c) => c.method === "PUT")).toBe(true);
-    });
-    const put = fake.calls.find((c) => c.method === "PUT")!;
-    const body = put.body as {
-      config: { env: Record<string, string> };
-      secrets: Record<string, string>;
-    };
+    const body = await savedBody(fake);
     expect(body.config.env).toEqual({
       LINEAR_API_KEY: "$secret:mcp__linearprod__LINEAR_API_KEY",
     });
@@ -267,27 +261,15 @@ describe("McpServerSettings (docs/088)", () => {
       headers: { Authorization: "Bearer $secret:mcp__sentry__TOKEN" },
       enabled: true,
     };
-    const fake = new FakeFetch();
-    fake.on("GET", /^\/api\/mcp-servers$/, () => ({ servers: [sentry] }));
-    fake.on("GET", /\/oauth\/providers$/, () => ({ providers: [] }));
+    const fake = fakeServers([sentry]);
     fake.on("PUT", /\/api\/mcp-servers\/sentry$/, () => ({ server: sentry }));
-    fake.install();
-
     renderPanel();
-    await waitFor(() => {
-      expect(screen.getByTestId("mcp-server-sentry")).toBeInTheDocument();
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Edit sentry" }));
+    await openEditor("sentry");
 
     fireEvent.change(screen.getByDisplayValue("sentry"), { target: { value: "sentryprod" } });
     fireEvent.click(screen.getByRole("button", { name: "Save MCP server" }));
 
-    await waitFor(() => {
-      expect(fake.calls.some((c) => c.method === "PUT")).toBe(true);
-    });
-    const body = fake.calls.find((c) => c.method === "PUT")!.body as {
-      config: { headers: Record<string, string> };
-    };
+    const body = await savedBody(fake);
     expect(body.config.headers).toEqual({
       Authorization: "Bearer $secret:mcp__sentryprod__TOKEN",
     });
@@ -306,30 +288,17 @@ describe("McpServerSettings (docs/088)", () => {
       },
       enabled: true,
     };
-    const fake = new FakeFetch();
-    fake.on("GET", /^\/api\/mcp-servers$/, () => ({ servers: [aliased] }));
-    fake.on("GET", /\/oauth\/providers$/, () => ({ providers: [] }));
+    const fake = fakeServers([aliased]);
     fake.on("PUT", /\/api\/mcp-servers\/linear$/, () => ({ server: aliased }));
-    fake.install();
-
     renderPanel();
-    await waitFor(() => {
-      expect(screen.getByTestId("mcp-server-linear")).toBeInTheDocument();
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Edit linear" }));
+    await openEditor("linear");
 
     fireEvent.change(screen.getByLabelText("Environment variables — value 1"), {
       target: { value: "rotated" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save MCP server" }));
 
-    await waitFor(() => {
-      expect(fake.calls.some((c) => c.method === "PUT")).toBe(true);
-    });
-    const body = fake.calls.find((c) => c.method === "PUT")!.body as {
-      config: { env: Record<string, string> };
-      secrets: Record<string, string>;
-    };
+    const body = await savedBody(fake);
     expect(body.secrets).toEqual({ mcp__linear__TOKEN: "rotated" });
     expect(body.config.env).toEqual(aliased.env);
   });
@@ -344,17 +313,10 @@ describe("McpServerSettings (docs/088)", () => {
       env: { TOKEN: "$secret:mcp__linear__API_KEY" },
       enabled: true,
     };
-    const fake = new FakeFetch();
-    fake.on("GET", /^\/api\/mcp-servers$/, () => ({ servers: [renamedRow] }));
-    fake.on("GET", /\/oauth\/providers$/, () => ({ providers: [] }));
+    const fake = fakeServers([renamedRow]);
     fake.on("PUT", /\/api\/mcp-servers\/linear$/, () => ({ server: renamedRow }));
-    fake.install();
-
     renderPanel();
-    await waitFor(() => {
-      expect(screen.getByTestId("mcp-server-linear")).toBeInTheDocument();
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Edit linear" }));
+    await openEditor("linear");
 
     fireEvent.click(screen.getByRole("button", { name: "+ Add variable" }));
     fireEvent.change(screen.getByLabelText("Environment variables — name 2"), {
@@ -365,13 +327,7 @@ describe("McpServerSettings (docs/088)", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Save MCP server" }));
 
-    await waitFor(() => {
-      expect(fake.calls.some((c) => c.method === "PUT")).toBe(true);
-    });
-    const body = fake.calls.find((c) => c.method === "PUT")!.body as {
-      config: { env: Record<string, string> };
-      secrets: Record<string, string>;
-    };
+    const body = await savedBody(fake);
     expect(body.config.env.TOKEN).toBe("$secret:mcp__linear__API_KEY");
     expect(body.secrets).toEqual({ mcp__linear__API_KEY_2: "fresh" });
     expect(body.config.env.API_KEY).toBe("$secret:mcp__linear__API_KEY_2");
@@ -388,80 +344,45 @@ describe("McpServerSettings (docs/088)", () => {
       },
       enabled: true,
     };
-    const fake = new FakeFetch();
-    fake.on("GET", /^\/api\/mcp-servers$/, () => ({ servers: [repeated] }));
-    fake.on("GET", /\/oauth\/providers$/, () => ({ providers: [] }));
+    const fake = fakeServers([repeated]);
     fake.on("PUT", /\/api\/mcp-servers\/linear$/, () => ({ server: repeated }));
-    fake.install();
-
     renderPanel();
-    await waitFor(() => {
-      expect(screen.getByTestId("mcp-server-linear")).toBeInTheDocument();
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Edit linear" }));
+    await openEditor("linear");
 
     fireEvent.change(screen.getByLabelText("Environment variables — value 1"), {
       target: { value: "rotated" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save MCP server" }));
 
-    await waitFor(() => {
-      expect(fake.calls.some((c) => c.method === "PUT")).toBe(true);
-    });
-    const body = fake.calls.find((c) => c.method === "PUT")!.body as {
-      config: { env: Record<string, string> };
-      secrets: Record<string, string>;
-    };
+    const body = await savedBody(fake);
     expect(body.secrets).toEqual({ mcp__linear__TOKEN: "rotated" });
     expect(body.config.env).toEqual(repeated.env);
   });
 
   it("keeps an OAuth $platform: reference through an unrelated edit", async () => {
     const notion: McpServerConfig = {
-      name: "notion",
-      type: "http",
-      url: "https://mcp.notion.com/mcp",
+      ...notionServer,
       headers: { Authorization: "Bearer $platform:notion_oauth" },
-      enabled: true,
     };
-    const fake = new FakeFetch();
-    fake.on("GET", /^\/api\/mcp-servers$/, () => ({ servers: [notion] }));
-    fake.on("GET", /\/oauth\/providers$/, () => ({ providers: [] }));
+    const fake = fakeServers([notion]);
     fake.on("PUT", /\/api\/mcp-servers\/notion$/, () => ({ server: notion }));
-    fake.install();
-
     renderPanel();
-    await waitFor(() => {
-      expect(screen.getByTestId("mcp-server-notion")).toBeInTheDocument();
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Edit notion" }));
+    await openEditor("notion");
 
     fireEvent.change(screen.getByDisplayValue("https://mcp.notion.com/mcp"), {
       target: { value: "https://mcp.notion.com/v1/mcp" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save MCP server" }));
 
-    await waitFor(() => {
-      expect(fake.calls.some((c) => c.method === "PUT")).toBe(true);
-    });
-    const body = fake.calls.find((c) => c.method === "PUT")!.body as {
-      config: { headers: Record<string, string> };
-    };
+    const body = await savedBody(fake);
     expect(body.config.headers).toEqual({ Authorization: "Bearer $platform:notion_oauth" });
   });
 
   it("keeps the credential when only the row's key is renamed (planning#565)", async () => {
-    const fake = new FakeFetch();
-    fake.on("GET", /^\/api\/mcp-servers$/, () => ({ servers: [stdioConfig] }));
-    fake.on("GET", /\/oauth\/providers$/, () => ({ providers: [] }));
+    const fake = fakeServers([stdioConfig]);
     fake.on("PUT", /\/api\/mcp-servers\/linear$/, () => ({ server: stdioConfig }));
-    fake.install();
-
     renderPanel();
-    await waitFor(() => {
-      expect(screen.getByTestId("mcp-server-linear")).toBeInTheDocument();
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Edit linear" }));
+    await openEditor("linear");
 
     // The key names the variable the server reads, not the secret behind it.
     fireEvent.change(screen.getByDisplayValue("LINEAR_API_KEY"), {
@@ -469,13 +390,7 @@ describe("McpServerSettings (docs/088)", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Save MCP server" }));
 
-    await waitFor(() => {
-      expect(fake.calls.some((c) => c.method === "PUT")).toBe(true);
-    });
-    const body = fake.calls.find((c) => c.method === "PUT")!.body as {
-      config: { env: Record<string, string> };
-      secrets: Record<string, string>;
-    };
+    const body = await savedBody(fake);
     expect(body.config.env).toEqual({
       LINEAR_TOKEN: "$secret:mcp__linear__LINEAR_API_KEY",
     });
@@ -483,29 +398,7 @@ describe("McpServerSettings (docs/088)", () => {
   });
 
   it("folds an OAuth-managed server into the connection card and hides the duplicate row", async () => {
-    const notionServer: McpServerConfig = {
-      name: "notion",
-      type: "http",
-      url: "https://mcp.notion.com/mcp",
-      headers: { Authorization: "Bearer $platform:notion_oauth" },
-      enabled: true,
-    };
-    const fake = new FakeFetch();
-    fake.on("GET", /^\/api\/mcp-servers$/, () => ({ servers: [notionServer] }));
-    fake.on("GET", /\/oauth\/providers$/, () => ({
-      providers: [
-        {
-          id: "notion_oauth",
-          label: "Notion",
-          description: "Connect to your Notion workspace.",
-          mcpUrl: "https://mcp.notion.com/mcp",
-          defaultServerName: "notion",
-          status: { source: "notion_oauth", connected: true },
-        },
-      ],
-    }));
-    fake.install();
-
+    fakeServers([notionServer], [notionProvider(true)]);
     renderPanel({ activeSession: true });
     await waitFor(() => {
       expect(screen.getByTestId("mcp-oauth-notion_oauth")).toBeInTheDocument();
@@ -521,29 +414,7 @@ describe("McpServerSettings (docs/088)", () => {
   });
 
   it("reconciles stale tokens: auth-required status downgrades 'Connected' to Reconnect", async () => {
-    const notionServer: McpServerConfig = {
-      name: "notion",
-      type: "http",
-      url: "https://mcp.notion.com/mcp",
-      headers: { Authorization: "Bearer $platform:notion_oauth" },
-      enabled: true,
-    };
-    const fake = new FakeFetch();
-    fake.on("GET", /^\/api\/mcp-servers$/, () => ({ servers: [notionServer] }));
-    fake.on("GET", /\/oauth\/providers$/, () => ({
-      providers: [
-        {
-          id: "notion_oauth",
-          label: "Notion",
-          description: "Connect to your Notion workspace.",
-          mcpUrl: "https://mcp.notion.com/mcp",
-          defaultServerName: "notion",
-          status: { source: "notion_oauth", connected: true },
-        },
-      ],
-    }));
-    fake.install();
-
+    fakeServers([notionServer], [notionProvider(true)]);
     renderPanel({ activeSession: true });
     await waitFor(() => {
       expect(screen.getByTestId("mcp-oauth-notion_oauth")).toBeInTheDocument();
@@ -572,29 +443,7 @@ describe("McpServerSettings (docs/088)", () => {
   });
 
   it("still shows an orphan OAuth-managed row when the provider is disconnected", async () => {
-    const notionServer: McpServerConfig = {
-      name: "notion",
-      type: "http",
-      url: "https://mcp.notion.com/mcp",
-      headers: { Authorization: "Bearer $platform:notion_oauth" },
-      enabled: true,
-    };
-    const fake = new FakeFetch();
-    fake.on("GET", /^\/api\/mcp-servers$/, () => ({ servers: [notionServer] }));
-    fake.on("GET", /\/oauth\/providers$/, () => ({
-      providers: [
-        {
-          id: "notion_oauth",
-          label: "Notion",
-          description: "Connect to your Notion workspace.",
-          mcpUrl: "https://mcp.notion.com/mcp",
-          defaultServerName: "notion",
-          status: { source: "notion_oauth", connected: false },
-        },
-      ],
-    }));
-    fake.install();
-
+    fakeServers([notionServer], [notionProvider(false)]);
     renderPanel({ activeSession: true });
     await waitFor(() => {
       expect(screen.getByTestId("mcp-server-notion")).toBeInTheDocument();

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import type { ComponentProps } from "react";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { SessionDiagnosticsPanel } from "./SessionDiagnosticsPanel.js";
 
@@ -13,6 +14,10 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
+
+function renderPanel(props: Partial<ComponentProps<typeof SessionDiagnosticsPanel>> = {}) {
+  return render(<SessionDiagnosticsPanel sessionId="sess-1" open onOpenChange={() => {}} {...props} />);
+}
 
 const samplePayload = {
   sessionId: "sess-1",
@@ -116,17 +121,13 @@ function mockOk(payload: unknown) {
 
 describe("SessionDiagnosticsPanel", () => {
   it("renders nothing visible when closed", () => {
-    render(
-      <SessionDiagnosticsPanel sessionId="sess-1" open={false} onOpenChange={() => {}} />,
-    );
+    renderPanel({ open: false });
     expect(screen.queryByText("Session diagnostics")).toBeNull();
   });
 
   it("renders all sections when open with data", async () => {
     mockOk(samplePayload);
-    render(
-      <SessionDiagnosticsPanel sessionId="sess-1" open={true} onOpenChange={() => {}} />,
-    );
+    renderPanel();
     await waitFor(() => {
       expect(screen.getByText("Session diagnostics")).toBeTruthy();
       expect(screen.getByText("Container & worker")).toBeTruthy();
@@ -146,9 +147,7 @@ describe("SessionDiagnosticsPanel", () => {
 
   it("expands a service to show its log tail", async () => {
     mockOk(samplePayload);
-    render(
-      <SessionDiagnosticsPanel sessionId="sess-1" open={true} onOpenChange={() => {}} />,
-    );
+    renderPanel();
     await waitFor(() => screen.getByText("web"));
     fireEvent.click(screen.getByText("web"));
     await waitFor(() => {
@@ -158,9 +157,7 @@ describe("SessionDiagnosticsPanel", () => {
 
   it("calls the diagnostics endpoint with the session id", async () => {
     mockOk(samplePayload);
-    render(
-      <SessionDiagnosticsPanel sessionId="sess-7" open={true} onOpenChange={() => {}} />,
-    );
+    renderPanel({ sessionId: "sess-7" });
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalled();
     });
@@ -170,9 +167,7 @@ describe("SessionDiagnosticsPanel", () => {
 
   it("renders the parsed shipit.yaml values from the payload", async () => {
     mockOk(samplePayload);
-    render(
-      <SessionDiagnosticsPanel sessionId="sess-1" open={true} onOpenChange={() => {}} />,
-    );
+    renderPanel();
     await waitFor(() => {
       expect(screen.getByText("Parsed shipit.yaml")).toBeTruthy();
     });
@@ -184,9 +179,7 @@ describe("SessionDiagnosticsPanel", () => {
 
   it("reports a non-content-keyable install, and stays quiet otherwise", async () => {
     mockOk(samplePayload);
-    const { unmount } = render(
-      <SessionDiagnosticsPanel sessionId="sess-1" open={true} onOpenChange={() => {}} />,
-    );
+    const { unmount } = renderPanel();
     await waitFor(() => screen.getByText("Parsed shipit.yaml"));
     expect(screen.queryByText("install content key")).toBeNull();
     unmount();
@@ -199,7 +192,7 @@ describe("SessionDiagnosticsPanel", () => {
         notice: "the content-keyed install skip is off for this session",
       },
     });
-    render(<SessionDiagnosticsPanel sessionId="sess-1" open={true} onOpenChange={() => {}} />);
+    renderPanel();
     await waitFor(() => {
       expect(screen.getByText("install content key")).toBeTruthy();
     });
@@ -215,9 +208,7 @@ describe("SessionDiagnosticsPanel", () => {
         sizing: samplePayload.parsedConfig.sizing,
       },
     });
-    render(
-      <SessionDiagnosticsPanel sessionId="sess-1" open={true} onOpenChange={() => {}} />,
-    );
+    renderPanel();
     await waitFor(() => {
       expect(screen.getByText(/`resources` block has been removed/)).toBeTruthy();
     });
@@ -235,9 +226,7 @@ describe("SessionDiagnosticsPanel", () => {
         windowMs: 5 * 60 * 1000,
       },
     });
-    render(
-      <SessionDiagnosticsPanel sessionId="sess-1" open={true} onOpenChange={() => {}} />,
-    );
+    renderPanel();
     await waitFor(() => {
       expect(screen.getByText(/tripped — refusing new containers/)).toBeTruthy();
     });
@@ -269,9 +258,7 @@ describe("SessionDiagnosticsPanel", () => {
         },
       },
     });
-    render(
-      <SessionDiagnosticsPanel sessionId="sess-1" open={true} onOpenChange={() => {}} />,
-    );
+    renderPanel();
     await waitFor(() => {
       expect(screen.getByText(/capped to 1024 MiB by MAX_SESSION_MEMORY_MB/)).toBeTruthy();
     });
@@ -279,9 +266,7 @@ describe("SessionDiagnosticsPanel", () => {
 
   it("renders the active provider account by name, with the route id alongside", async () => {
     mockOk(samplePayload);
-    render(
-      <SessionDiagnosticsPanel sessionId="sess-1" open={true} onOpenChange={() => {}} />,
-    );
+    renderPanel();
     await waitFor(() => {
       expect(screen.getByText("Provider account")).toBeTruthy();
     });
@@ -299,9 +284,7 @@ describe("SessionDiagnosticsPanel", () => {
         label: "Anthropic API key — metered billing",
       },
     });
-    render(
-      <SessionDiagnosticsPanel sessionId="sess-1" open={true} onOpenChange={() => {}} />,
-    );
+    renderPanel();
     await waitFor(() => {
       expect(screen.getByText("Anthropic API key — metered billing")).toBeTruthy();
     });
@@ -317,9 +300,7 @@ describe("SessionDiagnosticsPanel", () => {
         label: "not pinned yet — the next turn selects an account",
       },
     });
-    render(
-      <SessionDiagnosticsPanel sessionId="sess-1" open={true} onOpenChange={() => {}} />,
-    );
+    renderPanel();
     await waitFor(() => {
       expect(screen.getByText(/not pinned yet/)).toBeTruthy();
     });
@@ -328,9 +309,7 @@ describe("SessionDiagnosticsPanel", () => {
   describe("Node runtime section", () => {
     it("shows the honored pin and the container's own version", async () => {
       mockOk(samplePayload);
-      render(
-        <SessionDiagnosticsPanel sessionId="sess-1" open={true} onOpenChange={() => {}} />,
-      );
+      renderPanel();
       await waitFor(() => {
         expect(screen.getByText("Node runtime")).toBeTruthy();
       });
@@ -356,9 +335,7 @@ describe("SessionDiagnosticsPanel", () => {
           composeNodeConflicts: [],
         },
       });
-      render(
-        <SessionDiagnosticsPanel sessionId="sess-1" open={true} onOpenChange={() => {}} />,
-      );
+      renderPanel();
       await waitFor(() => {
         expect(screen.getByText(/EAI_AGAIN nodejs.org/)).toBeTruthy();
       });
@@ -378,9 +355,7 @@ describe("SessionDiagnosticsPanel", () => {
           composeNodeConflicts: [{ service: "web", image: "node:22", major: 22 }],
         },
       });
-      render(
-        <SessionDiagnosticsPanel sessionId="sess-1" open={true} onOpenChange={() => {}} />,
-      );
+      renderPanel();
       await waitFor(() => {
         expect(screen.getByText(/web \(node:22\)/)).toBeTruthy();
       });
@@ -389,9 +364,7 @@ describe("SessionDiagnosticsPanel", () => {
 
     it("says so when there is no worker to ask", async () => {
       mockOk({ ...samplePayload, nodeRuntime: null });
-      render(
-        <SessionDiagnosticsPanel sessionId="sess-1" open={true} onOpenChange={() => {}} />,
-      );
+      renderPanel();
       await waitFor(() => {
         expect(screen.getByText(/No running worker to report the Node runtime/)).toBeTruthy();
       });
@@ -405,9 +378,7 @@ describe("SessionDiagnosticsPanel", () => {
         headers: { "Content-Type": "application/json" },
       }),
     );
-    render(
-      <SessionDiagnosticsPanel sessionId="sess-1" open={true} onOpenChange={() => {}} />,
-    );
+    renderPanel();
     await waitFor(() => {
       expect(screen.getByText(/Failed to load diagnostics/)).toBeTruthy();
     });

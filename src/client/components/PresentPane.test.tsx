@@ -609,6 +609,14 @@ describe("PresentPane — agent-authored pointers", () => {
 });
 
 describe("PresentPane — pointers the artifact itself carries (req 14)", () => {
+  function seedWebService() {
+    usePreviewStore.setState({
+      services: [{ name: "web", status: "running", port: 5173, preview: "auto" }],
+      previewLinkIntent: null,
+      selectedPort: null,
+    });
+  }
+
   function fromFrame(href: unknown) {
     const iframe = screen.getByTitle("Rendered content") as HTMLIFrameElement;
     window.dispatchEvent(new MessageEvent("message", {
@@ -632,11 +640,7 @@ describe("PresentPane — pointers the artifact itself carries (req 14)", () => 
   });
 
   it("opens the Preview for a pointer the artifact reports", async () => {
-    usePreviewStore.setState({
-      services: [{ name: "web", status: "running", port: 5173, preview: "auto" }],
-      previewLinkIntent: null,
-      selectedPort: null,
-    });
+    seedWebService();
     await renderHtmlArtifact();
 
     fromFrame("shipit-preview://web/runs/1?focus=7#step-4");
@@ -656,11 +660,7 @@ describe("PresentPane — pointers the artifact itself carries (req 14)", () => 
   });
 
   it("ignores a link_click from anything but the artifact frame", async () => {
-    usePreviewStore.setState({
-      services: [{ name: "web", status: "running", port: 5173, preview: "auto" }],
-      previewLinkIntent: null,
-      selectedPort: null,
-    });
+    seedWebService();
     await renderHtmlArtifact();
     const iframe = screen.getByTitle("Rendered content") as HTMLIFrameElement;
     const data = { source: "shipit-preview", type: "link_click", href: "shipit-preview://web/x" };
@@ -676,11 +676,7 @@ describe("PresentPane — pointers the artifact itself carries (req 14)", () => 
   });
 
   it("refuses a pointer from an artifact that is not the surface on screen", async () => {
-    usePreviewStore.setState({
-      services: [{ name: "web", status: "running", port: 5173, preview: "auto" }],
-      previewLinkIntent: null,
-      selectedPort: null,
-    });
+    seedWebService();
     useSessionStore.getState().setSessionId("sess-1");
     usePresentStore.getState().hydrate([meta({ presentId: "p1", filePath: "/persist/a.html" })]);
     mockContentFetch({ p1: "<p>x</p>" });
@@ -706,11 +702,7 @@ describe("PresentPane — pointers the artifact itself carries (req 14)", () => 
   });
 
   it("makes a pointer in a presented markdown artifact clickable", async () => {
-    usePreviewStore.setState({
-      services: [{ name: "web", status: "running", port: 5173, preview: "auto" }],
-      previewLinkIntent: null,
-      selectedPort: null,
-    });
+    seedWebService();
     useSessionStore.getState().setSessionId("sess-1");
     usePresentStore.getState().hydrate([
       meta({ presentId: "p1", filePath: "/persist/reqs.md", mimeType: "text/markdown" }),

@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { act, render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ProjectSettings, type ProjectSettingsProps } from "./ProjectSettings.js";
-import { usePreviewStore } from "../stores/preview-store.js";
+import { usePreviewStore, type SecretsState } from "../stores/preview-store.js";
 import { usePluginReposStore } from "../stores/plugin-repos-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useUiStore } from "../stores/ui-store.js";
@@ -165,6 +165,17 @@ describe("ProjectSettings - Secrets tab", () => {
     return render(<ProjectSettings {...defaultProps} initialTab="secrets" />);
   }
 
+  async function openWithKeys(...keys: string[]) {
+    renderOnSecretsTab(keys);
+    await waitFor(() => {
+      expect(screen.getByTestId("secret-key-0")).toHaveValue(keys[0]);
+    });
+  }
+
+  function setDeclared(declared: SecretsState["declared"]) {
+    usePreviewStore.getState().setSecrets({ declared, missingByService: {}, missingRequired: [] });
+  }
+
   it("renders secrets tab content", async () => {
     renderOnSecretsTab();
     await waitFor(() => {
@@ -173,10 +184,7 @@ describe("ProjectSettings - Secrets tab", () => {
   });
 
   it("asks for the names of the repository the dialog is open for", async () => {
-    renderOnSecretsTab(["API_KEY"]);
-    await waitFor(() => {
-      expect(screen.getByTestId("secret-key-0")).toHaveValue("API_KEY");
-    });
+    await openWithKeys("API_KEY");
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
       `/api/secrets?repoUrl=${encodeURIComponent(REPO_URL)}`,
     );
@@ -240,10 +248,7 @@ describe("ProjectSettings - Secrets tab", () => {
   });
 
   it("says Saved once the write has landed", async () => {
-    renderOnSecretsTab(["API_KEY"]);
-    await waitFor(() => {
-      expect(screen.getByTestId("secret-key-0")).toHaveValue("API_KEY");
-    });
+    await openWithKeys("API_KEY");
 
     await userEvent.click(screen.getByTestId("secrets-save"));
     await waitFor(() => {
@@ -256,10 +261,7 @@ describe("ProjectSettings - Secrets tab", () => {
   it("reports a refused write instead of saying Saved", async () => {
     fetchMock = secretsFetch({ saveOk: false });
     vi.stubGlobal("fetch", fetchMock);
-    renderOnSecretsTab(["API_KEY"]);
-    await waitFor(() => {
-      expect(screen.getByTestId("secret-key-0")).toHaveValue("API_KEY");
-    });
+    await openWithKeys("API_KEY");
 
     await userEvent.click(screen.getByTestId("secrets-save"));
     await waitFor(() => {
@@ -277,10 +279,7 @@ describe("ProjectSettings - Secrets tab", () => {
         ? Promise.resolve({ ok: false, status: 400, statusText: "Bad Request", json: () => Promise.resolve({ error }) })
         : base(input, init));
     vi.stubGlobal("fetch", fetchMock);
-    renderOnSecretsTab(["API_KEY"]);
-    await waitFor(() => {
-      expect(screen.getByTestId("secret-key-0")).toHaveValue("API_KEY");
-    });
+    await openWithKeys("API_KEY");
 
     await userEvent.click(screen.getByTestId("secrets-save"));
     await waitFor(() => {
@@ -294,10 +293,7 @@ describe("ProjectSettings - Secrets tab", () => {
     // The refresh that follows a save is not part of the save: awaiting a
     // snapshot that never answers used to leave Save disabled for ever.
     usePluginReposStore.setState({ fetchSnapshot: () => new Promise<void>(() => {}) } as never);
-    renderOnSecretsTab(["API_KEY"]);
-    await waitFor(() => {
-      expect(screen.getByTestId("secret-key-0")).toHaveValue("API_KEY");
-    });
+    await openWithKeys("API_KEY");
 
     await userEvent.click(screen.getByTestId("secrets-save"));
     expect(screen.getByTestId("secrets-save")).toBeDisabled();
@@ -332,10 +328,7 @@ describe("ProjectSettings - Secrets tab", () => {
   it("reports nothing from a save a newer one has superseded", async () => {
     fetchMock = secretsFetch({ deferSave: true });
     vi.stubGlobal("fetch", fetchMock);
-    renderOnSecretsTab(["API_KEY"]);
-    await waitFor(() => {
-      expect(screen.getByTestId("secret-key-0")).toHaveValue("API_KEY");
-    });
+    await openWithKeys("API_KEY");
     await userEvent.click(screen.getByTestId("secrets-save"));
 
     await userEvent.click(screen.getByTestId("project-tab-deployments"));
@@ -383,11 +376,7 @@ describe("ProjectSettings - Secrets tab", () => {
       sessionId: "sess-1",
       sessions: [sessionOn("https://github.com/org/elsewhere")],
     });
-    usePreviewStore.getState().setSecrets({
-      declared: [{ name: "API_KEY", source: "platform:github_token", services: ["api"] }],
-      missingByService: {},
-      missingRequired: [],
-    });
+    setDeclared([{ name: "API_KEY", source: "platform:github_token", services: ["api"] }]);
     renderOnSecretsTab(["API_KEY"]);
 
     await waitFor(() => {
@@ -402,11 +391,7 @@ describe("ProjectSettings - Secrets tab", () => {
   });
 
   it("keeps an untouched existing custom secret without resending its value", async () => {
-    renderOnSecretsTab(["API_KEY"]);
-
-    await waitFor(() => {
-      expect(screen.getByTestId("secret-key-0")).toHaveValue("API_KEY");
-    });
+    await openWithKeys("API_KEY");
 
     // Don't touch the value — save must keep it by name only.
     await userEvent.click(screen.getByTestId("secrets-save"));
@@ -497,11 +482,7 @@ describe("ProjectSettings - Secrets tab", () => {
   });
 
   it("renames a stored secret to a declared name that has no value yet", async () => {
-    usePreviewStore.getState().setSecrets({
-      declared: [{ name: "STRIPE_KEY", services: ["api"] }],
-      missingByService: {},
-      missingRequired: [],
-    });
+    setDeclared([{ name: "STRIPE_KEY", services: ["api"] }]);
     renderOnSecretsTab(["STRIPE"]);
     await rename(0, "STRIPE_KEY");
     expect(screen.getByTestId("secret-key-0")).toHaveValue("STRIPE_KEY");
@@ -517,11 +498,7 @@ describe("ProjectSettings - Secrets tab", () => {
 
   function declare(...names: string[]) {
     act(() => {
-      usePreviewStore.getState().setSecrets({
-        declared: names.map((name) => ({ name, services: ["api"] })),
-        missingByService: {},
-        missingRequired: [],
-      });
+      setDeclared(names.map((name) => ({ name, services: ["api"] })));
     });
   }
 
@@ -690,11 +667,7 @@ describe("ProjectSettings - Secrets tab", () => {
   });
 
   it("keeps a stored secret whose name is declared as platform-provided", async () => {
-    usePreviewStore.getState().setSecrets({
-      declared: [{ name: "GITHUB_TOKEN", source: "platform:github_token", services: ["api"] }],
-      missingByService: {},
-      missingRequired: [],
-    });
+    setDeclared([{ name: "GITHUB_TOKEN", source: "platform:github_token", services: ["api"] }]);
     renderOnSecretsTab(["GITHUB_TOKEN"]);
     await waitFor(() => {
       expect(screen.getByTestId("secret-platform-GITHUB_TOKEN")).toBeInTheDocument();
@@ -713,11 +686,7 @@ describe("ProjectSettings - Secrets tab", () => {
   });
 
   it("renders declared secrets from preview-store snapshot", async () => {
-    usePreviewStore.getState().setSecrets({
-      declared: [{ name: "STRIPE_KEY", services: ["api", "web"] }],
-      missingByService: {},
-      missingRequired: [],
-    });
+    setDeclared([{ name: "STRIPE_KEY", services: ["api", "web"] }]);
     renderOnSecretsTab();
     await waitFor(() => {
       expect(screen.getByTestId("secret-declared-STRIPE_KEY")).toBeInTheDocument();
@@ -739,11 +708,7 @@ describe("ProjectSettings - Secrets tab", () => {
   });
 
   it("renders platform-sourced rows as read-only", async () => {
-    usePreviewStore.getState().setSecrets({
-      declared: [{ name: "GITHUB_TOKEN", source: "platform:github_token", services: ["orchestrator"] }],
-      missingByService: {},
-      missingRequired: [],
-    });
+    setDeclared([{ name: "GITHUB_TOKEN", source: "platform:github_token", services: ["orchestrator"] }]);
     renderOnSecretsTab();
     await waitFor(() => {
       expect(screen.getByTestId("secret-platform-GITHUB_TOKEN")).toBeInTheDocument();
@@ -752,11 +717,7 @@ describe("ProjectSettings - Secrets tab", () => {
   });
 
   it("editing a declared (non-platform) value persists it on save", async () => {
-    usePreviewStore.getState().setSecrets({
-      declared: [{ name: "STRIPE_KEY", services: ["api"] }],
-      missingByService: {},
-      missingRequired: [],
-    });
+    setDeclared([{ name: "STRIPE_KEY", services: ["api"] }]);
     renderOnSecretsTab();
     await waitFor(() => {
       expect(screen.getByTestId("secret-value-STRIPE_KEY")).toBeInTheDocument();
@@ -775,18 +736,11 @@ describe("ProjectSettings - Secrets tab", () => {
   });
 
   it("moves a stored key out of Custom variables when it becomes declared", async () => {
-    renderOnSecretsTab(["STRIPE_KEY", "OTHER"]);
-    await waitFor(() => {
-      expect(screen.getByTestId("secret-key-0")).toHaveValue("STRIPE_KEY");
-    });
+    await openWithKeys("STRIPE_KEY", "OTHER");
 
     await userEvent.click(screen.getByTestId("secret-add"));
 
-    usePreviewStore.getState().setSecrets({
-      declared: [{ name: "STRIPE_KEY", services: ["api"] }],
-      missingByService: {},
-      missingRequired: [],
-    });
+    setDeclared([{ name: "STRIPE_KEY", services: ["api"] }]);
 
     await waitFor(() => {
       expect(screen.getByTestId("secret-declared-STRIPE_KEY")).toBeInTheDocument();
@@ -800,18 +754,11 @@ describe("ProjectSettings - Secrets tab", () => {
 
   // The rendered custom list is filtered, so row handlers must use the original index.
   it("removes the clicked custom row after a key moved to the declared section", async () => {
-    renderOnSecretsTab(["STRIPE_KEY", "KEEP_ME", "DROP_ME"]);
-    await waitFor(() => {
-      expect(screen.getByTestId("secret-key-0")).toHaveValue("STRIPE_KEY");
-    });
+    await openWithKeys("STRIPE_KEY", "KEEP_ME", "DROP_ME");
 
     await userEvent.click(screen.getByTestId("secret-add"));
 
-    usePreviewStore.getState().setSecrets({
-      declared: [{ name: "STRIPE_KEY", services: ["api"] }],
-      missingByService: {},
-      missingRequired: [],
-    });
+    setDeclared([{ name: "STRIPE_KEY", services: ["api"] }]);
     await waitFor(() => {
       expect(screen.getByTestId("secret-key-0")).toHaveValue("KEEP_ME");
     });
@@ -824,27 +771,16 @@ describe("ProjectSettings - Secrets tab", () => {
   });
 
   it("does not drop a stored key that was hidden while declared and then undeclared", async () => {
-    renderOnSecretsTab(["STRIPE_KEY"]);
-    await waitFor(() => {
-      expect(screen.getByTestId("secret-key-0")).toHaveValue("STRIPE_KEY");
-    });
+    await openWithKeys("STRIPE_KEY");
 
-    usePreviewStore.getState().setSecrets({
-      declared: [{ name: "STRIPE_KEY", services: ["api"] }],
-      missingByService: {},
-      missingRequired: [],
-    });
+    setDeclared([{ name: "STRIPE_KEY", services: ["api"] }]);
     await waitFor(() => {
       expect(screen.getByTestId("secret-declared-STRIPE_KEY")).toBeInTheDocument();
     });
 
     await userEvent.click(screen.getByTestId("secret-add"));
 
-    usePreviewStore.getState().setSecrets({
-      declared: [],
-      missingByService: {},
-      missingRequired: [],
-    });
+    setDeclared([]);
     await waitFor(() => {
       expect(screen.getByTestId("secret-key-0")).toHaveValue("STRIPE_KEY");
     });
@@ -856,11 +792,7 @@ describe("ProjectSettings - Secrets tab", () => {
   });
 
   it("clears a set declared value via the Clear control", async () => {
-    usePreviewStore.getState().setSecrets({
-      declared: [{ name: "STRIPE_KEY", services: ["api"] }],
-      missingByService: {},
-      missingRequired: [],
-    });
+    setDeclared([{ name: "STRIPE_KEY", services: ["api"] }]);
 
     renderOnSecretsTab(["STRIPE_KEY"]);
     await waitFor(() => {

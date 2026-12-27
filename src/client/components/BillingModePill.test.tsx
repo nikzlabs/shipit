@@ -1,9 +1,7 @@
-import { describe, it, expect, afterEach } from "vitest";
-import { render, screen, cleanup } from "@testing-library/react";
+import { describe, it, expect } from "vitest";
+import { render, screen } from "@testing-library/react";
 import { BillingModePill, MODE_LABEL } from "./BillingModePill.js";
 import { DropdownMenuLabel } from "./ui/dropdown-menu.js";
-
-afterEach(cleanup);
 
 describe("BillingModePill", () => {
   it("names a subscription and a key the way the catalogue does", () => {

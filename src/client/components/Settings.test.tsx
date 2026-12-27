@@ -7,9 +7,13 @@ import { useUiStore } from "../stores/ui-store.js";
 import { usePreviewStore } from "../stores/preview-store.js";
 import { useSettingsStore } from "../stores/settings-store.js";
 import { initialSettingValues } from "../stores/setting-values.js";
+import type { CredentialRoute } from "../../server/shared/types.js";
+import type { UpdateStatus } from "../../server/orchestrator/services/updates.js";
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   useUiStore.getState().setSettingsTab(undefined);
   useUiStore.getState().setVersion(null);
   useUiStore.getState().setUpdateMode("manual");
@@ -34,17 +38,24 @@ afterEach(() => {
   });
 });
 
-function connectAnthropicSubscription(status: "ready" | "authenticating" = "ready") {
-  const now = Date.now();
-  useSettingsStore.getState().setProviderAccounts([{
-    id: "acct-seed",
+const ACCOUNT_TIME = Date.now();
+
+function account(id: string, overrides: Partial<CredentialRoute> & { label: string }): CredentialRoute {
+  return {
+    id,
     serviceId: "anthropic", billingMode: "sub", via: "account",
-    label: "Anthropic account",
-    isPrimary: true,
-    status,
-    createdAt: now,
-    updatedAt: now,
-  }]);
+    isPrimary: false,
+    status: "ready",
+    createdAt: ACCOUNT_TIME,
+    updatedAt: ACCOUNT_TIME,
+    ...overrides,
+  };
+}
+
+function connectAnthropicSubscription(status: "ready" | "authenticating" = "ready") {
+  useSettingsStore.getState().setProviderAccounts([
+    account("acct-seed", { label: "Anthropic account", isPrimary: true, status }),
+  ]);
 }
 
 const claudeAuthed = { id: "claude", name: "Claude Code", installed: true, hasRunnableModels: true, models: ["claude-sonnet"], supportsReview: true };
@@ -171,17 +182,7 @@ describe("Settings - Model providers → Anthropic subscription", () => {
   });
 
   it("creates the account and starts its sign-in from inside the add-service dialog (req 17)", async () => {
-
-    const now = Date.now();
-    const created = {
-      id: "acct-1",
-      serviceId: "anthropic" as const, billingMode: "sub" as const, via: "account" as const,
-      label: "Claude account 1",
-      isPrimary: true,
-      status: "authenticating" as const,
-      createdAt: now,
-      updatedAt: now,
-    };
+    const created = account("acct-1", { label: "Claude account 1", isPrimary: true, status: "authenticating" });
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ accounts: [created] }) });
     vi.stubGlobal("fetch", fetchMock);
 
@@ -200,16 +201,12 @@ describe("Settings - Model providers → Anthropic subscription", () => {
       "/api/provider-accounts/claude/acct-1/login",
       expect.objectContaining({ method: "POST" }),
     ));
-    vi.unstubAllGlobals();
   });
 
   it("blocks a second concurrent sign-in while one account is authenticating", async () => {
-    const now = Date.now();
-
-    const base = { serviceId: "anthropic" as const, billingMode: "sub" as const, via: "account" as const, isPrimary: false, createdAt: now, updatedAt: now };
     useSettingsStore.getState().setProviderAccounts([
-      { ...base, id: "acct-a", label: "Account A", isPrimary: true, status: "authenticating" as const, externalId: "ext-a" },
-      { ...base, id: "acct-b", label: "Account B", status: "unavailable" as const, externalId: "ext-b" },
+      account("acct-a", { label: "Account A", isPrimary: true, status: "authenticating", externalId: "ext-a" }),
+      account("acct-b", { label: "Account B", status: "unavailable", externalId: "ext-b" }),
     ]);
 
     renderSettings([claudeUnauthed]);
@@ -227,11 +224,9 @@ describe("Settings - Model providers → Anthropic subscription", () => {
   // CLI output is keyed by account id and renders in the sign-in dialog, so the check goes
   // through Reconnect.
   it("renders the Claude CLI output of the account whose sign-in is running, and no other", async () => {
-    const now = Date.now();
-    const base = { serviceId: "anthropic" as const, billingMode: "sub" as const, via: "account" as const, isPrimary: false, status: "ready" as const, externalId: "ext", createdAt: now, updatedAt: now };
     useSettingsStore.getState().setProviderAccounts([
-      { ...base, id: "acct-a", label: "Account A", isPrimary: true, externalId: "ext-a" },
-      { ...base, id: "acct-b", label: "Account B", externalId: "ext-b" },
+      account("acct-a", { label: "Account A", isPrimary: true, externalId: "ext-a" }),
+      account("acct-b", { label: "Account B", externalId: "ext-b" }),
     ]);
     useSettingsStore.getState().setProviderAccountAuth("anthropic-oauth", "acct-a", {
       loginId: "anthropic-oauth",
@@ -254,13 +249,11 @@ describe("Settings - Model providers → Anthropic subscription", () => {
     expect(await screen.findByTestId("provider-account-diagnostics-acct-a")).toBeInTheDocument();
     expect(screen.queryByTestId("provider-account-diagnostics-acct-b")).not.toBeInTheDocument();
     expect(screen.getByText(/A's CLI output\./)).toBeInTheDocument();
-    vi.unstubAllGlobals();
   });
 
   it("disconnects the last account in one click with nothing to report (docs/260-turn-level-account-routing req 3)", async () => {
-    const now = Date.now();
     useSettingsStore.getState().setProviderAccounts([
-      { serviceId: "anthropic", billingMode: "sub", via: "account", id: "acct-a", label: "Account A", isPrimary: true, status: "ready", createdAt: now, updatedAt: now },
+      account("acct-a", { label: "Account A", isPrimary: true }),
     ]);
 
     const fetchMock = vi.fn().mockResolvedValue({
@@ -283,31 +276,12 @@ describe("Settings - Model providers → Anthropic subscription", () => {
 
     expect(screen.queryByTestId("provider-accounts-notice-claude")).not.toBeInTheDocument();
     expect(useUiStore.getState().toast).toBeNull();
-    vi.unstubAllGlobals();
   });
 
   it("renders each account as one line of its own name, with no badge and no field", () => {
-    const now = Date.now();
     useSettingsStore.getState().setProviderAccounts([
-      {
-        id: "acct-primary",
-        serviceId: "anthropic", billingMode: "sub", via: "account",
-        label: "Primary Anthropic",
-        isPrimary: true,
-        status: "ready",
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: "acct-backup",
-        serviceId: "anthropic", billingMode: "sub", via: "account",
-        label: "Backup Anthropic",
-        isPrimary: false,
-        status: "unavailable",
-        externalId: "ext-backup",
-        createdAt: now,
-        updatedAt: now,
-      },
+      account("acct-primary", { label: "Primary Anthropic", isPrimary: true, status: "ready" }),
+      account("acct-backup", { label: "Backup Anthropic", isPrimary: false, status: "unavailable", externalId: "ext-backup" }),
     ]);
 
     render(<Settings {...defaultProps} />);
@@ -323,19 +297,9 @@ describe("Settings - Model providers → Anthropic subscription", () => {
 
   // The code must go to the account-scoped endpoint, never the provider's singleton path.
   it("renders and submits the scoped Claude authorization flow for an authenticated secondary account", async () => {
-    const now = Date.now();
-    useSettingsStore.getState().setProviderAccounts([{
-      id: "acct-secondary",
-      serviceId: "anthropic", billingMode: "sub", via: "account",
-      label: "Claude account 2",
-      isPrimary: false,
-
-      status: "unavailable",
-
-      externalId: "ext-secondary",
-      createdAt: now,
-      updatedAt: now,
-    }]);
+    useSettingsStore.getState().setProviderAccounts([
+      account("acct-secondary", { label: "Claude account 2", isPrimary: false, status: "unavailable", externalId: "ext-secondary" }),
+    ]);
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true }) });
     vi.stubGlobal("fetch", fetchMock);
 
@@ -362,7 +326,6 @@ describe("Settings - Model providers → Anthropic subscription", () => {
       "/api/provider-accounts/claude/acct-secondary/login/code",
       expect.objectContaining({ method: "POST", body: JSON.stringify({ code: "oauth-code" }) }),
     ));
-    vi.unstubAllGlobals();
   });
 });
 
@@ -403,18 +366,14 @@ describe("Settings - Integrations tab (GitHub)", () => {
       status: { authenticated: true, username: "octocat" },
       repos: [],
     });
-    try {
-      await renderOnGitHubTab();
-      fireEvent.change(screen.getByTestId("github-token-input"), { target: { value: "  ghp_test123  " } });
-      await userEvent.click(screen.getByTestId("github-token-submit"));
-      await waitFor(() => {
-        const call = fetchMock.mock.calls.find(([url]) => url === "/api/github/token");
-        expect(call).toBeDefined();
-        expect(JSON.parse((call![1] as { body: string }).body)).toEqual({ token: "ghp_test123" });
-      });
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    await renderOnGitHubTab();
+    fireEvent.change(screen.getByTestId("github-token-input"), { target: { value: "  ghp_test123  " } });
+    await userEvent.click(screen.getByTestId("github-token-submit"));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([url]) => url === "/api/github/token");
+      expect(call).toBeDefined();
+      expect(JSON.parse((call![1] as { body: string }).body)).toEqual({ token: "ghp_test123" });
+    });
   });
 
   it("shows connected state with username when authenticated", async () => {
@@ -433,18 +392,14 @@ describe("Settings - Integrations tab (GitHub)", () => {
 
   it("Disconnect button requires double-click confirmation", async () => {
     const fetchMock = githubOnlyFetch({ status: { authenticated: false } });
-    try {
-      await renderOnGitHubTab({ authenticated: true, username: "octocat" });
-      const btn = screen.getByTestId("settings-disconnect");
-      await userEvent.click(btn);
-      expect(fetchMock.mock.calls.some(([url]) => url === "/api/github/logout")).toBe(false);
-      expect(btn).toHaveTextContent("Click again to disconnect");
-      await userEvent.click(btn);
-      await waitFor(() =>
-        expect(fetchMock.mock.calls.some(([url]) => url === "/api/github/logout")).toBe(true));
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    await renderOnGitHubTab({ authenticated: true, username: "octocat" });
+    const btn = screen.getByTestId("settings-disconnect");
+    await userEvent.click(btn);
+    expect(fetchMock.mock.calls.some(([url]) => url === "/api/github/logout")).toBe(false);
+    expect(btn).toHaveTextContent("Click again to disconnect");
+    await userEvent.click(btn);
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url]) => url === "/api/github/logout")).toBe(true));
   });
 
   it("Disconnect confirmation resets on blur", async () => {
@@ -534,16 +489,9 @@ describe("Settings - Model providers → OpenAI subscription", () => {
   };
 
   function connectOpenAiSubscription() {
-    const now = Date.now();
-    useSettingsStore.getState().setProviderAccounts([{
-      id: "acct-openai",
-      serviceId: "openai", billingMode: "sub", via: "account",
-      label: "OpenAI account",
-      isPrimary: true,
-      status: "ready",
-      createdAt: now,
-      updatedAt: now,
-    }]);
+    useSettingsStore.getState().setProviderAccounts([
+      account("acct-openai", { serviceId: "openai", label: "OpenAI account", isPrimary: true }),
+    ]);
   }
 
   it("renders OpenAI's account rows in the same card component, not a Codex tab", () => {
@@ -556,17 +504,9 @@ describe("Settings - Model providers → OpenAI subscription", () => {
   });
 
   it("renders a Codex device code in the sign-in it belongs to (req 16)", async () => {
-    const now = Date.now();
-    useSettingsStore.getState().setProviderAccounts([{
-      id: "acct-codex-2",
-      serviceId: "openai", billingMode: "sub", via: "account",
-      label: "Codex account 2",
-      isPrimary: false,
-      status: "unavailable",
-      externalId: "ext-codex-2",
-      createdAt: now,
-      updatedAt: now,
-    }]);
+    useSettingsStore.getState().setProviderAccounts([
+      account("acct-codex-2", { serviceId: "openai", label: "Codex account 2", status: "unavailable", externalId: "ext-codex-2" }),
+    ]);
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) }));
     renderSettings([claudeAuthed, codexInstalled]);
     await userEvent.click(screen.getByLabelText("Manage Codex account 2"));
@@ -585,15 +525,12 @@ describe("Settings - Model providers → OpenAI subscription", () => {
       "href",
       "https://auth.openai.com/device",
     );
-    vi.unstubAllGlobals();
   });
 
   it("renders no challenge on the rows themselves, whatever their state", () => {
-    const now = Date.now();
-    const base = { serviceId: "openai" as const, billingMode: "sub" as const, via: "account" as const, isPrimary: false, createdAt: now, updatedAt: now };
     useSettingsStore.getState().setProviderAccounts([
-      { ...base, id: "acct-a", label: "Codex A", status: "authenticating", externalId: "ext-a" },
-      { ...base, id: "acct-b", label: "Codex B", status: "authenticating", externalId: "ext-b" },
+      account("acct-a", { serviceId: "openai", label: "Codex A", status: "authenticating", externalId: "ext-a" }),
+      account("acct-b", { serviceId: "openai", label: "Codex B", status: "authenticating", externalId: "ext-b" }),
     ]);
     useSettingsStore.getState().setProviderAccountAuth("openai-chatgpt", "acct-a", {
       loginId: "openai-chatgpt", accountId: "acct-a", verificationUri: "https://auth.openai.com/device", userCode: "AAAA-1111",
@@ -612,6 +549,23 @@ describe("Settings - Model providers → OpenAI subscription", () => {
 });
 
 describe("Settings - Advanced tab", () => {
+  function updateStatus(overrides: Partial<UpdateStatus>): Response {
+    return new Response(
+      JSON.stringify({
+        available: true,
+        behindBy: 2,
+        commitMessages: ["feat: a"],
+        currentCommit: "abc1234",
+        channel: "edge",
+        currentVersion: "main @ abc1234",
+        latestVersion: "main @ def5678",
+        isDowngrade: false,
+        ...overrides,
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  }
+
   async function renderOnAdvancedTab(props: Partial<SettingsProps> = {}) {
     const result = render(<Settings {...defaultProps} {...props} />);
     await userEvent.click(screen.getByRole("tab", { name: "Advanced" }));
@@ -720,33 +674,21 @@ describe("Settings - Advanced tab", () => {
 
   it("surfaces a 'Last update failed' banner when the check reports one", async () => {
     useUiStore.getState().setVersion({ channel: "edge", version: "main @ abc1234" });
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          available: false,
-          behindBy: 0,
-          commitMessages: [],
-          currentCommit: "abc1234",
-          channel: "edge",
-          currentVersion: "main @ abc1234",
-          latestVersion: "main @ abc1234",
-          isDowngrade: false,
-          lastUpdateError: { runningSha: "abc1234def", failedAt: "2026-06-06T00:00:00Z", exitCode: 1 },
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
-    try {
-      await renderOnAdvancedTab();
-      await userEvent.click(screen.getByTestId("settings-check-updates"));
-      await waitFor(() => {
-        const banner = screen.getByTestId("settings-update-failed");
-        expect(banner).toHaveTextContent("Last update failed");
-        expect(banner).toHaveTextContent("abc1234");
-      });
-    } finally {
-      fetchSpy.mockRestore();
-    }
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(updateStatus({
+      available: false,
+      behindBy: 0,
+      commitMessages: [],
+      channel: "edge",
+      latestVersion: "main @ abc1234",
+      lastUpdateError: { runningSha: "abc1234def", failedAt: "2026-06-06T00:00:00Z", exitCode: 1 },
+    }));
+    await renderOnAdvancedTab();
+    await userEvent.click(screen.getByTestId("settings-check-updates"));
+    await waitFor(() => {
+      const banner = screen.getByTestId("settings-update-failed");
+      expect(banner).toHaveTextContent("Last update failed");
+      expect(banner).toHaveTextContent("abc1234");
+    });
   });
 
   // The channel comes from the value record, which `refreshOwnRouteSettings`
@@ -768,19 +710,15 @@ describe("Settings - Advanced tab", () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } }),
     );
-    try {
-      await renderOnAdvancedTab();
-      await userEvent.click(screen.getByRole("button", { name: "Stable" }));
-      await waitFor(() => {
-        expect(fetchSpy).toHaveBeenCalledWith(
-          "/api/updates/channel",
-          expect.objectContaining({ method: "POST", body: JSON.stringify({ channel: "stable" }) }),
-        );
-      });
-      expect(screen.getByRole("button", { name: "Stable" })).toHaveAttribute("aria-pressed", "true");
-    } finally {
-      fetchSpy.mockRestore();
-    }
+    await renderOnAdvancedTab();
+    await userEvent.click(screen.getByRole("button", { name: "Stable" }));
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        "/api/updates/channel",
+        expect.objectContaining({ method: "POST", body: JSON.stringify({ channel: "stable" }) }),
+      );
+    });
+    expect(screen.getByRole("button", { name: "Stable" })).toHaveAttribute("aria-pressed", "true");
   });
 
   // A check describes one channel. The route drops its own answer when the
@@ -790,44 +728,28 @@ describe("Settings - Advanced tab", () => {
     act(() => {
       useSettingsStore.getState().setSettingValue("advanced.releaseChannel", "edge");
     });
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          available: true,
-          behindBy: 2,
-          commitMessages: ["feat: a"],
-          currentCommit: "abc1234",
-          channel: "edge",
-          currentVersion: "main @ abc1234",
-          latestVersion: "main @ def5678",
-          isDowngrade: false,
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
-    try {
-      await renderOnAdvancedTab();
-      await userEvent.click(screen.getByTestId("settings-check-updates"));
-      await waitFor(() => expect(screen.getByText(/commits behind/)).toBeInTheDocument());
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(updateStatus({ behindBy: 2, channel: "edge" }));
+    await renderOnAdvancedTab();
+    await userEvent.click(screen.getByTestId("settings-check-updates"));
+    await waitFor(() => expect(screen.getByText(/commits behind/)).toBeInTheDocument());
 
-      // Changing the channel makes the panel check again for the new channel.
-      fetchSpy.mockImplementation((url: unknown) => Promise.resolve(
-        String(url) === "/api/updates/check"
-          ? new Response(JSON.stringify({
-              available: true, behindBy: 0, commitMessages: [], currentCommit: "abc1234",
-              channel: "stable", currentVersion: "main @ abc1234", latestVersion: "v1.3.0",
-              isDowngrade: true,
-            }), { status: 200, headers: { "Content-Type": "application/json" } })
-          : new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } }),
-      ));
+    // Changing the channel makes the panel check again for the new channel.
+    fetchSpy.mockImplementation((url: unknown) => Promise.resolve(
+      String(url) === "/api/updates/check"
+        ? updateStatus({
+          behindBy: 0,
+          commitMessages: [],
+          channel: "stable",
+          latestVersion: "v1.3.0",
+          isDowngrade: true,
+        })
+        : new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } }),
+    ));
 
-      await userEvent.click(screen.getByRole("button", { name: "Stable" }));
-      await waitFor(() => expect(screen.queryByText(/commits behind/)).not.toBeInTheDocument());
-      await waitFor(() =>
-        expect(screen.getByTestId("settings-downgrade-warning")).toBeInTheDocument());
-    } finally {
-      fetchSpy.mockRestore();
-    }
+    await userEvent.click(screen.getByRole("button", { name: "Stable" }));
+    await waitFor(() => expect(screen.queryByText(/commits behind/)).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTestId("settings-downgrade-warning")).toBeInTheDocument());
   });
 
   /*
@@ -841,89 +763,51 @@ describe("Settings - Advanced tab", () => {
       useSettingsStore.getState().setSettingValue("advanced.releaseChannel", "edge");
     });
     let finishCheck!: () => void;
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((url: unknown) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation((url: unknown) => {
       if (String(url) !== "/api/updates/check") {
         return Promise.resolve(new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } }));
       }
       return new Promise((resolve) => {
-        finishCheck = () => { resolve(new Response(JSON.stringify({
-          available: true, behindBy: 4, commitMessages: ["feat: a"], currentCommit: "abc1234",
-          channel: "edge", currentVersion: "main @ abc1234", latestVersion: "main @ def5678",
-          isDowngrade: false,
-        }), { status: 200, headers: { "Content-Type": "application/json" } })); };
+        finishCheck = () => { resolve(updateStatus({ behindBy: 4, channel: "edge" })); };
       });
     });
-    try {
-      await renderOnAdvancedTab();
-      await userEvent.click(screen.getByTestId("settings-check-updates"));
-      await userEvent.click(screen.getByRole("button", { name: "Stable" }));
-      await act(async () => { finishCheck(); await Promise.resolve(); });
+    await renderOnAdvancedTab();
+    await userEvent.click(screen.getByTestId("settings-check-updates"));
+    await userEvent.click(screen.getByRole("button", { name: "Stable" }));
+    await act(async () => { finishCheck(); await Promise.resolve(); });
 
-      expect(screen.queryByText(/commits behind/)).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Stable" })).toHaveAttribute("aria-pressed", "true");
-    } finally {
-      fetchSpy.mockRestore();
-    }
+    expect(screen.queryByText(/commits behind/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stable" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("renders the overflow 'View release on GitHub' link when a releaseUrl is present", async () => {
     useUiStore.getState().setVersion({ channel: "stable", version: "v1.3.0" });
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          available: true,
-          behindBy: 3,
-          commitMessages: ["feat: a", "fix: b"],
-          currentCommit: "abc1234",
-          channel: "stable",
-          currentVersion: "v1.3.0",
-          latestVersion: "v1.4.0",
-          isDowngrade: false,
-          releaseUrl: "https://github.com/owner/repo/releases/tag/v1.4.0",
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
-    try {
-      await renderOnAdvancedTab();
-      await userEvent.click(screen.getByTestId("settings-check-updates"));
-      await waitFor(() => {
-        const link = screen.getByTestId("settings-release-link");
-        expect(link).toHaveAttribute("href", "https://github.com/owner/repo/releases/tag/v1.4.0");
-        expect(link).toHaveAttribute("target", "_blank");
-      });
-    } finally {
-      fetchSpy.mockRestore();
-    }
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(updateStatus({
+      behindBy: 3,
+      commitMessages: ["feat: a", "fix: b"],
+      channel: "stable",
+      currentVersion: "v1.3.0",
+      latestVersion: "v1.4.0",
+      releaseUrl: "https://github.com/owner/repo/releases/tag/v1.4.0",
+    }));
+    await renderOnAdvancedTab();
+    await userEvent.click(screen.getByTestId("settings-check-updates"));
+    await waitFor(() => {
+      const link = screen.getByTestId("settings-release-link");
+      expect(link).toHaveAttribute("href", "https://github.com/owner/repo/releases/tag/v1.4.0");
+      expect(link).toHaveAttribute("target", "_blank");
+    });
   });
 
   it("omits the release link on edge (no releaseUrl)", async () => {
     useUiStore.getState().setVersion({ channel: "edge", version: "main @ abc1234" });
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          available: true,
-          behindBy: 2,
-          commitMessages: ["feat: a"],
-          currentCommit: "abc1234",
-          channel: "edge",
-          currentVersion: "main @ abc1234",
-          latestVersion: "main @ def5678",
-          isDowngrade: false,
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
-    try {
-      await renderOnAdvancedTab();
-      await userEvent.click(screen.getByTestId("settings-check-updates"));
-      await waitFor(() => {
-        expect(screen.getByText(/2 commits behind/)).toBeInTheDocument();
-      });
-      expect(screen.queryByTestId("settings-release-link")).not.toBeInTheDocument();
-    } finally {
-      fetchSpy.mockRestore();
-    }
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(updateStatus({ behindBy: 2, channel: "edge" }));
+    await renderOnAdvancedTab();
+    await userEvent.click(screen.getByTestId("settings-check-updates"));
+    await waitFor(() => {
+      expect(screen.getByText(/2 commits behind/)).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId("settings-release-link")).not.toBeInTheDocument();
   });
 
   it("shows manual local update instructions instead of update/restart buttons", async () => {
@@ -938,33 +822,22 @@ describe("Settings - Advanced tab", () => {
 
   it("shows managed update and restart buttons when an update is available", async () => {
     useUiStore.getState().setUpdateMode("managed");
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          available: true,
-          behindBy: 1,
-          commitMessages: ["fix: update"],
-          currentCommit: "abc1234",
-          channel: "stable",
-          currentVersion: "v1.3.0",
-          latestVersion: "v1.4.0",
-          isDowngrade: false,
-          updateMode: "managed",
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
-    try {
-      await renderOnAdvancedTab();
-      await userEvent.click(screen.getByTestId("settings-check-updates"));
-      await waitFor(() => {
-        expect(screen.getByTestId("settings-apply-update")).toBeInTheDocument();
-      });
-      expect(screen.getByTestId("settings-restart")).toBeInTheDocument();
-      expect(screen.queryByTestId("settings-manual-update-note")).not.toBeInTheDocument();
-    } finally {
-      fetchSpy.mockRestore();
-    }
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(updateStatus({
+      available: true,
+      behindBy: 1,
+      commitMessages: ["fix: update"],
+      channel: "stable",
+      currentVersion: "v1.3.0",
+      latestVersion: "v1.4.0",
+      updateMode: "managed",
+    }));
+    await renderOnAdvancedTab();
+    await userEvent.click(screen.getByTestId("settings-check-updates"));
+    await waitFor(() => {
+      expect(screen.getByTestId("settings-apply-update")).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("settings-restart")).toBeInTheDocument();
+    expect(screen.queryByTestId("settings-manual-update-note")).not.toBeInTheDocument();
   });
 });
 

@@ -23,6 +23,20 @@ function msg(role: "user" | "assistant", text: string, opts?: { toolUse?: ToolUs
   return { role, text, ...opts };
 }
 
+const ASK_INPUT = {
+  questions: [
+    {
+      question: "Which cache?",
+      header: "Cache",
+      options: [
+        { label: "Redis", description: "External" },
+        { label: "Memcached", description: "Simple" },
+      ],
+      multiSelect: false,
+    },
+  ],
+};
+
 describe("MessageList", () => {
   it("labels an Agent Interface SDK user message with its host surface", () => {
     render(<MessageList messages={[{
@@ -307,56 +321,15 @@ describe("MessageList", () => {
       expect(screen.getByLabelText("Write")).toBeInTheDocument();
     });
 
-    it("shows file_path for tools that have it", () => {
-      const tools: ToolUseBlock[] = [
-        { type: "tool_use", id: "t1", name: "Read", input: { file_path: "config.json" } },
-      ];
-      render(
-        <MessageList
-          messages={[msg("assistant", "Reading file", { toolUse: tools })]}
-          isLoading={false}
-        />
-      );
-      expect(screen.getByText("config.json")).toBeInTheDocument();
-    });
-
-    it("shows pattern for Grep/Glob tools", () => {
-      const tools: ToolUseBlock[] = [
-        { type: "tool_use", id: "t1", name: "Grep", input: { pattern: "TODO" } },
-      ];
-      render(
-        <MessageList
-          messages={[msg("assistant", "Searching", { toolUse: tools })]}
-          isLoading={false}
-        />
-      );
-      expect(screen.getByText("TODO")).toBeInTheDocument();
-    });
-
-    it("shows query for WebSearch tools", () => {
-      const tools: ToolUseBlock[] = [
-        { type: "tool_use", id: "t1", name: "WebSearch", input: { query: "Claude Code permission 2026" } },
-      ];
-      render(
-        <MessageList
-          messages={[msg("assistant", "Searching the web", { toolUse: tools })]}
-          isLoading={false}
-        />
-      );
-      expect(screen.getByText("Claude Code permission 2026")).toBeInTheDocument();
-    });
-
-    it("shows url for WebFetch tools", () => {
-      const tools: ToolUseBlock[] = [
-        { type: "tool_use", id: "t1", name: "WebFetch", input: { url: "https://example.com/docs" } },
-      ];
-      render(
-        <MessageList
-          messages={[msg("assistant", "Fetching", { toolUse: tools })]}
-          isLoading={false}
-        />
-      );
-      expect(screen.getByText("https://example.com/docs")).toBeInTheDocument();
+    it.each([
+      ["shows file_path for tools that have it", "Read", { file_path: "config.json" }, "config.json"],
+      ["shows pattern for Grep/Glob tools", "Grep", { pattern: "TODO" }, "TODO"],
+      ["shows query for WebSearch tools", "WebSearch", { query: "Claude Code permission 2026" }, "Claude Code permission 2026"],
+      ["shows url for WebFetch tools", "WebFetch", { url: "https://example.com/docs" }, "https://example.com/docs"],
+    ])("%s", (_title, name, input, shown) => {
+      const tools: ToolUseBlock[] = [{ type: "tool_use", id: "t1", name, input }];
+      render(<MessageList messages={[msg("assistant", "Working", { toolUse: tools })]} isLoading={false} />);
+      expect(screen.getByText(shown)).toBeInTheDocument();
     });
   });
 
@@ -912,36 +885,21 @@ describe("MessageList", () => {
       expect(buttons).toHaveLength(2);
     });
 
-    it("does not show button for Edit tools (they render as diffs)", () => {
-      const tools: ToolUseBlock[] = [
-        { type: "tool_use", id: "t1", name: "Edit", input: { file_path: "f.ts", old_string: "a", new_string: "b" } },
-      ];
+    it.each([
+      ["Edit", { file_path: "f.ts", old_string: "a", new_string: "b" }],
+      ["Write", { file_path: "f.ts", content: "code" }],
+    ])("does not show button for %s tools (they render as diffs)", (name, input) => {
+      const tools: ToolUseBlock[] = [{ type: "tool_use", id: "t1", name, input }];
       const results: ToolResultBlock[] = [
         { toolUseId: "t1", content: "success" },
       ];
       render(
         <MessageList
-          messages={[{ role: "assistant", text: "Editing", toolUse: tools, toolResults: results }]}
+          messages={[{ role: "assistant", text: "Working", toolUse: tools, toolResults: results }]}
           isLoading={false}
         />
       );
 
-      expect(screen.queryByLabelText("Show output")).toBeNull();
-    });
-
-    it("does not show button for Write tools (they render as diffs)", () => {
-      const tools: ToolUseBlock[] = [
-        { type: "tool_use", id: "t1", name: "Write", input: { file_path: "f.ts", content: "code" } },
-      ];
-      const results: ToolResultBlock[] = [
-        { toolUseId: "t1", content: "success" },
-      ];
-      render(
-        <MessageList
-          messages={[{ role: "assistant", text: "Writing", toolUse: tools, toolResults: results }]}
-          isLoading={false}
-        />
-      );
       expect(screen.queryByLabelText("Show output")).toBeNull();
     });
 
@@ -1631,20 +1589,6 @@ describe("MessageList", () => {
   });
 
   describe("AskUserQuestion clickability", () => {
-    const askToolInput = {
-      questions: [
-        {
-          question: "Which cache?",
-          header: "Cache",
-          options: [
-            { label: "Redis", description: "External" },
-            { label: "Memcached", description: "Simple" },
-          ],
-          multiSelect: false,
-        },
-      ],
-    };
-
     it("remains clickable while the message is streaming and isLoading=true", () => {
       const onAnswerQuestion = vi.fn();
       const messages: ChatMessage[] = [
@@ -1653,7 +1597,7 @@ describe("MessageList", () => {
           role: "assistant",
           text: "",
           streaming: true,
-          toolUse: [{ type: "tool_use", id: "ask-1", name: "AskUserQuestion", input: askToolInput }],
+          toolUse: [{ type: "tool_use", id: "ask-1", name: "AskUserQuestion", input: ASK_INPUT }],
         },
       ];
       render(
@@ -1673,7 +1617,7 @@ describe("MessageList", () => {
           role: "assistant",
           text: "",
           streaming: false,
-          toolUse: [{ type: "tool_use", id: "ask-1", name: "AskUserQuestion", input: askToolInput }],
+          toolUse: [{ type: "tool_use", id: "ask-1", name: "AskUserQuestion", input: ASK_INPUT }],
         },
         msg("assistant", "Continuing while I wait..."),
       ];
@@ -1693,7 +1637,7 @@ describe("MessageList", () => {
           role: "assistant",
           text: "Here's the question",
           streaming: false,
-          toolUse: [{ type: "tool_use", id: "ask-1", name: "AskUserQuestion", input: askToolInput }],
+          toolUse: [{ type: "tool_use", id: "ask-1", name: "AskUserQuestion", input: ASK_INPUT }],
           toolResults: [{ toolUseId: "ask-1", content: "Redis" }],
         },
       ];
@@ -1799,6 +1743,20 @@ describe("session status card slot", () => {
     writeSeq: 1, turnSeq: 0,
   };
 
+  const WEBHOOK_ACTION = {
+    offerId: "o1",
+    offeredAt: "2026-09-16T00:00:00Z",
+    id: "wire-webhook",
+    label: "Wire the Stripe webhook",
+    description: "Adds /webhooks/stripe.",
+    payload: "Wire the Stripe webhook.",
+  };
+
+  /** Whether `first` comes before `second` in the rendered document. */
+  function precedes(first: Element, second: Element): boolean {
+    return (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+  }
+
   function seed(sessionStatus?: SessionStatus): void {
     useSessionStore.setState({
       sessionId: "s1",
@@ -1890,11 +1848,6 @@ describe("session status card slot", () => {
   describe("while a turn runs", () => {
     const settled = [msg("user", "do it"), msg("assistant", "done")];
 
-    /** Whether `first` comes before `second` in the rendered document. */
-    function precedes(first: Element, second: Element): boolean {
-      return (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
-    }
-
     it("keeps the place it had, so the turn's output renders below it", () => {
       seed(status);
       const { rerender } = render(<MessageList messages={settled} isLoading={false} />);
@@ -1927,17 +1880,7 @@ describe("session status card slot", () => {
     });
 
     it("moves without remounting, so a row the user has just ticked stays ticked", () => {
-      seed({
-        ...status,
-        actions: [{
-          offerId: "o1",
-          offeredAt: "2026-09-16T00:00:00Z",
-          id: "wire-webhook",
-          label: "Wire the Stripe webhook",
-          description: "Adds /webhooks/stripe.",
-          payload: "Wire the Stripe webhook.",
-        }],
-      });
+      seed({ ...status, actions: [WEBHOOK_ACTION] });
       const { rerender } = render(<MessageList messages={settled} isLoading={false} />);
       const offer = screen.getByRole("checkbox", { name: /Wire the Stripe webhook/ });
       fireEvent.click(offer);
@@ -1956,14 +1899,7 @@ describe("session status card slot", () => {
     it("keeps a submitted offer greyed and tagged through the move and back", () => {
       seed({
         ...status,
-        actions: [{
-          offerId: "o1",
-          offeredAt: "2026-09-16T00:00:00Z",
-          id: "wire-webhook",
-          label: "Wire the Stripe webhook",
-          description: "Adds /webhooks/stripe.",
-          payload: "Wire the Stripe webhook.",
-        }],
+        actions: [WEBHOOK_ACTION],
         needsYou: ["Add the Stripe test key."],
       });
       const { rerender } = render(
@@ -2059,20 +1995,6 @@ describe("session status card slot", () => {
   // docs/303 req 32 — a card that waits for the user's answer is the last
   // element of the conversation, so the view lands on the control they need.
   describe("a card waiting for an answer goes last", () => {
-    const ASK_INPUT = {
-      questions: [
-        {
-          question: "Which cache?",
-          header: "Cache",
-          options: [
-            { label: "Redis", description: "External" },
-            { label: "Memcached", description: "Simple" },
-          ],
-          multiSelect: false,
-        },
-      ],
-    };
-
     const question = (over: Partial<ChatMessage> = {}): ChatMessage => ({
       role: "assistant",
       text: "",
@@ -2085,10 +2007,6 @@ describe("session status card slot", () => {
       text: "",
       voiceNote: { id: "v1", headline: "Question on screen.", kind: "ask", createdAt: "t" },
     }) as ChatMessage;
-
-    function precedes(first: Element, second: Element): boolean {
-      return (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
-    }
 
     const asked = [msg("user", "decide"), question(), voiceCard()];
 
@@ -2107,17 +2025,7 @@ describe("session status card slot", () => {
     });
 
     it("holds even while the status card offers actions, which wait and the question does not", () => {
-      seed({
-        ...status,
-        actions: [{
-          offerId: "o1",
-          offeredAt: "2026-09-16T00:00:00Z",
-          id: "wire-webhook",
-          label: "Wire the Stripe webhook",
-          description: "Adds /webhooks/stripe.",
-          payload: "Wire the Stripe webhook.",
-        }],
-      });
+      seed({ ...status, actions: [WEBHOOK_ACTION] });
       render(<MessageList messages={asked} isLoading={false} />);
 
       expect(precedes(

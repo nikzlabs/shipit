@@ -2,8 +2,8 @@
  * docs/330-stop-returns-queued-messages — the input box takes the messages that a Stop took
  * out of the queue, and only then tells the server.
  */
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
-import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import { render, screen, fireEvent, act } from "@testing-library/react";
 import { MessageInput } from "./MessageInput.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { getSavedDraftMessage } from "../utils/local-storage.js";
@@ -39,18 +39,7 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   useSessionStore.getState().reset();
-  Object.defineProperty(window, "matchMedia", {
-    writable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
-      matches: false,
-      media: query,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    })),
-  });
 });
-
-afterEach(cleanup);
 
 describe("the input box takes the messages that a Stop returned", () => {
   it("puts them before the text that is there, with their files, and then answers the server", () => {

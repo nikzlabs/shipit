@@ -1,12 +1,10 @@
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
-import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import { render, screen, fireEvent } from "@testing-library/react";
 import { MessageInput } from "./MessageInput.js";
 import { useFileStore } from "../stores/file-store.js";
 import { usePrStore } from "../stores/pr-store.js";
 import { useSettingsStore } from "../stores/settings-store.js";
 import type { UploadItem } from "../../server/shared/types.js";
-
-afterEach(cleanup);
 
 beforeEach(() => {
   useFileStore.setState({ sessionUploads: [] });

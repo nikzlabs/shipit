@@ -173,29 +173,27 @@ describe("MonacoCommentWidgets", () => {
     fake = makeFakeEditor();
   });
 
+  function makeManager(overrides: Partial<Parameters<typeof createCommentWidgetManager>[1]> = {}) {
+    return createCommentWidgetManager(fake.editor as never, {
+      filePath: "src/a.ts",
+      onAddComment: vi.fn(),
+      onEditComment: vi.fn(),
+      onDeleteComment: vi.fn(),
+      ...overrides,
+    });
+  }
+
+  function button(zone: { domNode: HTMLElement }, label: string) {
+    return [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === label)!;
+  }
+
   it("enables glyph margin on creation", () => {
-    createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: vi.fn(),
-        onEditComment: vi.fn(),
-        onDeleteComment: vi.fn(),
-      },
-    );
+    makeManager();
     expect(fake.updateOptions).toHaveBeenCalledWith({ glyphMargin: true });
   });
 
   it("setComments() creates view zones for line comments at the right line", () => {
-    const manager = createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: vi.fn(),
-        onEditComment: vi.fn(),
-        onDeleteComment: vi.fn(),
-      },
-    );
+    const manager = makeManager();
 
     manager.setComments([lineComment({ line: 7 }), lineComment({ id: "c2", line: 12 })]);
 
@@ -204,15 +202,7 @@ describe("MonacoCommentWidgets", () => {
   });
 
   it("setComments() ignores comments for other files", () => {
-    const manager = createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: vi.fn(),
-        onEditComment: vi.fn(),
-        onDeleteComment: vi.fn(),
-      },
-    );
+    const manager = makeManager({ filePath: "src/a.ts" });
     manager.setComments([
       lineComment({ filePath: "src/a.ts", line: 3 }),
       lineComment({ id: "c2", filePath: "src/b.ts", line: 3 }),
@@ -221,15 +211,7 @@ describe("MonacoCommentWidgets", () => {
   });
 
   it("setComments() ignores section-kind comments", () => {
-    const manager = createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "doc.md",
-        onAddComment: vi.fn(),
-        onEditComment: vi.fn(),
-        onDeleteComment: vi.fn(),
-      },
-    );
+    const manager = makeManager({ filePath: "doc.md" });
 
     manager.setComments([
       {
@@ -243,29 +225,13 @@ describe("MonacoCommentWidgets", () => {
   });
 
   it("setComments() adds glyph margin decorations for commented lines", () => {
-    const manager = createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: vi.fn(),
-        onEditComment: vi.fn(),
-        onDeleteComment: vi.fn(),
-      },
-    );
+    const manager = makeManager();
     manager.setComments([lineComment({ line: 4 }), lineComment({ id: "c2", line: 9 })]);
     expect(fake.getDecorationCount()).toBe(2);
   });
 
   it("setComments() clears previous zones when called again", () => {
-    const manager = createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: vi.fn(),
-        onEditComment: vi.fn(),
-        onDeleteComment: vi.fn(),
-      },
-    );
+    const manager = makeManager();
     manager.setComments([lineComment({ line: 4 })]);
     expect(fake.zones.size).toBe(1);
     manager.setComments([lineComment({ id: "c2", line: 8 }), lineComment({ id: "c3", line: 12 })]);
@@ -274,15 +240,7 @@ describe("MonacoCommentWidgets", () => {
   });
 
   it("clicking the glyph margin opens an input zone at that line", () => {
-    createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: vi.fn(),
-        onEditComment: vi.fn(),
-        onDeleteComment: vi.fn(),
-      },
-    );
+    makeManager();
 
     fake.fireMouseDown(15);
     const lines = [...fake.zones.values()].map((z) => z.afterLineNumber);
@@ -290,59 +248,27 @@ describe("MonacoCommentWidgets", () => {
   });
 
   it("ignores a glyph margin click in the blank space past the end of the file", () => {
-    createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: vi.fn(),
-        onEditComment: vi.fn(),
-        onDeleteComment: vi.fn(),
-      },
-    );
+    makeManager();
 
     fake.fireMouseDown(8, 2,                    true);
     expect(fake.zones.size).toBe(0);
   });
 
   it("ignores mouse down events outside the glyph margin", () => {
-    createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: vi.fn(),
-        onEditComment: vi.fn(),
-        onDeleteComment: vi.fn(),
-      },
-    );
+    makeManager();
     fake.fireMouseDown(15,                    6);
     expect(fake.zones.size).toBe(0);
   });
 
   it("openCommentInput() inserts an input zone below the requested line", () => {
-    const manager = createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: vi.fn(),
-        onEditComment: vi.fn(),
-        onDeleteComment: vi.fn(),
-      },
-    );
+    const manager = makeManager();
     manager.openCommentInput(20);
     const lines = [...fake.zones.values()].map((z) => z.afterLineNumber);
     expect(lines).toContain(20);
   });
 
   it("opening a second input replaces the first", () => {
-    const manager = createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: vi.fn(),
-        onEditComment: vi.fn(),
-        onDeleteComment: vi.fn(),
-      },
-    );
+    const manager = makeManager();
     manager.openCommentInput(5);
     expect(fake.zones.size).toBe(1);
     manager.openCommentInput(10);
@@ -352,21 +278,13 @@ describe("MonacoCommentWidgets", () => {
 
   it("input zone calls onAddComment when Add is clicked with text", () => {
     const onAdd = vi.fn();
-    const manager = createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: onAdd,
-        onEditComment: vi.fn(),
-        onDeleteComment: vi.fn(),
-      },
-    );
+    const manager = makeManager({ onAddComment: onAdd });
     manager.openCommentInput(7);
 
     const zone = [...fake.zones.values()][0];
     const textarea = zone.domNode.querySelector("textarea")!;
     textarea.value = "looks wrong";
-    const addBtn = [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Add")!;
+    const addBtn = button(zone, "Add");
     addBtn.click();
 
     expect(onAdd).toHaveBeenCalledWith(7, "looks wrong");
@@ -376,21 +294,13 @@ describe("MonacoCommentWidgets", () => {
 
   it("input zone stays open with its text and an error when the add fails", async () => {
     const onAdd = vi.fn(() => Promise.resolve(false));
-    const manager = createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: onAdd,
-        onEditComment: vi.fn(),
-        onDeleteComment: vi.fn(),
-      },
-    );
+    const manager = makeManager({ onAddComment: onAdd });
     manager.openCommentInput(7);
 
     const zone = [...fake.zones.values()][0];
     const textarea = zone.domNode.querySelector("textarea")!;
     textarea.value = "looks wrong";
-    const addBtn = [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Add")!;
+    const addBtn = button(zone, "Add");
     addBtn.click();
     await vi.waitFor(() => {
       expect(zone.domNode.querySelector<HTMLElement>("[role=alert]")?.style.display).toBe("block");
@@ -402,20 +312,12 @@ describe("MonacoCommentWidgets", () => {
   });
 
   it("input zone is read-only while saving and closes once an async add succeeds", async () => {
-    const manager = createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: () => Promise.resolve(true),
-        onEditComment: vi.fn(),
-        onDeleteComment: vi.fn(),
-      },
-    );
+    const manager = makeManager({ onAddComment: () => Promise.resolve(true) });
     manager.openCommentInput(7);
     const zone = [...fake.zones.values()][0];
     const textarea = zone.domNode.querySelector("textarea")!;
     textarea.value = "fine";
-    [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Add")!.click();
+    button(zone, "Add").click();
 
     expect(fake.zones.size).toBe(1);
     expect(textarea.readOnly).toBe(true);
@@ -424,16 +326,7 @@ describe("MonacoCommentWidgets", () => {
 
   it("setComments keeps an open add-comment input and its text", () => {
     const onInputOpenChange = vi.fn();
-    const manager = createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: vi.fn(),
-        onEditComment: vi.fn(),
-        onDeleteComment: vi.fn(),
-        onInputOpenChange,
-      },
-    );
+    const manager = makeManager({ onInputOpenChange });
     manager.openCommentInput(7);
     const input = [...fake.zones.values()][0];
     input.domNode.querySelector("textarea")!.value = "half typed";
@@ -448,20 +341,12 @@ describe("MonacoCommentWidgets", () => {
 
   it("input zone trims whitespace and skips empty submissions", () => {
     const onAdd = vi.fn();
-    const manager = createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: onAdd,
-        onEditComment: vi.fn(),
-        onDeleteComment: vi.fn(),
-      },
-    );
+    const manager = makeManager({ onAddComment: onAdd });
     manager.openCommentInput(2);
     const zone = [...fake.zones.values()][0];
     const textarea = zone.domNode.querySelector("textarea")!;
     textarea.value = "   ";
-    const addBtn = [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Add")!;
+    const addBtn = button(zone, "Add");
     addBtn.click();
     expect(onAdd).not.toHaveBeenCalled();
 
@@ -470,18 +355,10 @@ describe("MonacoCommentWidgets", () => {
 
   it("input zone closes via Cancel without calling onAddComment", () => {
     const onAdd = vi.fn();
-    const manager = createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: onAdd,
-        onEditComment: vi.fn(),
-        onDeleteComment: vi.fn(),
-      },
-    );
+    const manager = makeManager({ onAddComment: onAdd });
     manager.openCommentInput(3);
     const zone = [...fake.zones.values()][0];
-    const cancelBtn = [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Cancel")!;
+    const cancelBtn = button(zone, "Cancel");
     cancelBtn.click();
     expect(onAdd).not.toHaveBeenCalled();
     expect(fake.zones.size).toBe(0);
@@ -489,15 +366,7 @@ describe("MonacoCommentWidgets", () => {
 
   it("input zone supports Cmd+Enter to submit", () => {
     const onAdd = vi.fn();
-    const manager = createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: onAdd,
-        onEditComment: vi.fn(),
-        onDeleteComment: vi.fn(),
-      },
-    );
+    const manager = makeManager({ onAddComment: onAdd });
     manager.openCommentInput(11);
     const zone = [...fake.zones.values()][0];
     const textarea = zone.domNode.querySelector("textarea")!;
@@ -509,15 +378,7 @@ describe("MonacoCommentWidgets", () => {
 
   it("input zone supports Escape to cancel", () => {
     const onAdd = vi.fn();
-    const manager = createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: onAdd,
-        onEditComment: vi.fn(),
-        onDeleteComment: vi.fn(),
-      },
-    );
+    const manager = makeManager({ onAddComment: onAdd });
     manager.openCommentInput(11);
     const zone = [...fake.zones.values()][0];
     const textarea = zone.domNode.querySelector("textarea")!;
@@ -541,18 +402,10 @@ describe("MonacoCommentWidgets", () => {
 
   it("comment card delete button calls onDeleteComment with id", () => {
     const onDelete = vi.fn();
-    const manager = createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: vi.fn(),
-        onEditComment: vi.fn(),
-        onDeleteComment: onDelete,
-      },
-    );
+    const manager = makeManager({ onDeleteComment: onDelete });
     manager.setComments([lineComment({ id: "abc", line: 7 })]);
     const zone = [...fake.zones.values()][0];
-    const delBtn = [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Del")!;
+    const delBtn = button(zone, "Del");
     delBtn.click();
     expect(onDelete).toHaveBeenCalledWith("abc");
   });
@@ -560,15 +413,7 @@ describe("MonacoCommentWidgets", () => {
   it("renders GitHub-sourced review threads as read-only cards with author details", () => {
     const onEdit = vi.fn();
     const onDelete = vi.fn();
-    const manager = createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: vi.fn(),
-        onEditComment: onEdit,
-        onDeleteComment: onDelete,
-      },
-    );
+    const manager = makeManager({ onEditComment: onEdit, onDeleteComment: onDelete });
 
     manager.setComments([
       {
@@ -603,43 +448,27 @@ describe("MonacoCommentWidgets", () => {
 
   it("comment card edit flow calls onEditComment with new text", () => {
     const onEdit = vi.fn();
-    const manager = createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: vi.fn(),
-        onEditComment: onEdit,
-        onDeleteComment: vi.fn(),
-      },
-    );
+    const manager = makeManager({ onEditComment: onEdit });
     manager.setComments([lineComment({ id: "c1", line: 7, text: "old" })]);
     const zone = [...fake.zones.values()][0];
-    const editBtn = [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Edit")!;
+    const editBtn = button(zone, "Edit");
     editBtn.click();
 
     const textarea = zone.domNode.querySelector("textarea")!;
     expect(textarea).toBeTruthy();
     expect(textarea.value).toBe("old");
     textarea.value = "new text";
-    const saveBtn = [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Save")!;
+    const saveBtn = button(zone, "Save");
     saveBtn.click();
     expect(onEdit).toHaveBeenCalledWith("c1", "new text");
   });
 
   it("keeps an open edit and its text when comments are refreshed, and closes it once the save succeeds", async () => {
     let resolveSave: (ok: boolean) => void = () => {};
-    const manager = createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: vi.fn(),
-        onEditComment: () => new Promise<boolean>((resolve) => { resolveSave = resolve; }),
-        onDeleteComment: vi.fn(),
-      },
-    );
+    const manager = makeManager({ onEditComment: () => new Promise<boolean>((resolve) => { resolveSave = resolve; }) });
     manager.setComments([lineComment({ id: "c1", line: 7, text: "old" })]);
     const zone = [...fake.zones.values()][0];
-    [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Edit")!.click();
+    button(zone, "Edit").click();
     zone.domNode.querySelector("textarea")!.value = "half edited";
 
     manager.setComments([
@@ -650,7 +479,7 @@ describe("MonacoCommentWidgets", () => {
     expect(zone.domNode.querySelector("textarea")!.value).toBe("half edited");
     expect(fake.zones.size).toBe(2);
 
-    [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Save")!.click();
+    button(zone, "Save").click();
     expect(zone.domNode.querySelector("textarea")!.readOnly).toBe(true);
     resolveSave(true);
     await vi.waitFor(() => { expect([...fake.zones.values()]).not.toContain(zone); });
@@ -658,20 +487,12 @@ describe("MonacoCommentWidgets", () => {
   });
 
   it("keeps the edit open with its text and an error when the save fails", async () => {
-    const manager = createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: vi.fn(),
-        onEditComment: () => Promise.resolve(false),
-        onDeleteComment: vi.fn(),
-      },
-    );
+    const manager = makeManager({ onEditComment: () => Promise.resolve(false) });
     manager.setComments([lineComment({ id: "c1", line: 7, text: "old" })]);
     const zone = [...fake.zones.values()][0];
-    [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Edit")!.click();
+    button(zone, "Edit").click();
     zone.domNode.querySelector("textarea")!.value = "new text";
-    [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Save")!.click();
+    button(zone, "Save").click();
 
     await vi.waitFor(() => {
       expect(zone.domNode.querySelector<HTMLElement>("[role=alert]")?.style.display).toBe("block");
@@ -682,20 +503,11 @@ describe("MonacoCommentWidgets", () => {
   it("passes the text on when an add fails after its input was closed", async () => {
     let resolveAdd: (ok: boolean) => void = () => {};
     const onUnsavedText = vi.fn();
-    const manager = createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: () => new Promise<boolean>((resolve) => { resolveAdd = resolve; }),
-        onEditComment: vi.fn(),
-        onDeleteComment: vi.fn(),
-        onUnsavedText,
-      },
-    );
+    const manager = makeManager({ onAddComment: () => new Promise<boolean>((resolve) => { resolveAdd = resolve; }), onUnsavedText });
     manager.openCommentInput(4);
     const zone = [...fake.zones.values()][0];
     zone.domNode.querySelector("textarea")!.value = "lost?";
-    [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Add")!.click();
+    button(zone, "Add").click();
     manager.dispose();
 
     resolveAdd(false);
@@ -705,61 +517,34 @@ describe("MonacoCommentWidgets", () => {
   describe("onInputOpenChange (blocks Send while an editor is open)", () => {
     it("reports the add-comment input opening and closing", () => {
       const onInputOpenChange = vi.fn();
-      const manager = createCommentWidgetManager(
-        fake.editor as never,
-        {
-          filePath: "src/a.ts",
-          onAddComment: vi.fn(),
-          onEditComment: vi.fn(),
-          onDeleteComment: vi.fn(),
-          onInputOpenChange,
-        },
-      );
+      const manager = makeManager({ onInputOpenChange });
       manager.openCommentInput(3);
       expect(onInputOpenChange).toHaveBeenLastCalledWith(true);
 
       const zone = [...fake.zones.values()][0];
-      const cancelBtn = [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Cancel")!;
+      const cancelBtn = button(zone, "Cancel");
       cancelBtn.click();
       expect(onInputOpenChange).toHaveBeenLastCalledWith(false);
     });
 
     it("reports an in-card edit form opening, staying open across a refresh, and closing on save", () => {
       const onInputOpenChange = vi.fn();
-      const manager = createCommentWidgetManager(
-        fake.editor as never,
-        {
-          filePath: "src/a.ts",
-          onAddComment: vi.fn(),
-          onEditComment: vi.fn(),
-          onDeleteComment: vi.fn(),
-          onInputOpenChange,
-        },
-      );
+      const manager = makeManager({ onInputOpenChange });
       manager.setComments([lineComment({ id: "c1", line: 7, text: "old" })]);
       const zone = [...fake.zones.values()][0];
-      [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Edit")!.click();
+      button(zone, "Edit").click();
       expect(onInputOpenChange).toHaveBeenLastCalledWith(true);
 
       manager.setComments([lineComment({ id: "c1", line: 7, text: "old" })]);
       expect(onInputOpenChange).toHaveBeenLastCalledWith(true);
 
-      [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Save")!.click();
+      button(zone, "Save").click();
       expect(onInputOpenChange).toHaveBeenLastCalledWith(false);
     });
 
     it("reports false on dispose so a torn-down editor can't strand Send", () => {
       const onInputOpenChange = vi.fn();
-      const manager = createCommentWidgetManager(
-        fake.editor as never,
-        {
-          filePath: "src/a.ts",
-          onAddComment: vi.fn(),
-          onEditComment: vi.fn(),
-          onDeleteComment: vi.fn(),
-          onInputOpenChange,
-        },
-      );
+      const manager = makeManager({ onInputOpenChange });
       manager.openCommentInput(3);
       expect(onInputOpenChange).toHaveBeenLastCalledWith(true);
       manager.dispose();
@@ -768,19 +553,6 @@ describe("MonacoCommentWidgets", () => {
   });
 
   describe("hover affordance", () => {
-    function makeManager(readOnly = false) {
-      return createCommentWidgetManager(
-        fake.editor as never,
-        {
-          filePath: "src/a.ts",
-          onAddComment: vi.fn(),
-          onEditComment: vi.fn(),
-          onDeleteComment: vi.fn(),
-          readOnly,
-        },
-      );
-    }
-
     it("marks the hovered line with an add-comment glyph", () => {
       makeManager();
       expect(fake.addGlyphLines()).toEqual([]);
@@ -872,14 +644,14 @@ describe("MonacoCommentWidgets", () => {
     });
 
     it("shows no `+` in readOnly mode, which also suppresses the click", () => {
-      makeManager(true);
+      makeManager({ readOnly: true });
       expect(fake.hasMouseMoveHandler()).toBe(false);
       fake.fireMouseMove(6);
       expect(fake.addGlyphLines()).toEqual([]);
     });
 
     it("still marks a commented line for the tooltip in readOnly mode", () => {
-      const manager = makeManager(true);
+      const manager = makeManager({ readOnly: true });
       manager.setComments([lineComment({ line: 5 })]);
       const [decoration] = fake.decorationsWithClass("monaco-comment-glyph");
       expect(decoration.options.glyphMarginHoverMessage?.value).toBe(HAS_COMMENT_TOOLTIP);
@@ -980,18 +752,6 @@ describe("MonacoCommentWidgets", () => {
 
     function setMeasuredHeight(el: Element, px: number): void {
       Object.defineProperty(el, "offsetHeight", { value: px, configurable: true });
-    }
-
-    function makeManager() {
-      return createCommentWidgetManager(
-        fake.editor as never,
-        {
-          filePath: "src/a.ts",
-          onAddComment: vi.fn(),
-          onEditComment: vi.fn(),
-          onDeleteComment: vi.fn(),
-        },
-      );
     }
 
     it("insets the panel with padding, never a margin that would overflow", () => {
@@ -1096,7 +856,7 @@ describe("MonacoCommentWidgets", () => {
       manager.openCommentInput(4);
       expect(observers).toHaveLength(1);
       const zone = [...fake.zones.values()][0];
-      [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Cancel")!.click();
+      button(zone, "Cancel").click();
       expect(observers).toHaveLength(0);
     });
 
@@ -1111,15 +871,7 @@ describe("MonacoCommentWidgets", () => {
   });
 
   it("dispose() removes all view zones and clears decorations", () => {
-    const manager = createCommentWidgetManager(
-      fake.editor as never,
-      {
-        filePath: "src/a.ts",
-        onAddComment: vi.fn(),
-        onEditComment: vi.fn(),
-        onDeleteComment: vi.fn(),
-      },
-    );
+    const manager = makeManager();
     manager.setComments([lineComment({ line: 4 }), lineComment({ id: "c2", line: 9 })]);
     expect(fake.zones.size).toBe(2);
     expect(fake.getDecorationCount()).toBe(2);

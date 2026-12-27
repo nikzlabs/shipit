@@ -1,5 +1,5 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 import type { BranchSyncedCard as BranchSyncedCardData } from "../../server/shared/types.js";
 import { BranchSyncedCard } from "./BranchSyncedCard.js";
 
@@ -13,8 +13,6 @@ const baseCard: BranchSyncedCardData = {
   forcePushed: true,
   createdAt: "2026-07-31T00:00:00.000Z",
 };
-
-afterEach(cleanup);
 
 describe("BranchSyncedCard", () => {
   it("presents a non-merged rebase as a branch update", () => {

@@ -52,6 +52,12 @@ function makeSnap(overrides: Partial<SubscriptionLimits> = {}): SubscriptionLimi
   };
 }
 
+type RouteFields = "id" | "serviceId" | "via" | "label" | "isPrimary" | "status";
+
+function makeRoute(route: Pick<CredentialRoute, RouteFields> & Partial<CredentialRoute>): CredentialRoute {
+  return { billingMode: "sub", createdAt: Date.now(), updatedAt: Date.now(), ...route };
+}
+
 describe("formatPct", () => {
   it("rounds and suffixes with %", () => {
     expect(formatPct(0)).toBe("0%");
@@ -179,10 +185,9 @@ describe("SubscriptionLimitsBadge group", () => {
   });
 
   it("keeps every connected provider visible before either has reported usage", () => {
-    const now = Date.now();
     useSettingsStore.getState().setProviderAccounts([
-      { id: "acct-claude", serviceId: "anthropic", billingMode: "sub", via: "account", label: "Claude work", isPrimary: true, status: "ready", createdAt: now, updatedAt: now },
-      { id: "acct-codex", serviceId: "openai", billingMode: "sub", via: "account", label: "Codex work", isPrimary: true, status: "ready", createdAt: now, updatedAt: now },
+      makeRoute({ id: "acct-claude", serviceId: "anthropic", via: "account", label: "Claude work", isPrimary: true, status: "ready" }),
+      makeRoute({ id: "acct-codex", serviceId: "openai", via: "account", label: "Codex work", isPrimary: true, status: "ready" }),
     ]);
 
     render(<SubscriptionLimitsBadge limits={{}} />);
@@ -204,10 +209,9 @@ describe("SubscriptionLimitsBadge group", () => {
   });
 
   it("renders one labelled pill per connected account (docs/150-multiple-provider-subscriptions req 10)", () => {
-    const now = Date.now();
     useSettingsStore.getState().setProviderAccounts([
-      { id: "acct-work", serviceId: "anthropic", billingMode: "sub", via: "account", label: "Work", isPrimary: true, status: "ready", createdAt: now, updatedAt: now },
-      { id: "acct-personal", serviceId: "anthropic", billingMode: "sub", via: "account", label: "Personal", isPrimary: false, status: "ready", createdAt: now, updatedAt: now },
+      makeRoute({ id: "acct-work", serviceId: "anthropic", via: "account", label: "Work", isPrimary: true, status: "ready" }),
+      makeRoute({ id: "acct-personal", serviceId: "anthropic", via: "account", label: "Personal", isPrimary: false, status: "ready" }),
     ]);
     const limits: SubscriptionLimitsMap = {
       "anthropic:sub": {
@@ -229,9 +233,8 @@ describe("SubscriptionLimitsBadge group", () => {
   // jsdom has no layout: these pin the structure and classes the order rests on. The widths are measured in docs/150.
   describe("the row a labelled pill is laid out in", () => {
     function renderRow(...labels: string[]) {
-      const now = Date.now();
       useSettingsStore.getState().setProviderAccounts(
-        labels.map((label, i) => ({ id: `acct-${i}`, serviceId: "anthropic", billingMode: "sub", via: "account", label, isPrimary: i === 0, status: "ready", createdAt: now, updatedAt: now })),
+        labels.map((label, i) => makeRoute({ id: `acct-${i}`, serviceId: "anthropic", via: "account", label, isPrimary: i === 0, status: "ready" })),
       );
       const limits: SubscriptionLimitsMap = {
         "anthropic:sub": routed(...labels.map((_, i) => makeSnap({ routeId: `acct-${i}` }))),
@@ -277,12 +280,11 @@ describe("SubscriptionLimitsBadge group", () => {
   });
 
   describe("stacked, for a column", () => {
-    const now = Date.now();
     const hot = { session: { usedPct: 96, resetAt: FUTURE_SESSION_RESET }, weekly: { usedPct: 94, resetAt: FUTURE_WEEKLY_RESET } };
 
     function renderStacked(overrides: Partial<CredentialRoute> = {}) {
       useSettingsStore.getState().setProviderAccounts([
-        { id: "acct-work", serviceId: "anthropic", billingMode: "sub", via: "account", label: "nicolas.zherebtsov@gmail.com", isPrimary: true, status: "ready", createdAt: now, updatedAt: now, ...overrides },
+        makeRoute({ id: "acct-work", serviceId: "anthropic", via: "account", label: "nicolas.zherebtsov@gmail.com", isPrimary: true, status: "ready", ...overrides }),
       ]);
       const limits: SubscriptionLimitsMap = { "anthropic:sub": routed(makeSnap({ routeId: "acct-work", ...hot })) };
       return render(<SubscriptionLimitsBadge limits={limits} stacked />);
@@ -325,8 +327,8 @@ describe("SubscriptionLimitsBadge group", () => {
 
     it("has the same structure for a calm account as for one above 90%", () => {
       useSettingsStore.getState().setProviderAccounts([
-        { id: "acct-hot", serviceId: "anthropic", billingMode: "sub", via: "account", label: "Hot", isPrimary: true, status: "ready", createdAt: now, updatedAt: now },
-        { id: "acct-calm", serviceId: "anthropic", billingMode: "sub", via: "account", label: "Calm", isPrimary: false, status: "ready", createdAt: now, updatedAt: now },
+        makeRoute({ id: "acct-hot", serviceId: "anthropic", via: "account", label: "Hot", isPrimary: true, status: "ready" }),
+        makeRoute({ id: "acct-calm", serviceId: "anthropic", via: "account", label: "Calm", isPrimary: false, status: "ready" }),
       ]);
       const limits: SubscriptionLimitsMap = {
         "anthropic:sub": routed(makeSnap({ routeId: "acct-hot", ...hot }), makeSnap({ routeId: "acct-calm" })),
@@ -357,9 +359,8 @@ describe("SubscriptionLimitsBadge group", () => {
   });
 
   it("labels a single account's pill with the account name", () => {
-    const now = Date.now();
     useSettingsStore.getState().setProviderAccounts([
-      { id: "acct-work", serviceId: "anthropic", billingMode: "sub", via: "account", label: "Work", isPrimary: true, status: "ready", createdAt: now, updatedAt: now },
+      makeRoute({ id: "acct-work", serviceId: "anthropic", via: "account", label: "Work", isPrimary: true, status: "ready" }),
     ]);
     const limits: SubscriptionLimitsMap = { "anthropic:sub": routed(makeSnap({ routeId: "acct-work" })) };
     render(<SubscriptionLimitsBadge limits={limits} />);
@@ -367,10 +368,9 @@ describe("SubscriptionLimitsBadge group", () => {
   });
 
   it("renders the quiet account alongside an account with a snapshot", () => {
-    const now = Date.now();
     useSettingsStore.getState().setProviderAccounts([
-      { id: "acct-work", serviceId: "anthropic", billingMode: "sub", via: "account", label: "Work", isPrimary: true, status: "ready", createdAt: now, updatedAt: now },
-      { id: "acct-personal", serviceId: "anthropic", billingMode: "sub", via: "account", label: "Personal", isPrimary: false, status: "ready", createdAt: now, updatedAt: now },
+      makeRoute({ id: "acct-work", serviceId: "anthropic", via: "account", label: "Work", isPrimary: true, status: "ready" }),
+      makeRoute({ id: "acct-personal", serviceId: "anthropic", via: "account", label: "Personal", isPrimary: false, status: "ready" }),
     ]);
     const limits: SubscriptionLimitsMap = { "anthropic:sub": routed(makeSnap({ routeId: "acct-work" })) };
     render(<SubscriptionLimitsBadge limits={limits} />);
@@ -794,22 +794,17 @@ describe("SubscriptionLimitPill", () => {
 });
 
 describe("SubscriptionLimitsBadge credential attention", () => {
-  const now = Date.now();
-
   function connect(overrides: Partial<CredentialRoute> = {}): void {
     useSettingsStore.getState().setProviderAccounts([
-      {
+      makeRoute({
         id: "acct-work",
         serviceId: "anthropic",
-        billingMode: "sub",
         via: "account",
         label: "Work",
         isPrimary: true,
         status: "ready",
-        createdAt: now,
-        updatedAt: now,
         ...overrides,
-      },
+      }),
     ]);
   }
 
@@ -871,18 +866,15 @@ describe("SubscriptionLimitsBadge credential attention", () => {
 
   function supply(overrides: Partial<CredentialRoute> = {}): void {
     useSettingsStore.getState().setCredentialRoutes([
-      {
+      makeRoute({
         id: "claude-env-oauth",
         serviceId: "anthropic",
-        billingMode: "sub",
         via: "string",
         label: "Anthropic (ANTHROPIC_AUTH_TOKEN)",
         isPrimary: true,
         status: "ready",
-        createdAt: now,
-        updatedAt: now,
         ...overrides,
-      },
+      }),
     ]);
   }
 
@@ -1075,22 +1067,17 @@ describe("SubscriptionLimitsBadge auto refresh", () => {
 // ShipIt has no quota reader for OpenCode Go, so its meters could never fill
 // (docs/272-opencode-inference req 6).
 describe("a subscription ShipIt has no quota reader for (docs/274 req 16)", () => {
-  const now = Date.now();
-
   function connectGo(overrides: Partial<CredentialRoute> = {}): void {
     useSettingsStore.getState().setProviderAccounts([
-      {
+      makeRoute({
         id: "acct-go",
         serviceId: "opencode",
-        billingMode: "sub",
         via: "account",
         label: "nik@go",
         isPrimary: true,
         status: "ready",
-        createdAt: now,
-        updatedAt: now,
         ...overrides,
-      },
+      }),
     ]);
   }
 
@@ -1122,8 +1109,8 @@ describe("a subscription ShipIt has no quota reader for (docs/274 req 16)", () =
 
   it("leaves a service that DOES report a quota untouched", () => {
     useSettingsStore.getState().setProviderAccounts([
-      { id: "acct-work", serviceId: "anthropic", billingMode: "sub", via: "account", label: "Work", isPrimary: true, status: "ready", createdAt: now, updatedAt: now },
-      { id: "acct-go", serviceId: "opencode", billingMode: "sub", via: "account", label: "nik@go", isPrimary: true, status: "ready", createdAt: now, updatedAt: now },
+      makeRoute({ id: "acct-work", serviceId: "anthropic", via: "account", label: "Work", isPrimary: true, status: "ready" }),
+      makeRoute({ id: "acct-go", serviceId: "opencode", via: "account", label: "nik@go", isPrimary: true, status: "ready" }),
     ]);
     const { container } = render(<SubscriptionLimitsBadge limits={{}} />);
 

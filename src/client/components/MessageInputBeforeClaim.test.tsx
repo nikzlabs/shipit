@@ -59,15 +59,6 @@ const claude: AgentOption = {
 };
 
 beforeEach(() => {
-  Object.defineProperty(window, "matchMedia", {
-    writable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
-      matches: false,
-      media: query,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    })),
-  });
   localStorage.clear();
   useSettingsStore.setState({ roles: [DEEP_DIVE] } as never);
   useSessionStore.setState({ sessionId: null, sessions: [] } as never);

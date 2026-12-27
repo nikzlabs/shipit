@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi, beforeEach } from "vitest";
 import { render, cleanup } from "@testing-library/react";
-import { createRef } from "react";
+import { createRef, type ComponentProps } from "react";
 
 const terminalInstances: {
   write: ReturnType<typeof vi.fn>;
@@ -78,35 +78,25 @@ afterEach(cleanup);
 
 import { InteractiveTerminal, type InteractiveTerminalHandle } from "./InteractiveTerminal.js";
 
+function renderTerminal(props: Pick<ComponentProps<typeof InteractiveTerminal>, "ref"> = {}) {
+  const onStart = vi.fn();
+  const onInput = vi.fn();
+  const onResize = vi.fn();
+  const { unmount } = render(
+    <InteractiveTerminal onStart={onStart} onInput={onInput} onResize={onResize} {...props} />,
+  );
+  return { onStart, onInput, onResize, unmount };
+}
+
 describe("InteractiveTerminal", () => {
   it("mounts and calls onStart", () => {
-    const onStart = vi.fn();
-    const onInput = vi.fn();
-    const onResize = vi.fn();
-
-    render(
-      <InteractiveTerminal
-        onStart={onStart}
-        onInput={onInput}
-        onResize={onResize}
-      />,
-    );
+    const { onStart } = renderTerminal();
 
     expect(onStart).toHaveBeenCalledOnce();
   });
 
   it("creates an xterm Terminal and opens it", () => {
-    const onStart = vi.fn();
-    const onInput = vi.fn();
-    const onResize = vi.fn();
-
-    render(
-      <InteractiveTerminal
-        onStart={onStart}
-        onInput={onInput}
-        onResize={onResize}
-      />,
-    );
+    renderTerminal();
 
     expect(terminalInstances).toHaveLength(1);
     expect(terminalInstances[0].open).toHaveBeenCalledOnce();
@@ -114,36 +104,16 @@ describe("InteractiveTerminal", () => {
   });
 
   it("writes received data to terminal instance via ref", () => {
-    const onStart = vi.fn();
-    const onInput = vi.fn();
-    const onResize = vi.fn();
     const ref = createRef<InteractiveTerminalHandle>();
 
-    render(
-      <InteractiveTerminal
-        ref={ref}
-        onStart={onStart}
-        onInput={onInput}
-        onResize={onResize}
-      />,
-    );
+    renderTerminal({ ref });
 
     ref.current?.write("hello from server");
     expect(terminalInstances[0].write).toHaveBeenCalledWith("hello from server");
   });
 
   it("user input triggers onInput callback", () => {
-    const onStart = vi.fn();
-    const onInput = vi.fn();
-    const onResize = vi.fn();
-
-    render(
-      <InteractiveTerminal
-        onStart={onStart}
-        onInput={onInput}
-        onResize={onResize}
-      />,
-    );
+    const { onInput } = renderTerminal();
 
     const term = terminalInstances[0];
     expect(term.onData).toHaveBeenCalledOnce();
@@ -154,34 +124,14 @@ describe("InteractiveTerminal", () => {
   });
 
   it("sets up ResizeObserver on the container", () => {
-    const onStart = vi.fn();
-    const onInput = vi.fn();
-    const onResize = vi.fn();
-
-    render(
-      <InteractiveTerminal
-        onStart={onStart}
-        onInput={onInput}
-        onResize={onResize}
-      />,
-    );
+    renderTerminal();
 
     expect(observerInstances).toHaveLength(1);
     expect(observerInstances[0].observe).toHaveBeenCalledOnce();
   });
 
   it("cleans up terminal and observer on unmount", () => {
-    const onStart = vi.fn();
-    const onInput = vi.fn();
-    const onResize = vi.fn();
-
-    const { unmount } = render(
-      <InteractiveTerminal
-        onStart={onStart}
-        onInput={onInput}
-        onResize={onResize}
-      />,
-    );
+    const { unmount } = renderTerminal();
 
     const term = terminalInstances[0];
     const observer = observerInstances[0];
@@ -193,35 +143,15 @@ describe("InteractiveTerminal", () => {
   });
 
   it("calls onStart with initial cols and rows", () => {
-    const onStart = vi.fn();
-    const onInput = vi.fn();
-    const onResize = vi.fn();
-
-    render(
-      <InteractiveTerminal
-        onStart={onStart}
-        onInput={onInput}
-        onResize={onResize}
-      />,
-    );
+    const { onStart } = renderTerminal();
 
     expect(onStart).toHaveBeenCalledWith(80, 24);
   });
 
   it("debounces resize observer callbacks", async () => {
-    const onStart = vi.fn();
-    const onInput = vi.fn();
-    const onResize = vi.fn();
-
     vi.useFakeTimers();
 
-    render(
-      <InteractiveTerminal
-        onStart={onStart}
-        onInput={onInput}
-        onResize={onResize}
-      />,
-    );
+    const { onResize } = renderTerminal();
 
     const observer = observerInstances[0];
 

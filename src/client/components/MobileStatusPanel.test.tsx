@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, cleanup, waitFor } from "@testing-library/react";
 import { MobileStatusPanel } from "./MobileStatusPanel.js";
@@ -32,6 +33,12 @@ function makeSnap(overrides: Partial<SubscriptionLimits> = {}): SubscriptionLimi
   };
 }
 
+function renderPanel(props: Partial<ComponentProps<typeof MobileStatusPanel>>) {
+  return render(
+    <MobileStatusPanel subscriptionLimits={{}} dockerMemory={null} hostCpu={null} processStartedAt={null} {...props} />,
+  );
+}
+
 describe("MobileStatusPanel", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
@@ -51,14 +58,12 @@ describe("MobileStatusPanel", () => {
   }
 
   it("renders only the sections it has data for", () => {
-    render(
-      <MobileStatusPanel
-        subscriptionLimits={{}}
-        dockerMemory={null}
-        hostCpu={null}
-        processStartedAt={Date.parse("2026-05-19T12:00:00Z")}
-      />,
-    );
+    renderPanel({
+      subscriptionLimits: {},
+      dockerMemory: null,
+      hostCpu: null,
+      processStartedAt: Date.parse("2026-05-19T12:00:00Z"),
+    });
     expect(screen.getByText("Uptime")).toBeInTheDocument();
     expect(screen.queryByText("Subscription")).toBeNull();
     expect(screen.queryByText("Docker memory")).toBeNull();
@@ -66,14 +71,10 @@ describe("MobileStatusPanel", () => {
   });
 
   it("shows the machine CPU load above Docker memory", () => {
-    render(
-      <MobileStatusPanel
-        subscriptionLimits={{}}
-        dockerMemory={{ usedBytes: 2 * 1024 ** 3, totalBytes: 8 * 1024 ** 3 }}
-        hostCpu={{ usedPercent: 15, cores: 16 }}
-        processStartedAt={null}
-      />,
-    );
+    renderPanel({
+      dockerMemory: { usedBytes: 2 * 1024 ** 3, totalBytes: 8 * 1024 ** 3 },
+      hostCpu: { usedPercent: 15, cores: 16 },
+    });
     const labels = screen.getAllByText(/^(Machine CPU|Docker memory)$/).map((el) => el.textContent);
     expect(labels).toEqual(["Machine CPU", "Docker memory"]);
     expect(screen.getByText("CPU 15% / 16 cores")).toBeInTheDocument();
@@ -81,14 +82,7 @@ describe("MobileStatusPanel", () => {
 
   it("refreshes subscription usage as soon as the dropdown opens", async () => {
 
-    render(
-      <MobileStatusPanel
-        subscriptionLimits={{ "anthropic:sub": routed(makeSnap()) }}
-        dockerMemory={null}
-        hostCpu={null}
-        processStartedAt={null}
-      />,
-    );
+    renderPanel({ subscriptionLimits: { "anthropic:sub": routed(makeSnap()) } });
     await waitFor(() => expect(refreshCalls()).toHaveLength(1));
     expect(JSON.parse((refreshCalls()[0][1] as RequestInit).body as string)).toEqual({
       serviceId: "anthropic",
@@ -98,14 +92,7 @@ describe("MobileStatusPanel", () => {
   });
 
   it("makes no refresh call when there is no subscription snapshot to update", async () => {
-    render(
-      <MobileStatusPanel
-        subscriptionLimits={{}}
-        dockerMemory={null}
-        hostCpu={null}
-        processStartedAt={Date.now()}
-      />,
-    );
+    renderPanel({ subscriptionLimits: {}, processStartedAt: Date.now() });
     await Promise.resolve();
     expect(refreshCalls()).toHaveLength(0);
   });
@@ -116,14 +103,7 @@ describe("MobileStatusPanel", () => {
       { id: "acct-quiet", serviceId: "anthropic", billingMode: "sub", via: "account", label: "Quiet account", isPrimary: true, status: "ready", createdAt: now, updatedAt: now },
     ]);
 
-    render(
-      <MobileStatusPanel
-        subscriptionLimits={{}}
-        dockerMemory={null}
-        hostCpu={null}
-        processStartedAt={null}
-      />,
-    );
+    renderPanel({ subscriptionLimits: {} });
 
     expect(screen.getByText("Subscription")).toBeInTheDocument();
     expect(screen.getByText("Quiet account")).toBeInTheDocument();
@@ -143,20 +123,13 @@ describe("MobileStatusPanel above 90%", () => {
     useSettingsStore.getState().setProviderAccounts([
       { id: "acct-work", serviceId: "anthropic", billingMode: "sub", via: "account", label: "nicolas.zherebtsov@gmail.com", isPrimary: true, status: "ready", createdAt: now, updatedAt: now },
     ]);
-    render(
-      <MobileStatusPanel
-        subscriptionLimits={{
-          "anthropic:sub": routed(makeSnap({
-            routeId: "acct-work",
-            session: { usedPct: 96, resetAt: FUTURE_SESSION_RESET },
-            weekly: { usedPct: 94, resetAt: FUTURE_WEEKLY_RESET },
-          })),
-        }}
-        dockerMemory={null}
-        hostCpu={null}
-        processStartedAt={null}
-      />,
-    );
+    renderPanel({ subscriptionLimits: {
+      "anthropic:sub": routed(makeSnap({
+        routeId: "acct-work",
+        session: { usedPct: 96, resetAt: FUTURE_SESSION_RESET },
+        weekly: { usedPct: 94, resetAt: FUTURE_WEEKLY_RESET },
+      })),
+    } });
 
     const name = screen.getByText("nicolas.zherebtsov@gmail.com");
     const pill = screen.getByText(/5h 96%/).closest("[data-meter-pct]")!.parentElement!;
@@ -173,14 +146,7 @@ describe("MobileStatusPanel with a no-quota subscription", () => {
     useSettingsStore.getState().setProviderAccounts([
       { id: "acct-go", serviceId: "opencode", billingMode: "sub", via: "account", label: "nik@go", isPrimary: true, status: "ready", createdAt: now, updatedAt: now },
     ]);
-    render(
-      <MobileStatusPanel
-        subscriptionLimits={{}}
-        dockerMemory={null}
-        hostCpu={null}
-        processStartedAt={Date.parse("2026-05-19T12:00:00Z")}
-      />,
-    );
+    renderPanel({ subscriptionLimits: {}, processStartedAt: Date.parse("2026-05-19T12:00:00Z") });
     expect(screen.queryByText("Subscription")).toBeNull();
 
     expect(screen.getByText("Uptime")).toBeInTheDocument();
@@ -191,14 +157,7 @@ describe("MobileStatusPanel with a no-quota subscription", () => {
       { id: "acct-go", serviceId: "opencode", billingMode: "sub", via: "account", label: "nik@go", isPrimary: true, status: "ready", createdAt: now, updatedAt: now },
       { id: "acct-work", serviceId: "anthropic", billingMode: "sub", via: "account", label: "Work", isPrimary: true, status: "ready", createdAt: now, updatedAt: now },
     ]);
-    render(
-      <MobileStatusPanel
-        subscriptionLimits={{ "anthropic:sub": routed(makeSnap({ routeId: "acct-work" })) }}
-        dockerMemory={null}
-        hostCpu={null}
-        processStartedAt={null}
-      />,
-    );
+    renderPanel({ subscriptionLimits: { "anthropic:sub": routed(makeSnap({ routeId: "acct-work" })) } });
     expect(screen.getByText("Subscription")).toBeInTheDocument();
     expect(screen.getByText("Work")).toBeInTheDocument();
     expect(screen.queryByText("nik@go")).toBeNull();
