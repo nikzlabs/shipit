@@ -436,6 +436,22 @@ describe("rebase-driver: runRebaseFlow", () => {
     }
   });
 
+  it("reports git's own error when only the repository URL contains 'workflow'", async () => {
+    const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
+    createCleanDivergence(bareDir, workDir);
+    execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
+    const runner = makeRunner(workDir);
+    const messages: WsServerMessage[] = [];
+    runner.on("message", (m: WsServerMessage) => messages.push(m));
+    const gitError = "fatal: unable to access 'https://github.com/acme/workflow-engine.git/': Could not resolve host: github.com";
+    vi.spyOn(git, "forcePushWithLease").mockRejectedValue(new Error(gitError));
+
+    await runFlow(flowDeps(git, runner, { githubAuthManager: makeStubAuth(true) }), "main");
+
+    expect(messages.find((m) => m.type === "github_push_result"))
+      .toMatchObject({ success: false, message: `Force push failed (network): ${gitError}` });
+  });
+
   it("clean rebase without auth — completes with forcePushed=false", async () => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createCleanDivergence(bareDir, workDir);
@@ -2242,6 +2258,27 @@ describe("rebase-driver: nikzlabs/shipit#2751 auto-resolve against a busy reside
       expect(result).toMatchObject({ forcePushed: false });
       expect(remoteHead(workDir, "stable")).toBe(theirs);
       expect(captured.map((m) => m.text)).toContainEqual(expect.stringContaining("nothing was pushed: `stable`"));
+    });
+
+    it("names the branch that is checked out when it says that the saved commit was not pushed", async () => {
+      const { git, workDir, bareDir, captured, deps } = manualSync();
+      execSync("git branch stable feature", { cwd: bareDir, stdio: "pipe" });
+      fs.writeFileSync(path.join(workDir, "unsaved.txt"), "unsaved\n");
+      const commitPendingWork = async () => {
+        execSync("git add -A && git commit -m saved", { cwd: workDir, stdio: "pipe" });
+        return { commitHash: await git.getHeadHash() };
+      };
+      const fetch = git.fetch.bind(git);
+      git.fetch = async (remote: string) => {
+        await fetch(remote);
+        execSync("git checkout stable", { cwd: workDir, stdio: "pipe" });
+      };
+
+      await runFlow({ ...deps, commitPendingWork, agentFactory: resolves() }, "main");
+
+      const notice = captured.find((m) => m.text.includes("NOT pushed"))?.text;
+      expect(notice).toContain("checked out on `stable`");
+      expect(notice).not.toContain("`main`");
     });
 
     it("refuses the default branch before it saves or rebases, when the base is another branch", async () => {

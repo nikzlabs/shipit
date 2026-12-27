@@ -533,6 +533,26 @@ describe("agent-driven PR creation", () => {
   );
 
   it(
+    "PATCH /pr/:number with labels only returns the edited PR's URL, not the current branch's",
+    { timeout: 15_000 },
+    async () => {
+      await githubAuth.setToken("test-token");
+      const { sessionId } = await setupPrimedSession();
+      vi.spyOn(githubAuth, "findPullRequest").mockResolvedValue({
+        url: "https://github.com/test-owner/test-repo/pull/9", number: 9, base: "main", title: "Mine", body: "",
+      });
+
+      const res = await app.inject({
+        method: "PATCH",
+        url: `/api/sessions/${sessionId}/pr/7`,
+        payload: { addLabels: ["bug"] },
+      });
+
+      expect(res.json()).toMatchObject({ number: 7, url: expect.stringMatching(/\/pull\/7$/) });
+    },
+  );
+
+  it(
     "PATCH /pr/:number — a label that can't be removed is non-fatal and surfaces a warning",
     { timeout: 15_000 },
     async () => {

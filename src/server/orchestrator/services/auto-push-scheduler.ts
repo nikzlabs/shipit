@@ -5,7 +5,7 @@ import type { LogSource } from "../../shared/types.js";
 import type { PersistedMessage } from "../chat-history.js";
 import type { SessionRunnerInterface } from "../session-runner.js";
 import { pushToOrigin, isGitAuthError } from "../git-utils.js";
-import { classifyPushFailure, isNonFastForwardError, isRewriteWindowPushFailure } from "./git.js";
+import { classifyPushFailure, isNonFastForwardError, isRewriteWindowPushFailure, isWorkflowScopeRefusal } from "./git.js";
 import {
   baseRebaseIsSafe,
   DIVERGED_PUSH_AGENT_NOTICE,
@@ -439,7 +439,7 @@ export function createAutoPushScheduler(deps: AutoPushDeps): AutoPushScheduler {
         reportGitText(sessionId, errMsg);
         return;
       }
-      if (errMsg.includes("workflow")) {
+      if (isWorkflowScopeRefusal(err)) {
         report(
           sessionId,
           "Auto-push failed: your GitHub token needs the `workflow` scope to push changes to GitHub Actions workflow files. Update your token at https://github.com/settings/tokens.",

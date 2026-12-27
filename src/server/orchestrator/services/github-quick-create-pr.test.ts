@@ -73,6 +73,15 @@ describe("quickCreatePr (docs/202 re-arm overrides)", () => {
     expect(git.forcePush).not.toHaveBeenCalled();
   });
 
+  it("does not blame the token scope when only the repository URL contains 'workflow'", async () => {
+    const git = makeGit({
+      push: vi.fn(async () => { throw new Error("remote: Repository not found.\nfatal: repository 'https://github.com/acme/workflow-engine.git/' not found"); }),
+    });
+
+    await expect(quickCreatePr(git, makeGitHub(), chatHistory, generateText, "s1", "Title", "/ws/s1", REMOTE))
+      .rejects.toMatchObject({ statusCode: 500, message: expect.stringContaining("Repository not found") });
+  });
+
   it("uses a plain push + auto-detected base for a normal (non-re-armed) create", async () => {
     const git = makeGit();
     const github = makeGitHub();

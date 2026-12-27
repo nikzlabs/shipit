@@ -167,4 +167,16 @@ describe("agentCreatePr — the base ref is freshened before the progress gate",
     expect(git[method]).toHaveBeenCalledTimes(1);
     expect(git[method === "push" ? "forcePush" : "push"]).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["a new PR", null],
+    ["an open PR", { number: 5, url: "https://github.com/o/r/pull/5", base: "main", title: "T", body: "" }],
+  ])("does not blame the token scope for %s when only the repository URL contains 'workflow'", async (_name, openPr) => {
+    const git = fakeGit({
+      push: vi.fn(async () => { throw new Error("fatal: unable to access 'https://github.com/acme/workflow-engine.git/': Could not resolve host: github.com"); }),
+    });
+
+    await expect(call(git, authManager(openPr, null)))
+      .rejects.toMatchObject({ statusCode: 500, message: expect.stringContaining("Could not resolve host") });
+  });
 });

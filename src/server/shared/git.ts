@@ -174,6 +174,8 @@ export interface CommitHookFailure {
   kind: "failed" | "timeout";
   /** The hook's own output — git prints nothing of its own when a hook refuses. */
   output: string;
+  /** Unset: ShipIt committed without hooks. `hooked`: the commit already existed. `none`: refused for a secret. */
+  commit?: "hooked" | "none";
 }
 
 export type UnreadableWorkspace =
@@ -457,7 +459,7 @@ export class GitManager {
       if (recovered.kind === "secrets") {
         return {
           commitHash: null, conflictedFiles: [], rebaseInProgress: false,
-          secretFindings: recovered.findings, unreadable, hookFailure,
+          secretFindings: recovered.findings, unreadable, hookFailure: { ...hookFailure, commit: "none" },
         };
       }
       hash = recovered.hash;
@@ -527,13 +529,19 @@ export class GitManager {
   }
 
   private reportHookFailure(
-    hooked: { kind: "failed" | "timeout"; output: string },
+    hooked: { kind: "failed" | "timeout"; output: string; headMoved: boolean },
   ): CommitHookFailure {
+    const consequence = hooked.headMoved
+      ? "after the commit was made — the commit is kept."
+      : "— committing the turn's work without hooks (docs/266 req 10).";
     console.warn(
-      `[git] a project git hook ${hooked.kind === "timeout" ? "did not finish" : "failed"}`
-      + " — the turn's work is committed without hooks (docs/266 req 10).",
+      `[git] a project git hook ${hooked.kind === "timeout" ? "did not finish" : "failed"} ${consequence}`,
     );
-    return { kind: hooked.kind, output: redactSecretsInText(hooked.output).trim() };
+    return {
+      kind: hooked.kind,
+      output: redactSecretsInText(hooked.output).trim(),
+      ...(hooked.headMoved ? { commit: "hooked" } : {}),
+    };
   }
 
   /**

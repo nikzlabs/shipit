@@ -16,9 +16,15 @@ export function formatCommitHookNotice(
   const headline = failure.kind === "timeout"
     ? `A git hook in this project did not finish within ${String(seconds)}s, so ShipIt stopped it.`
     : "A git hook in this project failed.";
-  const outcome =
-    "**The turn's work is committed anyway, without hooks** — a hook is not allowed to leave it "
+  let outcome =
+    "The turn's work is committed anyway, without hooks — a hook is not allowed to leave it "
     + "uncommitted, because uncommitted work has no reflog entry and no way back.";
+  if (failure.commit === "hooked") {
+    outcome = "The turn's work is committed — the commit was already made when this happened, so the "
+      + "hooks that run before a commit were not skipped.";
+  } else if (failure.commit === "none") {
+    outcome = "The turn's work is not committed, because the files now contain a likely secret.";
+  }
   const output = failure.output.trim();
   const said = output
     ? `\n\nThe hook said:\n\n\`\`\`\n${output}\n\`\`\``

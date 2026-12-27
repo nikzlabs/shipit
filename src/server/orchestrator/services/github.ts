@@ -10,7 +10,7 @@ import type { SessionRunnerRegistry } from "../session-runner.js";
 import type { SessionManager } from "../sessions.js";
 import { parseGitHubRemote } from "../git-utils.js";
 import type { GitRemoteCredentialResolver } from "../../shared/git-remote-credential.js";
-import { resolvePrBaseBranch } from "./git.js";
+import { isWorkflowScopeRefusal, resolvePrBaseBranch } from "./git.js";
 import { findSharedBranchRefusal, isForeignBranch } from "./push-target-guard.js";
 import { rankRepoSearchResults } from "./repo-search-ranking.js";
 import { ServiceError } from "./types.js";
@@ -561,7 +561,7 @@ export async function quickCreatePr(
   } catch (err) {
     if (err instanceof SecretPushRefusedError) throw new ServiceError(422, err.message);
     const msg = getErrorMessage(err);
-    if (msg.includes("workflow")) {
+    if (isWorkflowScopeRefusal(err)) {
       throw new ServiceError(403,
         "Your GitHub token is missing the `workflow` scope, which is required because this branch modifies GitHub Actions workflow files.\n" +
         "Please update your token at https://github.com/settings/tokens to include the `workflow` scope, then reconnect.");
@@ -878,7 +878,7 @@ export async function agentCreatePr(
       } catch (err) {
         if (err instanceof SecretPushRefusedError) throw new ServiceError(422, err.message);
         const msg = getErrorMessage(err);
-        if (msg.includes("workflow")) {
+        if (isWorkflowScopeRefusal(err)) {
           throw new ServiceError(403,
             "Your GitHub token is missing the `workflow` scope, which is required because this branch modifies GitHub Actions workflow files.\n" +
             "Please update your token at https://github.com/settings/tokens to include the `workflow` scope, then reconnect.");
@@ -926,7 +926,7 @@ export async function agentCreatePr(
   } catch (err) {
     if (err instanceof SecretPushRefusedError) throw new ServiceError(422, err.message);
     const msg = getErrorMessage(err);
-    if (msg.includes("workflow")) {
+    if (isWorkflowScopeRefusal(err)) {
       throw new ServiceError(403,
         "Your GitHub token is missing the `workflow` scope, which is required because this branch modifies GitHub Actions workflow files.\n" +
         "Please update your token at https://github.com/settings/tokens to include the `workflow` scope, then reconnect.");
@@ -1026,7 +1026,9 @@ export async function editPullRequest(
     url = update.url;
     number = update.number;
   } else {
-    url = resolved.pr?.url ?? `https://github.com/${resolved.owner}/${resolved.repo}/pull/${prNumber}`;
+    url = resolved.pr?.number === prNumber
+      ? resolved.pr.url
+      : `https://github.com/${resolved.owner}/${resolved.repo}/pull/${prNumber}`;
     number = prNumber;
   }
 
