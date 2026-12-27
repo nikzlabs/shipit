@@ -881,7 +881,9 @@ const STRANDED_TOKEN_KEEP = 5;
 function quarantineTokenCopy(targetRoot: string, rel: string, sourceFile: string): boolean {
   const flat = rel.replaceAll("/", "_");
   // UUID suffix prevents same-millisecond releases from overwriting each other's rescue.
-  const stamped = isStrandedCredential(flat) ? flat : `${flat}${STRANDED_CREDENTIAL_MARKER}${Date.now()}`;
+  const alreadyStamped = isStrandedCredential(flat);
+  const base = alreadyStamped ? flat.slice(0, flat.lastIndexOf(STRANDED_CREDENTIAL_MARKER)) : flat;
+  const stamped = alreadyStamped ? flat : `${flat}${STRANDED_CREDENTIAL_MARKER}${Date.now()}`;
   const quarantined = path.join(targetRoot, STRANDED_TOKEN_SUBDIR, `${stamped}-${randomUUID().slice(0, 8)}`);
   try {
     atomicCopyFile(sourceFile, quarantined);
@@ -892,7 +894,7 @@ function quarantineTokenCopy(targetRoot: string, rel: string, sourceFile: string
     console.warn(`[session-credentials] failed to quarantine ${sourceFile} at ${quarantined}: ${reason}`);
     return false;
   }
-  pruneStrandedTokens(targetRoot, flat);
+  pruneStrandedTokens(targetRoot, base);
   return true;
 }
 

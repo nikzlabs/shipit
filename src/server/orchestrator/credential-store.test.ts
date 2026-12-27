@@ -253,12 +253,30 @@ describe("CredentialStore", () => {
   });
 
   describe("edge cases", () => {
-    it("handles corrupt JSON gracefully", () => {
+    it.each([
+      ["a syntax error", '{"githubToken": "ghp_fake",}'],
+      ["a value that is not an object", '["ghp_fake"]'],
+    ])("refuses to start on %s, keeps the file, and does not print its text", (_label, text) => {
       const dir = createTmpDir();
-      fs.writeFileSync(path.join(dir, "shipit-credentials.json"), "not json{{{");
+      const file = path.join(dir, "shipit-credentials.json");
+      fs.writeFileSync(file, text);
 
-      const store = new CredentialStore(dir);
-      expect(store.getGithubToken()).toBeNull();
+      let error: Error | undefined;
+      try {
+        new CredentialStore(dir);
+      } catch (err) {
+        error = err as Error;
+      }
+      expect(error?.message).toContain(file);
+      expect(error?.message).not.toContain("ghp_fake");
+      expect(error?.cause).toBeUndefined();
+      expect(fs.readFileSync(file, "utf-8")).toBe(text);
+    });
+
+    it("treats an empty file as a first run", () => {
+      const dir = createTmpDir();
+      fs.writeFileSync(path.join(dir, "shipit-credentials.json"), "");
+      expect(new CredentialStore(dir).getGithubToken()).toBeNull();
     });
 
     it("creates directory if missing", () => {

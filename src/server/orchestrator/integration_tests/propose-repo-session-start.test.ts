@@ -385,6 +385,14 @@ describe("Integration: starting a proposed cross-repo session", () => {
       expect(storedCard()).toMatchObject({ state: "started", startedSessionId });
     });
 
+    it("lets the next click start it when the card could not be set to starting", { timeout: 30_000 }, async () => {
+      failCardWrites((patch) => patch.state === "starting", 1);
+
+      expect((await post("start")).statusCode).toBe(500);
+      expect(storedCard().state).toBe("failed");
+      expect((await post("start")).statusCode).toBe(200);
+    });
+
     it("starts nothing when the allocated session cannot be recorded", { timeout: 30_000 }, async () => {
       failCardWrites((patch) => typeof patch.pendingSessionId === "string");
 

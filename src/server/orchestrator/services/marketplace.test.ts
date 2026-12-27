@@ -420,6 +420,20 @@ describe("services/marketplace (docs/149)", () => {
       expect(fs.readdirSync(liveRoot)).toEqual(["live"]);
     });
 
+    it("serves the new catalog after the origin's branch was rewritten", async () => {
+      seedLiveCatalog("live");
+      await ensureCatalogCloned(store, "live", liveRoot);
+      await writeOriginCatalog(originDir, "second");
+      const origin = simpleGit(originDir);
+      await origin.add(["-A"]);
+      await origin.raw(["commit", "--amend", "-m", "rewritten"]);
+
+      await ensureCatalogCloned(store, "live", liveRoot);
+
+      const plugins = await listPlugins(store, "live", liveRoot);
+      expect(plugins.map((p) => p.name)).toEqual(["second"]);
+    });
+
     it("recovers from a clone whose .git is not writable", async () => {
       // Root bypasses this mode-bit failure.
       if (process.getuid?.() === 0) return;
@@ -540,6 +554,11 @@ describe("services/marketplace (docs/149)", () => {
         "ns:foo",
       );
       expect(out).toMatch(/^---\nname: ns:foo\ndescription: bar\n---\nbody\n/);
+    });
+
+    it("keeps text that has a replacement pattern in it", () => {
+      const out = rewriteFrontmatterName("---\nname: foo\ndescription: use $' and $$x\n---\nbody\n", "ns:foo");
+      expect(out).toBe("---\nname: ns:foo\ndescription: use $' and $$x\n---\nbody\n");
     });
 
     it("inserts a name field when none is present", () => {

@@ -247,9 +247,9 @@ export async function registerProposeRepoSessionRoutes(
       }
 
       startsInFlight.add(cardId);
-      patch({ state: "starting", errorMessage: undefined });
-
       try {
+        patch({ state: "starting", errorMessage: undefined });
+
         // The repository may be one ShipIt has never cloned; a claim needs it ready.
         const readyUrl = await ensureRepoReady(card.repoUrl, {
           repoStore: deps.repoStore,

@@ -304,6 +304,10 @@ A whole-volume copy catches all of it. The split only matters if someone tries
 to restore selectively: `shipit-credentials.json` on its own lists accounts
 whose credential files are not there, which signs nobody in.
 
+ShipIt refuses to start when `shipit-credentials.json` exists but cannot be read or
+is not valid, and its log names the file. An empty store would overwrite it. Repair
+the file, or move it aside to start with no stored credentials.
+
 The volume names differ by install path, because the Compose project name does:
 
 | Install | Volumes |

@@ -13,6 +13,7 @@ import {
   createTestDatabaseManager,
 } from "./test-helpers.js";
 import type { DatabaseManager } from "../../shared/database.js";
+import { expectInvalidShipitConfig } from "../../shared/shipit-config-test-guard.js";
 import { SessionManager } from "../sessions.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { UsageManager } from "../usage.js";
@@ -159,6 +160,25 @@ describe("Integration: release prepare tells the container its tree was rewritte
       env: { ...process.env, HOME: tmpDir },
     }).toString().trim();
     expect(head).not.toBe("release/0.2.1");
+  });
+});
+
+describe("Integration: a release command with an invalid shipit.yaml", () => {
+  it.each(["plan", "prepare"])("%s stops, and does not fall back to the default release settings", async (command) => {
+    const { sessionId, sessionDir } = await createSession();
+    setupRemoteWithStable(sessionDir);
+    expectInvalidShipitConfig(() => {
+      fs.writeFileSync(
+        path.join(sessionDir, "shipit.yaml"),
+        "release:\n  branch: production\n  mechanism: release-branch\nagent:\n  install: [5]\n",
+      );
+    });
+
+    const res = await app.inject({
+      method: "POST", url: `/api/sessions/${sessionId}/release/${command}`, payload: { bump: "patch" },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.json() as { error: string }).error).toMatch(/shipit\.yaml is not valid.*agent\.install/);
   });
 });
 

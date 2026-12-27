@@ -33,6 +33,7 @@ function makeCredentialStore(backgroundWork: CredentialRoute[] = []) {
   const keys = new Map<string, string>();
   let webhook: { url: string; token: string } | null = null;
   return {
+    transact: vi.fn((mutate: () => unknown) => ({ value: mutate(), outcome: { status: "applied" as const } })),
     getNonTurnModel: vi.fn(() => undefined),
     listCredentialRoutes: vi.fn((serviceId?: string, billingMode?: string) =>
       backgroundWork.filter(

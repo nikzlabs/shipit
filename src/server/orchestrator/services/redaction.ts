@@ -161,7 +161,7 @@ TEXT:
 
 async function runStage2(text: string, run: ModelRunner): Promise<string[] | null> {
   if (text.length > STAGE2_MAX_CHARS) return null;
-  const prompt = STAGE2_PROMPT_TEMPLATE.replace("{TEXT}", text);
+  const prompt = STAGE2_PROMPT_TEMPLATE.replace("{TEXT}", () => text);
   let raw: string | null;
   try {
     raw = await run(prompt);

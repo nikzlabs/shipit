@@ -1,5 +1,6 @@
 import type { CredentialStore } from "../credential-store.js";
 import { ServiceError } from "./types.js";
+import { requireSaved } from "./require-saved.js";
 import {
   getVoiceAdapters,
   cleanTranscript,
@@ -168,7 +169,7 @@ export function setVoiceKey(
   }
   const trimmed = apiKey.trim();
   if (!trimmed) throw new ServiceError(400, "API key is required");
-  credentialStore.setVoiceProviderKey(providerId, trimmed);
+  requireSaved(credentialStore.transact(() => credentialStore.setVoiceProviderKey(providerId, trimmed)).outcome);
   return { ok: true };
 }
 
@@ -176,7 +177,7 @@ export function clearVoiceKey(credentialStore: CredentialStore, providerId: stri
   if (!getVoiceProvider(providerId)) {
     throw new ServiceError(400, `Unknown voice provider: ${providerId}`);
   }
-  credentialStore.clearVoiceProviderKey(providerId);
+  requireSaved(credentialStore.transact(() => credentialStore.clearVoiceProviderKey(providerId)).outcome);
   return { ok: true };
 }
 

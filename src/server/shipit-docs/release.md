@@ -351,6 +351,9 @@ user reads in-product as well as on GitHub.
 
 ## Per-repo configuration (shipit.yaml)
 
+`shipit release plan` and `prepare` stop when `shipit.yaml` is not valid, also when
+the error is outside `release:`. Fix the file first.
+
 ```yaml
 release:
   mechanism: release-branch      # tag-triggered (default) | release-branch | brokered

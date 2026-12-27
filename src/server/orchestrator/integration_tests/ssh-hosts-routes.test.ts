@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -105,6 +105,44 @@ describe("Integration: SSH host routes", () => {
       const list = await app.inject({ method: "GET", url: "/api/ssh-hosts" });
       expect((list.json() as { hosts: SshHostPublic[] }).hosts).toEqual([host]);
       expect(list.body).not.toContain("PRIVATE KEY");
+    });
+
+    it("answers an error, not success, when the store could not be written", async () => {
+      const host = await create();
+      const rename = vi.spyOn(fs, "renameSync").mockImplementation(() => {
+        throw new Error("ENOSPC: no space left on device");
+      });
+      try {
+        const url = `/api/ssh-hosts/${host.id}`;
+        const answers = [
+          await app.inject({ method: "POST", url: "/api/ssh-hosts", payload: { label: "b", address: "b.example.com", user: "u" } }),
+          await app.inject({ method: "PATCH", url, payload: { label: "renamed" } }),
+          await app.inject({ method: "DELETE", url }),
+        ];
+        for (const res of answers) {
+          expect(res.statusCode).toBe(500);
+          expect((res.json() as { error: string }).error).toContain("could not write its credential store");
+        }
+      } finally {
+        rename.mockRestore();
+      }
+      expect(credentialStore.listSshHosts()).toEqual([host]);
+    });
+
+    it("says that a part was saved when only the second of two writes failed", async () => {
+      const host = await create();
+      const real = fs.renameSync.bind(fs);
+      const rename = vi.spyOn(fs, "renameSync")
+        .mockImplementationOnce((from, to) => { real(from, to); })
+        .mockImplementationOnce(() => { throw new Error("ENOSPC: no space left on device"); });
+      try {
+        const res = await app.inject({ method: "PATCH", url: `/api/ssh-hosts/${host.id}`, payload: { label: "renamed", forgetHostKey: true } });
+        expect(res.statusCode).toBe(500);
+        expect((res.json() as { error: string }).error).toContain("only a part");
+      } finally {
+        rename.mockRestore();
+      }
+      expect(credentialStore.listSshHosts()[0]?.label).toBe("renamed");
     });
 
     it("rejects an address that is neither a hostname nor an IPv4 literal", async () => {

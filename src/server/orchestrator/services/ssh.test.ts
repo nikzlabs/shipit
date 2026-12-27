@@ -19,6 +19,7 @@ import {
   type FakeServerKey,
 } from "../ssh-test-helpers.js";
 import type { SshHostPublic } from "../../shared/types.js";
+import { APPLIED, applyFailed } from "../../shared/settings-catalogue/apply-outcome.js";
 import type { PersistedMessage } from "../chat-history.js";
 
 const SESSION = "sess-1";
@@ -102,6 +103,7 @@ function harness(opts: HarnessOpts = {}): Harness {
         hostKeyObservedAt = "2026-09-14T12:00:00.000Z";
         return live;
       },
+      transact: (mutate) => ({ value: mutate(), outcome: APPLIED }),
     },
     sessionManager: {
       get: (id) => (id === SESSION
@@ -256,6 +258,13 @@ describe("the signer contract", () => {
       fingerprint: fingerprintOf(h.server.blob),
       keyType: "ssh-ed25519",
     });
+  });
+
+  it("does not show a key as recorded when the store could not save it", async () => {
+    const h = harness();
+    h.deps.credentialStore.transact = (mutate) => ({ value: mutate(), outcome: applyFailed("not saved") });
+    await expect(signSshRequest(h.deps, SESSION, validRequest(h))).resolves.toBeDefined();
+    expect(h.appended).toEqual([]);
   });
 
   /**

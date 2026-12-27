@@ -160,9 +160,9 @@ async function updateCatalogClone(cacheDir: string, ref: string | undefined): Pr
   await git.fetch("origin");
   if (ref) {
     await git.checkout(ref);
-    await git.pull("origin", ref).catch(() => undefined);
+    await git.pull("origin", ref);
   } else {
-    await git.pull("origin").catch(() => undefined);
+    await git.pull("origin");
   }
 }
 
@@ -624,7 +624,7 @@ export function rewriteFrontmatterName(body: string, newName: string): string {
   const original = match[1];
   const hasName = /^name:\s*.+$/m.test(original);
   const replaced = hasName
-    ? original.replace(/^name:\s*.+$/m, `name: ${newName}`)
+    ? original.replace(/^name:\s*.+$/m, () => `name: ${newName}`)
     : `name: ${newName}\n${original}`;
-  return body.replace(match[0], `---\n${replaced}\n---`);
+  return body.replace(match[0], () => `---\n${replaced}\n---`);
 }
