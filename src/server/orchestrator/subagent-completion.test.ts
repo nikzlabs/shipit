@@ -9,7 +9,7 @@ import {
   FAILED_FALLBACK_TEXT,
   type SubagentResultCarrier,
 } from "./subagent-completion.js";
-import { parseSubagentReport, parseReportMeta, isBackgroundLaunchAck } from "../shared/subagent-report.js";
+import { parseSubagentReport, parseReportMeta } from "../shared/subagent-report.js";
 
 const TOOL_ID = "toolu_013fUMwLfWGNwaaqVsj8ojXF";
 
@@ -52,14 +52,8 @@ describe("toTerminalStatus", () => {
 describe("buildRetiredSubagentResult", () => {
   it("uses the notification's summary as the report (req 11)", () => {
     const built = buildRetiredSubagentResult({ toolUseId: TOOL_ID, status: "completed", summary: REPORT });
-    expect(parseSubagentReport(built.content).text).toBe(REPORT);
+    expect(built.content).toBe(REPORT);
     expect(built.isError).toBeUndefined();
-  });
-
-  it("produces content the launch-ack detector no longer matches", () => {
-    expect(isBackgroundLaunchAck(parseSubagentReport(ACK).text)).toBe(true);
-    const built = buildRetiredSubagentResult({ toolUseId: TOOL_ID, status: "completed", summary: REPORT });
-    expect(isBackgroundLaunchAck(parseSubagentReport(built.content).text)).toBe(false);
   });
 
   it("emits the usage as a footer the chip parser reads", () => {
@@ -72,21 +66,7 @@ describe("buildRetiredSubagentResult", () => {
     const parsed = parseSubagentReport(built.content);
     expect(parsed.text).toBe(REPORT);
     expect(parseReportMeta(parsed.meta)).toEqual({ tokens: 10408, toolUses: 0, durationMs: 2757 });
-  });
-
-  it("never writes an agentId into the payload", () => {
-    const built = buildRetiredSubagentResult({
-      toolUseId: TOOL_ID,
-      status: "completed",
-      summary: REPORT,
-      usage: { totalTokens: 1, toolUses: 2, durationMs: 3 },
-    });
     expect(built.content).not.toContain("agentId");
-  });
-
-  it("keeps the plain-string shape when there is no usage to report", () => {
-    const built = buildRetiredSubagentResult({ toolUseId: TOOL_ID, status: "completed", summary: REPORT });
-    expect(built.content).toBe(REPORT);
   });
 
   it("marks a failure as an error, carrying the reason (req 9)", () => {

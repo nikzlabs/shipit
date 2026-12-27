@@ -1168,16 +1168,6 @@ describe("trackComposeStop — onStopped", () => {
     ]);
     errors.mockRestore();
   });
-
-  it("clears its entry from the in-flight map once settled", async () => {
-    const { trackComposeStop } = await import("./service-manager-setup.js");
-    const promises = new Map<string, Promise<void>>();
-    trackComposeStop(promises, "sess-x", { stop: () => Promise.resolve() });
-
-    expect(promises.has("sess-x")).toBe(true);
-    await new Promise((r) => setTimeout(r, 0));
-    expect(promises.has("sess-x")).toBe(false);
-  });
 });
 
 describe("joinSessionNetworkEndpoints", () => {

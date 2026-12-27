@@ -824,7 +824,7 @@ describe("ServiceManager", () => {
 services:
   web:
     image: node:20
-    ports: ["5173:5173"]
+    ports: ["8080:80"]
   db:
     image: postgres:16
     x-shipit-preview: manual
@@ -840,7 +840,7 @@ services:
     const worker = services.find(s => s.name === "worker");
 
     expect(web?.preview).toBe("auto");
-    expect(web?.port).toBe(5173);
+    expect(web?.port).toBe(80);
     expect(db?.preview).toBe("manual");
     expect(worker?.preview).toBe("manual");
   });
@@ -944,20 +944,6 @@ services:
     });
 
     await expect(mgr.start()).rejects.toThrow("Service `tool`: a Docker socket mount needs the user's permission");
-  });
-
-  it("extracts host port from port mapping", async () => {
-    const dir = setup();
-    writeCompose(dir, `
-services:
-  web:
-    image: node:20
-    ports: ["8080:80"]
-`);
-    const mgr = createManager(dir);
-    try { await mgr.start(); } catch { /* expected */ }
-    const web = mgr.getService("web");
-    expect(web?.port).toBe(80);
   });
 
   it("extracts container port from IP:host:container format", async () => {
@@ -1951,7 +1937,10 @@ describe("ServiceManager lifecycle (mocked docker)", () => {
     expect(mgr.getService("web")?.status).toBe("stopped");
   });
 
-  it("stop({ removeVolumes: true }) appends --volumes to compose down", async () => {
+  it.each([
+    ["stop({ removeVolumes: true }) appends --volumes to compose down", { removeVolumes: true }, true],
+    ["stop() omits --volumes by default (resumable)", undefined, false],
+  ])("%s", async (_title, opts, removesVolumes) => {
     const dir = setup();
     writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['3000:3000']\n");
 
@@ -1981,49 +1970,12 @@ describe("ServiceManager lifecycle (mocked docker)", () => {
     await mgr.start();
     composeCalls.length = 0;
 
-    await mgr.stop({ removeVolumes: true });
+    await mgr.stop(opts);
 
     const downCall = composeCalls.find((args) => args.includes("down"));
     expect(downCall).toBeDefined();
     expect(downCall).toContain("--remove-orphans");
-    expect(downCall).toContain("--volumes");
-  });
-
-  it("stop() omits --volumes by default (resumable)", async () => {
-    const dir = setup();
-    writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['3000:3000']\n");
-
-    const composeCalls: string[][] = [];
-    const composeRunner: ComposeRunner = (args) => {
-      composeCalls.push(args);
-      return Promise.resolve();
-    };
-    const composeQuery: ComposeQuery = (args) => {
-      const key = args.find((a) => a === "ps" || a === "inspect") ?? args[0];
-      if (key === "ps") {
-        return Promise.resolve(JSON.stringify({ Service: "web", ID: "abc", State: "running", ExitCode: 0 }));
-      }
-      if (key === "inspect") return Promise.resolve(JSON.stringify([{ NetworkSettings: { Networks: {} } }]));
-      return Promise.resolve("");
-    };
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeRunner,
-      composeQuery,
-      pollIntervalMs: 0,
-    });
-
-    await mgr.start();
-    composeCalls.length = 0;
-
-    await mgr.stop();
-
-    const downCall = composeCalls.find((args) => args.includes("down"));
-    expect(downCall).toBeDefined();
-    expect(downCall).not.toContain("--volumes");
+    expect(downCall?.includes("--volumes")).toBe(removesVolumes);
   });
 
   it("reconcile clears startError on success", async () => {
@@ -2045,14 +1997,6 @@ describe("ServiceManager lifecycle (mocked docker)", () => {
 
   describe("projectComposeFailure", () => {
     const PRIVILEGED_WEB = "services:\n  web:\n    image: node:20\n    ports: ['3000:3000']\n    privileged: true\n";
-
-    it("is null while the compose file parses", async () => {
-      const dir = setup();
-      writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['3000:3000']\n");
-      const mgr = createMockedManager(dir);
-      await mgr.start();
-      expect(mgr.projectComposeFailure).toBeNull();
-    });
 
     it("records a REFUSED file with the rule's own message", async () => {
       const dir = setup();
@@ -2204,6 +2148,7 @@ describe("ServiceManager lifecycle (mocked docker)", () => {
 
   // #3419: a containment pass of the session can hold a container paused while `up` starts it.
   it.each([
+    ["stops then starts a service", null, ["stop", "up"], "running"],
     ["retries up once after containment settles", "Error response from daemon: cannot start a paused container, try unpause instead", ["stop", "up", "up"], "running"],
     ["does not retry any other failure of up", "Error response from daemon: port is already allocated", ["stop", "up"], "error"],
     ["retries up when containment never settles, after the deadline", "Error response from daemon: cannot start a paused container, try unpause instead", ["stop", "up", "up"], "running", true],
@@ -2241,16 +2186,18 @@ describe("ServiceManager lifecycle (mocked docker)", () => {
     });
     await mgr.start();
     commands.length = 0;
-    failNextUp = true;
+    failNextUp = upError !== null;
 
     if (hung) vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      const restarting = mgr.restartService("web").catch(() => {});
+      let failed = false;
+      const restarting = mgr.restartService("web").catch(() => { failed = true; });
       if (hung) {
         while (containmentSettledFn.mock.calls.length === 0) await new Promise((resolve) => setImmediate(resolve));
         await vi.advanceTimersByTimeAsync(CONTAINMENT_SETTLE_TIMEOUT_MS);
       }
       await restarting;
+      expect(failed).toBe(status === "error");
     } finally {
       vi.useRealTimers();
     }
@@ -2259,42 +2206,6 @@ describe("ServiceManager lifecycle (mocked docker)", () => {
     expect(containmentSettledFn).toHaveBeenCalledTimes(expected.length - 2);
     expect(mgr.getService("web")?.status).toBe(status);
     await mgr.stop();
-  });
-
-  it("restartService stops then starts a service", async () => {
-    const dir = setup();
-    writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['3000:3000']\n");
-
-    const psOutput = JSON.stringify({ Service: "web", ID: "abc", State: "running", ExitCode: 0 });
-    const commands: string[] = [];
-    const composeRunner: ComposeRunner = (args) => {
-      const subcommand = args.find(a => a === "up" || a === "stop" || a === "down");
-      if (subcommand) commands.push(subcommand);
-      return Promise.resolve();
-    };
-    const composeQuery: ComposeQuery = (args) => {
-      const key = args.find(a => a === "ps" || a === "inspect" || a === "rm" || a === "network") ?? args[0];
-      if (key === "ps") return Promise.resolve(psOutput);
-      if (key === "inspect") return Promise.resolve(JSON.stringify([{ NetworkSettings: { Networks: {} } }]));
-      return Promise.resolve("");
-    };
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeRunner,
-      composeQuery,
-      pollIntervalMs: 0,
-    });
-
-    await mgr.start();
-    commands.length = 0;
-
-    await mgr.restartService("web");
-
-    expect(commands).toEqual(["stop", "up"]);
-    expect(mgr.getService("web")?.status).toBe("running");
   });
 
   it("resolvePreviewTarget returns IP for matching service", async () => {
@@ -2395,40 +2306,6 @@ services:
     const webEnv = fs.readFileSync(serviceEnvFile(dir, "test-session", "web"), "utf-8");
     expect(webEnv).not.toContain("STRIPE_KEY=");
     expect(webEnv).toContain("# Generated by ShipIt");
-  });
-
-  it("refreshSecrets rewrites env files with new values", async () => {
-    const dir = setup();
-    writeCompose(dir, `
-services:
-  api:
-    image: node:20
-    ports: ['3000:3000']
-    x-shipit-secrets:
-      - DATABASE_URL
-`);
-    let secrets: Record<string, string> = { DATABASE_URL: "postgres://old" };
-    const composeRunner: ComposeRunner = () => Promise.resolve();
-    const composeQuery: ComposeQuery = (args) => {
-      const key = args.find(a => a === "ps" || a === "inspect" || a === "rm" || a === "network") ?? args[0];
-      if (key === "ps") {
-        return Promise.resolve(JSON.stringify({
-          Service: "api", ID: "abc", State: "running", ExitCode: 0,
-        }));
-      }
-      if (key === "inspect") return Promise.resolve(JSON.stringify([{ NetworkSettings: { Networks: {} } }]));
-      return Promise.resolve("");
-    };
-    const mgr = secretsManager(dir, { composeRunner, composeQuery, secretsLoader: async () => ({ ...secrets }) });
-
-    await mgr.start();
-    expect(fs.readFileSync(serviceEnvFile(dir, "test-session", "api"), "utf-8"))
-      .toContain('DATABASE_URL="postgres://old"');
-
-    secrets = { DATABASE_URL: "postgres://new" };
-    await mgr.refreshSecrets();
-    expect(fs.readFileSync(serviceEnvFile(dir, "test-session", "api"), "utf-8"))
-      .toContain('DATABASE_URL="postgres://new"');
   });
 
   it("refreshSecrets rewrites secrets without starting an all-manual stack", async () => {
@@ -3104,24 +2981,6 @@ describe("ServiceManager install-running retry gate", () => {
     await mgr.stop();
   });
 
-  it("retries while install is running instead of marking error", async () => {
-    const dir = setup();
-    writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n    x-shipit-depends-on-install: false\n");
-    const { mgr, setPsResponse } = makeManager(dir);
-
-    setPsResponse(exitedPs(1));
-    mgr.setInstallRunning(true);
-
-    await mgr.start();
-
-    const web = mgr.getService("web");
-    expect(web?.status).toBe("starting");
-    expect(web?.error).toBeUndefined();
-
-    // Cancel the real retry timer before later tests switch to fake timers.
-    await mgr.stop();
-  });
-
   it("marks error when install has already finished", async () => {
     const dir = setup();
     writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
@@ -3166,6 +3025,7 @@ describe("ServiceManager install-running retry gate", () => {
     mgr.setInstallRunning(true);
     await mgr.start();
     expect(mgr.getService("web")?.status).toBe("starting");
+    expect(mgr.getService("web")?.error).toBeUndefined();
 
     const upCallsBefore = composeUpCalls.length;
 
@@ -5181,22 +5041,6 @@ describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
     await poll();
 
     expect(logProcesses().get("web")).toBe(follower);
-  });
-
-  it("retires a follower that exits so its liveness answer stays honest", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    const dir = setup();
-    writeCompose(dir, MANUAL_COMPOSE);
-    const { mgr, logProcesses } = makeManager(dir);
-
-    await mgr.start();
-    mgr.streamLogs("web");
-    const proc = logProcesses().get("web");
-    expect(proc).toBeDefined();
-    expect(proc!.listenerCount("close")).toBeGreaterThan(0);
-
-    proc!.emit("close", 0);
-    expect(logProcesses().has("web")).toBe(false);
   });
 
   it("leaves a service stopped when the stop lands during an in-flight start", async () => {

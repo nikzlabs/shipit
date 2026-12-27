@@ -69,9 +69,6 @@ describe("empty template", () => {
     const t = getTemplate("empty")!;
     expect(Object.keys(t.files)).toEqual(["README.md"]);
     expect(t.files["README.md"]).toContain("# My Project");
-    expect(t.files["package.json"]).toBeUndefined();
-    expect(t.files["shipit.yaml"]).toBeUndefined();
-    expect(t.files["docker-compose.yml"]).toBeUndefined();
   });
 });
 
@@ -80,8 +77,11 @@ describe("getTemplate", () => {
     const t = getTemplate("react-vite-ts");
     expect(t).toBeDefined();
     expect(t!.name).toBe("React + Vite");
-    expect(t!.files).toBeDefined();
-    expect(Object.keys(t!.files).length).toBeGreaterThan(0);
+    expect(Object.keys(t!.files)).toEqual(
+      expect.arrayContaining(["package.json", "src/App.tsx", "index.html"]),
+    );
+    expect(t!.files["package.json"]).toContain("react");
+    expect(t!.files["src/App.tsx"]).toContain("App");
   });
 
   it("returns undefined for unknown ID", () => {
@@ -151,15 +151,6 @@ describe("getTemplate", () => {
     expect(ops.files["shipit.yaml"]).not.toContain("docker.sock");
   });
 
-  it("returns template with files for every known template", () => {
-    const templates = listTemplates();
-    for (const meta of templates) {
-      const full = getTemplate(meta.id);
-      expect(full).toBeDefined();
-      expect(Object.keys(full!.files).length).toBeGreaterThan(0);
-    }
-  });
-
   // Native watching works across the session and service containers (planning#634).
   it("ships no polling file watcher in any template", () => {
     const polling = listTemplates().flatMap((meta) =>
@@ -180,6 +171,7 @@ describe("getTemplate", () => {
       expect.arrayContaining(["typescript", "@types/react", "@types/node"]),
     );
     expect(tsconfig.include).toContain(".next/types/**/*.ts");
+    expect(Object.keys(files)).toEqual(expect.arrayContaining(["src/app/layout.tsx", "src/app/page.tsx"]));
   });
 });
 
@@ -260,43 +252,6 @@ describe("applyTemplate", () => {
     }
   });
 
-  it("writes template files to the target directory", async () => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-template-test-"));
-    const template = getTemplate("react-vite-ts")!;
-
-    const written = await applyTemplate(template, tmpDir);
-
-    expect(written).toContain("package.json");
-    expect(written).toContain("src/App.tsx");
-    expect(written).toContain("index.html");
-
-    const pkg = fs.readFileSync(path.join(tmpDir, "package.json"), "utf-8");
-    expect(pkg).toContain("react");
-
-    const app = fs.readFileSync(path.join(tmpDir, "src/App.tsx"), "utf-8");
-    expect(app).toContain("App");
-  });
-
-  it("creates nested directories as needed", async () => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-template-test-"));
-    const template = getTemplate("nextjs")!;
-
-    await applyTemplate(template, tmpDir);
-
-    expect(fs.existsSync(path.join(tmpDir, "src/app/layout.tsx"))).toBe(true);
-    expect(fs.existsSync(path.join(tmpDir, "src/app/page.tsx"))).toBe(true);
-  });
-
-  it("returns all written file paths", async () => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-template-test-"));
-    const template = getTemplate("vanilla-vite")!;
-
-    const written = await applyTemplate(template, tmpDir);
-
-    expect(written).toEqual(expect.arrayContaining(Object.keys(template.files)));
-    expect(written.length).toBe(Object.keys(template.files).length);
-  });
-
   it("writes correct content for static-html template (no package.json)", async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-template-test-"));
     const template = getTemplate("static-html")!;
@@ -317,9 +272,10 @@ describe("applyTemplate", () => {
       const template = getTemplate(meta.id)!;
       const written = await applyTemplate(template, tmpDir);
       expect(written.length).toBeGreaterThan(0);
+      expect([...written].sort()).toEqual(Object.keys(template.files).sort());
 
-      for (const filePath of written) {
-        expect(fs.existsSync(path.join(tmpDir, filePath))).toBe(true);
+      for (const [filePath, content] of Object.entries(template.files)) {
+        expect(fs.readFileSync(path.join(tmpDir, filePath), "utf-8"), `${meta.id}/${filePath}`).toBe(content);
       }
 
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -329,11 +285,6 @@ describe("applyTemplate", () => {
 
 describe("Python templates (docs/168)", () => {
   const PY_IDS = ["streamlit", "fastapi", "gradio", "dash"] as const;
-
-  it("registers all four Python starters", () => {
-    const ids = new Set(listTemplates().map((t) => t.id));
-    for (const id of PY_IDS) expect(ids.has(id)).toBe(true);
-  });
 
   it("has no package.json (so generatePackageLock is skipped at call sites)", () => {
     for (const id of PY_IDS) {

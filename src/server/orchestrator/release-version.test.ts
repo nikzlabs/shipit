@@ -208,15 +208,6 @@ describe("detectAllVersionSources", () => {
     expect(sources[0]?.version).toBe("1.0.0");
   });
 
-  it("returns multiple sources for a multi-ecosystem dir", () => {
-    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ version: "1.0.0" }));
-    fs.writeFileSync(path.join(dir, "Cargo.toml"), '[package]\nversion = "0.9.0"\n');
-    const sources = detectAllVersionSources(dir);
-    expect(sources).toHaveLength(2);
-    expect(sources[0]?.source).toBe("package.json");
-    expect(sources[1]?.source).toBe("Cargo.toml");
-  });
-
   it("returns sources in priority order", () => {
     fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ version: "1.0.0" }));
     fs.writeFileSync(path.join(dir, "Cargo.toml"), '[package]\nversion = "0.5.0"\n');

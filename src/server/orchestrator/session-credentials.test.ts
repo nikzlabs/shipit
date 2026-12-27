@@ -383,19 +383,6 @@ describe("session-credentials", () => {
         .toBe("SESSION-LIVE");
     });
 
-    it("release publishes a fresher rotation to the account root and removes the home", () => {
-      writeClaudeToken(path.join(root, "provider-accounts", "claude", "acct-a"), "A", 12_000);
-      provisionSubAgentSpawnHome(root, sid, spawnId, "claude", "acct-a");
-      const home = subAgentSpawnHomeDir(root, sid, spawnId);
-      writeClaudeToken(home, "A-ROTATED", 15_000);
-
-      releaseSubAgentSpawnHome(root, sid, spawnId);
-
-      expect(readTail(path.join(root, "provider-accounts", "claude", "acct-a", ".claude", ".credentials.json")))
-        .toBe("A-ROTATED");
-      expect(fs.existsSync(home)).toBe(false);
-    });
-
     it("release never regresses a target the refresher moved past the spawn's copy", () => {
       writeClaudeToken(path.join(root, "provider-accounts", "claude", "acct-a"), "A", 12_000);
       provisionSubAgentSpawnHome(root, sid, spawnId, "claude", "acct-a");
@@ -420,6 +407,7 @@ describe("session-credentials", () => {
         .toBe("A-ROTATED");
       expect(readTail(path.join(root, "provider-accounts", "claude", "acct-b", ".claude", ".credentials.json")))
         .toBe("B");
+      expect(fs.existsSync(home)).toBe(false);
     });
 
     it("release publishes NOTHING from a home with no provenance (a torn provision)", () => {
@@ -1521,24 +1509,21 @@ describe("session-credentials", () => {
       expect(fs.existsSync(path.join(dir, ".codex", "config.toml"))).toBe(false);
     });
 
-    it.each(["failure", "cancellation"])(
-      "preserves Claude resume state and removes temporary credentials after %s",
-      () => {
-        provisionAgentCredentials(root, sid, "claude");
-        const dir = perSessionCredentialsDir(root, sid);
-        const conversation = path.join(dir, ".claude", "projects", "-workspace", "parent.jsonl");
-        fs.mkdirSync(path.dirname(conversation), { recursive: true });
-        fs.writeFileSync(conversation, '{"sessionId":"parent"}\n');
-        fs.writeFileSync(path.join(dir, ".claude", "settings.json"), '{}');
+    it("preserves Claude resume state and removes temporary credentials", () => {
+      provisionAgentCredentials(root, sid, "claude");
+      const dir = perSessionCredentialsDir(root, sid);
+      const conversation = path.join(dir, ".claude", "projects", "-workspace", "parent.jsonl");
+      fs.mkdirSync(path.dirname(conversation), { recursive: true });
+      fs.writeFileSync(conversation, '{"sessionId":"parent"}\n');
+      fs.writeFileSync(path.join(dir, ".claude", "settings.json"), '{}');
 
-        removeSubAgentCredentials(root, sid, "claude");
+      removeSubAgentCredentials(root, sid, "claude");
 
-        expect(fs.existsSync(conversation)).toBe(true);
-        expect(fs.existsSync(path.join(dir, ".claude", ".credentials.json"))).toBe(false);
-        expect(fs.existsSync(path.join(dir, ".claude", "settings.json"))).toBe(false);
-        expect(fs.existsSync(path.join(dir, ".claude.json"))).toBe(false);
-      },
-    );
+      expect(fs.existsSync(conversation)).toBe(true);
+      expect(fs.existsSync(path.join(dir, ".claude", ".credentials.json"))).toBe(false);
+      expect(fs.existsSync(path.join(dir, ".claude", "settings.json"))).toBe(false);
+      expect(fs.existsSync(path.join(dir, ".claude.json"))).toBe(false);
+    });
 
     it("removeSubAgentCredentials is best-effort on a missing subtree", () => {
       provisionAgentCredentials(root, sid, "claude");

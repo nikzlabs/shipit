@@ -207,7 +207,7 @@ describe("resolveAgentDockerLimits", () => {
   it("ignores removed repo resource fields — memory is host-derived, not 3072", () => {
     stubHost(96 * GIB);
     const dir = setup();
-    write(dir, "agent:\n  memory: 3072\n  cpu: 2.0\n  pids: 2048\n");
+    write(dir, "agent:\n  memory: 3072\n  cpu: 2.0\n  pids: 2048\nresources:\n  memory: 3072\n");
     const limits = resolveAgentDockerLimits(dir);
     expect(limits.memoryLimit).toBe(44237 * MIB);
     expect(limits.pidsLimit).toBe(PIDS_LIMIT);
@@ -231,13 +231,6 @@ describe("resolveAgentDockerLimits", () => {
     expectInvalidShipitConfig(() => {
       write(dir, "agent: not_a_mapping\n");
     });
-    expect(resolveAgentDockerLimits(dir).memoryLimit).toBe(44237 * MIB);
-  });
-
-  it("ignores old-format `resources:` block (auto-sizes regardless)", () => {
-    stubHost(96 * GIB);
-    const dir = setup();
-    write(dir, "resources:\n  memory: 3072\n");
     expect(resolveAgentDockerLimits(dir).memoryLimit).toBe(44237 * MIB);
   });
 

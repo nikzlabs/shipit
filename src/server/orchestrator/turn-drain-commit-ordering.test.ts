@@ -308,6 +308,7 @@ describe("queue drain vs. post-turn commit ordering (planning#264)", () => {
     agents[0]!.emit("done", 0);
     await waitFor(() => order.includes("commit"), "commit ran");
 
+    expect(sseBroadcast).toHaveBeenCalledWith("session_agent_finished", { sessionId: "s1" });
     expect(order).toEqual(["finished", "commit"]);
 
     runner.dispose({ force: true });

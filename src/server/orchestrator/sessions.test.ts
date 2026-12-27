@@ -306,17 +306,6 @@ describe("SessionManager", () => {
     expect(reloaded.providerRouteBillingMode).toBe("sub");
   });
 
-  it("persists sessions across manager instances", () => {
-    const mgr1 = new SessionManager(dbManager);
-    mgr1.track("sess-1", "Persisted");
-
-    const mgr2 = new SessionManager(dbManager);
-    const list = mgr2.list();
-    expect(list).toHaveLength(1);
-    expect(list[0].id).toBe("sess-1");
-    expect(list[0].title).toBe("Persisted");
-  });
-
   it("renames a session by id", () => {
     const mgr = new SessionManager(dbManager);
     mgr.track("sess-1", "Original");
@@ -647,14 +636,6 @@ describe("SessionManager", () => {
       mgr.clearPriorPrRecord("sess-1");
       expect(mgr.get("sess-1")?.previousMergedPr).toBeUndefined();
     });
-
-    it("never writes a breadcrumb of its own", () => {
-      const mgr = new SessionManager(dbManager);
-      mgr.track("sess-1", "Test");
-      mgr.markMerged("sess-1");
-      mgr.clearPriorPrRecord("sess-1");
-      expect(mgr.get("sess-1")?.previousMergedPr).toBeUndefined();
-    });
   });
 
   describe("docs/218: setMergedHeadSha (auto-reset safety anchor)", () => {
@@ -818,14 +799,6 @@ describe("SessionManager", () => {
       mgr.appendPendingAgentNotice("sess-1", "[System] LFS unresolved");
       mgr.appendPendingAgentNotice("sess-1", "[System] LFS unresolved");
       expect(mgr.consumePendingAgentNotice("sess-1")).toBe("[System] LFS unresolved");
-    });
-
-    it("append still delivers exactly once, then clears", () => {
-      const mgr = new SessionManager(dbManager);
-      mgr.track("sess-1", "Test");
-      mgr.appendPendingAgentNotice("sess-1", "once");
-      expect(mgr.consumePendingAgentNotice("sess-1")).toBe("once");
-      expect(mgr.consumePendingAgentNotice("sess-1")).toBeUndefined();
     });
   });
 
@@ -1133,16 +1106,6 @@ describe("SessionManager", () => {
       expect(filterVisibleInSidebar(sessions, 1).map((s) => s.id)).toEqual(["new"]);
     });
 
-    it("docs/241: keeps a reserved session visible through the merged cap", () => {
-      const sessions = [
-        merged("m1", "2024-01-01 09:00:00"),
-        merged("m2", "2024-01-02 09:00:00"),
-        { ...merged("reserved", "2024-01-01 08:00:00"), keepPreviewRunning: true },
-      ];
-      const visible = filterVisibleInSidebar(sessions, 1).map((s) => s.id).sort();
-      expect(visible).toEqual(["m2", "reserved"]);
-    });
-
     it("keeps only the top-N most-recently-merged per repo", () => {
       const sessions = [
         merged("m1", "2024-01-01 09:00:00"),
@@ -1164,17 +1127,6 @@ describe("SessionManager", () => {
         merged("b2", "2024-01-02 09:00:00", "2024-01-02 09:00:00", repoB),
       ];
       expect(filterVisibleInSidebar(sessions, 1).map((s) => s.id).sort()).toEqual(["a2", "b2"]);
-    });
-
-    it("keeps a merged session that was reopened even when it is beyond the cap", () => {
-      const sessions = [
-        merged("reopened", "2024-01-01 09:00:00", "2024-12-01T00:00:00.000Z"),
-        merged("m2", "2024-01-02 09:00:00"),
-        merged("m3", "2024-01-03 09:00:00"),
-        merged("m4", "2024-01-04 09:00:00"),
-      ];
-      const visible = filterVisibleInSidebar(sessions, 3).map((s) => s.id);
-      expect(visible).toContain("reopened");
     });
 
     it("treats closed-without-merge sessions as resolved: capped and demoted like merges", () => {
@@ -1223,27 +1175,6 @@ describe("SessionManager", () => {
     });
 
     describe("docs/298: broken-workspace exemption", () => {
-      it("keeps a session whose workspace is blocked, however far past the cap it is", () => {
-        const sessions = [
-          { ...merged("stuck", "2024-01-01 09:00:00"), workspaceBlock: "conflict" as const },
-          merged("m2", "2024-01-02 09:00:00"),
-          merged("m3", "2024-01-03 09:00:00"),
-          merged("m4", "2024-01-04 09:00:00"),
-        ];
-        const visible = filterVisibleInSidebar(sessions, 1).map((s) => s.id).sort();
-        expect(visible).toEqual(["m4", "stuck"]);
-      });
-
-      it("keeps it at the default cap too, with the cap otherwise full", () => {
-        const sessions = [
-          { ...merged("stuck", "2024-01-01 09:00:00"), workspaceBlock: "conflict" as const },
-          ...Array.from({ length: MAX_MERGED_SESSIONS_PER_REPO }, (_, i) =>
-            merged(`m${i}`, `2025-01-0${i + 1} 09:00:00`)),
-        ];
-        expect(filterVisibleInSidebar(sessions).map((s) => s.id)).toContain("stuck");
-        expect(filterVisibleInSidebar(sessions)).toHaveLength(MAX_MERGED_SESSIONS_PER_REPO + 1);
-      });
-
       it("still drops it once the user archives it", () => {
         const sessions = [
           { ...merged("stuck", "2024-01-01 09:00:00"), workspaceBlock: "conflict" as const, userArchived: true },

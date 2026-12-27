@@ -240,13 +240,9 @@ describe("locateStatusContext / refreshStatusContextInPrompt", () => {
       PREVIOUS,
       "Do the thing.",
     );
-    const refreshed = refreshStatusContextInPrompt(prompt, inserted, CURRENT);
-    expect(refreshed).toBe(
+    expect(refreshStatusContextInPrompt(prompt, inserted, CURRENT)).toBe(
       `Picking up where the rebase left off. The card then said:\n${PREVIOUS}\n\n${CURRENT}\n\nDo the thing.`,
     );
-    // The notice's copy is untouched, and the real block is the one that moved.
-    expect(refreshed.indexOf(PREVIOUS)).toBeLessThan(refreshed.indexOf(CURRENT));
-    expect(refreshed.endsWith(`${CURRENT}\n\nDo the thing.`)).toBe(true);
   });
 
   it("does not touch a quoted block in the user's own message", () => {

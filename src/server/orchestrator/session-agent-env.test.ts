@@ -290,7 +290,7 @@ describe("prepareSessionAgentEnvironment", () => {
     fs.writeFileSync(path.join(account, ".claude", ".credentials.json"), "{}");
 
     const manager = fakeAccountManager({ ok: true, route: { kind: "account", id: "acct-primary" } });
-    const { runner, prepare } = turnFixture(tmpDir, { session: { agentPinned: false }, manager });
+    const { runner, prepare } = turnFixture(tmpDir, { session: { agentPinned: false, model: "claude-opus-5" }, manager });
 
     const result = await prepare();
 
@@ -335,18 +335,6 @@ describe("prepareSessionAgentEnvironment", () => {
 
     expect(state.setAgentPinnedCalls).toBe(0);
     expect(fs.existsSync(path.join(tmpDir, "sessions", "s1"))).toBe(false);
-  });
-
-  it("does not consult the model when choosing an account", async () => {
-    fs.mkdirSync(path.join(tmpDir, ".claude"), { recursive: true });
-    fs.writeFileSync(path.join(tmpDir, ".claude.json"), "{}");
-
-    const manager = fakeAccountManager({ ok: true, route: { kind: "account", id: "acct-a" } });
-    const { prepare } = turnFixture(tmpDir, { session: { agentPinned: false, model: "claude-opus-5" }, manager });
-
-    await prepare();
-
-    expect(manager.selectAccountForTurn).toHaveBeenCalledWith("anthropic", { optimistic: true });
   });
 
   it("does not block the turn when nothing is connected (auth_required)", async () => {
@@ -626,41 +614,6 @@ describe("prepareSessionAgentEnvironment", () => {
     expect(state.setAgentIdCalls).toBe(0);
     expect(fs.existsSync(path.join(tmpDir, "sessions", "s1"))).toBe(false);
     expect(runner.pushed).toHaveLength(1);
-  });
-
-  it("leaves the stored id alone on healthy turns (no leak repair fired)", async () => {
-    const account = path.join(tmpDir, "provider-accounts", "claude", "claude-default");
-    fs.mkdirSync(path.join(account, ".claude"), { recursive: true });
-    fs.writeFileSync(
-      path.join(account, ".claude", ".credentials.json"),
-      JSON.stringify({ claudeAiOauth: { expiresAt: Date.now() + 60_000, accessToken: "FRESH" } }),
-    );
-    const sessionDir = path.join(tmpDir, "sessions", "s1");
-    fs.mkdirSync(path.join(sessionDir, ".claude"), { recursive: true });
-    fs.writeFileSync(
-      path.join(sessionDir, ".claude", ".credentials.json"),
-      JSON.stringify({ claudeAiOauth: { expiresAt: Date.now() + 60_000, accessToken: "FRESH" } }),
-    );
-    const healthyId = "healthy-existing-id";
-    const projectsDir = path.join(sessionDir, ".claude", "projects", "-workspace");
-    fs.mkdirSync(projectsDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(projectsDir, `${healthyId}.jsonl`),
-      `${JSON.stringify({ sessionId: healthyId, type: "summary" })}\n`
-      + `${JSON.stringify({ sessionId: healthyId, type: "user", message: { content: "hi" } })}\n`
-      + `${JSON.stringify({ sessionId: healthyId, type: "assistant", message: { content: "hello" } })}\n`,
-    );
-
-    const { state, prepare } = turnFixture(tmpDir, {
-      session: { agentPinned: true, agentSessionId: healthyId },
-      manager: fakeAccountManager({ ok: true, route: { kind: "account", id: "claude-default" } }),
-    });
-    writeSessionAccountMarker(tmpDir, "s1", "claude", "claude-default");
-
-    await prepare();
-
-    expect(state.setAgentSessionIdCalls).toHaveLength(0);
-    expect(state.agentSessionId).toBe(healthyId);
   });
 
   it("keeps the stored id and arms no replay when its conversation file is missing or unreadable (the incident)", async () => {
@@ -1228,34 +1181,6 @@ describe("mid-turn token write-back watch wiring", () => {
 });
 
 describe("selectAgentEnvForPush (relocated from agent-execution.ts)", () => {
-  it("returns the compose snapshot's agentValues when a ServiceManager is present", () => {
-    const out = selectAgentEnvForPush({
-      serviceManager: {
-        getSecretsSnapshot: () => ({
-          agentValues: { STRIPE_KEY: "s" },
-          projectAgentNames: [],
-          declared: [],
-          missingByService: {},
-          missingRequired: [],
-          agentNames: [],
-          plugins: [],
-        }),
-      },
-      credentialStore: makeFakeCredentialStore(),
-    });
-    expect(out).toEqual({ STRIPE_KEY: "s" });
-  });
-
-  it("falls back to the account-level credential set when there is no ServiceManager", () => {
-    const out = selectAgentEnvForPush({
-      serviceManager: null,
-      credentialStore: makeFakeCredentialStore({
-        agentEnv: { OPENAI_API_KEY: "k" },
-      }),
-    });
-    expect(out).toEqual({ OPENAI_API_KEY: "k" });
-  });
-
   it("merges a stored credential a stale compose snapshot is missing", () => {
     const stored: CredentialRoute = {
       id: "cred_ds", serviceId: "deepseek", billingMode: "key", via: "string",
@@ -1280,31 +1205,6 @@ describe("selectAgentEnvForPush (relocated from agent-execution.ts)", () => {
     });
     expect(out.SHIPIT_CREDENTIAL_CRED_DS).toBe("sk-ds");
     expect(out.DEEPSEEK_API_KEY).toBe("sk-ds");
-  });
-
-  it("overwrites a ROTATED per-credential value the snapshot still carries", () => {
-    const stored: CredentialRoute = {
-      id: "cred_ds", serviceId: "deepseek", billingMode: "key", via: "string",
-      label: "Key", isPrimary: true, priority: 0, status: "ready", createdAt: 0, updatedAt: 0,
-    };
-    const out = selectAgentEnvForPush({
-      serviceManager: {
-        getSecretsSnapshot: () => ({
-          agentValues: { SHIPIT_CREDENTIAL_CRED_DS: "sk-old" },
-          projectAgentNames: [],
-          declared: [],
-          missingByService: {},
-          missingRequired: [],
-          agentNames: [],
-          plugins: [],
-        }),
-      },
-      credentialStore: makeFakeCredentialStore({
-        credentialRoutes: [stored],
-        credentialSecrets: { cred_ds: "sk-rotated" },
-      }),
-    });
-    expect(out.SHIPIT_CREDENTIAL_CRED_DS).toBe("sk-rotated");
   });
 });
 

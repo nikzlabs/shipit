@@ -785,34 +785,24 @@ describe("SessionRunner", () => {
     const fakeAgent = { kill: vi.fn() } as any;
     runner.setAgent(fakeAgent);
     runner.running = true;
+    const disposedSpy = vi.fn();
+    runner.on("disposed", disposedSpy);
 
     runner.dispose();
 
+    expect(disposedSpy).not.toHaveBeenCalled();
     expect(fakeAgent.kill).not.toHaveBeenCalled();
     expect(runner.disposed).toBe(false);
 
     runner.dispose({ force: true });
+    expect(disposedSpy).toHaveBeenCalled();
     expect(fakeAgent.kill).toHaveBeenCalled();
     expect(runner.disposed).toBe(true);
   });
 
-  it("detachViewer records the timestamp for grace-period checks", () => {
-    const runner = newRunner();
-    expect(runner.lastViewerDetachAt).toBe(0);
-
-    runner.attachViewer();
-    expect(runner.lastViewerDetachAt).toBe(0);
-
-    const before = Date.now();
-    runner.detachViewer();
-    const after = Date.now();
-    expect(runner.lastViewerDetachAt).toBeGreaterThanOrEqual(before);
-    expect(runner.lastViewerDetachAt).toBeLessThanOrEqual(after);
-    runner.dispose();
-  });
-
   it("grace-period timer arms only on LAST detach, never on intermediate detach", async () => {
     const runner = newRunner();
+    expect(runner.lastViewerDetachAt).toBe(0);
     runner.attachViewer();
     runner.attachViewer();
     expect(runner.viewerCount).toBe(2);
@@ -822,10 +812,12 @@ describe("SessionRunner", () => {
     expect(runner.viewerCount).toBe(1);
     expect(runner.lastViewerDetachAt).toBe(0);
 
+    const before = Date.now();
     runner.detachViewer();
     expect(runner.viewerCount).toBe(0);
     const firstZero = runner.lastViewerDetachAt;
-    expect(firstZero).toBeGreaterThan(0);
+    expect(firstZero).toBeGreaterThanOrEqual(before);
+    expect(firstZero).toBeLessThanOrEqual(Date.now());
 
     await new Promise((r) => setTimeout(r, 5));
     runner.detachViewer();

@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
 import path from "node:path";
 import {
-  sessionStateDir,
   sessionStateDirForWorkspace,
   SESSION_STATE_SUBDIR,
 } from "./session-state-dir.js";
@@ -10,13 +9,6 @@ describe("sessionStateDirForWorkspace (docs/246)", () => {
   it("resolves the sibling state dir for the standard layout", () => {
     expect(sessionStateDirForWorkspace("/data/sessions/abc/workspace")).toBe(
       path.join("/data/sessions/abc", SESSION_STATE_SUBDIR),
-    );
-  });
-
-  it("agrees with sessionStateDir on the session dir it derives", () => {
-    const sessionDir = "/data/sessions/abc";
-    expect(sessionStateDirForWorkspace(path.join(sessionDir, "workspace"))).toBe(
-      sessionStateDir(sessionDir),
     );
   });
 

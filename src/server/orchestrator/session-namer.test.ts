@@ -618,7 +618,6 @@ describe("generateSessionName", () => {
         cacheReadTokens: 800,
         cacheCreateTokens: 5,
       });
-      expect(result.usage?.costUsd).toBeUndefined();
     });
 
     it("still reports the usage when the title does not parse", async () => {

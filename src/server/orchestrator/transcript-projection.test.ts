@@ -629,11 +629,6 @@ describe("a body only leaves the wire once its row is on disk", () => {
     expect(nested.toolResults[0]!.content).toBe(bigOutput);
   });
 
-  it("without a marker the snapshot behaves exactly as before", () => {
-    const [projected] = projectTurnSnapshotForWire("s1", [writeMsg()]);
-    expect(projected!.toolUse![0]!.input.content).toBe(bigOutput);
-  });
-
   it("a live tool_result event is still sliced", () => {
     const event = {
       type: "agent_tool_result",

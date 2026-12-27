@@ -548,14 +548,6 @@ describe("reconcileAdoptedFirewalls — a kept contained agent's sidecars", () =
     expect(staleEgressSidecars).not.toHaveBeenCalled();
   });
 
-  it("retries a failed replacement", async () => {
-    staleEgressSidecars.mockResolvedValue({ resolver: true, proxy: false });
-    reloadEgressSidecars.mockRejectedValueOnce(new Error("resolver busy"));
-    const manager = await buildManager({ contained: true, extraHosts: [] });
-    await manager.reconcileAdoptedFirewalls({ retryDelayMs: 0 });
-    expect(reloadEgressSidecars).toHaveBeenCalledTimes(2);
-  });
-
   // The failed attempt removed the old resolver; a fresh inspection finds nothing stale.
   it("retries a failed replacement even though the old sidecar is already gone", async () => {
     staleEgressSidecars.mockResolvedValueOnce({ resolver: true, proxy: false });

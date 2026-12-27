@@ -160,15 +160,10 @@ describe("connectToNetwork — egress allow ordered after the Tier-A install (do
     );
   });
 
-  it("records the joined network so a firewall re-install can re-open it", async () => {
-    const { manager } = await buildRediscoveredManager(() => ({ contained: true, extraHosts: [] }));
-    await manager.connectToNetwork(SESSION_ID, COMPOSE_NETWORK);
-    expect(manager.get(SESSION_ID)?.joinedSessionNetworks?.has(COMPOSE_NETWORK)).toBe(true);
-  });
-
   it("reopenJoinedSessionEgress re-applies the allow for every joined network (idempotent re-open after an OUTPUT flush)", async () => {
     const { manager } = await buildRediscoveredManager(() => ({ contained: true, extraHosts: [] }));
     await manager.connectToNetwork(SESSION_ID, COMPOSE_NETWORK);
+    expect(manager.get(SESSION_ID)?.joinedSessionNetworks?.has(COMPOSE_NETWORK)).toBe(true);
     expect(allowEgressToSubnets).toHaveBeenCalledTimes(1);
     allowEgressToSubnets.mockClear();
 

@@ -153,14 +153,6 @@ describe("warm tier sweep", () => {
     expect(world.repairPreview).not.toHaveBeenCalled();
   });
 
-  it("does not touch the preview of a healthy standby", async () => {
-    world = makeSweep({ tracked: { status: "running" }, dockerRunning: true });
-
-    await world.sweep();
-
-    expect(world.stopPreview).not.toHaveBeenCalled();
-  });
-
   it("re-runs the preview pre-start for a healthy standby", async () => {
     world = makeSweep({ tracked: { status: "running" }, dockerRunning: true });
 
@@ -171,25 +163,9 @@ describe("warm tier sweep", () => {
       workspaceDir: "/sessions/warm-1/workspace",
       repoUrl: URL,
     });
+    expect(world.stopPreview).not.toHaveBeenCalled();
     expect(world.ensureStandbyForWarmSession).not.toHaveBeenCalled();
     expect(world.destroy).not.toHaveBeenCalled();
-  });
-
-  it("does not repair the preview of a session a claim has just taken", async () => {
-    world = makeSweep({ tracked: { status: "running" }, dockerRunning: true });
-    world.claim();
-
-    await world.sweep();
-
-    expect(world.repairPreview).not.toHaveBeenCalled();
-  });
-
-  it("does not repair a preview when Docker could not answer", async () => {
-    world = makeSweep({ tracked: { status: "running" }, dockerRunning: undefined });
-
-    await world.sweep();
-
-    expect(world.repairPreview).not.toHaveBeenCalled();
   });
 
   it("hands the rebuild a live ownership check, not a snapshot", async () => {
@@ -211,15 +187,6 @@ describe("warm tier sweep", () => {
     expect(world.ensureStandbyForWarmSession).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves a healthy standby alone", async () => {
-    world = makeSweep({ dockerRunning: true });
-
-    await world.sweep();
-
-    expect(world.ensureStandbyForWarmSession).not.toHaveBeenCalled();
-    expect(world.destroy).not.toHaveBeenCalled();
-  });
-
   it("does not act on a container that is still being created", async () => {
     world = makeSweep({ tracked: { status: "starting" }, dockerRunning: false });
 
@@ -234,6 +201,7 @@ describe("warm tier sweep", () => {
     await world.sweep();
 
     expect(world.ensureStandbyForWarmSession).not.toHaveBeenCalled();
+    expect(world.repairPreview).not.toHaveBeenCalled();
   });
 
   it("does nothing while ShipIt is at its memory budget", async () => {
@@ -278,6 +246,7 @@ describe("warm tier sweep", () => {
 
     expect(world.warmSessionForRepo).toHaveBeenCalledWith(URL);
     expect(world.ensureStandbyForWarmSession).not.toHaveBeenCalled();
+    expect(world.repairPreview).not.toHaveBeenCalled();
   });
 
   it("clears the pointer and re-warms when the session row is gone", async () => {

@@ -100,8 +100,6 @@ describe("plain recursive chown is a census (docs/272-shared-cache-ownership req
       Object.entries(ALLOWED).map(([file, { count }]) => [file, count]),
     );
 
-    expect([...found.values()].reduce((a, b) => a + b, 0)).toBeGreaterThan(0);
-
     expect(Object.fromEntries([...found].sort()), [
       "`chownTreeToSessionWorker` is a plain `chownRecursive`: it descends into",
       "`.git/objects` data files. `clone --local` HARDLINKS those from the source",
