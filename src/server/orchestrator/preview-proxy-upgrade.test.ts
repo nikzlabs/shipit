@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import Fastify from "fastify";
 import http from "node:http";
 import net, { type AddressInfo } from "node:net";
+import { Duplex } from "node:stream";
 import { registerPreviewProxy } from "./preview-proxy.js";
 import type { SessionContainerManager } from "./session-container.js";
 import type { ServiceManager } from "./service-manager.js";
@@ -21,7 +22,7 @@ afterEach(async () => {
 
 async function startProxy(
   { containerIp = "127.0.0.1", limits = LIMITS } = {},
-): Promise<{ port: number; logs: string[]; openSockets: () => Promise<number> }> {
+): Promise<{ port: number; server: http.Server; logs: string[]; openSockets: () => Promise<number> }> {
   const app = Fastify();
   const logs: string[] = [];
   registerPreviewProxy(app, {
@@ -37,7 +38,7 @@ async function startProxy(
   const openSockets = () => new Promise<number>((resolve, reject) => {
     app.server.getConnections((err, count) => { if (err) reject(err); else resolve(count); });
   });
-  return { port: (app.server.address() as AddressInfo).port, logs, openSockets };
+  return { port: (app.server.address() as AddressInfo).port, server: app.server, logs, openSockets };
 }
 
 /** `onRequest` gets the raw upstream socket once the request head has arrived. */
@@ -197,6 +198,32 @@ describe("preview proxy — WebSocket upgrade", () => {
       expect(await within(upstream.closed, LIMITS.answerMs / 2)).toBe(true);
     });
   }
+
+  it("drops a refusal that arrives after the browser's socket is destroyed but before it reports the close", async () => {
+    const proxy = await startProxy();
+    let arrived: () => void;
+    const requested = new Promise<void>((resolve) => { arrived = resolve; });
+    let refuse: () => void = () => undefined;
+    const upstream = await startUpstream((socket) => {
+      refuse = () => { socket.write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: 1\n\n"); };
+      arrived();
+    });
+    const browserSocket = new Duplex({
+      read: () => undefined,
+      write: (_chunk, _encoding, done) => { done(); },
+      // Never calls back, so "close" never fires.
+      destroy: () => undefined,
+    });
+    const req = { url: "/", headers: { host: `${SESSION}--${upstream.port}.localhost`, connection: "Upgrade", upgrade: "websocket" }, socket: {} };
+
+    proxy.server.emit("upgrade", req, browserSocket, Buffer.alloc(0));
+    await requested;
+    browserSocket.destroy();
+    refuse();
+
+    expect(await within(upstream.closed, LIMITS.answerMs / 2)).toBe(true);
+    expect(proxy.logs).toEqual([]);
+  });
 
   it("leaves an open socket alone however long it stays quiet", async () => {
     const proxy = await startProxy();
