@@ -4377,7 +4377,7 @@ describe("shipit agent result --wait (docs/248)", () => {
   it("keeps the per-request budget within the caller's stated timeout", async () => {
     const out = await runResultWait(
       ["agent", "result", "run-77", "--wait", "--timeout", "5"],
-      [{ status: 200, body: { cardId: "c1", spawnId: "run-77", subAgentId: "codex", status: "pending", createdAt: "x" } }],
+      [pendingSegment],
     );
     expect(out.timeouts[0]).toBeLessThanOrEqual(5_000 + 2_000);
   });

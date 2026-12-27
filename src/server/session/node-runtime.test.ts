@@ -673,7 +673,9 @@ describe("listCachedVersions", () => {
   });
 
   it("finds a complete toolchain", () => {
-    seedCached(cacheDir, "22.20.1");
+    const dir = path.join(cacheDir, installDirName(v("22.20.1"), ARCH), "bin");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "node"), "");
     expect(listCachedVersions(cacheDir, ARCH)).toEqual([v("22.20.1")]);
   });
 });

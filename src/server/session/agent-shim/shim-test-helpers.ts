@@ -50,8 +50,8 @@ export async function captureShim(argv: string[], call: BrokerCall, timing?: Tim
 }
 
 /**
- * Answers each "METHOD /path" from `responses`, with or without its query, and any other route
- * with 200 and `defaultBody`. `calls` is live, for a test that looks while the shim still runs.
+ * Answers each "METHOD /path" (without its query) from `responses`, and any other route with
+ * 200 and `defaultBody`. `calls` is live, for a test that looks while the shim still runs.
  */
 export function makeRunner(defaultBody: Record<string, unknown> = {}) {
   const calls: RecordedCall[] = [];
@@ -64,9 +64,7 @@ export function makeRunner(defaultBody: Record<string, unknown> = {}) {
     calls.length = 0;
     const result = await captureShim(argv, async (method, path, body, _env, timeoutMs) => {
       calls.push({ method, path, body, timeoutMs });
-      const response = responses[`${method} ${path}`]
-        ?? responses[`${method} ${path.split("?")[0]}`]
-        ?? { status: 200, body: defaultBody };
+      const response = responses[`${method} ${path.split("?")[0]}`] ?? { status: 200, body: defaultBody };
       return typeof response === "function" ? response() : response;
     }, timing);
     return { ...result, calls: [...calls] };

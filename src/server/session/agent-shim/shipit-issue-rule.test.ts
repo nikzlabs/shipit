@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { makeRunner, type MockResponse } from "./shim-test-helpers.js";
+import { captureShim, type MockResponse } from "./shim-test-helpers.js";
 
 const DESTINATIONS: Record<string, MockResponse> = {
   "GET /agent-ops/issue/trackers": {
@@ -17,9 +17,12 @@ const DESTINATIONS: Record<string, MockResponse> = {
 };
 
 async function run(argv: string[], responses: Record<string, MockResponse> = {}) {
-  const { calls, ...result } = await makeRunner().run(argv, { ...DESTINATIONS, ...responses });
-  const posts = calls.filter((call) => call.method === "POST");
-  return { ...result, calls: posts.map((call) => ({ path: call.path, body: call.body })) };
+  const calls: { path: string; body: unknown }[] = [];
+  const result = await captureShim(argv, async (method, callPath, body) => {
+    if (method === "POST") calls.push({ path: callPath, body });
+    return { ...DESTINATIONS, ...responses }[`${method} ${callPath}`] ?? { status: 200, body: {} };
+  });
+  return { ...result, calls };
 }
 
 describe("shipit issue attach / detach", () => {

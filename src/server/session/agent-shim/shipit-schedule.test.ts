@@ -2,9 +2,17 @@ import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { makeRunner } from "./shim-test-helpers.js";
+import { captureShim, type MockResponse, type RecordedCall } from "./shim-test-helpers.js";
 
-const { run } = makeRunner();
+// Matches the whole path, so a query that a test does not name gets the empty default.
+async function run(argv: string[], responses: Record<string, MockResponse> = {}) {
+  const calls: RecordedCall[] = [];
+  const result = await captureShim(argv, async (method, callPath, body) => {
+    calls.push({ method, path: callPath, body });
+    return responses[`${method} ${callPath}`] ?? { status: 200, body: {} };
+  });
+  return { ...result, calls };
+}
 
 const ENTRY = {
   id: "sched-1",
