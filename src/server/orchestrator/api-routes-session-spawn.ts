@@ -19,7 +19,6 @@ import {
   listSpawnedChildren,
   getSpawnedChild,
   sendChildMessage,
-  ResolvedChildMessageError,
   waitForChildIdle,
   registerMergeWatch,
   armFollowupNote,
@@ -514,16 +513,6 @@ export async function registerSessionSpawnRoutes(
         );
         return result;
       } catch (err) {
-        if (err instanceof ResolvedChildMessageError) {
-          reply.code(409).send({
-            error: err.message,
-            sessionId: err.child.id,
-            title: err.child.title,
-            reason: "resolved",
-            delivered: false,
-          });
-          return;
-        }
         if (err instanceof ServiceError) {
           reply.code(err.statusCode).send({ error: err.message });
           return;

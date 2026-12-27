@@ -4,10 +4,10 @@ import type { ApiDeps } from "./api-routes.js";
 import { emitChatCard, persistCardTransition } from "./chat-card-persistence.js";
 import type { SessionInfo, SessionMessageProposalCard } from "../shared/types.js";
 import { validateSessionMessageProposal } from "../shared/session-message-proposal-validation.js";
-import { deliverSessionMessage, isChildResolved, ServiceError } from "./services/index.js";
+import { deliverSessionMessage, ServiceError } from "./services/index.js";
 import { asQuotedData } from "./services/repo-session-outcome-notice.js";
 import { getErrorMessage } from "./validation.js";
-import type { SessionRunnerInterface, SessionRunnerRegistry } from "./session-runner.js";
+import type { SessionRunnerInterface } from "./session-runner.js";
 import type { SessionManager } from "./sessions.js";
 import { runnerForContainerCall } from "./restart-turn-reattach.js";
 
@@ -24,7 +24,6 @@ import { runnerForContainerCall } from "./restart-turn-reattach.js";
 
 interface TargetChecks {
   sessionManager: SessionManager;
-  runnerRegistry: Pick<SessionRunnerRegistry, "get">;
   isRepoTrusted: (remoteUrl: string) => boolean;
   /** The user's click: a child the proposer could message by now is still theirs to send to. */
   atDelivery: boolean;
@@ -32,7 +31,7 @@ interface TargetChecks {
 
 /** Refuse at CALL time, so a bad address fails back to the agent (req 8). */
 function resolveTarget(
-  { sessionManager, runnerRegistry, isRepoTrusted, atDelivery }: TargetChecks,
+  { sessionManager, isRepoTrusted, atDelivery }: TargetChecks,
   proposingSessionId: string,
   targetSessionId: string,
 ): { session: SessionInfo } | { error: string; code: number } {
@@ -54,10 +53,9 @@ function resolveTarget(
         "That is this session. A message to yourself is your own next turn, not a proposal.",
     };
   }
-  // A resolved child refuses `shipit session message` (docs/233-child-session-report req 1),
-  // so the card is the parent's only way to reach it (req 9).
-  if (target.parentSessionId === proposingSessionId && !atDelivery
-    && !isChildResolved(sessionManager, runnerRegistry, target)) {
+  // `shipit session message` reaches every non-archived own child (req 9). Skipped at the
+  // click, so a card proposed before that rule still delivers.
+  if (target.parentSessionId === proposingSessionId && !atDelivery) {
     return {
       code: 400,
       error:
@@ -118,7 +116,6 @@ function resolveTarget(
 function targetChecks(deps: ApiDeps, atDelivery: boolean): TargetChecks {
   return {
     sessionManager: deps.sessionManager,
-    runnerRegistry: deps.runnerRegistry,
     isRepoTrusted: (url) => deps.repoStore.isTrusted(url),
     atDelivery,
   };

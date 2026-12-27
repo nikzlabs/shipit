@@ -39,18 +39,6 @@ import type { InboxTold, SessionInbox } from "./session-inbox.js";
 import type { PersistedMessage } from "../chat-history.js";
 import { getErrorMessage } from "../../shared/utils.js";
 
-export class ResolvedChildMessageError extends ServiceError {
-  constructor(public readonly child: SessionInfo) {
-    super(
-      409,
-      `${child.title} is resolved; no message, card, or wake turn was sent. `
-        + "Its pull request merged or closed after its last turn. To give it more work, propose the "
-        + "message with the `propose_session_message` tool: the user's click puts it in the child's inbox "
-        + "and ShipIt wakes the child to read it.",
-    );
-  }
-}
-
 /** A watch on a resolved child that has nothing left to report would stay armed until disarmed by hand. */
 export class ResolvedChildWatchError extends ServiceError {
   constructor(public readonly child: SessionInfo, lastPr: SessionMergeWatch["reportedPr"], told: boolean) {
@@ -59,13 +47,13 @@ export class ResolvedChildWatchError extends ServiceError {
     super(
       409,
       `${child.title} is resolved; no watch was armed. ${ended}, so there is nothing to watch. `
-        + "To give it more work, propose the message with the "
-        + "`propose_session_message` tool; once the child is working again, arm the watch then.",
+        + "To give it more work, send it with `shipit session message`; "
+        + "once the child is working again, arm the watch then.",
     );
   }
 }
 
-/** docs/233-child-session-report req 1 — the rule a direct parent message is refused on. */
+/** The resolved state of a child, for `shipit session view` and the merge watch (docs/196-session-notify-on-merge req 5). */
 export function isChildResolved(
   sessionManager: SessionManager,
   runnerRegistry: Pick<SessionRunnerRegistry, "get">,
@@ -105,7 +93,7 @@ function hasVisibleDirectChildren(sessionManager: SessionManager, sessionId: str
 /**
  * Does this child still hold a slot against the per-parent cap?
  *
- * `isSessionDone` also decides whether a child message is refused; only its inputs differ here.
+ * `isSessionDone` also decides `isChildResolved`; only its inputs differ here.
  * `agentBusy` is what the idle enforcer refuses to reclaim; here a non-empty queue also counts.
  * The walk recurses on liveness, unlike `hasVisibleDirectChildren`: finished
  * grandchildren must not hold a merged coordinator's slot.
@@ -746,17 +734,15 @@ export async function sendChildMessage(
   childSessionId: string,
   text: string,
 ): Promise<SendChildMessageResult> {
-  const { sessionManager, runnerRegistry } = deps;
+  const { sessionManager } = deps;
   const trimmed = text?.trim();
   if (!trimmed) throw new ServiceError(400, "Message text is required");
   if (trimmed.length > 50_000) {
     throw new ServiceError(400, "Message text exceeds 50,000 characters");
   }
   const child = assertChildOfParent(sessionManager, parentSessionId, childSessionId);
-  if (isChildResolved(sessionManager, runnerRegistry, child)) {
-    throw new ResolvedChildMessageError(child);
-  }
-  if (child.archived) {
+  // A resolved child is reached too (docs/233-child-session-report req 1): its inbox starts it.
+  if (child.archived || child.userArchived) {
     throw new ServiceError(400, "Child session is archived");
   }
 

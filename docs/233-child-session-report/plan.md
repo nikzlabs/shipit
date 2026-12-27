@@ -71,13 +71,15 @@ report is stored all the same, and the inbox tries again.
 ## Direct parent-to-child messages
 
 `shipit session message <id>` remains parent-to-direct-child only. It uses
-`assertChildOfParent` and rejects unrelated or sibling ids. The shared
-resolved-session classifier also blocks messages to a resolved child before a
-runner, card, or inbox message is created. A later started turn can reactivate the
-child and make it eligible again. The refusal names the way to bring that turn about: a
-`propose_session_message` card, which accepts a resolved own child and which only
-the user's click delivers to the child's inbox (docs/314-session-message-proposal). `shipit session
-view` marks such a child `resolved`.
+`assertChildOfParent` and rejects unrelated or sibling ids, and refuses an
+archived child (`archived` or `userArchived`). A resolved child is NOT refused
+(req 1, req 5; decided 2026-12-27): the message goes to its inbox, and
+`SessionInbox` starts the child through `wakeSessionWithTurn`, which boots a
+container that the done-session stop shut down. `shipit session view` still
+marks such a child `resolved`, as information. Before 2026-12-27 a resolved
+child refused the message with `ResolvedChildMessageError`, and a
+`propose_session_message` card was the parent's only way to reach it
+(nikzlabs/shipit#3316); that error is gone.
 
 `src/server/shared/session-resolution.ts` remains the sole implementation of
 the resolved-session rules used by server and client consumers. It combines PR
@@ -101,8 +103,8 @@ session.
 | `src/server/session/agent-shim/shipit-session.ts` | Rejects cohort/sibling targets and formats report results |
 | `src/server/session/agent-shim/shipit.ts` | CLI help and coordination guidance |
 | `src/server/orchestrator/api-routes-session-spawn.ts` | Container-accessible cohort-read and parent-report routes |
-| `src/server/orchestrator/services/child-sessions.ts` | Parent-to-direct-child authorization and resolved-child gate |
-| `src/server/shared/session-resolution.ts` | Sole client/server resolved-session classifier for direct child eligibility and grouping |
+| `src/server/orchestrator/services/child-sessions.ts` | Parent-to-direct-child authorization and archived-child gate |
+| `src/server/shared/session-resolution.ts` | Sole client/server resolved-session classifier for grouping, `view` and the merge watch |
 | `src/server/orchestrator/turn-executor.ts` | Advances activity when any user or system continuation starts |
 | `src/server/orchestrator/services/session-inbox.ts` | Stores the message and tells the recipient's agent (docs/328-session-message-inbox) |
 | `src/server/orchestrator/chat-history.ts` | Persisted report-card field |
@@ -117,4 +119,6 @@ session.
 - Shim tests prove `--cohort`, sibling ids, and arbitrary targets fail before a
   broker call.
 - Existing tests retain parent report persistence, validation, rate limiting,
-  and direct resolved-child message coverage.
+  and delivery to a resolved child (`child-sessions-message-target.test.ts`,
+  `propose-session-message-deliver.test.ts`, and the stopped-container start in
+  `session-inbox.test.ts`).

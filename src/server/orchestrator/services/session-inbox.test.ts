@@ -441,6 +441,16 @@ describe("SessionInbox (docs/328-session-message-inbox)", () => {
     expect(await nextRun(1)).toContain(buildInboxNotice(1));
   });
 
+  // docs/233-child-session-report req 1 — a parent's message wakes a child that is done.
+  it("starts a session whose pull request merged and whose container was stopped", async () => {
+    sessionManager.markMerged("parent");
+    const stopped = makeInbox({ containerManager: { get: () => ({ status: "stopped" }) } as never });
+    const PARENT = { sessionId: "coordinator", sessionTitle: "Coordinator", relation: "parent" as const };
+
+    expect((await stopped.post(parent(), { origin: PARENT, body: "start the second PR" })).told).toBe("started");
+    expect(await nextRun(1)).toContain(buildInboxNotice(1));
+  });
+
   it("tells the agent while its question waits, and the question still holds other turns (docs/322 req 2)", async () => {
     sessionManager.setAwaitingAnswer("parent", true);
 

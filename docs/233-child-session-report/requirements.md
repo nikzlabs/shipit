@@ -18,8 +18,9 @@ both a sender and a recipient, so one finding could cause a message storm.
 
 ## Requirements
 
-1. A resolved child session must not receive a direct parent message or wake
-   turn.
+1. A direct parent message reaches every direct child that is not archived,
+   also a resolved one (its PR merged or closed after its last turn). A message
+   to a child whose container was stopped starts it.
 
 2. Delivery eligibility must be evaluated by the server at delivery time. A
    sender cannot override a recipient's lifecycle state.
@@ -31,15 +32,13 @@ both a sender and a recipient, so one finding could cause a message storm.
 4. A child session must not send a report or message to a sibling. A child
    report can reach only the session that directly spawned it.
 
-5. When a parent sends a direct message to a child, the shared resolved-session
-   classification controls eligibility. A later turn that makes the child active
-   makes it eligible again.
+5. When a parent sends a direct message to a child, archiving alone controls
+   eligibility; the shared resolved-session classification does not.
 
-6. When direct parent-to-child delivery is blocked because the child is
-   resolved, the child must receive no message, card, or wake turn.
+6. Withdrawn 2026-12-27: direct delivery is no longer blocked for a resolved
+   child (req 1).
 
-7. A blocked direct-message response must name the child and state that it
-   received no message or wake turn.
+7. Withdrawn 2026-12-27, with req 6.
 
 8. Every valid `fyi`, `warn`, and `blocker` child report must persist a card in
    the parent's transcript and go to the parent's inbox
@@ -59,7 +58,7 @@ both a sender and a recipient, so one finding could cause a message storm.
 11. Tests must prove that the CLI and server reject sibling/cohort targets before
     they create a card, runner, queue entry, or wake turn. Tests must also cover
     valid child-to-parent delivery, all severities, direct parent-to-child
-    resolved-session behavior, and sender-visible errors.
+    delivery to a resolved child, and sender-visible errors.
 
 12. A child session must not be able to see its siblings: the session topology
     shown to an agent must not list them or expose their work. Parallel children
@@ -120,3 +119,11 @@ _None._
   `shipit session whoami`? Chosen: no. The user compares prompts and models in
   parallel child sessions, and sibling visibility pollutes those results. The
   parent gives scope limits in each spawn prompt instead (req 12).
+- 2026-12-27 — Should a resolved child still refuse a direct parent message?
+  Chosen by the owner (relayed by an Ops session): no. A parent's
+  `shipit session message` reaches every direct child that is not archived. A
+  child with several PRs often merges one and goes idle without arming its own
+  merge watch, and a child can finish its task when the work should continue
+  later; in both cases the only route was a card the user had to click. This
+  rewrites req 1 and req 5 and withdraws req 6 and req 7. The merge watch keeps
+  its own resolved-child rule (docs/196-session-notify-on-merge req 5).

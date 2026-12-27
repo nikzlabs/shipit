@@ -40,8 +40,6 @@ export {
   getSpawnedChild,
   sendChildMessage,
   deliverSessionMessage,
-  isChildResolved,
-  ResolvedChildMessageError,
   waitForChildIdle,
   registerMergeWatch,
 } from "./child-sessions.js";
