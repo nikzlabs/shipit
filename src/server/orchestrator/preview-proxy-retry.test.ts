@@ -24,9 +24,12 @@ async function startProxy(
     containerIp?: string;
     connectRetryMs?: number;
     webrtcRelay?: Parameters<typeof registerPreviewProxy>[1]["webrtcRelay"];
+    beforeProxy?: (rawRes: http.ServerResponse) => Promise<void>;
   } = {},
 ): Promise<string> {
   const app: FastifyInstance = Fastify();
+  const { beforeProxy } = opts;
+  if (beforeProxy) app.addHook("onRequest", async (_request, reply) => beforeProxy(reply.raw));
   registerPreviewProxy(app, {
     containerManager: {
       get: () => ({ containerIp: opts.containerIp ?? "127.0.0.1" }),
@@ -170,6 +173,33 @@ describe("preview proxy — a dev server that dies during a response", () => {
     await expect(previewRequest(await startProxy({ connectRetryMs: 0 }), port, { accept: "*/*" }))
       .rejects.toThrow("aborted");
   });
+});
+
+describe("preview proxy — a browser that leaves before the dev server answers", () => {
+  // The API guard looks the caller up before the proxy runs, so the proxy can miss the "close" event.
+  it.each(["text/javascript", "text/html"])("drops a %s response when the browser left before the proxy ran", async (type) => {
+    let dropped: () => void;
+    const upstreamDropped = new Promise<void>((resolve) => { dropped = resolve; });
+    const port = await listen((_req, res) => {
+      res.on("close", () => { dropped(); });
+      res.writeHead(200, { "Content-Type": type });
+      res.write("never ends");
+    });
+    let leave = (): void => undefined;
+    const base = await startProxy({
+      beforeProxy: (rawRes) => new Promise<void>((resolve) => {
+        rawRes.on("close", () => { resolve(); });
+        leave();
+      }),
+    });
+
+    const req = http.request(base, { headers: { host: `${SESSION}--${port}.localhost` } });
+    req.on("error", () => undefined);
+    leave = () => { req.destroy(); };
+    req.end();
+
+    await upstreamDropped;
+  }, 3_000);
 });
 
 describe("preview proxy — connect retry", () => {

@@ -371,6 +371,12 @@ function proxyHttpAttempt(
       headers: fwdHeaders,
     },
     (proxyRes) => {
+      // The browser can leave before the "close" listener is attached, and `pipeline` throws on a destroyed target.
+      if (rawRes.destroyed) {
+        proxyRes.destroy();
+        return;
+      }
+
       const ct = proxyRes.headers["content-type"] || "";
       const isHtml = method === "GET" && ct.includes("text/html");
 
@@ -637,6 +643,11 @@ function proxyWebSocket(
   });
 
   proxyReq.on("response", (proxyRes) => {
+    // `pipeline` throws on a destroyed target, and "close" comes later than `destroyed`.
+    if (socket.destroyed) {
+      end();
+      return;
+    }
     settled = true;
     // A refusal is a failed upgrade, even though the service answered.
     onError?.(`upgrade refused: ${proxyRes.statusCode} ${proxyRes.statusMessage}`);
