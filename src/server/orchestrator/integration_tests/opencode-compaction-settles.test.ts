@@ -13,21 +13,13 @@ import { executeAgentTurn } from "../turn-executor.js";
 import type { AgentId } from "../../shared/types.js";
 import { GitManager } from "../../shared/git.js";
 import { OpencodeAdapter } from "../../session/agents/opencode/adapter.js";
+import { waitFor } from "./test-helpers.js";
 
 // No pid, so killProcessTree never signals a real process for it.
 class FakeServer extends EventEmitter {
   stdout = new EventEmitter();
   stderr = new EventEmitter();
   kill = vi.fn(() => true);
-}
-
-async function waitFor(fn: () => boolean, label: string, timeoutMs = 5000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fn()) return;
-    await new Promise((r) => setTimeout(r, 5));
-  }
-  throw new Error(`Timed out waiting for ${label}`);
 }
 
 function makeListenerDeps(): SystemTurnDeps["listenerDeps"] {

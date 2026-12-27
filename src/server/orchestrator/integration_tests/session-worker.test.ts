@@ -8,6 +8,7 @@ import { SessionWorker } from "../../session/session-worker.js";
 import { ContainerSessionRunner } from "../container-session-runner.js";
 import { readCredential } from "../../shared/held-credentials.js";
 import type { AgentProcess, AgentProcessEvents, AgentId, AgentRunParams, PermissionMode } from "../../shared/types.js";
+import { waitFor } from "./test-helpers.js";
 
 class FakeWorkerAgent extends EventEmitter<AgentProcessEvents> implements AgentProcess {
   readonly agentId: AgentId = "claude";
@@ -56,24 +57,35 @@ class FakeSteeringWorkerAgent extends FakeWorkerAgent {
   }
 }
 
-async function waitFor(
-  fn: () => boolean | Promise<boolean>,
-  timeoutMs = 3000,
-  label = "condition",
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (await fn()) return;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  throw new Error(`waitFor(${label}) timed out after ${timeoutMs}ms`);
-}
-
 async function startAgent(runner: ContainerSessionRunner, agentId: AgentId, params: AgentRunParams) {
   const proxy = runner.createAgent(agentId);
   proxy.run(params);
   await proxy.submissionSettled();
   return proxy;
+}
+
+async function postAgentStart(worker: SessionWorker, runToken?: string): Promise<void> {
+  await worker.getApp().inject({
+    method: "POST",
+    url: "/agent/start",
+    payload: { agentId: "claude", params: { prompt: "Work" }, runToken },
+  });
+}
+
+function makeRunner(sessionId: string, workerUrl: string, defaultAgentId: AgentId = "claude"): ContainerSessionRunner {
+  return new ContainerSessionRunner({ sessionId, sessionDir: "/tmp/test", defaultAgentId, workerUrl });
+}
+
+async function attachedRunner(
+  sessionId: string,
+  workerUrl: string,
+  defaultAgentId?: AgentId,
+): Promise<ContainerSessionRunner> {
+  const runner = makeRunner(sessionId, workerUrl, defaultAgentId);
+  runner.attachViewer();
+  // Allow the SSE connection to open.
+  await new Promise((r) => setTimeout(r, 200));
+  return runner;
 }
 
 describe("Integration: Session Worker IPC", () => {
@@ -105,6 +117,13 @@ describe("Integration: Session Worker IPC", () => {
     await new Promise((r) => setTimeout(r, 50));
   });
 
+  const requestPermission = (filePath: string, toolUseId: string) =>
+    fetch(`${workerUrl}/agent-ops/permission/request`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ toolName: "Write", input: { file_path: filePath }, toolUseId }),
+    });
+
   it("worker responds to health check", async () => {
     const res = await worker.getApp().inject({ method: "GET", url: "/health" });
     expect(res.statusCode).toBe(200);
@@ -132,11 +151,7 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("rejects starting a second agent while one is running", async () => {
-    await worker.getApp().inject({
-      method: "POST",
-      url: "/agent/start",
-      payload: { agentId: "claude", params: { prompt: "First" } },
-    });
+    await postAgentStart(worker);
 
     const res = await worker.getApp().inject({
       method: "POST",
@@ -149,11 +164,7 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("interrupts a running agent", async () => {
-    await worker.getApp().inject({
-      method: "POST",
-      url: "/agent/start",
-      payload: { agentId: "claude", params: { prompt: "Work" } },
-    });
+    await postAgentStart(worker);
 
     const res = await worker.getApp().inject({
       method: "POST",
@@ -165,11 +176,7 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("kills a running agent", async () => {
-    await worker.getApp().inject({
-      method: "POST",
-      url: "/agent/start",
-      payload: { agentId: "claude", params: { prompt: "Work" } },
-    });
+    await postAgentStart(worker);
 
     const res = await worker.getApp().inject({
       method: "POST",
@@ -184,23 +191,15 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("a kill naming a retired spawn's runToken does NOT kill the newer resident", async () => {
-    await worker.getApp().inject({
-      method: "POST",
-      url: "/agent/start",
-      payload: { agentId: "claude", params: { prompt: "First" }, runToken: "tok-old" },
-    });
+    await postAgentStart(worker, "tok-old");
     const agentA = lastAgent;
     agentA.emit("done", 0);
     await waitFor(async () => {
       const status = await worker.getApp().inject({ method: "GET", url: "/agent/status" });
       return status.json().running === false;
-    }, 3000, "slot freed after A's exit");
+    }, "slot freed after A's exit", 3000);
 
-    await worker.getApp().inject({
-      method: "POST",
-      url: "/agent/start",
-      payload: { agentId: "claude", params: { prompt: "Second" }, runToken: "tok-new" },
-    });
+    await postAgentStart(worker, "tok-new");
     const agentB = lastAgent;
     expect(agentB).not.toBe(agentA);
 
@@ -218,11 +217,7 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("a kill naming the resident spawn's own runToken still kills it", async () => {
-    await worker.getApp().inject({
-      method: "POST",
-      url: "/agent/start",
-      payload: { agentId: "claude", params: { prompt: "Work" }, runToken: "tok-A" },
-    });
+    await postAgentStart(worker, "tok-A");
 
     const res = await worker.getApp().inject({
       method: "POST",
@@ -238,11 +233,7 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("a kill naming a runToken no-ops when the resident spawn has none", async () => {
-    await worker.getApp().inject({
-      method: "POST",
-      url: "/agent/start",
-      payload: { agentId: "claude", params: { prompt: "Work" } },
-    });
+    await postAgentStart(worker);
 
     const res = await worker.getApp().inject({
       method: "POST",
@@ -264,11 +255,7 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("writes to agent stdin", async () => {
-    await worker.getApp().inject({
-      method: "POST",
-      url: "/agent/start",
-      payload: { agentId: "claude", params: { prompt: "Work" } },
-    });
+    await postAgentStart(worker);
 
     const res = await worker.getApp().inject({
       method: "POST",
@@ -291,11 +278,7 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("rejects /agent/message with a non-string text", async () => {
-    await worker.getApp().inject({
-      method: "POST",
-      url: "/agent/start",
-      payload: { agentId: "claude", params: { prompt: "Work" } },
-    });
+    await postAgentStart(worker);
 
     const res = await worker.getApp().inject({
       method: "POST",
@@ -308,11 +291,7 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("rejects /agent/message with empty text", async () => {
-    await worker.getApp().inject({
-      method: "POST",
-      url: "/agent/start",
-      payload: { agentId: "claude", params: { prompt: "Work" } },
-    });
+    await postAgentStart(worker);
 
     const res = await worker.getApp().inject({
       method: "POST",
@@ -325,11 +304,7 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("forwards /agent/message to agent.sendUserMessage on the happy path", async () => {
-    await worker.getApp().inject({
-      method: "POST",
-      url: "/agent/start",
-      payload: { agentId: "claude", params: { prompt: "Work" } },
-    });
+    await postAgentStart(worker);
 
     const res = await worker.getApp().inject({
       method: "POST",
@@ -352,11 +327,7 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("returns 400 on /agent/permission-mode when the agent lacks setPermissionMode", async () => {
-    await worker.getApp().inject({
-      method: "POST",
-      url: "/agent/start",
-      payload: { agentId: "claude", params: { prompt: "Work" } },
-    });
+    await postAgentStart(worker);
 
     const res = await worker.getApp().inject({
       method: "POST",
@@ -368,17 +339,7 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("streams agent events via SSE to proxy agent on ContainerSessionRunner", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-session",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-
-    runner.attachViewer();
-
-    // Allow the SSE connection to open.
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-session", workerUrl);
 
     const proxy = await startAgent(runner, "claude", {
       prompt: "Write a test",
@@ -430,14 +391,7 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("injects an AskUserQuestion tool_use into the event stream on POST /agent-ops/ask/submit", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-ask",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "codex",
-      workerUrl,
-    });
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-ask", workerUrl, "codex");
 
     const proxy = await startAgent(runner, "codex", {
       prompt: "Decide something",
@@ -497,14 +451,7 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("round-trips a permission request: open returns a requestId, await holds, then resolves (docs/193, Thread B)", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-perm",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "codex",
-      workerUrl,
-    });
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-perm", workerUrl, "codex");
 
     // The fake reports itself as Claude, which asks for no approval in Auto mode (docs/193-sensitive-file-permission req 9).
     const proxy = await startAgent(runner, "codex", { prompt: "edit .npmrc", cwd: "/workspace", permissionMode: "guarded" });
@@ -521,11 +468,7 @@ describe("Integration: Session Worker IPC", () => {
       });
     });
 
-    const openRes = await fetch(`${workerUrl}/agent-ops/permission/request`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ toolName: "Write", input: { file_path: ".npmrc" }, toolUseId: "tu-1" }),
-    });
+    const openRes = await requestPermission(".npmrc", "tu-1");
     expect(openRes.status).toBe(200);
     const opened = (await openRes.json()) as { requestId?: string };
     expect(opened.requestId).toBeTruthy();
@@ -557,14 +500,7 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("marks the request of a background subagent's call, and leaves the main agent's unmarked (docs/193 req 3)", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-perm-subagent",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "codex",
-      workerUrl,
-    });
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-perm-subagent", workerUrl, "codex");
 
     const proxy = await startAgent(runner, "codex", { prompt: "write", cwd: "/workspace", permissionMode: "guarded" });
     const requests: { toolName?: string; subagent?: string }[] = [];
@@ -579,41 +515,26 @@ describe("Integration: Session Worker IPC", () => {
     lastAgent.emit("event", { type: "agent_assistant", content: use("main-write", "Write") });
 
     for (const toolUseId of ["sub-write", "main-write"]) {
-      const res = await fetch(`${workerUrl}/agent-ops/permission/request`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ toolName: "Write", input: { file_path: `link/${toolUseId}.txt` }, toolUseId }),
-      });
+      const res = await requestPermission(`link/${toolUseId}.txt`, toolUseId);
       expect(res.status).toBe(200);
     }
 
-    await waitFor(() => requests.length === 2, 3000, "both permission requests");
+    await waitFor(() => requests.length === 2, "both permission requests", 3000);
     expect(requests.map((r) => r.subagent)).toEqual(["background", undefined]);
 
     // The request can reach the worker before the stream shows its call.
-    const early = fetch(`${workerUrl}/agent-ops/permission/request`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ toolName: "Write", input: { file_path: "link/early.txt" }, toolUseId: "sub-early" }),
-    });
+    const early = requestPermission("link/early.txt", "sub-early");
     await new Promise((r) => setTimeout(r, 30));
     lastAgent.emit("event", { type: "agent_assistant", content: use("sub-early", "Write"), parentToolUseId: "agent-1" });
     expect((await early).status).toBe(200);
-    await waitFor(() => requests.length === 3, 3000, "the early permission request");
+    await waitFor(() => requests.length === 3, "the early permission request", 3000);
     expect(requests[2]!.subagent).toBe("background");
 
     runner.dispose();
   });
 
   it("a duplicated permission open re-attaches to one card (idempotent on toolUseId, Thread B)", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-perm-idem",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "codex",
-      workerUrl,
-    });
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-perm-idem", workerUrl, "codex");
 
     const proxy = await startAgent(runner, "codex", { prompt: "edit .npmrc", cwd: "/workspace", permissionMode: "guarded" });
 
@@ -623,11 +544,7 @@ describe("Integration: Session Worker IPC", () => {
     });
 
     const open = async (): Promise<{ requestId?: string }> => {
-      const r = await fetch(`${workerUrl}/agent-ops/permission/request`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ toolName: "Write", input: { file_path: ".npmrc" }, toolUseId: "same-tu" }),
-      });
+      const r = await requestPermission(".npmrc", "same-tu");
       return (await r.json()) as { requestId?: string };
     };
 
@@ -643,14 +560,7 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("allows a request of Claude in Auto mode at once, with no card, asks again in the mode the CLI reports, and allows a waiting card when Auto applies (docs/193-sensitive-file-permission req 9)", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-perm-auto",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-perm-auto", workerUrl);
 
     const proxy = await startAgent(runner, "claude", { prompt: "edit .claude/skills/x/SKILL.md", cwd: "/workspace" });
     let cards = 0;
@@ -659,11 +569,7 @@ describe("Integration: Session Worker IPC", () => {
     });
 
     const open = async (toolUseId: string): Promise<{ requestId?: string; behavior?: string }> => {
-      const r = await fetch(`${workerUrl}/agent-ops/permission/request`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ toolName: "Write", input: { file_path: ".claude/skills/x/SKILL.md" }, toolUseId }),
-      });
+      const r = await requestPermission(".claude/skills/x/SKILL.md", toolUseId);
       return (await r.json()) as { requestId?: string; behavior?: string };
     };
     const init = (permissionMode: string) =>
@@ -674,7 +580,7 @@ describe("Integration: Session Worker IPC", () => {
     init("plan");
     const inPlan = await open("plan-1");
     expect(inPlan.requestId).toBeTruthy();
-    await waitFor(() => cards === 1, 3000, "the plan-mode card");
+    await waitFor(() => cards === 1, "the plan-mode card", 3000);
 
     init("default");
     const waited = await fetch(`${workerUrl}/agent-ops/permission/await`, {
@@ -701,14 +607,7 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("opens no card for a request whose agent is killed while the endpoint waits for its call (docs/193)", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-perm-kill",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-perm-kill", workerUrl);
 
     const proxy = await startAgent(runner, "claude", { prompt: "write", cwd: "/workspace", permissionMode: "guarded" });
     let cards = 0;
@@ -717,11 +616,7 @@ describe("Integration: Session Worker IPC", () => {
     });
 
     // The stream never shows this call, so the endpoint waits for it.
-    const waiting = fetch(`${workerUrl}/agent-ops/permission/request`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ toolName: "Write", input: { file_path: "link/f.txt" }, toolUseId: "killed-1" }),
-    });
+    const waiting = requestPermission("link/f.txt", "killed-1");
     await new Promise((r) => setTimeout(r, 30));
     const killed = await fetch(`${workerUrl}/agent/kill`, { method: "POST" });
     expect(await killed.json()).toEqual({ killed: true });
@@ -758,15 +653,7 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("streams agent done event via SSE", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-done",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-done", workerUrl);
 
     const proxy = await startAgent(runner, "claude", {
       prompt: "Done test",
@@ -786,15 +673,7 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("streams agent error event via SSE", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-error",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-error", workerUrl);
 
     const proxy = await startAgent(runner, "claude", {
       prompt: "Error test",
@@ -814,15 +693,7 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("streams agent log events via SSE", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-log",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-log", workerUrl);
 
     const proxy = await startAgent(runner, "claude", {
       prompt: "Log test",
@@ -843,12 +714,7 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("implements SessionRunnerInterface state management", () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-state",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
+    const runner = makeRunner("test-state", workerUrl);
 
     expect(runner.running).toBe(false);
     runner.running = true;
@@ -894,12 +760,7 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("emits 'disposed' event on dispose", () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-dispose",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
+    const runner = makeRunner("test-dispose", workerUrl);
 
     let disposed = false;
     runner.on("disposed", () => { disposed = true; });
@@ -909,15 +770,7 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("interrupts agent on worker via ContainerSessionRunner", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-interrupt",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-interrupt", workerUrl);
 
     await startAgent(runner, "claude", {
       prompt: "Interrupt me",
@@ -931,15 +784,7 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("writes stdin to agent on worker via ContainerSessionRunner", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-stdin",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-stdin", workerUrl);
 
     await startAgent(runner, "claude", {
       prompt: "Ask me",
@@ -953,15 +798,7 @@ describe("Integration: Session Worker IPC", () => {
   });
 
   it("clears agent reference after done event", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-cleanup",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-cleanup", workerUrl);
 
     await startAgent(runner, "claude", {
       prompt: "Quick job",
@@ -981,7 +818,7 @@ describe("Integration: Session Worker IPC", () => {
     await waitFor(() => {
       void worker.getApp().inject({ method: "GET", url: "/agent/status" });
       return true;
-    }, 1000, "agent cleared");
+    }, "agent cleared", 1000);
 
     const after = await worker.getApp().inject({ method: "GET", url: "/agent/status" });
     expect(after.json().running).toBe(false);
@@ -1062,14 +899,6 @@ describe("Integration: Session Worker permission-mode mapping", () => {
   let worker: SessionWorker;
   let lastAgent: FakeSteeringWorkerAgent;
 
-  async function startAgent(): Promise<void> {
-    await worker.getApp().inject({
-      method: "POST",
-      url: "/agent/start",
-      payload: { agentId: "claude", params: { prompt: "Work" } },
-    });
-  }
-
   beforeEach(async () => {
     lastAgent = null as unknown as FakeSteeringWorkerAgent;
     worker = new SessionWorker({
@@ -1089,7 +918,7 @@ describe("Integration: Session Worker permission-mode mapping", () => {
   });
 
   it("returns 400 for a mode outside the allowed set", async () => {
-    await startAgent();
+    await postAgentStart(worker);
     const res = await worker.getApp().inject({
       method: "POST",
       url: "/agent/permission-mode",
@@ -1101,7 +930,7 @@ describe("Integration: Session Worker permission-mode mapping", () => {
   });
 
   it("returns 400 for a non-string, non-null mode", async () => {
-    await startAgent();
+    await postAgentStart(worker);
     const res = await worker.getApp().inject({
       method: "POST",
       url: "/agent/permission-mode",
@@ -1115,7 +944,7 @@ describe("Integration: Session Worker permission-mode mapping", () => {
   it.each(["plan", "guarded", "auto"] as const)(
     "maps the %s mode through to setPermissionMode",
     async (mode) => {
-      await startAgent();
+      await postAgentStart(worker);
       const res = await worker.getApp().inject({
         method: "POST",
         url: "/agent/permission-mode",
@@ -1128,7 +957,7 @@ describe("Integration: Session Worker permission-mode mapping", () => {
   );
 
   it("maps a null mode to setPermissionMode(undefined) — the ShipIt 'auto' wire encoding", async () => {
-    await startAgent();
+    await postAgentStart(worker);
     const res = await worker.getApp().inject({
       method: "POST",
       url: "/agent/permission-mode",
@@ -1172,6 +1001,16 @@ describe("Integration: Session Worker install endpoint", () => {
     await new Promise((r) => setTimeout(r, 50));
   });
 
+  const install = (command: string) =>
+    installWorker.getApp().inject({ method: "POST", url: "/install", payload: { commands: [command] } });
+
+  const awaitInstallOk = () =>
+    waitFor(async () => {
+      const s = await installWorker.getApp().inject({ method: "GET", url: "/install/status" });
+      const body = s.json() as { running: boolean; lastResult: { ok: boolean } | null };
+      return !body.running && body.lastResult?.ok === true;
+    }, "install completed", 5_000);
+
   it("GET /install/status returns idle/no-result before any install runs", async () => {
     const res = await installWorker.getApp().inject({ method: "GET", url: "/install/status" });
     expect(res.statusCode).toBe(200);
@@ -1179,27 +1018,15 @@ describe("Integration: Session Worker install endpoint", () => {
   });
 
   it("POST /install records a successful result that /install/status surfaces", async () => {
-    const res = await installWorker.getApp().inject({
-      method: "POST",
-      url: "/install",
-      payload: { commands: ["true"] },
-    });
+    const res = await install("true");
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ started: true });
 
-    await waitFor(async () => {
-      const s = await installWorker.getApp().inject({ method: "GET", url: "/install/status" });
-      const body = s.json() as { running: boolean; lastResult: { ok: boolean } | null };
-      return !body.running && body.lastResult?.ok === true;
-    }, 3_000, "install completed");
+    await awaitInstallOk();
   });
 
   it("POST /install records a failure result with the failing command", async () => {
-    const res = await installWorker.getApp().inject({
-      method: "POST",
-      url: "/install",
-      payload: { commands: ["sh -c 'exit 7'"] },
-    });
+    const res = await install("sh -c 'exit 7'");
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ started: true });
 
@@ -1207,7 +1034,7 @@ describe("Integration: Session Worker install endpoint", () => {
       const s = await installWorker.getApp().inject({ method: "GET", url: "/install/status" });
       const body = s.json() as { running: boolean; lastResult: { ok: boolean; command?: string } | null };
       return !body.running && body.lastResult?.ok === false;
-    }, 3_000, "install failed");
+    }, "install failed", 3_000);
 
     const final = await installWorker.getApp().inject({ method: "GET", url: "/install/status" });
     const body = final.json() as { lastResult: { command?: string } };
@@ -1216,29 +1043,14 @@ describe("Integration: Session Worker install endpoint", () => {
 
   it("joins an in-flight install instead of failing the second caller", async () => {
     // Keep the first install running until the second POST.
-    await installWorker.getApp().inject({
-      method: "POST",
-      url: "/install",
-      payload: { commands: ["sleep 1"] },
-    });
-    const second = await installWorker.getApp().inject({
-      method: "POST",
-      url: "/install",
-      payload: { commands: ["sleep 1"] },
-    });
+    await install("sleep 1");
+    const second = await install("sleep 1");
     expect(second.statusCode).toBe(200);
     expect(second.json()).toEqual({ started: true, joined: true });
   });
 
   it("ContainerSessionRunner.runInstall is idempotent under concurrent callers", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-install-idempotent",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl: installWorkerUrl,
-    });
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-install-idempotent", installWorkerUrl);
 
     const statusEvents: string[] = [];
     runner.on("message", (msg) => {
@@ -1260,98 +1072,55 @@ describe("Integration: Session Worker install endpoint", () => {
   });
 
   it("plain install: a successful command writes the marker so a re-run skips", async () => {
-    const res = await installWorker.getApp().inject({
-      method: "POST",
-      url: "/install",
-      payload: { commands: ["true"] },
-    });
+    const res = await install("true");
     expect(res.statusCode).toBe(200);
 
-    await waitFor(async () => {
-      const s = await installWorker.getApp().inject({ method: "GET", url: "/install/status" });
-      const body = s.json() as { running: boolean; lastResult: { ok: boolean } | null };
-      return !body.running && body.lastResult?.ok === true;
-    }, 5_000, "plain install completed");
+    await awaitInstallOk();
 
     expect(fs.existsSync(path.join(installStateDir, ".install-done"))).toBe(true);
 
-    const second = await installWorker.getApp().inject({
-      method: "POST",
-      url: "/install",
-      payload: { commands: ["true"] },
-    });
+    const second = await install("true");
     expect(second.json()).toEqual({ skipped: true, reason: "marker" });
   });
 
   it("stamped marker: a changed install command re-runs instead of skipping", async () => {
-    await installWorker.getApp().inject({
-      method: "POST",
-      url: "/install",
-      payload: { commands: ["true"] },
-    });
-    await waitFor(async () => {
-      const s = await installWorker.getApp().inject({ method: "GET", url: "/install/status" });
-      const body = s.json() as { running: boolean; lastResult: { ok: boolean } | null };
-      return !body.running && body.lastResult?.ok === true;
-    }, 5_000, "first install completed");
+    await install("true");
+    await awaitInstallOk();
 
-    const second = await installWorker.getApp().inject({
-      method: "POST",
-      url: "/install",
-      payload: { commands: ["sh -c 'true'"] },
-    });
+    const second = await install("sh -c 'true'");
     expect(second.json()).toEqual({ started: true });
 
-    await waitFor(async () => {
-      const s = await installWorker.getApp().inject({ method: "GET", url: "/install/status" });
-      const body = s.json() as { running: boolean; lastResult: { ok: boolean } | null };
-      return !body.running && body.lastResult?.ok === true;
-    }, 5_000, "second install completed");
+    await awaitInstallOk();
   });
-
-  const awaitInstallOk = () =>
-    waitFor(async () => {
-      const s = await installWorker.getApp().inject({ method: "GET", url: "/install/status" });
-      const body = s.json() as { running: boolean; lastResult: { ok: boolean } | null };
-      return !body.running && body.lastResult?.ok === true;
-    }, 5_000, "install completed");
 
   it("distrusts a matching marker when a present-but-empty (non-overlay) dep dir contradicts it", async () => {
     const reinstall = "mkdir -p node_modules && : > node_modules/dep.js";
 
-    await installWorker.getApp().inject({ method: "POST", url: "/install", payload: { commands: ["true"] } });
+    await install("true");
     await awaitInstallOk();
     expect(fs.existsSync(path.join(installStateDir, ".install-done"))).toBe(true);
 
     fs.mkdirSync(path.join(installWorkspaceDir, "node_modules"));
 
-    const second = await installWorker.getApp().inject({
-      method: "POST",
-      url: "/install",
-      payload: { commands: [reinstall] },
-    });
+    const second = await install(reinstall);
     expect(second.json()).toEqual({ started: true });
     await awaitInstallOk();
     expect(fs.existsSync(path.join(installWorkspaceDir, "node_modules", "dep.js"))).toBe(true);
   });
 
   it("fails the reinstall when it leaves the contradicting dep dir empty", async () => {
-    await installWorker.getApp().inject({ method: "POST", url: "/install", payload: { commands: ["true"] } });
+    await install("true");
     await awaitInstallOk();
     fs.mkdirSync(path.join(installWorkspaceDir, "node_modules"));
 
-    const second = await installWorker.getApp().inject({
-      method: "POST",
-      url: "/install",
-      payload: { commands: ["true || true"] },
-    });
+    const second = await install("true || true");
     expect(second.json()).toEqual({ started: true });
 
     await waitFor(async () => {
       const s = await installWorker.getApp().inject({ method: "GET", url: "/install/status" });
       const body = s.json() as { running: boolean; lastResult: { ok: boolean } | null };
       return !body.running && body.lastResult?.ok === false;
-    }, 5_000, "install reported failure");
+    }, "install reported failure", 5_000);
 
     const status = await installWorker.getApp().inject({ method: "GET", url: "/install/status" });
     const { lastResult } = status.json() as { lastResult: { ok: boolean; message?: string } };
@@ -1360,44 +1129,32 @@ describe("Integration: Session Worker install endpoint", () => {
   });
 
   it("preserves the marker-skip when the dep dir is populated", async () => {
-    await installWorker.getApp().inject({ method: "POST", url: "/install", payload: { commands: ["true"] } });
+    await install("true");
     await awaitInstallOk();
 
     fs.mkdirSync(path.join(installWorkspaceDir, "node_modules"));
     fs.writeFileSync(path.join(installWorkspaceDir, "node_modules", "dep.js"), "//");
 
-    const second = await installWorker.getApp().inject({
-      method: "POST",
-      url: "/install",
-      payload: { commands: ["true"] },
-    });
+    const second = await install("true");
     expect(second.json()).toEqual({ skipped: true, reason: "marker" });
   });
 
   it("preserves the marker-skip when the dep dir is absent (legit dep-less repo)", async () => {
-    await installWorker.getApp().inject({ method: "POST", url: "/install", payload: { commands: ["true"] } });
+    await install("true");
     await awaitInstallOk();
 
-    const second = await installWorker.getApp().inject({
-      method: "POST",
-      url: "/install",
-      payload: { commands: ["true"] },
-    });
+    const second = await install("true");
     expect(second.json()).toEqual({ skipped: true, reason: "marker" });
   });
 
   it("preserves the marker-skip over an empty dep dir when the repo opts out with dep-dirs: []", async () => {
     fs.writeFileSync(path.join(installWorkspaceDir, "shipit.yaml"), "agent:\n  dep-dirs: []\n");
-    await installWorker.getApp().inject({ method: "POST", url: "/install", payload: { commands: ["true"] } });
+    await install("true");
     await awaitInstallOk();
 
     fs.mkdirSync(path.join(installWorkspaceDir, "node_modules"));
 
-    const second = await installWorker.getApp().inject({
-      method: "POST",
-      url: "/install",
-      payload: { commands: ["true"] },
-    });
+    const second = await install("true");
     expect(second.json()).toEqual({ skipped: true, reason: "marker" });
   });
 
@@ -1424,18 +1181,14 @@ describe("Integration: Session Worker install endpoint", () => {
     fs.writeFileSync(path.join(installWorkspaceDir, "deps.lock"), "left-pad@1.0.0\n");
     const first = commitAll("init");
 
-    await installWorker.getApp().inject({ method: "POST", url: "/install", payload: { commands: ["true"] } });
+    await install("true");
     await awaitInstallOk();
 
     fs.writeFileSync(path.join(installWorkspaceDir, "README.md"), "docs\n");
     const second = commitAll("docs only");
     expect(second).not.toBe(first);
 
-    const res = await installWorker.getApp().inject({
-      method: "POST",
-      url: "/install",
-      payload: { commands: ["true"] },
-    });
+    const res = await install("true");
     expect(res.json()).toEqual({ skipped: true, reason: "marker" });
   });
 
@@ -1445,17 +1198,13 @@ describe("Integration: Session Worker install endpoint", () => {
     fs.writeFileSync(path.join(installWorkspaceDir, "deps.lock"), "left-pad@1.0.0\n");
     commitAll("init");
 
-    await installWorker.getApp().inject({ method: "POST", url: "/install", payload: { commands: ["true"] } });
+    await install("true");
     await awaitInstallOk();
 
     fs.writeFileSync(path.join(installWorkspaceDir, "deps.lock"), "left-pad@2.0.0\n");
     commitAll("bump dep");
 
-    const res = await installWorker.getApp().inject({
-      method: "POST",
-      url: "/install",
-      payload: { commands: ["true"] },
-    });
+    const res = await install("true");
     expect(res.json()).toEqual({ started: true });
     await awaitInstallOk();
   });
@@ -1465,38 +1214,22 @@ describe("Integration: Session Worker install endpoint", () => {
     fs.writeFileSync(path.join(installWorkspaceDir, "deps.lock"), "left-pad@1.0.0\n");
     commitAll("init");
 
-    await installWorker.getApp().inject({ method: "POST", url: "/install", payload: { commands: ["true"] } });
+    await install("true");
     await awaitInstallOk();
 
     fs.writeFileSync(path.join(installWorkspaceDir, "README.md"), "docs\n");
     commitAll("docs only");
 
-    const res = await installWorker.getApp().inject({
-      method: "POST",
-      url: "/install",
-      payload: { commands: ["true"] },
-    });
+    const res = await install("true");
     expect(res.json()).toEqual({ started: true });
     await awaitInstallOk();
   });
 
   it("SSE replays last install_done to a late-connecting client", async () => {
-    await installWorker.getApp().inject({
-      method: "POST",
-      url: "/install",
-      payload: { commands: ["true"] },
-    });
-    await waitFor(async () => {
-      const s = await installWorker.getApp().inject({ method: "GET", url: "/install/status" });
-      return !(s.json() as { running: boolean }).running;
-    }, 3_000, "install completed");
+    await install("true");
+    await awaitInstallOk();
 
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-install-replay",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl: installWorkerUrl,
-    });
+    const runner = makeRunner("test-install-replay", installWorkerUrl);
 
     const completes: string[] = [];
     runner.on("message", (msg) => {
@@ -1504,7 +1237,7 @@ describe("Integration: Session Worker install endpoint", () => {
     });
 
     runner.attachViewer();
-    await waitFor(() => completes.includes("complete"), 3_000, "replayed install_done");
+    await waitFor(() => completes.includes("complete"), "replayed install_done", 3_000);
     expect(completes).toContain("complete");
 
     runner.dispose();

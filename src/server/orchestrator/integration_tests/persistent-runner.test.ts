@@ -67,14 +67,6 @@ describe("Integration: persistent session runners", () => {
     }
   });
 
-  async function drainUntil(client: TestClient, predicate: (m: AnyMsg) => boolean, maxMsgs = 30): Promise<AnyMsg> {
-    for (let i = 0; i < maxMsgs; i++) {
-      const msg: AnyMsg = await client.receive(3000);
-      if (predicate(msg)) return msg;
-    }
-    return null;
-  }
-
   it("agent keeps running after client disconnects", async () => {
     const client = await TestClient.connect(port);
     await client.receive();
@@ -100,17 +92,16 @@ describe("Integration: persistent session runners", () => {
 
     claude.emit("event", { type: "system", subtype: "init", session_id: "agent-session-1" });
 
-    await drainUntil(client1, (m) => m.type === "session_started");
+    await client1.receiveType("session_started", 5000);
 
     client1.close();
     await new Promise((r) => setTimeout(r, 50));
 
     const client2 = await TestClient.connect(port, sessionId);
 
-    const statusMsg = await drainUntil(client2, (m) => m.type === "session_status");
-    expect(statusMsg).toBeTruthy();
-    expect(statusMsg!.sessionId).toBe(sessionId);
-    expect(statusMsg!.running).toBe(true);
+    const statusMsg: AnyMsg = await client2.receiveType("session_status", 5000);
+    expect(statusMsg.sessionId).toBe(sessionId);
+    expect(statusMsg.running).toBe(true);
 
     claude.finish("test-session-id");
     client2.close();
@@ -124,20 +115,19 @@ describe("Integration: persistent session runners", () => {
     client1.send({ type: "send_message", text: "Hello" });
     const claude = await waitForClaude(() => lastClaude);
     claude.emit("event", { type: "system", subtype: "init", session_id: "agent-bc" });
-    await drainUntil(client1, (m) => m.type === "session_started");
+    await client1.receiveType("session_started", 5000);
 
     const client2 = await TestClient.connect(port, sessionId);
-    const statusMsg = await drainUntil(client2, (m) => m.type === "session_status");
-    expect(statusMsg).toBeTruthy();
-    expect(statusMsg!.running).toBe(true);
+    const statusMsg: AnyMsg = await client2.receiveType("session_status", 5000);
+    expect(statusMsg.running).toBe(true);
 
     claude.finish("test-session-id");
 
-    const finished = await drainUntil(client2, (m) =>
+    await client2.receiveUntil((m: AnyMsg) =>
       m.type === "log_append" && m.channel === "agent" &&
       m.records?.some((r: { text?: string }) => r.text?.includes("exited")),
+      5000,
     );
-    expect(finished).toBeTruthy();
 
     client1.close();
     client2.close();
@@ -152,26 +142,25 @@ describe("Integration: persistent session runners", () => {
     const claude = await waitForClaude(() => lastClaude);
 
     claude.emit("event", { type: "system", subtype: "init", session_id: "agent-session-2" });
-    await drainUntil(client1, (m) => m.type === "session_started");
+    await client1.receiveType("session_started", 5000);
 
     claude.emit("event", {
       type: "assistant",
       message: { content: [{ type: "text", text: "Here is the answer" }] },
     });
-    await drainUntil(client1, (m) => m.type === "agent_event" && m.event?.type === "agent_assistant");
+    await client1.receiveUntil((m: AnyMsg) => m.type === "agent_event" && m.event?.type === "agent_assistant", 5000);
     claude.emit("event", {
       type: "user",
       message: { content: [{ type: "tool_result", tool_use_id: "tu1", content: "ok" }] },
     });
-    await drainUntil(client1, (m) => m.type === "agent_event" && m.event?.type === "agent_tool_result");
+    await client1.receiveUntil((m: AnyMsg) => m.type === "agent_event" && m.event?.type === "agent_tool_result", 5000);
 
     client1.close();
     await new Promise((r) => setTimeout(r, 50));
 
     const client2 = await TestClient.connect(port, sessionId);
-    const statusMsg = await drainUntil(client2, (m) => m.type === "session_status");
-    expect(statusMsg).toBeTruthy();
-    expect(statusMsg!.running).toBe(true);
+    const statusMsg: AnyMsg = await client2.receiveType("session_status", 5000);
+    expect(statusMsg.running).toBe(true);
 
     const historyRes = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/history` });
     const history = historyRes.json();
@@ -193,8 +182,8 @@ describe("Integration: persistent session runners", () => {
 
     claude.emit("event", { type: "system", subtype: "init", session_id: "agent-session-3" });
 
-    const sessionStarted = await drainUntil(client, (m) => m.type === "session_started");
-    const sessionId = sessionStarted!.session.id;
+    const sessionStarted: AnyMsg = await client.receiveType("session_started", 5000);
+    const sessionId = sessionStarted.session.id;
 
     const statusRes = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/status` });
     expect(statusRes.statusCode).toBe(200);
@@ -219,7 +208,7 @@ describe("Integration: persistent session runners", () => {
     const claude1 = await waitForClaude(() => lastClaude);
 
     claude1.emit("event", { type: "system", subtype: "init", session_id: "agent-session-s1" });
-    await drainUntil(client, (m) => m.type === "session_started");
+    await client.receiveType("session_started", 5000);
 
     client.close();
     await new Promise((r) => setTimeout(r, 100));
@@ -239,8 +228,7 @@ describe("Integration: persistent session runners", () => {
 
     client.send({ type: "interrupt_agent" } as any);
 
-    const interrupted = await drainUntil(client, (m) => m.type === "agent_interrupted");
-    expect(interrupted).toBeTruthy();
+    await client.receiveType("agent_interrupted", 5000);
 
     claude.finish("test-session-id");
     client.close();
@@ -254,8 +242,8 @@ describe("Integration: persistent session runners", () => {
     const claude = await waitForClaude(() => lastClaude);
 
     claude.emit("event", { type: "system", subtype: "init", session_id: "agent-session-arch" });
-    const sessionStarted = await drainUntil(client, (m) => m.type === "session_started");
-    const sessionId = sessionStarted!.session.id;
+    const sessionStarted: AnyMsg = await client.receiveType("session_started", 5000);
+    const sessionId = sessionStarted.session.id;
 
     const res = await app.inject({ method: "DELETE", url: `/api/sessions/${sessionId}` });
     expect(res.statusCode).toBe(200);
@@ -274,20 +262,18 @@ describe("Integration: persistent session runners", () => {
     const claude = await waitForClaude(() => lastClaude);
 
     claude.emit("event", { type: "system", subtype: "init", session_id: "agent-session-q" });
-    await drainUntil(client1, (m) => m.type === "session_started");
+    await client1.receiveType("session_started", 5000);
 
     client1.send({ type: "send_message", text: "Second message" });
-    const queued = await drainUntil(client1, (m) => m.type === "message_queued");
-    expect(queued).toBeTruthy();
+    await client1.receiveType("message_queued", 5000);
 
     client1.close();
     await new Promise((r) => setTimeout(r, 50));
 
     const client2 = await TestClient.connect(port, sessionId);
 
-    const queueMsg = await drainUntil(client2, (m) => m.type === "queue_updated");
-    expect(queueMsg).toBeTruthy();
-    expect(queueMsg!.queue.length).toBeGreaterThanOrEqual(1);
+    const queueMsg: AnyMsg = await client2.receiveType("queue_updated", 5000);
+    expect(queueMsg.queue.length).toBeGreaterThanOrEqual(1);
 
     claude.finish("test-session-id");
     client2.close();
@@ -302,19 +288,19 @@ describe("Integration: persistent session runners", () => {
     const claude = await waitForClaude(() => lastClaude);
 
     claude.emit("event", { type: "system", subtype: "init", session_id: "agent-disconnect-1" });
-    await drainUntil(client1, (m) => m.type === "session_started");
+    await client1.receiveType("session_started", 5000);
 
     claude.emit("event", {
       type: "assistant",
       message: { content: [{ type: "text", text: "Here is my answer" }] },
     });
-    await drainUntil(client1, (m) => m.type === "agent_event" && m.event?.type === "agent_assistant");
+    await client1.receiveUntil((m: AnyMsg) => m.type === "agent_event" && m.event?.type === "agent_assistant", 5000);
 
     claude.emit("event", {
       type: "user",
       message: { content: [{ type: "tool_result", tool_use_id: "tu1", content: "ok" }] },
     });
-    await drainUntil(client1, (m) => m.type === "agent_event" && m.event?.type === "agent_tool_result");
+    await client1.receiveUntil((m: AnyMsg) => m.type === "agent_event" && m.event?.type === "agent_tool_result", 5000);
 
     client1.close();
     await new Promise((r) => setTimeout(r, 100));
@@ -364,8 +350,8 @@ describe("Integration: persistent session runners", () => {
     const claude1 = await waitForClaude(() => lastClaude);
 
     claude1.emit("event", { type: "system", subtype: "init", session_id: "agent-session-c1" });
-    const session1Started = await drainUntil(client1, (m) => m.type === "session_started");
-    const session1Id = session1Started!.session.id;
+    const session1Started: AnyMsg = await client1.receiveType("session_started", 5000);
+    const session1Id = session1Started.session.id;
 
     const session2Id = `concurrent-session-2-${  Date.now()}`;
     const session2Dir = path.join(tmpDir, "sessions", session2Id);

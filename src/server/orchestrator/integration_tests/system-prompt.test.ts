@@ -68,13 +68,13 @@ describe("Integration: System prompt", () => {
     }
   });
 
+  async function putSettings(payload: object): Promise<void> {
+    const res = await app.inject({ method: "PUT", url: "/api/settings", payload });
+    expect(res.statusCode).toBe(200);
+  }
+
   it("system prompt is passed to ClaudeProcess.run() when set", async () => {
-    const settingsRes = await app.inject({
-      method: "PUT",
-      url: "/api/settings",
-      payload: { systemPrompt: "Be concise." },
-    });
-    expect(settingsRes.statusCode).toBe(200);
+    await putSettings({ systemPrompt: "Be concise." });
 
     const client = await TestClient.connect(port);
     await client.receive();
@@ -88,12 +88,7 @@ describe("Integration: System prompt", () => {
   });
 
   it("system prompt reaches a server-dispatched turn, not just a WS turn", async () => {
-    const settingsRes = await app.inject({
-      method: "PUT",
-      url: "/api/settings",
-      payload: { systemPrompt: "Be concise." },
-    });
-    expect(settingsRes.statusCode).toBe(200);
+    await putSettings({ systemPrompt: "Be concise." });
 
     const client = await TestClient.connect(port);
     await client.receive();
@@ -126,12 +121,7 @@ describe("Integration: System prompt", () => {
   // docs/014-system-prompt req 6 — an ops session takes the ops block instead of
   // the standard one, and takes nothing when the ops block is empty.
   it("an ops session gets the ops block, never the standard one", async () => {
-    const settingsRes = await app.inject({
-      method: "PUT",
-      url: "/api/settings",
-      payload: { systemPrompt: "Be concise.", systemPromptOps: "Report a timeline." },
-    });
-    expect(settingsRes.statusCode).toBe(200);
+    await putSettings({ systemPrompt: "Be concise.", systemPromptOps: "Report a timeline." });
 
     const client = await TestClient.connect(port);
     await client.receive();
@@ -148,12 +138,7 @@ describe("Integration: System prompt", () => {
   });
 
   it("an ops session with an empty ops block gets no user instructions at all", async () => {
-    const settingsRes = await app.inject({
-      method: "PUT",
-      url: "/api/settings",
-      payload: { systemPrompt: "Be concise." },
-    });
-    expect(settingsRes.statusCode).toBe(200);
+    await putSettings({ systemPrompt: "Be concise." });
 
     const client = await TestClient.connect(port);
     await client.receive();
@@ -168,12 +153,7 @@ describe("Integration: System prompt", () => {
   });
 
   it("a standard session keeps the standard block when an ops block is set", async () => {
-    const settingsRes = await app.inject({
-      method: "PUT",
-      url: "/api/settings",
-      payload: { systemPrompt: "Be concise.", systemPromptOps: "Report a timeline." },
-    });
-    expect(settingsRes.statusCode).toBe(200);
+    await putSettings({ systemPrompt: "Be concise.", systemPromptOps: "Report a timeline." });
 
     const client = await TestClient.connect(port);
     await client.receive();
@@ -187,11 +167,7 @@ describe("Integration: System prompt", () => {
   });
 
   it("rejects an over-long ops block without persisting the standard one", async () => {
-    await app.inject({
-      method: "PUT",
-      url: "/api/settings",
-      payload: { systemPrompt: "Original.", systemPromptOps: "Original ops." },
-    });
+    await putSettings({ systemPrompt: "Original.", systemPromptOps: "Original ops." });
 
     const res = await app.inject({
       method: "PUT",
@@ -207,18 +183,9 @@ describe("Integration: System prompt", () => {
   });
 
   it("agent system instructions are omitted when disabled", async () => {
-    const disableRes = await app.inject({
-      method: "PUT",
-      url: "/api/settings",
-      payload: { agentSystemInstructionsEnabled: false },
-    });
-    expect(disableRes.statusCode).toBe(200);
+    await putSettings({ agentSystemInstructionsEnabled: false });
 
-    await app.inject({
-      method: "PUT",
-      url: "/api/settings",
-      payload: { systemPrompt: "Be concise." },
-    });
+    await putSettings({ systemPrompt: "Be concise." });
 
     const client = await TestClient.connect(port);
     await client.receive();

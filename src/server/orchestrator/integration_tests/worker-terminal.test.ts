@@ -14,9 +14,40 @@ import {
   waitFor,
 } from "./container-test-helpers.js";
 
+let lastTerminal: StubTerminal;
+
+async function startWorker(port = 0): Promise<{ worker: SessionWorker; workerUrl: string }> {
+  const worker = new SessionWorker({
+    agentFactory: () => new FakeWorkerAgent(),
+    port,
+    host: "127.0.0.1",
+    createTerminal: () => {
+      lastTerminal = new StubTerminal();
+      return lastTerminal as unknown as TerminalProcess;
+    },
+    createFileWatcher: () => {
+      return new StubWatcher() as unknown as FileWatcher;
+    },
+  });
+  const address = await worker.start();
+  const match = /:(\d+)$/.exec(address);
+  return { worker, workerUrl: `http://127.0.0.1:${match ? match[1] : 0}` };
+}
+
+async function attachRunner(
+  sessionId: string,
+  workerUrl: string,
+): Promise<{ runner: ContainerSessionRunner; messages: WsServerMessage[] }> {
+  const runner = new ContainerSessionRunner({ sessionId, sessionDir: "/tmp/test", defaultAgentId: "claude", workerUrl });
+  const messages: WsServerMessage[] = [];
+  runner.on("message", (msg) => messages.push(msg));
+  runner.attachViewer();
+  await new Promise((r) => setTimeout(r, 200));
+  return { runner, messages };
+}
+
 describe("Worker Terminal Endpoints", () => {
   let worker: SessionWorker;
-  let lastTerminal: StubTerminal;
 
   beforeEach(async () => {
     lastTerminal = null as unknown as StubTerminal;
@@ -146,28 +177,12 @@ describe("Worker Terminal Endpoints", () => {
 
 describe("ContainerSessionRunner Terminal Proxy", () => {
   let worker: SessionWorker;
-  let lastTerminal: StubTerminal;
   let workerUrl: string;
 
   beforeEach(async () => {
     lastTerminal = null as unknown as StubTerminal;
 
-    worker = new SessionWorker({
-      agentFactory: () => new FakeWorkerAgent(),
-      port: 0,
-      host: "127.0.0.1",
-      createTerminal: () => {
-        lastTerminal = new StubTerminal();
-        return lastTerminal as unknown as TerminalProcess;
-      },
-      createFileWatcher: () => {
-        return new StubWatcher() as unknown as FileWatcher;
-      },
-    });
-
-    const address = await worker.start();
-    const match = /:(\d+)$/.exec(address);
-    workerUrl = `http://127.0.0.1:${match ? match[1] : 0}`;
+    ({ worker, workerUrl } = await startWorker());
   });
 
   afterEach(async () => {
@@ -176,18 +191,7 @@ describe("ContainerSessionRunner Terminal Proxy", () => {
   });
 
   it("starts terminal on worker and receives output via SSE → emitMessage", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "term-test",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-
-    const messages: WsServerMessage[] = [];
-    runner.on("message", (msg) => messages.push(msg));
-
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const { runner, messages } = await attachRunner("term-test", workerUrl);
 
     await runner.startTerminalOnWorker(100, 30);
     expect(lastTerminal.startCalled).toBe(true);
@@ -210,15 +214,7 @@ describe("ContainerSessionRunner Terminal Proxy", () => {
   });
 
   it("writes to terminal on worker", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "term-write",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const { runner } = await attachRunner("term-write", workerUrl);
 
     await runner.startTerminalOnWorker();
     await runner.writeTerminalOnWorker("echo hello\r");
@@ -229,15 +225,7 @@ describe("ContainerSessionRunner Terminal Proxy", () => {
   });
 
   it("resizes terminal on worker", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "term-resize",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const { runner } = await attachRunner("term-resize", workerUrl);
 
     await runner.startTerminalOnWorker();
     await runner.resizeTerminalOnWorker(120, 40);
@@ -248,18 +236,7 @@ describe("ContainerSessionRunner Terminal Proxy", () => {
   });
 
   it("receives terminal_exit via SSE and clears remote terminal state", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "term-exit",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-
-    const messages: WsServerMessage[] = [];
-    runner.on("message", (msg) => messages.push(msg));
-
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const { runner, messages } = await attachRunner("term-exit", workerUrl);
 
     await runner.startTerminalOnWorker();
     expect(runner.remoteTerminalRunning).toBe(true);
@@ -280,7 +257,6 @@ describe("ContainerSessionRunner Terminal Proxy", () => {
 
 describe("Terminal SSE Backpressure", () => {
   let worker: SessionWorker;
-  let lastTerminal: StubTerminal;
 
   beforeEach(async () => {
     lastTerminal = null as unknown as StubTerminal;
@@ -379,28 +355,12 @@ describe("truncateTerminalBuffer", () => {
 
 describe("ContainerSessionRunner SSE Disconnect Handling", () => {
   let worker: SessionWorker;
-  let lastTerminal: StubTerminal;
   let workerUrl: string;
 
   beforeEach(async () => {
     lastTerminal = null as unknown as StubTerminal;
 
-    worker = new SessionWorker({
-      agentFactory: () => new FakeWorkerAgent(),
-      port: 0,
-      host: "127.0.0.1",
-      createTerminal: () => {
-        lastTerminal = new StubTerminal();
-        return lastTerminal as unknown as TerminalProcess;
-      },
-      createFileWatcher: () => {
-        return new StubWatcher() as unknown as FileWatcher;
-      },
-    });
-
-    const address = await worker.start();
-    const match = /:(\d+)$/.exec(address);
-    workerUrl = `http://127.0.0.1:${match ? match[1] : 0}`;
+    ({ worker, workerUrl } = await startWorker());
   });
 
   afterEach(async () => {
@@ -409,18 +369,7 @@ describe("ContainerSessionRunner SSE Disconnect Handling", () => {
   });
 
   it("emits terminal_reconnecting when SSE drops while terminal is running", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "reconnect-test",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-
-    const messages: WsServerMessage[] = [];
-    runner.on("message", (msg) => messages.push(msg));
-
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const { runner, messages } = await attachRunner("reconnect-test", workerUrl);
 
     await runner.startTerminalOnWorker(80, 24);
     lastTerminal.emit("data", "$ hello\n");
@@ -450,18 +399,7 @@ describe("ContainerSessionRunner SSE Disconnect Handling", () => {
   });
 
   it("replays terminal buffer with reset prefix on SSE reconnect", { timeout: 20_000 }, async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "replay-test",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-
-    const messages: WsServerMessage[] = [];
-    runner.on("message", (msg) => messages.push(msg));
-
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const { runner, messages } = await attachRunner("replay-test", workerUrl);
 
     await runner.startTerminalOnWorker(80, 24);
     lastTerminal.emit("data", "buffered output\n");
@@ -479,19 +417,7 @@ describe("ContainerSessionRunner SSE Disconnect Handling", () => {
       "terminal_reconnecting",
     );
 
-    const newWorker = new SessionWorker({
-      agentFactory: () => new FakeWorkerAgent(),
-      port: Number(new URL(workerUrl).port),
-      host: "127.0.0.1",
-      createTerminal: () => {
-        lastTerminal = new StubTerminal();
-        return lastTerminal as unknown as TerminalProcess;
-      },
-      createFileWatcher: () => {
-        return new StubWatcher() as unknown as FileWatcher;
-      },
-    });
-    await newWorker.start();
+    const { worker: newWorker } = await startWorker(Number(new URL(workerUrl).port));
 
     await waitFor(
       () => messages.some((m) =>
@@ -513,18 +439,7 @@ describe("ContainerSessionRunner SSE Disconnect Handling", () => {
   });
 
   it("sends the reset on reconnect even when nothing was buffered", { timeout: 20_000 }, async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "replay-empty-test",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-
-    const messages: WsServerMessage[] = [];
-    runner.on("message", (msg) => messages.push(msg));
-
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const { runner, messages } = await attachRunner("replay-empty-test", workerUrl);
 
     await runner.startTerminalOnWorker(80, 24);
     await worker.stop();
@@ -534,19 +449,7 @@ describe("ContainerSessionRunner SSE Disconnect Handling", () => {
       "terminal_reconnecting",
     );
 
-    const newWorker = new SessionWorker({
-      agentFactory: () => new FakeWorkerAgent(),
-      port: Number(new URL(workerUrl).port),
-      host: "127.0.0.1",
-      createTerminal: () => {
-        lastTerminal = new StubTerminal();
-        return lastTerminal as unknown as TerminalProcess;
-      },
-      createFileWatcher: () => {
-        return new StubWatcher() as unknown as FileWatcher;
-      },
-    });
-    await newWorker.start();
+    const { worker: newWorker } = await startWorker(Number(new URL(workerUrl).port));
 
     await waitFor(
       () => messages.some((m) => m.type === "terminal_output" && (m as { data: string }).data === "\x1bc"),
@@ -559,18 +462,7 @@ describe("ContainerSessionRunner SSE Disconnect Handling", () => {
   });
 
   it("emits terminal_exit after exhausting reconnection attempts", { timeout: 30_000 }, async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "exhaust-test",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-
-    const messages: WsServerMessage[] = [];
-    runner.on("message", (msg) => messages.push(msg));
-
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const { runner, messages } = await attachRunner("exhaust-test", workerUrl);
 
     await runner.startTerminalOnWorker(80, 24);
 

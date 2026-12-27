@@ -93,14 +93,6 @@ describe("Integration: prompt queuing", () => {
     }
   }
 
-  async function drainUntil(client: TestClient, predicate: (m: AnyMsg) => boolean, maxMsgs = 30, timeoutMs = 2000): Promise<AnyMsg> {
-    for (let i = 0; i < maxMsgs; i++) {
-      const msg: AnyMsg = await client.receive(timeoutMs);
-      if (predicate(msg)) return msg;
-    }
-    return null;
-  }
-
   it("queues a second message while the first is running and returns message_queued", async () => {
     const client = await TestClient.connect(port);
     await client.receive();
@@ -111,7 +103,7 @@ describe("Integration: prompt queuing", () => {
 
     client.send({ type: "send_message", text: "Second message" });
 
-    const queued = await drainUntil(client, (m) => m.type === "message_queued");
+    const queued = await client.receiveType("message_queued");
 
     expect(queued).toMatchObject({
       type: "message_queued",
@@ -134,10 +126,10 @@ describe("Integration: prompt queuing", () => {
 
     claude.emit("auth_required");
 
-    const authMsg = await drainUntil(client, (m) => m.type === "error");
+    const authMsg = await client.receiveType("error");
     expect((authMsg as { message?: string })?.message).toContain("Settings");
     expect(claude.killed).toBe(true);
-    const status = await drainUntil(client, (m) => m.type === "session_status");
+    const status = await client.receiveType("session_status");
     expect(status).toMatchObject({ type: "session_status", running: false });
 
     client.close();
@@ -159,7 +151,7 @@ describe("Integration: prompt queuing", () => {
 
     client.send({ type: "send_message", text: "Second" });
 
-    const queued = await drainUntil(client, (m) => m.type === "message_queued");
+    const queued = await client.receiveType("message_queued");
     expect(queued?.type).toBe("message_queued");
 
     firstClaude.emit("event", { type: "agent_result", status: "success", sessionId: "session-a", durationMs: 100 });
@@ -169,7 +161,7 @@ describe("Integration: prompt queuing", () => {
     expect(secondClaude.lastPrompt).toBe("Second");
     expect(secondClaude).not.toBe(firstClaude);
 
-    const queueUpdated = await drainUntil(client, (m) => m.type === "queue_updated", 30, 3000);
+    const queueUpdated = await client.receiveType("queue_updated", 5000);
     expect(queueUpdated).toMatchObject({ type: "queue_updated", queue: [] });
 
     client.close();
@@ -194,7 +186,7 @@ describe("Integration: prompt queuing", () => {
       requestId: "r-second",
       images: [{ data: TINY_PNG_BASE64, mediaType: "image/png" }],
     });
-    expect(await drainUntil(viewer, (m) => m.type === "message_queued")).toEqual({
+    expect(await viewer.receiveType("message_queued")).toEqual({
       type: "message_queued", sessionId, id: "r-second", text: "Second", position: 1,
     });
 
@@ -202,10 +194,10 @@ describe("Integration: prompt queuing", () => {
     firstClaude.emit("done", 0);
     await waitForClaude(() => lastClaude, firstClaude);
 
-    expect(await drainUntil(viewer, (m) => m.type === "queue_updated" && m.dequeued, 40, 3000)).toEqual({
+    expect(await viewer.receiveUntil((m) => m.type === "queue_updated" && !!m.dequeued, 5000)).toEqual({
       type: "queue_updated", sessionId, queue: [], dequeued: { id: "r-second", text: "Second" },
     });
-    const echo = await drainUntil(viewer, (m) => m.type === "system_user_message", 40, 3000);
+    const echo: AnyMsg = await viewer.receiveType("system_user_message", 5000);
     expect(echo).toMatchObject({ sessionId, clientRequestId: "r-second", text: "Second" });
     expect(echo.images).toEqual([{ mediaType: "image/png", src: expect.stringContaining(sessionId) }]);
     // A reload finds the same bubble by the same id.
@@ -228,7 +220,7 @@ describe("Integration: prompt queuing", () => {
     firstClaude.emit("event", { type: "agent_init", sessionId: "session-drain", model: "m", tools: [] });
 
     client1.send({ type: "send_message", text: "Second" });
-    expect(await drainUntil(client1, (m) => m.type === "message_queued")).toBeTruthy();
+    expect(await client1.receiveType("message_queued")).toBeTruthy();
     client1.close();
     await new Promise((r) => setTimeout(r, 50));
 
@@ -242,7 +234,7 @@ describe("Integration: prompt queuing", () => {
     await waitForAgentIdle(sessionId);
 
     const client2 = await TestClient.connect(port, sessionId);
-    const queueUpdated = await drainUntil(client2, (m) => m.type === "queue_updated", 40, 3000);
+    const queueUpdated = await client2.receiveType("queue_updated", 5000);
     expect(queueUpdated).toMatchObject({ type: "queue_updated", queue: [] });
 
     client2.close();
@@ -258,16 +250,12 @@ describe("Integration: prompt queuing", () => {
     client.send({ type: "send_message", text: "Second" });
     client.send({ type: "send_message", text: "Third" });
 
-    const queuedMsgs: AnyMsg[] = [];
-    while (queuedMsgs.length < 2) {
-      const msg: AnyMsg = await client.receive(2000);
-      if (msg.type === "message_queued") queuedMsgs.push(msg);
-    }
-    expect(queuedMsgs).toHaveLength(2);
+    await client.receiveType("message_queued");
+    await client.receiveType("message_queued");
 
     client.send({ type: "cancel_queued_message", position: 0 });
 
-    const update = await drainUntil(client, (m) => m.type === "queue_updated");
+    const update = await client.receiveType("queue_updated");
     expect(update).toMatchObject({
       type: "queue_updated",
       queue: [{ text: "Third", position: 1 }],
@@ -292,15 +280,12 @@ describe("Integration: prompt queuing", () => {
     client.send({ type: "send_message", text: "Second" });
     client.send({ type: "send_message", text: "Third" });
 
-    const queuedMsgs: AnyMsg[] = [];
-    while (queuedMsgs.length < 2) {
-      const msg: AnyMsg = await client.receive(2000);
-      if (msg.type === "message_queued") queuedMsgs.push(msg);
-    }
+    await client.receiveType("message_queued");
+    await client.receiveType("message_queued");
 
     client.send({ type: "cancel_queued_message", position: "all" });
 
-    const update = await drainUntil(client, (m) => m.type === "queue_updated");
+    const update = await client.receiveType("queue_updated");
     expect(update).toMatchObject({ type: "queue_updated", queue: [] });
 
     const savedLastClaude = lastClaude;
@@ -323,7 +308,7 @@ describe("Integration: prompt queuing", () => {
       images: [{ data: "not-valid-base64!!!", mediaType: "image/png" }],
     });
 
-    const errorMsg = await drainUntil(client, (m) => m.type === "error");
+    const errorMsg = await client.receiveType("error");
     expect(errorMsg?.type).toBe("error");
 
     client.close();
@@ -338,7 +323,7 @@ describe("Integration: prompt queuing", () => {
 
     client.send({ type: "send_message", text: "Second after error" });
 
-    const queued = await drainUntil(client, (m) => m.type === "message_queued");
+    const queued = await client.receiveType("message_queued");
     expect(queued?.type).toBe("message_queued");
 
     firstClaude.emit("done", 1);
@@ -360,12 +345,8 @@ describe("Integration: prompt queuing", () => {
     client.send({ type: "send_message", text: "Second" });
     client.send({ type: "send_message", text: "Third" });
 
-    const queuedMsgs: AnyMsg[] = [];
-    while (queuedMsgs.length < 2) {
-      const msg: AnyMsg = await client.receive(2000);
-      if (msg.type === "message_queued") queuedMsgs.push(msg);
-    }
-    expect(queuedMsgs).toHaveLength(2);
+    await client.receiveType("message_queued");
+    await client.receiveType("message_queued");
 
     firstClaude.emit("event", { type: "agent_result", status: "success", sessionId: "s-1", durationMs: 10 });
     firstClaude.emit("done", 0);
@@ -390,7 +371,7 @@ describe("Integration: prompt queuing", () => {
     firstClaude.emit("event", { type: "agent_init", sessionId: "s-result-only", model: "claude-sonnet-4-6", tools: [] });
 
     client.send({ type: "send_message", text: "Second" });
-    const queued = await drainUntil(client, (m) => m.type === "message_queued");
+    const queued = await client.receiveType("message_queued");
     expect(queued?.type).toBe("message_queued");
 
     firstClaude.emit("event", { type: "agent_result", status: "success", sessionId: "s-result-only", durationMs: 100 });

@@ -1,12 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { EventEmitter } from "node:events";
 import { SessionWorker } from "../../session/session-worker.js";
 import { ContainerSessionRunner } from "../container-session-runner.js";
 import { SessionManager } from "../sessions.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { UsageManager } from "../usage.js";
 import { DatabaseManager } from "../../shared/database.js";
-import type { SessionRunnerRegistry, SystemTurnDeps } from "../session-runner.js";
+import type { SessionRunnerRegistry } from "../session-runner.js";
 import type { SessionContainerManager } from "../session-container.js";
 import { reattachInFlightTurns } from "../restart-turn-reattach.js";
 import { sessionSpawnIdentity } from "../service-routing.js";
@@ -14,49 +13,19 @@ import { forgetStatusCardSpawn, statusCardSpawnValue } from "../session-status-s
 import { forgetServiceMcpSpawn, serviceMcpSetKey, serviceMcpSpawnKey } from "../service-mcp.js";
 import { residentBackgroundWork } from "../turn-admission.js";
 import { testDispatch } from "./dispatch-test-helpers.js";
+import { FakeWorkerAgent, restartTurnDeps, waitFor } from "./container-test-helpers.js";
 import type { TurnOutcome } from "../turn-settlement.js";
 import type { SSEEvent } from "../sse-client.js";
 import { PLACEHOLDER_WORKER_URL } from "../worker-http.js";
-import type {
-  AgentProcess,
-  AgentProcessEvents,
-  AgentId,
-  AgentRunParams,
-  PermissionMode,
-  WorkerAgentStatus,
-} from "../../shared/types.js";
+import type { PermissionMode, WorkerAgentStatus } from "../../shared/types.js";
 
-class FakeWorkerAgent extends EventEmitter<AgentProcessEvents> implements AgentProcess {
-  constructor(readonly agentId: AgentId) {
-    super();
-  }
-  runCalled = false;
-  killed = false;
-  readonly isStreaming = true;
-  sentMessages: string[] = [];
+class ResidentAgent extends FakeWorkerAgent {
   permissionModes: (PermissionMode | undefined)[] = [];
-
-  run(_params: AgentRunParams): void { this.runCalled = true; }
-  writeStdin(_data: string): void {}
-  sendUserMessage(text: string): void { this.sentMessages.push(text); }
-  interrupt(): void {}
   kill(): void {
-    this.killed = true;
+    super.kill();
     this.emit("done", 0);
   }
   setPermissionMode(mode: PermissionMode | undefined): void { this.permissionModes.push(mode); }
-  writeMcpConfig(): { mcpConfigPath?: string; runtimeEnv?: Record<string, string>; cleanup?: () => void } {
-    return {};
-  }
-}
-
-async function waitFor(fn: () => boolean, timeoutMs = 3000, label = "condition"): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fn()) return;
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  throw new Error(`waitFor(${label}) timed out after ${timeoutMs}ms`);
 }
 
 const SESSION_ID = "idle-resident-session";
@@ -66,7 +35,7 @@ const OLD_MODEL_IDENTITY = "claude|anthropic|sub|claude-old-model|-|-";
 describe("Integration: the next turn after a restart takes over the idle resident process (planning#700)", () => {
   let worker: SessionWorker;
   let workerUrl: string;
-  let allAgents: FakeWorkerAgent[];
+  let allAgents: ResidentAgent[];
   let dbManager: DatabaseManager;
   let sessionManager: SessionManager;
   let chatHistoryManager: ChatHistoryManager;
@@ -96,7 +65,7 @@ describe("Integration: the next turn after a restart takes over the idle residen
     vi.spyOn(console, "warn").mockImplementation(() => {});
     worker = new SessionWorker({
       agentFactory: (agentId) => {
-        const agent = new FakeWorkerAgent(agentId);
+        const agent = new ResidentAgent({ agentId, isStreaming: true });
         allAgents.push(agent);
         return agent;
       },
@@ -129,18 +98,13 @@ describe("Integration: the next turn after a restart takes over the idle residen
       defaultAgentId: "claude",
       workerUrl,
     });
-    const deps: SystemTurnDeps = {
-      agentFactory: (agentId) => runner.createAgent(agentId),
-      autoCommit: async () => ({
-        commitHash: null, parentHash: null, conflictedFiles: [], rebaseInProgress: false, secretFindings: [], unreadable: null, hookFailure: null,
-      }),
-      scheduleAutoPush: () => {},
+    const usageManager = new UsageManager(dbManager);
+    runner.setSystemTurnDeps(restartTurnDeps(runner, { sessionManager, chatHistoryManager, usageManager }, {
       commitTurn: async ({ summary }) => {
         if (commitGate) await commitGate;
         commits.push(summary);
         return `commit-${commits.length}`;
       },
-      buildRunParams: async (_sessionId, _agentId, prompt) => ({ prompt, cwd: "/workspace" }),
       steerInputs: () => ({ liveSteering: true, steeringCapable: true }),
       shouldCompactBeforeTurn: async (r) => {
         workBeforeCompactionDecision = residentBackgroundWork(r);
@@ -156,16 +120,7 @@ describe("Integration: the next turn after a restart takes over the idle residen
       statusCardEnabled: () => false,
       codeModeFor: () => codeModeOn,
       answerHold: sessionManager,
-      listenerDeps: {
-        sessionManager,
-        chatHistoryManager,
-        usageManager: new UsageManager(dbManager),
-        sseBroadcast: () => {},
-        broadcastLog: () => {},
-        getSelectedModel: () => undefined,
-      },
-    };
-    runner.setSystemTurnDeps(deps);
+    }));
     runners.push(runner);
     return runner;
   }
@@ -254,7 +209,7 @@ describe("Integration: the next turn after a restart takes over the idle residen
 
     endTurn("NEXT_TEXT");
     await turnEnds(runner, 1);
-    expect(chatHistoryManager.load(SESSION_ID).map((m) => m.text ?? "").join("\n")).toContain("NEXT_TEXT");
+    expect(history()).toContain("NEXT_TEXT");
 
     // From here it is an ordinary held resident.
     runner.dispatch(testDispatch({ text: "third task" }));
@@ -275,7 +230,7 @@ describe("Integration: the next turn after a restart takes over the idle residen
     await waitFor(() => runner.running, 3000, "the session shows as running");
     endTurn();
     await turnEnds(runner, 2);
-    expect(chatHistoryManager.load(SESSION_ID).map((m) => m.text ?? "").join("\n")).toContain("WAKE_TEXT");
+    expect(history()).toContain("WAKE_TEXT");
   });
 
   it("replaces the process when the session's spawn facts changed during the restart (req 3)", async () => {
@@ -404,7 +359,7 @@ describe("Integration: the next turn after a restart takes over the idle residen
     await waitFor(() => runner.running, 3000, "the session shows as running");
     endTurn();
     await turnEnds(runner, 1);
-    expect(chatHistoryManager.load(SESSION_ID).map((m) => m.text ?? "").join("\n")).toContain("WAKE_TEXT");
+    expect(history()).toContain("WAKE_TEXT");
   });
 
   it("keeps the taken-over facts when a turn the CLI starts is adopted, not the first connect's", async () => {
@@ -489,19 +444,23 @@ describe("Integration: the next turn after a restart takes over the idle residen
     expect(await runner.attachIdleResident()).toBe(false);
   });
 
-  // planning#703 — the CLI starts a turn of its own while the next turn sets up.
-  async function cliTurnDuringSetup(
-    runner: ContainerSessionRunner,
-    commitsBefore: number,
-    startsWith: "wake" | "output" = "wake",
-  ): Promise<void> {
+  function gateSetup(): () => void {
     let open!: () => void;
     setupGate = { reached: false, open: new Promise<void>((r) => { open = r; }) };
-    const outcomes: TurnOutcome[] = [];
-    const sentBefore = resident().sentMessages.length;
-    runner.dispatch(testDispatch({ text: "next task", onTurnComplete: (o) => outcomes.push(o) }));
-    await waitFor(() => setupGate!.reached, 3000, "the turn is in its setup");
+    return open;
+  }
 
+  async function heldRunner(): Promise<ContainerSessionRunner> {
+    await turnOfThePreviousOrchestrator();
+    const runner = makeRunner();
+    runner.dispatch(testDispatch({ text: "first task" }));
+    await waitFor(() => resident().sentMessages.length === 1, 3000, "the first turn took the process");
+    endTurn();
+    await turnEnds(runner, 1);
+    return runner;
+  }
+
+  async function cliTurnSavesFirstRows(startsWith: "wake" | "output" = "wake"): Promise<void> {
     if (startsWith === "wake") resident().emit("event", { type: "agent_self_wake", taskId: "task-1", status: "completed" });
     resident().emit("event", {
       type: "agent_assistant",
@@ -509,6 +468,21 @@ describe("Integration: the next turn after a restart takes over the idle residen
     });
     resident().emit("event", { type: "agent_tool_result", content: [{ type: "tool_result", tool_use_id: "w1", content: "ok" }] });
     await waitFor(() => history().includes("WAKE_TEXT"), 3000, "the CLI's own turn saved its first rows");
+  }
+
+  // planning#703 — the CLI starts a turn of its own while the next turn sets up.
+  async function cliTurnDuringSetup(
+    runner: ContainerSessionRunner,
+    commitsBefore: number,
+    startsWith: "wake" | "output" = "wake",
+  ): Promise<void> {
+    const open = gateSetup();
+    const outcomes: TurnOutcome[] = [];
+    const sentBefore = resident().sentMessages.length;
+    runner.dispatch(testDispatch({ text: "next task", onTurnComplete: (o) => outcomes.push(o) }));
+    await waitFor(() => setupGate!.reached, 3000, "the turn is in its setup");
+
+    await cliTurnSavesFirstRows(startsWith);
     open();
 
     await waitFor(() => runner.queueLength === 1, 3000, "the message waits behind the CLI's own turn");
@@ -534,13 +508,7 @@ describe("Integration: the next turn after a restart takes over the idle residen
   });
 
   it("lets a turn the CLI starts during the next turn's setup finish first, on a process the runner holds (planning#703)", async () => {
-    await turnOfThePreviousOrchestrator();
-    const runner = makeRunner();
-    runner.dispatch(testDispatch({ text: "first task" }));
-    await waitFor(() => resident().sentMessages.length === 1, 3000, "the first turn took the process");
-    endTurn();
-    await turnEnds(runner, 1);
-    await cliTurnDuringSetup(runner, 1);
+    await cliTurnDuringSetup(await heldRunner(), 1);
   });
 
   it("follows a turn of the CLI's own that the take-over's reading sees before the stream does (planning#703)", async () => {
@@ -593,15 +561,9 @@ describe("Integration: the next turn after a restart takes over the idle residen
   });
 
   it("runs the message only after the commit of a CLI turn that ended during its setup (planning#703)", async () => {
-    await turnOfThePreviousOrchestrator();
-    const runner = makeRunner();
-    runner.dispatch(testDispatch({ text: "first task" }));
-    await waitFor(() => resident().sentMessages.length === 1, 3000, "the first turn took the process");
-    endTurn();
-    await turnEnds(runner, 1);
+    const runner = await heldRunner();
 
-    let openSetup!: () => void;
-    setupGate = { reached: false, open: new Promise<void>((r) => { openSetup = r; }) };
+    const openSetup = gateSetup();
     let openCommit!: () => void;
     commitGate = new Promise<void>((r) => { openCommit = r; });
     runner.dispatch(testDispatch({ text: "next task" }));
@@ -623,14 +585,8 @@ describe("Integration: the next turn after a restart takes over the idle residen
 
   // The held process after one turn of this runner, with the next message gated in its setup.
   async function heldProcessWithNextTurnInSetup(): Promise<{ runner: ContainerSessionRunner; openSetup: () => void }> {
-    await turnOfThePreviousOrchestrator();
-    const runner = makeRunner();
-    runner.dispatch(testDispatch({ text: "first task" }));
-    await waitFor(() => resident().sentMessages.length === 1, 3000, "the first turn took the process");
-    endTurn();
-    await turnEnds(runner, 1);
-    let openSetup!: () => void;
-    setupGate = { reached: false, open: new Promise<void>((r) => { openSetup = r; }) };
+    const runner = await heldRunner();
+    const openSetup = gateSetup();
     runner.dispatch(testDispatch({ text: "next task" }));
     await waitFor(() => setupGate!.reached, 3000, "the turn is in its setup");
     return { runner, openSetup };
@@ -669,19 +625,12 @@ describe("Integration: the next turn after a restart takes over the idle residen
 
   it("does not queue again a message whose sender was told during its setup that it was dropped (planning#703)", async () => {
     await turnOfThePreviousOrchestrator();
-    let open!: () => void;
-    setupGate = { reached: false, open: new Promise<void>((r) => { open = r; }) };
+    const open = gateSetup();
     const outcomes: TurnOutcome[] = [];
     const runner = makeRunner();
     runner.dispatch(testDispatch({ text: "next task", onTurnComplete: (o) => outcomes.push(o) }));
     await waitFor(() => setupGate!.reached, 3000, "the turn is in its setup");
-    resident().emit("event", { type: "agent_self_wake", taskId: "task-1", status: "completed" });
-    resident().emit("event", {
-      type: "agent_assistant",
-      content: [{ type: "text", text: "WAKE_TEXT" }, { type: "tool_use", id: "w1", name: "Bash", input: { command: "ls" } }],
-    });
-    resident().emit("event", { type: "agent_tool_result", content: [{ type: "tool_result", tool_use_id: "w1", content: "ok" }] });
-    await waitFor(() => history().includes("WAKE_TEXT"), 3000, "the CLI's own turn is followed");
+    await cliTurnSavesFirstRows();
     runner.emit("turn_abandoned");
     expect(outcomes.map((o) => o.status)).toEqual(["dropped"]);
 
@@ -708,19 +657,12 @@ describe("Integration: the next turn after a restart takes over the idle residen
   it("leaves the CLI's own turn running when the setup it displaced fails (planning#703)", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     await turnOfThePreviousOrchestrator();
-    let open!: () => void;
-    setupGate = { reached: false, open: new Promise<void>((r) => { open = r; }) };
+    const open = gateSetup();
     const outcomes: TurnOutcome[] = [];
     const runner = makeRunner();
     runner.dispatch(testDispatch({ text: "next task", onTurnComplete: (o) => outcomes.push(o) }));
     await waitFor(() => setupGate!.reached, 3000, "the turn is in its setup");
-    resident().emit("event", { type: "agent_self_wake", taskId: "task-1", status: "completed" });
-    resident().emit("event", {
-      type: "agent_assistant",
-      content: [{ type: "text", text: "WAKE_TEXT" }, { type: "tool_use", id: "w1", name: "Bash", input: { command: "ls" } }],
-    });
-    resident().emit("event", { type: "agent_tool_result", content: [{ type: "tool_result", tool_use_id: "w1", content: "ok" }] });
-    await waitFor(() => history().includes("WAKE_TEXT"), 3000, "the CLI's own turn is followed");
+    await cliTurnSavesFirstRows();
 
     setupFails = true;
     open();
@@ -734,19 +676,12 @@ describe("Integration: the next turn after a restart takes over the idle residen
 
   it("does not settle a message that went back to the queue when the CLI's turn is abandoned (planning#703)", async () => {
     await turnOfThePreviousOrchestrator();
-    let open!: () => void;
-    setupGate = { reached: false, open: new Promise<void>((r) => { open = r; }) };
+    const open = gateSetup();
     const outcomes: TurnOutcome[] = [];
     const runner = makeRunner();
     runner.dispatch(testDispatch({ text: "next task", onTurnComplete: (o) => outcomes.push(o) }));
     await waitFor(() => setupGate!.reached, 3000, "the turn is in its setup");
-    resident().emit("event", { type: "agent_self_wake", taskId: "task-1", status: "completed" });
-    resident().emit("event", {
-      type: "agent_assistant",
-      content: [{ type: "text", text: "WAKE_TEXT" }, { type: "tool_use", id: "w1", name: "Bash", input: { command: "ls" } }],
-    });
-    resident().emit("event", { type: "agent_tool_result", content: [{ type: "tool_result", tool_use_id: "w1", content: "ok" }] });
-    await waitFor(() => history().includes("WAKE_TEXT"), 3000, "the CLI's own turn is followed");
+    await cliTurnSavesFirstRows();
     open();
     await waitFor(() => runner.queueLength === 1, 3000, "the message waits behind the CLI's own turn");
 
@@ -760,13 +695,7 @@ describe("Integration: the next turn after a restart takes over the idle residen
   });
 
   it("does the same when the CLI's own turn begins with output and no wake event (planning#703)", async () => {
-    await turnOfThePreviousOrchestrator();
-    const runner = makeRunner();
-    runner.dispatch(testDispatch({ text: "first task" }));
-    await waitFor(() => resident().sentMessages.length === 1, 3000, "the first turn took the process");
-    endTurn();
-    await turnEnds(runner, 1);
-    await cliTurnDuringSetup(runner, 1, "output");
+    await cliTurnDuringSetup(await heldRunner(), 1, "output");
   });
 
   it("restores the spawn facts of an adopted turn, so a later change replaces its process (req 3)", async () => {

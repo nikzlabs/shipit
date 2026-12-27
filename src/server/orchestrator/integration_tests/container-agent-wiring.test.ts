@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,43 +12,13 @@ import { TURN_COMPLETED, type TurnOutcome } from "../turn-settlement.js";
 import { releaseResidentOnServiceMcpChange } from "../resident-spawn-guard.js";
 import { forgetServiceMcpSpawn, serviceMcpSetKey, serviceMcpSpawnKey } from "../service-mcp.js";
 import type { ServiceMcpServer } from "../../shared/types.js";
-import type { AgentProcess, AgentProcessEvents, AgentId, AgentRunParams } from "../../shared/types.js";
 import { currentTurnAttempt, noteSubmissionRejected, noteTurnReady, TURN_SETUP_MAX_MS } from "../turn-stop-request.js";
+import { FakeWorkerAgent, waitFor } from "./container-test-helpers.js";
 
-class FakeWorkerAgent extends EventEmitter<AgentProcessEvents> implements AgentProcess {
-  readonly agentId: AgentId = "claude";
-
-  runCalled = false;
-  lastParams: AgentRunParams | null = null;
-  killed = false;
-  interrupted = false;
-  stdinData: string[] = [];
-  readonly isStreaming = false;
-
-  run(params: AgentRunParams): void {
-    this.runCalled = true;
-    this.lastParams = params;
-  }
-
-  writeStdin(data: string): void {
-    this.stdinData.push(data);
-  }
-
-  sendUserMessage(text: string): void {
-    this.writeStdin(text);
-  }
-
-  interrupt(): void {
-    this.interrupted = true;
+class FakeWiringAgent extends FakeWorkerAgent {
+  override interrupt(): void {
+    super.interrupt();
     setTimeout(() => this.emit("done", 1), 10);
-  }
-
-  kill(): void {
-    this.killed = true;
-  }
-
-  writeMcpConfig(): { mcpConfigPath?: string; runtimeEnv?: Record<string, string>; cleanup?: () => void } {
-    return {};
   }
 
   liveMcp: string[][] = [];
@@ -59,29 +28,22 @@ class FakeWorkerAgent extends EventEmitter<AgentProcessEvents> implements AgentP
   }
 }
 
-async function waitFor(
-  fn: () => boolean,
-  timeoutMs = 3000,
-  label = "condition",
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fn()) return;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  throw new Error(`waitFor(${label}) timed out after ${timeoutMs}ms`);
+function makeRunner(sessionId: string, workerUrl: string): ContainerSessionRunner {
+  return new ContainerSessionRunner({ sessionId, sessionDir: "/tmp/test", defaultAgentId: "claude", workerUrl });
+}
+
+async function attachedRunner(sessionId: string, workerUrl: string): Promise<ContainerSessionRunner> {
+  const runner = makeRunner(sessionId, workerUrl);
+  runner.attachViewer();
+  await new Promise((r) => setTimeout(r, 200));
+  return runner;
 }
 
 function makeDispatchStubbedRunner(
   sessionId: string,
   workerUrl: string,
 ): ContainerSessionRunner & { dispatched: PreparedDispatch[] } {
-  const runner = new ContainerSessionRunner({
-    sessionId,
-    sessionDir: "/tmp/test",
-    defaultAgentId: "claude",
-    workerUrl,
-  }) as ContainerSessionRunner & { dispatched: PreparedDispatch[] };
+  const runner = makeRunner(sessionId, workerUrl) as ContainerSessionRunner & { dispatched: PreparedDispatch[] };
   // Dependencies only need to pass canRunDispatchedTurn; the executor is stubbed.
   runner.setSystemTurnDeps({} as SystemTurnDeps);
   runner.dispatched = [];
@@ -94,15 +56,15 @@ function makeDispatchStubbedRunner(
 
 describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   let worker: SessionWorker;
-  let lastAgent: FakeWorkerAgent;
+  let lastAgent: FakeWiringAgent;
   let workerUrl: string;
 
   beforeEach(async () => {
-    lastAgent = null as unknown as FakeWorkerAgent;
+    lastAgent = null as unknown as FakeWiringAgent;
 
     worker = new SessionWorker({
       agentFactory: () => {
-        lastAgent = new FakeWorkerAgent();
+        lastAgent = new FakeWiringAgent();
         return lastAgent;
       },
       port: 0,
@@ -120,16 +82,46 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
     await new Promise((r) => setTimeout(r, 50));
   });
 
-  it("proxy.run() POSTs to worker /agent/start and agent runs inside worker", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-proxy-run",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
+  async function startOnWorker(prompt: string): Promise<FakeWiringAgent> {
+    const res = await fetch(`${workerUrl}/agent/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agentId: "claude", params: { prompt, cwd: "/workspace" } }),
     });
+    expect(res.status).toBe(200);
+    return lastAgent;
+  }
 
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+  async function completeOldTurn(): Promise<FakeWiringAgent> {
+    const oldAgent = await startOnWorker("old turn");
+    oldAgent.emit("event", {
+      type: "agent_init",
+      agentId: "claude",
+      sessionId: "old-agent-session",
+      model: "claude-sonnet-4-6",
+      tools: [],
+    });
+    oldAgent.emit("event", {
+      type: "agent_assistant",
+      content: [{ type: "text", text: "STALE_REPLAY_CANARY" }],
+    });
+    oldAgent.emit("event", {
+      type: "agent_result",
+      status: "success",
+      sessionId: "old-agent-session",
+    });
+    oldAgent.emit("done", 0);
+    await waitFor(() => lastAgent === oldAgent, 500, "old agent still latest");
+
+    const idleStatus = await fetch(`${workerUrl}/agent/status`);
+    const idle = await idleStatus.json() as { running: boolean; latestSseSeq: number };
+    expect(idle.running).toBe(false);
+    expect(idle.latestSseSeq).toBeGreaterThan(0);
+    return oldAgent;
+  }
+
+  it("proxy.run() POSTs to worker /agent/start and agent runs inside worker", async () => {
+    const runner = await attachedRunner("test-proxy-run", workerUrl);
 
     const proxy = runner.createAgent("claude");
     expect(proxy.agentId).toBe("claude");
@@ -149,7 +141,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
 
     function runnerWith(sessionId: string, declared: { current: ServiceMcpServer[] }): ContainerSessionRunner {
       forgetServiceMcpSpawn(sessionId);
-      const runner = new ContainerSessionRunner({ sessionId, sessionDir: "/tmp/test", defaultAgentId: "claude", workerUrl });
+      const runner = makeRunner(sessionId, workerUrl);
       runner.serviceMcp = () => ({ servers: declared.current, candidates: ["verseshot"] });
       return runner;
     }
@@ -228,15 +220,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   });
 
   it("proxy receives events via SSE after run()", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-proxy-events",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-proxy-events", workerUrl);
 
     const proxy = runner.createAgent("claude");
 
@@ -275,12 +259,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   });
 
   it("proxy.run() receives events when called without prior attachViewer (spawn-path)", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-proxy-no-attach",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
+    const runner = makeRunner("test-proxy-no-attach", workerUrl);
 
     const proxy = runner.createAgent("claude");
 
@@ -317,46 +296,9 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   });
 
   it("proxy.run() does not attach stale idle-worker replay to the fresh turn", async () => {
-    const oldStart = await fetch(`${workerUrl}/agent/start`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        agentId: "claude",
-        params: { prompt: "old turn", cwd: "/workspace" },
-      }),
-    });
-    expect(oldStart.status).toBe(200);
-    const oldAgent = lastAgent;
-    oldAgent.emit("event", {
-      type: "agent_init",
-      agentId: "claude",
-      sessionId: "old-agent-session",
-      model: "claude-sonnet-4-6",
-      tools: [],
-    });
-    oldAgent.emit("event", {
-      type: "agent_assistant",
-      content: [{ type: "text", text: "STALE_REPLAY_CANARY" }],
-    });
-    oldAgent.emit("event", {
-      type: "agent_result",
-      status: "success",
-      sessionId: "old-agent-session",
-    });
-    oldAgent.emit("done", 0);
-    await waitFor(() => lastAgent === oldAgent, 500, "old agent still latest");
+    const oldAgent = await completeOldTurn();
 
-    const idleStatus = await fetch(`${workerUrl}/agent/status`);
-    const idle = await idleStatus.json() as { running: boolean; latestSseSeq: number };
-    expect(idle.running).toBe(false);
-    expect(idle.latestSseSeq).toBeGreaterThan(0);
-
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-stale-replay",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
+    const runner = makeRunner("test-stale-replay", workerUrl);
 
     const proxy = runner.createAgent("claude");
     const events: unknown[] = [];
@@ -384,46 +326,9 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   });
 
   it("attaching a viewer before a fresh turn does not replay the prior completed turn (post-restart double-render)", async () => {
-    const oldStart = await fetch(`${workerUrl}/agent/start`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        agentId: "claude",
-        params: { prompt: "old turn", cwd: "/workspace" },
-      }),
-    });
-    expect(oldStart.status).toBe(200);
-    const oldAgent = lastAgent;
-    oldAgent.emit("event", {
-      type: "agent_init",
-      agentId: "claude",
-      sessionId: "old-agent-session",
-      model: "claude-sonnet-4-6",
-      tools: [],
-    });
-    oldAgent.emit("event", {
-      type: "agent_assistant",
-      content: [{ type: "text", text: "STALE_REPLAY_CANARY" }],
-    });
-    oldAgent.emit("event", {
-      type: "agent_result",
-      status: "success",
-      sessionId: "old-agent-session",
-    });
-    oldAgent.emit("done", 0);
-    await waitFor(() => lastAgent === oldAgent, 500, "old agent still latest");
+    const oldAgent = await completeOldTurn();
 
-    const idleStatus = await fetch(`${workerUrl}/agent/status`);
-    const idle = await idleStatus.json() as { running: boolean; latestSseSeq: number };
-    expect(idle.running).toBe(false);
-    expect(idle.latestSseSeq).toBeGreaterThan(0);
-
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-viewer-stale-replay",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
+    const runner = makeRunner("test-viewer-stale-replay", workerUrl);
 
     // Create the proxy synchronously, before attachViewer's async SSE setup resumes.
     runner.attachViewer();
@@ -454,15 +359,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   });
 
   it("proxy.interrupt() POSTs to worker /agent/interrupt", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-proxy-interrupt",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-proxy-interrupt", workerUrl);
 
     const proxy = runner.createAgent("claude");
     proxy.run({ prompt: "Interrupt me", cwd: "/workspace" });
@@ -477,15 +374,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   });
 
   it("proxy.writeStdin() POSTs to worker /agent/stdin", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-proxy-stdin",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-proxy-stdin", workerUrl);
 
     const proxy = runner.createAgent("claude");
     proxy.run({ prompt: "Ask me something", cwd: "/workspace" });
@@ -500,15 +389,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   });
 
   it("proxy.kill() POSTs to worker /agent/kill", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-proxy-kill",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-proxy-kill", workerUrl);
 
     const proxy = runner.createAgent("claude");
     proxy.run({ prompt: "Kill me", cwd: "/workspace" });
@@ -523,14 +404,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   });
 
   it("a late kill from a retired proxy does not kill or unhook the newer resident spawn", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-late-kill-wrong-victim",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-late-kill-wrong-victim", workerUrl);
 
     const proxyOld = runner.createAgent("claude");
     proxyOld.run({ prompt: "old spawn", cwd: "/workspace" });
@@ -562,15 +436,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   });
 
   it("supports sequential agent runs (new proxy after done)", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-proxy-sequential",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-proxy-sequential", workerUrl);
 
     const proxy1 = runner.createAgent("claude");
     proxy1.run({ prompt: "First run", cwd: "/workspace" });
@@ -594,12 +460,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   });
 
   it("proxy.run() emits error when worker is unreachable", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-proxy-error",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl: "http://127.0.0.1:1",
-    });
+    const runner = makeRunner("test-proxy-error", "http://127.0.0.1:1");
 
     const proxy = runner.createAgent("claude");
 
@@ -616,23 +477,10 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   });
 
   it("_startAgentViaProxy retries once on 409 'Agent already running'", async () => {
-    const preStartRes = await fetch(`${workerUrl}/agent/start`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ agentId: "claude", params: { prompt: "occupier" } }),
-    });
-    expect(preStartRes.status).toBe(200);
-    const occupier = lastAgent;
+    const occupier = await startOnWorker("occupier");
     expect(occupier).toBeTruthy();
 
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-409-retry",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-409-retry", workerUrl);
 
     // Free the slot within the 150ms retry window.
     setTimeout(() => occupier.emit("done", 0), 50);
@@ -650,23 +498,10 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   });
 
   it("_startAgentViaProxy kills the stale agent and restarts when the slot stays busy", async () => {
-    const preStartRes = await fetch(`${workerUrl}/agent/start`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ agentId: "claude", params: { prompt: "stuck" } }),
-    });
-    expect(preStartRes.status).toBe(200);
-    const stale = lastAgent;
+    const stale = await startOnWorker("stuck");
     expect(stale).toBeTruthy();
 
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-409-kill-restart",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-409-kill-restart", workerUrl);
 
     await runner._startAgentViaProxy("claude", { prompt: "wont-fit", cwd: "/workspace" });
 
@@ -682,22 +517,10 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   });
 
   it("_startAgentViaProxy serializes concurrent start sequences (no kill+restart race)", async () => {
-    const preStartRes = await fetch(`${workerUrl}/agent/start`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ agentId: "claude", params: { prompt: "stuck" } }),
-    });
-    expect(preStartRes.status).toBe(200);
+    await startOnWorker("stuck");
     expect(lastAgent).toBeTruthy();
 
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-409-serialize",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-409-serialize", workerUrl);
 
     const N = 5;
     const results = await Promise.all(
@@ -719,15 +542,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   });
 
   it("proxy receives auth_required event via SSE", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-proxy-auth",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-proxy-auth", workerUrl);
 
     const proxy = runner.createAgent("claude");
 
@@ -746,14 +561,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   });
 
   it("a stale agent_done from a reused (killed) spawn does NOT strand the new turn's events", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-stale-done-slot-reuse",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-stale-done-slot-reuse", workerUrl);
 
     const proxy1 = runner.createAgent("claude");
     proxy1.run({ prompt: "resident turn", cwd: "/workspace" });
@@ -806,14 +614,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   });
 
   it("re-adopts the live streaming proxy when a stale spawn's exit nulled the slot — events are NOT dropped", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-stream-readopt",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-stream-readopt", workerUrl);
 
     const proxyStream = runner.createAgent("claude");
     proxyStream.run({ prompt: "streaming work", cwd: "/workspace", useStreaming: true });
@@ -839,14 +640,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   });
 
   it("delivers the live streaming process's own exit after a stale spawn nulled the slot", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-stream-done-readopt",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-stream-done-readopt", workerUrl);
 
     const proxyStream = runner.createAgent("claude");
     proxyStream.run({ prompt: "streaming work", cwd: "/workspace", useStreaming: true });
@@ -869,14 +663,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   });
 
   it("delivers the live streaming process's error after a stale spawn nulled the slot", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-stream-error-readopt",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-stream-error-readopt", workerUrl);
 
     const proxyStream = runner.createAgent("claude");
     proxyStream.run({ prompt: "streaming work", cwd: "/workspace", useStreaming: true });
@@ -898,14 +685,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   });
 
   it("still drops events from a genuinely-orphaned stream when no streaming turn is live", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-orphan-drop",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-orphan-drop", workerUrl);
 
     const proxy = runner.createAgent("claude");
     proxy.run({ prompt: "one-shot work", cwd: "/workspace" });
@@ -931,14 +711,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   });
 
   it("reconciles an idle runner that still believes a streaming process is resident", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-stale-resident-reconcile",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-stale-resident-reconcile", workerUrl);
 
     runner.isStreamingActive = true;
     runner.setBackgroundTasks([{ id: "bg-1", description: "npm test" }]);
@@ -961,14 +734,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   });
 
   it("stands down when a turn starts while the worker probe is in flight", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-verify-race",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-verify-race", workerUrl);
 
     runner.isStreamingActive = true;
     runner.setBackgroundTasks([{ id: "bg-1", description: "npm test" }]);
@@ -991,14 +757,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   });
 
   it("a fire-and-forget kill of the outgoing proxy does NOT null the incoming proxy's slot", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-kill-races-new-spawn",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-kill-races-new-spawn", workerUrl);
 
     const proxyStream = runner.createAgent("claude");
     proxyStream.run({ prompt: "resident streaming work", cwd: "/workspace", useStreaming: true });
@@ -1039,14 +798,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   });
 
   it("a late agent_event from the retired spawn is not routed into the incoming turn", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-stale-agent-event",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    const runner = await attachedRunner("test-stale-agent-event", workerUrl);
 
     const proxyOld = runner.createAgent("claude");
     proxyOld.run({ prompt: "resident streaming work", cwd: "/workspace", useStreaming: true });
@@ -1081,12 +833,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
 
   describe("tryPushAgentSecrets()", () => {
     it("hands stored credentials to the worker without putting them in the session's environment", async () => {
-      const runner = new ContainerSessionRunner({
-        sessionId: "test-push-agent-env",
-        sessionDir: "/tmp/test",
-        defaultAgentId: "claude",
-        workerUrl,
-      });
+      const runner = makeRunner("test-push-agent-env", workerUrl);
 
       const key = "mcp__test__PUSH_KEY";
       try {
@@ -1124,12 +871,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
     });
 
     it("passes on which names the project supplied", async () => {
-      const runner = new ContainerSessionRunner({
-        sessionId: "test-push-project-names",
-        sessionDir: "/tmp/test",
-        defaultAgentId: "claude",
-        workerUrl,
-      });
+      const runner = makeRunner("test-push-project-names", workerUrl);
       vi.spyOn(runner, "serviceManager", "get").mockReturnValue({
         getSecretsSnapshot: () => ({ projectAgentNames: ["PUSH_TEST_PROJECT"] }),
       } as unknown as ServiceManager);
@@ -1147,12 +889,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
     });
 
     it("resolves without throwing when the worker is unreachable", async () => {
-      const runner = new ContainerSessionRunner({
-        sessionId: "test-push-unreachable",
-        sessionDir: "/tmp/test",
-        defaultAgentId: "claude",
-        workerUrl: "http://127.0.0.1:1",
-      });
+      const runner = makeRunner("test-push-unreachable", "http://127.0.0.1:1");
 
       await expect(
         runner.tryPushAgentSecrets({ mcp__test__KEY: "v" }),
@@ -1164,15 +901,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
 
   describe("verifyRunningState() stuck-running recovery", () => {
     it("returns false and resets running=true when worker reports no agent", async () => {
-      const runner = new ContainerSessionRunner({
-        sessionId: "test-stuck-running",
-        sessionDir: "/tmp/test",
-        defaultAgentId: "claude",
-        workerUrl,
-      });
-
-      runner.attachViewer();
-      await new Promise((r) => setTimeout(r, 200));
+      const runner = await attachedRunner("test-stuck-running", workerUrl);
 
       runner.running = true;
       noteTurnReady(runner);
@@ -1341,15 +1070,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
     });
 
     it("returns true and preserves state when worker confirms agent is running", async () => {
-      const runner = new ContainerSessionRunner({
-        sessionId: "test-confirmed-running",
-        sessionDir: "/tmp/test",
-        defaultAgentId: "claude",
-        workerUrl,
-      });
-
-      runner.attachViewer();
-      await new Promise((r) => setTimeout(r, 200));
+      const runner = await attachedRunner("test-confirmed-running", workerUrl);
 
       const proxy = runner.createAgent("claude");
       proxy.run({ prompt: "Still running", cwd: "/workspace" });
@@ -1369,12 +1090,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
     });
 
     it("returns false immediately without HTTP call when running is already false", async () => {
-      const runner = new ContainerSessionRunner({
-        sessionId: "test-already-idle",
-        sessionDir: "/tmp/test",
-        defaultAgentId: "claude",
-        workerUrl,
-      });
+      const runner = makeRunner("test-already-idle", workerUrl);
 
       expect(runner.running).toBe(false);
       const actuallyRunning = await runner.verifyRunningState();
@@ -1384,12 +1100,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
     });
 
     it("keeps running=true when worker is unreachable (defensive fallback)", async () => {
-      const runner = new ContainerSessionRunner({
-        sessionId: "test-unreachable",
-        sessionDir: "/tmp/test",
-        defaultAgentId: "claude",
-        workerUrl: "http://127.0.0.1:1",
-      });
+      const runner = makeRunner("test-unreachable", "http://127.0.0.1:1");
 
       runner.running = true;
 
@@ -1405,19 +1116,19 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
 
 describe("Integration: spawn-child install gate (no viewer attached)", () => {
   let worker: SessionWorker;
-  let lastAgent: FakeWorkerAgent;
+  let lastAgent: FakeWiringAgent;
   let workerUrl: string;
   let tmpWorkspace: string;
   let tmpStateDir: string;
 
   beforeEach(async () => {
-    lastAgent = null as unknown as FakeWorkerAgent;
+    lastAgent = null as unknown as FakeWiringAgent;
     tmpWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-install-gate-"));
     tmpStateDir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-install-gate-state-"));
 
     worker = new SessionWorker({
       agentFactory: () => {
-        lastAgent = new FakeWorkerAgent();
+        lastAgent = new FakeWiringAgent();
         return lastAgent;
       },
       port: 0,
@@ -1444,12 +1155,7 @@ describe("Integration: spawn-child install gate (no viewer attached)", () => {
   });
 
   it("runInstall + _startAgentViaProxy resolve without a viewer attached (spawn-child path)", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "test-install-gate-no-viewer",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl,
-    });
+    const runner = makeRunner("test-install-gate-no-viewer", workerUrl);
 
     try {
       // Attach the event listener before starting the worker agent.

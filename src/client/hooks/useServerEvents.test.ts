@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { renderHook, cleanup, act } from "@testing-library/react";
 import { useServerEvents } from "./useServerEvents.js";
+import { FakeEventSource } from "./fake-event-source.testing.js";
 import { handleRewindComplete } from "./message-handlers/rewind-complete.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useSettingsStore } from "../stores/settings-store.js";
@@ -14,48 +15,20 @@ import { applyModelList, exportModelList, getModel, serializeModelList } from ".
 const reloadForUpdate = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 vi.mock("../utils/reload-for-update.js", () => ({ reloadForUpdate }));
 
-class FakeEventSource {
-  static CONNECTING = 0;
-  static OPEN = 1;
-  static CLOSED = 2;
-  static last: FakeEventSource | null = null;
-  static created = 0;
-  listeners = new Map<string, ((e: MessageEvent) => void)[]>();
-  readyState = 1;
-  url: string;
-  closed = false;
-  onopen: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  constructor(url: string) {
-    this.url = url;
-    FakeEventSource.last = this;
-    FakeEventSource.created += 1;
-  }
-  addEventListener(type: string, cb: (e: MessageEvent) => void): void {
-    const arr = this.listeners.get(type) ?? [];
-    arr.push(cb);
-    this.listeners.set(type, arr);
-  }
-  removeEventListener(): void {}
-  close(): void {
-    this.closed = true;
-  }
-  emit(type: string, data: unknown): void {
-    for (const cb of this.listeners.get(type) ?? []) {
-      cb({ data: JSON.stringify(data) } as MessageEvent);
-    }
-  }
+beforeEach(() => {
+  vi.stubGlobal("EventSource", FakeEventSource as unknown as typeof EventSource);
+  FakeEventSource.last = null;
+  FakeEventSource.created = 0;
+});
 
-  failConnection(): void {
-    this.readyState = FakeEventSource.CLOSED;
-    this.onerror?.();
-  }
-}
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 describe("useServerEvents — session_agent_started", () => {
   beforeEach(() => {
-    vi.stubGlobal("EventSource", FakeEventSource as unknown as typeof EventSource);
-    FakeEventSource.last = null;
     useSessionStore.setState({
       sessionId: "s1",
       isLoading: false,
@@ -68,11 +41,6 @@ describe("useServerEvents — session_agent_started", () => {
       authDiagnostics: {},
     });
     useUiStore.setState({ toast: null });
-  });
-
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
   });
 
   it("sets isLoading + activity when the active session's agent starts (system-initiated turn)", () => {
@@ -191,16 +159,6 @@ describe("useServerEvents — session_agent_started", () => {
 });
 
 describe("useServerEvents — session_list and the All sessions dialog", () => {
-  beforeEach(() => {
-    vi.stubGlobal("EventSource", FakeEventSource as unknown as typeof EventSource);
-    FakeEventSource.last = null;
-  });
-
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
-  });
-
   // docs/323-archived-session-data-retention req 7 — session_list has no archived rows,
   // so the deletion date of an archived row reaches the open dialog only by a new fetch.
   it("fetches all sessions again while the dialog is open, and not when it is closed", () => {
@@ -242,14 +200,7 @@ describe("useServerEvents — session_list and the All sessions dialog", () => {
 
 describe("useServerEvents — pr_status connect snapshot", () => {
   beforeEach(() => {
-    vi.stubGlobal("EventSource", FakeEventSource as unknown as typeof EventSource);
-    FakeEventSource.last = null;
     usePrStore.getState().reset();
-  });
-
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
   });
 
   // The snapshot covers the sidebar; a session opened from All sessions got its status on its socket.
@@ -284,18 +235,11 @@ describe("useServerEvents — pr_status connect snapshot", () => {
 
 describe("useServerEvents — session_attention background work", () => {
   beforeEach(() => {
-    vi.stubGlobal("EventSource", FakeEventSource as unknown as typeof EventSource);
-    FakeEventSource.last = null;
     useSessionStore.setState({
       sessionId: "s1",
       backgroundTaskSessions: new Map<string, string[]>(),
       awaitingPermissionSessions: new Set<string>(),
     });
-  });
-
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
   });
 
   it("marks a session busy when background work starts in it, unopened", () => {
@@ -370,18 +314,11 @@ describe("useServerEvents — session_attention background work", () => {
 
 describe("useServerEvents — Claude auth diagnostics", () => {
   beforeEach(() => {
-    vi.stubGlobal("EventSource", FakeEventSource as unknown as typeof EventSource);
-    FakeEventSource.last = null;
     useSettingsStore.setState({
       authDiagnostics: {},
       providerAccountAuths: {},
       providerAccountAuthErrors: {},
     });
-  });
-
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
   });
 
   it("stores progress and log events under the account they name, and keeps them after a failure", () => {
@@ -539,15 +476,6 @@ describe("useServerEvents — Claude auth diagnostics", () => {
 describe("useServerEvents — SSE reconnect after a failed connection", () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    vi.stubGlobal("EventSource", FakeEventSource as unknown as typeof EventSource);
-    FakeEventSource.last = null;
-    FakeEventSource.created = 0;
-  });
-
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
-    vi.useRealTimers();
   });
 
   it("reopens the stream with backoff when the connection is failed (CLOSED)", () => {
@@ -637,16 +565,7 @@ describe("useServerEvents — SSE reconnect after a failed connection", () => {
 describe("useServerEvents — foreground reconnect", () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    vi.stubGlobal("EventSource", FakeEventSource as unknown as typeof EventSource);
-    FakeEventSource.last = null;
-    FakeEventSource.created = 0;
     setHidden(false);
-  });
-
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
-    vi.useRealTimers();
   });
 
   function setHidden(hidden: boolean): void {
@@ -783,51 +702,44 @@ describe("useServerEvents — foreground reconnect", () => {
   });
 });
 
-describe("useServerEvents — agent_list auth redirect and its undo", () => {
-  const model = (modelId: string, serviceId: string) => ({
-    modelId,
-    serviceId,
-    serviceName: serviceId,
-    billingMode: "sub" as const,
-    label: modelId,
-    canonicalModelKey: modelId,
-  });
-  const agentPayload = (id: string, runnable: boolean) =>
-    id === "claude"
-      ? {
-          id,
-          name: "Claude Code",
-          installed: true,
-          hasRunnableModels: runnable,
-          models: ["claude-opus-5"],
-          eligibleModels: [model("claude-opus-5", "anthropic")],
-        }
-      : {
-          id,
-          name: "Codex",
-          installed: true,
-          hasRunnableModels: runnable,
-          models: ["gpt-5.6-sol"],
-          eligibleModels: [model("gpt-5.6-sol", "openai")],
-        };
-  const emitAgents = (es: FakeEventSource, claudeRunnable: boolean) => {
-    act(() => {
-      es.emit("agent_list", {
-        agents: [agentPayload("claude", claudeRunnable), agentPayload("codex", true)],
-      });
+const model = (modelId: string, serviceId: string) => ({
+  modelId,
+  serviceId,
+  serviceName: serviceId,
+  billingMode: "sub" as const,
+  label: modelId,
+  canonicalModelKey: modelId,
+});
+const agentPayload = (id: string, runnable: boolean) =>
+  id === "claude"
+    ? {
+        id,
+        name: "Claude Code",
+        installed: true,
+        hasRunnableModels: runnable,
+        models: ["claude-opus-5"],
+        eligibleModels: [model("claude-opus-5", "anthropic")],
+      }
+    : {
+        id,
+        name: "Codex",
+        installed: true,
+        hasRunnableModels: runnable,
+        models: ["gpt-5.6-sol"],
+        eligibleModels: [model("gpt-5.6-sol", "openai")],
+      };
+const emitAgents = (es: FakeEventSource, claudeRunnable: boolean, codexRunnable = true) => {
+  act(() => {
+    es.emit("agent_list", {
+      agents: [agentPayload("claude", claudeRunnable), agentPayload("codex", codexRunnable)],
     });
-  };
+  });
+};
 
+describe("useServerEvents — agent_list auth redirect and its undo", () => {
   beforeEach(() => {
-    vi.stubGlobal("EventSource", FakeEventSource as unknown as typeof EventSource);
-    FakeEventSource.last = null;
     localStorage.clear();
     useUiStore.setState({ activeAgentId: "claude", toast: null, agentList: [] });
-  });
-
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
   });
 
   it("redirects, parks the displaced selection, and says so", () => {
@@ -894,50 +806,9 @@ describe("useServerEvents — agent_list auth redirect and its undo", () => {
 
 // `activeAgentId` follows the open session, so the park must be computed from the saved seed.
 describe("useServerEvents — the redirect acts on the seed, not the viewed session", () => {
-  const model = (modelId: string, serviceId: string) => ({
-    modelId,
-    serviceId,
-    serviceName: serviceId,
-    billingMode: "sub" as const,
-    label: modelId,
-    canonicalModelKey: modelId,
-  });
-  const agentPayload = (id: string, runnable: boolean) =>
-    id === "claude"
-      ? {
-          id,
-          name: "Claude Code",
-          installed: true,
-          hasRunnableModels: runnable,
-          models: ["claude-opus-5"],
-          eligibleModels: [model("claude-opus-5", "anthropic")],
-        }
-      : {
-          id,
-          name: "Codex",
-          installed: true,
-          hasRunnableModels: runnable,
-          models: ["gpt-5.6-sol"],
-          eligibleModels: [model("gpt-5.6-sol", "openai")],
-        };
-  const emit = (es: FakeEventSource, claudeRunnable: boolean, codexRunnable = true) => {
-    act(() => {
-      es.emit("agent_list", {
-        agents: [agentPayload("claude", claudeRunnable), agentPayload("codex", codexRunnable)],
-      });
-    });
-  };
-
   beforeEach(() => {
-    vi.stubGlobal("EventSource", FakeEventSource as unknown as typeof EventSource);
-    FakeEventSource.last = null;
     localStorage.clear();
     useUiStore.setState({ activeAgentId: "claude", toast: null, agentList: [] });
-  });
-
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
   });
 
   it("parks nothing when the viewed session's harness dies but the seed is untouched", () => {
@@ -947,7 +818,7 @@ describe("useServerEvents — the redirect acts on the seed, not the viewed sess
     useUiStore.setState({ activeAgentId: "codex" });
     renderHook(() => useServerEvents());
 
-    emit(FakeEventSource.last!, true, false);
+    emitAgents(FakeEventSource.last!, true, false);
 
     expect(getParkedHarness()).toBeUndefined();
     expect(useUiStore.getState().toast).toBeNull();
@@ -961,11 +832,11 @@ describe("useServerEvents — the redirect acts on the seed, not the viewed sess
     renderHook(() => useServerEvents());
     const es = FakeEventSource.last!;
 
-    emit(es, false);
+    emitAgents(es, false);
     expect(useUiStore.getState().toast?.message).toContain("no usable credential");
 
     useUiStore.setState({ toast: null, activeAgentId: "claude" });
-    emit(es, false);
+    emitAgents(es, false);
 
     expect(useUiStore.getState().toast).toBeNull();
     expect(getParkedHarness()?.agentId).toBe("claude");
@@ -974,14 +845,7 @@ describe("useServerEvents — the redirect acts on the seed, not the viewed sess
 
 describe("useServerEvents — update_notice (docs/304)", () => {
   beforeEach(() => {
-    vi.stubGlobal("EventSource", FakeEventSource as unknown as typeof EventSource);
-    FakeEventSource.last = null;
     useUiStore.setState({ updateNotice: null });
-  });
-
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
   });
 
   it("puts what the check found into the store", () => {
@@ -1029,14 +893,7 @@ describe("useServerEvents — update_notice (docs/304)", () => {
 
 describe("useServerEvents — host_cpu", () => {
   beforeEach(() => {
-    vi.stubGlobal("EventSource", FakeEventSource as unknown as typeof EventSource);
-    FakeEventSource.last = null;
     useUiStore.setState({ hostCpu: null });
-  });
-
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
   });
 
   it("keeps the newest reading", () => {
@@ -1055,14 +912,10 @@ describe("useServerEvents — agent_list carries the model list (docs/318)", () 
   const opus6 = { serviceId: "anthropic", billingMode: "sub", modelId: "claude-opus-6" } as const;
 
   beforeEach(() => {
-    vi.stubGlobal("EventSource", FakeEventSource as unknown as typeof EventSource);
-    FakeEventSource.last = null;
     useUiStore.setState({ agentList: [] });
   });
 
   afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
     applyModelList(undefined);
   });
 

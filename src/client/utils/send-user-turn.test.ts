@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { usePrStore } from "../stores/pr-store.js";
 import { useSessionStore } from "../stores/session-store.js";
+import { dispatchAgentMessage } from "./dispatch-agent-message.js";
 import { saveMergeContinueOptOut, getSavedMergeContinueOptOut } from "./local-storage.js";
 import { sendGoalControlFrame, sendUserTurn } from "./send-user-turn.js";
 
@@ -9,6 +10,28 @@ const untick = (sessionId: string) => {
   useSessionStore.setState({ pendingCompactAfterMerge: { [sessionId]: false } });
   usePrStore.getState().setMergeContinueOptOut(sessionId, "reset", true);
 };
+
+const sendTurn = (
+  sessionId: string,
+  text: string,
+  dispatch: Parameters<typeof sendUserTurn>[0]["dispatch"],
+) =>
+  sendUserTurn({
+    sessionId,
+    frame: { text, sessionId },
+    bubble: { role: "user", text },
+    activity: "Thinking...",
+    dispatch,
+  });
+
+function recordingApiPost({ queued = false } = {}) {
+  const bodies: unknown[] = [];
+  const apiPost = vi.fn(async (_path: string, body?: unknown) => {
+    bodies.push(body);
+    return { ok: true, queued } as never;
+  });
+  return { apiPost, bodies };
+}
 
 beforeEach(() => {
   usePrStore.setState({ mergeContinueOptOutBySession: {} });
@@ -24,14 +47,7 @@ describe("sendUserTurn (docs/218 + docs/295)", () => {
       frames.push(frame);
       return true;
     };
-    const turn = () =>
-      sendUserTurn({
-        sessionId: "s1",
-        frame: { text: "go", sessionId: "s1" },
-        bubble: { role: "user", text: "go" },
-        activity: "Thinking...",
-        dispatch: send,
-      });
+    const turn = () => sendTurn("s1", "go", send);
 
     expect(turn()).toBe(true);
     expect(frames[0]).toMatchObject({ compactContext: false, resetMergedBranch: false });
@@ -47,13 +63,7 @@ describe("sendUserTurn (docs/218 + docs/295)", () => {
     // A refused send leaves the user's choice where they can still see it, for
     // the retry they are about to make.
     untick("s1");
-    const sent = sendUserTurn({
-      sessionId: "s1",
-      frame: { text: "go", sessionId: "s1" },
-      bubble: { role: "user", text: "go" },
-      activity: "Thinking...",
-      dispatch: () => false,
-    });
+    const sent = sendTurn("s1", "go", () => false);
     expect(sent).toBe(false);
     expect(usePrStore.getState().mergeContinueOptOutBySession.s1).toMatchObject({ reset: true });
   });
@@ -61,38 +71,20 @@ describe("sendUserTurn (docs/218 + docs/295)", () => {
   it("clears the durable mirror too, so a reload does not resurrect a spent untick", () => {
     saveMergeContinueOptOut("s1", { reset: true });
     usePrStore.setState({ mergeContinueOptOutBySession: {} });
-    sendUserTurn({
-      sessionId: "s1",
-      frame: { text: "go", sessionId: "s1" },
-      bubble: { role: "user", text: "go" },
-      activity: "Thinking...",
-      dispatch: () => true,
-    });
+    sendTurn("s1", "go", () => true);
     expect(getSavedMergeContinueOptOut("s1")).toEqual({});
   });
 
   it("carries nothing when the user unticked nothing", () => {
     const frames: Record<string, unknown>[] = [];
-    sendUserTurn({
-      sessionId: "s1",
-      frame: { text: "go", sessionId: "s1" },
-      bubble: { role: "user", text: "go" },
-      activity: "Thinking...",
-      dispatch: (f) => { frames.push(f); return true; },
-    });
+    sendTurn("s1", "go", (f) => { frames.push(f); return true; });
     expect(frames[0]).not.toHaveProperty("compactContext");
     expect(frames[0]).not.toHaveProperty("resetMergedBranch");
   });
 
   it("builds a frame with the type and a request id", () => {
     const frames: Record<string, unknown>[] = [];
-    sendUserTurn({
-      sessionId: "s1",
-      frame: { text: "go", sessionId: "s1" },
-      bubble: { role: "user", text: "go" },
-      activity: "Thinking...",
-      dispatch: (f) => { frames.push(f); return true; },
-    });
+    sendTurn("s1", "go", (f) => { frames.push(f); return true; });
     expect(frames[0]).toMatchObject({ type: "send_message", text: "go" });
     expect(typeof frames[0]!.requestId).toBe("string");
   });
@@ -120,13 +112,8 @@ describe("sendGoalControlFrame", () => {
 
 describe("the HTTP dispatch path carries and spends it too", () => {
   it("carries the untick for a user-clicked dispatch and spends it on success", async () => {
-    const { dispatchAgentMessage } = await import("./dispatch-agent-message.js");
     untick("s1");
-    const bodies: unknown[] = [];
-    const apiPost = vi.fn(async (_path: string, body?: unknown) => {
-      bodies.push(body);
-      return { ok: true, queued: false } as never;
-    });
+    const { apiPost, bodies } = recordingApiPost();
     await dispatchAgentMessage({
       sessionId: "s1", text: "fix it", activity: "Fixing…", apiPost, userInitiated: true,
     });
@@ -135,13 +122,8 @@ describe("the HTTP dispatch path carries and spends it too", () => {
   });
 
   it("carries nothing for a dispatch the user did not make (req 13)", async () => {
-    const { dispatchAgentMessage } = await import("./dispatch-agent-message.js");
     untick("s1");
-    const bodies: unknown[] = [];
-    const apiPost = vi.fn(async (_path: string, body?: unknown) => {
-      bodies.push(body);
-      return { ok: true, queued: false } as never;
-    });
+    const { apiPost, bodies } = recordingApiPost();
     // A CI auto-fix: no checkbox, so the server decides from the setting and the
     // session's own choice — and the user's untick is left for them.
     await dispatchAgentMessage({ sessionId: "s1", text: "auto", activity: "Fixing…", apiPost });
@@ -150,13 +132,8 @@ describe("the HTTP dispatch path carries and spends it too", () => {
   });
 
   it("carries the untick for a message from an agent-built page and spends it (req 14)", async () => {
-    const { dispatchAgentMessage } = await import("./dispatch-agent-message.js");
     untick("s1");
-    const bodies: unknown[] = [];
-    const apiPost = vi.fn(async (_path: string, body?: unknown) => {
-      bodies.push(body);
-      return { ok: true, queued: false } as never;
-    });
+    const { apiPost, bodies } = recordingApiPost();
     // No `userInitiated`: the provenance alone must decide, as `App.tsx` sends it.
     await dispatchAgentMessage({
       sessionId: "s1", text: "next slice", activity: "Responding to interface…", apiPost,
@@ -167,7 +144,6 @@ describe("the HTTP dispatch path carries and spends it too", () => {
   });
 
   it("does not spend an untick made WHILE the request was in flight", async () => {
-    const { dispatchAgentMessage } = await import("./dispatch-agent-message.js");
     // Sent with both ticked; the user unticks while the POST is pending. That
     // choice belongs to their NEXT message and the response must not eat it.
     let release: () => void = () => {};
@@ -184,12 +160,7 @@ describe("the HTTP dispatch path carries and spends it too", () => {
   });
 
   it("docs/322: an automatic dispatch says so and draws no bubble, since it may wait for the user's answer", async () => {
-    const { dispatchAgentMessage } = await import("./dispatch-agent-message.js");
-    const bodies: unknown[] = [];
-    const apiPost = vi.fn(async (_path: string, body?: unknown) => {
-      bodies.push(body);
-      return { ok: true, queued: true } as never;
-    });
+    const { apiPost, bodies } = recordingApiPost({ queued: true });
     await dispatchAgentMessage({
       sessionId: "s1", text: "Fix these preview errors", activity: "Fixing preview errors…", apiPost, automatic: true,
     });
@@ -203,7 +174,6 @@ describe("the HTTP dispatch path carries and spends it too", () => {
   });
 
   it("keeps the untick when the dispatch failed", async () => {
-    const { dispatchAgentMessage } = await import("./dispatch-agent-message.js");
     untick("s1");
     const apiPost = vi.fn(async () => { throw new Error("nope"); });
     await expect(dispatchAgentMessage({

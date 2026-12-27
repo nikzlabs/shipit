@@ -23,6 +23,22 @@ const assistantEvent = (text: string, toolUse: { id: string; name: string; input
   },
 } as unknown as WsAgentEvent);
 
+const resultEvent = (id: string, content: string, parent?: string): WsAgentEvent => ({
+  type: "agent_event",
+  event: {
+    type: "agent_tool_result",
+    ...(parent ? { parentToolUseId: parent } : {}),
+    content: [{ type: "tool_result", tool_use_id: id, content }],
+  },
+} as unknown as WsAgentEvent);
+
+const findResult = (id: string) =>
+  useSessionStore.getState().messages
+    .flatMap((m) => [...(m.toolResults ?? []), ...(m.subagentEvents ?? []).flatMap((e) => e.kind === "tool_result" ? e.toolResults : [])])
+    .find((r) => r.toolUseId === id);
+
+const OVER_CAP = Array.from({ length: 30_000 }, () => "x".repeat(49)).join("\n");
+
 beforeEach(() => {
   useSessionStore.setState({ messages: [], historyLoaded: true });
 });
@@ -120,18 +136,6 @@ describe("handleAgentEvent — card carrier message is never a merge target (pla
 });
 
 describe("the 1 MB client cap is fetchable, not a dead end (docs/244)", () => {
-  const resultEvent = (content: string, opts: { id?: string; parent?: string } = {}): WsAgentEvent => ({
-    type: "agent_event",
-    event: {
-      type: "agent_tool_result",
-      ...(opts.parent ? { parentToolUseId: opts.parent } : {}),
-      content: [{ type: "tool_result", tool_use_id: opts.id ?? "tu-big", content }],
-    },
-  } as unknown as WsAgentEvent);
-
-  const line = "x".repeat(49);
-  const overCap = Array.from({ length: 30_000 }, () => line).join("\n");
-
   beforeEach(() => {
     handleAgentEvent(ctx, assistantEvent("", [{ id: "tu-big", name: "Bash", input: { command: "ls" } }]));
   });
@@ -143,10 +147,10 @@ describe("the 1 MB client cap is fetchable, not a dead end (docs/244)", () => {
 
   it("marks a capped ordinary body truncated and reports the TRUE line count", () => {
 
-    const huge = overCap;
+    const huge = OVER_CAP;
     expect(huge.length).toBeGreaterThan(CLIENT_CONTENT_CAP);
 
-    handleAgentEvent(ctx, resultEvent(huge));
+    handleAgentEvent(ctx, resultEvent("tu-big", huge));
 
     const result = resultFor("tu-big");
     expect(result).toBeTruthy();
@@ -157,7 +161,7 @@ describe("the 1 MB client cap is fetchable, not a dead end (docs/244)", () => {
   });
 
   it("leaves an under-cap body completely alone", () => {
-    handleAgentEvent(ctx, resultEvent("small output"));
+    handleAgentEvent(ctx, resultEvent("tu-big", "small output"));
 
     const result = resultFor("tu-big");
     expect(result!.content).toBe("small output");
@@ -168,7 +172,7 @@ describe("the 1 MB client cap is fetchable, not a dead end (docs/244)", () => {
   it("does not clip mid-surrogate", () => {
 
     const huge = `${"a".repeat(CLIENT_CONTENT_CAP - 1)}😀${"b".repeat(100)}`;
-    handleAgentEvent(ctx, resultEvent(huge));
+    handleAgentEvent(ctx, resultEvent("tu-big", huge));
 
     const content = resultFor("tu-big")!.content;
     const last = content.charCodeAt(content.length - 1);
@@ -202,31 +206,14 @@ describe("the 1 MB client cap is fetchable, not a dead end (docs/244)", () => {
 });
 
 describe("what the cap must NOT do (docs/244 round-3)", () => {
-  const line = "x".repeat(49);
-  const overCap = Array.from({ length: 30_000 }, () => line).join("\n");
-
-  const resultFor = (id: string) =>
-    useSessionStore.getState().messages
-      .flatMap((m) => [...(m.toolResults ?? []), ...(m.subagentEvents ?? []).flatMap((e) => e.kind === "tool_result" ? e.toolResults : [])])
-      .find((r) => r.toolUseId === id);
-
-  const resultEvent = (id: string, content: string, parent?: string): WsAgentEvent => ({
-    type: "agent_event",
-    event: {
-      type: "agent_tool_result",
-      ...(parent ? { parentToolUseId: parent } : {}),
-      content: [{ type: "tool_result", tool_use_id: id, content }],
-    },
-  } as unknown as WsAgentEvent);
-
   for (const parentTool of ["Task", "Agent"]) {
     // docs/109-subagent-transparency reqs 7, 8: the full-report modal can fetch a top-level
     // report, so it is capped and marked.
     it(`caps a top-level ${parentTool} final report and marks it fetchable`, () => {
       handleAgentEvent(ctx, assistantEvent("", [{ id: "tu-task", name: parentTool, input: { prompt: "audit" } }]));
-      handleAgentEvent(ctx, resultEvent("tu-task", overCap));
+      handleAgentEvent(ctx, resultEvent("tu-task", OVER_CAP));
 
-      const result = resultFor("tu-task")!;
+      const result = findResult("tu-task")!;
       expect(result.content.length).toBeLessThanOrEqual(CLIENT_CONTENT_CAP);
       expect(result.truncated).toBe(true);
     });
@@ -236,18 +223,18 @@ describe("what the cap must NOT do (docs/244 round-3)", () => {
     handleAgentEvent(ctx, assistantEvent("", [
       { id: "tu-ask", name: "AskUserQuestion", input: { questions: [{ question: "which?" }] } },
     ]));
-    handleAgentEvent(ctx, resultEvent("tu-ask", overCap));
+    handleAgentEvent(ctx, resultEvent("tu-ask", OVER_CAP));
 
-    const result = resultFor("tu-ask")!;
-    expect(result.content).toBe(overCap);
+    const result = findResult("tu-ask")!;
+    expect(result.content).toBe(OVER_CAP);
     expect(result.truncated).toBeUndefined();
   });
 
   it("DOES cap a Skill result, which renders no report and is fetchable", () => {
     handleAgentEvent(ctx, assistantEvent("", [{ id: "tu-skill", name: "Skill", input: { command: "x" } }]));
-    handleAgentEvent(ctx, resultEvent("tu-skill", overCap));
+    handleAgentEvent(ctx, resultEvent("tu-skill", OVER_CAP));
 
-    const result = resultFor("tu-skill")!;
+    const result = findResult("tu-skill")!;
     expect(result.content.length).toBeLessThanOrEqual(CLIENT_CONTENT_CAP);
     expect(result.truncated).toBe(true);
   });
@@ -255,9 +242,9 @@ describe("what the cap must NOT do (docs/244 round-3)", () => {
   it("caps a nested subagent result but does not advertise a fetch for it", () => {
 
     handleAgentEvent(ctx, assistantEvent("", [{ id: "tu-task", name: "Task", input: { prompt: "go" } }]));
-    handleAgentEvent(ctx, resultEvent("tu-nested", overCap, "tu-task"));
+    handleAgentEvent(ctx, resultEvent("tu-nested", OVER_CAP, "tu-task"));
 
-    const result = resultFor("tu-nested")!;
+    const result = findResult("tu-nested")!;
     expect(result.content.length).toBeLessThanOrEqual(CLIENT_CONTENT_CAP);
     expect(result.truncated).toBeUndefined();
     expect(result.totalLines).toBeUndefined();
@@ -272,20 +259,6 @@ describe("the cap never breaks an MCP content-block array (docs/244)", () => {
     { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo".concat("A".repeat(CLIENT_CONTENT_CAP + 400_000)) } },
   ]);
 
-  const nestedScreenshot = (): WsAgentEvent => ({
-    type: "agent_event",
-    event: {
-      type: "agent_tool_result",
-      parentToolUseId: "outer",
-      content: [{ type: "tool_result", tool_use_id: "shot", content: bigScreenshot }],
-    },
-  } as unknown as WsAgentEvent);
-
-  const findResult = (id: string) =>
-    useSessionStore.getState().messages
-      .flatMap((m) => [...(m.toolResults ?? []), ...(m.subagentEvents ?? []).flatMap((e) => e.kind === "tool_result" ? e.toolResults : [])])
-      .find((r) => r.toolUseId === id);
-
   const seedSubagentScreenshot = () => {
     handleAgentEvent(ctx, assistantEvent("", [{ id: "outer", name: "Task", input: { prompt: "check the UI" } }]));
     handleAgentEvent(ctx, {
@@ -296,7 +269,7 @@ describe("the cap never breaks an MCP content-block array (docs/244)", () => {
         content: [{ type: "tool_use", id: "shot", name: "mcp__playwright__browser_take_screenshot", input: { type: "png" } }],
       },
     } as unknown as WsAgentEvent);
-    handleAgentEvent(ctx, nestedScreenshot());
+    handleAgentEvent(ctx, resultEvent("shot", bigScreenshot, "outer"));
   };
 
   it("keeps an over-cap screenshot renderable as an image", () => {
@@ -322,10 +295,7 @@ describe("the cap never breaks an MCP content-block array (docs/244)", () => {
       { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo" } },
     ]);
     handleAgentEvent(ctx, assistantEvent("", [{ id: "shot2", name: "mcp__playwright__browser_take_screenshot", input: {} }]));
-    handleAgentEvent(ctx, {
-      type: "agent_event",
-      event: { type: "agent_tool_result", content: [{ type: "tool_result", tool_use_id: "shot2", content: chatty }] },
-    } as unknown as WsAgentEvent);
+    handleAgentEvent(ctx, resultEvent("shot2", chatty));
 
     const result = findResult("shot2")!;
     const parsed = parseContentForImages(result.content);
@@ -339,10 +309,7 @@ describe("the cap never breaks an MCP content-block array (docs/244)", () => {
     const data = JSON.stringify(Array.from({ length: 40_000 }, (_, i) => ({ id: i, value: "z".repeat(40) })));
     expect(data.length).toBeGreaterThan(CLIENT_CONTENT_CAP);
     handleAgentEvent(ctx, assistantEvent("", [{ id: "tu-json", name: "Bash", input: { command: "cat data.json" } }]));
-    handleAgentEvent(ctx, {
-      type: "agent_event",
-      event: { type: "agent_tool_result", content: [{ type: "tool_result", tool_use_id: "tu-json", content: data }] },
-    } as unknown as WsAgentEvent);
+    handleAgentEvent(ctx, resultEvent("tu-json", data));
 
     const result = findResult("tu-json")!;
     expect(result.content.length).toBeLessThanOrEqual(CLIENT_CONTENT_CAP);
@@ -351,14 +318,6 @@ describe("the cap never breaks an MCP content-block array (docs/244)", () => {
 });
 
 describe("a subagent's subagent (docs/244 round-4)", () => {
-  const line = "x".repeat(49);
-  const overCap = Array.from({ length: 30_000 }, () => line).join("\n");
-
-  const findResult = (id: string) =>
-    useSessionStore.getState().messages
-      .flatMap((m) => [...(m.toolResults ?? []), ...(m.subagentEvents ?? []).flatMap((e) => e.kind === "tool_result" ? e.toolResults : [])])
-      .find((r) => r.toolUseId === id);
-
   // An inner Task's report ships whole: its row is not committed yet, so there is nothing to
   // fetch. Its `tool_use` lives in the parent's `subagentEvents`, not in `toolUse`.
   it("never caps an inner Task's final report", () => {
@@ -374,17 +333,10 @@ describe("a subagent's subagent (docs/244 round-4)", () => {
       },
     } as unknown as WsAgentEvent);
 
-    handleAgentEvent(ctx, {
-      type: "agent_event",
-      event: {
-        type: "agent_tool_result",
-        parentToolUseId: "outer",
-        content: [{ type: "tool_result", tool_use_id: "inner", content: overCap }],
-      },
-    } as unknown as WsAgentEvent);
+    handleAgentEvent(ctx, resultEvent("inner", OVER_CAP, "outer"));
 
     const result = findResult("inner")!;
-    expect(result.content).toBe(overCap);
+    expect(result.content).toBe(OVER_CAP);
     expect(result.content.length).toBeGreaterThan(CLIENT_CONTENT_CAP);
     expect(result.truncated).toBeUndefined();
   });
@@ -400,14 +352,7 @@ describe("a subagent's subagent (docs/244 round-4)", () => {
         content: [{ type: "tool_use", id: "inner-bash", name: "Bash", input: { command: "ls" } }],
       },
     } as unknown as WsAgentEvent);
-    handleAgentEvent(ctx, {
-      type: "agent_event",
-      event: {
-        type: "agent_tool_result",
-        parentToolUseId: "outer",
-        content: [{ type: "tool_result", tool_use_id: "inner-bash", content: overCap }],
-      },
-    } as unknown as WsAgentEvent);
+    handleAgentEvent(ctx, resultEvent("inner-bash", OVER_CAP, "outer"));
 
     const result = findResult("inner-bash")!;
     expect(result.content.length).toBeLessThanOrEqual(CLIENT_CONTENT_CAP);
@@ -416,14 +361,6 @@ describe("a subagent's subagent (docs/244 round-4)", () => {
 });
 
 describe("a tool result routes to the message that issued the call", () => {
-  const resultEvent = (id: string, content: string): WsAgentEvent => ({
-    type: "agent_event",
-    event: {
-      type: "agent_tool_result",
-      content: [{ type: "tool_result", tool_use_id: id, content }],
-    },
-  } as unknown as WsAgentEvent);
-
   const pairedResult = (id: string) => {
     const messages = useSessionStore.getState().messages;
     const owner = messages.find((m) => m.toolUse?.some((t) => t.id === id));

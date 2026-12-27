@@ -43,6 +43,13 @@ describe("useConnectionSync — pending message flush (docs/144 fix #2)", () => 
     });
   });
 
+  function mountOpen() {
+    return renderHook(
+      ({ status }) => useConnectionSync({ status, send: vi.fn() }),
+      { initialProps: { status: "open" } },
+    );
+  }
+
   it("flushes pendingWsMessage with the sessionId when the WS opens", async () => {
     useSessionStore.setState({
       sessionId: "s1",
@@ -114,10 +121,7 @@ describe("useConnectionSync — pending message flush (docs/144 fix #2)", () => 
     });
 
     hiddenValue = true;
-    const { rerender } = renderHook(
-      ({ status }) => useConnectionSync({ status, send: vi.fn() }),
-      { initialProps: { status: "open" } },
-    );
+    const { rerender } = mountOpen();
 
     rerender({ status: "closed" });
 
@@ -132,10 +136,7 @@ describe("useConnectionSync — pending message flush (docs/144 fix #2)", () => 
       messages: [{ role: "user", text: "keep going" }],
     });
 
-    const { rerender } = renderHook(
-      ({ status }) => useConnectionSync({ status, send: vi.fn() }),
-      { initialProps: { status: "open" } },
-    );
+    const { rerender } = mountOpen();
 
     hiddenValue = false;
     act(() => {
@@ -155,10 +156,7 @@ describe("useConnectionSync — pending message flush (docs/144 fix #2)", () => 
       messages: [{ role: "user", text: "keep going" }],
     });
 
-    const { rerender } = renderHook(
-      ({ status }) => useConnectionSync({ status, send: vi.fn() }),
-      { initialProps: { status: "open" } },
-    );
+    const { rerender } = mountOpen();
 
     const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
     act(() => {
@@ -179,10 +177,7 @@ describe("useConnectionSync — pending message flush (docs/144 fix #2)", () => 
   it("clears the transient compacting indicator on disconnect (docs/178)", () => {
     useSessionStore.setState({ sessionId: "s1", compacting: true });
 
-    const { rerender } = renderHook(
-      ({ status }) => useConnectionSync({ status, send: vi.fn() }),
-      { initialProps: { status: "open" } },
-    );
+    const { rerender } = mountOpen();
 
     rerender({ status: "closed" });
 
@@ -195,10 +190,7 @@ describe("useConnectionSync — pending message flush (docs/144 fix #2)", () => 
       subAgentSpawns: { stale: { spawnId: "stale", subAgentId: "codex" } },
     });
 
-    const { rerender } = renderHook(
-      ({ status }) => useConnectionSync({ status, send: vi.fn() }),
-      { initialProps: { status: "open" } },
-    );
+    const { rerender } = mountOpen();
 
     rerender({ status: "closed" });
 
@@ -212,10 +204,7 @@ describe("useConnectionSync — pending message flush (docs/144 fix #2)", () => 
       messages: [{ role: "user", text: "keep going" }],
     });
 
-    const { rerender } = renderHook(
-      ({ status }) => useConnectionSync({ status, send: vi.fn() }),
-      { initialProps: { status: "open" } },
-    );
+    const { rerender } = mountOpen();
 
     rerender({ status: "closed" });
 

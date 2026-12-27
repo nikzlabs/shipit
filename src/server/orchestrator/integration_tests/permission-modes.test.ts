@@ -122,22 +122,11 @@ describe("Integration: Permission modes", () => {
       permissionMode: "default",
     });
 
-    let sawNotice = false;
-    const deadline = Date.now() + 2000;
-    while (Date.now() < deadline) {
-      try {
-        const msg = await client.receive(200) as { type: string; level?: string };
-        if (msg.type === "system_notice") { sawNotice = true; break; }
-      } catch { break; }
-    }
-    expect(sawNotice).toBe(true);
+    await client.receiveType("system_notice");
 
     firstClaude.finish("guarded-fallback-session");
 
-    const drainTimeout = Date.now() + 1500;
-    while (Date.now() < drainTimeout) {
-      try { await client.receive(100); } catch { break; }
-    }
+    await client.drain();
 
     const sessionId = sessionManager.list()[0]?.id;
     client.send({ type: "send_message", text: "Again", sessionId, permissionMode: "guarded" });
@@ -167,18 +156,10 @@ describe("Integration: Permission modes", () => {
       permission_denials: [{ tool_name: "Bash", tool_use_id: "t1", tool_input: { command: "rm -rf /" } }],
     });
 
-    let blockNotice: { message: string } | undefined;
-    const deadline = Date.now() + 2000;
-    while (Date.now() < deadline) {
-      try {
-        const msg = await client.receive(200) as { type: string; message?: string };
-        if (msg.type === "system_notice" && msg.message?.includes("blocked")) {
-          blockNotice = msg as { message: string };
-          break;
-        }
-      } catch { break; }
-    }
-    expect(blockNotice?.message).toContain("Bash");
+    const blockNotice = await client.receiveUntil(
+      (m) => m.type === "system_notice" && m.message.includes("blocked"),
+    );
+    expect(blockNotice).toMatchObject({ message: expect.stringContaining("Bash") });
 
     client.close();
   });
@@ -206,18 +187,10 @@ describe("Integration: Permission modes", () => {
       ],
     });
 
-    let sawGuardedNotice = false;
-    const deadline = Date.now() + 1000;
-    while (Date.now() < deadline) {
-      try {
-        const msg = await client.receive(200) as { type: string; message?: string };
-        if (msg.type === "system_notice" && msg.message?.includes("Guarded mode blocked")) {
-          sawGuardedNotice = true;
-          break;
-        }
-      } catch { break; }
-    }
-    expect(sawGuardedNotice).toBe(false);
+    const messages = await client.drain({ maxMs: 1000 });
+    expect(messages.some(
+      (m) => m.type === "system_notice" && m.message.includes("Guarded mode blocked"),
+    )).toBe(false);
 
     client.close();
   });
@@ -239,14 +212,7 @@ describe("Integration: Permission modes", () => {
     });
     planClaude.finish("mode-switch-session");
 
-    const drainTimeout = Date.now() + 2000;
-    while (Date.now() < drainTimeout) {
-      try {
-        await client.receive(100);
-      } catch {
-        break;
-      }
-    }
+    await client.drain();
 
     const sessionId = sessionManager.list()[0]?.id;
     client.send({ type: "send_message", text: "Execute the plan", sessionId });

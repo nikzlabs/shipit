@@ -2,7 +2,6 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { EventEmitter } from "node:events";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../index.js";
 import { GitManager } from "../../shared/git.js";
@@ -27,99 +26,72 @@ import {
   createTestDatabaseManager,
   seedRepoCacheWithLocalBare,
 } from "./test-helpers.js";
-import { allocateDeadLoopbackPort } from "./container-test-helpers.js";
+import { allocateDeadLoopbackPort, createFakeDocker, waitFor } from "./container-test-helpers.js";
 import { DatabaseManager } from "../../shared/database.js";
 import type { AuthManager } from "../agents/claude/auth-manager.js";
 import type { GitHubAuthManager } from "../github-auth.js";
 
 const REPO_URL = "https://github.com/owner/standby-test-repo.git";
 
-function createFakeDocker() {
-  let containerCounter = 0;
-  const containers = new Map<string, {
-    id: string; started: boolean; labels: Record<string, string>; ip: string;
-    hostConfig: Record<string, unknown>;
-  }>();
-  const eventEmitter = new EventEmitter();
-
-  return {
-    _containers: containers,
-    _eventEmitter: eventEmitter,
-
-    ping: async () => "OK",
-    createNetwork: async () => ({ id: "net-fake" }),
-    getNetwork: () => ({
-      inspect: async () => { throw new Error("not found"); },
-    }),
-
-    createContainer: async (opts: any) => {
-      containerCounter++;
-      const id = `fake-container-${containerCounter}`;
-      const ip = `127.0.0.${containerCounter + 2}`;
-      containers.set(id, {
-        id, started: false, labels: opts.Labels ?? {}, ip,
-        hostConfig: opts.HostConfig ?? {},
-      });
-
-      return {
-        id,
-        start: async () => { containers.get(id)!.started = true; },
-        inspect: async () => ({
-          id,
-          NetworkSettings: {
-            Networks: { "shipit-test": { IPAddress: ip } },
-          },
-        }),
-        stop: async () => { if (containers.has(id)) containers.get(id)!.started = false; },
-        remove: async () => { containers.delete(id); },
-      };
-    },
-
-    getContainer: (id: string) => ({
-      inspect: async () => {
-        const c = [...containers.values()].find((v) => v.id === id);
-        if (!c) throw new Error("not found");
-        return {
-          id,
-          NetworkSettings: {
-            Networks: { "shipit-test": { IPAddress: c.ip } },
-          },
-        };
-      },
-      stop: async () => { if (containers.has(id)) containers.get(id)!.started = false; },
-      remove: async () => { containers.delete(id); },
-    }),
-
-    // Preserve label filtering to distinguish standby and Compose cleanup.
-    listContainers: async (opts?: { filters?: { label?: string[] } }) => {
-      const wanted = opts?.filters?.label ?? [];
-      return [...containers.values()]
-        .filter((c) => wanted.every((f) => {
-          const eq = f.indexOf("=");
-          if (eq === -1) return f in c.labels;
-          return c.labels[f.slice(0, eq)] === f.slice(eq + 1);
-        }))
-        .map((c) => ({
-          Id: c.id,
-          Labels: c.labels,
-          State: c.started ? "running" : "exited",
-        }));
-    },
-
-    getEvents: async () => eventEmitter,
-  };
+async function newContainerManager(fakeDocker: ReturnType<typeof createFakeDocker>): Promise<SessionContainerManager> {
+  return new SessionContainerManager({
+    docker: fakeDocker as any,
+    imageName: "shipit-session-worker:test",
+    networkName: "shipit-test",
+    workerPort: await allocateDeadLoopbackPort(),
+    skipHealthCheck: true,
+    stackName: "shipit-test",
+  });
 }
 
-async function waitFor(
-  predicate: () => boolean,
-  timeoutMs = 10000,
-  label = "condition",
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error(`waitFor("${label}") timed out`);
-    await new Promise((r) => setTimeout(r, 20));
-  }
+interface StandbyAppDeps {
+  tmpDir: string;
+  sessionManager: SessionManager;
+  repoStore: RepoStore;
+  credentialStore: ReturnType<typeof createTestCredentialStore>;
+  containerManager: SessionContainerManager;
+}
+
+function startApp({ tmpDir, sessionManager, repoStore, credentialStore, containerManager }: StandbyAppDeps): Promise<FastifyInstance> {
+  return buildApp({
+    createGitManager: (dir: string) => new GitManager(dir),
+    sessionManager,
+    repoStore,
+    authManager: new StubAuthManager() as unknown as AuthManager,
+    githubAuthManager: new StubGitHubAuthManager() as unknown as GitHubAuthManager,
+    credentialStore,
+    agentFactory: () => new FakeClaudeProcess() as any,
+    workspaceDir: tmpDir,
+    credentialsDir: tmpDir,
+    serveStatic: false,
+    sessionContainerManager: containerManager,
+  });
+}
+
+type WarmPool = Pick<StandbyAppDeps, "repoStore" | "containerManager">;
+
+async function awaitStandbyAfter(claimedId: string, { repoStore, containerManager }: WarmPool): Promise<string> {
+  await waitFor(
+    () => {
+      const repo = repoStore.get(REPO_URL);
+      return !!repo?.warmSessionId && repo.warmSessionId !== claimedId;
+    },
+    10000,
+    "re-warmed session",
+  );
+  const standbyId = repoStore.get(REPO_URL)!.warmSessionId!;
+  await waitFor(() => containerManager.isStandby(standbyId), 5000, "standby ready");
+  return standbyId;
+}
+
+async function claimAndAwaitStandby(
+  app: FastifyInstance,
+  pool: WarmPool,
+): Promise<{ claimedId: string; standbyId: string }> {
+  await waitFor(() => !!pool.repoStore.get(REPO_URL)?.warmSessionId, 10000, "warm session");
+  const claimedId = pool.repoStore.get(REPO_URL)!.warmSessionId!;
+  await app.inject({ method: "POST", url: `/api/repos/${encodeURIComponent(REPO_URL)}/claim-session` });
+  return { claimedId, standbyId: await awaitStandbyAfter(claimedId, pool) };
 }
 
 describe("standby container pre-warming", () => {
@@ -147,14 +119,7 @@ describe("standby container pre-warming", () => {
     origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
 
     fakeDocker = createFakeDocker();
-    containerManager = new SessionContainerManager({
-      docker: fakeDocker as any,
-      imageName: "shipit-session-worker:test",
-      networkName: "shipit-test",
-      workerPort: await allocateDeadLoopbackPort(),
-      skipHealthCheck: true,
-      stackName: "shipit-test",
-    });
+    containerManager = await newContainerManager(fakeDocker);
 
     // Set GIT_CONFIG_GLOBAL before the seed helper writes its local fetch redirect.
     credentialStore = createTestCredentialStore(tmpDir);
@@ -164,19 +129,7 @@ describe("standby container pre-warming", () => {
     repoStore.add(REPO_URL);
     repoStore.setReady(REPO_URL);
 
-    app = await buildApp({
-      createGitManager: (dir: string) => new GitManager(dir),
-      sessionManager,
-      repoStore,
-      authManager: new StubAuthManager() as unknown as AuthManager,
-      githubAuthManager: new StubGitHubAuthManager() as unknown as GitHubAuthManager,
-      credentialStore,
-      agentFactory: () => new FakeClaudeProcess() as any,
-      workspaceDir: tmpDir,
-      credentialsDir: tmpDir,
-      serveStatic: false,
-      sessionContainerManager: containerManager,
-    });
+    app = await startApp({ tmpDir, sessionManager, repoStore, credentialStore, containerManager });
 
     const address = await app.listen({ port: 0, host: "127.0.0.1" });
     const match = /:(\d+)$/.exec(address);
@@ -238,22 +191,7 @@ describe("standby container pre-warming", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().sessionId).toBe(firstWarmId);
 
-    await waitFor(
-      () => {
-        const repo = repoStore.get(REPO_URL);
-        return !!repo?.warmSessionId && repo.warmSessionId !== firstWarmId;
-      },
-      10000,
-      "re-warmed session with standby",
-    );
-
-    const newWarmId = repoStore.get(REPO_URL)!.warmSessionId!;
-
-    await waitFor(
-      () => containerManager.isStandby(newWarmId),
-      5000,
-      "standby container created",
-    );
+    const newWarmId = await awaitStandbyAfter(firstWarmId, { repoStore, containerManager });
 
     expect(containerManager.get(newWarmId)).toBeDefined();
     expect(containerManager.get(newWarmId)!.status).toBe("running");
@@ -278,20 +216,7 @@ describe("standby container pre-warming", () => {
 
     sessionManager.setWarm(firstClaimedId, false);
 
-    await waitFor(
-      () => {
-        const repo = repoStore.get(REPO_URL);
-        return !!repo?.warmSessionId && repo.warmSessionId !== firstClaimedId;
-      },
-      10000,
-      "re-warmed session",
-    );
-    const standbySessionId = repoStore.get(REPO_URL)!.warmSessionId!;
-    await waitFor(
-      () => containerManager.isStandby(standbySessionId),
-      5000,
-      "standby ready",
-    );
+    const standbySessionId = await awaitStandbyAfter(firstClaimedId, { repoStore, containerManager });
 
     const standbyContainerId = containerManager.get(standbySessionId)!.id;
 
@@ -314,31 +239,7 @@ describe("standby container pre-warming", () => {
   }, 30000);
 
   it("standby protected from idle cleanup", async () => {
-    await waitFor(
-      () => !!repoStore.get(REPO_URL)?.warmSessionId,
-      10000,
-      "warm session",
-    );
-
-    const claimedWarmId = repoStore.get(REPO_URL)!.warmSessionId!;
-
-    const encodedUrl = encodeURIComponent(REPO_URL);
-    await app.inject({ method: "POST", url: `/api/repos/${encodedUrl}/claim-session` });
-
-    await waitFor(
-      () => {
-        const repo = repoStore.get(REPO_URL);
-        return !!repo?.warmSessionId && repo.warmSessionId !== claimedWarmId;
-      },
-      10000,
-      "re-warmed session",
-    );
-    const standbySessionId = repoStore.get(REPO_URL)!.warmSessionId!;
-    await waitFor(
-      () => containerManager.isStandby(standbySessionId),
-      5000,
-      "standby ready",
-    );
+    const { standbyId: standbySessionId } = await claimAndAwaitStandby(app, { repoStore, containerManager });
 
     expect(containerManager.get(standbySessionId)).toBeDefined();
     expect(containerManager.isStandby(standbySessionId)).toBe(true);
@@ -361,38 +262,15 @@ describe("standby container pre-warming", () => {
   }, 25000);
 
   it("standby destroyed on repo delete", async () => {
-    await waitFor(
-      () => !!repoStore.get(REPO_URL)?.warmSessionId,
-      10000,
-      "warm session",
-    );
-
-    const claimedWarmId = repoStore.get(REPO_URL)!.warmSessionId!;
-
-    const encodedUrl = encodeURIComponent(REPO_URL);
-    await app.inject({ method: "POST", url: `/api/repos/${encodedUrl}/claim-session` });
-
-    await waitFor(
-      () => {
-        const repo = repoStore.get(REPO_URL);
-        return !!repo?.warmSessionId && repo.warmSessionId !== claimedWarmId;
-      },
-      10000,
-      "re-warmed session",
-    );
-    const standbySessionId = repoStore.get(REPO_URL)!.warmSessionId!;
-    await waitFor(
-      () => containerManager.isStandby(standbySessionId),
-      5000,
-      "standby ready",
-    );
+    const { claimedId: claimedWarmId, standbyId: standbySessionId } =
+      await claimAndAwaitStandby(app, { repoStore, containerManager });
 
     expect(containerManager.get(standbySessionId)).toBeDefined();
     expect(containerManager.get(claimedWarmId)).toBeDefined();
 
     const deleteRes = await app.inject({
       method: "DELETE",
-      url: `/api/repos/${encodedUrl}`,
+      url: `/api/repos/${encodeURIComponent(REPO_URL)}`,
     });
     expect(deleteRes.statusCode).toBe(200);
 
@@ -420,27 +298,8 @@ describe("standby container pre-warming", () => {
     });
 
     await app.close();
-    const restartedManager = new SessionContainerManager({
-      docker: fakeDocker as any,
-      imageName: "shipit-session-worker:test",
-      networkName: "shipit-test",
-      workerPort: await allocateDeadLoopbackPort(),
-      skipHealthCheck: true,
-      stackName: "shipit-test",
-    });
-    app = await buildApp({
-      createGitManager: (dir: string) => new GitManager(dir),
-      sessionManager,
-      repoStore,
-      authManager: new StubAuthManager() as unknown as AuthManager,
-      githubAuthManager: new StubGitHubAuthManager() as unknown as GitHubAuthManager,
-      credentialStore,
-      agentFactory: () => new FakeClaudeProcess() as any,
-      workspaceDir: tmpDir,
-      credentialsDir: tmpDir,
-      serveStatic: false,
-      sessionContainerManager: restartedManager,
-    });
+    const restartedManager = await newContainerManager(fakeDocker);
+    app = await startApp({ tmpDir, sessionManager, repoStore, credentialStore, containerManager: restartedManager });
 
     expect(fakeDocker._containers.has(oldContainerId)).toBe(false);
     expect(restartedManager.isStandby(oldWarmId)).toBe(false);
@@ -477,14 +336,7 @@ describe("standby container pre-warming", () => {
     expect(containerManager.isStandby(standbyId)).toBe(true);
     expect(containerManager.standbyCount).toBe(1);
 
-    const newManager = new SessionContainerManager({
-      docker: fakeDocker as any,
-      imageName: "shipit-session-worker:test",
-      networkName: "shipit-test",
-      workerPort: await allocateDeadLoopbackPort(),
-      skipHealthCheck: true,
-      stackName: "shipit-test",
-    });
+    const newManager = await newContainerManager(fakeDocker);
 
     const count = await newManager.rediscover(new Set([standbyId]), () => ({
       workspaceDir: "/workspace/sessions/standby",
@@ -512,27 +364,8 @@ describe("standby container pre-warming", () => {
     sessionManager.setWarm(claimedId, false);
 
     await app.close();
-    const restartedManager = new SessionContainerManager({
-      docker: fakeDocker as any,
-      imageName: "shipit-session-worker:test",
-      networkName: "shipit-test",
-      workerPort: await allocateDeadLoopbackPort(),
-      skipHealthCheck: true,
-      stackName: "shipit-test",
-    });
-    app = await buildApp({
-      createGitManager: (dir: string) => new GitManager(dir),
-      sessionManager,
-      repoStore,
-      authManager: new StubAuthManager() as unknown as AuthManager,
-      githubAuthManager: new StubGitHubAuthManager() as unknown as GitHubAuthManager,
-      credentialStore,
-      agentFactory: () => new FakeClaudeProcess() as any,
-      workspaceDir: tmpDir,
-      credentialsDir: tmpDir,
-      serveStatic: false,
-      sessionContainerManager: restartedManager,
-    });
+    const restartedManager = await newContainerManager(fakeDocker);
+    app = await startApp({ tmpDir, sessionManager, repoStore, credentialStore, containerManager: restartedManager });
 
     expect(fakeDocker._containers.has(claimedContainerId)).toBe(true);
     expect(sessionManager.get(claimedId)).toBeDefined();
@@ -560,14 +393,7 @@ describe("standby container resources are auto-sized", () => {
     process.env.GIT_TERMINAL_PROMPT = "0";
 
     fakeDocker = createFakeDocker();
-    containerManager = new SessionContainerManager({
-      docker: fakeDocker as any,
-      imageName: "shipit-session-worker:test",
-      networkName: "shipit-test",
-      workerPort: await allocateDeadLoopbackPort(),
-      skipHealthCheck: true,
-      stackName: "shipit-test",
-    });
+    containerManager = await newContainerManager(fakeDocker);
 
     const credentialStore = createTestCredentialStore(tmpDir);
 
@@ -579,19 +405,7 @@ describe("standby container resources are auto-sized", () => {
     repoStore.add(REPO_URL);
     repoStore.setReady(REPO_URL);
 
-    app = await buildApp({
-      createGitManager: (dir: string) => new GitManager(dir),
-      sessionManager,
-      repoStore,
-      authManager: new StubAuthManager() as unknown as AuthManager,
-      githubAuthManager: new StubGitHubAuthManager() as unknown as GitHubAuthManager,
-      credentialStore,
-      agentFactory: () => new FakeClaudeProcess() as any,
-      workspaceDir: tmpDir,
-      credentialsDir: tmpDir,
-      serveStatic: false,
-      sessionContainerManager: containerManager,
-    });
+    app = await startApp({ tmpDir, sessionManager, repoStore, credentialStore, containerManager });
     await app.listen({ port: 0, host: "127.0.0.1" });
   });
 
@@ -607,30 +421,7 @@ describe("standby container resources are auto-sized", () => {
   });
 
   it("standby container is auto-sized, ignoring removed agent.memory/cpu/pids", async () => {
-    await waitFor(
-      () => !!repoStore.get(REPO_URL)?.warmSessionId,
-      10000,
-      "initial warm session",
-    );
-    const firstWarmId = repoStore.get(REPO_URL)!.warmSessionId!;
-
-    const encodedUrl = encodeURIComponent(REPO_URL);
-    await app.inject({ method: "POST", url: `/api/repos/${encodedUrl}/claim-session` });
-
-    await waitFor(
-      () => {
-        const repo = repoStore.get(REPO_URL);
-        return !!repo?.warmSessionId && repo.warmSessionId !== firstWarmId;
-      },
-      10000,
-      "re-warmed session",
-    );
-    const standbySessionId = repoStore.get(REPO_URL)!.warmSessionId!;
-    await waitFor(
-      () => containerManager.isStandby(standbySessionId),
-      5000,
-      "standby ready",
-    );
+    const { standbyId: standbySessionId } = await claimAndAwaitStandby(app, { repoStore, containerManager });
 
     const standbyDocker = [...fakeDocker._containers.values()].find(
       (c) => c.labels[CONTAINER_SESSION_ID_LABEL] === standbySessionId,

@@ -9,15 +9,7 @@ import type { ServiceManager, ComposeRunner, ComposeQuery } from "../service-man
 import { testServiceManager } from "../compose-test-helpers.js";
 import { SESSION_WORKSPACE_SUBDIR } from "../session-state-dir.js";
 import { serializeStackOp } from "../stack-op-queue.js";
-
-async function waitFor(fn: () => boolean, timeoutMs = 3000, label = "condition"): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fn()) return;
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  throw new Error(`waitFor(${label}) timed out after ${timeoutMs}ms`);
-}
+import { waitFor } from "./container-test-helpers.js";
 
 function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
   return Promise.race([
@@ -45,6 +37,10 @@ interface StubWorker {
   postPostStatusProbes: () => number;
   sseConnects: () => number;
   releaseHeldStatus: () => void;
+}
+
+function makeRunner(sessionId: string, workerUrl: string): ContainerSessionRunner {
+  return new ContainerSessionRunner({ sessionId, sessionDir: "/tmp/test", defaultAgentId: "claude", workerUrl });
 }
 
 function setProbeInterval(runner: ContainerSessionRunner, ms: number): void {
@@ -162,12 +158,7 @@ describe("Integration: install gate — resolution without SSE install_done (doc
       status: { running: false, lastResult: null },
     });
 
-    const runner = new ContainerSessionRunner({
-      sessionId: "gate-skipped",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl: stub.url,
-    });
+    const runner = makeRunner("gate-skipped", stub.url);
 
     try {
       const result = await withTimeout(runner.runInstall(["npm ci"]), 5000, "runInstall (skipped)");
@@ -190,12 +181,7 @@ describe("Integration: install gate — resolution without SSE install_done (doc
       status: { running: false, lastResult: { ok: true } },
     });
 
-    const runner = new ContainerSessionRunner({
-      sessionId: "gate-resync-first-connect",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl: stub.url,
-    });
+    const runner = makeRunner("gate-resync-first-connect", stub.url);
 
     try {
       const result = await withTimeout(runner.runInstall(["npm install"]), 5000, "runInstall (first-connect resync)");
@@ -214,12 +200,7 @@ describe("Integration: install gate — resolution without SSE install_done (doc
       installDoneAfterPostMs: 300,
     });
 
-    const runner = new ContainerSessionRunner({
-      sessionId: "gate-pre-post-race",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl: stub.url,
-    });
+    const runner = makeRunner("gate-pre-post-race", stub.url);
 
     try {
       const result = await withTimeout(runner.runInstall(["npm install"]), 5000, "runInstall (pre-POST race)");
@@ -237,12 +218,7 @@ describe("Integration: install gate — resolution without SSE install_done (doc
       runningForStatusProbes: 2,
     });
 
-    const runner = new ContainerSessionRunner({
-      sessionId: "gate-lost-event-mid-install",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl: stub.url,
-    });
+    const runner = makeRunner("gate-lost-event-mid-install", stub.url);
     setProbeInterval(runner, 50);
 
     try {
@@ -263,12 +239,7 @@ describe("Integration: install gate — resolution without SSE install_done (doc
       runningForStatusProbes: 2,
     });
 
-    const runner = new ContainerSessionRunner({
-      sessionId: "gate-reopen-after-lost-event",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl: stub.url,
-    });
+    const runner = makeRunner("gate-reopen-after-lost-event", stub.url);
     setProbeInterval(runner, 50);
 
     const gate: { running: boolean; failed?: boolean }[] = [];
@@ -307,12 +278,7 @@ describe("Integration: install gate — resolution without SSE install_done (doc
       holdFirstStatus: true,
     });
 
-    const runner = new ContainerSessionRunner({
-      sessionId: "gate-stale-probe-across-generations",
-      sessionDir: "/tmp/test",
-      defaultAgentId: "claude",
-      workerUrl: stub.url,
-    });
+    const runner = makeRunner("gate-stale-probe-across-generations", stub.url);
     // Keep periodic probes out of this generation-boundary race.
     setProbeInterval(runner, 5000);
     const priv = runner as unknown as { signalInstallComplete(ok?: boolean): void };

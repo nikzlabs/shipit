@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { renderHook } from "@testing-library/react";
 import { act } from "react";
 import { useServerEvents } from "./useServerEvents.js";
+import { FakeEventSource } from "./fake-event-source.testing.js";
 import { useSettingsStore } from "../stores/settings-store.js";
 import type { ReviewerSlotView } from "../../server/shared/types/agent-types.js";
 
@@ -9,40 +10,6 @@ import type { ReviewerSlotView } from "../../server/shared/types/agent-types.js"
  * docs/261-configurable-reviewer req 8: the `agent_list` SSE applies `reviewers`; the Reviewer
  * section's own tests set the store directly.
  */
-
-type Listener = (event: MessageEvent) => void;
-
-class FakeEventSource {
-  static last: FakeEventSource | undefined;
-  readonly listeners = new Map<string, Listener[]>();
-  onerror: ((this: EventSource, ev: Event) => unknown) | null = null;
-  onopen: ((this: EventSource, ev: Event) => unknown) | null = null;
-  readyState = 1;
-
-  constructor(readonly url: string) {
-    FakeEventSource.last = this;
-  }
-
-  addEventListener(type: string, listener: Listener): void {
-    const existing = this.listeners.get(type) ?? [];
-    existing.push(listener);
-    this.listeners.set(type, existing);
-  }
-
-  removeEventListener(): void {
-    /* the hook only removes on teardown, and teardown drops the whole fake */
-  }
-
-  close(): void {
-    this.readyState = 2;
-  }
-
-  emit(type: string, data: unknown): void {
-    for (const listener of this.listeners.get(type) ?? []) {
-      listener(new MessageEvent(type, { data: JSON.stringify(data) }));
-    }
-  }
-}
 
 const AGENTS = [
   { id: "claude", name: "Claude Code", installed: true, hasRunnableModels: true, models: [] },
@@ -86,7 +53,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  FakeEventSource.last = undefined;
+  FakeEventSource.last = null;
 });
 
 describe("useServerEvents — agent_list carries the reviewer resolution", () => {

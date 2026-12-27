@@ -28,6 +28,10 @@ import { buildAccountFailoverNote } from "../account-failover-note.js";
 // interrupt, which is the case the handler's cleanup is for.
 async function askQuestion(claude: FakeClaudeProcess, toolUseId: string): Promise<void> {
   claude.streamingInterrupt = true;
+  await emitQuestion(claude, toolUseId);
+}
+
+async function emitQuestion(claude: FakeClaudeProcess, toolUseId: string): Promise<void> {
   claude.emit("event", {
     type: "assistant",
     message: {
@@ -189,13 +193,7 @@ describe("Integration: AskUserQuestion / answer_question flow", () => {
 
     await new Promise((r) => setTimeout(r, 200));
     // Discard status messages from the first turn.
-    while (true) {
-      try {
-        await client.receive(50);
-      } catch {
-        break;
-      }
-    }
+    await client.drain({ quietMs: 50 });
 
     client.send({ type: "answer_question", toolUseId: "tool-2", answers: { "0": "PostgreSQL" } });
 
@@ -282,26 +280,7 @@ describe("Integration: AskUserQuestion / answer_question flow", () => {
   });
 
   it("answer_question steers via sendUserMessage when liveSteering is on and the resident process is streaming (no kill, no respawn)", async () => {
-    const credentialStore = createTestCredentialStore(tmpDir);
     credentialStore.setLiveSteering(true);
-
-    await app.close();
-    app = await buildApp({
-      credentialStore,
-      createGitManager: (dir: string) => new GitManager(dir),
-      sessionManager,
-      authManager: new StubAuthManager() as unknown as AuthManager,
-      agentFactory: () => {
-        lastClaude = new FakeClaudeProcess();
-        allClaudes.push(lastClaude);
-        return lastClaude as any;
-      },
-      workspaceDir: tmpDir,
-      serveStatic: false,
-    });
-    const address = await app.listen({ port: 0, host: "127.0.0.1" });
-    const match = /:(\d+)$/.exec(address);
-    port = match ? Number(match[1]) : 0;
 
     const client = await TestClient.connect(port);
     await client.receive();
@@ -339,26 +318,7 @@ describe("Integration: AskUserQuestion / answer_question flow", () => {
   });
 
   it("runs the answered turn's post-turn flow (auto-commit) under live steering — regression for the stale streamingPostTurnFired guard", async () => {
-    const credentialStore = createTestCredentialStore(tmpDir);
     credentialStore.setLiveSteering(true);
-
-    await app.close();
-    app = await buildApp({
-      credentialStore,
-      createGitManager: (dir: string) => new GitManager(dir),
-      sessionManager,
-      authManager: new StubAuthManager() as unknown as AuthManager,
-      agentFactory: () => {
-        lastClaude = new FakeClaudeProcess();
-        allClaudes.push(lastClaude);
-        return lastClaude as any;
-      },
-      workspaceDir: tmpDir,
-      serveStatic: false,
-    });
-    const address = await app.listen({ port: 0, host: "127.0.0.1" });
-    const match = /:(\d+)$/.exec(address);
-    port = match ? Number(match[1]) : 0;
 
     const { sessionId, sessionDir } = await createTestSession(sessionManager, tmpDir, "Steer-commit");
     const client = await TestClient.connect(port, sessionId);
@@ -379,13 +339,7 @@ describe("Integration: AskUserQuestion / answer_question flow", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(claude.killed).toBe(false);
 
-    while (true) {
-      try {
-        await client.receive(50);
-      } catch {
-        break;
-      }
-    }
+    await client.drain({ quietMs: 50 });
 
     fs.writeFileSync(path.join(sessionDir, "answer-output.txt"), "from the answered turn");
 
@@ -460,25 +414,7 @@ describe("Integration: AskUserQuestion / answer_question flow", () => {
     await waitForClaude(() => lastClaude);
     expect(lastClaude.interrupted).toBe(false);
 
-    lastClaude.emit("event", {
-      type: "assistant",
-      message: {
-        content: [{
-          type: "tool_use",
-          id: "ask-1",
-          name: "AskUserQuestion",
-          input: {
-            questions: [{
-              question: "Pick a backend",
-              header: "Backend",
-              options: [{ label: "Redis", description: "" }],
-              multiSelect: false,
-            }],
-          },
-        }],
-      },
-    });
-    await new Promise((r) => setTimeout(r, 30));
+    await emitQuestion(lastClaude, "ask-1");
 
     expect(lastClaude.interrupted).toBe(true);
 
@@ -492,25 +428,7 @@ describe("Integration: AskUserQuestion / answer_question flow", () => {
     client.send({ type: "send_message", text: "Pick one" });
     await waitForClaude(() => lastClaude);
 
-    lastClaude.emit("event", {
-      type: "assistant",
-      message: {
-        content: [{
-          type: "tool_use",
-          id: "ask-suppress-1",
-          name: "AskUserQuestion",
-          input: {
-            questions: [{
-              question: "Pick a backend",
-              header: "Backend",
-              options: [{ label: "Redis", description: "" }],
-              multiSelect: false,
-            }],
-          },
-        }],
-      },
-    });
-    await new Promise((r) => setTimeout(r, 30));
+    await emitQuestion(lastClaude, "ask-suppress-1");
     expect(lastClaude.interrupted).toBe(true);
 
     lastClaude.emit("event", {
@@ -556,25 +474,7 @@ describe("Integration: AskUserQuestion / answer_question flow", () => {
     client.send({ type: "send_message", text: "Pick one" });
     await waitForClaude(() => lastClaude);
 
-    lastClaude.emit("event", {
-      type: "assistant",
-      message: {
-        content: [{
-          type: "tool_use",
-          id: "ask-string-1",
-          name: "AskUserQuestion",
-          input: {
-            questions: [{
-              question: "Pick a backend",
-              header: "Backend",
-              options: [{ label: "Redis", description: "" }],
-              multiSelect: false,
-            }],
-          },
-        }],
-      },
-    });
-    await new Promise((r) => setTimeout(r, 30));
+    await emitQuestion(lastClaude, "ask-string-1");
     expect(lastClaude.interrupted).toBe(true);
 
     lastClaude.emit("event", {

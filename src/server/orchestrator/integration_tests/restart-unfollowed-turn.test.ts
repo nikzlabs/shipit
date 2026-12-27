@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { EventEmitter } from "node:events";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { SessionWorker } from "../../session/session-worker.js";
@@ -11,6 +10,7 @@ import { UsageManager } from "../usage.js";
 import { DatabaseManager } from "../../shared/database.js";
 import { SessionRunnerRegistry, type SystemTurnDeps } from "../session-runner.js";
 import { testDispatch } from "./dispatch-test-helpers.js";
+import { FakeWorkerAgent, restartTurnDeps, waitFor } from "./container-test-helpers.js";
 import type { SessionContainerManager } from "../session-container.js";
 import {
   followReportedTurn,
@@ -18,39 +18,6 @@ import {
   runnerForContainerCall,
   unprobedAfterRestart,
 } from "../restart-turn-reattach.js";
-import type {
-  AgentProcess,
-  AgentProcessEvents,
-  AgentId,
-  AgentRunParams,
-} from "../../shared/types.js";
-
-class FakeWorkerAgent extends EventEmitter<AgentProcessEvents> implements AgentProcess {
-  constructor(readonly agentId: AgentId) {
-    super();
-  }
-  runCalled = false;
-  killed = false;
-  readonly isStreaming = true;
-
-  run(_params: AgentRunParams): void { this.runCalled = true; }
-  writeStdin(_data: string): void {}
-  sendUserMessage(_text: string): void {}
-  interrupt(): void {}
-  kill(): void { this.killed = true; }
-  writeMcpConfig(): { mcpConfigPath?: string; runtimeEnv?: Record<string, string>; cleanup?: () => void } {
-    return {};
-  }
-}
-
-async function waitFor(fn: () => boolean, timeoutMs = 3000, label = "condition"): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fn()) return;
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  throw new Error(`waitFor(${label}) timed out after ${timeoutMs}ms`);
-}
 
 const SESSION_ID = "message-turn-session";
 const SESSION_DIR = "/tmp/message-turn-session";
@@ -97,7 +64,7 @@ describe("Integration: a sent turn that continues across an orchestrator restart
     vi.spyOn(console, "log").mockImplementation(() => {});
     worker = new SessionWorker({
       agentFactory: (agentId) => {
-        const a = new FakeWorkerAgent(agentId);
+        const a = new FakeWorkerAgent({ agentId, isStreaming: true });
         agents.push(a);
         return a;
       },
@@ -182,29 +149,15 @@ describe("Integration: a sent turn that continues across an orchestrator restart
   });
 
   function turnDeps(runner: ContainerSessionRunner): SystemTurnDeps {
-    return {
-      agentFactory: (agentId) => runner.createAgent(agentId),
-      autoCommit: async () => ({
-        commitHash: null, parentHash: null, conflictedFiles: [], rebaseInProgress: false, secretFindings: [], unreadable: null, hookFailure: null,
-      }),
-      scheduleAutoPush: () => {},
+    return restartTurnDeps(runner, { sessionManager, chatHistoryManager, usageManager }, {
       commitTurn: async ({ summary }) => {
         commits.push(summary);
         return `commit-${commits.length}`;
       },
-      buildRunParams: async (_sessionId, _agentId, prompt) => ({ prompt, cwd: "/workspace" }),
       steerInputs: () => ({ liveSteering: true, steeringCapable: true }),
       statusCardEnabled: () => false,
       answerHold: sessionManager,
-      listenerDeps: {
-        sessionManager,
-        chatHistoryManager,
-        usageManager,
-        sseBroadcast: () => {},
-        broadcastLog: () => {},
-        getSelectedModel: () => undefined,
-      },
-    };
+    });
   }
 
   function containers(workerBuildId = "current-build"): SessionContainerManager {
@@ -288,6 +241,20 @@ describe("Integration: a sent turn that continues across an orchestrator restart
       confirmDelayMs: 0,
       followRetryDelaysMs,
     });
+  }
+
+  async function runnerWaitingForStatus(
+    opts: { retryDelaysMs?: number[]; whileDown?: string } = {},
+  ): Promise<ContainerSessionRunner> {
+    if (opts.retryDelaysMs) ContainerSessionRunner.firstConnectRetryDelaysMs = opts.retryDelaysMs;
+    await sentTurnOfThePreviousOrchestrator();
+    await previousOrchestratorStops();
+    if (opts.whileDown) say(opts.whileDown);
+    statusReads = ["ok"];
+    statusUnreadable = true;
+    await restartSweep("current-build", []);
+    await waitFor(() => runner()?.waitingForWorkerStatus === true, 3000, "the runner waits");
+    return runner()!;
   }
 
   async function expectFollowed(timeoutMs = 3000): Promise<void> {
@@ -439,12 +406,7 @@ describe("Integration: a sent turn that continues across an orchestrator restart
     });
 
     it("the worker's report reaches a runner that waits for the status, and gets the answer following", async () => {
-      ContainerSessionRunner.firstConnectRetryDelaysMs = [60_000];
-      await sentTurnOfThePreviousOrchestrator();
-      await previousOrchestratorStops();
-      statusReads = ["ok"];
-      statusUnreadable = true;
-      await restartSweep("current-build", []);
+      await runnerWaitingForStatus({ retryDelaysMs: [60_000] });
       expect(runner()?.running).toBe(false);
 
       statusUnreadable = false;
@@ -453,13 +415,7 @@ describe("Integration: a sent turn that continues across an orchestrator restart
     });
 
     it("a call from the turn makes a waiting runner read the status at once", async () => {
-      ContainerSessionRunner.firstConnectRetryDelaysMs = [60_000];
-      await sentTurnOfThePreviousOrchestrator();
-      await previousOrchestratorStops();
-      statusReads = ["ok"];
-      statusUnreadable = true;
-      await restartSweep("current-build", []);
-      await waitFor(() => runner()?.waitingForWorkerStatus === true, 3000, "the runner waits");
+      await runnerWaitingForStatus({ retryDelaysMs: [60_000] });
 
       statusUnreadable = false;
       expect(await agentRunFindsItsSession()).toBe(true);
@@ -467,13 +423,7 @@ describe("Integration: a sent turn that continues across an orchestrator restart
     });
 
     it("the idle reclaim does not take a runner that waits for the status", async () => {
-      await sentTurnOfThePreviousOrchestrator();
-      await previousOrchestratorStops();
-      say("WHILE_DOWN");
-      statusReads = ["ok"];
-      statusUnreadable = true;
-      await restartSweep("current-build", []);
-      await waitFor(() => runner()?.waitingForWorkerStatus === true, 3000, "the runner waits");
+      await runnerWaitingForStatus({ whileDown: "WHILE_DOWN" });
 
       expect(runner()!.agentBusy).toBe(true);
       registry.dispose(SESSION_ID);
@@ -506,14 +456,7 @@ describe("Integration: a sent turn that continues across an orchestrator restart
     });
 
     it("a kill while a status read is in flight is not undone by that read", async () => {
-      ContainerSessionRunner.firstConnectRetryDelaysMs = [60_000];
-      await sentTurnOfThePreviousOrchestrator();
-      await previousOrchestratorStops();
-      statusReads = ["ok"];
-      statusUnreadable = true;
-      await restartSweep("current-build", []);
-      const waiting = runner()!;
-      await waitFor(() => waiting.waitingForWorkerStatus, 3000, "the runner waits");
+      const waiting = await runnerWaitingForStatus({ retryDelaysMs: [60_000] });
 
       statusUnreadable = false;
       statusDelayMs = 300;
@@ -530,14 +473,7 @@ describe("Integration: a sent turn that continues across an orchestrator restart
     });
 
     it("a kill that a status read overlaps is not undone by that read", async () => {
-      ContainerSessionRunner.firstConnectRetryDelaysMs = [60_000];
-      await sentTurnOfThePreviousOrchestrator();
-      await previousOrchestratorStops();
-      statusReads = ["ok"];
-      statusUnreadable = true;
-      await restartSweep("current-build", []);
-      const waiting = runner()!;
-      await waitFor(() => waiting.waitingForWorkerStatus, 3000, "the runner waits");
+      const waiting = await runnerWaitingForStatus({ retryDelaysMs: [60_000] });
 
       // The read reaches the worker before the kill does, and its answer comes after the kill.
       statusUnreadable = false;
@@ -575,12 +511,7 @@ describe("Integration: a sent turn that continues across an orchestrator restart
     });
 
     it("a runner disposed while it reads the status again adopts nothing, and leaves the worker's turn alone", async () => {
-      await sentTurnOfThePreviousOrchestrator();
-      await previousOrchestratorStops();
-      statusReads = ["ok"];
-      statusUnreadable = true;
-      await restartSweep("current-build", []);
-      const disposed = runner()!;
+      const disposed = await runnerWaitingForStatus();
       // The runner's next try reads a live turn, but the answer comes after the disposal.
       statusUnreadable = false;
       statusDelayMs = 300;

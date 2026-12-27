@@ -14,7 +14,9 @@ function gatedUploads() {
   let release: (() => void) | undefined;
   const gate = new Promise<void>((r) => { release = r; });
   let posts = 0;
-  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+  const deletes: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "DELETE") { deletes.push(url); return { ok: true, json: async () => ({}) }; }
     if (init?.method !== "POST") return { ok: true, json: async () => ({ files: [] }) };
     posts += 1;
     await gate;
@@ -23,7 +25,7 @@ function gatedUploads() {
       json: async () => ({ files: [{ name: "notes.txt", path: "/uploads/notes.txt", size: 4, type: "upload" }] }),
     };
   }));
-  return { get posts() { return posts; }, release: () => release?.() };
+  return { get posts() { return posts; }, deletes, release: () => release?.() };
 }
 
 const SESSION = "session-1";
@@ -203,33 +205,22 @@ describe("useFileUpload — resuming an upload nobody is driving", () => {
 
   it("does not re-POST a chip whose upload is already in flight", async () => {
 
-    let release: (() => void) | undefined;
-    const gate = new Promise<void>((r) => { release = r; });
-    let posts = 0;
-    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
-      if (init?.method !== "POST") return { ok: true, json: async () => ({ files: [] }) };
-      posts += 1;
-      await gate;
-      return {
-        ok: true,
-        json: async () => ({ files: [{ name: "notes.txt", path: "/uploads/notes.txt", size: 4, type: "upload" }] }),
-      };
-    }));
+    const server = gatedUploads();
 
     const attach = renderHook(() => useFileUpload(undefined));
     await act(async () => {
       await attach.result.current.uploadFiles([new File(["hi!!"], "notes.txt", { type: "text/plain" })]);
     });
-    expect(posts).toBe(0);
+    expect(server.posts).toBe(0);
     attach.unmount();
 
     const { result } = renderHook(() => useFileUpload(SESSION), { wrapper: StrictMode });
-    await waitFor(() => expect(posts).toBe(1));
-    expect(posts).toBe(1);
+    await waitFor(() => expect(server.posts).toBe(1));
+    expect(server.posts).toBe(1);
 
-    await act(async () => { release?.(); await Promise.resolve(); });
+    await act(async () => { server.release(); await Promise.resolve(); });
     await waitFor(() => expect(result.current.uploads[0]?.status).toBe("ready"));
-    expect(posts).toBe(1);
+    expect(server.posts).toBe(1);
   });
 });
 
@@ -267,18 +258,7 @@ describe("useFileUpload — retained bytes do not outlive their chips", () => {
 describe("useFileUpload — an upload removed mid-flight stays removed", () => {
   it("records no draft and deletes the file the server saved (docs/293 req 7)", async () => {
 
-    const deletes: string[] = [];
-    let release: (() => void) | undefined;
-    const gate = new Promise<void>((r) => { release = r; });
-    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === "DELETE") { deletes.push(url); return { ok: true, json: async () => ({}) }; }
-      if (init?.method !== "POST") return { ok: true, json: async () => ({ files: [] }) };
-      await gate;
-      return {
-        ok: true,
-        json: async () => ({ files: [{ name: "notes.txt", path: "/uploads/notes.txt", size: 4, type: "upload" }] }),
-      };
-    }));
+    const server = gatedUploads();
 
     const { result } = renderHook(() => useFileUpload(SESSION));
     act(() => {
@@ -289,8 +269,8 @@ describe("useFileUpload — an upload removed mid-flight stays removed", () => {
     act(() => { result.current.removeUpload(0); });
     expect(result.current.uploads).toHaveLength(0);
 
-    await act(async () => { release?.(); await Promise.resolve(); });
-    await waitFor(() => expect(deletes.some((u) => u.includes("notes.txt"))).toBe(true));
+    await act(async () => { server.release(); await Promise.resolve(); });
+    await waitFor(() => expect(server.deletes.some((u) => u.includes("notes.txt"))).toBe(true));
 
     expect(result.current.uploads).toHaveLength(0);
     expect(getSavedDraftUploads(SESSION)).not.toContain("/uploads/notes.txt");
@@ -396,18 +376,7 @@ describe("useFileUpload — a write invalidates a listing already in flight", ()
 describe("useFileUpload — leaving a session is not removing an attachment", () => {
   it("keeps the file and records it as a draft when the upload lands after a switch", async () => {
 
-    const deletes: string[] = [];
-    let release: (() => void) | undefined;
-    const gate = new Promise<void>((r) => { release = r; });
-    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === "DELETE") { deletes.push(url); return { ok: true, json: async () => ({}) }; }
-      if (init?.method !== "POST") return { ok: true, json: async () => ({ files: [] }) };
-      await gate;
-      return {
-        ok: true,
-        json: async () => ({ files: [{ name: "notes.txt", path: "/uploads/notes.txt", size: 4, type: "upload" }] }),
-      };
-    }));
+    const server = gatedUploads();
 
     const { result } = renderHook(() => useFileUpload(SESSION));
     act(() => {
@@ -420,31 +389,15 @@ describe("useFileUpload — leaving a session is not removing an attachment", ()
       useSessionStore.setState({ sessionId: "session-2" });
     });
 
-    await act(async () => { release?.(); await Promise.resolve(); });
+    await act(async () => { server.release(); await Promise.resolve(); });
     await new Promise((r) => setTimeout(r, 20));
 
-    expect(deletes).toEqual([]);
+    expect(server.deletes).toEqual([]);
     expect(getSavedDraftUploads(SESSION)).toContain("/uploads/notes.txt");
   });
 });
 
 describe("useFileUpload — why a chip is missing (docs/294 req 7)", () => {
-
-  function heldUpload() {
-    const deletes: string[] = [];
-    let release: (() => void) | undefined;
-    const gate = new Promise<void>((r) => { release = r; });
-    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === "DELETE") { deletes.push(url); return { ok: true, json: async () => ({}) }; }
-      if (init?.method !== "POST") return { ok: true, json: async () => ({ files: [] }) };
-      await gate;
-      return {
-        ok: true,
-        json: async () => ({ files: [{ name: "notes.txt", path: "/uploads/notes.txt", size: 4, type: "upload" }] }),
-      };
-    }));
-    return { deletes, release: () => release?.() };
-  }
 
   function switchTo(sessionId: string) {
     useFileStore.getState().reset();
@@ -453,7 +406,7 @@ describe("useFileUpload — why a chip is missing (docs/294 req 7)", () => {
 
   it("keeps the file when the user leaves and COMES BACK before it lands", async () => {
 
-    const server = heldUpload();
+    const server = gatedUploads();
     const { result } = renderHook(() => useFileUpload(SESSION));
     act(() => {
       void result.current.uploadFiles([new File(["hi!!"], "notes.txt", { type: "text/plain" })]);
@@ -472,7 +425,7 @@ describe("useFileUpload — why a chip is missing (docs/294 req 7)", () => {
 
   it("still deletes the file when the user REMOVED it and then left", async () => {
 
-    const server = heldUpload();
+    const server = gatedUploads();
     const { result } = renderHook(() => useFileUpload(SESSION));
     act(() => {
       void result.current.uploadFiles([new File(["hi!!"], "notes.txt", { type: "text/plain" })]);

@@ -348,17 +348,7 @@ describe("ReviewerSection", () => {
           modelId: "deepseek-v4",
           reasoningEffort: "low",
         },
-        resolved: {
-          serviceId: "deepseek",
-          billingMode: "key",
-          modelId: "deepseek-v4",
-          serviceName: "DeepSeek",
-          label: "V4",
-          harnessId: "claude",
-          harnessName: "Claude Code",
-          reasoningEffort: "low",
-          reasoningLabel: "Low",
-        },
+        resolved: { ...deepseekResolution, reasoningEffort: "low", reasoningLabel: "Low" },
       }),
       autoSlot("second"),
     ]);
@@ -443,17 +433,7 @@ describe("ReviewerSection", () => {
     useSettingsStore.getState().setReviewers([
 
       autoSlot("first", {
-        resolved: {
-          serviceId: "deepseek",
-          billingMode: "key",
-          modelId: "deepseek-v4",
-          serviceName: "DeepSeek",
-          label: "V4",
-          harnessId: "codex",
-          harnessName: "Codex",
-          reasoningEffort: "high",
-          reasoningLabel: "High",
-        },
+        resolved: { ...deepseekResolution, harnessId: "codex", harnessName: "Codex" },
       }),
       autoSlot("second"),
     ]);
@@ -538,17 +518,7 @@ describe("ReviewerSection", () => {
     const answered: ReviewerSlotView[] = [
       autoSlot("first", { source: "pinned", pin: { serviceId: "deepseek", billingMode: "key", modelId: "deepseek-v4", reasoningEffort: "high" } }),
       autoSlot("second", {
-        resolved: {
-          serviceId: "deepseek",
-          billingMode: "key",
-          modelId: "deepseek-v4",
-          serviceName: "DeepSeek",
-          label: "V4",
-          harnessId: "codex",
-          harnessName: "Codex",
-          reasoningEffort: "high",
-          reasoningLabel: "High",
-        },
+        resolved: { ...deepseekResolution, harnessId: "codex", harnessName: "Codex" },
       }),
     ];
     vi.stubGlobal("fetch", okFetch(answered));
@@ -590,17 +560,7 @@ describe("ReviewerSection", () => {
     useSettingsStore.getState().setReviewers([
       autoSlot("first"),
       autoSlot("second", {
-        resolved: {
-          serviceId: "deepseek",
-          billingMode: "key",
-          modelId: "deepseek-v4",
-          serviceName: "DeepSeek",
-          label: "V4",
-          harnessId: "codex",
-          harnessName: "Codex",
-          reasoningEffort: "high",
-          reasoningLabel: "High",
-        },
+        resolved: { ...deepseekResolution, harnessId: "codex", harnessName: "Codex" },
       }),
     ]);
     rerender(<ReviewerSection agentList={agents} />);

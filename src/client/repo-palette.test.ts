@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { REPO_COLOR_ASSIGNMENT_ORDER, REPO_COLOR_COUNT } from "../server/shared/repo-colors.js";
 import { groupBandFill } from "./components/SessionSidebar/SessionGroup.js";
+import { contrastRatio, parseHex, type Rgb } from "./contrast.testing.js";
 
 /**
  * docs/254-repo-group-separation req 9: in no theme may a palette entry be mistaken for a
@@ -27,13 +28,6 @@ const WARM_TOKENS = [
 const MIN_VS_HOT = 48;
 const MIN_VS_WARM = 38;
 const MIN_MUTUAL = 44;
-
-type Rgb = [number, number, number];
-
-function parseHex(hex: string): Rgb {
-  const h = hex.replace("#", "");
-  return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)) as Rgb;
-}
 
 function difference(a: Rgb, b: Rgb): number {
   const rMean = (a[0] + b[0]) / 2;
@@ -244,24 +238,11 @@ describe("docs/254 — header band weight", () => {
     return color.map((v, i) => Math.round(v * fraction + bg[i] * (1 - fraction))) as Rgb;
   }
 
-  function relativeLuminance([r, g, b]: Rgb): number {
-    const [rs, gs, bs] = [r, g, b].map((v) => {
-      const c = v / 255;
-      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-    });
-    return 0.2126 * rs + 0.7152 * gs + 0.0722 * bs;
-  }
-
-  function contrast(a: Rgb, b: Rgb): number {
-    const [hi, lo] = [relativeLuminance(a), relativeLuminance(b)].sort((x, y) => y - x);
-    return (hi + 0.05) / (lo + 0.05);
-  }
-
   const mixes = readBandMix();
   const rails = readRails();
 
   const bandsFor = (rail: (typeof rails)[number]): number[] =>
-    palette[rail.surface].map((hex) => contrast(mix(parseHex(hex), rail.bg, mixes[rail.surface]), rail.bg));
+    palette[rail.surface].map((hex) => contrastRatio(mix(parseHex(hex), rail.bg, mixes[rail.surface]), rail.bg));
 
   it("defines a mix fraction for both surface directions", () => {
     expect(mixes.light).toBeGreaterThan(0);

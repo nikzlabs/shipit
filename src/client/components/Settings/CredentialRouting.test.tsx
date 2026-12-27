@@ -59,6 +59,13 @@ const CUTOFF_PROPS = {
   provider: "claude",
 } as const;
 
+const SELECTION_PROPS = {
+  serviceId: "anthropic",
+  billingMode: "sub",
+  serviceName: "Anthropic",
+  noun: "account",
+} as const;
+
 function renderCutoffs() {
   return render(
     <>
@@ -214,13 +221,6 @@ describe("failover cutoffs", () => {
 });
 
 describe("credential selection mode", () => {
-  const SELECTION_PROPS = {
-    serviceId: "anthropic",
-    billingMode: "sub",
-    serviceName: "Anthropic",
-    noun: "account",
-  } as const;
-
   it("writes the shared (service, mode) key, whatever the credential's delivery", async () => {
     const calls = installFetch();
     render(<CredentialSelectionModeControl {...SELECTION_PROPS} />);
@@ -258,13 +258,6 @@ describe("credential selection mode", () => {
 // docs/252-custom-models req 19: the band's title is the group's accessible name, and its
 // explanations are in tooltips.
 describe("the routing band keeps all four of its strings (docs/252 req 19)", () => {
-  const SELECTION_PROPS = {
-    serviceId: "anthropic",
-    billingMode: "sub",
-    serviceName: "Anthropic",
-    noun: "account",
-  } as const;
-
   // Expected text comes from the settings catalogue, so the two cannot diverge
   // (docs/299-agent-settings-access req 7).
   const declaredOption = (value: string): { label: string; description: string } => {

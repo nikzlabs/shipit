@@ -15,13 +15,12 @@ import {
   TestClient,
   StubAuthManager,
   FakeClaudeProcess,
+  waitFor,
   waitForClaude,
   createTestCredentialStore,
   createTestDatabaseManager,
 } from "./test-helpers.js";
 import { testDispatch } from "./dispatch-test-helpers.js";
-
-type AnyMsg = Record<string, unknown> & { type: string };
 
 describe("Integration: dispatched turn vs WS turn race", () => {
   let app: FastifyInstance;
@@ -78,19 +77,6 @@ describe("Integration: dispatched turn vs WS turn race", () => {
     }
   });
 
-  async function drainUntil(
-    client: TestClient,
-    predicate: (m: AnyMsg) => boolean,
-    maxMsgs = 30,
-    timeoutMs = 2000,
-  ): Promise<AnyMsg | null> {
-    for (let i = 0; i < maxMsgs; i++) {
-      const msg = (await client.receive(timeoutMs)) as AnyMsg;
-      if (predicate(msg)) return msg;
-    }
-    return null;
-  }
-
   it("dispatched turn's agent receives events emitted on its own process", async () => {
     const client = await TestClient.connect(port);
     await client.receive();
@@ -146,7 +132,7 @@ describe("Integration: dispatched turn vs WS turn race", () => {
     const dispatchedAgent = await waitForClaude(() => lastClaude);
     expect(dispatchedAgent.lastPrompt).toBe("[ci-fix] dispatched prompt");
 
-    const queued = await drainUntil(client, (m) => m.type === "message_queued");
+    const queued = await client.receiveType("message_queued");
     expect(queued).toMatchObject({ type: "message_queued", text: "concurrent ws" });
 
     expect(allClaudes.length).toBe(1);
@@ -181,7 +167,7 @@ describe("Integration: dispatched turn vs WS turn race", () => {
     expect(firstRes.statusCode).toBe(200);
     const firstAgent = await waitForClaude(() => lastClaude);
 
-    await drainUntil(client, (m) => m.type === "system_user_message");
+    await client.receiveType("system_user_message");
 
     const secondRes = await app.inject({
       method: "POST",
@@ -191,7 +177,7 @@ describe("Integration: dispatched turn vs WS turn race", () => {
     expect(secondRes.statusCode).toBe(200);
     expect(secondRes.json()).toMatchObject({ ok: true, queued: true });
 
-    const queued = await drainUntil(client, (m) => m.type === "message_queued");
+    const queued = await client.receiveType("message_queued");
     expect(queued).toMatchObject({ text: "second" });
 
     firstAgent.finish("s-first");
@@ -229,15 +215,15 @@ describe("Integration: dispatched turn vs WS turn race", () => {
     expect((streamingAgent as any).lastUseStreaming).toBe(true);
 
     const runner = (app as any).runnerRegistry.get(client.sessionId);
-    await waitUntil(() => runner.running && runner.isStreamingActive && runner.getAgent());
+    await waitFor(() => runner.running && runner.isStreamingActive && runner.getAgent());
 
     streamingAgent.emit("event", { type: "result", subtype: "success", session_id: "race-resident-session" });
-    await waitUntil(() => !runner.running && runner.isStreamingActive && runner.getAgent());
+    await waitFor(() => !runner.running && runner.isStreamingActive && runner.getAgent());
 
     credentialStore.setLiveSteering(false);
     runner.dispatch(testDispatch({ text: "second instruction" }));
 
-    await waitUntil(() => streamingAgent.stdinData.includes("second instruction"));
+    await waitFor(() => streamingAgent.stdinData.includes("second instruction"));
     expect(allClaudes.length).toBe(1);
     expect(lastClaude).toBe(streamingAgent);
     expect(runner.getAgent()).toBe(streamingAgent);
@@ -257,10 +243,10 @@ describe("Integration: dispatched turn vs WS turn race", () => {
     streamingAgent.initSession("status-card-resident-session");
 
     const runner = (app as any).runnerRegistry.get(client.sessionId);
-    await waitUntil(() => runner.running && runner.isStreamingActive && runner.getAgent());
+    await waitFor(() => runner.running && runner.isStreamingActive && runner.getAgent());
 
     streamingAgent.emit("event", { type: "result", subtype: "success", session_id: "status-card-resident-session" });
-    await waitUntil(() => !runner.running && runner.isStreamingActive && runner.getAgent());
+    await waitFor(() => !runner.running && runner.isStreamingActive && runner.getAgent());
 
     // Written to the store rather than through the settings service, so the toggle's own
     // sweep does not retire the resident: this is the session that sweep missed, and the
@@ -268,19 +254,10 @@ describe("Integration: dispatched turn vs WS turn race", () => {
     credentialStore.setSessionStatusCard(true);
     runner.dispatch(testDispatch({ text: "second instruction" }));
 
-    await waitUntil(() => allClaudes.length === 2);
+    await waitFor(() => allClaudes.length === 2);
     expect(runner.getAgent()).not.toBe(streamingAgent);
     expect(streamingAgent.stdinData).not.toContain("second instruction");
 
     client.close();
   });
 });
-
-async function waitUntil(fn: () => boolean, timeoutMs = 2000): Promise<void> {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    if (fn()) return;
-    await new Promise((r) => setTimeout(r, 10));
-  }
-  throw new Error("waitUntil timed out");
-}

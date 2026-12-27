@@ -18,6 +18,16 @@ function makeIssue(over: Partial<TrackerIssue> = {}): TrackerIssue {
 
 const originalFetch = globalThis.fetch;
 
+const gh: TrackerInfo = { id: "github", label: "GitHub", configured: true, kind: "github" };
+const planning: TrackerInfo = {
+  id: "github:acme/planning",
+  label: "planning",
+  configured: true,
+  kind: "github",
+  name: "planning",
+  binding: { key: "acme/planning", name: "acme/planning" },
+};
+
 describe("issueLookupId", () => {
   it("returns the bare number for a GitHub identifier", () => {
     expect(issueLookupId("octocat/hello#42")).toBe("42");
@@ -307,10 +317,9 @@ describe("issues-store comments (docs/189 follow-up)", () => {
 });
 
 describe("issues-store status/priority writes (docs/191)", () => {
-  const originalFetchLocal = globalThis.fetch;
   beforeEach(() => useIssuesStore.getState().reset());
   afterEach(() => {
-    globalThis.fetch = originalFetchLocal;
+    globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
   });
 
@@ -436,28 +445,24 @@ describe("issues-store status/priority writes (docs/191)", () => {
 });
 
 describe("issues-store fetchTrackers change reporting (planning#323)", () => {
-  const originalFetchLocal = globalThis.fetch;
-
   function stub(trackers: TrackerInfo[]): void {
     globalThis.fetch = vi.fn(async () =>
       new Response(JSON.stringify({ trackers }), { status: 200 }),
     ) as typeof fetch;
   }
 
-  const gh: TrackerInfo = { id: "github", label: "GitHub", configured: true, kind: "github" };
-
   beforeEach(() => {
     useIssuesStore.setState({ trackers: [], infoByTracker: {} });
   });
 
   afterEach(() => {
-    globalThis.fetch = originalFetchLocal;
+    globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
   });
 
   it("reports a change when a declaration is added", async () => {
     useIssuesStore.setState({ trackers: [gh] });
-    stub([gh, { id: "github:acme/planning", label: "planning", configured: true, kind: "github", name: "planning", binding: { key: "acme/planning", name: "acme/planning" } }]);
+    stub([gh, planning]);
     await expect(useIssuesStore.getState().fetchTrackers()).resolves.toBe(true);
   });
 
@@ -487,17 +492,6 @@ describe("issues-store fetchTrackers change reporting (planning#323)", () => {
 // `trackers` is what inline issue badges resolve against, so a late answer from the previous
 // session must be dropped.
 describe("issues-store fetchTrackers drops responses that outlived their scope", () => {
-  const originalFetchLocal = globalThis.fetch;
-  const ownRepo: TrackerInfo = { id: "github", label: "GitHub", configured: true, kind: "github" };
-  const planning: TrackerInfo = {
-    id: "github:acme/planning",
-    label: "planning",
-    configured: true,
-    kind: "github",
-    name: "planning",
-    binding: { key: "acme/planning", name: "acme/planning" },
-  };
-
   function deferredFetch(): (index: number, trackers: TrackerInfo[]) => void {
     const pending: ((body: TrackerInfo[]) => void)[] = [];
     globalThis.fetch = vi.fn(
@@ -517,7 +511,7 @@ describe("issues-store fetchTrackers drops responses that outlived their scope",
   });
 
   afterEach(() => {
-    globalThis.fetch = originalFetchLocal;
+    globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
   });
 
@@ -529,9 +523,9 @@ describe("issues-store fetchTrackers drops responses that outlived their scope",
     useIssuesStore.getState().setRepoScope("repo-b");
     const forRepoB = useIssuesStore.getState().fetchTrackers();
 
-    respond(1, [ownRepo, planning]);                    
+    respond(1, [gh, planning]);
     await forRepoB;
-    respond(0, [ownRepo]);                                                     
+    respond(0, [gh]);
     await expect(forRepoA).resolves.toBe(false);
 
     expect(useIssuesStore.getState().trackers.map((t) => t.id)).toEqual([
@@ -545,7 +539,7 @@ describe("issues-store fetchTrackers drops responses that outlived their scope",
     const inFlight = useIssuesStore.getState().fetchTrackers();
 
     useSessionStore.setState({ sessionId: "sess-b" });
-    respond(0, [ownRepo, planning]);
+    respond(0, [gh, planning]);
     await expect(inFlight).resolves.toBe(false);
     expect(useIssuesStore.getState().trackers).toEqual([]);
   });
@@ -553,7 +547,7 @@ describe("issues-store fetchTrackers drops responses that outlived their scope",
   it("writes the response when nothing moved under it", async () => {
     const respond = deferredFetch();
     const inFlight = useIssuesStore.getState().fetchTrackers();
-    respond(0, [ownRepo, planning]);
+    respond(0, [gh, planning]);
     await expect(inFlight).resolves.toBe(true);
     expect(useIssuesStore.getState().trackers.map((t) => t.id)).toEqual([
       "github",
@@ -563,17 +557,6 @@ describe("issues-store fetchTrackers drops responses that outlived their scope",
 });
 
 describe("issues-store warmTrackers retries while declarations are unreadable", () => {
-  const originalFetchLocal = globalThis.fetch;
-  const gh: TrackerInfo = { id: "github", label: "GitHub", configured: true, kind: "github" };
-  const planning: TrackerInfo = {
-    id: "github:acme/planning",
-    label: "planning",
-    configured: true,
-    kind: "github",
-    name: "planning",
-    binding: { key: "acme/planning", name: "acme/planning" },
-  };
-
   function stubPendingThenDeclared(pendingResponses: number): ReturnType<typeof vi.fn> {
     let call = 0;
     const impl = vi.fn(async () => {
@@ -595,7 +578,7 @@ describe("issues-store warmTrackers retries while declarations are unreadable", 
 
   afterEach(() => {
     vi.useRealTimers();
-    globalThis.fetch = originalFetchLocal;
+    globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
   });
 
@@ -789,7 +772,6 @@ describe("issues-store repo scoping (planning#327)", () => {
     name: "roadmap",
     binding: { key: "SHI", name: "ShipIt" },
   };
-  const gh: TrackerInfo = { id: "github", label: "GitHub", configured: true, kind: "github" };
 
   function openOnRoadmap(repoUrl: string | null = "https://github.com/acme/app.git"): void {
     useIssuesStore.setState({
