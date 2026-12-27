@@ -297,7 +297,6 @@ describe("session-credentials", () => {
 
   it("syncAgentTokenIn does NOT clobber a fresher session token with a staler source", () => {
     writeClaudeToken(root, "STALE", 1_000);
-    fs.mkdirSync(path.join(perSessionCredentialsDir(root, sid), ".claude"), { recursive: true });
     writeClaudeToken(perSessionCredentialsDir(root, sid), "LOCAL", 5_000);
 
     syncAgentTokenIn(root, sid, "claude");
@@ -374,7 +373,6 @@ describe("session-credentials", () => {
     });
 
     it("provisions the flat root's copy when no account routes the spawn (the GLM shape)", () => {
-      fs.mkdirSync(perSessionCredentialsDir(root, sid), { recursive: true });
       writeClaudeToken(perSessionCredentialsDir(root, sid), "SESSION-LIVE", 9_000);
 
       provisionSubAgentSpawnHome(root, sid, spawnId, "claude");
@@ -721,7 +719,6 @@ describe("session-credentials", () => {
 
   it("syncAgentTokenBack does NOT clobber a fresher source (failed-refresh race guard)", () => {
     writeClaudeToken(root, "GOOD", 9_000);
-    fs.mkdirSync(path.join(perSessionCredentialsDir(root, sid), ".claude"), { recursive: true });
     writeClaudeToken(perSessionCredentialsDir(root, sid), "STALE", 1_000);
 
     syncAgentTokenBack(root, sid, "claude");
@@ -756,7 +753,6 @@ describe("session-credentials", () => {
 
   it("syncAgentTokenIn does NOT clobber a fresher session Codex token", () => {
     writeCodexToken(root, 1_000);
-    fs.mkdirSync(path.join(perSessionCredentialsDir(root, sid), ".codex"), { recursive: true });
     writeCodexToken(perSessionCredentialsDir(root, sid), 5_000);
 
     syncAgentTokenIn(root, sid, "codex");
@@ -812,8 +808,7 @@ describe("session-credentials", () => {
   it("provisioning from a credentialsRoot whose .claude is a legacy-alias symlink materializes real files", () => {
     const account = path.join(root, "provider-accounts", "claude", "claude-default");
     fs.rmSync(path.join(root, ".claude"), { recursive: true, force: true });
-    fs.mkdirSync(path.join(account, ".claude"), { recursive: true });
-    fs.writeFileSync(path.join(account, ".claude", ".credentials.json"), claudeCreds("acct", 9_000));
+    writeClaudeToken(account, "acct", 9_000);
     fs.symlinkSync(path.join(account, ".claude"), path.join(root, ".claude"));
 
     provisionAgentCredentials(root, sid, "claude");
@@ -826,8 +821,7 @@ describe("session-credentials", () => {
 
   it("provisioning does NOT write through a resolvable symlink at the destination", () => {
     const account = path.join(root, "provider-accounts", "claude", "claude-default");
-    fs.mkdirSync(path.join(account, ".claude"), { recursive: true });
-    fs.writeFileSync(path.join(account, ".claude", ".credentials.json"), claudeCreds("ACCT", 9_000));
+    writeClaudeToken(account, "ACCT", 9_000);
     const sessionDir = perSessionCredentialsDir(root, sid);
     const nested = path.join(sessionDir, "provider-accounts", "claude", "claude-default", ".claude");
     fs.mkdirSync(nested, { recursive: true });
@@ -844,8 +838,7 @@ describe("session-credentials", () => {
 
   it("provisioning survives a DANGLING symlink at the destination (was EEXIST)", () => {
     const account = path.join(root, "provider-accounts", "claude", "claude-default");
-    fs.mkdirSync(path.join(account, ".claude"), { recursive: true });
-    fs.writeFileSync(path.join(account, ".claude", ".credentials.json"), claudeCreds("ACCT", 9_000));
+    writeClaudeToken(account, "ACCT", 9_000);
     const sessionDir = perSessionCredentialsDir(root, sid);
     fs.mkdirSync(sessionDir, { recursive: true });
     fs.symlinkSync(
@@ -885,8 +878,7 @@ describe("session-credentials", () => {
 
   it("provisioning leaves the orphan tree for the per-turn repair to recover", () => {
     const account = path.join(root, "provider-accounts", "claude", "claude-default");
-    fs.mkdirSync(path.join(account, ".claude"), { recursive: true });
-    fs.writeFileSync(path.join(account, ".claude", ".credentials.json"), claudeCreds("ACCT", 9_000));
+    writeClaudeToken(account, "ACCT", 9_000);
     const sessionDir = perSessionCredentialsDir(root, sid);
     const nested = path.join(sessionDir, "provider-accounts", "claude", "claude-default", ".claude");
     fs.mkdirSync(path.join(nested, "projects", "-workspace"), { recursive: true });
@@ -912,8 +904,7 @@ describe("session-credentials", () => {
 
   it("repushAgentToken repairs a leaked symlink in the session dir", () => {
     const account = path.join(root, "provider-accounts", "claude", "claude-default");
-    fs.mkdirSync(path.join(account, ".claude"), { recursive: true });
-    fs.writeFileSync(path.join(account, ".claude", ".credentials.json"), claudeCreds("FRESH", 9_000));
+    writeClaudeToken(account, "FRESH", 9_000);
     const sessionDir = perSessionCredentialsDir(root, sid);
     fs.mkdirSync(sessionDir, { recursive: true });
     fs.symlinkSync(path.join(account, ".claude"), path.join(sessionDir, ".claude"));
@@ -930,8 +921,7 @@ describe("session-credentials", () => {
 
   it("delivers a rotated token to the path the container reads, with the leak repair suppressed", () => {
     const account = path.join(root, "provider-accounts", "claude", "claude-default");
-    fs.mkdirSync(path.join(account, ".claude"), { recursive: true });
-    fs.writeFileSync(path.join(account, ".claude", ".credentials.json"), claudeCreds("ROTATED", 9_000));
+    writeClaudeToken(account, "ROTATED", 9_000);
     const sessionDir = perSessionCredentialsDir(root, sid);
     fs.mkdirSync(sessionDir, { recursive: true });
     // The subpath mount makes this absolute link resolve to a different file in the container.
@@ -950,8 +940,7 @@ describe("session-credentials", () => {
 
   it("repushProviderAccountToken reaches the container-visible token with repair suppressed", () => {
     const account = path.join(root, "provider-accounts", "claude", "claude-default");
-    fs.mkdirSync(path.join(account, ".claude"), { recursive: true });
-    fs.writeFileSync(path.join(account, ".claude", ".credentials.json"), claudeCreds("FRESH", 9_000));
+    writeClaudeToken(account, "FRESH", 9_000);
     const sessionDir = perSessionCredentialsDir(root, sid);
     fs.mkdirSync(sessionDir, { recursive: true });
     fs.symlinkSync(path.join(account, ".claude"), path.join(sessionDir, ".claude"));
@@ -970,8 +959,7 @@ describe("session-credentials", () => {
 
   it("syncProviderAccountTokenIn repairs a leaked symlink on the per-turn sync-in path", () => {
     const account = path.join(root, "provider-accounts", "claude", "claude-default");
-    fs.mkdirSync(path.join(account, ".claude"), { recursive: true });
-    fs.writeFileSync(path.join(account, ".claude", ".credentials.json"), claudeCreds("FRESH", 9_000));
+    writeClaudeToken(account, "FRESH", 9_000);
     const sessionDir = perSessionCredentialsDir(root, sid);
     fs.mkdirSync(sessionDir, { recursive: true });
     fs.symlinkSync(path.join(account, ".claude"), path.join(sessionDir, ".claude"));
@@ -991,11 +979,7 @@ describe("session-credentials", () => {
     mtimeMs?: number;
   }): { sessionDir: string; account: string; orphan: string; jsonlPath: string } {
     const account = path.join(root, "provider-accounts", "claude", "claude-default");
-    fs.mkdirSync(path.join(account, ".claude"), { recursive: true });
-    fs.writeFileSync(
-      path.join(account, ".claude", ".credentials.json"),
-      claudeCreds(opts.accessTail, opts.expiresAt),
-    );
+    writeClaudeToken(account, opts.accessTail, opts.expiresAt);
     const sessionDir = perSessionCredentialsDir(root, sid);
     fs.mkdirSync(sessionDir, { recursive: true });
     fs.symlinkSync(path.join(account, ".claude"), path.join(sessionDir, ".claude"));
@@ -1038,8 +1022,7 @@ describe("session-credentials", () => {
 
   it("repairs the layout without reading a conversation file (docs/007)", () => {
     const account = path.join(root, "provider-accounts", "claude", "claude-default");
-    fs.mkdirSync(path.join(account, ".claude"), { recursive: true });
-    fs.writeFileSync(path.join(account, ".claude", ".credentials.json"), claudeCreds("FRESH", 9_000));
+    writeClaudeToken(account, "FRESH", 9_000);
     const sessionDir = perSessionCredentialsDir(root, sid);
     const live = path.join(sessionDir, ".claude", "projects", "-workspace");
     fs.mkdirSync(live, { recursive: true });
@@ -1090,8 +1073,7 @@ describe("session-credentials", () => {
 
   it("non-destructive repair: preserves orphan .claude.json over the shared baseline", () => {
     const account = path.join(root, "provider-accounts", "claude", "claude-default");
-    fs.mkdirSync(path.join(account, ".claude"), { recursive: true });
-    fs.writeFileSync(path.join(account, ".claude", ".credentials.json"), claudeCreds("FRESH", 9_000));
+    writeClaudeToken(account, "FRESH", 9_000);
     fs.writeFileSync(path.join(account, ".claude.json"), '{"projects":{}}');
     fs.rmSync(path.join(root, ".claude.json"), { force: true });
     fs.symlinkSync(path.join(account, ".claude.json"), path.join(root, ".claude.json"));
@@ -1111,11 +1093,9 @@ describe("session-credentials", () => {
 
   it("non-destructive repair (case 3): merges orphan history when .claude/ is already a real dir", () => {
     const account = path.join(root, "provider-accounts", "claude", "claude-default");
-    fs.mkdirSync(path.join(account, ".claude"), { recursive: true });
-    fs.writeFileSync(path.join(account, ".claude", ".credentials.json"), claudeCreds("FRESH", 9_000));
+    writeClaudeToken(account, "FRESH", 9_000);
     const sessionDir = perSessionCredentialsDir(root, sid);
-    fs.mkdirSync(path.join(sessionDir, ".claude"), { recursive: true });
-    fs.writeFileSync(path.join(sessionDir, ".claude", ".credentials.json"), claudeCreds("FRESH", 9_000));
+    writeClaudeToken(sessionDir, "FRESH", 9_000);
     const agentSessionId = "b5903553-cab6-49a9-a9c0-855a7708867d";
     const orphanProjects = path.join(
       sessionDir, "provider-accounts", "claude", "claude-default",
@@ -1138,11 +1118,9 @@ describe("session-credentials", () => {
 
   it("non-destructive repair (case 3): true no-op when .claude/ is a real dir AND no orphan exists", () => {
     const account = path.join(root, "provider-accounts", "claude", "claude-default");
-    fs.mkdirSync(path.join(account, ".claude"), { recursive: true });
-    fs.writeFileSync(path.join(account, ".claude", ".credentials.json"), claudeCreds("FRESH", 9_000));
+    writeClaudeToken(account, "FRESH", 9_000);
     const sessionDir = perSessionCredentialsDir(root, sid);
-    fs.mkdirSync(path.join(sessionDir, ".claude"), { recursive: true });
-    fs.writeFileSync(path.join(sessionDir, ".claude", ".credentials.json"), claudeCreds("EXISTING", 5_000));
+    writeClaudeToken(sessionDir, "EXISTING", 5_000);
 
     syncProviderAccountTokenIn(root, sid, "claude", "claude-default");
 
@@ -1151,8 +1129,7 @@ describe("session-credentials", () => {
 
   it("non-destructive repair (case 3): does not re-copy shared content over user CLI writes in .claude/", () => {
     const account = path.join(root, "provider-accounts", "claude", "claude-default");
-    fs.mkdirSync(path.join(account, ".claude"), { recursive: true });
-    fs.writeFileSync(path.join(account, ".claude", ".credentials.json"), claudeCreds("FRESH", 9_000));
+    writeClaudeToken(account, "FRESH", 9_000);
     fs.writeFileSync(path.join(account, ".claude", "settings.json"), "SHARED-SETTINGS");
     const sessionDir = perSessionCredentialsDir(root, sid);
     fs.mkdirSync(path.join(sessionDir, ".claude"), { recursive: true });
@@ -1177,8 +1154,7 @@ describe("session-credentials", () => {
   function seedLegacyNamedOrphan(opts: { withResolvedAccount?: boolean } = {}) {
     if (opts.withResolvedAccount) {
       const account = path.join(root, "provider-accounts", "claude", ACCT_UUID);
-      fs.mkdirSync(path.join(account, ".claude"), { recursive: true });
-      fs.writeFileSync(path.join(account, ".claude", ".credentials.json"), claudeCreds("FRESH", 9_000));
+      writeClaudeToken(account, "FRESH", 9_000);
     }
     const sessionDir = perSessionCredentialsDir(root, sid);
     fs.mkdirSync(path.join(sessionDir, ".claude", "projects", "-workspace"), { recursive: true });
@@ -1272,11 +1248,9 @@ describe("session-credentials", () => {
 
   it("orphan discovery: no warning for a healthy session (token present, no orphan)", () => {
     const account = path.join(root, "provider-accounts", "claude", ACCT_UUID);
-    fs.mkdirSync(path.join(account, ".claude"), { recursive: true });
-    fs.writeFileSync(path.join(account, ".claude", ".credentials.json"), claudeCreds("FRESH", 9_000));
+    writeClaudeToken(account, "FRESH", 9_000);
     const sessionDir = perSessionCredentialsDir(root, sid);
-    fs.mkdirSync(path.join(sessionDir, ".claude"), { recursive: true });
-    fs.writeFileSync(path.join(sessionDir, ".claude", ".credentials.json"), claudeCreds("EXISTING", 5_000));
+    writeClaudeToken(sessionDir, "EXISTING", 5_000);
 
     const warnings: string[] = [];
     const originalWarn = console.warn;

@@ -1,4 +1,43 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+interface SpawnCall { file: string; args: string[]; env: Record<string, string> }
+interface SpawnReply { error?: Error; stdout?: string; stderr?: string }
+
+const NAMED: SpawnReply = { stdout: '{"slug": "s", "title": "T"}\n' };
+
+/** A function reply runs during the spawn, for state that is gone when the run ends. */
+function mockExecFile(reply: SpawnReply | ((call: SpawnCall) => SpawnReply)): SpawnCall[] {
+  const calls: SpawnCall[] = [];
+  vi.doMock("node:child_process", () => ({
+    execFile: (
+      file: string,
+      args: string[],
+      opts: { env?: Record<string, string> },
+      cb: (err: Error | null, stdout: string, stderr: string) => void,
+    ) => {
+      const env: SpawnCall["env"] = {};
+      // for...in keeps inherited keys, which a real spawn passes on too.
+      for (const key in opts.env) env[key] = opts.env[key];
+      const call = { file, args: [...args], env };
+      calls.push(call);
+      const { error = null, stdout = "", stderr = "" } = typeof reply === "function" ? reply(call) : reply;
+      setImmediate(() => cb(error, stdout, stderr));
+      return { on: () => {}, stdin: { end: () => {} } };
+    },
+  }));
+  return calls;
+}
+
+function codexAccountSource(extraTokens: Record<string, string> = {}): { source: string; access_token: string } {
+  const source = fs.mkdtempSync(path.join(os.tmpdir(), "codex-naming-source-"));
+  fs.mkdirSync(path.join(source, ".codex"));
+  const access_token = `e30.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, "https://api.openai.com/auth": { chatgpt_account_id: "external-a" } })).toString("base64url")}.test`;
+  fs.writeFileSync(path.join(source, ".codex/auth.json"), JSON.stringify({ tokens: { access_token, ...extraTokens } }));
+  return { source, access_token };
+}
 
 describe("buildSessionNamePrompt", () => {
   it("carries the message and leaves no unfilled token behind", async () => {
@@ -44,50 +83,30 @@ describe("generateSessionName", () => {
   });
 
   it("invokes the local Claude CLI and parses the output", async () => {
-    vi.doMock("node:child_process", () => {
-      return {
-        execFile: (
-          file: string,
-          args: string[],
-          _opts: unknown,
-          cb: (err: Error | null, stdout: string, stderr: string) => void,
-        ) => {
-          expect(file).toBe("claude");
-          expect(args).toContain("-p");
-          expect(args).toContain("--output-format");
-          expect(args).toContain("json");
-          expect(args).toContain("--no-session-persistence");
-          setImmediate(() => {
-            cb(null, '{"slug": "add-login", "title": "Add Login Page"}\n', "");
-          });
-          return { on: () => {}, stdin: { end: () => {} } } as unknown;
-        },
-      };
-    });
+    const calls = mockExecFile({ stdout: '{"slug": "add-login", "title": "Add Login Page"}\n' });
 
     const mod = await import("./session-namer.js");
     const result = await mod.generateSessionName("Add a login page", { harnessId: "claude" });
     expect(result.name).toEqual({ slug: "add-login", title: "Add Login Page" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].file).toBe("claude");
+    expect(calls[0].args).toContain("-p");
+    expect(calls[0].args).toContain("--output-format");
+    expect(calls[0].args).toContain("json");
+    expect(calls[0].args).toContain("--no-session-persistence");
   });
 
   it("gives ChatGPT naming an access-only home instead of the canonical Codex home", async () => {
-    const fs = await import("node:fs"); const os = await import("node:os"); const path = await import("node:path");
-    const source = fs.mkdtempSync(path.join(os.tmpdir(), "oc-naming-source-"));
-    fs.mkdirSync(path.join(source, ".codex"));
-    const access_token = `e30.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, "https://api.openai.com/auth": { chatgpt_account_id: "external-a" } })).toString("base64url")}.test`;
-    fs.writeFileSync(path.join(source, ".codex/auth.json"), JSON.stringify({ tokens: { access_token, refresh_token: "source-refresh-only" } }));
+    const { source } = codexAccountSource({ refresh_token: "source-refresh-only" });
     let home: string | undefined;
-    vi.doMock("node:child_process", () => ({
-      execFile: (_file: string, args: string[], opts: { env: Record<string, string> }, cb: (err: Error | null, stdout: string, stderr: string) => void) => {
-        home = opts.env.HOME;
-        expect(home).not.toBe(source);
-        expect(fs.existsSync(path.join(home, ".codex/auth.json"))).toBe(false);
-        expect(fs.readFileSync(path.join(opts.env.XDG_DATA_HOME, "opencode/auth.json"), "utf8")).not.toContain("source-refresh-only");
-        expect(args).toContain("openai/gpt-5.5");
-        setImmediate(() => cb(null, JSON.stringify({ type: "text", part: { type: "text", text: '{"slug":"account-test","title":"Account Test"}' } }), ""));
-        return { on: () => {}, stdin: { end: () => {} } };
-      },
-    }));
+    mockExecFile(({ args, env }) => {
+      home = env.HOME;
+      expect(home).not.toBe(source);
+      expect(fs.existsSync(path.join(home, ".codex/auth.json"))).toBe(false);
+      expect(fs.readFileSync(path.join(env.XDG_DATA_HOME, "opencode/auth.json"), "utf8")).not.toContain("source-refresh-only");
+      expect(args).toContain("openai/gpt-5.5");
+      return { stdout: JSON.stringify({ type: "text", part: { type: "text", text: '{"slug":"account-test","title":"Account Test"}' } }) };
+    });
     try {
       const mod = await import("./session-namer.js");
       const result = await mod.generateSessionName("test", { harnessId: "opencode", model: "gpt-5.5", credentialRoot: source, serviceRouting: { serviceId: "openai", serviceName: "OpenAI", billingMode: "sub", style: "openai-responses", baseUrl: "https://api.openai.com/v1", credentialTarget: { kind: "openai-chatgpt", accountId: "account-a" } } });
@@ -97,23 +116,13 @@ describe("generateSessionName", () => {
   });
 
   it("names on OpenCode 2's ChatGPT route by importing an access-only credential first", async () => {
-    const fs = await import("node:fs"); const os = await import("node:os"); const path = await import("node:path");
-    const source = fs.mkdtempSync(path.join(os.tmpdir(), "oc2-naming-source-"));
-    fs.mkdirSync(path.join(source, ".codex"));
-    const access_token = `e30.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, "https://api.openai.com/auth": { chatgpt_account_id: "external-a" } })).toString("base64url")}.test`;
-    fs.writeFileSync(path.join(source, ".codex/auth.json"), JSON.stringify({ tokens: { access_token, refresh_token: "source-refresh-only" } }));
-    const calls: { file: string; args: string[]; env: Record<string, string> }[] = [];
+    const { source } = codexAccountSource({ refresh_token: "source-refresh-only" });
     // The host's own install report need not name opencode2.
     vi.stubEnv("SHIPIT_AGENTS_INSTALL_REPORT", path.join(source, "no-report.json"));
-    vi.doMock("node:child_process", () => ({
-      execFile: (file: string, args: string[], opts: { env: Record<string, string> }, cb: (err: Error | null, stdout: string, stderr: string) => void) => {
-        calls.push({ file, args, env: opts.env });
-        if (args[1] === "import") expect(fs.readFileSync(args[2], "utf8")).not.toContain("source-refresh-only");
-        const out = args[0] === "run" ? JSON.stringify({ type: "text", part: { type: "text", text: '{"slug":"v2-test","title":"V2 Test"}' } }) : "ok";
-        setImmediate(() => cb(null, out, ""));
-        return { on: () => {}, stdin: { end: () => {} } };
-      },
-    }));
+    const calls = mockExecFile(({ args }) => {
+      if (args[1] === "import") expect(fs.readFileSync(args[2], "utf8")).not.toContain("source-refresh-only");
+      return { stdout: args[0] === "run" ? JSON.stringify({ type: "text", part: { type: "text", text: '{"slug":"v2-test","title":"V2 Test"}' } }) : "ok" };
+    });
     try {
       const mod = await import("./session-namer.js");
       const result = await mod.generateSessionName("test", { harnessId: "opencode2", model: "gpt-6-luna", credentialRoot: source, serviceRouting: { serviceId: "openai", serviceName: "OpenAI", billingMode: "sub", style: "openai-responses", baseUrl: "https://api.openai.com/v1", credentialTarget: { kind: "openai-chatgpt", accountId: "account-a" } } });
@@ -135,19 +144,13 @@ describe("generateSessionName", () => {
   });
 
   it("never relays an OpenCode 2 auth command's output, which can echo the token", async () => {
-    const fs = await import("node:fs"); const os = await import("node:os"); const path = await import("node:path");
-    const source = fs.mkdtempSync(path.join(os.tmpdir(), "oc2-naming-quiet-"));
-    fs.mkdirSync(path.join(source, ".codex"));
-    const access_token = `e30.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, "https://api.openai.com/auth": { chatgpt_account_id: "external-a" } })).toString("base64url")}.test`;
-    fs.writeFileSync(path.join(source, ".codex/auth.json"), JSON.stringify({ tokens: { access_token } }));
+    const { source, access_token } = codexAccountSource();
     vi.stubEnv("SHIPIT_AGENTS_INSTALL_REPORT", path.join(source, "no-report.json"));
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    vi.doMock("node:child_process", () => ({
-      execFile: (_file: string, _args: string[], _opts: unknown, cb: (err: (Error & { code?: number }) | null, stdout: string, stderr: string) => void) => {
-        setImmediate(() => cb(Object.assign(new Error(`Command failed\n${access_token}`), { code: 1 }), "", `bad credential ${access_token}`));
-        return { on: () => {}, stdin: { end: () => {} } };
-      },
-    }));
+    mockExecFile({
+      error: Object.assign(new Error(`Command failed\n${access_token}`), { code: 1 }),
+      stderr: `bad credential ${access_token}`,
+    });
     try {
       const mod = await import("./session-namer.js");
       const result = await mod.generateSessionName("test", { harnessId: "opencode2", model: "gpt-6-luna", credentialRoot: source, serviceRouting: { serviceId: "openai", serviceName: "OpenAI", billingMode: "sub", style: "openai-responses", baseUrl: "https://api.openai.com/v1", credentialTarget: { kind: "openai-chatgpt", accountId: "account-a" } } });
@@ -162,19 +165,7 @@ describe("generateSessionName", () => {
   });
 
   it("runs the CLI with HOME at the account credential root when given one", async () => {
-    let seenEnv: Record<string, string> = {};
-    vi.doMock("node:child_process", () => ({
-      execFile: (
-        _file: string,
-        _args: string[],
-        opts: { env?: Record<string, string> },
-        cb: (err: Error | null, stdout: string, stderr: string) => void,
-      ) => {
-        seenEnv = opts.env ?? {};
-        setImmediate(() => cb(null, '{"slug": "s", "title": "T"}\n', ""));
-        return { on: () => {}, stdin: { end: () => {} } } as unknown;
-      },
-    }));
+    const calls = mockExecFile(NAMED);
     // Local mode has no private copy and keeps its environment as it was.
     vi.stubEnv("CLAUDE_CONFIG_DIR", "/root/.claude-local");
 
@@ -185,24 +176,13 @@ describe("generateSessionName", () => {
     });
     vi.unstubAllEnvs();
 
-    expect(seenEnv.HOME).toBe("/credentials/provider-accounts/claude/acct_work");
-    expect(seenEnv.CLAUDE_CONFIG_DIR).toBe("/root/.claude-local");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].env.HOME).toBe("/credentials/provider-accounts/claude/acct_work");
+    expect(calls[0].env.CLAUDE_CONFIG_DIR).toBe("/root/.claude-local");
   });
 
   it("runs Claude naming in the credential copy it is given, never in the account root", async () => {
-    let seenEnv: Record<string, string> = {};
-    vi.doMock("node:child_process", () => ({
-      execFile: (
-        _file: string,
-        _args: string[],
-        opts: { env?: Record<string, string> },
-        cb: (err: Error | null, stdout: string, stderr: string) => void,
-      ) => {
-        seenEnv = opts.env ?? {};
-        setImmediate(() => cb(null, '{"slug": "s", "title": "T"}\n', ""));
-        return { on: () => {}, stdin: { end: () => {} } } as unknown;
-      },
-    }));
+    const calls = mockExecFile(NAMED);
     vi.stubEnv("CLAUDE_CONFIG_DIR", "/credentials/provider-accounts/claude/acct_work/.claude");
     const settledAfterRun: boolean[] = [];
 
@@ -212,15 +192,16 @@ describe("generateSessionName", () => {
       credentialRoot: "/credentials/provider-accounts/claude/acct_work",
       inCredentialCopy: async (run) => {
         const value = await run("/tmp/private-copy");
-        settledAfterRun.push(seenEnv.HOME === "/tmp/private-copy");
+        settledAfterRun.push(calls[0].env.HOME === "/tmp/private-copy");
         return value;
       },
     });
     vi.unstubAllEnvs();
 
     expect(result.name).toEqual({ slug: "s", title: "T" });
-    expect(seenEnv.HOME).toBe("/tmp/private-copy");
-    expect(seenEnv.CLAUDE_CONFIG_DIR).toBeUndefined();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].env.HOME).toBe("/tmp/private-copy");
+    expect(calls[0].env.CLAUDE_CONFIG_DIR).toBeUndefined();
     expect(settledAfterRun).toEqual([true]);
   });
 
@@ -241,70 +222,33 @@ describe("generateSessionName", () => {
   });
 
   it("falls back to the singleton root when no account root is given", async () => {
-    let seenHome: string | undefined;
-    vi.doMock("node:child_process", () => ({
-      execFile: (
-        _file: string,
-        _args: string[],
-        opts: { env?: Record<string, string> },
-        cb: (err: Error | null, stdout: string, stderr: string) => void,
-      ) => {
-        seenHome = opts.env?.HOME;
-        setImmediate(() => cb(null, '{"slug": "s", "title": "T"}\n', ""));
-        return { on: () => {}, stdin: { end: () => {} } } as unknown;
-      },
-    }));
+    const calls = mockExecFile(NAMED);
 
     const mod = await import("./session-namer.js");
     await mod.generateSessionName("hi", { harnessId: "claude" });
 
-    expect(seenHome).toBe(process.env.HOME ?? "/root");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].env.HOME).toBe(process.env.HOME ?? "/root");
   });
 
   it("invokes the local Codex CLI when the session uses Codex", async () => {
-    vi.doMock("node:child_process", () => {
-      return {
-        execFile: (
-          file: string,
-          args: string[],
-          _opts: unknown,
-          cb: (err: Error | null, stdout: string, stderr: string) => void,
-        ) => {
-          expect(file).toBe("codex");
-          expect(args[0]).toBe("exec");
-          expect(args).toContain("--skip-git-repo-check");
-          expect(args).toContain("--json");
-          expect(args).toContain("--ephemeral");
-          expect(args[args.length - 1]).toContain("Add a login page");
-          setImmediate(() => {
-            cb(null, '{"slug": "add-login", "title": "Add Login Page"}\n', "");
-          });
-          return { on: () => {}, stdin: { end: () => {} } } as unknown;
-        },
-      };
-    });
+    const calls = mockExecFile({ stdout: '{"slug": "add-login", "title": "Add Login Page"}\n' });
 
     const mod = await import("./session-namer.js");
     const result = await mod.generateSessionName("Add a login page", { harnessId: "codex" });
     expect(result.name).toEqual({ slug: "add-login", title: "Add Login Page" });
+    expect(calls).toHaveLength(1);
+    const { file, args } = calls[0];
+    expect(file).toBe("codex");
+    expect(args[0]).toBe("exec");
+    expect(args).toContain("--skip-git-repo-check");
+    expect(args).toContain("--json");
+    expect(args).toContain("--ephemeral");
+    expect(args[args.length - 1]).toContain("Add a login page");
   });
 
   it("returns null when the CLI exits with an error", async () => {
-    vi.doMock("node:child_process", () => {
-      return {
-        execFile: (
-          _file: string,
-          _args: string[],
-          _opts: unknown,
-          cb: (err: Error | null, stdout: string, stderr: string) => void,
-        ) => {
-          setImmediate(() => {
-            cb(new Error("claude: command failed"), "", "auth error");
-          });
-          return { on: () => {}, stdin: { end: () => {} } } as unknown;
-        },
-      };
-    });
+    mockExecFile({ error: new Error("claude: command failed"), stderr: "auth error" });
 
     const mod = await import("./session-namer.js");
     const result = await mod.generateSessionName("hello", { harnessId: "claude" });
@@ -312,21 +256,7 @@ describe("generateSessionName", () => {
   });
 
   it("returns null when CLI output has no JSON", async () => {
-    vi.doMock("node:child_process", () => {
-      return {
-        execFile: (
-          _file: string,
-          _args: string[],
-          _opts: unknown,
-          cb: (err: Error | null, stdout: string, stderr: string) => void,
-        ) => {
-          setImmediate(() => {
-            cb(null, "I don't know what you want\n", "");
-          });
-          return { on: () => {}, stdin: { end: () => {} } } as unknown;
-        },
-      };
-    });
+    mockExecFile({ stdout: "I don't know what you want\n" });
 
     const mod = await import("./session-namer.js");
     const result = await mod.generateSessionName("hello", { harnessId: "claude" });
@@ -334,24 +264,8 @@ describe("generateSessionName", () => {
   });
 
   it("trims slug to lowercase alphanumerics + hyphens, max 40 chars", async () => {
-    vi.doMock("node:child_process", () => {
-      return {
-        execFile: (
-          _file: string,
-          _args: string[],
-          _opts: unknown,
-          cb: (err: Error | null, stdout: string, stderr: string) => void,
-        ) => {
-          setImmediate(() => {
-            cb(
-              null,
-              '{"slug": "Add Login!!! With Special@Chars-And-A-Very-Long-Name-That-Exceeds-Forty-Characters", "title": "Login"}\n',
-              "",
-            );
-          });
-          return { on: () => {}, stdin: { end: () => {} } } as unknown;
-        },
-      };
+    mockExecFile({
+      stdout: '{"slug": "Add Login!!! With Special@Chars-And-A-Very-Long-Name-That-Exceeds-Forty-Characters", "title": "Login"}\n',
     });
 
     const mod = await import("./session-namer.js");
@@ -368,18 +282,10 @@ describe("generateSessionName", () => {
         return Promise.resolve();
       },
     }));
-    vi.doMock("node:child_process", () => ({
-      execFile: (
-        file: string,
-        _args: string[],
-        _opts: unknown,
-        cb: (err: Error | null, stdout: string, stderr: string) => void,
-      ) => {
-        order.push(`spawn:${file}`);
-        setImmediate(() => cb(null, '{"slug": "s", "title": "T"}\n', ""));
-        return { on: () => {}, stdin: { end: () => {} } } as unknown;
-      },
-    }));
+    mockExecFile(({ file }) => {
+      order.push(`spawn:${file}`);
+      return NAMED;
+    });
 
     const mod = await import("./session-namer.js");
     await mod.generateSessionName("hi", {
@@ -395,29 +301,17 @@ describe("generateSessionName", () => {
   });
 
   it("gives OpenCode naming a scratch XDG data root and leaves the home untouched", async () => {
-    const fs = await import("node:fs");
-    const os = await import("node:os");
-    const path = await import("node:path");
-
     const savedHome = process.env.HOME;
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "naming-home-"));
     process.env.HOME = home;
 
     let dataHome: string | undefined;
     let existedDuringSpawn = false;
-    vi.doMock("node:child_process", () => ({
-      execFile: (
-        _file: string,
-        _args: string[],
-        opts: { env?: Record<string, string> },
-        cb: (err: Error | null, stdout: string, stderr: string) => void,
-      ) => {
-        dataHome = opts.env?.XDG_DATA_HOME;
-        existedDuringSpawn = !!dataHome && fs.existsSync(dataHome);
-        setImmediate(() => cb(null, "", ""));
-        return { on: () => {}, stdin: { end: () => {} } } as unknown;
-      },
-    }));
+    mockExecFile(({ env }) => {
+      dataHome = env.XDG_DATA_HOME;
+      existedDuringSpawn = !!dataHome && fs.existsSync(dataHome);
+      return {};
+    });
 
     const mod = await import("./session-namer.js");
     await mod.generateSessionName("hi", { harnessId: "opencode", model: "deepseek/x" });
@@ -443,18 +337,10 @@ describe("generateSessionName", () => {
         return Promise.resolve();
       },
     }));
-    vi.doMock("node:child_process", () => ({
-      execFile: (
-        file: string,
-        _args: string[],
-        _opts: unknown,
-        cb: (err: Error | null, stdout: string, stderr: string) => void,
-      ) => {
-        order.push(`spawn:${file}`);
-        setImmediate(() => cb(null, '{"slug": "s", "title": "T"}\n', ""));
-        return { on: () => {}, stdin: { end: () => {} } } as unknown;
-      },
-    }));
+    mockExecFile(({ file }) => {
+      order.push(`spawn:${file}`);
+      return NAMED;
+    });
 
     const mod = await import("./session-namer.js");
     await mod.generateSessionName("hi", { harnessId: "codex" });
@@ -476,17 +362,7 @@ describe("generateSessionName", () => {
         return Promise.resolve();
       },
     }));
-    vi.doMock("node:child_process", () => ({
-      execFile: (
-        _file: string,
-        _args: string[],
-        _opts: unknown,
-        cb: (err: Error | null, stdout: string, stderr: string) => void,
-      ) => {
-        setImmediate(() => cb(null, '{"slug": "s", "title": "T"}\n', ""));
-        return { on: () => {}, stdin: { end: () => {} } } as unknown;
-      },
-    }));
+    mockExecFile(NAMED);
 
     const mod = await import("./session-namer.js");
     await mod.generateSessionName("hi", {
@@ -499,64 +375,30 @@ describe("generateSessionName", () => {
   });
 
   it("clamps title to 60 chars", async () => {
-    vi.doMock("node:child_process", () => {
-      return {
-        execFile: (
-          _file: string,
-          _args: string[],
-          _opts: unknown,
-          cb: (err: Error | null, stdout: string, stderr: string) => void,
-        ) => {
-          const longTitle = "A".repeat(120);
-          setImmediate(() => {
-            cb(null, `{"slug": "ok", "title": "${longTitle}"}\n`, "");
-          });
-          return { on: () => {}, stdin: { end: () => {} } } as unknown;
-        },
-      };
-    });
+    mockExecFile({ stdout: `{"slug": "ok", "title": "${"A".repeat(120)}"}\n` });
 
     const mod = await import("./session-namer.js");
     const result = await mod.generateSessionName("x", { harnessId: "claude" });
     expect(result.name?.title.length).toBeLessThanOrEqual(60);
   });
   it("skips naming for a harness this deployment did not install", async () => {
-    let spawned = false;
     vi.doMock("../shared/installed-harnesses.js", () => ({
       isHarnessCliPresent: (id: string) => id !== "claude",
       readInstalledHarnesses: () => ["codex"],
     }));
-    vi.doMock("node:child_process", () => ({
-      execFile: () => {
-        spawned = true;
-        return { on: () => {}, stdin: { end: () => {} } } as unknown;
-      },
-    }));
+    const execFile = vi.fn();
+    vi.doMock("node:child_process", () => ({ execFile }));
 
     const mod = await import("./session-namer.js");
     const result = await mod.generateSessionName("hi", { harnessId: "claude" });
 
     expect(result.name).toBeNull();
-    expect(spawned).toBe(false);
+    expect(execFile).not.toHaveBeenCalled();
     vi.doUnmock("../shared/installed-harnesses.js");
   });
 
   it("shapes the Claude spawn at the selected service and forwards the model", async () => {
-    let seenArgs: string[] = [];
-    let seenEnv: Record<string, string> = {};
-    vi.doMock("node:child_process", () => ({
-      execFile: (
-        _file: string,
-        args: string[],
-        opts: { env?: Record<string, string> },
-        cb: (err: Error | null, stdout: string, stderr: string) => void,
-      ) => {
-        seenArgs = args;
-        seenEnv = opts.env ?? {};
-        setImmediate(() => cb(null, '{"slug": "s", "title": "T"}\n', ""));
-        return { on: () => {}, stdin: { end: () => {} } } as unknown;
-      },
-    }));
+    const calls = mockExecFile(NAMED);
 
     const mod = await import("./session-namer.js");
     await mod.generateSessionName("hi", {
@@ -574,41 +416,27 @@ describe("generateSessionName", () => {
       credentialSecret: "sk-deepseek",
     });
 
-    expect(seenArgs).toContain("--model");
-    expect(seenArgs).toContain("deepseek-flash");
-    expect(seenEnv.ANTHROPIC_BASE_URL).toBe("https://api.deepseek.com/anthropic");
-    expect(seenEnv.ANTHROPIC_API_KEY).toBe("sk-deepseek");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].args).toContain("--model");
+    expect(calls[0].args).toContain("deepseek-flash");
+    expect(calls[0].env.ANTHROPIC_BASE_URL).toBe("https://api.deepseek.com/anthropic");
+    expect(calls[0].env.ANTHROPIC_API_KEY).toBe("sk-deepseek");
   });
 
   it("names with the Haiku 4.5 row's vendor id, never Claude Code's `haiku` alias", async () => {
-    let seenArgs: string[] = [];
-    vi.doMock("node:child_process", () => ({
-      execFile: (
-        _file: string,
-        args: string[],
-        _opts: unknown,
-        cb: (err: Error | null, stdout: string, stderr: string) => void,
-      ) => {
-        seenArgs = args;
-        setImmediate(() => cb(null, '{"slug": "s", "title": "T"}\n', ""));
-        return { on: () => {}, stdin: { end: () => {} } } as unknown;
-      },
-    }));
+    const calls = mockExecFile(NAMED);
 
     const mod = await import("./session-namer.js");
     await mod.generateSessionName("hi", { harnessId: "claude", model: "haiku" });
 
-    expect(seenArgs[seenArgs.indexOf("--model") + 1]).toBe("claude-haiku-4-5");
+    expect(calls).toHaveLength(1);
+    const { args } = calls[0];
+    expect(args[args.indexOf("--model") + 1]).toBe("claude-haiku-4-5");
   });
 
   it("refuses to name when the selected service has no credential to deliver", async () => {
-    let spawned = false;
-    vi.doMock("node:child_process", () => ({
-      execFile: () => {
-        spawned = true;
-        return { on: () => {}, stdin: { end: () => {} } } as unknown;
-      },
-    }));
+    const execFile = vi.fn();
+    vi.doMock("node:child_process", () => ({ execFile }));
 
     const mod = await import("./session-namer.js");
     const result = await mod.generateSessionName("hi", {
@@ -624,33 +452,25 @@ describe("generateSessionName", () => {
       },
     });
 
-    expect(spawned).toBe(false);
+    expect(execFile).not.toHaveBeenCalled();
     expect(result.name).toBeNull();
     expect(result.failure).toContain("DeepSeek");
   });
 
   it("carries the JSON envelope's telemetry back to the caller", async () => {
-    vi.doMock("node:child_process", () => ({
-      execFile: (
-        _file: string,
-        _args: string[],
-        _opts: unknown,
-        cb: (err: Error | null, stdout: string, stderr: string) => void,
-      ) => {
-        setImmediate(() => cb(null, JSON.stringify({
-          result: '{"slug": "s", "title": "T"}',
-          total_cost_usd: 0.004,
-          duration_ms: 2100,
-          usage: {
-            input_tokens: 900,
-            output_tokens: 40,
-            cache_read_input_tokens: 12,
-            cache_creation_input_tokens: 3,
-          },
-        }), ""));
-        return { on: () => {}, stdin: { end: () => {} } } as unknown;
-      },
-    }));
+    mockExecFile({
+      stdout: JSON.stringify({
+        result: '{"slug": "s", "title": "T"}',
+        total_cost_usd: 0.004,
+        duration_ms: 2100,
+        usage: {
+          input_tokens: 900,
+          output_tokens: 40,
+          cache_read_input_tokens: 12,
+          cache_creation_input_tokens: 3,
+        },
+      }),
+    });
 
     const mod = await import("./session-namer.js");
     const result = await mod.generateSessionName("hi", { harnessId: "claude" });
@@ -667,17 +487,7 @@ describe("generateSessionName", () => {
   });
 
   it("still names when the CLI returns bare text instead of the JSON envelope", async () => {
-    vi.doMock("node:child_process", () => ({
-      execFile: (
-        _file: string,
-        _args: string[],
-        _opts: unknown,
-        cb: (err: Error | null, stdout: string, stderr: string) => void,
-      ) => {
-        setImmediate(() => cb(null, '{"slug": "bare", "title": "Bare"}\n', ""));
-        return { on: () => {}, stdin: { end: () => {} } } as unknown;
-      },
-    }));
+    mockExecFile({ stdout: '{"slug": "bare", "title": "Bare"}\n' });
 
     const mod = await import("./session-namer.js");
     const result = await mod.generateSessionName("hi", { harnessId: "claude" });
@@ -686,22 +496,10 @@ describe("generateSessionName", () => {
   });
 
   describe("the reason for a failed run", () => {
-    const mockFailure = (error: Partial<Error & { killed: boolean; code: number | string | null }>, stdout: string, stderr: string): string[] => {
-      const seenArgs: string[] = [];
-      vi.doMock("node:child_process", () => ({
-        execFile: (
-          _file: string,
-          args: string[],
-          _opts: unknown,
-          cb: (err: Error | null, stdout: string, stderr: string) => void,
-        ) => {
-          seenArgs.push(...args);
-          setImmediate(() => cb(Object.assign(new Error("Command failed: the whole prompt"), error), stdout, stderr));
-          return { on: () => {}, stdin: { end: () => {} } } as unknown;
-        },
-      }));
+    const mockFailure = (error: Partial<Error & { killed: boolean; code: number | string | null }>, stdout: string, stderr: string): SpawnCall[] => {
+      const calls = mockExecFile({ error: Object.assign(new Error("Command failed: the whole prompt"), error), stdout, stderr });
       vi.doMock("./agents/codex/home-init.js", () => ({ ensureCodexHomeInitialized: () => Promise.resolve() }));
-      return seenArgs;
+      return calls;
     };
 
     afterEach(() => {
@@ -782,10 +580,11 @@ describe("generateSessionName", () => {
     });
 
     it("starts Codex without the account's connectors, plugins or approval prompts", async () => {
-      const args = mockFailure({ code: 1 }, "", "x");
+      const calls = mockFailure({ code: 1 }, "", "x");
       const mod = await import("./session-namer.js");
       await mod.generateSessionName("hi", { harnessId: "codex" });
-      expect(args.slice(4, 12)).toEqual([
+      expect(calls).toHaveLength(1);
+      expect(calls[0].args.slice(4, 12)).toEqual([
         "--sandbox", "read-only",
         "-c", "features.apps=false",
         "-c", "features.plugins=false",
@@ -796,19 +595,7 @@ describe("generateSessionName", () => {
 
   // Fixtures follow codex-cli 0.146.0 output captured with a local Responses recorder.
   describe("codex exec --json telemetry", () => {
-    const mockCodex = (stdout: string): void => {
-      vi.doMock("node:child_process", () => ({
-        execFile: (
-          _file: string,
-          _args: string[],
-          _opts: unknown,
-          cb: (err: Error | null, stdout: string, stderr: string) => void,
-        ) => {
-          setImmediate(() => cb(null, stdout, ""));
-          return { on: () => {}, stdin: { end: () => {} } } as unknown;
-        },
-      }));
-    };
+    const mockCodex = (stdout: string) => mockExecFile({ stdout });
 
     it("parses the agent message and the turn's usage from the JSONL stream", async () => {
       mockCodex([
@@ -934,19 +721,7 @@ describe("generateSessionName", () => {
   });
 
   it("drops the orchestrator's ambient credentials for an account-scoped run", async () => {
-    let seenEnv: Record<string, string> = {};
-    vi.doMock("node:child_process", () => ({
-      execFile: (
-        _file: string,
-        _args: string[],
-        opts: { env?: Record<string, string> },
-        cb: (err: Error | null, stdout: string, stderr: string) => void,
-      ) => {
-        seenEnv = opts.env ?? {};
-        setImmediate(() => cb(null, '{"slug": "s", "title": "T"}\n', ""));
-        return { on: () => {}, stdin: { end: () => {} } } as unknown;
-      },
-    }));
+    const calls = mockExecFile(NAMED);
     vi.stubEnv("ANTHROPIC_API_KEY", "sk-ambient");
     vi.stubEnv("ANTHROPIC_AUTH_TOKEN", "tok-ambient");
 
@@ -956,32 +731,22 @@ describe("generateSessionName", () => {
       credentialRoot: "/credentials/provider-accounts/claude/acct_work",
     });
 
-    expect(seenEnv.HOME).toBe("/credentials/provider-accounts/claude/acct_work");
-    expect(seenEnv.ANTHROPIC_API_KEY).toBeUndefined();
-    expect(seenEnv.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].env.HOME).toBe("/credentials/provider-accounts/claude/acct_work");
+    expect(calls[0].env.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(calls[0].env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
     vi.unstubAllEnvs();
   });
 
   it("keeps the environment credential when no account root applies", async () => {
-    let seenEnv: Record<string, string> = {};
-    vi.doMock("node:child_process", () => ({
-      execFile: (
-        _file: string,
-        _args: string[],
-        opts: { env?: Record<string, string> },
-        cb: (err: Error | null, stdout: string, stderr: string) => void,
-      ) => {
-        seenEnv = opts.env ?? {};
-        setImmediate(() => cb(null, '{"slug": "s", "title": "T"}\n', ""));
-        return { on: () => {}, stdin: { end: () => {} } } as unknown;
-      },
-    }));
+    const calls = mockExecFile(NAMED);
     vi.stubEnv("ANTHROPIC_API_KEY", "sk-ambient");
 
     const mod = await import("./session-namer.js");
     await mod.generateSessionName("hi", { harnessId: "claude" });
 
-    expect(seenEnv.ANTHROPIC_API_KEY).toBe("sk-ambient");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].env.ANTHROPIC_API_KEY).toBe("sk-ambient");
     vi.unstubAllEnvs();
   });
 });

@@ -21,6 +21,7 @@ import {
 } from "./overlay-session.js";
 import { overlayScopeHash } from "./overlay-volume.js";
 import { OVERLAY_POINTER_SUBDIR } from "./overlay-base.js";
+import type { ResolvedEgressConfig } from "./egress-allowlist.js";
 import { allowEgressHost, _resetEgressPolicies } from "./egress-policy.js";
 import { TEST_CREDENTIALS_DIR } from "./credentials-test-helpers.js";
 import { expectInvalidShipitConfig } from "../shared/shipit-config-test-guard.js";
@@ -220,6 +221,10 @@ afterAll(() => {
   fs.rmSync(path.dirname(path.dirname(TEST_SESSION_DIR)), { recursive: true, force: true });
 });
 
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 function buildConfig(overrides?: Partial<ContainerConfig>): ContainerConfig {
   return {
     sessionId: "test-session-1",
@@ -397,26 +402,19 @@ describe("SessionContainerManager", () => {
     it("seals the pnpm store dir to the session before mounting it", async () => {
       const myUid = process.getuid?.();
       if (myUid === undefined) return;
-      const prevUid = process.env.SHIPIT_SESSION_WORKER_UID;
-      process.env.SHIPIT_SESSION_WORKER_UID = String(myUid);
+      vi.stubEnv("SHIPIT_SESSION_WORKER_UID", String(myUid));
       const storeDir = path.join(TEST_SESSION_DIR, "sessions", "sess-1", "overlay", "pnpm-store");
-      try {
-        await manager.create(buildConfig({ pnpmStoreDir: storeDir }));
-        expect(fs.existsSync(storeDir)).toBe(true);
-        expect(fs.lstatSync(storeDir).mode & 0o7777).toBe(0o700);
-        const call = mockDocker.createContainer.mock.calls[0][0];
-        expect(call.HostConfig.Binds).toContain(`${storeDir}:/workspace/.pnpm-store:rw`);
-      } finally {
-        if (prevUid === undefined) delete process.env.SHIPIT_SESSION_WORKER_UID;
-        else process.env.SHIPIT_SESSION_WORKER_UID = prevUid;
-      }
+      await manager.create(buildConfig({ pnpmStoreDir: storeDir }));
+      expect(fs.existsSync(storeDir)).toBe(true);
+      expect(fs.lstatSync(storeDir).mode & 0o7777).toBe(0o700);
+      const call = mockDocker.createContainer.mock.calls[0][0];
+      expect(call.HostConfig.Binds).toContain(`${storeDir}:/workspace/.pnpm-store:rw`);
     });
 
     it("drops the pnpm store mount and env when the handoff fails", async () => {
       const myUid = process.getuid?.();
       if (myUid === undefined) return;
-      const prevUid = process.env.SHIPIT_SESSION_WORKER_UID;
-      process.env.SHIPIT_SESSION_WORKER_UID = String(myUid + 1);
+      vi.stubEnv("SHIPIT_SESSION_WORKER_UID", String(myUid + 1));
       const storeDir = path.join(TEST_SESSION_DIR, "sessions", "sess-2", "overlay", "pnpm-store");
       const spy = vi.spyOn(fs, "lchownSync").mockImplementation(() => {});
       try {
@@ -426,8 +424,6 @@ describe("SessionContainerManager", () => {
         expect(call.Env).not.toContain("npm_config_store_dir=/workspace/.pnpm-store");
       } finally {
         spy.mockRestore();
-        if (prevUid === undefined) delete process.env.SHIPIT_SESSION_WORKER_UID;
-        else process.env.SHIPIT_SESSION_WORKER_UID = prevUid;
       }
     });
 
@@ -467,8 +463,7 @@ describe("SessionContainerManager", () => {
   });
 
   it("detaches every stopped service before a narrow Compose start can restart dependencies", async () => {
-    const previousEnforce = process.env.SESSION_EGRESS_ENFORCE;
-    process.env.SESSION_EGRESS_ENFORCE = "1";
+    vi.stubEnv("SESSION_EGRESS_ENFORCE", "1");
     const disconnect = vi.fn(async () => undefined);
     mockDocker.getNetwork.mockReturnValue({ disconnect } as any);
     for (const [id, serviceName] of [["web-id", "web"], ["db-id", "db"]] as const) {
@@ -484,12 +479,7 @@ describe("SessionContainerManager", () => {
       });
     }
 
-    try {
-      await manager.prepareComposeServiceStart("test-session-1");
-    } finally {
-      if (previousEnforce === undefined) delete process.env.SESSION_EGRESS_ENFORCE;
-      else process.env.SESSION_EGRESS_ENFORCE = previousEnforce;
-    }
+    await manager.prepareComposeServiceStart("test-session-1");
 
     expect(disconnect).toHaveBeenCalledTimes(2);
     expect(disconnect).toHaveBeenCalledWith({ Container: "web-id", Force: true });
@@ -540,24 +530,19 @@ describe("SessionContainerManager", () => {
   });
 
   describe("pluginEgressPolicy", () => {
-    let savedEnv: NodeJS.ProcessEnv;
     beforeEach(() => {
-      savedEnv = { ...process.env };
-      process.env.SESSION_EGRESS_ENFORCE = "1";
-      process.env.SESSION_EGRESS_SIDECAR_IMAGE = "egress-sidecar:test";
-    });
-    afterEach(() => {
-      process.env = savedEnv;
+      vi.stubEnv("SESSION_EGRESS_ENFORCE", "1");
+      vi.stubEnv("SESSION_EGRESS_SIDECAR_IMAGE", "egress-sidecar:test");
     });
 
-    function managerWith(contained: boolean): SessionContainerManager {
+    function managerWith(config: Pick<ResolvedEgressConfig, "contained"> & Partial<ResolvedEgressConfig>): SessionContainerManager {
       return new SessionContainerManager({
         docker: mockDocker as any,
         imageName: "shipit-session-worker:test",
         networkName: "shipit-test",
         skipHealthCheck: true,
         resolveEgressConfig: () => ({
-          contained, base: ["base.example"], extraHosts: ["extra.example"],
+          base: ["base.example"], extraHosts: ["extra.example"], ...config,
         }),
       });
     }
@@ -565,7 +550,7 @@ describe("SessionContainerManager", () => {
     it("reports the session's own resolved config, tiers, and allow-once hosts", () => {
       allowEgressHost("test-session-1", "once.example");
 
-      const policy = managerWith(true).pluginEgressPolicy("test-session-1");
+      const policy = managerWith({ contained: true }).pluginEgressPolicy("test-session-1");
 
       expect(policy.contained).toBe(true);
       expect(policy.config).toEqual({
@@ -581,7 +566,7 @@ describe("SessionContainerManager", () => {
     it("reports an Open session as uncontained, with nothing to snapshot", () => {
       allowEgressHost("test-session-1", "once.example");
 
-      const policy = managerWith(false).pluginEgressPolicy("test-session-1");
+      const policy = managerWith({ contained: false }).pluginEgressPolicy("test-session-1");
 
       expect(policy.contained).toBe(false);
       expect(policy.allowOnceHosts).toEqual([]);
@@ -589,23 +574,16 @@ describe("SessionContainerManager", () => {
     });
 
     it("reports uncontained when the deployment does not enforce at all", () => {
-      process.env.SESSION_EGRESS_ENFORCE = "0";
-      expect(managerWith(true).pluginEgressPolicy("test-session-1").contained).toBe(false);
+      vi.stubEnv("SESSION_EGRESS_ENFORCE", "0");
+      expect(managerWith({ contained: true }).pluginEgressPolicy("test-session-1").contained).toBe(false);
     });
 
     it("snapshots no allow-once host for a session that admits none", () => {
       allowEgressHost("test-session-1", "once.example");
-      const manager = new SessionContainerManager({
-        docker: mockDocker as any,
-        imageName: "shipit-session-worker:test",
-        networkName: "shipit-test",
-        skipHealthCheck: true,
-        resolveEgressConfig: () => ({
-          contained: true, base: ["lifeline.example"], extraHosts: [], userHostsExcluded: true,
-        }),
-      });
 
-      const policy = manager.pluginEgressPolicy("test-session-1");
+      const policy = managerWith({
+        contained: true, base: ["lifeline.example"], extraHosts: [], userHostsExcluded: true,
+      }).pluginEgressPolicy("test-session-1");
 
       expect(policy.contained).toBe(true);
       expect(policy.allowOnceHosts).toEqual([]);
@@ -615,15 +593,10 @@ describe("SessionContainerManager", () => {
   });
 
   describe("kernel-tier hardening", () => {
-    let savedEnv: NodeJS.ProcessEnv;
     beforeEach(() => {
-      savedEnv = { ...process.env };
-      process.env.SESSION_RUNTIME = "";
-      process.env.SESSION_SECCOMP = "";
-      process.env.SESSION_READONLY_ROOTFS = "";
-    });
-    afterEach(() => {
-      process.env = savedEnv;
+      vi.stubEnv("SESSION_RUNTIME", "");
+      vi.stubEnv("SESSION_SECCOMP", "");
+      vi.stubEnv("SESSION_READONLY_ROOTFS", "");
     });
 
     it("defaults are byte-for-byte unchanged when no flag is set", async () => {
@@ -636,14 +609,14 @@ describe("SessionContainerManager", () => {
     });
 
     it("SESSION_RUNTIME selects an alternate OCI runtime (gVisor opt-in)", async () => {
-      process.env.SESSION_RUNTIME = "runsc";
+      vi.stubEnv("SESSION_RUNTIME", "runsc");
       await manager.create(buildConfig());
       const { HostConfig } = mockDocker.createContainer.mock.calls[0][0];
       expect(HostConfig.Runtime).toBe("runsc");
     });
 
     it("SESSION_SECCOMP=1 appends the custom profile to SecurityOpt", async () => {
-      process.env.SESSION_SECCOMP = "1";
+      vi.stubEnv("SESSION_SECCOMP", "1");
       await manager.create(buildConfig());
       const { HostConfig } = mockDocker.createContainer.mock.calls[0][0];
       expect(HostConfig.SecurityOpt[0]).toBe("no-new-privileges");
@@ -653,7 +626,7 @@ describe("SessionContainerManager", () => {
     });
 
     it("SESSION_READONLY_ROOTFS=1 sets ReadonlyRootfs + tmpfs + the home-rehydrate env", async () => {
-      process.env.SESSION_READONLY_ROOTFS = "1";
+      vi.stubEnv("SESSION_READONLY_ROOTFS", "1");
       await manager.create(buildConfig());
       const call = mockDocker.createContainer.mock.calls[0][0];
       expect(call.HostConfig.ReadonlyRootfs).toBe(true);
@@ -668,9 +641,9 @@ describe("SessionContainerManager", () => {
     });
 
     it("does not regress CapDrop/CapAdd when hardening is enabled", async () => {
-      process.env.SESSION_RUNTIME = "runsc";
-      process.env.SESSION_SECCOMP = "1";
-      process.env.SESSION_READONLY_ROOTFS = "1";
+      vi.stubEnv("SESSION_RUNTIME", "runsc");
+      vi.stubEnv("SESSION_SECCOMP", "1");
+      vi.stubEnv("SESSION_READONLY_ROOTFS", "1");
       await manager.create(buildConfig());
       const { HostConfig } = mockDocker.createContainer.mock.calls[0][0];
       expect(HostConfig.CapDrop).toEqual(["ALL"]);
@@ -679,14 +652,6 @@ describe("SessionContainerManager", () => {
   });
 
   describe("PID 1 / orphan reaping", () => {
-    let savedEnv: NodeJS.ProcessEnv;
-    beforeEach(() => {
-      savedEnv = { ...process.env };
-    });
-    afterEach(() => {
-      process.env = savedEnv;
-    });
-
     it("runs docker-init as PID 1 so orphans are reaped", async () => {
       await manager.create(buildConfig());
       const { HostConfig } = mockDocker.createContainer.mock.calls[0][0];
@@ -694,9 +659,9 @@ describe("SessionContainerManager", () => {
     });
 
     it("keeps the init when kernel-tier hardening is enabled", async () => {
-      process.env.SESSION_RUNTIME = "runsc";
-      process.env.SESSION_SECCOMP = "1";
-      process.env.SESSION_READONLY_ROOTFS = "1";
+      vi.stubEnv("SESSION_RUNTIME", "runsc");
+      vi.stubEnv("SESSION_SECCOMP", "1");
+      vi.stubEnv("SESSION_READONLY_ROOTFS", "1");
       await manager.create(buildConfig());
       const { HostConfig } = mockDocker.createContainer.mock.calls[0][0];
       expect(HostConfig.Init).toBe(true);
@@ -704,14 +669,9 @@ describe("SessionContainerManager", () => {
   });
 
   describe("egress fail-closed", () => {
-    let savedEnv: NodeJS.ProcessEnv;
     beforeEach(() => {
-      savedEnv = { ...process.env };
-      process.env.SESSION_EGRESS_ENFORCE = "1";
-      delete process.env.SESSION_EGRESS_SIDECAR_IMAGE;
-    });
-    afterEach(() => {
-      process.env = savedEnv;
+      vi.stubEnv("SESSION_EGRESS_ENFORCE", "1");
+      vi.stubEnv("SESSION_EGRESS_SIDECAR_IMAGE", undefined);
     });
 
     it("refuses to start a contained session when no sidecar image is configured", async () => {
@@ -798,14 +758,14 @@ describe("SessionContainerManager", () => {
         generation: 3,
       }));
 
-      function seedStaleHeldVolumes(): void {
+      function seedHeldVolumes(dirSuffix = ""): void {
         for (const [i, spec] of overlaySpecs.entries()) {
           mockDocker._liveVolumes.add(spec.volumeName);
           mockDocker._volumeSpecs.set(spec.volumeName, {
             Options: {
               type: "overlay",
               device: "overlay",
-              o: `lowerdir=${spec.lowerdir}/g2,upperdir=${spec.upperdir}/g2,workdir=${spec.workdir}/g2`,
+              o: `lowerdir=${spec.lowerdir}${dirSuffix},upperdir=${spec.upperdir}${dirSuffix},workdir=${spec.workdir}${dirSuffix}`,
             },
             Labels: { "shipit-managed": "true" },
           });
@@ -814,7 +774,7 @@ describe("SessionContainerManager", () => {
       }
 
       it("removes the holders first, so the volume really is recreated over the new generation", async () => {
-        seedStaleHeldVolumes();
+        seedHeldVolumes("/g2");
 
         await manager.create(buildConfig({ overlaySpecs: rotated }));
 
@@ -830,7 +790,7 @@ describe("SessionContainerManager", () => {
       });
 
       it("fails the create loudly when a holder survives every attempt, rather than mounting the reaped generation", async () => {
-        seedStaleHeldVolumes();
+        seedHeldVolumes("/g2");
         const realGetContainer = mockDocker.getContainer.getMockImplementation()!;
         mockDocker.getContainer.mockImplementation((id: string) =>
           id.startsWith("compose-sibling-")
@@ -843,18 +803,7 @@ describe("SessionContainerManager", () => {
       });
 
       it("leaves an unrotated stack alone — no holder is removed and no reconcile is owed", async () => {
-        for (const [i, spec] of overlaySpecs.entries()) {
-          mockDocker._liveVolumes.add(spec.volumeName);
-          mockDocker._volumeSpecs.set(spec.volumeName, {
-            Options: {
-              type: "overlay",
-              device: "overlay",
-              o: `lowerdir=${spec.lowerdir},upperdir=${spec.upperdir},workdir=${spec.workdir}`,
-            },
-            Labels: { "shipit-managed": "true" },
-          });
-          mockDocker._volumeHolders.set(spec.volumeName, [`compose-sibling-${i}`]);
-        }
+        seedHeldVolumes();
 
         await manager.create(buildConfig({ overlaySpecs }));
 
@@ -899,10 +848,9 @@ describe("SessionContainerManager", () => {
     const MP = `/var/lib/docker/volumes/${STATE_VOL}/_data`;
     let ovlManager: SessionContainerManager;
     let tmpDirs: string[];
-    let savedFlag: string | undefined;
 
     beforeEach(() => {
-      savedFlag = process.env.OVERLAY_DEP_STORE;
+      vi.stubEnv("OVERLAY_DEP_STORE", "1");
       tmpDirs = [];
       ovlManager = new SessionContainerManager({
         docker: mockDocker as any,
@@ -913,8 +861,6 @@ describe("SessionContainerManager", () => {
       });
     });
     afterEach(async () => {
-      if (savedFlag === undefined) delete process.env.OVERLAY_DEP_STORE;
-      else process.env.OVERLAY_DEP_STORE = savedFlag;
       for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
       await ovlManager.dispose();
     });
@@ -939,14 +885,13 @@ describe("SessionContainerManager", () => {
     const eligible = { remoteUrl: "https://github.com/acme/repo.git", kind: undefined } as const;
 
     it("returns [] when the kill switch is set (OVERLAY_DEP_STORE=0)", async () => {
-      process.env.OVERLAY_DEP_STORE = "0";
+      vi.stubEnv("OVERLAY_DEP_STORE", "0");
       const dir = await ws({ gitignore: "node_modules\n" });
       expect(await ovlManager.prepareOverlaySpecs({ sessionId: "s1", workspaceDir: dir, session: eligible }))
         .toEqual([]);
     });
 
     it("returns [] for an ineligible session (no remote / ops) even with the flag on", async () => {
-      process.env.OVERLAY_DEP_STORE = "1";
       const dir = await ws({ gitignore: "node_modules\n" });
       expect(await ovlManager.prepareOverlaySpecs({ sessionId: "s1", workspaceDir: dir, session: { remoteUrl: "", kind: undefined } }))
         .toEqual([]);
@@ -955,7 +900,6 @@ describe("SessionContainerManager", () => {
     });
 
     it("builds one spec per valid dep dir, anchored at the state-volume mountpoint", async () => {
-      process.env.OVERLAY_DEP_STORE = "1";
       const dir = await ws({ gitignore: "node_modules\n" });
       const specs = await ovlManager.prepareOverlaySpecs({ sessionId: "abc123def456", workspaceDir: dir, session: eligible });
       expect(specs).toHaveLength(1);
@@ -967,18 +911,8 @@ describe("SessionContainerManager", () => {
     });
 
     it("cold-scope create provisions lowerdir/upperdir/workdir via orchDirs before the volume mounts", async () => {
-      process.env.OVERLAY_DEP_STORE = "1";
       const dir = await ws({ gitignore: "node_modules\n" });
-      const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "ovl-state-"));
-      tmpDirs.push(stateDir);
-      const mgr = new SessionContainerManager({
-        docker: mockDocker as any,
-        imageName: "shipit-session-worker:test",
-        networkName: "shipit-test",
-        skipHealthCheck: true,
-        workspaceVolume: STATE_VOL,
-        stateDir,
-      });
+      const { mgr } = managerWithState();
       try {
         const specs = await mgr.prepareOverlaySpecs({ sessionId: "cold-scope-1", workspaceDir: dir, session: eligible });
         expect(specs[0].orchDirs).toBeDefined();
@@ -999,7 +933,6 @@ describe("SessionContainerManager", () => {
     });
 
     it("requireProvisioned drops specs whose overlay volume does not exist (container predates the flag)", async () => {
-      process.env.OVERLAY_DEP_STORE = "1";
       const dir = await ws({ gitignore: "node_modules\n" });
       const all = await ovlManager.prepareOverlaySpecs({ sessionId: "abc123def456", workspaceDir: dir, session: eligible });
       expect(all).toHaveLength(1);
@@ -1011,7 +944,6 @@ describe("SessionContainerManager", () => {
     });
 
     it("requireProvisioned keeps specs whose overlay volume exists", async () => {
-      process.env.OVERLAY_DEP_STORE = "1";
       const dir = await ws({ gitignore: "node_modules\n" });
       const all = await ovlManager.prepareOverlaySpecs({ sessionId: "abc123def456", workspaceDir: dir, session: eligible });
       mockDocker._liveVolumes.add(all[0].volumeName);
@@ -1023,7 +955,6 @@ describe("SessionContainerManager", () => {
     });
 
     it("end-to-end: populator → buildConfigForWorkspace → create mounts the overlay volume nested under /workspace", async () => {
-      process.env.OVERLAY_DEP_STORE = "1";
       const dir = await ws({ gitignore: "node_modules\n" });
       const overlaySpecs = await ovlManager.prepareOverlaySpecs({ sessionId: "e2e-session-1", workspaceDir: dir, session: eligible });
       const config = ovlManager.buildConfigForWorkspace({
@@ -1044,7 +975,6 @@ describe("SessionContainerManager", () => {
     });
 
     it("warm standby path (docs/183 Phase 7): prepareOverlaySpecs → buildConfigForWorkspace → createStandby mounts the overlay nested + records the volume", async () => {
-      process.env.OVERLAY_DEP_STORE = "1";
       const dir = await ws({ gitignore: "node_modules\n" });
       const appSessionId = "warm12345678";
       const overlaySpecs = await ovlManager.prepareOverlaySpecs({
@@ -1066,7 +996,7 @@ describe("SessionContainerManager", () => {
     });
 
     it("warm standby is overlay-free when the kill switch is set (byte-for-byte unchanged)", async () => {
-      process.env.OVERLAY_DEP_STORE = "0";
+      vi.stubEnv("OVERLAY_DEP_STORE", "0");
       const dir = await ws({ gitignore: "node_modules\n" });
       const overlaySpecs = await ovlManager.prepareOverlaySpecs({
         sessionId: "warm-off-1", workspaceDir: dir, session: eligible,
@@ -1083,14 +1013,12 @@ describe("SessionContainerManager", () => {
     });
 
     it("drops dep dirs that fail contextual validation (tracked source)", async () => {
-      process.env.OVERLAY_DEP_STORE = "1";
       const dir = await ws({ gitignore: "node_modules\n", shipitYaml: "agent:\n  dep-dirs:\n    - src\n", dirs: ["src"] });
       expect(await ovlManager.prepareOverlaySpecs({ sessionId: "s1", workspaceDir: dir, session: eligible }))
         .toEqual([]);
     });
 
     it("returns [] when the manager has no workspace state volume (dev/bind mode)", async () => {
-      process.env.OVERLAY_DEP_STORE = "1";
       const noVolManager = new SessionContainerManager({
         docker: mockDocker as any,
         imageName: "shipit-session-worker:test",
@@ -1108,7 +1036,6 @@ describe("SessionContainerManager", () => {
     // docs/276 section 5: a pnpm session mounts only a base the verifying builder published.
     // Nothing publishes into that namespace yet, so it still installs privately.
     it("returns [] for a pnpm repo with no verified base published", async () => {
-      process.env.OVERLAY_DEP_STORE = "1";
       const dir = await ws({ gitignore: "node_modules\n", shipitYaml: PNPM_YAML, pnpmLock: true });
       expect(await ovlManager.prepareOverlaySpecs({ sessionId: "pnpm-1", workspaceDir: dir, session: eligible }))
         .toEqual([]);
@@ -1134,7 +1061,6 @@ describe("SessionContainerManager", () => {
      * untrusted session's tree, and it must not become a pnpm session's lowerdir.
      */
     it("mounts a pnpm session only from the verified namespace, never from an unverified base", async () => {
-      process.env.OVERLAY_DEP_STORE = "1";
       const { mgr, stateDir } = managerWithState();
       try {
         const dir = await ws({ gitignore: "node_modules\n", shipitYaml: PNPM_YAML, pnpmLock: true });
@@ -1175,7 +1101,6 @@ describe("SessionContainerManager", () => {
     });
 
     it("an npm repo still mounts the un-namespaced base (the verified namespace is pnpm-only)", async () => {
-      process.env.OVERLAY_DEP_STORE = "1";
       const { mgr } = managerWithState();
       try {
         const dir = await ws({ gitignore: "node_modules\n" });
@@ -1193,7 +1118,6 @@ describe("SessionContainerManager", () => {
     });
 
     it("preparePnpmStore returns a store dir PRIVATE to the session (docs/276 req 1)", async () => {
-      process.env.OVERLAY_DEP_STORE = "1";
       const { mgr, stateDir } = managerWithState();
       try {
         const dir = await ws({ shipitYaml: PNPM_YAML });
@@ -1209,7 +1133,6 @@ describe("SessionContainerManager", () => {
     });
 
     it("preparePnpmStore is undefined for a non-pnpm repo", async () => {
-      process.env.OVERLAY_DEP_STORE = "1";
       const { mgr } = managerWithState();
       try {
         const dir = await ws({ gitignore: "node_modules\n" });
@@ -1223,9 +1146,9 @@ describe("SessionContainerManager", () => {
       const { mgr } = managerWithState();
       try {
         const dir = await ws({ shipitYaml: PNPM_YAML });
-        process.env.OVERLAY_DEP_STORE = "0";
+        vi.stubEnv("OVERLAY_DEP_STORE", "0");
         expect(mgr.preparePnpmStore({ sessionId: "s1", workspaceDir: dir, session: eligible })).toBeUndefined();
-        process.env.OVERLAY_DEP_STORE = "1";
+        vi.stubEnv("OVERLAY_DEP_STORE", "1");
         expect(mgr.preparePnpmStore({ sessionId: "s1", workspaceDir: dir, session: { remoteUrl: "", kind: undefined } })).toBeUndefined();
         expect(mgr.preparePnpmStore({ sessionId: "s1", workspaceDir: dir, session: { remoteUrl: "r", kind: "ops" } })).toBeUndefined();
       } finally {
@@ -1234,16 +1157,13 @@ describe("SessionContainerManager", () => {
     });
 
     it("preparePnpmStore is undefined without a workspace state volume or state dir", async () => {
-      process.env.OVERLAY_DEP_STORE = "1";
       const dir = await ws({ shipitYaml: PNPM_YAML });
       expect(ovlManager.preparePnpmStore({ sessionId: "s1", workspaceDir: dir, session: eligible })).toBeUndefined();
     });
 
     it("end-to-end: a pnpm session mounts its private store and gets NO overlay", async () => {
-      process.env.OVERLAY_DEP_STORE = "1";
       // The store must end up owned by this uid, or create() drops the mount.
-      const prevUid = process.env.SHIPIT_SESSION_WORKER_UID;
-      process.env.SHIPIT_SESSION_WORKER_UID = String(process.getuid?.() ?? 0);
+      vi.stubEnv("SHIPIT_SESSION_WORKER_UID", String(process.getuid?.() ?? 0));
       const { mgr } = managerWithState();
       try {
         const dir = await ws({ gitignore: "node_modules\n", shipitYaml: PNPM_YAML, pnpmLock: true });
@@ -1265,8 +1185,6 @@ describe("SessionContainerManager", () => {
         expect(call.Env).toContain("PNPM_CONFIG_STORE_DIR=/workspace/.pnpm-store");
         expect(call.Env).toContain("npm_config_store_dir=/workspace/.pnpm-store");
       } finally {
-        if (prevUid === undefined) delete process.env.SHIPIT_SESSION_WORKER_UID;
-        else process.env.SHIPIT_SESSION_WORKER_UID = prevUid;
         await mgr.dispose();
       }
     });
@@ -1499,6 +1417,12 @@ describe("SessionContainerManager", () => {
   });
 
   describe("health monitoring", () => {
+    function emitDockerEvent(Action: string, sessionId: string, exitCode?: string): void {
+      mockDocker._eventEmitter.emit("data", Buffer.from(JSON.stringify({
+        Action, Actor: { Attributes: { [CONTAINER_SESSION_ID_LABEL]: sessionId, exitCode } },
+      })));
+    }
+
     it("emits container_exited when a container dies", async () => {
       await manager.create(buildConfig());
       await manager.startHealthMonitor();
@@ -1506,15 +1430,7 @@ describe("SessionContainerManager", () => {
       const exited = vi.fn();
       manager.on("container_exited", exited);
 
-      mockDocker._eventEmitter.emit("data", Buffer.from(JSON.stringify({
-        Action: "die",
-        Actor: {
-          Attributes: {
-            [CONTAINER_SESSION_ID_LABEL]: "test-session-1",
-            exitCode: "137",
-          },
-        },
-      })));
+      emitDockerEvent("die", "test-session-1", "137");
 
       expect(exited).toHaveBeenCalledWith("test-session-1", 137, undefined);
       expect(manager.get("test-session-1")).toBeUndefined();
@@ -1527,15 +1443,7 @@ describe("SessionContainerManager", () => {
       const exited = vi.fn();
       manager.on("container_exited", exited);
 
-      mockDocker._eventEmitter.emit("data", Buffer.from(JSON.stringify({
-        Action: "oom",
-        Actor: {
-          Attributes: {
-            [CONTAINER_SESSION_ID_LABEL]: "test-session-1",
-            exitCode: "137",
-          },
-        },
-      })));
+      emitDockerEvent("oom", "test-session-1", "137");
 
       expect(exited).not.toHaveBeenCalled();
       expect(manager.get("test-session-1")).toBeDefined();
@@ -1548,13 +1456,8 @@ describe("SessionContainerManager", () => {
       const exited = vi.fn();
       manager.on("container_exited", exited);
 
-      const attrs = { [CONTAINER_SESSION_ID_LABEL]: "test-session-1", exitCode: "137" };
-      mockDocker._eventEmitter.emit("data", Buffer.from(JSON.stringify({
-        Action: "oom", Actor: { Attributes: attrs },
-      })));
-      mockDocker._eventEmitter.emit("data", Buffer.from(JSON.stringify({
-        Action: "die", Actor: { Attributes: attrs },
-      })));
+      emitDockerEvent("oom", "test-session-1", "137");
+      emitDockerEvent("die", "test-session-1", "137");
 
       expect(exited).toHaveBeenCalledWith("test-session-1", 137, "Out of memory");
       expect(manager.get("test-session-1")).toBeUndefined();
@@ -1567,10 +1470,7 @@ describe("SessionContainerManager", () => {
       const exited = vi.fn();
       manager.on("container_exited", exited);
 
-      mockDocker._eventEmitter.emit("data", Buffer.from(JSON.stringify({
-        Action: "die",
-        Actor: { Attributes: { [CONTAINER_SESSION_ID_LABEL]: "test-session-1", exitCode: "1" } },
-      })));
+      emitDockerEvent("die", "test-session-1", "1");
 
       expect(exited).toHaveBeenCalledWith("test-session-1", 1, undefined);
     });
@@ -1581,14 +1481,7 @@ describe("SessionContainerManager", () => {
       const exited = vi.fn();
       manager.on("container_exited", exited);
 
-      mockDocker._eventEmitter.emit("data", Buffer.from(JSON.stringify({
-        Action: "die",
-        Actor: {
-          Attributes: {
-            [CONTAINER_SESSION_ID_LABEL]: "unknown-session",
-          },
-        },
-      })));
+      emitDockerEvent("die", "unknown-session");
 
       expect(exited).not.toHaveBeenCalled();
     });
@@ -1626,15 +1519,7 @@ describe("SessionContainerManager", () => {
 
         const exited = vi.fn();
         manager.on("container_exited", exited);
-        mockDocker._eventEmitter.emit("data", Buffer.from(JSON.stringify({
-          Action: "die",
-          Actor: {
-            Attributes: {
-              [CONTAINER_SESSION_ID_LABEL]: "test-session-1",
-              exitCode: "137",
-            },
-          },
-        })));
+        emitDockerEvent("die", "test-session-1", "137");
         expect(exited).toHaveBeenCalledWith("test-session-1", 137, undefined);
       } finally {
         manager.stopHealthMonitor();
@@ -1865,17 +1750,12 @@ describe("createStandby cancelled by a concurrent destroy", () => {
     fs.mkdirSync(path.join(tmp, "workspace"), { recursive: true });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
-      const config: ContainerConfig = {
+      const config = buildConfig({
         sessionId: SESSION,
         sessionDir: tmp,
         workspaceDir: path.join(tmp, "workspace"),
         sessionStateDir: path.join(tmp, "state"),
-        credentialsDir: TEST_CREDENTIALS_DIR,
-        imageName: "shipit-session-worker:test",
-        memoryLimit: 512 * 1024 * 1024,
-        cpuQuota: 50_000,
-        pidsLimit: 256,
-      } as ContainerConfig;
+      });
 
       const creating = manager.createStandby(config);
       const settled: Promise<unknown> = (async () => {

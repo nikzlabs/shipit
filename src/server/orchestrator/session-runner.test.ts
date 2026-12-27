@@ -15,17 +15,46 @@ import { nextSendOrder } from "./queue-identity.js";
 import { returnQueueOnStop, returnedMessages } from "./queue-return.js";
 import { BACKGROUND_TASK_TTL_MS } from "./background-task-tracker.js";
 
+function newRunner(): SessionRunner {
+  return new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
+}
+
+type TurnDeps = Parameters<SessionRunner["setSystemTurnDeps"]>[0];
+
+function turnDeps(
+  { listenerDeps, ...overrides }: Partial<Omit<TurnDeps, "listenerDeps">> & { listenerDeps?: Partial<TurnDeps["listenerDeps"]> },
+): TurnDeps {
+  return {
+    agentFactory: vi.fn(),
+    autoCommit: vi.fn().mockResolvedValue({
+      commitHash: null,
+      parentHash: null,
+      conflictedFiles: [],
+      rebaseInProgress: false,
+      secretFindings: [],
+    }),
+    scheduleAutoPush: vi.fn(),
+    listenerDeps: {
+      sessionManager: { setAgentSessionId: vi.fn(), get: vi.fn(), track: vi.fn(), touchUnlessResolved: vi.fn(), setMuted: vi.fn(), list: vi.fn(), setLastTurnErrored: vi.fn() } as any,
+      chatHistoryManager: { replaceInProgress: vi.fn(), finalizeInProgress: vi.fn(), append: vi.fn() } as any,
+      usageManager: { record: vi.fn(), getSessionUsage: vi.fn(), getSessionTokenTotals: vi.fn() } as any,
+      sseBroadcast: vi.fn(),
+      broadcastLog: vi.fn(),
+      getSelectedModel: () => undefined,
+      ...listenerDeps,
+    },
+    buildRunParams: vi.fn(),
+    ...overrides,
+  };
+}
+
 describe("SessionRunner", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
   it("tracks running state", () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     expect(runner.running).toBe(false);
     runner.running = true;
     expect(runner.running).toBe(true);
@@ -33,11 +62,7 @@ describe("SessionRunner", () => {
   });
 
   it("ends a sub-agent run at once when the adapter finds no credential in run()", async () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     const agent = Object.assign(new EventEmitter(), {
       run: () => { agent.emit("auth_required"); },
       kill: vi.fn(),
@@ -58,11 +83,7 @@ describe("SessionRunner", () => {
   });
 
   it("runs a local sub-agent under the managed settings, with a sandbox parent's flag", async () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     let seen: AgentRunParams | undefined;
     const agent = Object.assign(new EventEmitter(), {
       run: (params: AgentRunParams) => { seen = params; agent.emit("auth_required"); },
@@ -85,11 +106,7 @@ describe("SessionRunner", () => {
   });
 
   it("manages message queue", () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     expect(runner.queueLength).toBe(0);
     runner.enqueue({ text: "msg1", execution: "interactive", clientRequestId: "r1" });
     runner.enqueue({ text: "msg2", execution: "interactive" });
@@ -113,11 +130,7 @@ describe("SessionRunner", () => {
   });
 
   it("emits messages to listeners and buffers them", () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
 
     const received: any[] = [];
     runner.on("message", (msg) => received.push(msg));
@@ -137,11 +150,7 @@ describe("SessionRunner", () => {
   });
 
   it("tracks viewers", () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     expect(runner.viewerCount).toBe(0);
     runner.attachViewer();
     expect(runner.viewerCount).toBe(1);
@@ -157,11 +166,7 @@ describe("SessionRunner", () => {
   });
 
   it("emits idle when agent finishes with empty queue", () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     const idleSpy = vi.fn();
     runner.on("idle", idleSpy);
 
@@ -172,11 +177,7 @@ describe("SessionRunner", () => {
   });
 
   it("does not emit idle when queue is not empty", () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     const idleSpy = vi.fn();
     runner.on("idle", idleSpy);
 
@@ -188,11 +189,7 @@ describe("SessionRunner", () => {
   });
 
   it("dispatch enqueues when agent is running", () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     runner.running = true;
     runner.dispatch(testDispatch({ text: "fix ci" }));
     expect(runner.queueLength).toBe(1);
@@ -201,11 +198,7 @@ describe("SessionRunner", () => {
   });
 
   it("dispatch broadcasts message_queued via emitMessage (docs/150)", () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     const received: any[] = [];
     runner.on("message", (msg) => received.push(msg));
     runner.running = true;
@@ -216,29 +209,17 @@ describe("SessionRunner", () => {
   });
 
   function steerDeps(opts: { liveSteering: boolean; steeringCapable?: boolean; replaceInProgress?: () => void }) {
-    return {
-      agentFactory: vi.fn(),
+    return turnDeps({
       autoCommit: vi.fn(),
-      scheduleAutoPush: vi.fn(),
       listenerDeps: {
-        sessionManager: { setAgentSessionId: vi.fn(), get: vi.fn(), track: vi.fn(), touchUnlessResolved: vi.fn(), setMuted: vi.fn(), list: vi.fn(), setLastTurnErrored: vi.fn() } as any,
         chatHistoryManager: { replaceInProgress: opts.replaceInProgress ?? vi.fn(), finalizeInProgress: vi.fn(), append: vi.fn() } as any,
-        usageManager: { record: vi.fn(), getSessionUsage: vi.fn(), getSessionTokenTotals: vi.fn() } as any,
-        sseBroadcast: vi.fn(),
-        broadcastLog: vi.fn(),
-        getSelectedModel: () => undefined,
       },
-      buildRunParams: vi.fn(),
       steerInputs: () => ({ liveSteering: opts.liveSteering, steeringCapable: opts.steeringCapable ?? true }),
-    } as any;
+    }) as any;
   }
 
   it("rejects an untrusted dispatch before steering or queue insertion (docs/243)", () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     const deps = steerDeps({ liveSteering: true });
     deps.authorizeDispatch = vi.fn(() => {
       throw new AgentTurnAdmissionError("s1");
@@ -259,11 +240,7 @@ describe("SessionRunner", () => {
   });
 
   it("dispatch steers a mid-turn message via sendUserMessage when live steering + streaming are active (docs/163)", () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     const persisted: any[] = [];
     runner.setSystemTurnDeps(steerDeps({ liveSteering: true, replaceInProgress: (...a: any[]) => persisted.push(a) }));
 
@@ -290,11 +267,7 @@ describe("SessionRunner", () => {
   });
 
   it("planning#256: a dispatch that asks for its own turn is NEVER steered into a running user turn — it enqueues, keeping its onTurnComplete", () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     runner.setSystemTurnDeps(steerDeps({ liveSteering: true }));
     const sent: string[] = [];
     runner.setAgent({ sendUserMessage: (t: string) => sent.push(t), kill: () => {} } as any);
@@ -322,11 +295,7 @@ describe("SessionRunner", () => {
   });
 
   it("planning#256: a dispatch carrying only onTurnComplete is also unsteerable (the callback can't survive a steer)", () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     runner.setSystemTurnDeps(steerDeps({ liveSteering: true }));
     const sent: string[] = [];
     runner.setAgent({ sendUserMessage: (t: string) => sent.push(t), kill: () => {} } as any);
@@ -345,7 +314,7 @@ describe("SessionRunner", () => {
 
   // docs/328-session-message-inbox — the notice is never a queue entry.
   it("a steer-or-refuse dispatch is steered into a turn that can take it", () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
+    const runner = newRunner();
     runner.setSystemTurnDeps(steerDeps({ liveSteering: true }));
     const sent: string[] = [];
     runner.setAgent({ sendUserMessage: (t: string) => sent.push(t), kill: () => {} } as any);
@@ -365,7 +334,7 @@ describe("SessionRunner", () => {
     ["live steering is off", { liveSteering: false }, true],
     ["the turn is not streaming", { liveSteering: true }, false],
   ] as const)("a steer-or-refuse dispatch is refused, not queued, when %s", async (_label, deps, streaming) => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
+    const runner = newRunner();
     runner.setSystemTurnDeps(steerDeps(deps));
     const sent: string[] = [];
     runner.setAgent({ sendUserMessage: (t: string) => sent.push(t), kill: () => {} } as any);
@@ -384,11 +353,7 @@ describe("SessionRunner", () => {
   });
 
   it("dispatch enqueues (does not steer) when live steering is off, even on a streaming turn (docs/163)", () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     runner.setSystemTurnDeps(steerDeps({ liveSteering: false }));
 
     const sent: string[] = [];
@@ -411,7 +376,7 @@ describe("SessionRunner", () => {
   });
 
   it("docs/322: while the agent waits for an answer, an automatic dispatch is held and the user's is not", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
+    const runner = newRunner();
     const deps = steerDeps({ liveSteering: false });
     const saved: QueuedMessage[] = [];
     deps.answerHold = {
@@ -448,7 +413,7 @@ describe("SessionRunner", () => {
   });
 
   it("docs/322-question-holds-automatic-turns req 8: automatic work stopped by any gate while the agent waits is saved, not queued", () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
+    const runner = newRunner();
     const deps = steerDeps({ liveSteering: true });
     const saved: string[] = [];
     deps.answerHold = {
@@ -479,7 +444,7 @@ describe("SessionRunner", () => {
   });
 
   it("docs/322: nothing is steered into a turn that is ending on a question; the user's reply is the next turn", () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
+    const runner = newRunner();
     runner.setSystemTurnDeps(steerDeps({ liveSteering: true }));
     const sent: string[] = [];
     runner.setAgent({ sendUserMessage: (t: string) => sent.push(t), kill: () => {} } as any);
@@ -504,11 +469,7 @@ describe("SessionRunner", () => {
   });
 
   it("dispatch enqueues when the turn is not streaming (no resident streaming process to steer) (docs/163)", () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     runner.setSystemTurnDeps(steerDeps({ liveSteering: true }));
 
     const sent: string[] = [];
@@ -529,11 +490,7 @@ describe("SessionRunner", () => {
   });
 
   it("dispose tears down a streaming turn: kills the agent, drops the buffered steer, resets the gate (docs/140)", () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     runner.setSystemTurnDeps(steerDeps({ liveSteering: true }));
 
     let killed = 0;
@@ -553,36 +510,16 @@ describe("SessionRunner", () => {
   });
 
   it("dispatch starts agent turn when idle with deps set", async () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     const fakeAgent = { on: vi.fn(), run: vi.fn(), kill: vi.fn(), removeAllListeners: vi.fn() } as any;
-    runner.setSystemTurnDeps({
+    runner.setSystemTurnDeps(turnDeps({
       agentFactory: () => fakeAgent,
-      autoCommit: vi.fn().mockResolvedValue({
-        commitHash: null,
-        parentHash: null,
-        conflictedFiles: [],
-        rebaseInProgress: false,
-        secretFindings: [],
-      }),
-      scheduleAutoPush: vi.fn(),
-      listenerDeps: {
-        sessionManager: { setAgentSessionId: vi.fn(), get: vi.fn(), track: vi.fn(), touchUnlessResolved: vi.fn(), setMuted: vi.fn(), list: vi.fn(), setLastTurnErrored: vi.fn() } as any,
-        chatHistoryManager: { replaceInProgress: vi.fn(), finalizeInProgress: vi.fn(), append: vi.fn() } as any,
-        usageManager: { record: vi.fn(), getSessionUsage: vi.fn(), getSessionTokenTotals: vi.fn() } as any,
-        sseBroadcast: vi.fn(),
-        broadcastLog: vi.fn(),
-        getSelectedModel: () => undefined,
-      },
       buildRunParams: vi.fn().mockResolvedValue({
         prompt: "fix ci",
         cwd: "/tmp/s1",
         sessionId: "agent-session-123",
       }),
-    });
+    }));
 
     runner.dispatch(testDispatch({ text: "fix ci" }));
     await new Promise((r) => setImmediate(r));
@@ -594,31 +531,11 @@ describe("SessionRunner", () => {
   });
 
   it("dispatch runs prepareAgentEnv right before buildRunParams (fresh token at spawn)", async () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     const fakeAgent = { on: vi.fn(), run: vi.fn(), kill: vi.fn(), removeAllListeners: vi.fn() } as any;
     const callOrder: string[] = [];
-    runner.setSystemTurnDeps({
+    runner.setSystemTurnDeps(turnDeps({
       agentFactory: () => fakeAgent,
-      autoCommit: vi.fn().mockResolvedValue({
-        commitHash: null,
-        parentHash: null,
-        conflictedFiles: [],
-        rebaseInProgress: false,
-        secretFindings: [],
-      }),
-      scheduleAutoPush: vi.fn(),
-      listenerDeps: {
-        sessionManager: { setAgentSessionId: vi.fn(), get: vi.fn(), track: vi.fn(), touchUnlessResolved: vi.fn(), setMuted: vi.fn(), list: vi.fn(), setLastTurnErrored: vi.fn() } as any,
-        chatHistoryManager: { replaceInProgress: vi.fn(), finalizeInProgress: vi.fn(), append: vi.fn() } as any,
-        usageManager: { record: vi.fn(), getSessionUsage: vi.fn(), getSessionTokenTotals: vi.fn() } as any,
-        sseBroadcast: vi.fn(),
-        broadcastLog: vi.fn(),
-        getSelectedModel: () => undefined,
-      },
       prepareAgentEnv: vi.fn().mockImplementation(async () => {
         callOrder.push("prepareAgentEnv");
       }),
@@ -626,7 +543,7 @@ describe("SessionRunner", () => {
         callOrder.push("buildRunParams");
         return { prompt: "fix ci", cwd: "/tmp/s1" };
       }),
-    });
+    }));
 
     runner.dispatch(testDispatch({ text: "fix ci" }));
     await new Promise((r) => setImmediate(r));
@@ -637,11 +554,7 @@ describe("SessionRunner", () => {
   });
 
   it("retires the outgoing resident before creating an account-failover turn", async () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     const outgoing = {
       emit: vi.fn(),
       kill: vi.fn(),
@@ -655,28 +568,12 @@ describe("SessionRunner", () => {
     } as any;
     runner.setAgent(outgoing);
     runner.isStreamingActive = true;
-    runner.setSystemTurnDeps({
+    runner.setSystemTurnDeps(turnDeps({
       agentFactory: () => incoming,
-      autoCommit: vi.fn().mockResolvedValue({
-        commitHash: null,
-        parentHash: null,
-        conflictedFiles: [],
-        rebaseInProgress: false,
-        secretFindings: [],
-      }),
-      scheduleAutoPush: vi.fn(),
-      listenerDeps: {
-        sessionManager: { setAgentSessionId: vi.fn(), get: vi.fn(), track: vi.fn(), touchUnlessResolved: vi.fn(), setMuted: vi.fn(), list: vi.fn(), setLastTurnErrored: vi.fn() } as any,
-        chatHistoryManager: { replaceInProgress: vi.fn(), finalizeInProgress: vi.fn(), append: vi.fn() } as any,
-        usageManager: { record: vi.fn(), getSessionUsage: vi.fn(), getSessionTokenTotals: vi.fn() } as any,
-        sseBroadcast: vi.fn(),
-        broadcastLog: vi.fn(),
-        getSelectedModel: () => undefined,
-      },
       needsAccountFailover: () => true,
       prepareAgentEnv: vi.fn().mockResolvedValue(undefined),
       buildRunParams: vi.fn().mockResolvedValue({ prompt: "continue", cwd: "/tmp/s1" }),
-    });
+    }));
 
     runner.dispatch(testDispatch({ text: "continue" }));
     await new Promise((r) => setImmediate(r));
@@ -690,11 +587,7 @@ describe("SessionRunner", () => {
   });
 
   it("tells env prep whether the turn reuses a resident agent or spawns a fresh one", async () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     const resident = {
       on: vi.fn(),
       run: vi.fn(),
@@ -707,27 +600,11 @@ describe("SessionRunner", () => {
     resident.emit = vi.fn();
     runner.setAgent(resident);
     runner.isStreamingActive = true;
-    runner.setSystemTurnDeps({
+    runner.setSystemTurnDeps(turnDeps({
       agentFactory: () => fresh,
-      autoCommit: vi.fn().mockResolvedValue({
-        commitHash: null,
-        parentHash: null,
-        conflictedFiles: [],
-        rebaseInProgress: false,
-        secretFindings: [],
-      }),
-      scheduleAutoPush: vi.fn(),
-      listenerDeps: {
-        sessionManager: { setAgentSessionId: vi.fn(), get: vi.fn(), track: vi.fn(), touchUnlessResolved: vi.fn(), setMuted: vi.fn(), list: vi.fn(), setLastTurnErrored: vi.fn() } as any,
-        chatHistoryManager: { replaceInProgress: vi.fn(), finalizeInProgress: vi.fn(), append: vi.fn() } as any,
-        usageManager: { record: vi.fn(), getSessionUsage: vi.fn(), getSessionTokenTotals: vi.fn() } as any,
-        sseBroadcast: vi.fn(),
-        broadcastLog: vi.fn(),
-        getSelectedModel: () => undefined,
-      },
       prepareAgentEnv,
       buildRunParams: vi.fn().mockResolvedValue({ prompt: "continue", cwd: "/tmp/s1" }),
-    });
+    }));
 
     runner.dispatch(testDispatch({ text: "continue" }));
     await new Promise((r) => setImmediate(r));
@@ -751,11 +628,7 @@ describe("SessionRunner", () => {
   });
 
   it("dispatch still spawns the agent when env prep's network step hangs (warm-pool hang regression)", async () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     const fakeAgent = { on: vi.fn(), run: vi.fn(), kill: vi.fn(), removeAllListeners: vi.fn() } as any;
 
     // Reparent to exercise env prep's instanceof ContainerSessionRunner branch.
@@ -778,24 +651,8 @@ describe("SessionRunner", () => {
       setLastTurnErrored: vi.fn(),
     } as any;
 
-    runner.setSystemTurnDeps({
+    runner.setSystemTurnDeps(turnDeps({
       agentFactory: () => fakeAgent,
-      autoCommit: vi.fn().mockResolvedValue({
-        commitHash: null,
-        parentHash: null,
-        conflictedFiles: [],
-        rebaseInProgress: false,
-        secretFindings: [],
-      }),
-      scheduleAutoPush: vi.fn(),
-      listenerDeps: {
-        sessionManager: { setAgentSessionId: vi.fn(), get: vi.fn(), track: vi.fn(), touchUnlessResolved: vi.fn(), setMuted: vi.fn(), list: vi.fn(), setLastTurnErrored: vi.fn() } as any,
-        chatHistoryManager: { replaceInProgress: vi.fn(), finalizeInProgress: vi.fn(), append: vi.fn() } as any,
-        usageManager: { record: vi.fn(), getSessionUsage: vi.fn(), getSessionTokenTotals: vi.fn() } as any,
-        sseBroadcast: vi.fn(),
-        broadcastLog: vi.fn(),
-        getSelectedModel: () => undefined,
-      },
       prepareAgentEnv: async (sessionId, agentId) =>
         prepareSessionAgentEnvironment(envRunner as any, {
           sessionId,
@@ -803,7 +660,7 @@ describe("SessionRunner", () => {
           deps: { credentialsDir: "/tmp/shipit-env-prep-hang-test", credentialStore, sessionManager },
         }),
       buildRunParams: vi.fn().mockResolvedValue({ prompt: "fix ci", cwd: "/tmp/s1" }),
-    });
+    }));
 
     vi.useFakeTimers();
     try {
@@ -817,11 +674,7 @@ describe("SessionRunner", () => {
   });
 
   it("dispatch clears running state and broadcasts finished when startup preparation fails", async () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     const fakeAgent = new EventEmitter() as any;
     fakeAgent.run = vi.fn();
     fakeAgent.kill = vi.fn();
@@ -829,24 +682,19 @@ describe("SessionRunner", () => {
     const chatHistoryAppend = vi.fn();
     const received: any[] = [];
     runner.on("message", (msg) => received.push(msg));
-    runner.setSystemTurnDeps({
+    runner.setSystemTurnDeps(turnDeps({
       agentFactory: () => fakeAgent,
       autoCommit: vi.fn(),
-      scheduleAutoPush: vi.fn(),
       listenerDeps: {
-        sessionManager: { setAgentSessionId: vi.fn(), get: vi.fn(), track: vi.fn(), touchUnlessResolved: vi.fn(), setMuted: vi.fn(), list: vi.fn(), setLastTurnErrored: vi.fn() } as any,
         chatHistoryManager: {
           replaceInProgress: vi.fn(),
           finalizeInProgress: vi.fn(),
           append: chatHistoryAppend,
         } as any,
-        usageManager: { record: vi.fn(), getSessionUsage: vi.fn(), getSessionTokenTotals: vi.fn() } as any,
         sseBroadcast,
-        broadcastLog: vi.fn(),
-        getSelectedModel: () => undefined,
       },
       buildRunParams: vi.fn().mockRejectedValue(new Error("run params failed")),
-    });
+    }));
 
     runner.dispatch(testDispatch({ text: "fix ci" }));
     await new Promise((r) => setImmediate(r));
@@ -870,22 +718,14 @@ describe("SessionRunner", () => {
   });
 
   it("dispatch falls back to enqueue when idle with no deps", () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     runner.dispatch(testDispatch({ text: "fix ci" }));
     expect(runner.queueLength).toBe(1);
     runner.dispose();
   });
 
   it("dispatch threads attachments + permissionMode into the queued message (docs/150)", () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     runner.running = true;
     runner.dispatch(testDispatch({
       text: "review please",
@@ -908,11 +748,7 @@ describe("SessionRunner", () => {
   });
 
   it("enforces message queue cap of 50", () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
 
     for (let i = 0; i < 50; i++) {
       runner.enqueue({ text: `msg${i}`, execution: "interactive" });
@@ -931,11 +767,7 @@ describe("SessionRunner", () => {
   });
 
   it("dispose kills the agent", () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     const fakeAgent = { kill: vi.fn() } as any;
     runner.setAgent(fakeAgent);
 
@@ -949,11 +781,7 @@ describe("SessionRunner", () => {
   });
 
   it("dispose() refuses to kill a running agent", () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     const fakeAgent = { kill: vi.fn() } as any;
     runner.setAgent(fakeAgent);
     runner.running = true;
@@ -969,11 +797,7 @@ describe("SessionRunner", () => {
   });
 
   it("detachViewer records the timestamp for grace-period checks", () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     expect(runner.lastViewerDetachAt).toBe(0);
 
     runner.attachViewer();
@@ -988,11 +812,7 @@ describe("SessionRunner", () => {
   });
 
   it("grace-period timer arms only on LAST detach, never on intermediate detach", async () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     runner.attachViewer();
     runner.attachViewer();
     expect(runner.viewerCount).toBe(2);
@@ -1022,7 +842,7 @@ describe("SessionRunner", () => {
   it("tells the open chat when the task list is cleared or expires", () => {
     vi.useFakeTimers();
     try {
-      const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
+      const runner = newRunner();
       const seen: unknown[] = [];
       runner.on("message", (m) => { if (m.type === "background_tasks") seen.push(m); });
       const drained = { type: "background_tasks", sessionId: "s1", count: 0, descriptions: [] };
@@ -1048,11 +868,7 @@ describe("statusUpdated", () => {
   // docs/303 req 11 — freshness is judged per turn, so the flag a turn set must
   // not survive into the next one and report it as updated.
   it("resets with the rest of the turn on both runners", () => {
-    const runner = new SessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude" as AgentId,
-    });
+    const runner = newRunner();
     const container = new ContainerSessionRunner({
       sessionId: "s2",
       sessionDir: "/tmp/s2",
@@ -1180,7 +996,7 @@ describe("SessionRunnerRegistry", () => {
 // docs/330-stop-returns-queued-messages — a Stop tells what was sent before it by this order.
 describe("the send order of a dispatch", () => {
   function startedRunner() {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
+    const runner = newRunner();
     runner.setSystemTurnDeps({} as never);
     const run = vi.spyOn(runner, "runDispatchedTurn").mockResolvedValue(undefined);
     return { runner, run };
@@ -1230,7 +1046,7 @@ describe("the send order of a dispatch", () => {
 // dispatch that still runs must not be told so.
 describe("a dispatch that a pre-turn compaction put back in the queue", () => {
   it("is not settled as a setup failure when the compaction fails, and runs next", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
+    const runner = newRunner();
     const forgetHeldTurn = vi.fn();
     runner.setSystemTurnDeps({
       answerHold: {
@@ -1270,7 +1086,7 @@ describe("a dispatch that a pre-turn compaction put back in the queue", () => {
   });
 
   it("is told of its own setup failure while another entry waits in the queue", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
+    const runner = newRunner();
     runner.setSystemTurnDeps({} as never);
     const run = vi.spyOn(runner, "runDispatchedTurn")
       .mockRejectedValueOnce(new Error("no worker"))

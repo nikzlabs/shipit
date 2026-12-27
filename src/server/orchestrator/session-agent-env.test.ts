@@ -6,7 +6,7 @@ import { EventEmitter } from "node:events";
 import type { SessionRunnerInterface } from "./session-runner.js";
 import type { CredentialStore } from "./credential-store.js";
 import type { SessionManager } from "./sessions.js";
-import type { CredentialRoute, SessionInfo } from "../shared/types.js";
+import type { AgentId, CredentialRoute, SessionInfo } from "../shared/types.js";
 import type { ModelSelection } from "../shared/catalogue/index.js";
 import { credentialStorageEnvNames } from "../shared/catalogue/index.js";
 import { ContainerSessionRunner } from "./container-session-runner.js";
@@ -165,6 +165,33 @@ function makeFakeSessionManager(opts: {
   return { sm, state };
 }
 
+/** A Claude turn's environment prep, unless `turn: false` makes it a warm-up. */
+function turnFixture(tmpDir: string, opts: {
+  agentId?: AgentId;
+  turn?: boolean;
+  excludeRouteIds?: string[];
+  credentials?: Parameters<typeof makeFakeCredentialStore>[0];
+  session: Parameters<typeof makeFakeSessionManager>[0];
+  manager?: ReturnType<typeof fakeAccountManager>;
+}) {
+  const runner = new FakeContainerRunner();
+  const credentialStore = makeFakeCredentialStore(opts.credentials);
+  const { sm, state } = makeFakeSessionManager(opts.session);
+  const prepare = () => prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
+    sessionId: "s1",
+    agentId: opts.agentId ?? "claude",
+    ...(opts.turn === false ? {} : { enforceAccountRouting: true }),
+    ...(opts.excludeRouteIds ? { excludeRouteIds: opts.excludeRouteIds } : {}),
+    deps: {
+      credentialsDir: tmpDir,
+      credentialStore,
+      sessionManager: sm,
+      ...(opts.manager ? { providerAccountManager: opts.manager as never } : {}),
+    },
+  });
+  return { runner, sm, state, prepare };
+}
+
 describe("prepareSessionAgentEnvironment", () => {
   let tmpDir: string;
 
@@ -184,28 +211,16 @@ describe("prepareSessionAgentEnvironment", () => {
       JSON.stringify({ claudeAiOauth: { expiresAt: Date.now() + 60_000 } }),
     );
 
-    const runner = new FakeContainerRunner();
-    const credentialStore = makeFakeCredentialStore();
-    const { sm, state } = makeFakeSessionManager({ agentPinned: false });
+    const { state, prepare } = turnFixture(tmpDir, { session: { agentPinned: false } });
 
-    await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-      sessionId: "s1",
-      agentId: "claude",
-      enforceAccountRouting: true,
-      deps: { credentialsDir: tmpDir, credentialStore, sessionManager: sm },
-    });
+    await prepare();
     expect(state.setAgentIdCalls).toBe(1);
     expect(state.setAgentPinnedCalls).toBe(1);
     const provisioned = fs.existsSync(path.join(tmpDir, "sessions", "s1", ".claude.json"));
     expect(provisioned).toBe(true);
 
     fs.writeFileSync(path.join(tmpDir, "sessions", "s1", ".claude.json"), "sentinel");
-    await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-      sessionId: "s1",
-      agentId: "claude",
-      enforceAccountRouting: true,
-      deps: { credentialsDir: tmpDir, credentialStore, sessionManager: sm },
-    });
+    await prepare();
     expect(state.setAgentIdCalls).toBe(1);
     expect(state.setAgentPinnedCalls).toBe(1);
     expect(
@@ -219,28 +234,16 @@ describe("prepareSessionAgentEnvironment", () => {
     const stale = JSON.stringify({ claudeAiOauth: { expiresAt: 1_000, accessToken: "stale" } });
     fs.writeFileSync(path.join(tmpDir, ".claude", ".credentials.json"), stale);
 
-    const runner = new FakeContainerRunner();
-    const credentialStore = makeFakeCredentialStore();
-    const { sm } = makeFakeSessionManager({ agentPinned: false });
+    const { prepare } = turnFixture(tmpDir, { session: { agentPinned: false } });
 
-    await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-      sessionId: "s1",
-      agentId: "claude",
-      enforceAccountRouting: true,
-      deps: { credentialsDir: tmpDir, credentialStore, sessionManager: sm },
-    });
+    await prepare();
     const sessionCreds = path.join(tmpDir, "sessions", "s1", ".claude", ".credentials.json");
     expect(fs.readFileSync(sessionCreds, "utf8")).toBe(stale);
 
     const fresh = JSON.stringify({ claudeAiOauth: { expiresAt: 2_000_000_000_000, accessToken: "fresh" } });
     fs.writeFileSync(path.join(tmpDir, ".claude", ".credentials.json"), fresh);
 
-    await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-      sessionId: "s1",
-      agentId: "claude",
-      enforceAccountRouting: true,
-      deps: { credentialsDir: tmpDir, credentialStore, sessionManager: sm },
-    });
+    await prepare();
     expect(fs.readFileSync(sessionCreds, "utf8")).toBe(fresh);
   });
 
@@ -267,27 +270,13 @@ describe("prepareSessionAgentEnvironment", () => {
       + `${JSON.stringify({ sessionId: recoveredId, type: "assistant", message: { content: "hello" } })}\n`,
     );
 
-    const runner = new FakeContainerRunner();
-    const credentialStore = makeFakeCredentialStore();
     const storedId = "2595726f-stored-id-without-a-file-yet";
-    const { sm, state } = makeFakeSessionManager({
-      agentPinned: true,
-      agentSessionId: storedId,
+    const { state, prepare } = turnFixture(tmpDir, {
+      session: { agentPinned: true, agentSessionId: storedId },
+      manager: fakeAccountManager({ ok: true, route: { kind: "account", id: "claude-default" } }),
     });
 
-    await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-      sessionId: "s1",
-      agentId: "claude",
-      enforceAccountRouting: true,
-      deps: {
-        credentialsDir: tmpDir,
-        credentialStore,
-        sessionManager: sm,
-        providerAccountManager: fakeAccountManager({
-          ok: true, route: { kind: "account", id: "claude-default" },
-        }) as never,
-      },
-    });
+    await prepare();
 
     expect(fs.existsSync(path.join(sessionDir, ".claude", "projects", "-workspace", `${recoveredId}.jsonl`)))
       .toBe(true);
@@ -300,22 +289,10 @@ describe("prepareSessionAgentEnvironment", () => {
     fs.mkdirSync(path.join(account, ".claude"), { recursive: true });
     fs.writeFileSync(path.join(account, ".claude", ".credentials.json"), "{}");
 
-    const runner = new FakeContainerRunner();
-    const credentialStore = makeFakeCredentialStore();
-    const { sm } = makeFakeSessionManager({ agentPinned: false });
     const manager = fakeAccountManager({ ok: true, route: { kind: "account", id: "acct-primary" } });
+    const { runner, prepare } = turnFixture(tmpDir, { session: { agentPinned: false }, manager });
 
-    const result = await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-      sessionId: "s1",
-      agentId: "claude",
-      enforceAccountRouting: true,
-      deps: {
-        credentialsDir: tmpDir,
-        credentialStore,
-        sessionManager: sm,
-        providerAccountManager: manager as never,
-      },
-    });
+    const result = await prepare();
 
     expect(manager.selectAccountForTurn).toHaveBeenCalledWith("anthropic", { optimistic: true });
     expect(result.turnRoute).toEqual({ kind: "account", id: "acct-primary" });
@@ -332,54 +309,29 @@ describe("prepareSessionAgentEnvironment", () => {
     fs.mkdirSync(path.join(account, ".claude"), { recursive: true });
     fs.writeFileSync(path.join(account, ".claude", ".credentials.json"), "{}");
 
-    const runner = new FakeContainerRunner();
-    const credentialStore = makeFakeCredentialStore();
-    const { sm } = makeFakeSessionManager({
-      agentPinned: true,
-      providerRouteKind: "account",
-      providerRouteId: "acct-secondary",
-    });
     const manager = fakeAccountManager({ ok: true, route: { kind: "account", id: "acct-primary" } });
-
-    const result = await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-      sessionId: "s1",
-      agentId: "claude",
-      enforceAccountRouting: true,
-      deps: {
-        credentialsDir: tmpDir,
-        credentialStore,
-        sessionManager: sm,
-        providerAccountManager: manager as never,
-      },
+    const { prepare } = turnFixture(tmpDir, {
+      session: { agentPinned: true, providerRouteKind: "account", providerRouteId: "acct-secondary" },
+      manager,
     });
+
+    const result = await prepare();
 
     expect(manager.selectAccountForTurn).toHaveBeenCalledTimes(1);
     expect(result.turnRoute).toEqual({ kind: "account", id: "acct-primary" });
   });
 
   it("fails the turn immediately with the earliest reset when every account is exhausted (req 13)", async () => {
-    const runner = new FakeContainerRunner();
-    const credentialStore = makeFakeCredentialStore();
-    const { sm, state } = makeFakeSessionManager({ agentPinned: false });
-    const selectAccountForTurn = vi.fn().mockReturnValue({
-      ok: false,
-      reason: "all_exhausted",
-      earliestResetAt: "2026-08-01T14:30:00.000Z",
+    const { state, prepare } = turnFixture(tmpDir, {
+      session: { agentPinned: false },
+      manager: fakeAccountManager({
+        ok: false,
+        reason: "all_exhausted",
+        earliestResetAt: "2026-08-01T14:30:00.000Z",
+      }),
     });
 
-    await expect(
-      prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-        sessionId: "s1",
-        agentId: "claude",
-        enforceAccountRouting: true,
-        deps: {
-          credentialsDir: tmpDir,
-          credentialStore,
-          sessionManager: sm,
-          providerAccountManager: { selectAccountForTurn, markAccountUsed: vi.fn() } as never,
-        },
-      }),
-    ).rejects.toThrow(ProviderRouteUnavailableError);
+    await expect(prepare()).rejects.toThrow(ProviderRouteUnavailableError);
 
     expect(state.setAgentPinnedCalls).toBe(0);
     expect(fs.existsSync(path.join(tmpDir, "sessions", "s1"))).toBe(false);
@@ -389,22 +341,10 @@ describe("prepareSessionAgentEnvironment", () => {
     fs.mkdirSync(path.join(tmpDir, ".claude"), { recursive: true });
     fs.writeFileSync(path.join(tmpDir, ".claude.json"), "{}");
 
-    const runner = new FakeContainerRunner();
-    const credentialStore = makeFakeCredentialStore();
-    const { sm } = makeFakeSessionManager({ agentPinned: false, model: "claude-opus-5" });
     const manager = fakeAccountManager({ ok: true, route: { kind: "account", id: "acct-a" } });
+    const { prepare } = turnFixture(tmpDir, { session: { agentPinned: false, model: "claude-opus-5" }, manager });
 
-    await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-      sessionId: "s1",
-      agentId: "claude",
-      enforceAccountRouting: true,
-      deps: {
-        credentialsDir: tmpDir,
-        credentialStore,
-        sessionManager: sm,
-        providerAccountManager: manager as never,
-      },
-    });
+    await prepare();
 
     expect(manager.selectAccountForTurn).toHaveBeenCalledWith("anthropic", { optimistic: true });
   });
@@ -413,22 +353,12 @@ describe("prepareSessionAgentEnvironment", () => {
     fs.mkdirSync(path.join(tmpDir, ".claude"), { recursive: true });
     fs.writeFileSync(path.join(tmpDir, ".claude.json"), "{}");
 
-    const runner = new FakeContainerRunner();
-    const credentialStore = makeFakeCredentialStore();
-    const { sm, state } = makeFakeSessionManager({ agentPinned: false });
-    const selectAccountForTurn = vi.fn().mockReturnValue({ ok: false, reason: "auth_required" });
-
-    await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-      sessionId: "s1",
-      agentId: "claude",
-      enforceAccountRouting: true,
-      deps: {
-        credentialsDir: tmpDir,
-        credentialStore,
-        sessionManager: sm,
-        providerAccountManager: { selectAccountForTurn, markAccountUsed: vi.fn() } as never,
-      },
+    const { state, prepare } = turnFixture(tmpDir, {
+      session: { agentPinned: false },
+      manager: fakeAccountManager({ ok: false, reason: "auth_required" }),
     });
+
+    await prepare();
 
     expect(state.setAgentPinnedCalls).toBe(1);
   });
@@ -458,23 +388,13 @@ describe("prepareSessionAgentEnvironment", () => {
       turn?: boolean;
       agent?: "claude" | "codex" | "opencode";
     }) {
-      const runner = new FakeContainerRunner();
-      const credentialStore = makeFakeCredentialStore({
-        ...(opts.routes ? { credentialRoutes: opts.routes } : {}),
-        ...(opts.secrets ? { credentialSecrets: opts.secrets } : {}),
+      const { runner, state, prepare } = turnFixture(tmpDir, {
+        agentId: opts.agent,
+        turn: opts.turn,
+        credentials: { credentialRoutes: opts.routes, credentialSecrets: opts.secrets },
+        session: { agentPinned: true, model: opts.model, extra: opts.extra },
       });
-      const { sm, state } = makeFakeSessionManager({
-        agentPinned: true,
-        ...(opts.model ? { model: opts.model } : {}),
-        ...(opts.extra ? { extra: opts.extra } : {}),
-      });
-      const result = await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-        sessionId: "s1",
-        agentId: opts.agent ?? "claude",
-        ...(opts.turn === false ? {} : { enforceAccountRouting: true }),
-        deps: { credentialsDir: tmpDir, credentialStore, sessionManager: sm },
-      });
-      return { result, state };
+      return { result: await prepare(), runner, state };
     }
 
     it("writes the derived selection to the row and routes the turn onto it", async () => {
@@ -487,17 +407,9 @@ describe("prepareSessionAgentEnvironment", () => {
     });
 
     it("tells the viewers, so the composer stops showing a model the turn is not using", async () => {
-      const runner = new FakeContainerRunner();
-      const credentialStore = makeFakeCredentialStore({
-        credentialRoutes: [deepseekRoute],
-        credentialSecrets: { cred_ds: "sk-ds" },
-      });
-      const { sm } = makeFakeSessionManager({ agentPinned: true });
-      await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-        sessionId: "s1",
-        agentId: "claude",
-        enforceAccountRouting: true,
-        deps: { credentialsDir: tmpDir, credentialStore, sessionManager: sm },
+      const { runner } = await prep({
+        routes: [deepseekRoute],
+        secrets: { cred_ds: "sk-ds" },
       });
       const sent = runner.emitted.find((m) => m.type === "model_selection_changed");
       expect(sent).toMatchObject({ sessionId: "s1", agentId: "claude", selection: deepseekSelection });
@@ -544,14 +456,7 @@ describe("prepareSessionAgentEnvironment", () => {
 
     it("does not toast when Claude settles on its own vendor", async () => {
       vi.stubEnv("ANTHROPIC_API_KEY", "sk-ant");
-      const runner = new FakeContainerRunner();
-      const { sm } = makeFakeSessionManager({ agentPinned: true });
-      await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-        sessionId: "s1",
-        agentId: "claude",
-        enforceAccountRouting: true,
-        deps: { credentialsDir: tmpDir, credentialStore: makeFakeCredentialStore({}), sessionManager: sm },
-      });
+      const { runner } = await prep({});
       const sent = runner.emitted.find((m) => m.type === "model_selection_changed");
       expect(sent).toMatchObject({ selection: { serviceId: "anthropic", modelId: "claude-opus-5-6" } });
       expect(sent).not.toHaveProperty("notice");
@@ -634,28 +539,16 @@ describe("prepareSessionAgentEnvironment", () => {
     async function prepGlm(
       routes: CredentialRoute[],
       opts: { turn?: boolean; excludeRouteIds?: string[] } = {},
-    ): Promise<{
-      result: Awaited<ReturnType<typeof prepareSessionAgentEnvironment>>;
-      runner: FakeContainerRunner;
-    }> {
-      const runner = new FakeContainerRunner();
-      const credentialStore = makeFakeCredentialStore({
-        credentialRoutes: routes,
-        credentialSecrets: { cred_a: "k1", cred_b: "k2" },
+    ) {
+      const { prepare } = turnFixture(tmpDir, {
+        ...opts,
+        credentials: {
+          credentialRoutes: routes,
+          credentialSecrets: { cred_a: "k1", cred_b: "k2" },
+        },
+        session: { agentPinned: true, model: "glm-5.2[1m]", extra: glmSession },
       });
-      const { sm } = makeFakeSessionManager({
-        agentPinned: true,
-        model: "glm-5.2[1m]",
-        extra: glmSession,
-      });
-      const result = await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-        sessionId: "s1",
-        agentId: "claude",
-        ...(opts.turn === false ? {} : { enforceAccountRouting: true }),
-        ...(opts.excludeRouteIds ? { excludeRouteIds: opts.excludeRouteIds } : {}),
-        deps: { credentialsDir: tmpDir, credentialStore, sessionManager: sm },
-      });
-      return { result, runner };
+      return { result: await prepare() };
     }
 
     it("routes the turn onto the next credential when the primary is refusal-blocked, stamping lastUsedAt (reqs 9, 11)", async () => {
@@ -721,21 +614,10 @@ describe("prepareSessionAgentEnvironment", () => {
     fs.mkdirSync(path.join(tmpDir, ".claude"), { recursive: true });
     fs.writeFileSync(path.join(tmpDir, ".claude.json"), "{}");
 
-    const runner = new FakeContainerRunner();
-    const credentialStore = makeFakeCredentialStore();
-    const { sm, state } = makeFakeSessionManager({ agentPinned: false });
     const manager = fakeAccountManager({ ok: true, route: { kind: "account", id: "acct-a" } });
+    const { runner, state, prepare } = turnFixture(tmpDir, { turn: false, session: { agentPinned: false }, manager });
 
-    const result = await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-      sessionId: "s1",
-      agentId: "claude",
-      deps: {
-        credentialsDir: tmpDir,
-        credentialStore,
-        sessionManager: sm,
-        providerAccountManager: manager as never,
-      },
-    });
+    const result = await prepare();
 
     expect(manager.selectAccountForTurn).not.toHaveBeenCalled();
     expect(result.turnRoute).toBeUndefined();
@@ -769,27 +651,13 @@ describe("prepareSessionAgentEnvironment", () => {
       + `${JSON.stringify({ sessionId: healthyId, type: "assistant", message: { content: "hello" } })}\n`,
     );
 
-    const runner = new FakeContainerRunner();
-    const credentialStore = makeFakeCredentialStore();
-    const { sm, state } = makeFakeSessionManager({
-      agentPinned: true,
-      agentSessionId: healthyId,
+    const { state, prepare } = turnFixture(tmpDir, {
+      session: { agentPinned: true, agentSessionId: healthyId },
+      manager: fakeAccountManager({ ok: true, route: { kind: "account", id: "claude-default" } }),
     });
     writeSessionAccountMarker(tmpDir, "s1", "claude", "claude-default");
 
-    await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-      sessionId: "s1",
-      agentId: "claude",
-      enforceAccountRouting: true,
-      deps: {
-        credentialsDir: tmpDir,
-        credentialStore,
-        sessionManager: sm,
-        providerAccountManager: fakeAccountManager({
-          ok: true, route: { kind: "account", id: "claude-default" },
-        }) as never,
-      },
-    });
+    await prepare();
 
     expect(state.setAgentSessionIdCalls).toHaveLength(0);
     expect(state.agentSessionId).toBe(healthyId);
@@ -814,27 +682,13 @@ describe("prepareSessionAgentEnvironment", () => {
     // A directory where the file belongs: any read of it fails, as a file too big to read did.
     fs.mkdirSync(path.join(projectsDir, `${storedId}.jsonl`));
 
-    const runner = new FakeContainerRunner();
-    const credentialStore = makeFakeCredentialStore();
-    const { sm, state } = makeFakeSessionManager({
-      agentPinned: true,
-      agentSessionId: storedId,
+    const { state, prepare } = turnFixture(tmpDir, {
+      session: { agentPinned: true, agentSessionId: storedId },
+      manager: fakeAccountManager({ ok: true, route: { kind: "account", id: "claude-default" } }),
     });
     writeSessionAccountMarker(tmpDir, "s1", "claude", "claude-default");
 
-    await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-      sessionId: "s1",
-      agentId: "claude",
-      enforceAccountRouting: true,
-      deps: {
-        credentialsDir: tmpDir,
-        credentialStore,
-        sessionManager: sm,
-        providerAccountManager: fakeAccountManager({
-          ok: true, route: { kind: "account", id: "claude-default" },
-        }) as never,
-      },
-    });
+    await prepare();
 
     expect(state.agentSessionId).toBe(storedId);
     expect(state.setAgentSessionIdCalls).toHaveLength(0);
@@ -873,26 +727,13 @@ describe("prepareSessionAgentEnvironment", () => {
   it("does not clear Codex agentSessionId when the repair preserves its rollout", async () => {
     const sessionDir = seedLeakedCodexSession(true);
 
-    const runner = new FakeContainerRunner();
-    const credentialStore = makeFakeCredentialStore();
-    const { sm, state } = makeFakeSessionManager({
-      agentPinned: true,
-      agentSessionId: codexThreadId,
+    const { state, prepare } = turnFixture(tmpDir, {
+      agentId: "codex",
+      session: { agentPinned: true, agentSessionId: codexThreadId },
+      manager: fakeAccountManager({ ok: true, route: { kind: "account", id: "codex-default" } }),
     });
 
-    await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-      sessionId: "s1",
-      agentId: "codex",
-      enforceAccountRouting: true,
-      deps: {
-        credentialsDir: tmpDir,
-        credentialStore,
-        sessionManager: sm,
-        providerAccountManager: fakeAccountManager({
-          ok: true, route: { kind: "account", id: "codex-default" },
-        }) as never,
-      },
-    });
+    await prepare();
 
     expect(state.agentSessionId).toBe(codexThreadId);
     expect(state.setAgentSessionIdCalls).toHaveLength(0);
@@ -903,26 +744,13 @@ describe("prepareSessionAgentEnvironment", () => {
   it("keeps a Codex thread id whose rollout is not on disk, and arms no replay", async () => {
     seedLeakedCodexSession(false);
 
-    const runner = new FakeContainerRunner();
-    const credentialStore = makeFakeCredentialStore();
-    const { sm, state } = makeFakeSessionManager({
-      agentPinned: true,
-      agentSessionId: codexThreadId,
+    const { state, prepare } = turnFixture(tmpDir, {
+      agentId: "codex",
+      session: { agentPinned: true, agentSessionId: codexThreadId },
+      manager: fakeAccountManager({ ok: true, route: { kind: "account", id: "codex-default" } }),
     });
 
-    await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-      sessionId: "s1",
-      agentId: "codex",
-      enforceAccountRouting: true,
-      deps: {
-        credentialsDir: tmpDir,
-        credentialStore,
-        sessionManager: sm,
-        providerAccountManager: fakeAccountManager({
-          ok: true, route: { kind: "account", id: "codex-default" },
-        }) as never,
-      },
-    });
+    await prepare();
 
     expect(state.agentSessionId).toBe(codexThreadId);
     expect(state.setAgentSessionIdCalls).toHaveLength(0);
@@ -937,20 +765,14 @@ describe("prepareSessionAgentEnvironment", () => {
       JSON.stringify({ claudeAiOauth: { expiresAt: Date.now() + 60_000 } }),
     );
 
-    const runner = new FakeContainerRunner();
+    const { runner, prepare } = turnFixture(tmpDir, { turn: false, session: { agentPinned: true, agentSessionId: "sid" } });
     runner.tryPushAgentSecrets = () => new Promise<void>(() => { /* never resolves */ });
-    const credentialStore = makeFakeCredentialStore();
-    const { sm } = makeFakeSessionManager({ agentPinned: true, agentSessionId: "sid" });
 
     vi.useFakeTimers();
     try {
       let settled = false;
       const p = (async () => {
-        const r = await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-          sessionId: "s1",
-          agentId: "claude",
-          deps: { credentialsDir: tmpDir, credentialStore, sessionManager: sm },
-        });
+        const r = await prepare();
         settled = true;
         return r;
       })();
@@ -974,17 +796,13 @@ describe("prepareSessionAgentEnvironment", () => {
       JSON.stringify({ claudeAiOauth: { expiresAt: Date.now() + 60_000 } }),
     );
 
-    const runner = new FakeContainerRunner();
-    const credentialStore = makeFakeCredentialStore({
-      agentEnv: { OPENAI_API_KEY: "k1", mcp__notion: "k2" },
+    const { runner, prepare } = turnFixture(tmpDir, {
+      turn: false,
+      credentials: { agentEnv: { OPENAI_API_KEY: "k1", mcp__notion: "k2" } },
+      session: { agentPinned: false },
     });
-    const { sm } = makeFakeSessionManager({ agentPinned: false });
 
-    await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-      sessionId: "s1",
-      agentId: "claude",
-      deps: { credentialsDir: tmpDir, credentialStore, sessionManager: sm },
-    });
+    await prepare();
     expect(runner.pushed).toHaveLength(1);
     expect(runner.pushed[0]).toEqual({ OPENAI_API_KEY: "k1", mcp__notion: "k2" });
   });
@@ -1011,16 +829,9 @@ describe("prepareSessionAgentEnvironment", () => {
     fs.writeFileSync(path.join(shared, "user-prefers-tabs.md"), "tabs");
     fs.writeFileSync(path.join(shared, "MEMORY.md"), "- [Tabs](user-prefers-tabs.md)");
 
-    const runner = new FakeContainerRunner();
-    const credentialStore = makeFakeCredentialStore();
-    const { sm } = makeFakeSessionManager({ agentPinned: false, remoteUrl: repoUrl });
+    const { prepare } = turnFixture(tmpDir, { session: { agentPinned: false, remoteUrl: repoUrl } });
 
-    await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-      sessionId: "s1",
-      agentId: "claude",
-      enforceAccountRouting: true,
-      deps: { credentialsDir: tmpDir, credentialStore, sessionManager: sm },
-    });
+    await prepare();
 
     const sessionMemory = sessionMemoryOf(tmpDir);
     expect(fs.readFileSync(path.join(sessionMemory, "user-prefers-tabs.md"), "utf8")).toBe("tabs");
@@ -1029,16 +840,9 @@ describe("prepareSessionAgentEnvironment", () => {
 
   it("creates an empty shared memory dir on first turn even when none exists yet", async () => {
     seedClaudeSource(tmpDir);
-    const runner = new FakeContainerRunner();
-    const credentialStore = makeFakeCredentialStore();
-    const { sm } = makeFakeSessionManager({ agentPinned: false, remoteUrl: repoUrl });
+    const { prepare } = turnFixture(tmpDir, { session: { agentPinned: false, remoteUrl: repoUrl } });
 
-    await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-      sessionId: "s1",
-      agentId: "claude",
-      enforceAccountRouting: true,
-      deps: { credentialsDir: tmpDir, credentialStore, sessionManager: sm },
-    });
+    await prepare();
 
     expect(fs.existsSync(memDirOf(tmpDir, repoUrl))).toBe(true);
     expect(fs.existsSync(sessionMemoryOf(tmpDir))).toBe(true);
@@ -1046,16 +850,9 @@ describe("prepareSessionAgentEnvironment", () => {
 
   it("does NOT share memory for a session without a remote URL (memory stays ephemeral)", async () => {
     seedClaudeSource(tmpDir);
-    const runner = new FakeContainerRunner();
-    const credentialStore = makeFakeCredentialStore();
-    const { sm } = makeFakeSessionManager({ agentPinned: false, remoteUrl: "" });
+    const { prepare } = turnFixture(tmpDir, { session: { agentPinned: false, remoteUrl: "" } });
 
-    await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-      sessionId: "s1",
-      agentId: "claude",
-      enforceAccountRouting: true,
-      deps: { credentialsDir: tmpDir, credentialStore, sessionManager: sm },
-    });
+    await prepare();
 
     expect(fs.existsSync(path.join(tmpDir, "repo-memory"))).toBe(false);
     expect(fs.existsSync(sessionMemoryOf(tmpDir))).toBe(false);
@@ -1065,16 +862,9 @@ describe("prepareSessionAgentEnvironment", () => {
     fs.mkdirSync(path.join(tmpDir, ".codex"), { recursive: true });
     fs.writeFileSync(path.join(tmpDir, ".codex", "auth.json"), "{}");
 
-    const runner = new FakeContainerRunner();
-    const credentialStore = makeFakeCredentialStore();
-    const { sm } = makeFakeSessionManager({ agentPinned: false, remoteUrl: repoUrl });
+    const { prepare } = turnFixture(tmpDir, { agentId: "codex", session: { agentPinned: false, remoteUrl: repoUrl } });
 
-    await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-      sessionId: "s1",
-      agentId: "codex",
-      enforceAccountRouting: true,
-      deps: { credentialsDir: tmpDir, credentialStore, sessionManager: sm },
-    });
+    await prepare();
 
     expect(fs.existsSync(path.join(tmpDir, "repo-memory"))).toBe(false);
     expect(fs.existsSync(path.join(tmpDir, "sessions", "s1", ".claude"))).toBe(false);
@@ -1304,21 +1094,12 @@ describe("mid-turn token write-back watch wiring", () => {
       selection?: { kind: "account" | "reserved"; id: string };
     },
   ): Promise<{ runner: FakeContainerRunner; sm: SessionManager }> {
-    const runner = new FakeContainerRunner();
-    const { sm } = makeFakeSessionManager({ agentPinned: true });
-    await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-      sessionId: "s1",
-      agentId: "claude",
-      ...(opts.enforceAccountRouting ? { enforceAccountRouting: true } : {}),
-      deps: {
-        credentialsDir: tmpDir,
-        credentialStore: makeFakeCredentialStore(),
-        sessionManager: sm,
-        ...(opts.selection
-          ? { providerAccountManager: fakeAccountManager({ ok: true, route: opts.selection }) as never }
-          : {}),
-      },
+    const { runner, sm, prepare } = turnFixture(tmpDir, {
+      turn: opts.enforceAccountRouting ?? false,
+      session: { agentPinned: true },
+      manager: opts.selection && fakeAccountManager({ ok: true, route: opts.selection }),
     });
+    await prepare();
     return { runner, sm };
   }
 
