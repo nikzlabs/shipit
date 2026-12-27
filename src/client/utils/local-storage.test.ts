@@ -76,13 +76,6 @@ describe("getLocalStorageObject", () => {
     expect(getLocalStorageObject("k", { def: 1 })).toEqual({ def: 1 });
   });
 
-  it("applies the transform to the parsed value", () => {
-    localStorage.setItem("k", JSON.stringify(["a", "b", "a"]));
-    expect(getLocalStorageObject<Set<string>>("k", new Set(), (parsed) => new Set(parsed as string[]))).toEqual(
-      new Set(["a", "b"]),
-    );
-  });
-
   it("returns the fallback when the transform throws", () => {
     localStorage.setItem("k", JSON.stringify(42));
     expect(

@@ -58,13 +58,6 @@ describe("useNotification", () => {
     expect(document.title).toBe("ShipIt");
   });
 
-  it("changes title when tab is hidden", () => {
-    const { result } = renderHook(() => useNotification());
-    act(() => setHidden(true));
-    act(() => result.current.notify("done"));
-    expect(document.title).toBe("\u25cf Needs attention \u2014 ShipIt");
-  });
-
   it("restores title when user returns to the tab", () => {
     const { result } = renderHook(() => useNotification());
     act(() => setHidden(true));

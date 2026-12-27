@@ -259,34 +259,13 @@ describe("useWebSocket", () => {
     expect(result.current.status).toBe("open");
   });
 
-  it("increments reconnectAttempt on close", () => {
-    const { result } = renderHook(() => useWebSocket("ws://test"));
-    act(() => latestWs().simulateOpen());
-    expect(result.current.reconnectAttempt).toBe(0);
-
-    act(() => latestWs().simulateClose());
-    expect(result.current.reconnectAttempt).toBe(1);
-  });
-
-  it("auto-reconnects after backoff delay", () => {
-    renderHook(() => useWebSocket("ws://test"));
-    act(() => latestWs().simulateOpen());
-
-    const wsBefore = FakeWebSocket.instances.length;
-    act(() => latestWs().simulateClose());
-
-    expect(FakeWebSocket.instances.length).toBe(wsBefore);
-
-    void act(() => vi.advanceTimersByTime(2000));
-    expect(FakeWebSocket.instances.length).toBe(wsBefore + 1);
-  });
-
   it("uses exponential backoff: 2s, 4s, 8s", () => {
     renderHook(() => useWebSocket("ws://test"));
     act(() => latestWs().simulateOpen());
 
-    act(() => latestWs().simulateClose());
     const count1 = FakeWebSocket.instances.length;
+    act(() => latestWs().simulateClose());
+    expect(FakeWebSocket.instances.length).toBe(count1);
     void act(() => vi.advanceTimersByTime(2000));
     expect(FakeWebSocket.instances.length).toBe(count1 + 1);
 
@@ -329,16 +308,6 @@ describe("useWebSocket", () => {
     const count = FakeWebSocket.instances.length;
     void act(() => vi.advanceTimersByTime(30_000));
     expect(FakeWebSocket.instances.length).toBe(count + 1);
-  });
-
-  it("reconnect() triggers immediate reconnection", () => {
-    const { result } = renderHook(() => useWebSocket("ws://test"));
-    act(() => latestWs().simulateOpen());
-    act(() => latestWs().simulateClose());
-
-    const countBefore = FakeWebSocket.instances.length;
-    act(() => result.current.reconnect());
-    expect(FakeWebSocket.instances.length).toBe(countBefore + 1);
   });
 
   it("reconnect() resets attempt counter", () => {

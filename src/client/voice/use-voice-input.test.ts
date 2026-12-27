@@ -228,13 +228,15 @@ describe("useVoiceInput", () => {
   });
 
   it("does not offer a transcription retry when capture never started (mic permission)", async () => {
-    startCaptureImpl = () => Promise.reject(new MicPermissionError("denied"));
+    startCaptureImpl = () =>
+      Promise.reject(new MicPermissionError("Microphone access denied — enable it"));
     const { result } = renderHook(() => useVoiceInput({ enabled: true }));
 
     act(() => { result.current.startRecording(); });
     await flushMicrotasks();
 
     expect(result.current.state).toBe("error");
+    expect(result.current.errorMessage).toMatch(/denied/i);
     expect(result.current.canRetryTranscription).toBe(false);
 
     act(() => { result.current.retryTranscription(); });
@@ -556,17 +558,5 @@ describe("useVoiceInput", () => {
       await grant();
       expect(result.current.state).toBe("recording");
     });
-  });
-
-  it("surfaces a MicPermissionError message when capture fails to start", async () => {
-    startCaptureImpl = () =>
-      Promise.reject(new MicPermissionError("Microphone access denied — enable it"));
-    const { result } = renderHook(() => useVoiceInput({ enabled: true }));
-
-    act(() => { result.current.startRecording(); });
-    await flushMicrotasks();
-
-    expect(result.current.state).toBe("error");
-    expect(result.current.errorMessage).toMatch(/denied/i);
   });
 });

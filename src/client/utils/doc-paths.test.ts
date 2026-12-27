@@ -106,10 +106,6 @@ describe("siblingTabLabel", () => {
     expect(siblingTabLabel("docs/x/plan.md")).toBe("Plan");
   });
 
-  it("capitalizes checklist", () => {
-    expect(siblingTabLabel("docs/x/checklist.md")).toBe("Checklist");
-  });
-
   it("capitalizes arbitrary stems", () => {
     expect(siblingTabLabel("docs/x/competitors.md")).toBe("Competitors");
   });
