@@ -1,4 +1,5 @@
 import type { GitManager } from "../../shared/git.js";
+import { getErrorMessage } from "../validation.js";
 import type { GitHubAuthManager } from "../github-auth.js";
 import type { FileDiff } from "../../shared/types.js";
 import { createLfsBlobResolver, parseLfsPointer, type LfsBlobResolver } from "../git-lfs-blob.js";
@@ -377,6 +378,11 @@ export function classifyPushFailure(err: unknown): PushFailureClass {
     if (pattern.test(msg)) return cls;
   }
   return "unknown";
+}
+
+/** GitHub's own refusal text: "workflow" alone also matches a repository, branch or file name. */
+export function isWorkflowScopeRefusal(err: unknown): boolean {
+  return /refusing to allow an? .+ to create or update .*workflow/i.test(getErrorMessage(err));
 }
 
 export function isNonFastForwardError(err: unknown): boolean {

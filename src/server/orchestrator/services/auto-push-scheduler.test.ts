@@ -25,6 +25,7 @@ function fakeGit(overrides: Partial<Record<keyof GitManager, unknown>> = {}): Gi
     mergeBase: vi.fn(async () => "abc1234"),
     commitSubjects: vi.fn(async () => []),
     branchHasContained: vi.fn(async () => true),
+    remoteBranchMadeElsewhere: vi.fn(async () => false),
     ...overrides,
   } as unknown as GitManager;
 }
@@ -66,6 +67,7 @@ function makeDeps(overrides: Partial<AutoPushDeps> = {}): TestDeps {
     broadcastLog: vi.fn(),
     chatHistory: { append: vi.fn((_sessionId: string, m: AppendedRow) => { appended.push(m); }) },
     sessionManager: {
+      get: () => ({ branch: "shipit/feature" }),
       appendPendingAgentNotice: vi.fn((_sessionId: string, notice: string) => { agentNotices.push(notice); }),
     },
     notifyAutoPush: vi.fn(),
@@ -230,6 +232,34 @@ describe("auto-push scheduler — the push does not depend on a runner", () => {
     expect(opsSafe[0]).toMatch(/^Auto-push failed \([a-z-]+\)\. /);
     expect(opsSafe[0]).not.toContain("/workspace/secret");
     expect(lines.some((t) => t.startsWith("Git said: ") && t.includes("/workspace/secret"))).toBe(true);
+  });
+
+  it.each([
+    ["the repository URL", "fatal: unable to access 'https://github.com/acme/workflow-engine.git/': Could not resolve host: github.com"],
+    ["the branch", " ! [remote rejected] shipit/fix-workflow -> shipit/fix-workflow (pre-receive hook declined)"],
+  ])("reports git's own error when only %s contains 'workflow'", async (_where, message) => {
+    const deps = makeDeps();
+    createAutoPushScheduler(deps).schedule(fakeGit({ push: vi.fn(async () => { throw new Error(message); }) }), "s1");
+
+    await fireDebounce();
+
+    const lines = deps.broadcastLog.mock.calls.map((c) => c[2] as string);
+    expect(lines).toContain(`Git said: ${message}`);
+    expect(lines.join("\n")).not.toContain("scope");
+  });
+
+  it.each([
+    "refusing to allow an OAuth App to create or update workflow `.github/workflows/ci.yml` without `workflow` scope",
+    "refusing to allow a Personal Access Token to create or update workflow `.github/workflows/ci.yml` without `workflow` scope",
+    "refusing to allow an integration to create or update .github/workflows/ci.yml",
+  ])("names the missing token scope when GitHub says: %s", async (refusal) => {
+    const deps = makeDeps();
+    const message = ` ! [remote rejected] f -> f (${refusal})`;
+    createAutoPushScheduler(deps).schedule(fakeGit({ push: vi.fn(async () => { throw new Error(message); }) }), "s1");
+
+    await fireDebounce();
+
+    expect(deps.broadcastLog.mock.calls.map((c) => c[2] as string).join("\n")).toContain("needs the `workflow` scope");
   });
 
   it("re-arming replaces the pending push rather than stacking a second one", async () => {
@@ -608,6 +638,24 @@ describe("auto-push scheduler — a push that cannot happen is never silent", ()
     const warned = warn.mock.calls.flat().join(" ");
     expect(warned).toContain("s1");
     expect(warned).toContain("diverged");
+  });
+
+  it("tells the user once, in chat, that a shared branch was not pushed", async () => {
+    const deps = makeDeps();
+    const git = fakeGit({
+      getCurrentBranch: vi.fn(async () => "stable"),
+      getDefaultBranch: vi.fn(async () => "main"),
+      remoteBranchMadeElsewhere: vi.fn(async () => true),
+      isAncestor: vi.fn(async () => false),
+    });
+    const scheduler = createAutoPushScheduler(deps);
+    scheduler.schedule(git, "s1");
+    await fireDebounce();
+    scheduler.schedule(git, "s1");
+    await fireDebounce();
+
+    expect(git.push).not.toHaveBeenCalled();
+    expect(appendedNotices(deps)).toEqual([expect.stringContaining("`stable`")]);
   });
 
   it("names WHICH condition made pushToOrigin skip — no origin, or no branch", async () => {

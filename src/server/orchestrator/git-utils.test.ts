@@ -438,7 +438,7 @@ describe("pushToOrigin", () => {
     commitFile(workDir, "a.txt", "a\n", "a");
 
     const skips: PushSkip[] = [];
-    const branch = await pushToOrigin(new GitManager(workDir), (s) => skips.push(s));
+    const branch = await pushToOrigin(new GitManager(workDir), "shipit/work", (s) => skips.push(s));
 
     expect(branch).toBe("shipit/work");
     expect(skips).toEqual([]);
@@ -463,11 +463,56 @@ describe("pushToOrigin", () => {
     commitFile(fresh, "README.md", "# new project\n", "initial");
 
     const skips: PushSkip[] = [];
-    const branch = await pushToOrigin(new GitManager(fresh), (s) => skips.push(s));
+    const branch = await pushToOrigin(new GitManager(fresh), undefined, (s) => skips.push(s));
 
     expect(skips).toEqual([]);
     expect(branch).toBe("main");
     expect(git(emptyRemote, "rev-parse refs/heads/main")).toBe(git(fresh, "rev-parse HEAD"));
+  });
+
+  describe("on a branch that the remote already had", () => {
+    beforeEach(() => {
+      git(remoteDir, "branch stable main");
+      git(workDir, "fetch -q origin");
+      git(workDir, "checkout -q stable");
+      commitFile(workDir, "a.txt", "a\n", "a");
+    });
+
+    it("refuses it, reports it, and leaves the remote where it was", async () => {
+      const skips: PushSkip[] = [];
+      const branch = await pushToOrigin(new GitManager(workDir), "shipit/work", (s) => skips.push(s));
+
+      expect(branch).toBeNull();
+      expect(skips).toEqual([{ reason: "shared-branch", message: expect.stringContaining("`stable`") }]);
+      expect(git(remoteDir, "rev-parse refs/heads/stable")).toBe(git(remoteDir, "rev-parse refs/heads/main"));
+    });
+
+    it("does not restore commits that were removed from it since the last fetch", async () => {
+      git(workDir, "push -q origin stable");
+      git(workDir, "update-ref -d refs/remotes/origin/stable");
+      git(workDir, "fetch -q origin");
+      git(remoteDir, "branch -f stable main");
+
+      const skips: PushSkip[] = [];
+      expect(await pushToOrigin(new GitManager(workDir), "shipit/work", (s) => skips.push(s))).toBeNull();
+
+      expect(skips).toHaveLength(1);
+      expect(git(remoteDir, "rev-parse refs/heads/stable")).toBe(git(remoteDir, "rev-parse refs/heads/main"));
+    });
+
+    it("pushes it when it is recorded as the session's own", async () => {
+      expect(await pushToOrigin(new GitManager(workDir), "stable")).toBe("stable");
+      expect(git(remoteDir, "rev-parse refs/heads/stable")).toBe(git(workDir, "rev-parse HEAD"));
+    });
+  });
+
+  it("keeps pushing a branch this checkout published, although another one is recorded", async () => {
+    git(workDir, "checkout -q -b by-hand");
+    commitFile(workDir, "a.txt", "a\n", "a");
+    expect(await pushToOrigin(new GitManager(workDir), "shipit/work")).toBe("by-hand");
+    commitFile(workDir, "b.txt", "b\n", "b");
+    expect(await pushToOrigin(new GitManager(workDir), "shipit/work")).toBe("by-hand");
+    expect(git(remoteDir, "rev-parse refs/heads/by-hand")).toBe(git(workDir, "rev-parse HEAD"));
   });
 
   it("refuses the default branch, reports it, and leaves the remote where it was", async () => {
@@ -475,7 +520,7 @@ describe("pushToOrigin", () => {
     commitFile(workDir, "a.txt", "a\n", "a");
 
     const skips: PushSkip[] = [];
-    const branch = await pushToOrigin(new GitManager(workDir), (s) => skips.push(s));
+    const branch = await pushToOrigin(new GitManager(workDir), "shipit/work", (s) => skips.push(s));
 
     expect(branch).toBeNull();
     expect(skips).toHaveLength(1);

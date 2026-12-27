@@ -1,6 +1,6 @@
 import type { BranchSyncStatus } from "../../shared/types/github-types.js";
 import { getErrorMessage } from "../validation.js";
-import { findSharedBranchRefusal } from "./push-target-guard.js";
+import { findUnownedPushRefusal } from "./push-target-guard.js";
 
 export interface BranchSyncGit {
   currentBranchOrNull(): Promise<string | null>;
@@ -8,6 +8,8 @@ export interface BranchSyncGit {
   fetchBranch(remote: string, branch: string): Promise<void>;
   push(remote?: string, branch?: string): Promise<string>;
   getDefaultBranch(): Promise<string>;
+  remoteBranchMadeElsewhere(branch: string): Promise<boolean>;
+  isAncestor(ancestor: string, descendant: string): Promise<boolean>;
 }
 
 export function classifyBranchSync(counts: { ahead: number; behind: number }): BranchSyncStatus {
@@ -65,6 +67,8 @@ export type MergeSyncVerdict =
 
 export async function guardMergeSync(
   git: BranchSyncGit,
+  /** The branch recorded for the session. */
+  sessionBranch?: string,
   remote = "origin",
 ): Promise<MergeSyncVerdict> {
   // Match the merge route's current branch, which may differ from the PR card.
@@ -92,12 +96,11 @@ export async function guardMergeSync(
 
   // `pushed: false` leaves any armed auto-push in place on purpose — it refuses the
   // same branch for the same reason, so nothing publishes it by another route
-  // (docs/312-base-branch-push-protection req 7).
-  const refusal = await findSharedBranchRefusal(git, branch, undefined, { requireVerifiedDefault: true });
-  if (refusal) return { action: "hold", pushed: false, message: refusal.message };
-
+  // (docs/312-base-branch-push-protection reqs 7 and 10).
   const commits = `${sync.ahead} commit${sync.ahead === 1 ? "" : "s"}`;
   try {
+    const refusal = await findUnownedPushRefusal(git, branch, sessionBranch);
+    if (refusal) return { action: "hold", pushed: false, message: refusal };
     await git.push(remote, branch);
   } catch (err) {
     return {

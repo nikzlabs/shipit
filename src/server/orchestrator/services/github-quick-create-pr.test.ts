@@ -14,6 +14,7 @@ function makeGit(over: Partial<Record<keyof GitManager, unknown>> = {}): GitMana
     push: vi.fn(async () => "pushed"),
     forcePush: vi.fn(async () => "force pushed"),
     remoteBranchMadeElsewhere: vi.fn(async () => false),
+    isAncestor: vi.fn(async () => false),
     listRemoteBranches: vi.fn(async () => ["main", "release/v2"]),
     getDefaultBranch: vi.fn(async () => "main"),
     fetchBranch: vi.fn(async () => {}),
@@ -60,17 +61,26 @@ describe("quickCreatePr (docs/202 re-arm overrides)", () => {
     expect(result.number).toBe(99);
   });
 
-  it("does not force-push a branch that the remote had before the session", async () => {
+  it("does not push new commits to a branch that the remote had before the session", async () => {
     const git = makeGit({ remoteBranchMadeElsewhere: vi.fn(async () => true) });
 
-    await quickCreatePr(
+    await expect(quickCreatePr(
       git, makeGitHub(), chatHistory, generateText,
       "s1", "Title", "/ws/s1", REMOTE,
       { baseBranch: "release/v2", forceWithLease: true, sessionBranch: "shipit/own" },
-    );
+    )).rejects.toMatchObject({ statusCode: 409 });
 
-    expect(git.push).toHaveBeenCalledWith("origin", "shipit/x");
+    expect(git.push).not.toHaveBeenCalled();
     expect(git.forcePush).not.toHaveBeenCalled();
+  });
+
+  it("does not blame the token scope when only the repository URL contains 'workflow'", async () => {
+    const git = makeGit({
+      push: vi.fn(async () => { throw new Error("remote: Repository not found.\nfatal: repository 'https://github.com/acme/workflow-engine.git/' not found"); }),
+    });
+
+    await expect(quickCreatePr(git, makeGitHub(), chatHistory, generateText, "s1", "Title", "/ws/s1", REMOTE))
+      .rejects.toMatchObject({ statusCode: 500, message: expect.stringContaining("Repository not found") });
   });
 
   it("uses a plain push + auto-detected base for a normal (non-re-armed) create", async () => {

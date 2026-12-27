@@ -112,7 +112,7 @@ async function checkoutIsReplaceable(
   }
   try {
     const durability = await withTimeout(
-      ensureCheckoutDurable(createGitManager(dir), "Auto-commit before restoring the session"),
+      ensureCheckoutDurable(createGitManager(dir), "Auto-commit before restoring the session", session.branch),
       DURABILITY_TIMEOUT_MS,
     );
     if (durability.state === "durable") return true;
@@ -647,7 +647,7 @@ async function retainOrReclaimCheckout(
   let durability: CheckoutDurability;
   try {
     durability = await withTimeout(
-      ensureCheckoutDurable(createGitManager(dir), "Auto-commit before archiving"),
+      ensureCheckoutDurable(createGitManager(dir), "Auto-commit before archiving", session.branch),
       DURABILITY_TIMEOUT_MS,
     );
   } catch (err) {

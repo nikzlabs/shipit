@@ -12,6 +12,7 @@ function fakeGit(overrides: Partial<Record<keyof GitManager, unknown>>): GitMana
     addRemote: vi.fn(async () => {}),
     push: vi.fn(async () => {}),
     forcePush: vi.fn(async () => {}),
+    remoteBranchMadeElsewhere: vi.fn(async () => false),
     diffStatVsBranch: vi.fn(async () => ({ insertions: 1, deletions: 0 })),
     advancedBeyondMergedBase: vi.fn(async () => false),
     mergedBaseProgress: vi.fn(async () => "base-not-contained" as const),

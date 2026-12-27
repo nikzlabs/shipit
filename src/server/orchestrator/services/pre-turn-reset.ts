@@ -145,6 +145,7 @@ export async function computeResetBlocker(
   session: SessionInfo | undefined,
   prStatus: PrStatusSummary | null,
   git: GitManager,
+  branch?: string,
 ): Promise<ResetSkip | null> {
   if (!session || (!session.mergedAt && !session.previousMergedPr)) {
     return { clause: "not-merged", detail: "this session has no merged pull request" };
@@ -157,7 +158,7 @@ export async function computeResetBlocker(
     };
   }
 
-  const precondition = await checkResetPreconditions(session, git);
+  const precondition = await checkResetPreconditions(session, git, branch);
   if (precondition) return precondition;
 
   // Ancestry proves no commits would be lost, even without a stored merge anchor.
@@ -347,6 +348,13 @@ function buildMergeTimeSkipNotice(skip: ResetSkip, prNumber?: number, base?: str
   );
 }
 
+/** The reset moves whatever is checked out, and a terminal can change that during the checks. */
+async function assertStillCheckedOut(git: GitManager, branch: string): Promise<void> {
+  if ((await git.currentBranchOrNull()) !== branch) {
+    throw new Error(`'${branch}' is no longer checked out; another checkout happened while the reset was running`);
+  }
+}
+
 export async function autoResetMergedBranchOnContinue(
   deps: PreTurnResetDeps,
   sessionId: string,
@@ -393,7 +401,9 @@ export async function autoResetMergedBranchOnContinue(
     // Fetch writes .git and yields; hand back ownership and recheck before resetting.
     mutatedWorkspace = true;
     await git.fetch("origin");
-    const blockerAfterFetch = await computeResetBlocker(session, prStatus, git);
+    // The push below names this branch: a terminal can check out another one after the check.
+    const branch = (await git.currentBranchOrNull()) ?? "";
+    const blockerAfterFetch = await computeResetBlocker(session, prStatus, git, branch);
     if (blockerAfterFetch) return skipped(sessionId, session, prStatus, blockerAfterFetch);
 
     // Also skips remote repair: an earlier failed push can leave the remote diverged.
@@ -404,8 +414,7 @@ export async function autoResetMergedBranchOnContinue(
       return NOT_MOVED;
     }
 
-    // Read before the reset: a terminal can check out another branch before the push.
-    const branch = (await git.currentBranchOrNull()) ?? undefined;
+    await assertStillCheckedOut(git, branch);
     const { from, to } = await git.resetHardToRemoteBase(base);
     due = null;
 
@@ -607,17 +616,13 @@ export interface ExplicitResetOutcome {
 }
 
 // Force never bypasses these checks; uncommitted edits have no reflog recovery.
+// Pass the branch that a later push will name, so that the push cannot reach an unchecked one.
 export async function checkResetPreconditions(
   session: SessionInfo,
   git: GitManager,
+  checkedOut?: string,
 ): Promise<(ResetSkip & { clause: ResetPreconditionClause }) | null> {
-  if (!(await git.isClean())) {
-    const why =
-      "the working tree has uncommitted changes, and a hard reset would discard them "
-      + "permanently (uncommitted edits have no reflog entry)";
-    return { clause: "dirty-tree", detail: `${why}${await formatDirtyPaths(git)}` };
-  }
-  const branch = await git.currentBranchOrNull();
+  const branch = checkedOut ?? await git.currentBranchOrNull();
   if (!branch) {
     return { clause: "detached-head", detail: "HEAD is detached, so a reset would not move the session branch" };
   }
@@ -654,6 +659,13 @@ export async function checkResetPreconditions(
       clause: "sequencer-in-progress",
       detail: "a merge / cherry-pick / revert is in progress and a reset would clobber its recovery state",
     };
+  }
+  // Last: the ownership check above can wait on the remote, and an edit made meanwhile must count.
+  if (!(await git.isClean())) {
+    const why =
+      "the working tree has uncommitted changes, and a hard reset would discard them "
+      + "permanently (uncommitted edits have no reflog entry)";
+    return { clause: "dirty-tree", detail: `${why}${await formatDirtyPaths(git)}` };
   }
   return null;
 }
@@ -707,10 +719,13 @@ async function healRemoteAfterEarlierReset(
   git: GitManager,
   base: string,
   head: string,
+  branch: string,
   forced: boolean,
 ): Promise<string | null> {
-  const branch = await git.currentBranchOrNull();
-  if (!branch) return null;
+  if ((await git.getRefHash(`refs/heads/${branch}`)) !== head) {
+    return `The checkout changed while ShipIt compared '${branch}' with origin/${base}, so nothing was pushed. `
+      + "Run `shipit branch reset-to-base` again.";
+  }
   const remote = await git.getRefHash(`origin/${branch}`);
   if (!remote || remote === head) return null;
   const anchor = session.mergedHeadSha ?? session.previousMergedPr?.mergedHeadSha;
@@ -771,19 +786,23 @@ export async function resetBranchToBaseExplicit(
     }
 
     await git.fetch("origin");
+    // The pushes below name this branch: a terminal can check out another one after the check.
+    const branch = (await git.currentBranchOrNull()) ?? "";
 
     // Check before the merge anchor: a completed reset already moved HEAD off that anchor.
     const head = await git.getHeadHash();
     const baseTip = await git.getRefHash(`origin/${base}`);
     if (head && baseTip && head === baseTip) {
-      const healFailure = await healRemoteAfterEarlierReset(session, git, base, head, Boolean(force));
+      const unsafeNow = await checkResetPreconditions(session, git, branch);
+      if (unsafeNow) return refuse(sessionId, unsafeNow.clause, buildExplicitRefusal(unsafeNow));
+      const healFailure = await healRemoteAfterEarlierReset(session, git, base, head, branch, Boolean(force));
       if (healFailure) return refuse(sessionId, "remote-heal-failed", healFailure);
       return { outcome: "already-at-base", base, ...(head ? { toSha: head } : {}) };
     }
 
     // Recheck after fetch even with force: the tree may have changed while awaiting it.
     if (force) {
-      const unsafeNow = await checkResetPreconditions(session, git);
+      const unsafeNow = await checkResetPreconditions(session, git, branch);
       if (unsafeNow) return refuse(sessionId, unsafeNow.clause, buildExplicitRefusal(unsafeNow));
       console.warn(
         `[branch-reset] FORCED reset for ${sessionId} onto origin/${base} — `
@@ -792,12 +811,11 @@ export async function resetBranchToBaseExplicit(
         + `. Reason: ${force.reason}`,
       );
     } else {
-      const blocker = await computeResetBlocker(session, prStatus, git);
+      const blocker = await computeResetBlocker(session, prStatus, git, branch);
       if (blocker) return refuse(sessionId, blocker.clause, buildExplicitRefusal(blocker));
     }
 
-    // Read before the reset: a terminal can check out another branch before the push.
-    const branch = (await git.currentBranchOrNull()) ?? undefined;
+    await assertStillCheckedOut(git, branch);
     const { from, to } = await git.resetHardToRemoteBase(base);
     moved = { base, fromSha: from, toSha: to };
 

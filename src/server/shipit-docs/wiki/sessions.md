@@ -318,7 +318,9 @@ Two consequences to state plainly when they come up.
 pushed.** ShipIt commits after every turn and then pushes — but the push is
 conditional, and it is worth knowing on which conditions. With **GitHub not
 connected** nothing is pushed at all; the commit stays in the session's local
-history. A push that **fails** leaves the commit there too. In both cases the
+history. A push that **fails** leaves the commit there too, and so does a checkout
+on **a branch that is not the session's own**, such as `stable` or a colleague's
+branch: ShipIt does not push new commits there by itself. In each case the
 work is intact and the session will say so, but it exists on one host only, and
 "it's on GitHub" would be the wrong reassurance to give.
 

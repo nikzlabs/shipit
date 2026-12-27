@@ -5,7 +5,7 @@ import type { LogSource } from "../../shared/types.js";
 import type { PersistedMessage } from "../chat-history.js";
 import type { SessionRunnerInterface } from "../session-runner.js";
 import { pushToOrigin, isGitAuthError } from "../git-utils.js";
-import { classifyPushFailure, isNonFastForwardError, isRewriteWindowPushFailure } from "./git.js";
+import { classifyPushFailure, isNonFastForwardError, isRewriteWindowPushFailure, isWorkflowScopeRefusal } from "./git.js";
 import {
   baseRebaseIsSafe,
   DIVERGED_PUSH_AGENT_NOTICE,
@@ -30,7 +30,10 @@ export interface AutoPushDeps {
   broadcastLog: (sessionId: string, source: LogSource, text: string) => void;
   chatHistory: { append(sessionId: string, message: PersistedMessage): unknown };
   /** The transcript notice reaches only the user; the agent reads its copy at the head of the next turn. */
-  sessionManager: { appendPendingAgentNotice(sessionId: string, notice: string): void };
+  sessionManager: {
+    appendPendingAgentNotice(sessionId: string, notice: string): void;
+    get(sessionId: string): { branch?: string | undefined } | undefined;
+  };
   notifyAutoPush?: ((sessionId: string) => void) | undefined;
   destructiveGitGuarded?: ((sessionId: string) => boolean) | undefined;
 }
@@ -85,6 +88,7 @@ export function createAutoPushScheduler(deps: AutoPushDeps): AutoPushScheduler {
   // Deduplicate until a successful push. Restart permits another notice.
   const notifiedDiverged = new Set<string>();
   const notifiedLfsUpload = new Set<string>();
+  const notifiedSharedBranch = new Map<string, string>();
   // Unrelated push failures retain the count, reducing the next rewrite's budget.
   const deferrals = new Map<string, number>();
 
@@ -155,6 +159,27 @@ export function createAutoPushScheduler(deps: AutoPushDeps): AutoPushScheduler {
     }
   };
 
+  const tellSharedBranch = (sessionId: string, message: string): void => {
+    if (notifiedSharedBranch.get(sessionId) === message) return;
+    const runner = deps.getRunner(sessionId);
+    try {
+      emitNoticePostTurn(
+        // Emission precedes persistence; contain transport errors so the row still lands.
+        (m) => {
+          try {
+            runner?.emitMessage(m);
+          } catch (emitErr) {
+            console.error(`[auto-push] ${sessionId}: could not emit the shared-branch notice:`, emitErr);
+          }
+        },
+        deps.chatHistory, sessionId, message, "warn",
+      );
+      notifiedSharedBranch.set(sessionId, message);
+    } catch (err) {
+      console.error(`[auto-push] ${sessionId}: shared-branch notice failed:`, err);
+    }
+  };
+
   const releaseHold = ({ runner, lease }: Pick<ArmedPush, "runner" | "lease">): void => {
     runner?.endPostTurnWork(lease);
   };
@@ -174,6 +199,7 @@ export function createAutoPushScheduler(deps: AutoPushDeps): AutoPushScheduler {
     clearTimer(sessionId);
     notifiedDiverged.delete(sessionId);
     notifiedLfsUpload.delete(sessionId);
+    notifiedSharedBranch.delete(sessionId);
     deferrals.delete(sessionId);
   };
 
@@ -209,7 +235,10 @@ export function createAutoPushScheduler(deps: AutoPushDeps): AutoPushScheduler {
       arm(git, sessionId, deps.debounceMs);
     },
     cancel,
-    branchPublished: (sessionId) => { notifiedDiverged.delete(sessionId); },
+    branchPublished: (sessionId) => {
+      notifiedDiverged.delete(sessionId);
+      notifiedSharedBranch.delete(sessionId);
+    },
     cancelAll(): void {
       for (const sessionId of [...timers.keys()]) {
         // Shutdown drops unreplaced pushes; report each commit left local.
@@ -221,6 +250,7 @@ export function createAutoPushScheduler(deps: AutoPushDeps): AutoPushScheduler {
       }
       notifiedDiverged.clear();
       notifiedLfsUpload.clear();
+      notifiedSharedBranch.clear();
       deferrals.clear();
     },
     pending(sessionId: string): boolean {
@@ -274,12 +304,14 @@ export function createAutoPushScheduler(deps: AutoPushDeps): AutoPushScheduler {
     const pending = await countPendingCommits(git, sessionId);
     const startedAt = Date.now();
     try {
-      const branch = await pushToOrigin(git, (skip) => {
+      const branch = await pushToOrigin(git, deps.sessionManager.get(sessionId)?.branch, (skip) => {
         report(sessionId, skip.message);
+        if (skip.reason === "shared-branch") tellSharedBranch(sessionId, skip.message);
       });
       if (!branch) return;
       notifiedDiverged.delete(sessionId);
       notifiedLfsUpload.delete(sessionId);
+      notifiedSharedBranch.delete(sessionId);
       deferrals.delete(sessionId);
       const outcome = pending === null
         ? "the commit count could not be measured."
@@ -439,7 +471,7 @@ export function createAutoPushScheduler(deps: AutoPushDeps): AutoPushScheduler {
         reportGitText(sessionId, errMsg);
         return;
       }
-      if (errMsg.includes("workflow")) {
+      if (isWorkflowScopeRefusal(err)) {
         report(
           sessionId,
           "Auto-push failed: your GitHub token needs the `workflow` scope to push changes to GitHub Actions workflow files. Update your token at https://github.com/settings/tokens.",

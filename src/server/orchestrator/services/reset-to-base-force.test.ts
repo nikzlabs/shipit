@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { resetBranchToBaseExplicit } from "./pre-turn-reset.js";
+import { autoResetMergedBranchOnContinue, resetBranchToBaseExplicit } from "./pre-turn-reset.js";
 import { GitManager } from "../../shared/git.js";
 import type { SessionInfo } from "../../shared/types.js";
 import type { PrStatusSummary } from "../../shared/types/github-types.js";
@@ -264,6 +264,117 @@ describe("reset-to-base --force on a squash-merged, cherry-picked branch", () =>
       expect(outcome.outcome).toBe("reset");
       expect(outcome.forced).toBeUndefined();
       expect(inSession("rev-parse", "HEAD")).toBe(inSession("rev-parse", "origin/main"));
+    });
+  });
+
+  describe("when another branch is checked out while the reset runs", () => {
+    let theirs: string;
+
+    beforeEach(() => {
+      inSession("checkout", "-q", "-b", "other", "origin/main");
+      inSession("commit", "-q", "--allow-empty", "-m", "their work");
+      theirs = inSession("rev-parse", "HEAD");
+      inSession("push", "-q", "origin", "other");
+      inSession("reset", "-q", "--hard", "origin/main");
+      inSession("checkout", "-q", BRANCH);
+    });
+
+    const remoteOther = () =>
+      execFileSync("git", ["rev-parse", "refs/heads/other"], { cwd: remoteDir, encoding: "utf8" }).trim();
+
+    const depsSwitchingAfter = (step: "fetch" | "check" | "none") => ({
+      ...makeDeps(makeSession()),
+      getAutoResetMergedBranch: () => true,
+      createGitManager: (dir: string) => {
+        const git = new GitManager(dir);
+        const fetch = git.fetch.bind(git);
+        const lastCheck = git.isMergeOrSequencerInProgress.bind(git);
+        git.fetch = async (remote?: string) => {
+          await fetch(remote);
+          if (step === "fetch") inSession("checkout", "-q", "other");
+          else if (step === "check") {
+            git.isMergeOrSequencerInProgress = async () => {
+              const result = await lastCheck();
+              inSession("checkout", "-q", "other");
+              return result;
+            };
+          }
+        };
+        return git;
+      },
+    });
+
+    it("refuses a forced reset that finds the other branch at the base, and leaves its remote alone", async () => {
+      const outcome = await resetBranchToBaseExplicit(depsSwitchingAfter("fetch"), "s1", sessionDir, {
+        force: { reason: "recovering a stranded branch" },
+      });
+
+      expect(remoteOther()).toBe(theirs);
+      expect(outcome).toMatchObject({ outcome: "refused", reason: expect.stringContaining("'other'") });
+    });
+
+    it("keeps an edit made while the remote is asked whose branch this is", async () => {
+      const file = path.join(sessionDir, "feature.ts");
+      const session = makeSession();
+      delete session.branch;
+      const deps = { ...makeDeps(session), createGitManager: (dir: string) => {
+        const git = new GitManager(dir);
+        const ask = git.remoteBranchMadeElsewhere.bind(git);
+        let asked = 0;
+        git.remoteBranchMadeElsewhere = async (...args) => {
+          const answer = await ask(...args);
+          if (++asked === 2) fs.writeFileSync(file, "an edit made meanwhile\n");
+          return answer;
+        };
+        return git;
+      } };
+
+      const outcome = await resetBranchToBaseExplicit(deps, "s1", sessionDir);
+
+      expect(fs.readFileSync(file, "utf8")).toBe("an edit made meanwhile\n");
+      expect(outcome).toMatchObject({ outcome: "refused", reason: expect.stringContaining("uncommitted changes") });
+    });
+
+    it("does not publish the session branch when the commit at the base belongs to the other branch", async () => {
+      const deps = depsSwitchingAfter("none");
+      const createGitManager = (dir: string) => {
+        const git = deps.createGitManager(dir);
+        const head = git.getHeadHash.bind(git);
+        git.getHeadHash = async () => {
+          inSession("checkout", "-q", "other");
+          const sha = await head();
+          inSession("checkout", "-q", BRANCH);
+          return sha;
+        };
+        return git;
+      };
+      inSession("commit", "-q", "--allow-empty", "-m", "unshipped");
+
+      const outcome = await resetBranchToBaseExplicit({ ...deps, createGitManager }, "s1", sessionDir);
+
+      expect(outcome.outcome).toBe("refused");
+      expect(execFileSync("git", ["rev-parse", `refs/heads/${BRANCH}`], { cwd: remoteDir, encoding: "utf8" }).trim())
+        .toBe(mergedHeadSha);
+    });
+
+    it.each([
+      ["a forced reset", (deps: ReturnType<typeof depsSwitchingAfter>) =>
+        resetBranchToBaseExplicit(deps, "s1", sessionDir, { force: { reason: "recovering a stranded branch" } })],
+      ["a plain reset", (deps: ReturnType<typeof depsSwitchingAfter>) =>
+        resetBranchToBaseExplicit(deps, "s1", sessionDir)],
+      ["the automatic reset", (deps: ReturnType<typeof depsSwitchingAfter>) =>
+        autoResetMergedBranchOnContinue(deps, "s1", sessionDir)],
+    ])("%s pushes only the branch that passed the check", async (_name, reset) => {
+      inSession("branch", "-q", "-f", "other", "origin/main~1");
+
+      const before = inSession("rev-parse", "other", BRANCH);
+
+      const outcome = await reset(depsSwitchingAfter("check"));
+
+      expect(remoteOther()).toBe(theirs);
+      expect(inSession("rev-parse", "other", BRANCH)).toBe(before);
+      expect(outcome).not.toMatchObject({ outcome: "reset" });
+      expect(outcome).not.toMatchObject({ moved: true });
     });
   });
 

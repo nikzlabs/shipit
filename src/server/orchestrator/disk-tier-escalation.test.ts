@@ -696,6 +696,7 @@ describe("escalateDiskTiers", () => {
       getRefHash: () => Promise.resolve("abc"),
       isAncestor: () => Promise.resolve(true),
       push: () => Promise.resolve(""),
+      publishedBranchesWithLocalCommits: () => Promise.resolve([]),
     } as unknown as GitManager;
 
     const { registry } = fakeRegistry();

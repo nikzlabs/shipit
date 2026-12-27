@@ -11,6 +11,18 @@ describe("formatCommitHookNotice", () => {
     }
   });
 
+  it("does not say the hooks were skipped when the commit was made with them", () => {
+    const notice = formatCommitHookNotice({ kind: "timeout", output: "", commit: "hooked" });
+    expect(notice).toContain("work is committed");
+    expect(notice).not.toContain("without hooks");
+  });
+
+  it("does not say the work was committed when a likely secret stopped the commit", () => {
+    const notice = formatCommitHookNotice({ kind: "failed", output: "", commit: "none" });
+    expect(notice).toContain("not committed");
+    expect(notice).not.toContain("committed anyway");
+  });
+
   it("quotes what the hook printed", () => {
     const notice = formatCommitHookNotice({ kind: "failed", output: "lint: 3 problems" });
     expect(notice).toContain("lint: 3 problems");

@@ -107,9 +107,10 @@ export async function emitPrLifecycleAfterCommit(args: {
           session.title ?? "",
           sessionDir,
           session.remoteUrl,
-          previousMergedPr
-            ? { baseBranch: previousMergedPr.baseBranch, forceWithLease: true, sessionBranch: session.branch }
-            : undefined,
+          {
+            sessionBranch: session.branch,
+            ...(previousMergedPr ? { baseBranch: previousMergedPr.baseBranch, forceWithLease: true } : {}),
+          },
         );
         recordWitnessedPrCreate(deps.sessionManager, sessionId, result);
         if (session.remoteUrl) {

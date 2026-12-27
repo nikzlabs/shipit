@@ -141,7 +141,7 @@ describe("a hook cannot cost the turn its work (req 10)", () => {
     expect(git("status", "--porcelain").trim()).toBe("");
   });
 
-  it("does not report a hook failure when a hanging post-commit already committed", async () => {
+  it("says the commit kept its hooks when only a hanging post-commit was stopped", async () => {
     const pidFile = path.join(scratch, "child.pid");
     writeHook("post-commit", `sleep 120 & echo $! > ${pidFile}\nwait`);
     fs.writeFileSync(path.join(repo, "tracked.txt"), "agent edit\n");
@@ -149,7 +149,7 @@ describe("a hook cannot cost the turn its work (req 10)", () => {
     const result = await new GitManager(repo, { commitHookTimeoutMs: 700 })
       .autoCommit("a turn");
 
-    expect(result.hookFailure?.kind).toBe("timeout");
+    expect(result.hookFailure).toMatchObject({ kind: "timeout", commit: "hooked" });
     // The turn IS on the branch; a second commit attempt would find nothing and throw.
     expect(result.commitHash).toBeTruthy();
     expect(commitCount()).toBe(2);
@@ -204,6 +204,7 @@ describe("a hook cannot cost the turn its work (req 10)", () => {
 
     expect(result.secretFindings.length).toBeGreaterThan(0);
     expect(result.commitHash).toBeNull();
+    expect(result.hookFailure).toMatchObject({ commit: "none" });
     expect(commitCount()).toBe(1);
     // Unstaged, not destroyed — the work is still there to correct.
     expect(git("status", "--porcelain")).toContain("tracked.txt");
