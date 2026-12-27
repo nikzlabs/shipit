@@ -82,7 +82,7 @@ export function SessionSshHostGrants({ sessionId, open }: { sessionId: string; o
       setView(asView(await res.json()) ?? previous);
     } catch (err) {
       setView(previous);
-      useUiStore.getState().setToast({ message: "Failed to update this session's SSH destinations" });
+      useUiStore.getState().setToast({ message: "Failed to update this session's SSH destinations", variant: "error" });
       console.error("[ssh-hosts] failed to write grants:", err);
     } finally {
       endWrite();

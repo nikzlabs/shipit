@@ -98,6 +98,16 @@ describe("the Linear credential row", () => {
     expect(screen.getByTestId("linear-status")).toHaveTextContent("Not connected");
   });
 
+  it("says so when ShipIt cannot be reached, and keeps the token", async () => {
+    render(<LinearCredential settingKey={KEY} />);
+    fetchMock.mockImplementation(() => Promise.reject(new TypeError("Failed to fetch")));
+
+    await paste("lin_api_abc");
+
+    expect(await screen.findByText("Failed to connect Linear: Failed to fetch")).toBeInTheDocument();
+    expect(screen.getByTestId("linear-token-input")).toHaveValue("lin_api_abc");
+  });
+
   it("reads the stored credential back as a connection when the row appears", async () => {
     stubFetch([TEAM]);
     render(<LinearCredential settingKey={KEY} />);

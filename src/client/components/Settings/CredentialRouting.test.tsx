@@ -218,6 +218,19 @@ describe("failover cutoffs", () => {
     expect(screen.getByTestId("provider-accounts-notice-claude")).toHaveTextContent("failover cutoff");
     expect(useUiStore.getState().toast).toBeNull();
   });
+
+  it("reports a failed save of a subscription that has no account rows to report on", async () => {
+    installFetch({ fail: true });
+    render(<FailoverCutoffControls serviceId="zai" billingMode="sub" serviceName="GLM" />);
+
+    const input = screen.getByTestId("failover-cutoff-zai:sub-session");
+    fireEvent.change(input, { target: { value: "70" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => expect(useUiStore.getState().toast).toMatchObject({
+      message: "Failed to update GLM failover cutoff", variant: "error",
+    }));
+  });
 });
 
 describe("credential selection mode", () => {

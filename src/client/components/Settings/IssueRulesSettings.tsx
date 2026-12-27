@@ -63,7 +63,7 @@ function RuleCard({ rule, onOpenSession }: { rule: IssueRuleView; onOpenSession?
     try {
       await changeIssueRule(action, rule.id);
     } catch (err) {
-      useUiStore.getState().setToast({ message: err instanceof Error ? err.message : `Failed to ${action} the rule` });
+      useUiStore.getState().setToast({ message: err instanceof Error ? err.message : `Failed to ${action} the rule`, variant: "error" });
     } finally {
       setBusy(false);
       setConfirming(false);

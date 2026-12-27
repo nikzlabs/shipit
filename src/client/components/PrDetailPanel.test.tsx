@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { PrDetailPanel } from "./PrDetailPanel.js";
 import { usePrStore } from "../stores/pr-store.js";
+import { useUiStore } from "../stores/ui-store.js";
 import type { PrCardState } from "../stores/pr-store.js";
 
 beforeEach(() => {
@@ -11,6 +12,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  useUiStore.getState().setToast(null);
 });
 
 function setCard(sessionId: string, card: PrCardState) {
@@ -184,6 +186,16 @@ describe("PrDetailPanel", () => {
     setCard("s1", openPrCard);
     render(<PrDetailPanel sessionId="s1" />);
     expect(screen.getByText("View full diff")).toBeInTheDocument();
+  });
+
+  it("says so when the diff cannot be loaded", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 500 }));
+    setCard("s1", openPrCard);
+    render(<PrDetailPanel sessionId="s1" />);
+    fireEvent.click(screen.getByText("View full diff"));
+    await waitFor(() => expect(useUiStore.getState().toast).toMatchObject({
+      message: "Failed to fetch diff: 500", variant: "error",
+    }));
   });
 
   it("renders per-file rows in the Files section", () => {

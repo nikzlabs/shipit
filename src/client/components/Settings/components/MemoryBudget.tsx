@@ -13,13 +13,15 @@ import type { SettingKey } from "../../../../server/shared/settings-catalogue/in
 const MB_PER_GB = 1024;
 
 function toGb(mb: number | null): string {
-  return mb === null ? "" : String(Math.round((mb / MB_PER_GB) * 10) / 10);
+  return mb === null ? "" : String(Math.round((mb / MB_PER_GB) * 100) / 100);
 }
 
 export function MemoryBudget({ settingKey }: { settingKey: SettingKey }) {
   const { value, set } = useSetting(settingKey);
   const storedMb = typeof value === "number" ? value : null;
-  const [draftGb, setDraftGb] = useState(() => toGb(storedMb));
+  /** Null until the box is edited, so that it follows a value stored elsewhere (inventory.md P14). */
+  const [draftGb, setDraftGb] = useState<string | null>(null);
+  const shownGb = draftGb ?? toGb(storedMb);
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   /** Typed since the write in flight was sent, so its "Saved" is not this box's. */
@@ -40,9 +42,12 @@ export function MemoryBudget({ settingKey }: { settingKey: SettingKey }) {
     const gb = Number(draftGb);
     editedSinceSend.current = false;
     setSaving(true);
-    const stored = await set(draftGb.trim() === "" || !(gb > 0) ? null : Math.round(gb * MB_PER_GB));
+    // An untouched box shows a rounded value, so the exact one is what goes back.
+    const stored = await set(draftGb === null ? storedMb : gb > 0 ? Math.round(gb * MB_PER_GB) : null);
     setSaving(false);
-    setSaved(stored && !editedSinceSend.current);
+    const settled = stored && !editedSinceSend.current;
+    setSaved(settled);
+    if (settled) setDraftGb(null);
   };
 
   return (
@@ -65,7 +70,7 @@ export function MemoryBudget({ settingKey }: { settingKey: SettingKey }) {
           step={0.5}
           placeholder="whole machine"
           aria-label="Memory budget"
-          value={draftGb}
+          value={shownGb}
           onChange={(e) => {
             setDraftGb(e.target.value);
             setSaved(false);

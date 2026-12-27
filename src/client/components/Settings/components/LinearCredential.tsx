@@ -108,6 +108,8 @@ export function LinearCredential({ settingKey }: { settingKey: SettingKey }) {
       */
       setToken((current) => (current === typed ? "" : current));
       void useIssuesStore.getState().fetchTrackers();
+    } catch (err) {
+      setError(`Failed to connect Linear: ${errorText(err)}`);
     } finally {
       setBusy(false);
     }

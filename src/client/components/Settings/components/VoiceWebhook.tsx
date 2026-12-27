@@ -108,7 +108,7 @@ export function VoiceWebhook() {
       if (typeof body.url === "string") setSettingValue(URL_KEY, body.url);
       settleSettingDrafts(discarded);
     } catch (err) {
-      useUiStore.getState().setToast({ message: "Failed to remove the voice note webhook" });
+      useUiStore.getState().setToast({ message: "Failed to remove the voice note webhook", variant: "error" });
       console.error("[settings] removing the voice webhook failed:", err);
     } finally {
       setWriting(false);

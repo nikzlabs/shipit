@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { DeclaredSettings } from "../DeclaredSettings.js";
 import { UpdatePanel } from "./UpdatePanel.js";
+import { useUiStore } from "../../../stores/ui-store.js";
+import { errorText } from "../../../utils/response-error.js";
 
 /**
  * Prose and chrome that belong to a section rather than to any one declaration,
@@ -23,9 +25,22 @@ const ADVANCED_NOTES = {
   ),
 };
 
-export function AdvancedTab({ onFullReset }: { onFullReset?: () => void }) {
+export function AdvancedTab({ onFullReset }: { onFullReset?: () => Promise<void> }) {
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [resetting, setResetting] = useState(false);
+
+  // A reset that succeeds reloads the page, so only a failure gives the button back.
+  const reset = async () => {
+    setResetting(true);
+    try {
+      await onFullReset?.();
+    } catch (err) {
+      console.error("[settings] full reset failed:", err);
+      useUiStore.getState().setToast({ message: `Reset failed: ${errorText(err)}`, variant: "error" });
+      setResetting(false);
+      setConfirmingReset(false);
+    }
+  };
 
   return (
     <div className="px-5 py-4 flex flex-col gap-4 overflow-y-auto h-full">
@@ -41,8 +56,7 @@ export function AdvancedTab({ onFullReset }: { onFullReset?: () => void }) {
         <button
           onClick={() => {
             if (confirmingReset) {
-              setResetting(true);
-              onFullReset?.();
+              void reset();
             } else {
               setConfirmingReset(true);
             }

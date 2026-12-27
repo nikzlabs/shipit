@@ -13,6 +13,7 @@ import { credentialModeKey } from "../../../server/shared/types/domain-types/cre
 import type { BillingMode } from "../../../server/shared/catalogue/index.js";
 import type { SettingKey } from "../../../server/shared/settings-catalogue/index.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
+import { useUiStore } from "../../stores/ui-store.js";
 import { WithTooltip } from "../ui/tooltip.js";
 import { settingCopy, settingOptions } from "./setting-copy.js";
 
@@ -174,12 +175,9 @@ async function saveCutoff(
       useSettingsStore.getState().setFailoverCutoffs(key, { ...now, [field]: before[field] });
     }
     const loginId = provider ? loginForProvider(provider) : undefined;
-    if (loginId) {
-      useSettingsStore.getState().setProviderAccountNotice(loginId, {
-        kind: "error",
-        message: `Failed to update ${serviceName} failover cutoff`,
-      });
-    }
+    const message = `Failed to update ${serviceName} failover cutoff`;
+    if (loginId) useSettingsStore.getState().setProviderAccountNotice(loginId, { kind: "error", message });
+    else useUiStore.getState().setToast({ message, variant: "error" });
     console.error("[settings] failover cutoff save failed:", err);
   }
 }

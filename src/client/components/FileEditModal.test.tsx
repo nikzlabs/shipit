@@ -155,6 +155,25 @@ describe("FileEditModal", () => {
     expect(screen.queryByText("Discard unsaved changes?")).not.toBeInTheDocument();
   });
 
+  it("keeps the editor when the save of an emptied file fails", () => {
+    render(
+      <FileEditModal
+        filePath="src/app.ts"
+        content=""
+        originalContent="old"
+        loading={false}
+        saving={false}
+        error="Failed to save file"
+        onChange={() => {}}
+        onSave={async () => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    expect(screen.getByTestId("file-edit-monaco")).toBeInTheDocument();
+    expect(screen.queryByText("Unable to edit this file.")).toBeNull();
+  });
+
   it("shows save errors while keeping save retry enabled", () => {
     render(
       <FileEditModal

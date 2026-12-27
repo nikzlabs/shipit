@@ -34,6 +34,9 @@ interface EgressState {
   restoreDefaults: () => Promise<void>;
 }
 
+/** The server stores both spellings as one entry (`normalizeHost` in egress-allowlist.ts). */
+const hostKey = (host: string) => host.trim().toLowerCase().replace(/\.+$/, "");
+
 async function postJson(url: string, method: string, body: unknown): Promise<unknown> {
   const res = await fetch(url, {
     method,
@@ -140,11 +143,15 @@ export const useEgressStore = create<EgressState>((set, get) => ({
 
   editHost: async (oldHost, newHost) => {
     const next = newHost.trim();
-    if (!next || next === oldHost) return;
+    if (!hostKey(next) || hostKey(next) === hostKey(oldHost)) return;
 
-    await postJson("/api/egress/hosts", "DELETE", { host: oldHost, scope: "global" });
+    // Add first, so that a failure between the two requests cannot lose a host.
     await postJson("/api/egress/hosts", "POST", { host: next, scope: "global" });
-    await get().refresh();
+    try {
+      await postJson("/api/egress/hosts", "DELETE", { host: oldHost, scope: "global" });
+    } finally {
+      await get().refresh();
+    }
   },
 
   restoreDefaults: async () => {

@@ -12,6 +12,8 @@ import { GitDiffIcon } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../../design-tokens.js";
 import { Button } from "../ui/button.js";
 import { useGitStore } from "../../stores/git-store.js";
+import { useUiStore } from "../../stores/ui-store.js";
+import { errorText } from "../../utils/response-error.js";
 import { useSessionDefaultBranch } from "../../utils/default-branch.js";
 import type { PrFileStat } from "../../../server/shared/types/github-types.js";
 
@@ -46,8 +48,8 @@ export function PrFilesSection({
     try {
       await useGitStore.getState().fetchDiffVsBranch(sessionId, base);
       useGitStore.getState().openDiffDialog(`Changes vs ${base}`);
-    } catch {
-      // Silently fail — the diff dialog simply won't open.
+    } catch (err) {
+      useUiStore.getState().setToast({ message: errorText(err), variant: "error" });
     } finally {
       setLoading(false);
     }

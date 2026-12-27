@@ -85,6 +85,20 @@ const send = () => screen.getByRole("button", { name: /Send 1 comment/ });
 const collapse = (name: string) => { fireEvent.click(screen.getAllByText(`${name}.ts`).at(-1)!); };
 const openBox = (name: string) => { act(() => { clickMargin.get(name)!(); }); };
 
+describe("DiffPanel — a comment on a file outside the open diff", () => {
+  it("is sent with its place and text, without an empty code block", () => {
+    useCommentStore.getState().addLineComment("s1", "elsewhere.ts", 40, "Rename this");
+    const onSendComments = vi.fn();
+    render(<DiffPanel diff={diff} onClose={vi.fn()} onSendComments={onSendComments} />);
+    // The dialog's button has the same name, and hides the panel's.
+    for (let i = 0; i < 2; i++) fireEvent.click(screen.getByRole("button", { name: /Send 2 comments/ }));
+
+    const { prompt } = onSendComments.mock.calls[0]![0] as { prompt: string };
+    expect(prompt).toContain("**two.ts:1**\n```\n→ 1 │ two\n```\nComment: Saved");
+    expect(prompt).toContain("**elsewhere.ts:40** (not in the open diff)\nComment: Rename this");
+  });
+});
+
 describe("DiffPanel — an open comment box whose file is closed", () => {
   it("enables Send again when the file is collapsed, and still guards it after reopening", () => {
     render(<DiffPanel diff={diff} onClose={vi.fn()} onSendComments={vi.fn()} />);

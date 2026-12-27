@@ -51,9 +51,13 @@ export function FileAutoComplete({
   const matches = filterFiles(allFiles, query);
 
   const prevQueryRef = useRef(query);
+  const lastIndex = Math.max(matches.length - 1, 0);
   if (prevQueryRef.current !== query) {
     prevQueryRef.current = query;
     setSelectedIndex(0);
+  } else if (selectedIndex > lastIndex) {
+    // Matches can disappear under an unchanged query, for example when the agent deletes a file.
+    setSelectedIndex(lastIndex);
   }
 
   const scrollSelectedIntoView = useCallback((index: number) => {
@@ -67,7 +71,7 @@ export function FileAutoComplete({
       if (e.key === "ArrowDown") {
         e.preventDefault();
         setSelectedIndex((prev) => {
-          const next = Math.min(prev + 1, matches.length - 1);
+          const next = Math.min(prev + 1, lastIndex);
           scrollSelectedIntoView(next);
           return next;
         });
@@ -88,7 +92,7 @@ export function FileAutoComplete({
         onDismiss();
       }
     },
-    [matches, selectedIndex, onSelect, onDismiss, scrollSelectedIntoView],
+    [matches, lastIndex, selectedIndex, onSelect, onDismiss, scrollSelectedIntoView],
   );
 
   useEventListener(window, "keydown", handleKeyDown);

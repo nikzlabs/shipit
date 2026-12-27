@@ -147,7 +147,7 @@ function AutoResolveFailureBanner({ sessionId, card }: { sessionId: string; card
         }
       }
     } catch (err) {
-      setToast({ message: "Retry failed — check the connection and try again" });
+      setToast({ message: "Retry failed — check the connection and try again", variant: "error" });
       console.error("[auto-resolve] retry failed:", err);
     }
   };

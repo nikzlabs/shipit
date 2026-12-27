@@ -190,7 +190,7 @@ export function EgressHosts() {
     });
   }, []);
 
-  const toast = (message: string) => useUiStore.getState().setToast({ message });
+  const toast = (message: string) => useUiStore.getState().setToast({ message, variant: "error" });
 
   const handleAdd = async () => {
     const host = hostInput.trim();

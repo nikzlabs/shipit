@@ -35,6 +35,35 @@ describe("MemoryBudget", () => {
     expect(screen.getByTestId("settings-memory-budget")).toHaveValue(8);
   });
 
+  it("follows a value stored elsewhere until the box is edited, and again after its own save", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("{}")));
+    seed(8192);
+    render(<MemoryBudget settingKey={KEY} />);
+    const box = screen.getByTestId("settings-memory-budget");
+    seed(16384);
+    expect(box).toHaveValue(16);
+
+    fireEvent.change(box, { target: { value: "4" } });
+    seed(32768);
+    expect(box).toHaveValue(4);
+
+    await userEvent.click(screen.getByTestId("settings-memory-budget-save"));
+    seed(8192);
+    expect(box).toHaveValue(8);
+  });
+
+  it("stores the same value again when Save is pressed twice", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("{}")));
+    render(<MemoryBudget settingKey={KEY} />);
+    fireEvent.change(screen.getByTestId("settings-memory-budget"), { target: { value: "1.123" } });
+    await userEvent.click(screen.getByTestId("settings-memory-budget-save"));
+    expect(screen.getByTestId("settings-memory-budget")).toHaveValue(1.12);
+    await userEvent.click(screen.getByTestId("settings-memory-budget-save"));
+    expect(fetchSpy.mock.calls.map(([, init]) => init!.body)).toEqual([
+      JSON.stringify({ memoryBudgetMb: 1150 }), JSON.stringify({ memoryBudgetMb: 1150 }),
+    ]);
+  });
+
   it("is empty when no budget is stored", () => {
     render(<MemoryBudget settingKey={KEY} />);
     expect(screen.getByTestId("settings-memory-budget")).toHaveValue(null);

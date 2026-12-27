@@ -1,5 +1,5 @@
 // eslint-disable-next-line no-restricted-imports -- useEffect: one-shot draft load tied to (session, file) identity
-import { useEffect, useMemo, useCallback, useState } from "react";
+import { useEffect, useMemo, useCallback, useRef, useState } from "react";
 import { useFileReviewStore } from "../stores/file-review-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useUiStore } from "../stores/ui-store.js";
@@ -140,6 +140,8 @@ export function useFileReviewControls({
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
 
+  const currentKeyRef = useRef(key);
+  currentKeyRef.current = key;
   const [dialogFileKey, setDialogFileKey] = useState(key);
   if (dialogFileKey !== key) {
     setDialogFileKey(key);
@@ -164,26 +166,43 @@ export function useFileReviewControls({
     if (sending) return;
     setSending(true);
     setSendError(null);
+    const isCurrent = () => currentKeyRef.current === key;
     let result;
     try {
       result = await sendDraft(sessionId, filePath, note);
     } finally {
-      setSending(false);
+      if (isCurrent()) setSending(false);
     }
     if (!result) {
+      if (!isCurrent()) {
+        useUiStore.getState().setToast({
+          message: `Couldn't send the review of ${filePath}. Your comments are still there.`,
+          variant: "error",
+        });
+        return;
+      }
       // Closing here would look like success for a review that was never sent.
       setSendError("Couldn't send the review. Check your connection and try again.");
       return;
     }
-    setSendDialogOpen(false);
-
-    setNote("");
+    if (isCurrent()) {
+      setSendDialogOpen(false);
+      setNote("");
+    }
+    // `onSendComments` writes to the open session, which is another agent's now.
+    if (useSessionStore.getState().sessionId !== sessionId) {
+      useUiStore.getState().setToast({
+        message: `The review of ${filePath} did not reach the agent, because you opened another session. It is under Past reviews of the file.`,
+        variant: "error",
+      });
+      return;
+    }
     onSendComments({
       prompt: result.prompt,
       filePaths: [result.filePath],
       commentCount: result.commentCount,
     });
-  }, [sessionId, filePath, sendDraft, onSendComments, composing, note, sending]);
+  }, [key, sessionId, filePath, sendDraft, onSendComments, composing, note, sending]);
 
   const discardEmptyDraftNow = useCallback(() => {
 

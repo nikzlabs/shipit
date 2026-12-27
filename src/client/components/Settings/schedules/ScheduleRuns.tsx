@@ -170,7 +170,7 @@ function RunRowBody({
     try {
       await stopScheduleRun(run.scheduleId, run.id);
     } catch (err) {
-      useUiStore.getState().setToast({ message: err instanceof Error ? err.message : "Failed to stop the run" });
+      useUiStore.getState().setToast({ message: err instanceof Error ? err.message : "Failed to stop the run", variant: "error" });
     } finally {
       setStopping(false);
     }

@@ -24,7 +24,7 @@ const SETTINGS_TABS = ["services", "roles", "schedules", "integrations", "git", 
 type Tab = (typeof SETTINGS_TABS)[number];
 
 export interface SettingsProps {
-  onFullReset?: () => void;
+  onFullReset?: () => Promise<void>;
   onClose: () => void;
   /** Opens a session from Settings → Schedules' run history. */
   onOpenSession?: (sessionId: string) => void;
