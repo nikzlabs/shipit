@@ -63,8 +63,11 @@ export class Opencode2Account {
       } finally {
         fs.rmSync(file, { force: true });
       }
+      // Recorded before the switch, so a later turn can remove it when the switch fails.
+      const stale = state.stale.filter((old) => old !== id);
+      this.writeState({ ...state, stale: [...stale, id] });
       await this.auth(["switch", INTEGRATION, id]);
-      await this.retire({ id, stale: state.id ? [...state.stale, state.id] : state.stale });
+      await this.retire({ id, stale: state.id ? [...stale, state.id] : stale });
     });
   }
 

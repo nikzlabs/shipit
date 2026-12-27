@@ -152,6 +152,18 @@ describe("embed start requests", () => {
     expect(state().posted).toEqual([started("web")]);
   });
 
+  it("does not start a service an offscreen embed left for an ordinary page", async () => {
+    install();
+    const frame = addIframe("shipit-preview://assetgen/e.html", "f");
+    await settle();
+
+    frame.setAttribute("src", "/local.html");
+    await settle();
+    intersect("f");
+
+    expect(state().posted).toEqual([]);
+  });
+
   it("ignores a stale observer that fires anyway", async () => {
     install();
     const frame = addIframe("shipit-preview://assetgen/e.html", "f");

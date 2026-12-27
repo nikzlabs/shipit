@@ -22,10 +22,12 @@ export interface OAuthBridgeOptions {
   /** `rejected` is the digest of a token the server answered 401 to. */
   getToken(rejected?: string): Promise<string>;
   agent: Transport;
+  reopenTimeoutMs?: number;
   log?: (line: string) => void;
 }
 
 const INTERNAL_ERROR = -32603;
+const REOPEN_TIMEOUT_MS = 30_000;
 
 export class OAuthBridge {
   private upstream: StreamableHTTPClientTransport | null = null;
@@ -126,10 +128,28 @@ export class OAuthBridge {
           this.toAgent(message);
         }
       });
-      await transport.send({ ...initialize, id });
-      const reply = await answer;
-      if ("error" in reply) throw new Error(`the server refused a new session: ${reply.error.message}`);
-      if (initialized) await transport.send(initialized);
+      const handshake = async (): Promise<void> => {
+        await transport.send({ ...initialize, id });
+        const reply = await answer;
+        if ("error" in reply) throw new Error(`the server refused a new session: ${reply.error.message}`);
+        if (initialized) await transport.send(initialized);
+      };
+      // A stream that ends before the answer raises nothing here, and every later request waits for this.
+      let timer: NodeJS.Timeout | undefined;
+      const deadline = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("the server did not answer the request for a new session")),
+          this.opts.reopenTimeoutMs ?? REOPEN_TIMEOUT_MS,
+        );
+      });
+      try {
+        await Promise.race([handshake(), deadline]);
+      } catch (err) {
+        await transport.close().catch(() => undefined);
+        throw err;
+      } finally {
+        clearTimeout(timer);
+      }
       this.upstream = transport;
       await gone.close().catch(() => undefined);
     })().finally(() => {

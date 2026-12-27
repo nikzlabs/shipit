@@ -103,6 +103,23 @@ describe("Opencode2Account", () => {
     expect(calls.map((c) => c[1])).toEqual(["import", "switch", "logout", "logout", "logout"]);
   });
 
+  it("removes a credential that was imported but never activated", async () => {
+    project(target().accountHome, token("a"));
+    await account().sync(target());
+    project(target().accountHome, token("b"));
+    await expect(account((args) => (args[1] === "switch" ? 1 : 0)).sync(target())).rejects.toThrow("auth switch");
+    await account().clear();
+    const ids = imported.map((file) => (file as { id: string }[])[0].id);
+    expect(calls.filter((c) => c[1] === "logout").map((c) => c[3]).sort()).toEqual([...ids].sort());
+  });
+
+  it("activates that credential when the next turn still has its token", async () => {
+    project(target().accountHome, token("a"));
+    await expect(account((args) => (args[1] === "switch" ? 1 : 0)).sync(target())).rejects.toThrow("auth switch");
+    await account().sync(target());
+    expect(calls.map((c) => c[1])).toEqual(["import", "switch", "import", "switch"]);
+  });
+
   it("retries a stale credential even when the active one is unchanged", async () => {
     project(target().accountHome, token("a"));
     await account().sync(target());

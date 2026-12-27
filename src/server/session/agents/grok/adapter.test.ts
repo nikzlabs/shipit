@@ -1187,6 +1187,17 @@ describe("GrokAdapter — goals", () => {
     expect(g.controlPrompts).toEqual(["/goal status"]);
   });
 
+  it("holds the result it makes for a goal turn that ended without one", async () => {
+    const g = goalHarness([REPORT]);
+    const order: string[] = [];
+    g.adapter.on("event", (e) => { order.push(e.type); });
+    const done = new Promise<void>((resolve) => g.adapter.on("done", () => { order.push("done"); resolve(); }));
+    g.adapter.run({ prompt: "/goal ship it", cwd: "/workspace", sessionId: "thread-9" });
+    g.turnChildren[0].close(1);
+    await done;
+    expect(order).toEqual(["agent_goal_updated", "agent_result", "done"]);
+  });
+
   // The result gates the commit, the queue drain and every viewer's "finished", so the
   // hold must end even when the read never answers.
   it("releases the turn's result when the goal read never answers", async () => {

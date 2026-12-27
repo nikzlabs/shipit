@@ -68,6 +68,14 @@ describe("parsePrBodyIssueRefs", () => {
     expect(parsePrBodyIssueRefs("Closes (SHI-43),").closes[0]?.identifier).toBe("SHI-43");
   });
 
+  it.each([
+    "Closes **SHI-43**", "**Closes SHI-43**", "**Closes:** SHI-43", "**Closes**: SHI-43", "_Closes SHI-43_",
+    "Closes <https://linear.app/acme/issue/SHI-43>",
+    "Closes [SHI-43](https://linear.app/acme/issue/SHI-43).", "Closes **[SHI-43](https://linear.app/acme/issue/SHI-43)**",
+  ])("reads the pointer in %s", (body) => {
+    expect(parsePrBodyIssueRefs(body).closes.map((r) => r.identifier)).toEqual(["SHI-43"]);
+  });
+
   it("tolerates a colon after the keyword", () => {
     expect(parsePrBodyIssueRefs("Closes: SHI-43").closes[0]?.identifier).toBe("SHI-43");
   });

@@ -201,6 +201,13 @@ function installShipItEmbedResolver(): void {
     observer.observe(element);
   };
 
+  const rewritten = new WeakMap<Element, string>();
+
+  const leaveService = (element: Element): void => {
+    cancelPending(element);
+    element.removeAttribute("data-shipit-service");
+  };
+
   const isIframe = (element: Element): boolean =>
     element.tagName?.toLowerCase() === "iframe";
 
@@ -208,13 +215,18 @@ function installShipItEmbedResolver(): void {
   const rewrite = (element: Element): void => {
     if (!isIframe(element)) return;
     const href = element.getAttribute("src");
-    if (!href || !looksLikeScheme(href)) return;
+    if (!href || !looksLikeScheme(href)) {
+      // The observer also reports the address set below, which is still the same embed.
+      if (href !== rewritten.get(element)) leaveService(element);
+      return;
+    }
     const resolved = resolve(href);
     if (!resolved) {
-      cancelPending(element);
+      leaveService(element);
       return;
     }
     element.setAttribute("data-shipit-service", resolved.service);
+    rewritten.set(element, resolved.url);
     element.setAttribute("src", resolved.url);
     startWhenVisible(element, resolved.service);
   };

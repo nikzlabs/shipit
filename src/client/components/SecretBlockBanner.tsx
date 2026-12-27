@@ -29,8 +29,8 @@ export function SecretBlockBanner() {
               : <>Commits are blocked — {noun} in your changes</>}
           </div>
           <div className="mt-1 text-(--color-text-tertiary) font-mono text-[10px] leading-tight">
-            {findings.map((f) => (
-              <div key={`${f.file}:${f.line ?? ""}:${f.description}:${f.redacted}`} className="break-all">
+            {findings.map((f, i) => (
+              <div key={i} className="break-all">
                 • {f.line ? `${f.file}:${f.line}` : f.file} — {f.description} ({f.redacted})
               </div>
             ))}

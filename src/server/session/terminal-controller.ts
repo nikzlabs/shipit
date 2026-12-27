@@ -34,6 +34,9 @@ export class TerminalController {
 
       // The shell must inherit PATH after the repo-pinned Node is selected.
       await whenNodeRuntimeReady();
+      if (this.hasActiveTerminal()) {
+        return { started: true, existing: true };
+      }
 
       this.terminal = this.deps.createTerminal();
       this.wireTerminalEvents(this.terminal);

@@ -5,11 +5,15 @@ export interface PrBodyIssueRefs {
   refs: ParsedIssueRef[];
 }
 
-const CLOSE_RE = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b\s*:?\s+(\S+)/gi;
-const REF_RE = /\b(?:references?|refs?)\b\s*:?\s+(\S+)/gi;
+// Emphasis can wrap the keyword; "_" is a word character, so \b alone does not find its edge.
+const CLOSE_RE = /(?<=\b_*)(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?![a-z0-9])[*_]*\s*:?[*_]*\s+(\S+)/gi;
+const REF_RE = /(?<=\b_*)(?:references?|refs?)(?![a-z0-9])[*_]*\s*:?[*_]*\s+(\S+)/gi;
 
 function cleanToken(raw: string): string {
-  return raw.replace(/^[([`"']+/, "").replace(/[).,;:!?\]`"']+$/, "");
+  return raw
+    .replace(/^[([<*_`"']+/, "")
+    .replace(/\]\(.*$/, "")
+    .replace(/[).,;:!?\]>*_`"']+$/, "");
 }
 
 function collect(body: string, re: RegExp, seen: Set<string>): ParsedIssueRef[] {

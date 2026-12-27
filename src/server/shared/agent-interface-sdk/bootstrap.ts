@@ -21,6 +21,8 @@ function installShipItPageSdk(): void {
     settleReady = resolve;
     rejectReady = reject;
   });
+  // A page that never reads `ready` must not get an unhandled rejection from it.
+  ready.catch(() => undefined);
 
   // Learn from the host: document.referrer may be the preview after navigation.
   let parentOrigin: string | null = null;

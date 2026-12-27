@@ -177,6 +177,7 @@ async function testHttpServer(
       if (sessionId) requestHeaders.set("mcp-session-id", sessionId);
       const text = await res.text();
       // Accept SSE-framed or plain JSON responses.
+      if (text.trimStart().startsWith("{")) return JSON.parse(text) as JsonRpcResponse;
       const jsonLine = text
         .split("\n")
         .map((l) => l.replace(/^data:\s*/, "").trim())

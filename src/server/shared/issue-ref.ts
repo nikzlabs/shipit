@@ -101,7 +101,7 @@ export function extractIssueRefsFromText(text: string | null | undefined): Parse
   };
   collect(/https?:\/\/linear\.app\/[^/\s]+\/issue\/[A-Za-z][A-Za-z0-9]*-\d+(?:\/[^\s)]*)?/gi, 0);
   collect(/https?:\/\/github\.com\/[^/\s]+\/[^/\s]+\/issues\/\d+/gi, 0);
-  collect(/(?<![\w/])[^/\s#]+\/[^/\s#]+#\d+/g, 0);
+  collect(/(?<![\w/.-])_*([A-Za-z0-9][\w-]*\/[\w.-]+#\d+)/g, 1);
   collect(/\bissue\b[\s:#-]*([A-Za-z][A-Za-z0-9]*-\d+)/gi, 1);
   collect(/\bissue\b[\s:]*([A-Za-z0-9][A-Za-z0-9._-]*#(?:[A-Za-z][A-Za-z0-9]*-\d+|\d+))/gi, 1);
 
