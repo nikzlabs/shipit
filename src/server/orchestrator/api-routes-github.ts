@@ -274,6 +274,8 @@ export async function registerGitHubRoutes(
           remoteUrl,
           // Mid-turn PR creation must commit pending edits before pushing.
           sessionId: request.params.id,
+          // With `--repo`, a nested clone can have an unrelated branch of the same name.
+          ...(gitDir === dir ? { sessionBranch: session.branch } : {}),
           runnerRegistry: deps.runnerRegistry,
           ...(deps.cancelAutoPush ? { cancelAutoPush: deps.cancelAutoPush } : {}),
           chatHistory: deps.chatHistoryManager,

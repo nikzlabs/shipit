@@ -91,6 +91,7 @@ describe("Integration: the pre-turn compaction of a merged session (docs/295)", 
     sessionManager = new SessionManager(dbManager);
     const chatHistoryManager = new ChatHistoryManager(dbManager);
     sessionManager.track(SESSION_ID, "Fix login redirect", sessionDir);
+    sessionManager.setBranch(SESSION_ID, "shipit/fix-login");
     mergeLands = () => {
       sessionManager.markMerged(SESSION_ID);
       sessionManager.setMergedHeadSha(SESSION_ID, mergedHeadSha);

@@ -226,9 +226,9 @@ function makeStubHistory(captured: { role: string; text: string }[]): ChatHistor
   } as unknown as ChatHistoryManager;
 }
 
-function makeStubSessionManager(notices: string[] = []): SessionManager {
+function makeStubSessionManager(notices: string[] = [], branch?: string): SessionManager {
   return {
-    get: (sessionId: string) => ({ sessionId, agentSessionId: undefined }),
+    get: (sessionId: string) => ({ sessionId, agentSessionId: undefined, branch }),
     setAgentSessionId: () => {},
     setLastTurnErrored: () => {},
     setPendingAgentNotice: (_id: string, notice: string) => { notices.push(notice); },
@@ -1148,8 +1148,9 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
         "git config remote.origin.fetch +refs/heads/main:refs/remotes/origin/main && git update-ref -d refs/remotes/origin/feature",
         { cwd: workDir, stdio: "pipe" },
       );
+      const sessionManager = makeStubSessionManager([], "feature");
 
-      const result = await runFlow(manual, "main");
+      const result = await runFlow({ ...manual, sessionManager }, "main");
 
       expect(remoteHead()).toBe(await git.getHeadHash());
       expect(result).toMatchObject({ forcePushed: true });
@@ -1326,6 +1327,7 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
     const git = {
       isClean: () => Promise.resolve(true),
       isRebaseInProgress: () => Promise.resolve(false),
+      currentBranchOrNull: () => Promise.resolve(null),
       inspectWorkingTree: () => Promise.resolve({ clean: true, conflictedFiles: [], unreadable: null }),
       // Outlives the deadline, then fails the way an aborted-from-under-it rebase does.
       fetch: async () => {
@@ -1969,6 +1971,33 @@ describe("rebase-driver: nikzlabs/shipit#2751 auto-resolve against a busy reside
   const remoteHead = (workDir: string, branch: string) =>
     execSync(`git ls-remote origin refs/heads/${branch}`, { cwd: workDir }).toString().split("\t")[0];
 
+  it("does not resolve on a branch that was already on the remote, and counts the attempt", async () => {
+    const { git, workDir, runner, captured } = conflictedSession();
+    execSync("git push origin feature:other && git update-ref -d refs/remotes/origin/other && git fetch && git checkout other", {
+      cwd: workDir, stdio: "pipe",
+    });
+    const headBefore = await git.getHeadHash();
+    const deps = attemptDeps(git, runner, captured);
+    wireSystemTurnDeps(deps);
+
+    const result = await runAutoResolveAttempt(deps, "main");
+
+    expect(result).toMatchObject({ outcome: "error", didWork: true, lastError: expect.stringContaining("`other`") });
+    expect(await git.getHeadHash()).toBe(headBefore);
+    expect(remoteHead(workDir, "other")).toBe(headBefore);
+  });
+
+  it("counts an attempt on the base branch itself, which it can never push", async () => {
+    const { git, workDir, runner, captured } = conflictedSession();
+    execSync("git checkout main && git pull", { cwd: workDir, stdio: "pipe" });
+    const deps = attemptDeps(git, runner, captured);
+    wireSystemTurnDeps(deps);
+
+    expect(await runAutoResolveAttempt(deps, "main")).toMatchObject({
+      outcome: "error", didWork: true, lastError: expect.stringContaining("checked out on `main`"),
+    });
+  });
+
   it("does not overwrite commits that somebody else pushed to the branch", async () => {
     const { git, workDir, runner, captured } = conflictedSession();
     const bareDir = execSync("git remote get-url origin", { cwd: workDir }).toString().trim();
@@ -1993,7 +2022,7 @@ describe("rebase-driver: nikzlabs/shipit#2751 auto-resolve against a busy reside
       "git config remote.origin.fetch +refs/heads/main:refs/remotes/origin/main && git update-ref -d refs/remotes/origin/feature",
       { cwd: workDir, stdio: "pipe" },
     );
-    const deps = attemptDeps(git, runner, captured);
+    const deps = { ...attemptDeps(git, runner, captured), sessionManager: makeStubSessionManager([], "feature") };
     wireSystemTurnDeps(deps);
 
     const result = await runAutoResolveAttempt(deps, "main");
@@ -2013,6 +2042,7 @@ describe("rebase-driver: nikzlabs/shipit#2751 auto-resolve against a busy reside
     vi.spyOn(git, "remoteBranchSha").mockResolvedValueOnce(null);
     const deps = {
       ...attemptDeps(git, runner, captured),
+      sessionManager: makeStubSessionManager([], "feature"),
       agentFactory: () => new FakeRebaseAgent((cwd) => {
         fs.writeFileSync(path.join(cwd, "shared.txt"), "merged\n");
         return "resolved";
@@ -2167,6 +2197,66 @@ describe("rebase-driver: nikzlabs/shipit#2751 auto-resolve against a busy reside
 
       expect(result).toMatchObject({ forcePushed: true });
       expect(remoteHead(workDir, "feature")).toBe(await git.getHeadHash());
+    });
+
+    // A restored checkout is a new clone, so its own branch looks like any other remote branch.
+    it("still syncs the recorded branch of a checkout that was cloned again", async () => {
+      const { workDir, bareDir, deps } = manualSync();
+      const again = path.join(path.dirname(workDir), "again");
+      execSync(`git clone --branch feature ${bareDir} ${again}`, { stdio: "pipe" });
+      const git = new GitManager(again);
+      const sessionManager = makeStubSessionManager([], "feature");
+
+      const result = await runFlow(
+        { ...deps, git, runner: makeRunner(again), sessionManager, agentFactory: resolves() }, "main",
+      );
+
+      expect(result).toMatchObject({ forcePushed: true });
+      expect(remoteHead(workDir, "feature")).toBe(await git.getHeadHash());
+    });
+
+    it("still syncs a branch the user renamed by hand after ShipIt pushed it", async () => {
+      const { git, workDir, deps } = manualSync();
+      const sessionManager = makeStubSessionManager([], "feature");
+      execSync("git branch -m renamed", { cwd: workDir, stdio: "pipe" });
+      await git.push("origin", "renamed");
+
+      const result = await runFlow({ ...deps, sessionManager, agentFactory: resolves() }, "main");
+
+      expect(result).toMatchObject({ forcePushed: true });
+      expect(remoteHead(workDir, "renamed")).toBe(await git.getHeadHash());
+    });
+
+    it("does not push a branch that was checked out while the sync was fetching", async () => {
+      const { git, workDir, bareDir, captured, deps } = manualSync();
+      execSync("git branch stable feature", { cwd: bareDir, stdio: "pipe" });
+      const theirs = remoteHead(workDir, "stable");
+      const fetch = git.fetch.bind(git);
+      git.fetch = async (remote: string) => {
+        await fetch(remote);
+        execSync("git checkout stable", { cwd: workDir, stdio: "pipe" });
+      };
+
+      const result = await runFlow({ ...deps, agentFactory: resolves() }, "main");
+
+      expect(result).toMatchObject({ forcePushed: false });
+      expect(remoteHead(workDir, "stable")).toBe(theirs);
+      expect(captured.map((m) => m.text)).toContainEqual(expect.stringContaining("nothing was pushed: `stable`"));
+    });
+
+    it("refuses the default branch before it saves or rebases, when the base is another branch", async () => {
+      const { git, workDir, bareDir, captured, deps } = manualSync();
+      execSync("git branch stable feature", { cwd: bareDir, stdio: "pipe" });
+      execSync("git checkout main", { cwd: workDir, stdio: "pipe" });
+      fs.writeFileSync(path.join(workDir, "unsaved.txt"), "unsaved\n");
+      const headBefore = await git.getHeadHash();
+      const commitPendingWork = vi.fn();
+
+      await expect(runFlow({ ...deps, commitPendingWork }, "stable")).rejects.toMatchObject({ statusCode: 409 });
+
+      expect(commitPendingWork).not.toHaveBeenCalled();
+      expect(await git.getHeadHash()).toBe(headBefore);
+      expect(captured.map((m) => m.text)).toEqual([expect.stringContaining("checked out on `main`")]);
     });
 
     it("still brings in new base commits when the session is on the base branch itself", async () => {
@@ -2727,6 +2817,8 @@ describe("rebase-driver: docs/303 post-rebase follow-up", () => {
         isRebaseInProgress: () => Promise.resolve(false),
         inspectWorkingTree: () => Promise.resolve({ clean: true, conflictedFiles: [], unreadable: null }),
         currentBranchOrNull: () => Promise.resolve("feature"),
+        getDefaultBranch: () => Promise.resolve("main"),
+        remoteBranchMadeElsewhere: () => Promise.resolve(false),
         remoteBranchSha: () => Promise.resolve("head-sha"),
         branchHasContained: () => Promise.resolve(true),
         // Outlives the deadline, so everything after it runs on a timed-out attempt.

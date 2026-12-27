@@ -132,6 +132,47 @@ Layer 2 states intent and produces a good message; layer 1 does not depend on
 any caller having asked the right question. The incident's exact call site is
 not established, so a fix resting only on layer 2 would be a guess.
 
+**A force-push also needs the session's own branch** (`isForeignBranch`, req 1).
+The default branch and the base are only two of a repository's shared branches: a
+session checked out on `stable` that synced with `main` rebased and force-pushed
+`stable`. A branch counts as the session's own on either of two pieces of
+evidence, and never on its name:
+
+- it is the branch **recorded** for the session (`sessions.branch`). ShipIt
+  records every branch it starts, renames or adopts, and a checkout restored
+  from a new clone has only this evidence;
+- **this clone published it** (`GitManager.remoteBranchMadeElsewhere`). The
+  reflog of `refs/remotes/origin/<branch>` starts with a push that created the
+  ref. A cloned ref has no reflog, and a fetched one starts with a fetch. This
+  keeps a branch renamed or started by hand, and a session with no recorded
+  branch, working. Without that evidence the live remote is asked: a branch that
+  it does not have holds nobody's work, so it passes too (req 4, req 9).
+
+Requiring the recorded name alone was rejected, because a branch renamed by hand
+would then never sync. So was a test for commits by other authors: the
+session's own branch can hold those too.
+
+Each force-push site applies it in the way that costs least:
+
+- **Sync, Update branch and automatic conflict resolution** refuse in
+  `refuseForeignCheckout` (`services/rebase-driver.ts`), before pending work is
+  committed and before the rebase, so that the checkout is not rewritten for a
+  push that cannot happen. The default branch is refused at the same point. The
+  refusal is a persisted transcript notice, or the pull request card's error on
+  the automatic path, where it counts as an attempt (req 3). Two cases go on: a
+  manual sync on the base itself, which only brings in new commits and never
+  pushes, and an install that is not signed in to GitHub, which pushes nothing.
+  `tryForcePush` asks again at the push, because a terminal can check out another
+  branch in between.
+- **Opening a pull request past a merged one** (`quickCreatePr`,
+  `agentCreatePr`) pushes such a branch *without* force. An ordinary push there
+  was always allowed, and git refuses it when it would discard anything.
+- **The reset onto the base** already refused a branch other than the recorded
+  one; `checkResetPreconditions` now also refuses one with no record.
+- **`release-prepare.ts`** has its own check, unchanged: it force-pushes only the
+  `release/<version>` head it has just built, after it has verified that the
+  remote tip it fetched is a version bump of the release flow.
+
 **Layer 3 — the agent-side hook** (`docker/agent-hooks/block-branch-ops.mjs`).
 `git checkout <branch>` now reads the same as `git switch <branch>`. Only the
 unambiguous branch form is judged: a name carrying `.`, `/` or `\`, a name that
@@ -255,6 +296,22 @@ test — and it moved to a `shipit/*` branch. The rest are untouched.
 
 ## Known gaps, deliberately not closed here
 
+- **An ordinary push to a shared branch that is not the default is allowed.** A
+  session checked out on `stable` still auto-pushes its commits there. Git
+  refuses such a push when it would discard anything.
+- **A fork or a headless start can record a name that the remote already uses.**
+  The recorded name then counts as the session's own. `replaceableRemoteHead`
+  still refuses a sync over commits that the session never had.
+- **A shared branch that this clone itself created counts as published here**, for
+  example the release branch that `shipit release prepare --bootstrap` pushes.
+- **The evidence is about a name, not about who holds it now.** A branch counts as
+  published here when somebody else creates it on the remote just before this
+  clone's first push of that name, or deletes and recreates it after this clone
+  published it. Sync still refuses over commits that the session never had; the
+  push that opens a pull request past a merged one does not check that.
+- **A release branch pushed by someone else while `shipit release prepare` runs**
+  can be overwritten: its check and its push are not one step.
+
 - **A non-default PR base is not refused at the ordinary-push sites.** On a repo
   whose pull requests target `stable` while the default is `main`,
   `findSharedBranchRefusal`'s `baseBranch` argument would catch it — but
@@ -290,15 +347,15 @@ test — and it moved to a `shipit/*` branch. The rest are untouched.
 
 ## Key files
 
-- `src/server/shared/git.ts` — `forcePush`, `forcePushWithLease`,
+- `src/server/shared/git.ts` — `forcePush`, `forcePushWithLease`, `remoteBranchMadeElsewhere`,
   `refuseRewindingForcePush`, `hasCommit`
 - `src/server/orchestrator/services/push-target-guard.ts` —
-  `findSharedBranchRefusal`
+  `findSharedBranchRefusal`, `isForeignBranch`
 - `src/server/orchestrator/services/github.ts` — `quickCreatePr`,
   `agentCreatePr`
 - `src/server/orchestrator/services/pre-turn-reset.ts` —
   `checkResetPreconditions`
-- `src/server/orchestrator/services/rebase-driver.ts` — `tryForcePush`,
+- `src/server/orchestrator/services/rebase-driver.ts` — `refuseForeignCheckout`, `tryForcePush`,
   `pushIfAheadOfRemote`
 - `src/server/orchestrator/services/release-prepare.ts` — the head check runs
   before the force-push, not inside `agentCreatePr` after it

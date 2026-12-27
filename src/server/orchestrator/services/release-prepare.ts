@@ -606,6 +606,7 @@ async function prepareFinalRelease(
     labels: ["release"],
     remoteUrl: args.remoteUrl,
     ...(args.sessionId ? { sessionId: args.sessionId } : {}),
+    sessionBranch: headBranch,
     ...(args.runnerRegistry ? { runnerRegistry: args.runnerRegistry } : {}),
     ...(args.cancelAutoPush ? { cancelAutoPush: args.cancelAutoPush } : {}),
     ...(args.chatHistory ? { chatHistory: args.chatHistory } : {}),

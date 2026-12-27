@@ -88,6 +88,29 @@ describe("GitManager refuses a rewinding force-push", () => {
     expect(remoteTip("feature")).toBe(rewritten);
   });
 
+  it("tells a branch this clone published from one the remote already had", async () => {
+    run("git branch shared main", bareDir);
+    run(`git clone ${bareDir} .`, staleCloneDir);
+    const git = new GitManager(staleCloneDir);
+    run("git checkout shared", staleCloneDir);
+    run("git commit --allow-empty -m ours", staleCloneDir);
+    await git.push("origin", "shared");
+    run("git checkout -b mine", staleCloneDir);
+    expect(await git.remoteBranchMadeElsewhere("mine")).toBe(false);
+    await git.push("origin", "mine");
+    run("git commit --amend --allow-empty -m rewritten", staleCloneDir);
+    await git.forcePush("origin", "mine");
+    run("git push origin HEAD:refs/heads/colleague HEAD:refs/heads/deleted", maintainerDir);
+    expect(await git.remoteBranchMadeElsewhere("colleague")).toBe(true);
+    await git.fetch("origin");
+    run("git update-ref -d refs/heads/deleted", bareDir);
+
+    expect(await git.remoteBranchMadeElsewhere("mine")).toBe(false);
+    expect(await git.remoteBranchMadeElsewhere("shared")).toBe(true);
+    expect(await git.remoteBranchMadeElsewhere("colleague")).toBe(true);
+    expect(await git.remoteBranchMadeElsewhere("deleted")).toBe(false);
+  });
+
   // A reset onto the base legitimately drops the commits above it. Only a
   // caller that has verified the branch is the session's own may say so.
   it("performs the rewind when the caller explicitly allows it", async () => {

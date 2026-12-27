@@ -35,3 +35,4 @@
 - [x] Resolve the fork's default from the bare cache, not the parent's own `origin/HEAD`
 - [x] Third independent review, and its confirmed findings fixed
 - [x] Move the one eviction fixture that actually pushes off `branch: "main"`
+- [x] Refuse to force-push a branch that is neither recorded for the session nor published by its clone

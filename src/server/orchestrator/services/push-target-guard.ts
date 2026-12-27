@@ -57,6 +57,19 @@ export async function findSharedBranchRefusal(
   return refusal(trimmed, "repository-default");
 }
 
+/**
+ * Whether a FORCE-push of `branch` could replace other people's commits: it is neither the branch
+ * recorded for the session nor one that this clone published. The second keeps a branch that was
+ * renamed or started by hand.
+ */
+export async function isForeignBranch(
+  git: { remoteBranchMadeElsewhere(branch: string): Promise<boolean> },
+  branch: string,
+  sessionBranch: string | undefined,
+): Promise<boolean> {
+  return branch !== sessionBranch && git.remoteBranchMadeElsewhere(branch);
+}
+
 // A tracking ref is the proof: it exists only because origin reported that branch.
 async function originHasBranch(git: PushTargetGit, branch: string): Promise<boolean> {
   if (!git.getRefHash) return true;

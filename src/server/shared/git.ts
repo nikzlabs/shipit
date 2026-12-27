@@ -24,7 +24,7 @@ import { gitSpawnOverridesForTree, projectHooksAllowed } from "./git-tree-uid.js
 import { readGit, readTextBlobs } from "./git-scan-reads.js";
 import { commitFilesOnto } from "./git-commit-files.js";
 import { LfsUploadError, pushLfsObjects } from "./git-lfs-push.js";
-import { appendTreeFile, readTreeFile, writeTreeFile } from "./session-tree.js";
+import { appendTreeFile, readTreeFile, readTreeText, writeTreeFile } from "./session-tree.js";
 
 export interface GitManagerOptions {
   resolveRemoteCredential?: GitRemoteCredentialResolver;
@@ -1250,6 +1250,21 @@ export class GitManager {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * True when the remote has `branch` and this clone did not create it there, so it can hold other
+   * people's commits. The tracking reflog of a branch that this clone published starts with a push
+   * that created it; a cloned or fetched ref has another first entry, or none. Throws when the
+   * remote cannot be read.
+   */
+  async remoteBranchMadeElsewhere(branch: string, remote = "origin"): Promise<boolean> {
+    const gitDir = (await this.git.revparse(["--path-format=absolute", "--git-common-dir"])).trim();
+    const firstEntry = readTreeText(gitDir, `logs/refs/remotes/${remote}/${branch}`)?.split("\n", 1)[0] ?? "";
+    if (/^0+ [0-9a-f]+ .*\tupdate by push$/.test(firstEntry)) return false;
+    const listed = await this.withRemoteRead(remote, "remoteBranchMadeElsewhere", (git) =>
+      git.listRemote(["--heads", remote, `refs/heads/${branch}`]));
+    return listed.trim() !== "";
   }
 
   // Lease against the live tip: local tracking refs can outlive deleted branches.
