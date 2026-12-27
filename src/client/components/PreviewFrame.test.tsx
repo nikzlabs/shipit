@@ -982,6 +982,22 @@ describe("PreviewFrame", () => {
     expect(iframe.getAttribute("src")).toBe("http://abc--3000.localhost:3000/");
   });
 
+  it("preserves session A iframe in pool while polling for session B", async () => {
+    const previewA = detectedPreview(5173);
+    const { rerender } = render(<PreviewFrame preview={previewA} sessionId="session-a" {...defaultProps} />);
+
+    await screen.findByTitle("Live Preview");
+    expect(screen.getByTitle("Live Preview")).toHaveAttribute("src", "http://localhost:5173");
+
+    // Use a fetch that never resolves to simulate polling delay
+    vi.stubGlobal("fetch", vi.fn().mockReturnValue(new Promise(() => {})));
+    const previewB = detectedPreview(3000);
+    rerender(<PreviewFrame preview={previewB} sessionId="session-b" {...defaultProps} />);
+
+    const iframe = screen.getByTitle("Background Preview");
+    expect(iframe).toHaveAttribute("src", "http://localhost:5173");
+  });
+
   it("preserves session A iframe in pool during session switch with null preview", async () => {
     const previewA = detectedPreview(5173);
     const { rerender } = render(<PreviewFrame preview={previewA} sessionId="session-a" {...defaultProps} />);

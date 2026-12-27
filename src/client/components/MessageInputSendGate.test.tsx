@@ -259,15 +259,13 @@ describe("A refused send keeps what it would have sent (docs/293 req 4)", () => 
 
   it("clears them when the parent accepts", () => {
 
-    usePrStore.setState({ resetEligibleBySession: { s1: true } });
     seedUpload({ status: "ready" });
-    render(<MessageInput onSend={() => true} disabled={false} sessionId="s1" />);
+    render(<MessageInput onSend={() => true} disabled={false} />);
     type("/review");
     fireEvent.click(sendButton());
 
     expect(screen.getByPlaceholderText(PLACEHOLDER)).toHaveValue("");
     expect(useFileStore.getState().sessionUploads[0].pending).toBe(false);
-    expect(screen.queryByTestId("reset-merged-branch-control")).not.toBeInTheDocument();
   });
 
   it("keeps the reset-to-base control up on a refused send", () => {
@@ -279,5 +277,15 @@ describe("A refused send keeps what it would have sent (docs/293 req 4)", () => 
     fireEvent.click(sendButton());
 
     expect(screen.getByTestId("reset-merged-branch-control")).toBeInTheDocument();
+  });
+
+  it("still clears it once the send is accepted", () => {
+
+    usePrStore.setState({ resetEligibleBySession: { s1: true } });
+    render(<MessageInput onSend={() => true} disabled={false} sessionId="s1" />);
+    type("/review");
+    fireEvent.click(sendButton());
+
+    expect(screen.queryByTestId("reset-merged-branch-control")).not.toBeInTheDocument();
   });
 });

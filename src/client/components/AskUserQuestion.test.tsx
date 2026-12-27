@@ -254,6 +254,12 @@ describe("AskUserQuestion", () => {
       expect(onAnswer).toHaveBeenCalledWith("t1", { "0": "My custom answer" }, "My custom answer");
     });
 
+    it("keeps the submit button when Other is active for a single question", () => {
+      renderAsk(singleQuestion);
+      fireEvent.click(screen.getByTestId("option-other"));
+      expect(screen.getByTestId("submit-answer")).toBeInTheDocument();
+    });
+
     it("submits other text via the submit button for a single question", () => {
       const { onAnswer } = renderAsk(singleQuestion);
       fireEvent.click(screen.getByTestId("option-other"));

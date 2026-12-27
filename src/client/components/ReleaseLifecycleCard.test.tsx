@@ -62,10 +62,17 @@ describe("ReleaseLifecycleCard — proposed", () => {
     expect(onConfirm).toHaveBeenCalledWith("0.3.0", "release-branch");
   });
 
-  /*
-    docs/309 req 11 — the card points at the notes. That it carries no copy of
-    them is enforced server-side (release-flow.test.ts); here the link works.
+  // docs/309 req 11 — the card points at the notes. That it carries no copy of
+  // them is enforced server-side (release-flow.test.ts); here the link works.
+  it("opens the notes draft in the editor", () => {
+    const openEditor = withStubbedEditor(() => {
+      render(<ReleaseLifecycleCard card={card({ notesDraftPath: "RELEASE_NOTES.draft.md" })} />);
+      fireEvent.click(screen.getByRole("button", { name: /RELEASE_NOTES\.draft\.md/ }));
+    });
+    expect(openEditor).toHaveBeenCalledWith("active-session", "RELEASE_NOTES.draft.md");
+  });
 
+  /*
     Forking at a chat gap copies the card into the child's history with the
     PARENT's sessionId, while the editor saves to the active session — so a
     card-sourced id would read one workspace and write another.

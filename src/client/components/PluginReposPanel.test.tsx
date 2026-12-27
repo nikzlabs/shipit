@@ -258,8 +258,6 @@ describe("PluginReposPanel", () => {
         const row = screen.getByTestId("plugin-hosts-ungrantable");
         expect(row.textContent).toContain("fal.run");
         expect(row.textContent).toContain("can't allow extra hosts");
-        // Still a need: the gap is visible even though nobody here can close it.
-        expect(screen.getByText("1 need")).toBeTruthy();
 
         expect(screen.queryByText("Allow for session")).toBeNull();
         expect(screen.queryByText("Allow for ShipIt")).toBeNull();
@@ -287,6 +285,12 @@ describe("PluginReposPanel", () => {
         expect(rows).toHaveLength(1);
         expect(rows[0].textContent).toContain("fal.run");
         expect(rows[0].textContent).toContain("api.openai.example");
+      });
+
+      it("is still a need — the gap is visible even though nobody here can close it", () => {
+        setSnapshot(withHosts([{ host: "fal.run", reach: "blocked-by-deployment", optional: false }]));
+        render(<PluginReposPanel />);
+        expect(screen.getByText("1 need")).toBeTruthy();
       });
 
       it("says so on an OPTIONAL host's own row, with no button", () => {
