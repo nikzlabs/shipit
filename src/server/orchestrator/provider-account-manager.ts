@@ -367,8 +367,9 @@ export class ProviderAccountManager {
         ...account,
         externalId: identity.externalId,
         ...(adoptLabel ? { label: identity.email! } : {}),
-        // The limit belongs to the replaced account, and clearing it in a second write could fail.
-        ...(account.externalId !== identity.externalId ? { exhaustedUntil: null, exhaustedAt: null } : {}),
+        // In this write, because a second one could fail and leave the old credentials' limit on the row.
+        exhaustedUntil: null,
+        exhaustedAt: null,
       })).outcome);
     } catch (err) {
       // Turns would use one account's credentials under another's name, or under none.
@@ -652,11 +653,14 @@ export class ProviderAccountManager {
 
   cancelAccountAuth(serviceId: string, accountId: string): CredentialRoute {
     const provider = requireHarness(serviceId);
-    this.require(serviceId, accountId);
+    const current = this.require(serviceId, accountId);
     const mgr = this.requireAuthManager(serviceId);
     const inFlight = mgr.getActiveAccountId();
     // Saved first: a sign-in that was stopped, on a row that still says it runs, could not be told from a live one.
-    const account = this.saveAccountStatus(serviceId, accountId, this.statusWithoutSignIn(provider, accountId, mgr));
+    // A row without a sign-in keeps its status: a credential on disk can be one that the provider rejected.
+    const account = current.status === "authenticating"
+      ? this.saveAccountStatus(serviceId, accountId, this.statusWithoutSignIn(provider, accountId, mgr))
+      : current;
     if (!inFlight || inFlight === accountId) mgr.cancel();
     return account;
   }

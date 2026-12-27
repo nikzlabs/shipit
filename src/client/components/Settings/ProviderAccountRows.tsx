@@ -182,7 +182,7 @@ export async function leaveAccountLogin(provider: AgentId, accountId: string): P
 }
 
 export async function abandonAccount(provider: AgentId, accountId: string): Promise<void> {
-  await cancelAccountLogin(provider, accountId);
+  const refused = await cancelAccountLogin(provider, accountId);
   try {
     const result = await request<{ accounts: CredentialRoute[] }>(
       `/api/provider-accounts/${provider}/${accountId}`,
@@ -191,6 +191,8 @@ export async function abandonAccount(provider: AgentId, accountId: string): Prom
     useSettingsStore.getState().setProviderAccounts(result.accounts);
   } catch (err) {
     toastSignInLeftBehind(accountId, err);
+    // Its challenge is still good, because the server kept the sign-in.
+    if (refused && useSettingsStore.getState().providerAccounts.some((account) => account.id === accountId)) return;
   }
   const loginId = loginForProvider(provider);
   if (loginId) useSettingsStore.getState().setProviderAccountAuth(loginId, accountId, null);

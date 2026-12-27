@@ -712,6 +712,13 @@ describe("ProviderAccountManager", () => {
       expect(mgr.get("anthropic", account.id)?.label).toBe("Work");
     });
 
+    it("a cancel without a sign-in does not turn a rejected account back into a ready one", () => {
+      const { mgr, claude, account } = setup();
+      claude.configured = true;
+      mgr.setAccountStatus("anthropic", account.id, "auth_failed");
+      expect(mgr.cancelAccountAuth("anthropic", account.id).status).toBe("auth_failed");
+    });
+
     it("does not keep saying that a sign-in runs which the refused disconnect has ended", () => {
       const { mgr, account } = setup();
       mgr.startAccountAuth("anthropic", account.id);

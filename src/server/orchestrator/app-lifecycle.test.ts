@@ -1468,6 +1468,19 @@ describe("wireEventHandlers — account-scoped auth SSE (docs/150)", () => {
     expect(providerAccountManager.get("anthropic", account.id)).toMatchObject({ externalId: "uuid-2", exhaustedUntil: null });
   });
 
+  it("clears the limit in the same write when the same account signs in again", () => {
+    const { providerAccountManager, mgr, account } = setup();
+    writeClaudeSignIn(providerAccountManager, account.id, "uuid-1", "dev@example.com");
+    mgr.activeAccountId = account.id;
+    mgr.emit("complete");
+    providerAccountManager.markAccountExhausted("anthropic", account.id, Date.now() + 3_600_000);
+    const writes = vi.spyOn(fs, "renameSync");
+    mgr.emit("complete");
+    expect(writes).toHaveBeenCalledTimes(1);
+    writes.mockRestore();
+    expect(providerAccountManager.get("anthropic", account.id)?.exhaustedUntil).toBeNull();
+  });
+
   it("adds the reason when it could not record a failed sign-in", () => {
     const { mgr, events, account } = setup();
     mgr.activeAccountId = account.id;

@@ -8,6 +8,7 @@ import type { AgentOption } from "../../agent-types.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { useUiStore } from "../../stores/ui-store.js";
 import { ServicesPanel } from "./ServicesPanel.js";
+import { abandonAccount } from "./ProviderAccountRows.js";
 import { queryServiceMark } from "../service-mark.testing.js";
 
 const route = (over: Partial<CredentialRoute> & Pick<CredentialRoute, "id" | "serviceId" | "billingMode" | "via">): CredentialRoute => ({
@@ -721,6 +722,19 @@ describe("ServicesPanel", () => {
     await userEvent.click(within(screen.getByTestId("add-service-dialog")).getByRole("button", { name: "Cancel" }));
 
     await waitFor(() => expect(useUiStore.getState().toast?.message).toBe("Could not cancel the sign-in: nothing was saved"));
+  });
+
+  it("keeps the challenge of a sign-in that the server could not end", async () => {
+    const account = signInAccount({ id: "acct-openai-1", serviceId: "openai", label: "OpenAI account 1", status: "authenticating" });
+    stubFetch(() => ({ status: 500, body: { error: "nothing was saved" } }));
+    useSettingsStore.getState().setProviderAccounts([account]);
+    useSettingsStore.getState().setProviderAccountAuth("openai-chatgpt", account.id, { loginId: "openai-chatgpt", accountId: account.id, verificationUri: "https://example.com" });
+    const before = useSettingsStore.getState().providerAccountAuths;
+
+    await abandonAccount("codex", account.id);
+
+    expect(Object.keys(before)).toHaveLength(1);
+    expect(useSettingsStore.getState().providerAccountAuths).toEqual(before);
   });
 
   it("closing the dialog mid-challenge abandons the attempt too (req 17)", async () => {
