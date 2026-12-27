@@ -305,8 +305,8 @@ that rebase instead of prompting you again; the automatic resolver tries again
 after the answer.
 
 Answered cards stay in the transcript and survive a reload. A question keeps the
-answer that was chosen; a plan card reloads as simply resolved, without saying
-which way it went.
+answer that was chosen; a plan card says that the plan was accepted, or shows the
+feedback that was sent.
 
 ## Voice
 

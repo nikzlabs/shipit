@@ -14,7 +14,7 @@ export function MessageToolElement({
   findPlanContent: (exitPlanMsgIndex: number) => string | undefined;
 
   onAnswerQuestion?: AnswerQuestionFn;
-  onSendFollowUp?: (text: string) => boolean;
+  onSendFollowUp?: (text: string, options?: { planToolUseId?: string }) => boolean;
   /** docs/337-waiting-card-stays-last req 2 — a newer question or plan card follows this one. */
   askedAgain?: boolean;
 }) {

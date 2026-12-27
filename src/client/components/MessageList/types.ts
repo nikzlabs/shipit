@@ -48,6 +48,8 @@ export interface ToolResultBlock {
   toolUseId: string;
   content: string;
   isError?: boolean;
+  /** The user's own answer to a question or plan, not the tool's output. */
+  fromUser?: true;
 
   durationMs?: number;
 

@@ -24,7 +24,7 @@ import type { AgentInterfaceProvenance } from "../../../server/shared/agent-inte
 export interface RowHandlers {
   findPlanContent: (exitPlanMsgIndex: number) => string | undefined;
   onAnswerQuestion?: AnswerQuestionFn;
-  onSendFollowUp?: (text: string, options?: { actionChecklistCardId?: string }) => boolean;
+  onSendFollowUp?: (text: string, options?: { actionChecklistCardId?: string; planToolUseId?: string }) => boolean;
   onSubmitBugReport?: (cardId: string, title: string, body: string) => void;
   onDismissBugReport?: (cardId: string) => void;
   onResolvePermission?: (requestId: string, behavior: "allow" | "deny", remember?: boolean) => void;

@@ -12,7 +12,7 @@ const results = (messages: ChatMessage[]) => withQuestionAnswers(messages)[0].to
 
 describe("withQuestionAnswers", () => {
   it("gives each question the answer that names it, and leaves the others waiting", () => {
-    expect(results([ask("a", "b"), answer("b", "Redis")])).toEqual([{ toolUseId: "b", content: "Redis" }]);
+    expect(results([ask("a", "b"), answer("b", "Redis")])).toEqual([{ toolUseId: "b", content: "Redis", fromUser: true }]);
     expect(results([ask("a"), { role: "user", text: "Redis", clientRequestId: "5f" }])).toBeUndefined();
   });
 

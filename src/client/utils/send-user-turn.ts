@@ -25,12 +25,14 @@ export interface SendUserTurnOptions {
   frame: UserTurnFrame;
   bubble: ChatMessage;
   activity: string;
+  /** The message's id, when it says more than that the message is unique. */
+  requestId?: string;
   /** Sends the finished frame, or holds it for a reconnect, and reports whether it was accepted. */
   dispatch: (frame: Record<string, unknown>) => boolean;
 }
 
 export function sendUserTurn(opts: SendUserTurnOptions): boolean {
-  const { sessionId, frame, bubble, activity, dispatch } = opts;
+  const { sessionId, frame, bubble, activity, requestId: ownId, dispatch } = opts;
   const carried = mergeContinueFrameFields(sessionId);
   // Read before the intent is spent below: after that, the untick this send
   // carried is gone and the prediction would read the wrong tick state.
@@ -38,6 +40,7 @@ export function sendUserTurn(opts: SendUserTurnOptions): boolean {
   const sent = sendUserMessage({
     bubble,
     activity,
+    ...(ownId ? { requestId: ownId } : {}),
     ...(queuedByCompaction ? { queuedAs: frame.text } : {}),
     dispatch: (requestId) => dispatch({ type: "send_message", requestId, ...frame, ...carried }),
   });
