@@ -137,6 +137,13 @@ describe("the API model id", () => {
       expect(row.model.apiId).not.toBe(row.model.id);
     },
   );
+
+  it("at least one directly callable row is a harness alias needing an API id", () => {
+    // The founding case: a row whose id is what a harness takes, not what the
+    // API takes. If this ever empties, the field has no user and the resolver's
+    // apiId path is untested — look before deleting it.
+    expect(directCallSelections().some((e) => e.target.apiModelId !== e.selection.modelId)).toBe(true);
+  });
 });
 
 describe("required request headers", () => {
