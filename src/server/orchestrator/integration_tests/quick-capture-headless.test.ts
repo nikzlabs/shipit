@@ -26,6 +26,7 @@ import {
   createTestDatabaseManager,
   seedRepoCacheWithLocalBare,
 } from "./test-helpers.js";
+import { waitFor } from "./container-test-helpers.js";
 
 const REPO_URL = "https://github.com/owner/quick-capture-test.git";
 
@@ -53,14 +54,6 @@ function buildMultipart(
   }
   parts.push(Buffer.from(`--${boundary}--\r\n`));
   return { payload: Buffer.concat(parts), boundary };
-}
-
-async function waitFor(predicate: () => boolean, timeoutMs = 5000, label = "condition"): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error(`waitFor("${label}") timed out`);
-    await new Promise((r) => setTimeout(r, 20));
-  }
 }
 
 describe("Integration: quick-capture headless sessions", () => {

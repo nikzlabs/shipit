@@ -28,6 +28,16 @@ function openCodeAcceptsSubscriptionModel(id: string): boolean {
 
 const openAiSubMode = SERVICES.find((s) => s.id === "openai")?.modes.find((m) => m.kind === "sub");
 
+function disagreements(harness: "opencode" | "opencode2", accepts: (id: string) => boolean) {
+  return (openAiSubMode?.models ?? [])
+    .map((model) => ({
+      id: model.id,
+      offered: resolveStyle(harness, model, "account") !== undefined,
+      accepted: accepts(model.id),
+    }))
+    .filter((r) => r.offered !== r.accepted);
+}
+
 describe("OpenAI subscription models on the OpenCode harness", () => {
   it("has a subscription mode carrying opencode as a credential carrier", () => {
     expect(openAiSubMode).toBeDefined();
@@ -35,18 +45,8 @@ describe("OpenAI subscription models on the OpenCode harness", () => {
   });
 
   it("offers exactly the models OpenCode's own filter accepts", () => {
-    const rows = openAiSubMode?.models ?? [];
-    expect(rows.length).toBeGreaterThan(0);
-
-    const disagreements = rows
-      .map((model) => ({
-        id: model.id,
-        offered: resolveStyle("opencode", model, "account") !== undefined,
-        accepted: openCodeAcceptsSubscriptionModel(model.id),
-      }))
-      .filter((r) => r.offered !== r.accepted);
-
-    expect(disagreements).toEqual([]);
+    expect(openAiSubMode?.models.length).toBeGreaterThan(0);
+    expect(disagreements("opencode", openCodeAcceptsSubscriptionModel)).toEqual([]);
   });
 
   it("still offers every subscription model on codex", () => {
@@ -80,14 +80,7 @@ describe("OpenAI subscription models on the OpenCode 2 harness (docs/269 req 4)"
   });
 
   it("offers exactly the models OpenCode 2's own filter accepts", () => {
-    const disagreements = (openAiSubMode?.models ?? [])
-      .map((model) => ({
-        id: model.id,
-        offered: resolveStyle("opencode2", model, "account") !== undefined,
-        accepted: openCode2AcceptsSubscriptionModel(model.id),
-      }))
-      .filter((r) => r.offered !== r.accepted);
-    expect(disagreements).toEqual([]);
+    expect(disagreements("opencode2", openCode2AcceptsSubscriptionModel)).toEqual([]);
   });
 });
 

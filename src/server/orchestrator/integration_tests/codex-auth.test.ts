@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
-import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -17,6 +16,8 @@ import {
   StubAuthManager,
   createTestCredentialStore,
   createTestDatabaseManager,
+  recordSse,
+  waitFor,
 } from "./test-helpers.js";
 import { DatabaseManager } from "../../shared/database.js";
 import type { FastifyInstance } from "fastify";
@@ -46,81 +47,18 @@ function makeSpawn(): { proc: FakeChildProcess; spawnFn: SpawnFn } {
   return { proc, spawnFn };
 }
 
-interface SseFrame {
-  event: string;
-  data: Record<string, unknown>;
-}
-
-class SseTestClient {
-  private req: http.ClientRequest;
-  private buffer = "";
-  private frames: SseFrame[] = [];
-  private returned = new Set<number>();
-
-  private constructor(req: http.ClientRequest) {
-    this.req = req;
-  }
-
-  static connect(port: number): Promise<SseTestClient> {
-    return new Promise((resolve, reject) => {
-      const req = http.get(
-        `http://127.0.0.1:${port}/api/events`,
-        { headers: { Accept: "text/event-stream" } },
-        (res) => {
-          res.setEncoding("utf-8");
-          res.on("data", (chunk: string) => client.ingest(chunk));
-        },
-      );
-      const client = new SseTestClient(req);
-      req.on("error", reject);
-      req.on("response", () => setTimeout(() => resolve(client), 20));
-    });
-  }
-
-  private ingest(chunk: string): void {
-    this.buffer += chunk;
-    let sep: number;
-    while ((sep = this.buffer.indexOf("\n\n")) !== -1) {
-      const raw = this.buffer.slice(0, sep);
-      this.buffer = this.buffer.slice(sep + 2);
-      let event = "message";
-      const dataLines: string[] = [];
-      for (const line of raw.split("\n")) {
-        if (line.startsWith("event:")) event = line.slice(6).trim();
-        else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
-      }
-      if (dataLines.length === 0) continue;
-      try {
-        this.frames.push({ event, data: JSON.parse(dataLines.join("\n")) });
-      } catch {
-        // Non-JSON keepalive / comment — ignore.
-      }
-    }
-  }
-
-  async waitFor(
-    event: string,
-    predicate: (data: Record<string, unknown>) => boolean = () => true,
-    timeoutMs = 4000,
-  ): Promise<Record<string, unknown>> {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      for (let i = 0; i < this.frames.length; i++) {
-        if (this.returned.has(i)) continue;
-        const f = this.frames[i];
-        if (f.event === event && predicate(f.data)) {
-          this.returned.add(i);
-          return f.data;
-        }
-      }
-      await new Promise((r) => setTimeout(r, 10));
-    }
-    throw new Error(`SSE waitFor("${event}") timed out after ${timeoutMs}ms`);
-  }
-
-  close(): void {
-    this.req.destroy();
-  }
+/** Takes the event off the record, so a second wait for it needs a later one. */
+async function takeEvent(
+  sse: Awaited<ReturnType<typeof recordSse>>,
+  event: string,
+  predicate: (data: Record<string, unknown>) => boolean = () => true,
+): Promise<Record<string, unknown>> {
+  let index = -1;
+  await waitFor(() => {
+    index = sse.events.findIndex((e) => e.event === event && predicate(e.data as Record<string, unknown>));
+    return index !== -1;
+  }, `SSE ${event}`, 4000);
+  return sse.events.splice(index, 1)[0].data as Record<string, unknown>;
 }
 
 const findCodex = (
@@ -141,7 +79,7 @@ describe("Integration: Codex device-auth flow (HTTP -> SSE -> agent_list)", () =
   let fakeProc: FakeChildProcess;
   let authFilePath: string;
   let savedOpenAIKey: string | undefined;
-  let sse: SseTestClient | null = null;
+  let sse: Awaited<ReturnType<typeof recordSse>> | null = null;
 
   const createCodexAccount = async (): Promise<string> => {
     const res = await app.inject({
@@ -218,9 +156,9 @@ describe("Integration: Codex device-auth flow (HTTP -> SSE -> agent_list)", () =
   });
 
   it("drives the device flow end to end and flips codex hasRunnableModels", async () => {
-    sse = await SseTestClient.connect(port);
+    sse = await recordSse(port);
 
-    const initial = await sse.waitFor("agent_list", (d) => !!findCodex(d));
+    const initial = await takeEvent(sse, "agent_list", (d) => !!findCodex(d));
     expect(findCodex(initial)?.hasRunnableModels).toBe(false);
     expect(findCodex(initial)?.reasoning?.options.length).toBeGreaterThan(0);
 
@@ -230,7 +168,8 @@ describe("Integration: Codex device-auth flow (HTTP -> SSE -> agent_list)", () =
     expect(start.json()).toMatchObject({ success: true });
 
     fakeProc.stdout.push(Buffer.from(CANONICAL_OUTPUT, "utf-8"));
-    const pending = await sse.waitFor(
+    const pending = await takeEvent(
+      sse,
       "agent_auth_pending",
       (d) => (d as { loginId?: string }).loginId === "openai-chatgpt",
     ) as { loginId: string; accountId?: string; details: { kind: string; verificationUri: string; userCode: string; expiresInSec: number } };
@@ -243,12 +182,14 @@ describe("Integration: Codex device-auth flow (HTTP -> SSE -> agent_list)", () =
     fs.writeFileSync(authFilePath, JSON.stringify({ tokens: { access_token: "tok" } }));
     fakeProc.emit("close", 0);
 
-    const complete = await sse.waitFor(
+    const complete = await takeEvent(
+      sse,
       "agent_auth_complete",
       (d) => (d as { loginId?: string }).loginId === "openai-chatgpt",
     ) as { loginId: string; accountId?: string };
     expect(complete.accountId).toBe(accountId);
-    const after = await sse.waitFor(
+    const after = await takeEvent(
+      sse,
       "agent_list",
       (d) => findCodex(d)?.hasRunnableModels === true,
     );
@@ -258,21 +199,23 @@ describe("Integration: Codex device-auth flow (HTTP -> SSE -> agent_list)", () =
   });
 
   it("broadcasts agent_auth_failed on non-zero exit and leaves codex unauthenticated", async () => {
-    sse = await SseTestClient.connect(port);
-    await sse.waitFor("agent_list", (d) => !!findCodex(d));
+    sse = await recordSse(port);
+    await takeEvent(sse, "agent_list", (d) => !!findCodex(d));
 
     const start = await startAccountLogin(await createCodexAccount());
     expect(start.statusCode).toBe(202);
 
     fakeProc.stdout.push(Buffer.from(CANONICAL_OUTPUT, "utf-8"));
-    await sse.waitFor(
+    await takeEvent(
+      sse,
       "agent_auth_pending",
       (d) => (d as { loginId?: string }).loginId === "openai-chatgpt",
     );
 
     fakeProc.emit("close", 1);
 
-    const failed = await sse.waitFor(
+    const failed = await takeEvent(
+      sse,
       "agent_auth_failed",
       (d) => (d as { loginId?: string }).loginId === "openai-chatgpt",
     ) as { loginId: string; accountId?: string; reason: string; message: string };
@@ -286,14 +229,15 @@ describe("Integration: Codex device-auth flow (HTTP -> SSE -> agent_list)", () =
   });
 
   it("start is idempotent while a device flow is already in flight", async () => {
-    sse = await SseTestClient.connect(port);
+    sse = await recordSse(port);
 
     const accountId = await createCodexAccount();
     const first = await startAccountLogin(accountId);
     expect(first.statusCode).toBe(202);
 
     fakeProc.stdout.push(Buffer.from(CANONICAL_OUTPUT, "utf-8"));
-    await sse.waitFor(
+    await takeEvent(
+      sse,
       "agent_auth_pending",
       (d) => (d as { loginId?: string }).loginId === "openai-chatgpt",
     );
@@ -301,7 +245,8 @@ describe("Integration: Codex device-auth flow (HTTP -> SSE -> agent_list)", () =
     const second = await startAccountLogin(accountId);
     expect(second.statusCode).toBe(202);
 
-    const replay = await sse.waitFor(
+    const replay = await takeEvent(
+      sse,
       "agent_auth_pending",
       (d) => (d as { loginId?: string }).loginId === "openai-chatgpt",
     ) as { loginId: string; details: { kind: string; userCode: string } };

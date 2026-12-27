@@ -95,27 +95,44 @@ describe("Integration: Claude auth (OAuth & API key)", () => {
     }
   });
 
-  it("send_message when unauthenticated returns an error pointing to Settings (no OAuth popup)", async () => {
-    const unauthStub = new StubAuthManager() as unknown as AuthManager;
-    (unauthStub as any).authenticated = false;
-    (unauthStub as any).checkCredentials = () => false;
+  const accountRoot = (accountId: string): string =>
+    path.join(credentialsDir, "provider-accounts", "claude", accountId);
+  const sessionRoot = (sessionId: string): string =>
+    path.join(credentialsDir, "sessions", sessionId);
+  const tokenFile = (root: string): string => path.join(root, ".claude", ".credentials.json");
+  const writeToken = (root: string, token: string, expiresAt = Date.now() + 3_600_000): void => {
+    fs.mkdirSync(path.join(root, ".claude"), { recursive: true });
+    fs.writeFileSync(tokenFile(root), JSON.stringify({ claudeAiOauth: { expiresAt, accessToken: token } }));
+  };
+  const readToken = (root: string): string =>
+    (JSON.parse(fs.readFileSync(tokenFile(root), "utf-8")) as {
+      claudeAiOauth: { accessToken: string };
+    }).claudeAiOauth.accessToken;
 
+  async function startUnauthenticatedApp(
+    unauthStub: StubAuthManager,
+  ): Promise<{ unauthApp: FastifyInstance; unauthPort: number; unauthTmpDir: string }> {
     const unauthTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-unauth-"));
-    const unauthSessions = new SessionManager(dbManager);
-
     const unauthApp = await buildApp({
       credentialStore: createTestCredentialStore(unauthTmpDir),
       credentialsDir: path.join(unauthTmpDir, "credentials"),
       createGitManager: (dir: string) => new GitManager(dir),
-      sessionManager: unauthSessions,
-      authManager: unauthStub,
+      sessionManager: new SessionManager(dbManager),
+      authManager: unauthStub as unknown as AuthManager,
       githubAuthManager: new StubGitHubAuthManager() as unknown as GitHubAuthManager,
       agentFactory: () => new FakeClaudeProcess() as any,
       workspaceDir: unauthTmpDir,
       serveStatic: false,
     });
     const addr = await unauthApp.listen({ port: 0, host: "127.0.0.1" });
-    const unauthPort = parseInt(new URL(addr).port);
+    return { unauthApp, unauthPort: parseInt(new URL(addr).port), unauthTmpDir };
+  }
+
+  it("send_message when unauthenticated returns an error pointing to Settings (no OAuth popup)", async () => {
+    const unauthStub = new StubAuthManager();
+    unauthStub.authenticated = false;
+
+    const { unauthApp, unauthPort, unauthTmpDir } = await startUnauthenticatedApp(unauthStub);
 
     try {
       const client = await TestClient.connect(unauthPort);
@@ -136,33 +153,18 @@ describe("Integration: Claude auth (OAuth & API key)", () => {
   });
 
   it("set_api_key authenticates and broadcasts agent_auth_complete", async () => {
-    const unauthStub = new StubAuthManager() as unknown as AuthManager;
-    (unauthStub as any).authenticated = false;
-    (unauthStub as any).checkCredentials = () => {
+    const unauthStub = new StubAuthManager();
+    unauthStub.authenticated = false;
+    unauthStub.checkCredentials = () => {
       const ok = !!process.env.ANTHROPIC_API_KEY;
-      (unauthStub as any).authenticated = ok;
+      unauthStub.authenticated = ok;
       return ok;
     };
-
-    const unauthTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-apikey-"));
-    const unauthSessions = new SessionManager(dbManager);
 
     const origKey = process.env.ANTHROPIC_API_KEY;
     delete process.env.ANTHROPIC_API_KEY;
 
-    const unauthApp = await buildApp({
-      credentialStore: createTestCredentialStore(unauthTmpDir),
-      credentialsDir: path.join(unauthTmpDir, "credentials"),
-      createGitManager: (dir: string) => new GitManager(dir),
-      sessionManager: unauthSessions,
-      authManager: unauthStub,
-      githubAuthManager: new StubGitHubAuthManager() as unknown as GitHubAuthManager,
-      agentFactory: () => new FakeClaudeProcess() as any,
-      workspaceDir: unauthTmpDir,
-      serveStatic: false,
-    });
-    const addr = await unauthApp.listen({ port: 0, host: "127.0.0.1" });
-    const unauthPort = parseInt(new URL(addr).port);
+    const { unauthApp, unauthPort, unauthTmpDir } = await startUnauthenticatedApp(unauthStub);
 
     try {
       const client = await TestClient.connect(unauthPort);
@@ -220,23 +222,6 @@ describe("Integration: Claude auth (OAuth & API key)", () => {
   });
 
   it("re-pushes a refreshed token only into sessions whose credential subtree is marked with that account", async () => {
-    const accountRoot = (accountId: string): string =>
-      path.join(credentialsDir, "provider-accounts", "claude", accountId);
-    const sessionRoot = (sessionId: string): string =>
-      path.join(credentialsDir, "sessions", sessionId);
-    const tokenFile = (root: string): string => path.join(root, ".claude", ".credentials.json");
-    const writeToken = (root: string, token: string): void => {
-      fs.mkdirSync(path.join(root, ".claude"), { recursive: true });
-      fs.writeFileSync(
-        tokenFile(root),
-        JSON.stringify({ claudeAiOauth: { expiresAt: Date.now() + 3_600_000, accessToken: token } }),
-      );
-    };
-    const readToken = (root: string): string =>
-      (JSON.parse(fs.readFileSync(tokenFile(root), "utf-8")) as {
-        claudeAiOauth: { accessToken: string };
-      }).claudeAiOauth.accessToken;
-
     const accounts = new ProviderAccountManager({ credentialsDir, credentialStore });
     const x = accounts.create("anthropic", "Account X");
     const y = accounts.create("anthropic", "Account Y");
@@ -266,21 +251,6 @@ describe("Integration: Claude auth (OAuth & API key)", () => {
   });
 
   it("re-pushes nothing when a completed sign-in names no account", async () => {
-    const sessionRoot = (sessionId: string): string =>
-      path.join(credentialsDir, "sessions", sessionId);
-    const tokenFile = (root: string): string => path.join(root, ".claude", ".credentials.json");
-    const writeToken = (root: string, token: string): void => {
-      fs.mkdirSync(path.join(root, ".claude"), { recursive: true });
-      fs.writeFileSync(
-        tokenFile(root),
-        JSON.stringify({ claudeAiOauth: { expiresAt: Date.now() + 3_600_000, accessToken: token } }),
-      );
-    };
-    const readToken = (root: string): string =>
-      (JSON.parse(fs.readFileSync(tokenFile(root), "utf-8")) as {
-        claudeAiOauth: { accessToken: string };
-      }).claudeAiOauth.accessToken;
-
     const accounts = new ProviderAccountManager({ credentialsDir, credentialStore });
     const y = accounts.create("anthropic", "Account Y");
 
@@ -304,20 +274,6 @@ describe("Integration: Claude auth (OAuth & API key)", () => {
   });
 
   it("keeps a foreign flat-root token out of an account root even when it is the fresher of the two", async () => {
-    const accountRoot = (accountId: string): string =>
-      path.join(credentialsDir, "provider-accounts", "claude", accountId);
-    const sessionRoot = (sessionId: string): string =>
-      path.join(credentialsDir, "sessions", sessionId);
-    const tokenFile = (root: string): string => path.join(root, ".claude", ".credentials.json");
-    const writeToken = (root: string, token: string, expiresAt: number): void => {
-      fs.mkdirSync(path.join(root, ".claude"), { recursive: true });
-      fs.writeFileSync(tokenFile(root), JSON.stringify({ claudeAiOauth: { expiresAt, accessToken: token } }));
-    };
-    const readToken = (root: string): string =>
-      (JSON.parse(fs.readFileSync(tokenFile(root), "utf-8")) as {
-        claudeAiOauth: { accessToken: string };
-      }).claudeAiOauth.accessToken;
-
     const accounts = new ProviderAccountManager({ credentialsDir, credentialStore });
     const y = accounts.create("anthropic", "Account Y");
     const soon = Date.now() + 3_600_000;

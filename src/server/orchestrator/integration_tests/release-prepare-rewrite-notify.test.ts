@@ -25,7 +25,6 @@ let app: Awaited<ReturnType<typeof buildApp>>;
 let client: TestClient;
 let latestClaude: FakeClaudeProcess | null = null;
 let dbManager: DatabaseManager;
-let port: number;
 let credentialStore: CredentialStore;
 let githubAuth: StubGitHubAuthManager;
 const REPO_URL = "https://github.com/owner/repo";
@@ -61,7 +60,7 @@ beforeEach(async () => {
 
   await app.listen({ port: 0, host: "127.0.0.1" });
   const addr = app.server.address();
-  port = typeof addr === "object" && addr ? addr.port : 0;
+  const port = typeof addr === "object" && addr ? addr.port : 0;
   client = await TestClient.connect(port);
   await client.receive();
 });
@@ -80,14 +79,7 @@ async function createSession(): Promise<{ sessionId: string; sessionDir: string 
   claude.emit("event", { type: "system", subtype: "init", session_id: "test-session-1" });
   claude.finish("test-session-1");
 
-  const deadline = Date.now() + 3000;
-  while (Date.now() < deadline) {
-    try {
-      await client.receive(500);
-    } catch {
-      break;
-    }
-  }
+  await client.drain({ quietMs: 500 });
 
   const sessionsDir = path.join(tmpDir, "sessions");
   const sessionId = fs.readdirSync(sessionsDir)[0];
@@ -114,27 +106,12 @@ async function postPrepare(
   sessionId: string,
   extra: Record<string, unknown> = {},
 ): Promise<{ status: number; body: { error?: string } }> {
-  const http = await import("node:http");
-  const body = JSON.stringify({ bump: "patch", ...extra });
-  return new Promise((resolve, reject) => {
-    const req = http.request(
-      `http://127.0.0.1:${port}/api/sessions/${sessionId}/release/prepare`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) },
-      },
-      (res) => {
-        let buf = "";
-        res.on("data", (chunk: Buffer) => { buf += chunk.toString(); });
-        res.on("end", () => {
-          resolve({ status: res.statusCode ?? 0, body: buf ? JSON.parse(buf) : {} });
-        });
-      },
-    );
-    req.on("error", reject);
-    req.write(body);
-    req.end();
+  const res = await app.inject({
+    method: "POST",
+    url: `/api/sessions/${sessionId}/release/prepare`,
+    payload: { bump: "patch", ...extra },
   });
+  return { status: res.statusCode, body: res.json() };
 }
 
 describe("Integration: release prepare tells the container its tree was rewritten", () => {

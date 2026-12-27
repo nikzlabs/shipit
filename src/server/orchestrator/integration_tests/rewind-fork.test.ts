@@ -64,6 +64,36 @@ describe("Integration: rewind and fork", () => {
     return res.json() as { sessionId: string; sessionDir: string; workspaceDir: string };
   }
 
+  /** A session whose second message is an assistant turn that committed `feature.txt`. */
+  async function sessionWithCodeTurn() {
+    const { sessionId, workspaceDir } = await createSession();
+    const git = new GitManager(workspaceDir);
+    const initialHead = await git.getHeadHash();
+    expect(initialHead).toBeTruthy();
+
+    fs.writeFileSync(path.join(workspaceDir, "feature.txt"), "changed\n");
+    const { commitHash: changedHead } = await git.autoCommit("change feature");
+    expect(changedHead).toBeTruthy();
+
+    chatHistoryManager.append(sessionId, { role: "user", text: "change the file", agentMessageId: "msg-change" });
+    chatHistoryManager.append(sessionId, {
+      role: "assistant",
+      text: "changed",
+      commitHash: changedHead ?? undefined,
+      parentCommitHash: initialHead ?? undefined,
+    });
+    return { sessionId, git, initialHead, changedHead };
+  }
+
+  async function setRunning(sessionId: string, running: boolean): Promise<void> {
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/_test/runner/${sessionId}/running`,
+      payload: { running },
+    });
+    expect(res.statusCode).toBe(200);
+  }
+
   it("returns preview counts for gap actions with notice messages ignored", async () => {
     const { sessionId } = await createSession();
     chatHistoryManager.append(sessionId, { role: "user", text: "first" });
@@ -94,22 +124,7 @@ describe("Integration: rewind and fork", () => {
   });
 
   it("marks code-only rewound messages durably without appending a divider row", async () => {
-    const { sessionId, workspaceDir } = await createSession();
-    const git = new GitManager(workspaceDir);
-    const initialHead = await git.getHeadHash();
-    expect(initialHead).toBeTruthy();
-
-    fs.writeFileSync(path.join(workspaceDir, "feature.txt"), "changed\n");
-    const { commitHash: changedHead } = await git.autoCommit("change feature");
-    expect(changedHead).toBeTruthy();
-
-    chatHistoryManager.append(sessionId, { role: "user", text: "change the file", agentMessageId: "msg-change" });
-    chatHistoryManager.append(sessionId, {
-      role: "assistant",
-      text: "changed",
-      commitHash: changedHead ?? undefined,
-      parentCommitHash: initialHead ?? undefined,
-    });
+    const { sessionId, git, initialHead } = await sessionWithCodeTurn();
 
     const client = await TestClient.connect(port, sessionId);
     await client.receiveType("preview_status");
@@ -133,22 +148,7 @@ describe("Integration: rewind and fork", () => {
   });
 
   it("restores code-only rewind snapshots and clears stale chat markers", async () => {
-    const { sessionId, workspaceDir } = await createSession();
-    const git = new GitManager(workspaceDir);
-    const initialHead = await git.getHeadHash();
-    expect(initialHead).toBeTruthy();
-
-    fs.writeFileSync(path.join(workspaceDir, "feature.txt"), "changed\n");
-    const { commitHash: changedHead } = await git.autoCommit("change feature");
-    expect(changedHead).toBeTruthy();
-
-    chatHistoryManager.append(sessionId, { role: "user", text: "change the file", agentMessageId: "msg-change" });
-    chatHistoryManager.append(sessionId, {
-      role: "assistant",
-      text: "changed",
-      commitHash: changedHead ?? undefined,
-      parentCommitHash: initialHead ?? undefined,
-    });
+    const { sessionId, git, initialHead, changedHead } = await sessionWithCodeTurn();
 
     const client = await TestClient.connect(port, sessionId);
     await client.receiveType("preview_status");
@@ -359,22 +359,7 @@ describe("Integration: rewind and fork", () => {
   });
 
   it("rewinds code and chat while persisting the rollback notice at the kept boundary", async () => {
-    const { sessionId, workspaceDir } = await createSession();
-    const git = new GitManager(workspaceDir);
-    const initialHead = await git.getHeadHash();
-    expect(initialHead).toBeTruthy();
-
-    fs.writeFileSync(path.join(workspaceDir, "feature.txt"), "changed\n");
-    const { commitHash: changedHead } = await git.autoCommit("change feature");
-    expect(changedHead).toBeTruthy();
-
-    chatHistoryManager.append(sessionId, { role: "user", text: "change the file", agentMessageId: "msg-change" });
-    chatHistoryManager.append(sessionId, {
-      role: "assistant",
-      text: "changed",
-      commitHash: changedHead ?? undefined,
-      parentCommitHash: initialHead ?? undefined,
-    });
+    const { sessionId, git, initialHead } = await sessionWithCodeTurn();
     chatHistoryManager.append(sessionId, { role: "user", text: "discard this follow-up" });
 
     const client = await TestClient.connect(port, sessionId);
@@ -538,12 +523,7 @@ describe("Integration: rewind and fork", () => {
     const client = await TestClient.connect(port, sessionId);
     await client.receiveType("preview_status");
 
-    const runningRes = await app.inject({
-      method: "POST",
-      url: `/api/_test/runner/${sessionId}/running`,
-      payload: { running: true },
-    });
-    expect(runningRes.statusCode).toBe(200);
+    await setRunning(sessionId, true);
 
     client.send({ type: "rewind_at_gap", gapPosition: 1, action: "chat" });
     await expect(client.receiveType("error")).resolves.toMatchObject({
@@ -597,12 +577,7 @@ describe("Integration: rewind and fork", () => {
     const client = await TestClient.connect(port, sessionId);
     await client.receiveType("preview_status");
 
-    const runningRes = await app.inject({
-      method: "POST",
-      url: `/api/_test/runner/${sessionId}/running`,
-      payload: { running: true },
-    });
-    expect(runningRes.statusCode).toBe(200);
+    await setRunning(sessionId, true);
 
     client.send({ type: "rewind_at_gap", gapPosition: 1, action: "chat" });
     await expect(client.receiveType("error")).resolves.toMatchObject({
@@ -623,12 +598,7 @@ describe("Integration: rewind and fork", () => {
     const client = await TestClient.connect(port, sessionId);
     await client.receiveType("preview_status");
 
-    const runningRes = await app.inject({
-      method: "POST",
-      url: `/api/_test/runner/${sessionId}/running`,
-      payload: { running: true },
-    });
-    expect(runningRes.statusCode).toBe(200);
+    await setRunning(sessionId, true);
 
     client.send({ type: "send_message", text: "queued prompt", sessionId });
     await expect(client.receiveType("message_queued")).resolves.toMatchObject({
@@ -636,12 +606,7 @@ describe("Integration: rewind and fork", () => {
       text: "queued prompt",
     });
 
-    const idleRes = await app.inject({
-      method: "POST",
-      url: `/api/_test/runner/${sessionId}/running`,
-      payload: { running: false },
-    });
-    expect(idleRes.statusCode).toBe(200);
+    await setRunning(sessionId, false);
 
     client.send({ type: "rewind_at_gap", gapPosition: 2, action: "chat" });
     await expect(client.receiveType("system_notice")).resolves.toMatchObject({

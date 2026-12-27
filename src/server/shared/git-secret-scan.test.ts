@@ -44,7 +44,8 @@ describe("GitManager push — docs/213 secret-scan guard on unpublished commits"
   afterEach(() => {
     if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
     else delete process.env.GIT_CONFIG_GLOBAL;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    // Git can still run maintenance in the background after a commit.
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
 
   it.each(["push", "forcePush"] as const)("%s refuses a branch whose history adds a secret", async (method) => {
@@ -305,7 +306,8 @@ describe("GitManager.autoCommit — docs/213 secret-scan guard", () => {
   afterEach(() => {
     if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
     else delete process.env.GIT_CONFIG_GLOBAL;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    // Git can still run maintenance in the background after a commit.
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
 
   it("refuses the commit when a staged file contains a secret, leaving the tree intact", async () => {

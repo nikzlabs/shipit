@@ -2,6 +2,8 @@ import { describe, it, expect, vi } from "vitest";
 import { CODEX_ONE_SHOT_ARGS } from "../agents/codex/one-shot-args.js";
 import { redactStage1, redactCredentials, redact, makeCliRunner, REDACTION_PLACEHOLDER } from "./redaction.js";
 
+const R = REDACTION_PLACEHOLDER;
+
 const execFileMock = vi.hoisted(() => vi.fn());
 vi.mock("node:child_process", () => ({ execFile: execFileMock }));
 
@@ -69,7 +71,6 @@ describe("redactStage1 (deterministic floor)", () => {
   });
 
   it("finds a match that starts where the one before it ended, and one that starts later in a run", () => {
-    const R = REDACTION_PLACEHOLDER;
     const jwt = ["eyJabcdefg", "hijklmnop", "qrstuvwx"].join(".");
     const cases: [string, string, number][] = [
       ["a@b.cc.d@e.ff", `${R}${R}`, 2],
@@ -85,7 +86,6 @@ describe("redactStage1 (deterministic floor)", () => {
   });
 
   it("replaces an scp-style remote that the e-mail pattern takes in part, or that has no .git (planning#681, planning#682)", () => {
-    const R = REDACTION_PLACEHOLDER;
     const cases: [string, string, number][] = [
       ["git@github.com:acme/app.git", R, 1],
       ["origin\tgit@github.com:acme/app.git (fetch)", `origin\t${R} (fetch)`, 1],
@@ -113,7 +113,6 @@ describe("redactStage1 (deterministic floor)", () => {
   });
 
   it("leaves a port, a time and a word after a colon, which are not the path of a remote", () => {
-    const R = REDACTION_PLACEHOLDER;
     const commit = "a090492d".repeat(5);
     const cases: [string, string][] = [
       ["ssh root@10.0.0.5:22 failed", "ssh root@10.0.0.5:22 failed"],
@@ -132,7 +131,6 @@ describe("redactStage1 (deterministic floor)", () => {
   });
 
   it("replaces the remote in a line that git prints, which has no user (planning#684)", () => {
-    const R = REDACTION_PLACEHOLDER;
     const hidden: [string, string][] = [
       ["To github.com:acme/app.git\n ! [rejected]        main -> main", `To ${R}\n ! [rejected]        main -> main`],
       ["From github.com:acme/app\n * branch            main       -> FETCH_HEAD", `From ${R}\n * branch            main       -> FETCH_HEAD`],
@@ -167,7 +165,6 @@ describe("redactStage1 (deterministic floor)", () => {
   });
 
   it("replaces the name of a repository in a message of git or of a git server (planning#685)", () => {
-    const R = REDACTION_PLACEHOLDER;
     const hidden: [string, string, number][] = [
       ["Cloning into 'app'...", `Cloning into '${R}'...`, 1],
       ["Cloning into bare repository 'app.git'...", `Cloning into bare repository '${R}'...`, 1],
@@ -221,7 +218,6 @@ describe("redactStage1 (deterministic floor)", () => {
   // The three last steps of Stage 1 as scans. A path is the longest text of path characters,
   // `/` and placeholders: it must have a `/` in it, or, where `gitEnd` is set, end in `.git`
   // at a word boundary.
-  const R = REDACTION_PLACEHOLDER;
   const isIn = (set: RegExp, text: string, at: number): boolean => at < text.length && set.test(text[at]);
   const pathEnd = (text: string, from: number, gitEnd: boolean): number => {
     let end = from;
@@ -617,7 +613,6 @@ describe("makeCliRunner (planning#698)", () => {
 });
 
 describe("redactCredentials (docs/326-ops-session-transcript req 3)", () => {
-  const R = REDACTION_PLACEHOLDER;
   // Built from parts: the commit secret scan reads this file, and these are not secrets.
   const JWT = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", "SflKxwRJSMeKKF2QT4"].join(".");
   const keyLine = (edge: "BEGIN" | "END", kind = ""): string => `-----${edge} ${kind}PRIVATE KEY-----`;

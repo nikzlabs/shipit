@@ -13,6 +13,7 @@ import {
   StubAuthManager,
   StubGitHubAuthManager,
   FakeClaudeProcess,
+  waitFor,
   waitForClaude,
   createTestCredentialStore,
   createTestDatabaseManager,
@@ -77,18 +78,9 @@ describe("Integration: release flow — propose → tag → publish", () => {
     const claude = await waitForClaude(() => lastClaude);
     claude.initSession("agent-1");
     claude.finish("agent-1");
-    let sessionId = "";
-    const deadline = Date.now() + 3000;
-    while (Date.now() < deadline) {
-      try {
-        const msg = await client.receive(200);
-        if (msg.type === "session_started") sessionId = (msg as any).session.id;
-        if (msg.type === "git_committed") break;
-      } catch {
-        break;
-      }
-    }
-    return sessionId;
+    const started = await client.receiveType("session_started") as any;
+    await client.drain({ quietMs: 200 });
+    return started.session.id;
   }
 
   async function runTurnWithText(client: TestClient, userText: string, assistantText: string): Promise<void> {
@@ -104,15 +96,8 @@ describe("Integration: release flow — propose → tag → publish", () => {
     claude.finish("agent-1");
   }
 
-  async function waitForPhase(sessionId: string, phase: string, ms = 4000): Promise<string | undefined> {
-    const deadline = Date.now() + ms;
-    while (Date.now() < deadline) {
-      const card = app.releaseStatusPoller?.getStatus(sessionId);
-      if (card?.phase === phase) return card.phase;
-      await new Promise((r) => setTimeout(r, 25));
-    }
-    return app.releaseStatusPoller?.getStatus(sessionId)?.phase;
-  }
+  const waitForPhase = (sessionId: string, phase: string) =>
+    waitFor(() => app.releaseStatusPoller?.getStatus(sessionId)?.phase === phase, `release phase "${phase}"`);
 
   it("advances the card from proposed to released across two turns", async () => {
     const client = await TestClient.connect(port);
@@ -129,8 +114,7 @@ describe("Integration: release flow — propose → tag → publish", () => {
 <!--shipit:release {"action":"propose","version":"0.3.0","bumpType":"minor","tag":"v0.3.0","prerelease":false,"notes":"- Feature: x"}-->`,
     );
 
-    const proposedPhase = await waitForPhase(sessionId, "proposed");
-    expect(proposedPhase).toBe("proposed");
+    await waitForPhase(sessionId, "proposed");
     const proposed = app.releaseStatusPoller!.getStatus(sessionId)!;
     expect(proposed.version).toBe("0.3.0");
     expect(proposed.tag).toBe("v0.3.0");
@@ -153,8 +137,7 @@ describe("Integration: release flow — propose → tag → publish", () => {
 <!--shipit:release {"action":"tagged","tag":"v0.3.0","version":"0.3.0","sha":"abc123"}-->`,
     );
 
-    const releasedPhase = await waitForPhase(sessionId, "released");
-    expect(releasedPhase).toBe("released");
+    await waitForPhase(sessionId, "released");
     const released = app.releaseStatusPoller!.getStatus(sessionId)!;
     expect(released.release?.htmlUrl).toContain("releases/tag/v0.3.0");
     expect(released.release?.body).toContain("Features");
@@ -218,8 +201,7 @@ describe("Integration: release flow — propose → tag → publish", () => {
 <!--shipit:release {"action":"already-released","tag":"v1.0.0","version":"1.0.0"}-->`,
     );
 
-    const phase = await waitForPhase(sessionId, "released");
-    expect(phase).toBe("released");
+    await waitForPhase(sessionId, "released");
     expect(app.releaseStatusPoller!.getStatus(sessionId)?.alreadyReleased).toBe(true);
 
     client.close();

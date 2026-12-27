@@ -27,17 +27,11 @@ import {
   createTestCredentialStore,
   createTestDatabaseManager,
   seedRepoCacheWithLocalBare,
+  waitForClaude,
 } from "./test-helpers.js";
+import { waitFor } from "./container-test-helpers.js";
 
 const SPAWN_REPO_URL = "https://github.com/owner/spawn-remote-test.git";
-
-async function waitFor(predicate: () => boolean, timeoutMs = 10000, label = "condition"): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error(`waitFor("${label}") timed out`);
-    await new Promise((r) => setTimeout(r, 20));
-  }
-}
 
 describe("Integration: agent-spawned sessions (docs/117)", () => {
   let app: FastifyInstance;
@@ -135,17 +129,16 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     return sessionId;
   }
 
+  const spawn = (parentId: string, payload: Record<string, unknown>) =>
+    app.inject({ method: "POST", url: `/api/sessions/${parentId}/spawn`, payload });
+
   it("POST /spawn creates a child session with parent linkage persisted", { timeout: 15_000 }, async () => {
     const parentId = await createParentSession();
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: {
-        prompt: "Port API to TS",
-        title: "Port API",
-        spawnedByTurn: "turn-1",
-      },
+    const res = await spawn(parentId, {
+      prompt: "Port API to TS",
+      title: "Port API",
+      spawnedByTurn: "turn-1",
     });
 
     expect(res.statusCode).toBe(200);
@@ -181,17 +174,9 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
         idempotencyKey: "key-abc",
       };
 
-      const first = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${parentId}/spawn`,
-        payload,
-      });
+      const first = await spawn(parentId, payload);
       // The retry a lost response provokes: same key, same body.
-      const second = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${parentId}/spawn`,
-        payload,
-      });
+      const second = await spawn(parentId, payload);
 
       expect(first.statusCode).toBe(200);
       expect(second.statusCode).toBe(200);
@@ -210,14 +195,11 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     { timeout: 20_000 },
     async () => {
       const parentId = await createParentSession();
-      const spawn = (key: string) => app.inject({
-        method: "POST",
-        url: `/api/sessions/${parentId}/spawn`,
-        payload: { prompt: "Port API to TS", title: "Port API", idempotencyKey: key },
-      });
+      const spawnWithKey = (key: string) =>
+        spawn(parentId, { prompt: "Port API to TS", title: "Port API", idempotencyKey: key });
 
-      expect((await spawn("key-1")).statusCode).toBe(200);
-      expect((await spawn("key-2")).statusCode).toBe(200);
+      expect((await spawnWithKey("key-1")).statusCode).toBe(200);
+      expect((await spawnWithKey("key-2")).statusCode).toBe(200);
 
       // Deduplication must not collapse deliberately distinct spawns (req 4).
       expect(sessionManager.findChildren(parentId)).toHaveLength(2);
@@ -233,11 +215,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
       modelId: "gpt-5.6",
     });
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "Do the thing", title: "Child of a retired parent" },
-    });
+    const res = await spawn(parentId, { prompt: "Do the thing", title: "Child of a retired parent" });
     expect(res.statusCode).toBe(200);
     const { sessionId: childId } = res.json() as { sessionId: string };
 
@@ -253,20 +231,12 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
   it("docs/201 — a grandchild inherits the root ancestor, not its immediate parent", { timeout: 20_000 }, async () => {
     const rootId = await createParentSession();
 
-    const childRes = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${rootId}/spawn`,
-      payload: { prompt: "Intermediate child work", title: "Child" },
-    });
+    const childRes = await spawn(rootId, { prompt: "Intermediate child work", title: "Child" });
     expect(childRes.statusCode).toBe(200);
     const childId = (childRes.json() as { sessionId: string }).sessionId;
     expect(sessionManager.get(childId)?.rootSessionId).toBe(rootId);
 
-    const grandRes = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${childId}/spawn`,
-      payload: { prompt: "Grandchild work", title: "Grandchild" },
-    });
+    const grandRes = await spawn(childId, { prompt: "Grandchild work", title: "Grandchild" });
     expect(grandRes.statusCode).toBe(200);
     const grand = (grandRes.json() as {
       sessionId: string;
@@ -283,11 +253,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
   it("POST /spawn rejects an empty prompt with 400", { timeout: 15_000 }, async () => {
     const parentId = await createParentSession();
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "  " },
-    });
+    const res = await spawn(parentId, { prompt: "  " });
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toContain("prompt is required");
   });
@@ -295,11 +261,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
   it("POST /spawn rejects an over-long prompt with 400", { timeout: 15_000 }, async () => {
     const parentId = await createParentSession();
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "x".repeat(50_001) },
-    });
+    const res = await spawn(parentId, { prompt: "x".repeat(50_001) });
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toContain("50,000");
   });
@@ -307,11 +269,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
   it("POST /spawn requires a title and rejects a spawn without one (400)", { timeout: 15_000 }, async () => {
     const parentId = await createParentSession();
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "Port API to TS" },
-    });
+    const res = await spawn(parentId, { prompt: "Port API to TS" });
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toMatch(/title is required/i);
 
@@ -320,11 +278,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
   });
 
   it("POST /spawn returns 404 for a nonexistent parent", async () => {
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/sessions/nonexistent/spawn",
-      payload: { prompt: "x" },
-    });
+    const res = await spawn("nonexistent", { prompt: "x" });
     expect(res.statusCode).toBe(404);
   });
 
@@ -332,18 +286,10 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     const parentId = await createParentSession();
 
     for (let i = 0; i < DEFAULT_MAX_SPAWNED_SESSIONS_PER_TURN; i++) {
-      const ok = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${parentId}/spawn`,
-        payload: { prompt: `child-${i}`, title: `Child ${i}`, spawnedByTurn: "turn-1" },
-      });
+      const ok = await spawn(parentId, { prompt: `child-${i}`, title: `Child ${i}`, spawnedByTurn: "turn-1" });
       expect(ok.statusCode).toBe(200);
     }
-    const limited = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "child-over-cap", spawnedByTurn: "turn-1" },
-    });
+    const limited = await spawn(parentId, { prompt: "child-over-cap", spawnedByTurn: "turn-1" });
     expect(limited.statusCode).toBe(429);
     expect(limited.json().error).toContain("Per-turn spawn limit");
   });
@@ -351,17 +297,9 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
   it("GET /children lists spawned children with most-recent first", { timeout: 15_000 }, async () => {
     const parentId = await createParentSession();
 
-    const r1 = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "first", title: "First child" },
-    });
+    const r1 = await spawn(parentId, { prompt: "first", title: "First child" });
     expect(r1.statusCode).toBe(200);
-    const r2 = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "second", title: "Second child" },
-    });
+    const r2 = await spawn(parentId, { prompt: "second", title: "Second child" });
     expect(r2.statusCode).toBe(200);
 
     const list = await app.inject({
@@ -380,12 +318,8 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     const parentAId = await createParentSession("Parent A");
     const parentBId = await createParentSession("Parent B");
 
-    const spawn = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentAId}/spawn`,
-      payload: { prompt: "child", title: "Child under A" },
-    });
-    const childId = (spawn.json() as { sessionId: string }).sessionId;
+    const spawned = await spawn(parentAId, { prompt: "child", title: "Child under A" });
+    const childId = (spawned.json() as { sessionId: string }).sessionId;
 
     const okView = await app.inject({
       method: "GET",
@@ -407,11 +341,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     const parentClient = await TestClient.connect(port, parentId);
 
     try {
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${parentId}/spawn`,
-        payload: { prompt: "Port API to TS", title: "Port API" },
-      });
+      const res = await spawn(parentId, { prompt: "Port API to TS", title: "Port API" });
       expect(res.statusCode).toBe(200);
       const { sessionId: childId } = res.json() as { sessionId: string };
 
@@ -440,22 +370,14 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
 
     try {
       for (let i = 0; i < DEFAULT_MAX_SPAWNED_SESSIONS_PER_TURN; i++) {
-        const ok = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${parentId}/spawn`,
-          payload: { prompt: `child-${i}`, title: `Child ${i}`, spawnedByTurn: "turn-1" },
-        });
+        const ok = await spawn(parentId, { prompt: `child-${i}`, title: `Child ${i}`, spawnedByTurn: "turn-1" });
         expect(ok.statusCode).toBe(200);
       }
 
-      const limited = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${parentId}/spawn`,
-        payload: {
-          prompt: "Spin up another worker for the migration",
-          title: "Worker over cap",
-          spawnedByTurn: "turn-1",
-        },
+      const limited = await spawn(parentId, {
+        prompt: "Spin up another worker for the migration",
+        title: "Worker over cap",
+        spawnedByTurn: "turn-1",
       });
       expect(limited.statusCode).toBe(429);
 
@@ -492,11 +414,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
       // rather than on how many ticks activation happens to take.
       await parentClient.receive();
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${parentId}/spawn`,
-        payload: { prompt: "x".repeat(50_001) },
-      });
+      const res = await spawn(parentId, { prompt: "x".repeat(50_001) });
       expect(res.statusCode).toBe(400);
 
       const failedMsg = await parentClient.receiveType("session_spawn_failed", 5000) as {
@@ -524,25 +442,13 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     const parentId = await createParentSession();
     const takeTelemetryLines = captureTelemetryLines();
 
-    const ok1 = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "ok-1", title: "OK one", spawnedByTurn: "turn-1" },
-    });
+    const ok1 = await spawn(parentId, { prompt: "ok-1", title: "OK one", spawnedByTurn: "turn-1" });
     expect(ok1.statusCode).toBe(200);
 
-    const bad = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "x".repeat(50_001), spawnedByTurn: "turn-1" },
-    });
+    const bad = await spawn(parentId, { prompt: "x".repeat(50_001), spawnedByTurn: "turn-1" });
     expect(bad.statusCode).toBe(400);
 
-    const notFound = await app.inject({
-      method: "POST",
-      url: "/api/sessions/nonexistent/spawn",
-      payload: { prompt: "boom" },
-    });
+    const notFound = await spawn("nonexistent", { prompt: "boom" });
     expect(notFound.statusCode).toBe(404);
 
     expect(takeTelemetryLines()).toEqual([
@@ -553,13 +459,9 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
   });
 
   async function spawnChild(parentId: string, opts: { prompt?: string } = {}): Promise<string> {
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: {
-        prompt: opts.prompt ?? "child task",
-        title: "Child task",
-      },
+    const res = await spawn(parentId, {
+      prompt: opts.prompt ?? "child task",
+      title: "Child task",
     });
     expect(res.statusCode).toBe(200);
     return (res.json() as { sessionId: string }).sessionId;
@@ -568,11 +470,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
   async function spawnAndIdleChild(parentId: string): Promise<string> {
     const before = createdClaudes.length;
     const childId = await spawnChild(parentId);
-    const deadline = Date.now() + 2000;
-    while (createdClaudes.length === before && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 5));
-    }
-    const cp = createdClaudes[createdClaudes.length - 1];
+    const cp = await waitForClaude(() => createdClaudes[before] ?? null);
     cp.finish();
     // Idle means committed too: a message that arrives before the commit lands is queued behind it.
     const registry = (app as unknown as {
@@ -684,11 +582,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     const before = createdClaudes.length;
     const childId = await spawnChild(parentId);
 
-    const claudeDeadline = Date.now() + 2000;
-    while (createdClaudes.length === before && Date.now() < claudeDeadline) {
-      await new Promise((r) => setTimeout(r, 5));
-    }
-    const cp = createdClaudes[createdClaudes.length - 1];
+    const cp = await waitForClaude(() => createdClaudes[before] ?? null);
 
     const waitPromise = app.inject({
       method: "GET",
@@ -734,11 +628,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
   async function spawnAndErrorChild(parentId: string): Promise<string> {
     const before = createdClaudes.length;
     const childId = await spawnChild(parentId);
-    const deadline = Date.now() + 2000;
-    while (createdClaudes.length === before && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 5));
-    }
-    const cp = createdClaudes[createdClaudes.length - 1];
+    const cp = await waitForClaude(() => createdClaudes[before] ?? null);
     cp.emit("event", { type: "result", subtype: "error", session_id: "test-session", result: "boom" });
     cp.emit("done", 1);
     await new Promise((r) => setTimeout(r, 50));
@@ -780,17 +670,9 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     const before = createdClaudes.length;
     await spawnChild(parentId);
 
-    const deadline = Date.now() + 2000;
-    while (createdClaudes.length === before && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 5));
-    }
-    const cp = createdClaudes[createdClaudes.length - 1];
-    expect(cp).toBeDefined();
     // The factory runs before async parameter preparation finishes.
-    const runDeadline = Date.now() + 2000;
-    while (!cp.runCalled && Date.now() < runDeadline) {
-      await new Promise((r) => setTimeout(r, 5));
-    }
+    const cp = await waitForClaude(() => createdClaudes[before] ?? null);
+    expect(cp).toBeDefined();
 
     expect(cp.runCalled).toBe(true);
     expect(cp.lastSystemPrompt).toBeTruthy();
@@ -804,22 +686,10 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     const parentId = await createParentSession();
     sessionManager.setModel(parentId, "claude-opus-4-7");
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "x", title: "Inherit model" },
-    });
+    const res = await spawn(parentId, { prompt: "x", title: "Inherit model" });
     expect(res.statusCode).toBe(200);
 
-    const deadline = Date.now() + 3000;
-    while (createdClaudes.length === 0 && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 5));
-    }
-    const cp = createdClaudes[createdClaudes.length - 1];
-    const runDeadline = Date.now() + 3000;
-    while (!cp.runCalled && Date.now() < runDeadline) {
-      await new Promise((r) => setTimeout(r, 5));
-    }
+    const cp = await waitForClaude(() => createdClaudes.at(-1) ?? null);
     expect(cp.lastModel).toBe("claude-opus-4-7");
   });
 
@@ -828,24 +698,12 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     sessionManager.setModel(parentId, "claude-opus-4-7");
     sessionManager.setReasoning(parentId, "high");
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "x", title: "Inherit reasoning" },
-    });
+    const res = await spawn(parentId, { prompt: "x", title: "Inherit reasoning" });
     expect(res.statusCode).toBe(200);
     const childId = (res.json() as { sessionId: string }).sessionId;
     expect(sessionManager.get(childId)?.reasoningEffort).toBe("high");
 
-    const deadline = Date.now() + 3000;
-    while (createdClaudes.length === 0 && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 5));
-    }
-    const cp = createdClaudes[createdClaudes.length - 1];
-    const runDeadline = Date.now() + 3000;
-    while (!cp.runCalled && Date.now() < runDeadline) {
-      await new Promise((r) => setTimeout(r, 5));
-    }
+    const cp = await waitForClaude(() => createdClaudes.at(-1) ?? null);
     expect(cp.lastReasoningEffort).toBe("high");
   });
 
@@ -855,22 +713,14 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     sessionManager.setModel(parentId, "gpt-6.1-sol");
     sessionManager.setReasoning(parentId, "minimal");
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "x", title: "Cross-harness reasoning", agent: "claude" },
-    });
+    const res = await spawn(parentId, { prompt: "x", title: "Cross-harness reasoning", agent: "claude" });
     expect(res.statusCode).toBe(200);
     const childId = (res.json() as { sessionId: string }).sessionId;
     expect(sessionManager.get(childId)?.agentId).toBe("claude");
     expect(sessionManager.get(childId)?.reasoningEffort).toBeUndefined();
 
     sessionManager.setReasoning(parentId, "high");
-    const ok = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "x", title: "Cross-harness reasoning ok", agent: "claude" },
-    });
+    const ok = await spawn(parentId, { prompt: "x", title: "Cross-harness reasoning ok", agent: "claude" });
     expect(ok.statusCode).toBe(200);
     const okChildId = (ok.json() as { sessionId: string }).sessionId;
     expect(sessionManager.get(okChildId)?.reasoningEffort).toBe("high");
@@ -880,11 +730,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     const parentId = await createParentSession();
     sessionManager.setModel(parentId, "claude-opus-4-7");
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "x", title: "Switch backend", agent: "codex" },
-    });
+    const res = await spawn(parentId, { prompt: "x", title: "Switch backend", agent: "codex" });
     expect(res.statusCode).toBe(200);
     // Use the response snapshot: turn preparation can already have filled the live row's empty model.
     const childId = (res.json() as { sessionId: string }).sessionId;
@@ -893,11 +739,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     expect(child.model).toBeUndefined();
     expect(child.serviceId).toBeUndefined();
 
-    const same = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "x", title: "Same backend", agent: "claude" },
-    });
+    const same = await spawn(parentId, { prompt: "x", title: "Same backend", agent: "claude" });
     expect(same.statusCode).toBe(200);
     expect((same.json() as { session: { model?: string } }).session.model).toBe("claude-opus-4-7");
   });
@@ -936,11 +778,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
   it("a role seeds the child's COMPLETE tuple, not just an agent and a model", { timeout: 15_000 }, async () => {
     seedPinnedRole("deep dive");
     const parentId = await createParentSession();
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "x", title: "Role spawn", role: "deep dive" },
-    });
+    const res = await spawn(parentId, { prompt: "x", title: "Role spawn", role: "deep dive" });
     expect(res.statusCode).toBe(200);
     const childId = (res.json() as { sessionId: string }).sessionId;
     const child = sessionManager.get(childId);
@@ -955,11 +793,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
   it("keeps originRoleName as a snapshot when the role is edited or deleted", { timeout: 15_000 }, async () => {
     seedPinnedRole("deep dive");
     const parentId = await createParentSession();
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "x", title: "Role spawn", role: "deep dive" },
-    });
+    const res = await spawn(parentId, { prompt: "x", title: "Role spawn", role: "deep dive" });
     const childId = (res.json() as { sessionId: string }).sessionId;
     credentialStore.setRole("deep dive", null);
     expect(sessionManager.get(childId)?.originRoleName).toBe("deep dive");
@@ -969,22 +803,10 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
   it("joins a role's standing instructions onto the child's first prompt (req 8)", { timeout: 15_000 }, async () => {
     seedPinnedRole("deep dive", "Check the code against requirements.md.");
     const parentId = await createParentSession();
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "Review PR 12", title: "Role spawn", role: "deep dive" },
-    });
+    const res = await spawn(parentId, { prompt: "Review PR 12", title: "Role spawn", role: "deep dive" });
     expect(res.statusCode).toBe(200);
 
-    const deadline = Date.now() + 3000;
-    while (createdClaudes.length === 0 && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 5));
-    }
-    const cp = createdClaudes[createdClaudes.length - 1];
-    const runDeadline = Date.now() + 3000;
-    while (!cp.runCalled && Date.now() < runDeadline) {
-      await new Promise((r) => setTimeout(r, 5));
-    }
+    const cp = await waitForClaude(() => createdClaudes.at(-1) ?? null);
     expect(cp.lastPrompt).toContain("Check the code against requirements.md.");
     expect(cp.lastPrompt).toContain("Review PR 12");
     expect(cp.lastPrompt).toContain("Standing instructions");
@@ -1006,25 +828,13 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     }
 
     async function firstPromptOf(): Promise<string> {
-      const deadline = Date.now() + 3000;
-      while (createdClaudes.length === 0 && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 5));
-      }
-      const cp = createdClaudes[createdClaudes.length - 1];
-      const runDeadline = Date.now() + 3000;
-      while (!cp.runCalled && Date.now() < runDeadline) {
-        await new Promise((r) => setTimeout(r, 5));
-      }
+      const cp = await waitForClaude(() => createdClaudes.at(-1) ?? null);
       return cp.lastPrompt ?? "";
     }
 
     it("carries the name, the record and the standing instructions", { timeout: 15_000 }, async () => {
       const parentId = await roleRunningParent();
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${parentId}/spawn`,
-        payload: { prompt: "Port the API", title: "Inherited role" },
-      });
+      const res = await spawn(parentId, { prompt: "Port the API", title: "Inherited role" });
       expect(res.statusCode).toBe(200);
       const child = sessionManager.get((res.json() as { sessionId: string }).sessionId);
       expect(child?.originRoleName).toBe("deep dive");
@@ -1036,11 +846,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
 
     it("keeps the role when the spawn overrides a parameter", { timeout: 15_000 }, async () => {
       const parentId = await roleRunningParent();
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${parentId}/spawn`,
-        payload: { prompt: "x", title: "Overridden", modelId: "claude-sonnet-5" },
-      });
+      const res = await spawn(parentId, { prompt: "x", title: "Overridden", modelId: "claude-sonnet-5" });
       expect(res.statusCode).toBe(200);
       const child = sessionManager.get((res.json() as { sessionId: string }).sessionId);
       expect(child?.model).toBe("claude-sonnet-5");
@@ -1050,11 +856,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
 
     it("declines it on --no-role, keeping the parameters", { timeout: 15_000 }, async () => {
       const parentId = await roleRunningParent();
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${parentId}/spawn`,
-        payload: { prompt: "Fix the unrelated logging bug", title: "No role", noRole: true },
-      });
+      const res = await spawn(parentId, { prompt: "Fix the unrelated logging bug", title: "No role", noRole: true });
       expect(res.statusCode).toBe(200);
       const child = sessionManager.get((res.json() as { sessionId: string }).sessionId);
       expect(child?.roleName).toBeUndefined();
@@ -1068,11 +870,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
 
     it("refuses --no-role alongside --role rather than picking one", { timeout: 15_000 }, async () => {
       const parentId = await roleRunningParent();
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${parentId}/spawn`,
-        payload: { prompt: "x", title: "Both", role: "deep dive", noRole: true },
-      });
+      const res = await spawn(parentId, { prompt: "x", title: "Both", role: "deep dive", noRole: true });
       expect(res.statusCode).toBe(400);
       expect(res.json().error).toMatch(/opposite things/);
     });
@@ -1080,11 +878,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     it("inherits nothing role-shaped when the role has since been deleted", { timeout: 15_000 }, async () => {
       const parentId = await roleRunningParent();
       credentialStore.setRole("deep dive", null);
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${parentId}/spawn`,
-        payload: { prompt: "x", title: "Ghost role" },
-      });
+      const res = await spawn(parentId, { prompt: "x", title: "Ghost role" });
       expect(res.statusCode).toBe(200);
       const child = sessionManager.get((res.json() as { sessionId: string }).sessionId);
       expect(child?.roleName).toBeUndefined();
@@ -1094,18 +888,14 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
 
     it("leaves a complete explicit target role-less", { timeout: 15_000 }, async () => {
       const parentId = await roleRunningParent();
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${parentId}/spawn`,
-        payload: {
-          prompt: "x",
-          title: "Explicit",
-          agentId: "claude",
-          serviceId: "anthropic",
-          billingMode: "key",
-          modelId: "claude-sonnet-5",
-          reasoningEffort: "high",
-        },
+      const res = await spawn(parentId, {
+        prompt: "x",
+        title: "Explicit",
+        agentId: "claude",
+        serviceId: "anthropic",
+        billingMode: "key",
+        modelId: "claude-sonnet-5",
+        reasoningEffort: "high",
       });
       expect(res.statusCode).toBe(200);
       const child = sessionManager.get((res.json() as { sessionId: string }).sessionId);
@@ -1117,11 +907,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
   it("still refuses an empty prompt when the role carries standing instructions", { timeout: 15_000 }, async () => {
     seedPinnedRole("deep dive", "Check the code against requirements.md.");
     const parentId = await createParentSession();
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "   ", title: "Empty", role: "deep dive" },
-    });
+    const res = await spawn(parentId, { prompt: "   ", title: "Empty", role: "deep dive" });
     expect(res.statusCode).toBe(400);
     expect((res.json() as { error: string }).error).toMatch(/prompt is required/);
   });
@@ -1129,11 +915,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
   it("refuses an unknown role and names the roles that do exist (req 13)", { timeout: 15_000 }, async () => {
     seedPinnedRole("deep dive");
     const parentId = await createParentSession();
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "x", title: "Bad role", role: "critic" },
-    });
+    const res = await spawn(parentId, { prompt: "x", title: "Bad role", role: "critic" });
     expect(res.statusCode).toBe(400);
     const err = (res.json() as { error: string }).error;
     expect(err).toContain("critic");
@@ -1153,11 +935,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
       seedPinnedRole("deep dive");
       const parentId = await createParentSession();
       const before = sessionManager.list().length;
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${parentId}/spawn`,
-        payload: { prompt: "x", title: "Empty override", role: "deep dive", [field]: "" },
-      });
+      const res = await spawn(parentId, { prompt: "x", title: "Empty override", role: "deep dive", [field]: "" });
       expect(res.statusCode).toBe(400);
       expect((res.json() as { error: string }).error).toContain(flag);
       expect(sessionManager.list().length).toBe(before);
@@ -1167,11 +945,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
   it("starts a role whose name has spaces round it, exactly as stored", { timeout: 15_000 }, async () => {
     seedPinnedRole(" deep dive ");
     const parentId = await createParentSession();
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "x", title: "Spaced role", role: " deep dive " },
-    });
+    const res = await spawn(parentId, { prompt: "x", title: "Spaced role", role: " deep dive " });
     expect(res.statusCode).toBe(200);
     const child = sessionManager.get((res.json() as { sessionId: string }).sessionId);
     expect(child?.originRoleName).toBe(" deep dive ");
@@ -1181,18 +955,14 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
   it("lets a child name a complete target", { timeout: 15_000 }, async () => {
     seedPinnedRole("unused");
     const parentId = await createParentSession();
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: {
-        prompt: "x",
-        title: "Explicit target",
-        agentId: "claude",
-        serviceId: "anthropic",
-        billingMode: "key",
-        modelId: "claude-opus-5",
-        reasoningEffort: "high",
-      },
+    const res = await spawn(parentId, {
+      prompt: "x",
+      title: "Explicit target",
+      agentId: "claude",
+      serviceId: "anthropic",
+      billingMode: "key",
+      modelId: "claude-opus-5",
+      reasoningEffort: "high",
     });
     expect(res.statusCode).toBe(200);
     const child = sessionManager.get((res.json() as { sessionId: string }).sessionId);
@@ -1204,18 +974,14 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
 
   it("refuses a complete target whose harness cannot speak to its model", { timeout: 15_000 }, async () => {
     const parentId = await createParentSession();
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: {
-        prompt: "x",
-        title: "Incoherent",
-        agentId: "claude",
-        serviceId: "openai",
-        billingMode: "sub",
-        modelId: "gpt-6.1-sol",
-        reasoningEffort: "high",
-      },
+    const res = await spawn(parentId, {
+      prompt: "x",
+      title: "Incoherent",
+      agentId: "claude",
+      serviceId: "openai",
+      billingMode: "sub",
+      modelId: "gpt-6.1-sol",
+      reasoningEffort: "high",
     });
     expect(res.statusCode).toBe(400);
     expect((res.json() as { error: string }).error).toMatch(/cannot run/);
@@ -1250,11 +1016,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     });
     const parentId = await createParentSession();
     const takeTelemetryLines = captureTelemetryLines();
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "x", title: "Codex role", role: "gpt reviewer" },
-    });
+    const res = await spawn(parentId, { prompt: "x", title: "Codex role", role: "gpt reviewer" });
     expect(res.statusCode).toBe(200);
     expect(sessionManager.get((res.json() as { sessionId: string }).sessionId)?.agentId).toBe("codex");
     expect(takeTelemetryLines()).toEqual([expect.stringContaining(" agent=codex ")]);
@@ -1263,11 +1025,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
   it("accepts a partial override and inherits the rest from the parent (req 16)", { timeout: 15_000 }, async () => {
     const parentId = await createParentSession();
     sessionManager.setModel(parentId, "claude-opus-4-7");
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "x", title: "Level only", reasoningEffort: "high" },
-    });
+    const res = await spawn(parentId, { prompt: "x", title: "Level only", reasoningEffort: "high" });
     expect(res.statusCode).toBe(200);
     const child = sessionManager.get((res.json() as { sessionId: string }).sessionId);
     expect(child?.reasoningEffort).toBe("high");
@@ -1276,18 +1034,14 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
 
   it("refuses a NAMED harness level the child's model does not offer", { timeout: 15_000 }, async () => {
     const parentId = await createParentSession();
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: {
-        prompt: "x",
-        title: "Bad level",
-        agentId: "codex",
-        serviceId: "openai",
-        billingMode: "key",
-        modelId: "gpt-6-astra",
-        reasoningEffort: "minimal",
-      },
+    const res = await spawn(parentId, {
+      prompt: "x",
+      title: "Bad level",
+      agentId: "codex",
+      serviceId: "openai",
+      billingMode: "key",
+      modelId: "gpt-6-astra",
+      reasoningEffort: "minimal",
     });
     expect(res.statusCode).toBe(400);
     expect((res.json() as { error: string }).error).toContain("minimal");
@@ -1295,22 +1049,14 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
 
   it("POST /spawn rejects an unknown agent id with 400", { timeout: 15_000 }, async () => {
     const parentId = await createParentSession();
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "x", title: "Bad agent", agent: "gpt" },
-    });
+    const res = await spawn(parentId, { prompt: "x", title: "Bad agent", agent: "gpt" });
     expect(res.statusCode).toBe(400);
     expect((res.json() as { error: string }).error).toContain("Unknown agent 'gpt'");
   });
 
   it("POST /spawn rejects a model that belongs to a different backend (400)", { timeout: 15_000 }, async () => {
     const parentId = await createParentSession();
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "x", title: "Mismatch", agent: "claude", model: "gpt-6.1-sol" },
-    });
+    const res = await spawn(parentId, { prompt: "x", title: "Mismatch", agent: "claude", model: "gpt-6.1-sol" });
     expect(res.statusCode).toBe(400);
     const err = (res.json() as { error: string }).error;
     expect(err).toContain("gpt-6.1-sol");
@@ -1320,11 +1066,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
   it("POST /spawn derives the agent from the model when --agent is omitted", { timeout: 15_000 }, async () => {
     const parentId = await createParentSession();
     expect(sessionManager.get(parentId)?.agentId ?? "claude").toBe("claude");
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "x", title: "Derive agent", model: "gpt-6.1-sol" },
-    });
+    const res = await spawn(parentId, { prompt: "x", title: "Derive agent", model: "gpt-6.1-sol" });
     expect(res.statusCode).toBe(200);
     const childId = (res.json() as { sessionId: string }).sessionId;
     expect(sessionManager.get(childId)?.agentId).toBe("codex");
@@ -1339,11 +1081,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     sessionManager.setModel(parentId, "gpt-6.1-sol");
     expect(sessionManager.get(parentId)?.model).toBe("gpt-6.1-sol");
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "x", title: "Incoherent parent row" },
-    });
+    const res = await spawn(parentId, { prompt: "x", title: "Incoherent parent row" });
     expect(res.statusCode).toBe(200);
     const childId = (res.json() as { sessionId: string }).sessionId;
     const child = (res.json() as {
@@ -1356,20 +1094,12 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     expect(child.billingMode).toBeUndefined();
 
     sessionManager.setModel(parentId, "claude-sonnet-5");
-    const ok = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "x", title: "Coherent parent row" },
-    });
+    const ok = await spawn(parentId, { prompt: "x", title: "Coherent parent row" });
     expect(ok.statusCode).toBe(200);
     expect((ok.json() as { session: { model?: string } }).session.model).toBe("claude-sonnet-5");
 
     sessionManager.setModel(parentId, "claude-opus-5-20260401");
-    const fwd = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "x", title: "Unlisted parent model" },
-    });
+    const fwd = await spawn(parentId, { prompt: "x", title: "Unlisted parent model" });
     expect(fwd.statusCode).toBe(200);
     expect((fwd.json() as { session: { model?: string } }).session.model).toBe(
       "claude-opus-5-20260401",
@@ -1378,11 +1108,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
 
   it("GET /children/:childId surfaces the child's resolved agent + model", { timeout: 15_000 }, async () => {
     const parentId = await createParentSession();
-    const spawnRes = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "x", title: "View agent/model", agent: "codex", model: "gpt-6.1-sol" },
-    });
+    const spawnRes = await spawn(parentId, { prompt: "x", title: "View agent/model", agent: "codex", model: "gpt-6.1-sol" });
     expect(spawnRes.statusCode).toBe(200);
     const childId = (spawnRes.json() as { sessionId: string }).sessionId;
 
@@ -1454,11 +1180,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     await waitFor(() => !!repoStore.get(SPAWN_REPO_URL)?.warmSessionId, 10000, "re-warm after parent claim");
     const warmId = repoStore.get(SPAWN_REPO_URL)!.warmSessionId!;
 
-    const spawnRes = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "do the thing", title: "Do the thing" },
-    });
+    const spawnRes = await spawn(parentId, { prompt: "do the thing", title: "Do the thing" });
     expect(spawnRes.statusCode).toBe(200);
     const { sessionId: childId } = spawnRes.json() as { sessionId: string };
     expect(childId).not.toBe(warmId);
@@ -1493,11 +1215,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
 
     await waitFor(() => !!repoStore.get(SPAWN_REPO_URL)?.warmSessionId, 10000, "re-warm after parent claim");
 
-    const spawnRes = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "do the thing", title: "Do the thing" },
-    });
+    const spawnRes = await spawn(parentId, { prompt: "do the thing", title: "Do the thing" });
     expect(spawnRes.statusCode).toBe(200);
     const { sessionId: childId } = spawnRes.json() as { sessionId: string };
 
@@ -1538,11 +1256,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
 
     await waitFor(() => !!repoStore.get(SPAWN_REPO_URL)?.warmSessionId, 10000, "re-warm after draft claim");
 
-    const spawnRes = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "do the thing", title: "Do the thing" },
-    });
+    const spawnRes = await spawn(parentId, { prompt: "do the thing", title: "Do the thing" });
     expect(spawnRes.statusCode).toBe(200);
     const { sessionId: childId } = spawnRes.json() as { sessionId: string };
 
@@ -1561,11 +1275,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     });
     const { sessionId: parentId } = res.json() as { sessionId: string };
 
-    const spawnRes = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "no remote please" },
-    });
+    const spawnRes = await spawn(parentId, { prompt: "no remote please" });
     expect(spawnRes.statusCode).toBe(400);
     expect(spawnRes.json().error).toMatch(/no remote URL/i);
   });
@@ -1579,11 +1289,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     const { sessionId: parentId } = res.json() as { sessionId: string };
     sessionManager.setKind(parentId, "sandbox");
 
-    const spawnRes = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "spin up a sibling", title: "Sibling" },
-    });
+    const spawnRes = await spawn(parentId, { prompt: "spin up a sibling", title: "Sibling" });
     expect(spawnRes.statusCode).toBe(400);
     const error = spawnRes.json().error as string;
     expect(error).toMatch(/sandbox/i);
@@ -1600,11 +1306,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     const { sessionId: parentId } = res.json() as { sessionId: string };
     sessionManager.setKind(parentId, "sandbox");
 
-    const spawnRes = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "spin up a sibling", title: "Sibling", detached: true },
-    });
+    const spawnRes = await spawn(parentId, { prompt: "spin up a sibling", title: "Sibling", detached: true });
     expect(spawnRes.statusCode).toBe(400);
     expect(spawnRes.json().error).toMatch(/sandbox/i);
   });
@@ -1612,11 +1314,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
   it("POST /spawn --detached creates a session with NO parent/root linkage", { timeout: 15_000 }, async () => {
     const parentId = await createParentSession();
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "Fix an unrelated bug", title: "Unrelated fix", detached: true, spawnedByTurn: "turn-1" },
-    });
+    const res = await spawn(parentId, { prompt: "Fix an unrelated bug", title: "Unrelated fix", detached: true, spawnedByTurn: "turn-1" });
     expect(res.statusCode).toBe(200);
     const body = res.json() as {
       sessionId: string;
@@ -1634,11 +1332,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
   it("a detached session is absent from the parent's children and uncoordinatable", { timeout: 15_000 }, async () => {
     const parentId = await createParentSession();
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "Fix an unrelated bug", title: "Unrelated fix", detached: true },
-    });
+    const res = await spawn(parentId, { prompt: "Fix an unrelated bug", title: "Unrelated fix", detached: true });
     const { sessionId: detachedId } = res.json() as { sessionId: string };
 
     const list = await app.inject({ method: "GET", url: `/api/sessions/${parentId}/children` });
@@ -1654,19 +1348,11 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
 
     try {
       // Use the next linked child's card to bound the check for an unwanted detached card.
-      const detached = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${parentId}/spawn`,
-        payload: { prompt: "unrelated", title: "Detached one", detached: true },
-      });
+      const detached = await spawn(parentId, { prompt: "unrelated", title: "Detached one", detached: true });
       expect(detached.statusCode).toBe(200);
       const detachedId = (detached.json() as { sessionId: string }).sessionId;
 
-      const child = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${parentId}/spawn`,
-        payload: { prompt: "related work", title: "Real child" },
-      });
+      const child = await spawn(parentId, { prompt: "related work", title: "Real child" });
       expect(child.statusCode).toBe(200);
       const childId = (child.json() as { sessionId: string }).sessionId;
 
@@ -1688,27 +1374,15 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     const linkedCount = Math.floor(DEFAULT_MAX_SPAWNED_SESSIONS_PER_TURN / 2);
     const detachedCount = DEFAULT_MAX_SPAWNED_SESSIONS_PER_TURN - linkedCount;
     for (let i = 0; i < linkedCount; i++) {
-      const linked = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${parentId}/spawn`,
-        payload: { prompt: `linked-${i}`, title: `Linked ${i}`, spawnedByTurn: "turn-1" },
-      });
+      const linked = await spawn(parentId, { prompt: `linked-${i}`, title: `Linked ${i}`, spawnedByTurn: "turn-1" });
       expect(linked.statusCode).toBe(200);
     }
     for (let i = 0; i < detachedCount; i++) {
-      const det = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${parentId}/spawn`,
-        payload: { prompt: `detached-${i}`, title: `Detached ${i}`, detached: true, spawnedByTurn: "turn-1" },
-      });
+      const det = await spawn(parentId, { prompt: `detached-${i}`, title: `Detached ${i}`, detached: true, spawnedByTurn: "turn-1" });
       expect(det.statusCode).toBe(200);
     }
 
-    const limited = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "detached-over-cap", title: "Detached over cap", detached: true, spawnedByTurn: "turn-1" },
-    });
+    const limited = await spawn(parentId, { prompt: "detached-over-cap", title: "Detached over cap", detached: true, spawnedByTurn: "turn-1" });
     expect(limited.statusCode).toBe(429);
     expect(limited.json().error).toContain("Per-turn spawn limit");
   });

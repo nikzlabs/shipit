@@ -17,16 +17,10 @@ import {
   createTestCredentialStore,
   createTestDatabaseManager,
   createTestSession,
+  jsonResponse,
 } from "./test-helpers.js";
 import type { DatabaseManager } from "../../shared/database.js";
 import type { IssueWriteCard } from "../../shared/types.js";
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 const DECLARED_TRACKER = "github:octocat/hello-world";
 
@@ -39,6 +33,7 @@ describe("Integration: issue label writes (planning#232 create, planning#88 edit
   let sessionManager: SessionManager;
   let githubAuthManager: StubGitHubAuthManager;
   let sessionId: string;
+  let client: TestClient;
   let repoLabels: { name: string; color?: string; description?: string }[];
   let labelPostCount: number;
   let labelPatchCount: number;
@@ -136,9 +131,13 @@ describe("Integration: issue label writes (planning#232 create, planning#88 edit
       path.join(created.sessionDir, "shipit.yaml"),
       "issues:\n  trackers:\n    - kind: github\n      repo: octocat/hello-world\n      name: planning\n",
     );
+
+    client = await TestClient.connect(port, sessionId);
+    await client.receive();
   });
 
   afterEach(async () => {
+    client.close();
     await app.close();
     dbManager.close();
     await new Promise((r) => setTimeout(r, 50));
@@ -154,16 +153,15 @@ describe("Integration: issue label writes (planning#232 create, planning#88 edit
       .filter((c): c is IssueWriteCard => Boolean(c));
   }
 
-  it("label create mints the label, persists a card with delete-if-unused undo, and dedups a replay", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
+  const labelWrite = (op: "create" | "edit", fields: Record<string, unknown>) =>
+    app.inject({
+      method: "POST",
+      url: `/api/sessions/${sessionId}/issue/label/${op}`,
+      payload: { tracker: DECLARED_TRACKER, ...fields },
+    });
 
-    const post = () =>
-      app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/issue/label/create`,
-        payload: { tracker: DECLARED_TRACKER, name: "t3code", color: "#0ea5e9" },
-      });
+  it("label create mints the label, persists a card with delete-if-unused undo, and dedups a replay", async () => {
+    const post = () => labelWrite("create", { name: "t3code", color: "#0ea5e9" });
 
     const first = await post();
     expect(first.statusCode).toBe(200);
@@ -187,21 +185,12 @@ describe("Integration: issue label writes (planning#232 create, planning#88 edit
       undo: { kind: "label", labelId: "t3code", labelName: "t3code" },
       undoState: "available",
     });
-
-    client.close();
   });
 
   it("an identical label create sent while the first is still being written shares its result", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
     let release = () => {};
     labelPostHold = new Promise((resolve) => { release = resolve; });
-    const post = () =>
-      app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/issue/label/create`,
-        payload: { tracker: DECLARED_TRACKER, name: "t3code" },
-      });
+    const post = () => labelWrite("create", { name: "t3code" });
 
     const both = Promise.all([post(), post()]);
     await vi.waitFor(() => expect(admittedWrites).toBe(2));
@@ -213,12 +202,9 @@ describe("Integration: issue label writes (planning#232 create, planning#88 edit
     expect(second.json()).toEqual(first.json());
     expect(labelPostCount).toBe(1);
     expect(await writeCardsInHistory()).toHaveLength(1);
-    client.close();
   });
 
   it("the same issue created through another tracker name is a different write", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
     const create = (trackerName?: string) =>
       app.inject({
         method: "POST",
@@ -229,36 +215,18 @@ describe("Integration: issue label writes (planning#232 create, planning#88 edit
     expect((await create()).statusCode).toBe(200);
     expect((await create("planning")).statusCode).toBe(200);
     expect(await writeCardsInHistory()).toHaveLength(2);
-    client.close();
   });
 
   it("label create 409s on an existing name (case-insensitive) without a card", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/issue/label/create`,
-      payload: { tracker: DECLARED_TRACKER, name: "Security" },
-    });
+    const res = await labelWrite("create", { name: "Security" });
     expect(res.statusCode).toBe(409);
     expect((res.json() as { error: string }).error).toContain("already exists");
     expect(labelPostCount).toBe(0);
     expect(await writeCardsInHistory()).toHaveLength(0);
-
-    client.close();
   });
 
   it("label edit recolors, persists a restore-the-prior-values card, and dedups a replay", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
-
-    const post = () =>
-      app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/issue/label/edit`,
-        payload: { tracker: DECLARED_TRACKER, name: "security", color: "#8b5cf6" },
-      });
+    const post = () => labelWrite("edit", { name: "security", color: "#8b5cf6" });
 
     const first = await post();
     expect(first.statusCode).toBe(200);
@@ -282,19 +250,10 @@ describe("Integration: issue label writes (planning#232 create, planning#88 edit
       undoState: "available",
       content: { attrs: "color → #8b5cf6" },
     });
-
-    client.close();
   });
 
   it("label edit renames in place and undo puts the previous name back", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/issue/label/edit`,
-      payload: { tracker: DECLARED_TRACKER, name: "security", newName: "Security" },
-    });
+    const res = await labelWrite("edit", { name: "security", newName: "Security" });
     expect(res.statusCode).toBe(200);
     expect(repoLabels[0].name).toBe("Security");
     const card = (await writeCardsInHistory())[0];
@@ -312,36 +271,20 @@ describe("Integration: issue label writes (planning#232 create, planning#88 edit
     }
     expect(update).toMatchObject({ cardId: card.cardId, undoState: "undone" });
     expect(repoLabels[0].name).toBe("security");
-
-    client.close();
   });
 
   it("renaming a label again after it was renamed back writes again", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
-    const rename = (name: string, newName: string) => app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/issue/label/edit`,
-      payload: { tracker: DECLARED_TRACKER, name, newName },
-    });
+    const rename = (name: string, newName: string) => labelWrite("edit", { name, newName });
     await rename("security", "Safety");
     await rename("Safety", "security");
     await rename("security", "Safety");
     expect(repoLabels[0].name).toBe("Safety");
     expect(await writeCardsInHistory()).toHaveLength(3);
-
-    client.close();
   });
 
   it("tells labels apart by name, without case", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
     repoLabels.push({ name: "area", color: "111111" }, { name: "area::ui", color: "111111" });
-    const recolor = (name: string, color: string) => app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/issue/label/edit`,
-      payload: { tracker: DECLARED_TRACKER, name, color },
-    });
+    const recolor = (name: string, color: string) => labelWrite("edit", { name, color });
     await recolor("area::ui", "#222222");
     await recolor("area", "#222222");
     // A retry, which an edit of another label does not make a new write.
@@ -350,24 +293,13 @@ describe("Integration: issue label writes (planning#232 create, planning#88 edit
     await recolor("Area", "#333333");
     await recolor("area", "#222222");
     expect(labelPatchCount).toBe(4);
-    client.close();
   });
 
   it("two edits to DIFFERENT labels each get their own write and card", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
     repoLabels.push({ name: "bug", color: "d73a4a" });
 
-    const editSecurity = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/issue/label/edit`,
-      payload: { tracker: DECLARED_TRACKER, name: "security", color: "#8b5cf6" },
-    });
-    const editBug = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/issue/label/edit`,
-      payload: { tracker: DECLARED_TRACKER, name: "bug", color: "#8b5cf6" },
-    });
+    const editSecurity = await labelWrite("edit", { name: "security", color: "#8b5cf6" });
+    const editBug = await labelWrite("edit", { name: "bug", color: "#8b5cf6" });
     expect(editSecurity.statusCode).toBe(200);
     expect(editBug.statusCode).toBe(200);
     expect((editBug.json() as { cardId: string }).cardId).not.toBe(
@@ -375,39 +307,21 @@ describe("Integration: issue label writes (planning#232 create, planning#88 edit
     );
     expect(labelPatchCount).toBe(2);
     expect(await writeCardsInHistory()).toHaveLength(2);
-
-    client.close();
   });
 
   it("label edit 404s on an unknown label and 409s on a no-op, without a card", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
-
-    const missing = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/issue/label/edit`,
-      payload: { tracker: DECLARED_TRACKER, name: "t3code", color: "#8b5cf6" },
-    });
+    const missing = await labelWrite("edit", { name: "t3code", color: "#8b5cf6" });
     expect(missing.statusCode).toBe(404);
     expect((missing.json() as { error: string }).error).toContain("security");
 
-    const noop = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/issue/label/edit`,
-      payload: { tracker: DECLARED_TRACKER, name: "security", color: "#EDEDED" },
-    });
+    const noop = await labelWrite("edit", { name: "security", color: "#EDEDED" });
     expect(noop.statusCode).toBe(409);
 
     expect(labelPatchCount).toBe(0);
     expect(await writeCardsInHistory()).toHaveLength(0);
-
-    client.close();
   });
 
   it("issue create with createMissingLabels mints unknown labels first, one card each", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
-
     const res = await app.inject({
       method: "POST",
       url: `/api/sessions/${sessionId}/issue/create`,
@@ -430,14 +344,9 @@ describe("Integration: issue label writes (planning#232 create, planning#88 edit
     expect(cards).toHaveLength(2);
     expect(cards[0]).toMatchObject({ verb: "label", identifier: "t3code" });
     expect(cards[1]).toMatchObject({ verb: "create", identifier: "planning#7" });
-
-    client.close();
   });
 
   it("issue create WITHOUT the flag still rejects unknown labels, pointing at label create", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
-
     const res = await app.inject({
       method: "POST",
       url: `/api/sessions/${sessionId}/issue/create`,
@@ -451,7 +360,5 @@ describe("Integration: issue label writes (planning#232 create, planning#88 edit
     expect(error).toContain("--create-missing-labels");
     expect(labelPostCount).toBe(0);
     expect(await writeCardsInHistory()).toHaveLength(0);
-
-    client.close();
   });
 });

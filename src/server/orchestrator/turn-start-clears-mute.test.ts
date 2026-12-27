@@ -1,37 +1,15 @@
 import { describe, it, expect, vi } from "vitest";
-import { EventEmitter } from "node:events";
 import { SessionRunner } from "./session-runner.js";
 import type { SystemTurnDeps } from "./session-runner.js";
 import type { AgentId, SessionInfo } from "../shared/types.js";
-import { testDispatch } from "./integration_tests/dispatch-test-helpers.js";
-
-interface FakeAgent extends EventEmitter {
-  run: ReturnType<typeof vi.fn>;
-  kill: ReturnType<typeof vi.fn>;
-  setPermissionMode: ReturnType<typeof vi.fn>;
-}
-
-function makeFakeAgent(): FakeAgent {
-  const agent = new EventEmitter() as FakeAgent;
-  agent.run = vi.fn();
-  agent.kill = vi.fn();
-  agent.setPermissionMode = vi.fn();
-  return agent;
-}
-
-async function flush(): Promise<void> {
-  await new Promise((r) => setImmediate(r));
-  await new Promise((r) => setTimeout(r, 0));
-}
-
-async function waitFor(fn: () => boolean, label = "condition", timeoutMs = 2000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fn()) return;
-    await flush();
-  }
-  throw new Error(`Timed out waiting for ${label}`);
-}
+import {
+  makeDispatchTurnDeps,
+  makeFakeAgent,
+  makeListenerDeps,
+  testDispatch,
+  waitForTurn as waitFor,
+  type FakeAgent,
+} from "./integration_tests/dispatch-test-helpers.js";
 
 async function startTurn(muteCleared: boolean): Promise<{
   setMuted: ReturnType<typeof vi.fn>;
@@ -46,44 +24,21 @@ async function startTurn(muteCleared: boolean): Promise<{
   const setMuted = vi.fn(() => (muteCleared ? ({ id: "s1" } as SessionInfo) : null));
 
   const deps: SystemTurnDeps = {
+    ...makeDispatchTurnDeps(agents, []).deps,
     agentFactory: () => {
-      const a = makeFakeAgent();
-      a.run.mockImplementation(() => {
+      const a = makeFakeAgent(() => {
         agentStarted = true;
         eventsBeforeRun.push(...events);
       });
       agents.push(a);
       return a as unknown as ReturnType<SystemTurnDeps["agentFactory"]>;
     },
-    autoCommit: (async () => ({
-      commitHash: null, parentHash: null, conflictedFiles: [], rebaseInProgress: false, secretFindings: [],
-    })) as never,
-    scheduleAutoPush: vi.fn(),
-    listenerDeps: {
-      sessionManager: {
-        setAgentSessionId: vi.fn(),
-        setLastTurnErrored: vi.fn(),
-        get: vi.fn(),
-        track: vi.fn(),
-        touchUnlessResolved: vi.fn(),
-        setMuted,
-        list: vi.fn().mockReturnValue([]),
-      } as never,
-      chatHistoryManager: {
-        replaceInProgress: vi.fn(),
-        finalizeInProgress: vi.fn(),
-        append: vi.fn(),
-        updateLastMessage: vi.fn().mockReturnValue(null),
-        indexOfMessageId: vi.fn().mockReturnValue(-1),
-      } as never,
-      usageManager: { record: vi.fn(), getSessionUsage: vi.fn(), getSessionTokenTotals: vi.fn() } as never,
+    listenerDeps: makeListenerDeps({
+      sessionManager: { setMuted },
       sseBroadcast: vi.fn((event: string) => {
         if (!agentStarted) events.push(event);
       }),
-      broadcastLog: vi.fn(),
-      getSelectedModel: () => undefined,
-    },
-    buildRunParams: vi.fn().mockResolvedValue({ prompt: "do work", cwd: "/tmp/s1" }),
+    }),
   };
   runner.setSystemTurnDeps(deps);
 

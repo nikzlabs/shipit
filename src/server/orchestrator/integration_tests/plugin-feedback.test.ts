@@ -15,19 +15,13 @@ import {
   FakeClaudeProcess,
   TestClient,
   createTestDatabaseManager,
+  jsonResponse,
 } from "./test-helpers.js";
 import { GitHubAuthManager } from "../github-auth.js";
 import { CredentialStore } from "../credential-store.js";
 import { initGlobalGitConfig } from "../git-config.js";
 import type { TrackerInfo } from "../../shared/types.js";
 import type { TrackerDestination } from "../../shared/declared-tracker.js";
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 const DECLARE_TOOLS =
   "plugins:\n" +

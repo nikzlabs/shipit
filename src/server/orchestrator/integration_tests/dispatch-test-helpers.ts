@@ -1,40 +1,14 @@
 import { vi } from "vitest";
 import { EventEmitter } from "node:events";
-import { prepareDispatch, type PreparedDispatch } from "../prepared-dispatch.js";
+import { prepareDispatch, type AgentDispatchInit, type PreparedDispatch } from "../prepared-dispatch.js";
 import type { AgentDispatchOptions, SystemTurnDeps } from "../session-runner.js";
+import { GitManager } from "../../shared/git.js";
 
 // Test literals may omit fields; production queue conversions must preserve every field.
 export function testDispatch(
   opts: Partial<AgentDispatchOptions> & { text: string },
 ): PreparedDispatch {
-  return prepareDispatch({
-    text: opts.text,
-    agentInterface: opts.agentInterface,
-    messageOrigin: opts.messageOrigin,
-    execution: opts.execution,
-    activity: opts.activity,
-    images: opts.images,
-    files: opts.files,
-    uploads: opts.uploads,
-    permissionMode: opts.permissionMode,
-    postTurn: opts.postTurn,
-    automatic: opts.automatic,
-    ciAutoFix: opts.ciAutoFix,
-    heldId: opts.heldId,
-    onTurnComplete: opts.onTurnComplete,
-    resetMergedBranch: opts.resetMergedBranch,
-    compactContext: opts.compactContext,
-    silent: opts.silent,
-    deliveryId: opts.deliveryId,
-    dictated: opts.dictated,
-    bestEffortSteer: opts.bestEffortSteer,
-    unattended: opts.unattended,
-    promptShown: opts.promptShown,
-    clientRequestId: opts.clientRequestId,
-    sendOrder: opts.sendOrder,
-    steeredDispatch: opts.steeredDispatch,
-    uploadPaths: opts.uploadPaths,
-  });
+  return prepareDispatch(opts as AgentDispatchInit);
 }
 
 export interface FakeAgent extends EventEmitter {
@@ -45,13 +19,55 @@ export interface FakeAgent extends EventEmitter {
   sendUserMessage: ReturnType<typeof vi.fn>;
 }
 
-export function makeFakeAgent(): FakeAgent {
+export function makeFakeAgent(onRun?: (agent: FakeAgent) => void): FakeAgent {
   const agent = new EventEmitter() as FakeAgent;
-  agent.run = vi.fn();
+  agent.run = vi.fn(() => onRun?.(agent));
   agent.kill = vi.fn();
   agent.setPermissionMode = vi.fn();
   agent.sendUserMessage = vi.fn();
   return agent;
+}
+
+type ListenerDeps = SystemTurnDeps["listenerDeps"];
+
+/** Manager entries are added to the stubs; every other field replaces its default. */
+export function makeListenerDeps(
+  { sessionManager, chatHistoryManager, ...over }: Omit<Partial<ListenerDeps>, "sessionManager" | "chatHistoryManager">
+    & { sessionManager?: object; chatHistoryManager?: object } = {},
+): ListenerDeps {
+  return {
+    sessionManager: {
+      setAgentSessionId: vi.fn(),
+      setLastTurnErrored: vi.fn(),
+      get: vi.fn(),
+      track: vi.fn(),
+      touchUnlessResolved: vi.fn(),
+      setMuted: vi.fn(),
+      list: vi.fn().mockReturnValue([]),
+      ...sessionManager,
+    } as never,
+    chatHistoryManager: {
+      replaceInProgress: vi.fn(),
+      finalizeInProgress: vi.fn(),
+      append: vi.fn(),
+      updateLastMessage: vi.fn().mockReturnValue(null),
+      indexOfMessageId: vi.fn().mockReturnValue(-1),
+      ...chatHistoryManager,
+    } as never,
+    usageManager: { record: vi.fn(), getSessionUsage: vi.fn(), getSessionTokenTotals: vi.fn() } as never,
+    sseBroadcast: vi.fn(),
+    broadcastLog: vi.fn(),
+    getSelectedModel: () => undefined,
+    ...over,
+  };
+}
+
+/** Commits `sessionDir` with real git, as production's `autoCommit` does. */
+export async function realAutoCommit(sessionDir: string, summary: string) {
+  const git = new GitManager(sessionDir);
+  const parentHash = await git.getHeadHash();
+  const r = await git.autoCommit(summary);
+  return { ...r, parentHash };
 }
 
 export function makeDispatchTurnDeps(agents: FakeAgent[], appended: unknown[]): {
@@ -73,31 +89,23 @@ export function makeDispatchTurnDeps(agents: FakeAgent[], appended: unknown[]): 
       secretFindings: [],
     }),
     scheduleAutoPush: vi.fn(),
-    listenerDeps: {
-      sessionManager: {
-        setAgentSessionId: vi.fn(),
-        setLastTurnErrored: vi.fn(),
-        get: vi.fn(),
-        track: vi.fn(),
-        touchUnlessResolved: vi.fn(),
-        setMuted: vi.fn(),
-        list: vi.fn().mockReturnValue([]),
-      } as never,
-      chatHistoryManager: {
-        replaceInProgress: vi.fn(),
-        finalizeInProgress: vi.fn(),
-        append: (_sid: string, msg: unknown) => { appended.push(msg); },
-        updateLastMessage: vi.fn().mockReturnValue(null),
-        indexOfMessageId: vi.fn().mockReturnValue(-1),
-      } as never,
-      usageManager: { record: vi.fn(), getSessionUsage: vi.fn(), getSessionTokenTotals: vi.fn() } as never,
+    listenerDeps: makeListenerDeps({
+      chatHistoryManager: { append: (_sid: string, msg: unknown) => { appended.push(msg); } },
       sseBroadcast,
-      broadcastLog: vi.fn(),
-      getSelectedModel: () => undefined,
-    },
+    }),
     buildRunParams: vi.fn().mockResolvedValue({ prompt: "do work", cwd: "/tmp/s1" }),
   };
   return { deps, sseBroadcast };
+}
+
+/** Replaces `buildRunParams` with one that records each prompt. */
+export function capturePrompts(deps: SystemTurnDeps): string[] {
+  const prompts: string[] = [];
+  deps.buildRunParams = vi.fn(async (_sid: string, _agentId: string, prompt: string) => {
+    prompts.push(prompt);
+    return { prompt, cwd: "/tmp/s1" } as never;
+  });
+  return prompts;
 }
 
 export async function flushTurn(): Promise<void> {
@@ -105,7 +113,7 @@ export async function flushTurn(): Promise<void> {
   await new Promise((r) => setTimeout(r, 0));
 }
 
-export async function waitForTurn(fn: () => boolean, label = "condition", timeoutMs = 2000): Promise<void> {
+export async function waitForTurn(fn: () => boolean, label = "condition", timeoutMs = 5000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (fn()) return;

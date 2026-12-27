@@ -33,9 +33,9 @@ describe("orchestrator push paths upload LFS objects before the ref", () => {
   const run = (cmd: string, cwd: string): string =>
     execSync(cmd, { cwd, stdio: ["pipe", "pipe", "pipe"] }).toString();
 
-  const remoteHasBranch = (branch: string): boolean => {
+  const remoteHasRef = (ref: string): boolean => {
     try {
-      run(`git rev-parse refs/heads/${branch}`, bareDir);
+      run(`git rev-parse ${ref}`, bareDir);
       return true;
     } catch {
       return false;
@@ -60,7 +60,7 @@ describe("orchestrator push paths upload LFS objects before the ref", () => {
     fs.writeFileSync(path.join(workDir, "readme.md"), "hello\n");
     run("git add -A && git commit -m init", workDir);
 
-    hooks.probeRemote = () => remoteHasBranch("main");
+    hooks.probeRemote = () => remoteHasRef("refs/heads/main");
   });
 
   afterEach(() => {
@@ -75,7 +75,7 @@ describe("orchestrator push paths upload LFS objects before the ref", () => {
     expect(hooks.observations).toEqual([
       { remote: "origin", branch: "main", remoteHadBranch: false },
     ]);
-    expect(remoteHasBranch("main")).toBe(true);
+    expect(remoteHasRef("refs/heads/main")).toBe(true);
   });
 
   it("uploads for a force push too — rewritten history can reference new objects", async () => {
@@ -100,7 +100,7 @@ describe("orchestrator push paths upload LFS objects before the ref", () => {
     const push = new GitManager(workDir).push("origin", "main");
     await expect(push).rejects.toBeInstanceOf(LfsUploadError);
     await expect(push).rejects.toThrow(/LFS: connection refused/);
-    expect(remoteHasBranch("main")).toBe(false);
+    expect(remoteHasRef("refs/heads/main")).toBe(false);
   });
 
   it("does not force-push the ref when the upload failed", async () => {
@@ -119,30 +119,22 @@ describe("orchestrator push paths upload LFS objects before the ref", () => {
     hooks.outcome = { status: "not-an-lfs-repo" };
 
     await expect(new GitManager(workDir).push("origin", "main")).resolves.toContain("Pushed to");
-    expect(remoteHasBranch("main")).toBe(true);
+    expect(remoteHasRef("refs/heads/main")).toBe(true);
   });
 
   it("uploads for a tag before pushing it, and withholds the tag when that fails", async () => {
-    const remoteHasTag = (tag: string): boolean => {
-      try {
-        run(`git rev-parse refs/tags/${tag}`, bareDir);
-        return true;
-      } catch {
-        return false;
-      }
-    };
-    hooks.probeRemote = () => remoteHasTag("v1.0.0-rc.1");
+    hooks.probeRemote = () => remoteHasRef("refs/tags/v1.0.0-rc.1");
 
     await new GitManager(workDir).createAndPushTag("v1.0.0-rc.1", "rc");
     expect(hooks.observations).toEqual([
       { remote: "origin", branch: "v1.0.0-rc.1", remoteHadBranch: false },
     ]);
-    expect(remoteHasTag("v1.0.0-rc.1")).toBe(true);
+    expect(remoteHasRef("refs/tags/v1.0.0-rc.1")).toBe(true);
 
     hooks.outcome = { status: "failed", detail: "LFS: connection refused" };
     await expect(new GitManager(workDir).createAndPushTag("v1.0.0-rc.2", "rc"))
       .rejects.toBeInstanceOf(LfsUploadError);
-    expect(remoteHasTag("v1.0.0-rc.2")).toBe(false);
+    expect(remoteHasRef("refs/tags/v1.0.0-rc.2")).toBe(false);
     expect(run("git tag --list v1.0.0-rc.2", workDir).trim()).toBe("");
   });
 });

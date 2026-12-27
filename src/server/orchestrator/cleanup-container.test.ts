@@ -148,6 +148,16 @@ function makeManager(root: string): {
   return { mgr, cm, clock };
 }
 
+/** A started manager that adopted a survivor, with the create interval behind it. */
+async function startWithAdopted(root: string): Promise<ReturnType<typeof makeManager>> {
+  vi.stubEnv("SHIPIT_BUILD_ID", "build-1");
+  const made = makeManager(root);
+  made.cm.survivor = { id: "survivor-1", workerBuildId: "build-1" };
+  await made.mgr.start();
+  made.clock.now += CREATE_INTERVAL_MS + 1_000;
+  return made;
+}
+
 function spawnHomesRoot(root: string): string {
   return path.join(root, "credentials", "sessions", CLEANUP_CONTAINER_SESSION_ID, SUB_AGENT_HOME_SUBDIR);
 }
@@ -283,11 +293,7 @@ describe("CleanupContainerManager", () => {
    * wedged container stays running for ever, so nothing else repairs it.
    */
   it("replaces an adopted container that does not answer", async () => {
-    vi.stubEnv("SHIPIT_BUILD_ID", "build-1");
-    const { mgr, cm, clock } = makeManager(root);
-    cm.survivor = { id: "survivor-1", workerBuildId: "build-1" };
-    await mgr.start();
-    clock.now += CREATE_INTERVAL_MS + 1_000;
+    const { mgr, cm } = await startWithAdopted(root);
     expect(cm.createCalls).toHaveLength(0);
 
     // Docker still reports it running, so the liveness check finds nothing.
@@ -309,11 +315,7 @@ describe("CleanupContainerManager", () => {
   it.each(["timeout", "error", "cancelled"])(
     "replaces an adopted container whose worker answers with status %s",
     async (status) => {
-      vi.stubEnv("SHIPIT_BUILD_ID", "build-1");
-      const { mgr, cm, clock } = makeManager(root);
-      cm.survivor = { id: "survivor-1", workerBuildId: "build-1" };
-      await mgr.start();
-      clock.now += CREATE_INTERVAL_MS + 1_000;
+      const { mgr, cm } = await startWithAdopted(root);
 
       spawnReply = async () => ({ status, text: "", truncated: false, durationMs: 1, costUsd: 0 });
       const failed = await mgr.run({ harnessId: "claude", prompt: "a", model: "haiku" });
@@ -328,11 +330,7 @@ describe("CleanupContainerManager", () => {
 
   /** An earlier replacement would end the harness of the other dictation (docs/299-direct-provider-calls req 9). */
   it("waits for the container to be idle before replacing it", async () => {
-    vi.stubEnv("SHIPIT_BUILD_ID", "build-1");
-    const { mgr, cm, clock } = makeManager(root);
-    cm.survivor = { id: "survivor-1", workerBuildId: "build-1" };
-    await mgr.start();
-    clock.now += CREATE_INTERVAL_MS + 1_000;
+    const { mgr, cm } = await startWithAdopted(root);
 
     let releaseSlow: (() => void) | null = null;
     const slow = new Promise<void>((r) => { releaseSlow = r; });
@@ -358,11 +356,7 @@ describe("CleanupContainerManager", () => {
 
   /** The replacement is deferred, not discarded: with no successful run the container is still unproven. */
   it("replaces the container once the dictations that deferred it have drained", async () => {
-    vi.stubEnv("SHIPIT_BUILD_ID", "build-1");
-    const { mgr, cm, clock } = makeManager(root);
-    cm.survivor = { id: "survivor-1", workerBuildId: "build-1" };
-    await mgr.start();
-    clock.now += CREATE_INTERVAL_MS + 1_000;
+    const { mgr, cm } = await startWithAdopted(root);
 
     let releaseSecond: (() => void) | null = null;
     const second = new Promise<void>((r) => { releaseSecond = r; });
@@ -394,11 +388,7 @@ describe("CleanupContainerManager", () => {
    * session-wide resource cleanup on the first one's replacement.
    */
   it("holds a dictation arriving mid-replacement until the replacement is ready", async () => {
-    vi.stubEnv("SHIPIT_BUILD_ID", "build-1");
-    const { mgr, cm, clock } = makeManager(root);
-    cm.survivor = { id: "survivor-1", workerBuildId: "build-1" };
-    await mgr.start();
-    clock.now += CREATE_INTERVAL_MS + 1_000;
+    const { mgr, cm } = await startWithAdopted(root);
 
     let releaseDestroy: (() => void) | null = null;
     cm.destroyGate = new Promise<void>((r) => { releaseDestroy = r; });
@@ -427,11 +417,7 @@ describe("CleanupContainerManager", () => {
   // way it lands inside an acquisition — and a container built then has nothing
   // left to manage it.
   it("does not rebuild when shutdown lands inside a replacement", async () => {
-    vi.stubEnv("SHIPIT_BUILD_ID", "build-1");
-    const { mgr, cm, clock } = makeManager(root);
-    cm.survivor = { id: "survivor-1", workerBuildId: "build-1" };
-    await mgr.start();
-    clock.now += CREATE_INTERVAL_MS + 1_000;
+    const { mgr, cm } = await startWithAdopted(root);
 
     let releaseDestroy: (() => void) | null = null;
     cm.destroyGate = new Promise<void>((r) => { releaseDestroy = r; });
@@ -449,11 +435,7 @@ describe("CleanupContainerManager", () => {
 
   /** Adoption is keyed by container id: a flag would condemn this replacement on its first failed run. */
   it("does not treat the container it built after an adoption as unproven", async () => {
-    vi.stubEnv("SHIPIT_BUILD_ID", "build-1");
-    const { mgr, cm, clock } = makeManager(root);
-    cm.survivor = { id: "survivor-1", workerBuildId: "build-1" };
-    await mgr.start();
-    clock.now += CREATE_INTERVAL_MS + 1_000;
+    const { mgr, cm } = await startWithAdopted(root);
 
     // The adopted container dies with nothing having run in it yet.
     cm.containers.delete(CLEANUP_CONTAINER_SESSION_ID);
@@ -470,11 +452,7 @@ describe("CleanupContainerManager", () => {
   });
 
   it("keeps an adopted container that has answered once", async () => {
-    vi.stubEnv("SHIPIT_BUILD_ID", "build-1");
-    const { mgr, cm, clock } = makeManager(root);
-    cm.survivor = { id: "survivor-1", workerBuildId: "build-1" };
-    await mgr.start();
-    clock.now += CREATE_INTERVAL_MS + 1_000;
+    const { mgr, cm } = await startWithAdopted(root);
     await mgr.run({ harnessId: "claude", prompt: "a", model: "haiku" });
 
     spawnReply = async () => { throw new Error("socket hang up"); };

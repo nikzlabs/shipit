@@ -11,6 +11,7 @@ import {
   StubAuthManager,
   StubGitHubAuthManager,
   FakeClaudeProcess,
+  waitForClaude,
   createTestCredentialStore,
   createTestDatabaseManager,
   createTestSession,
@@ -76,6 +77,21 @@ describe("Integration: user bug filing", () => {
       fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch { /* ignore */ }
   });
+
+  async function proposeReport(client: TestClient): Promise<WsBugReportCard> {
+    await app.inject({
+      method: "POST",
+      url: `/api/sessions/${sessionId}/bug-report`,
+      payload: { title: "Preview won't reload", body: "Something is broken in the editor." },
+    });
+    return (await client.receiveType("bug_report_card")) as WsBugReportCard;
+  }
+
+  async function historyCards(): Promise<PersistedBugReport[]> {
+    const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/history` });
+    return (res.json() as { messages: { bugReport?: PersistedBugReport }[] }).messages
+      .flatMap((m) => m.bugReport ?? []);
+  }
 
   it("redacts the draft, emits a card, and files only after explicit confirm", async () => {
     const client = await TestClient.connect(port, sessionId);
@@ -204,12 +220,7 @@ describe("Integration: user bug filing", () => {
     const client = await TestClient.connect(port, sessionId);
     await client.receive();
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/bug-report`,
-      payload: { title: "A bug", body: "Something is broken in the editor." },
-    });
-    const card = (await client.receiveType("bug_report_card")) as WsBugReportCard;
+    const card = await proposeReport(client);
 
     client.send({ type: "submit_bug_report", cardId: card.cardId, title: card.title, body: card.body });
 
@@ -225,12 +236,7 @@ describe("Integration: user bug filing", () => {
     const client = await TestClient.connect(port, sessionId);
     await client.receive();
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/bug-report`,
-      payload: { title: "Preview won't reload", body: "Something is broken in the editor." },
-    });
-    const card = (await client.receiveType("bug_report_card")) as WsBugReportCard;
+    const card = await proposeReport(client);
 
     const persisted = histMgr.load(sessionId).filter((m) => m.bugReport);
     expect(persisted).toHaveLength(1);
@@ -247,29 +253,18 @@ describe("Integration: user bug filing", () => {
     const client = await TestClient.connect(port, sessionId);
     await client.receive();
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/bug-report`,
-      payload: { title: "Preview won't reload", body: "Something is broken in the editor." },
-    });
-    const card = (await client.receiveType("bug_report_card")) as WsBugReportCard;
+    const card = await proposeReport(client);
 
     histMgr.finalizeInProgress(sessionId);
 
-    const historyBefore = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/history` });
-    const cardsBefore = (historyBefore.json() as { messages: { bugReport?: PersistedBugReport }[] }).messages
-      .map((m) => m.bugReport)
-      .filter(Boolean);
+    const cardsBefore = await historyCards();
     expect(cardsBefore).toHaveLength(1);
     expect(cardsBefore[0]?.phase).toBe("draft");
 
     client.send({ type: "submit_bug_report", cardId: card.cardId, title: card.title, body: card.body });
     await client.receiveType("bug_report_filed");
 
-    const historyAfter = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/history` });
-    const cardsAfter = (historyAfter.json() as { messages: { bugReport?: PersistedBugReport }[] }).messages
-      .map((m) => m.bugReport)
-      .filter(Boolean);
+    const cardsAfter = await historyCards();
     expect(cardsAfter).toHaveLength(1);
     expect(cardsAfter[0]?.phase).toBe("filed");
     expect(cardsAfter[0]?.issueNumber).toBe(1234);
@@ -284,12 +279,7 @@ describe("Integration: user bug filing", () => {
     const client = await TestClient.connect(port, sessionId);
     await client.receive();
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/bug-report`,
-      payload: { title: "Preview won't reload", body: "Something is broken in the editor." },
-    });
-    const card = (await client.receiveType("bug_report_card")) as WsBugReportCard;
+    const card = await proposeReport(client);
 
     const runner = (app as unknown as {
       runnerRegistry: { get(id: string): SessionRunnerInterface | undefined };
@@ -306,10 +296,7 @@ describe("Integration: user bug filing", () => {
     );
     histMgr.finalizeInProgress(sessionId);
 
-    const historyAfter = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/history` });
-    const cardsAfter = (historyAfter.json() as { messages: { bugReport?: PersistedBugReport }[] }).messages
-      .map((m) => m.bugReport)
-      .filter(Boolean);
+    const cardsAfter = await historyCards();
     expect(cardsAfter).toHaveLength(1);
     expect(cardsAfter[0]?.phase).toBe("filed");
     expect(cardsAfter[0]?.issueNumber).toBe(1234);
@@ -321,12 +308,7 @@ describe("Integration: user bug filing", () => {
     const client = await TestClient.connect(port, sessionId);
     await client.receive();
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/bug-report`,
-      payload: { title: "Preview won't reload", body: "Something is broken in the editor." },
-    });
-    const card = (await client.receiveType("bug_report_card")) as WsBugReportCard;
+    const card = await proposeReport(client);
 
     client.send({ type: "submit_bug_report", cardId: card.cardId, title: card.title, body: card.body });
     await client.receiveType("bug_report_filed");
@@ -347,12 +329,7 @@ describe("Integration: user bug filing", () => {
     const client = await TestClient.connect(port, sessionId);
     await client.receive();
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/bug-report`,
-      payload: { title: "Preview won't reload", body: "Something is broken in the editor." },
-    });
-    const card = (await client.receiveType("bug_report_card")) as WsBugReportCard;
+    const card = await proposeReport(client);
     client.send({ type: "submit_bug_report", cardId: card.cardId, title: card.title, body: card.body });
     await client.receiveType("bug_report_filed");
 
@@ -376,12 +353,7 @@ describe("Integration: user bug filing", () => {
     const client = await TestClient.connect(port, sessionId);
     await client.receive();
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/bug-report`,
-      payload: { title: "Preview won't reload", body: "Something is broken in the editor." },
-    });
-    const card = (await client.receiveType("bug_report_card")) as WsBugReportCard;
+    const card = await proposeReport(client);
 
     client.send({ type: "submit_bug_report", cardId: card.cardId, title: card.title, body: card.body });
     await client.receiveType("bug_report_failed");
@@ -404,12 +376,7 @@ describe("Integration: user bug filing", () => {
     const client = await TestClient.connect(port, sessionId);
     await client.receive();
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/bug-report`,
-      payload: { title: "Preview won't reload", body: "Something is broken in the editor." },
-    });
-    const card = (await client.receiveType("bug_report_card")) as WsBugReportCard;
+    const card = await proposeReport(client);
     histMgr.finalizeInProgress(sessionId);
 
     client.send({ type: "dismiss_bug_report", cardId: card.cardId });
@@ -418,10 +385,7 @@ describe("Integration: user bug filing", () => {
 
     expect(githubAuthManager.createIssueCalls).toHaveLength(0);
 
-    const historyAfter = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/history` });
-    const cardsAfter = (historyAfter.json() as { messages: { bugReport?: PersistedBugReport }[] }).messages
-      .map((m) => m.bugReport)
-      .filter(Boolean);
+    const cardsAfter = await historyCards();
     expect(cardsAfter).toHaveLength(1);
     expect(cardsAfter[0]?.phase).toBe("dismissed");
 
@@ -444,12 +408,7 @@ describe("Integration: user bug filing", () => {
     }).runnerRegistry.get(sessionId)!;
 
     runner.running = true;
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/bug-report`,
-      payload: { title: "Preview won't reload", body: "Something is broken in the editor." },
-    });
-    const card = (await client.receiveType("bug_report_card")) as WsBugReportCard;
+    const card = await proposeReport(client);
     const draftSnapshot = runner.recordedCards.find((c) => c.message.bugReport?.cardId === card.cardId);
     expect(draftSnapshot?.message.bugReport?.phase).toBe("draft");
     const staleEntry = structuredClone(draftSnapshot!);
@@ -464,10 +423,7 @@ describe("Integration: user bug filing", () => {
     client.send({ type: "dismiss_bug_report", cardId: card.cardId });
     await new Promise((r) => setTimeout(r, 200));
 
-    const historyAfter = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/history` });
-    const cardsAfter = (historyAfter.json() as { messages: { bugReport?: PersistedBugReport }[] }).messages
-      .map((m) => m.bugReport)
-      .filter(Boolean);
+    const cardsAfter = await historyCards();
     expect(cardsAfter[0]?.phase).toBe("filed");
     expect(cardsAfter[0]?.issueUrl).toContain("nikzlabs/shipit/issues/1234");
     const prompt = await sendUserTurn(client, () => agents, "Status?");
@@ -487,12 +443,7 @@ describe("Integration: user bug filing", () => {
     }).runnerRegistry.get(sessionId)!;
 
     runner.running = true;
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/bug-report`,
-      payload: { title: "Preview won't reload", body: "Something is broken in the editor." },
-    });
-    const card = (await client.receiveType("bug_report_card")) as WsBugReportCard;
+    const card = await proposeReport(client);
 
     client.send({ type: "submit_bug_report", cardId: card.cardId, title: card.title, body: card.body });
     await client.receiveType("bug_report_filed");
@@ -520,12 +471,7 @@ describe("Integration: user bug filing", () => {
     const client = await TestClient.connect(port, sessionId);
     await client.receive();
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/bug-report`,
-      payload: { title: "Preview won't reload", body: "Something is broken in the editor." },
-    });
-    const card = (await client.receiveType("bug_report_card")) as WsBugReportCard;
+    const card = await proposeReport(client);
     client.send({ type: "submit_bug_report", cardId: card.cardId, title: card.title, body: card.body });
     await client.receiveType("bug_report_filed");
 
@@ -543,12 +489,7 @@ describe("Integration: user bug filing", () => {
     const client = await TestClient.connect(port, sessionId);
     await client.receive();
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/bug-report`,
-      payload: { title: "Preview won't reload", body: "Something is broken in the editor." },
-    });
-    const card = (await client.receiveType("bug_report_card")) as WsBugReportCard;
+    const card = await proposeReport(client);
     histMgr.finalizeInProgress(sessionId);
 
     client.send({ type: "dismiss_bug_report", cardId: card.cardId });
@@ -558,10 +499,7 @@ describe("Integration: user bug filing", () => {
     await client.receiveType("bug_report_dismissed");
     expect(githubAuthManager.createIssueCalls).toHaveLength(0);
 
-    const historyAfter = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/history` });
-    const cardsAfter = (historyAfter.json() as { messages: { bugReport?: PersistedBugReport }[] }).messages
-      .map((m) => m.bugReport)
-      .filter(Boolean);
+    const cardsAfter = await historyCards();
     expect(cardsAfter[0]?.phase).toBe("dismissed");
 
     const prompt = await sendUserTurn(client, () => agents, "Status?");
@@ -576,12 +514,7 @@ describe("Integration: user bug filing", () => {
     const client = await TestClient.connect(port, sessionId);
     await client.receive();
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/bug-report`,
-      payload: { title: "Preview won't reload", body: "Something is broken in the editor." },
-    });
-    const card = (await client.receiveType("bug_report_card")) as WsBugReportCard;
+    const card = await proposeReport(client);
     histMgr.finalizeInProgress(sessionId);
 
     client.send({ type: "submit_bug_report", cardId: card.cardId, title: card.title, body: card.body });
@@ -599,12 +532,7 @@ describe("Integration: user bug filing", () => {
     const client = await TestClient.connect(port, sessionId);
     await client.receive();
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/bug-report`,
-      payload: { title: "Preview won't reload", body: "Something is broken in the editor." },
-    });
-    const card = (await client.receiveType("bug_report_card")) as WsBugReportCard;
+    const card = await proposeReport(client);
     client.send({ type: "submit_bug_report", cardId: card.cardId, title: card.title, body: card.body });
     await client.receiveType("bug_report_filed");
 
@@ -619,12 +547,7 @@ describe("Integration: user bug filing", () => {
     const histMgr = (app as unknown as { chatHistoryManager: ChatHistoryManager }).chatHistoryManager;
     const client = await TestClient.connect(port, sessionId);
     await client.receive();
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/bug-report`,
-      payload: { title: "Preview won't reload", body: "Something is broken in the editor." },
-    });
-    const card = (await client.receiveType("bug_report_card")) as WsBugReportCard;
+    const card = await proposeReport(client);
 
     let fail!: () => void;
     githubAuthManager.createIssue = (options) => {
@@ -647,12 +570,7 @@ describe("Integration: user bug filing", () => {
   it("files one issue when two submits of one card overlap", async () => {
     const client = await TestClient.connect(port, sessionId);
     await client.receive();
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/bug-report`,
-      payload: { title: "Preview won't reload", body: "Something is broken in the editor." },
-    });
-    const card = (await client.receiveType("bug_report_card")) as WsBugReportCard;
+    const card = await proposeReport(client);
 
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -686,12 +604,7 @@ describe("Integration: user bug filing", () => {
     const client = await TestClient.connect(port, sessionId);
     await client.receive();
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/bug-report`,
-      payload: { title: "Preview won't reload", body: "Something is broken in the editor." },
-    });
-    const card = (await client.receiveType("bug_report_card")) as WsBugReportCard;
+    const card = await proposeReport(client);
 
     client.send({ type: "submit_bug_report", cardId: card.cardId, title: card.title, body: card.body });
     await client.receiveType("bug_report_filed");
@@ -699,10 +612,7 @@ describe("Integration: user bug filing", () => {
     client.send({ type: "dismiss_bug_report", cardId: card.cardId });
     await new Promise((r) => setTimeout(r, 150));
 
-    const historyAfter = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/history` });
-    const cardsAfter = (historyAfter.json() as { messages: { bugReport?: PersistedBugReport }[] }).messages
-      .map((m) => m.bugReport)
-      .filter(Boolean);
+    const cardsAfter = await historyCards();
     expect(cardsAfter[0]?.phase).toBe("filed");
 
     client.close();
@@ -726,21 +636,11 @@ async function sendUserTurn(
   client: TestClient,
   getAgents: () => FakeClaudeProcess[],
   text: string,
-  timeoutMs = 5000,
 ): Promise<string> {
-  const before = getAgents().length;
+  const index = getAgents().length;
   client.send({ type: "send_message", text });
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const spawned = getAgents()[before];
-    if (spawned?.runCalled) {
-      spawned.emit("done", 0);
-      await new Promise((r) => setTimeout(r, 50));
-      return spawned.lastPrompt;
-    }
-    if (Date.now() > deadline) {
-      throw new Error(`no agent spawned for user turn ${JSON.stringify(text)}`);
-    }
-    await new Promise((r) => setTimeout(r, 25));
-  }
+  const spawned = await waitForClaude(() => getAgents()[index] ?? null);
+  spawned.emit("done", 0);
+  await settle(50);
+  return spawned.lastPrompt;
 }

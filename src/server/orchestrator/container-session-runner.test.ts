@@ -3,7 +3,6 @@ import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { Socket } from "node:net";
 import { ContainerSessionRunner } from "./container-session-runner.js";
 import { WorkerAbortedError } from "./worker-http.js";
 import { clearActivationState, getPluginPrepareFailures } from "./services/plugin-activation.js";
@@ -35,19 +34,34 @@ function makeRunner(): ContainerSessionRunner {
   });
 }
 
-function priv(runner: ContainerSessionRunner): {
+interface RunnerInternals {
   isDepInputChange(paths: string[]): boolean;
   maybeReinstallForDepChange(): void;
   signalInstallComplete(ok?: boolean, opts?: { unverified?: boolean }): void;
   _installInFlight: boolean;
-} {
-  return runner as unknown as {
-    isDepInputChange(paths: string[]): boolean;
-    maybeReinstallForDepChange(): void;
-    signalInstallComplete(ok?: boolean, opts?: { unverified?: boolean }): void;
-    _installInFlight: boolean;
+}
+const priv = (runner: ContainerSessionRunner) => runner as unknown as RunnerInternals;
+
+async function startWorker(handler: http.RequestListener): Promise<{ url: string; close: () => Promise<void> }> {
+  const server = http.createServer(handler);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  if (typeof addr === "string" || !addr) throw new Error("no server address");
+  return {
+    url: `http://127.0.0.1:${addr.port}`,
+    close: () => new Promise((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    }),
   };
 }
+
+const neverRespond: http.RequestListener = () => {};
+
+const installRuns: http.RequestListener = (req, res) => {
+  res.setHeader("content-type", "application/json");
+  res.end(JSON.stringify(req.url === "/install" ? { started: true } : { running: true }));
+};
 
 describe("ContainerSessionRunner — dependency-input change detection (#1622)", () => {
   it("matches only declared dep-input files, normalizing a ./ prefix", () => {
@@ -223,16 +237,13 @@ describe("ContainerSessionRunner — dependency re-check after an orchestrator t
 
   it("clears the gap once an install proves the tree is installed", async () => {
     vi.useRealTimers();
-    const server = http.createServer((req, res) => {
+    const worker = await startWorker((req, res) => {
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify(req.url === "/install" ? { skipped: true } : {}));
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const addr = server.address();
-    if (typeof addr === "string" || !addr) throw new Error("no server address");
     try {
       const runner = makeRunner();
-      runner.setWorkerUrl(`http://127.0.0.1:${addr.port}`);
+      runner.setWorkerUrl(worker.url);
       runner.setDepReinstallInputs(["./build.sh"], []);
       runner.notifyWorkspaceRewritten("rebase");
       expect(runner.dependencyGap).not.toBeNull();
@@ -241,22 +252,16 @@ describe("ContainerSessionRunner — dependency re-check after an orchestrator t
 
       expect(runner.dependencyGap).toBeNull();
     } finally {
-      server.close();
+      await worker.close();
     }
   });
 
   it("clears the gap when the install actually ran and succeeded", async () => {
     vi.useRealTimers();
-    const server = http.createServer((req, res) => {
-      res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify(req.url === "/install" ? { started: true } : { running: true }));
-    });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const addr = server.address();
-    if (typeof addr === "string" || !addr) throw new Error("no server address");
+    const worker = await startWorker(installRuns);
     try {
       const runner = makeRunner();
-      runner.setWorkerUrl(`http://127.0.0.1:${addr.port}`);
+      runner.setWorkerUrl(worker.url);
       runner.setDepReinstallInputs(["./build.sh"], []);
       runner.notifyWorkspaceRewritten("rebase");
       expect(runner.dependencyGap).not.toBeNull();
@@ -268,22 +273,16 @@ describe("ContainerSessionRunner — dependency re-check after an orchestrator t
       expect(await install).toEqual({ ok: true });
       expect(runner.dependencyGap).toBeNull();
     } finally {
-      server.close();
+      await worker.close();
     }
   });
 
   it("keeps the gap when the completion was synthesized rather than observed", async () => {
     vi.useRealTimers();
-    const server = http.createServer((req, res) => {
-      res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify(req.url === "/install" ? { started: true } : { running: true }));
-    });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const addr = server.address();
-    if (typeof addr === "string" || !addr) throw new Error("no server address");
+    const worker = await startWorker(installRuns);
     try {
       const runner = makeRunner();
-      runner.setWorkerUrl(`http://127.0.0.1:${addr.port}`);
+      runner.setWorkerUrl(worker.url);
       runner.setDepReinstallInputs(["./build.sh"], []);
       runner.notifyWorkspaceRewritten("rebase");
       expect(runner.dependencyGap).not.toBeNull();
@@ -295,22 +294,16 @@ describe("ContainerSessionRunner — dependency re-check after an orchestrator t
       expect(await install).toEqual({ ok: true, unverified: true });
       expect(runner.dependencyGap).not.toBeNull();
     } finally {
-      server.close();
+      await worker.close();
     }
   });
 
   it("keeps a gap that a FAILED install did not answer", async () => {
     vi.useRealTimers();
-    const server = http.createServer((req, res) => {
-      res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify(req.url === "/install" ? { started: true } : { running: true }));
-    });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const addr = server.address();
-    if (typeof addr === "string" || !addr) throw new Error("no server address");
+    const worker = await startWorker(installRuns);
     try {
       const runner = makeRunner();
-      runner.setWorkerUrl(`http://127.0.0.1:${addr.port}`);
+      runner.setWorkerUrl(worker.url);
       runner.setDepReinstallInputs(["./build.sh"], []);
       runner.notifyWorkspaceRewritten("rebase");
 
@@ -321,7 +314,7 @@ describe("ContainerSessionRunner — dependency re-check after an orchestrator t
       expect(await install).toEqual({ ok: false });
       expect(runner.dependencyGap).toMatchObject({ reason: "not-content-keyed" });
     } finally {
-      server.close();
+      await worker.close();
     }
   });
 
@@ -403,7 +396,7 @@ describe("ContainerSessionRunner — the reinstall bracket skips a no-op install
     body: (url: string, paths: string[]) => Promise<void>,
   ): Promise<void> {
     const paths: string[] = [];
-    const server = http.createServer((req, res) => {
+    const worker = await startWorker((req, res) => {
       paths.push(req.url ?? "");
       res.setHeader("content-type", "application/json");
       if (req.url === "/install") {
@@ -417,13 +410,10 @@ describe("ContainerSessionRunner — the reinstall bracket skips a no-op install
       }
       res.end(JSON.stringify({ running: true }));
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const addr = server.address();
-    if (typeof addr === "string" || !addr) throw new Error("no server address");
     try {
-      await body(`http://127.0.0.1:${addr.port}`, paths);
+      await body(worker.url, paths);
     } finally {
-      server.close();
+      await worker.close();
     }
   }
 
@@ -615,13 +605,8 @@ describe("ContainerSessionRunner — the reinstall bracket skips a no-op install
 describe("ContainerSessionRunner — sub-agent spawn cancellation (planning#280)", () => {
   it("aborts an in-flight spawn on dispose, rejecting the awaiting caller", async () => {
     const runner = makeRunner();
-    const server = http.createServer(() => { /* never respond */ });
-    const sockets: Socket[] = [];
-    server.on("connection", (s) => sockets.push(s));
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const addr = server.address();
-    if (typeof addr === "string" || !addr) throw new Error("no server address");
-    runner.setWorkerUrl(`http://127.0.0.1:${addr.port}`);
+    const worker = await startWorker(neverRespond);
+    runner.setWorkerUrl(worker.url);
 
     const spawn = runner.spawnSubAgent({
       agentId: "codex",
@@ -637,19 +622,13 @@ describe("ContainerSessionRunner — sub-agent spawn cancellation (planning#280)
     await expect(spawn).rejects.toBeInstanceOf(WorkerAbortedError);
     await expect(spawn).rejects.toThrow(/runner disposed/);
 
-    for (const s of sockets) s.destroy();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await worker.close();
   });
 
   it("defers a lifecycle-driven dispose while a spawn is in flight", async () => {
     const runner = makeRunner();
-    const server = http.createServer(() => { /* never respond */ });
-    const sockets: Socket[] = [];
-    server.on("connection", (s) => sockets.push(s));
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const addr = server.address();
-    if (typeof addr === "string" || !addr) throw new Error("no server address");
-    runner.setWorkerUrl(`http://127.0.0.1:${addr.port}`);
+    const worker = await startWorker(neverRespond);
+    runner.setWorkerUrl(worker.url);
 
     const spawn = runner.spawnSubAgent({
       agentId: "codex", prompt: "review", spawnId: "spawn-1", depth: 0, model: "gpt-5.6-sol",
@@ -663,8 +642,7 @@ describe("ContainerSessionRunner — sub-agent spawn cancellation (planning#280)
     expect(runner.disposed).toBe(true);
     await expect(spawn).rejects.toBeInstanceOf(WorkerAbortedError);
 
-    for (const s of sockets) s.destroy();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await worker.close();
   });
 
   it("bounds the transport so a worker that never answers can't hang forever", () => {
@@ -675,7 +653,7 @@ describe("ContainerSessionRunner — sub-agent spawn cancellation (planning#280)
   it("forwards the spawn's homeDir to the worker body", async () => {
     const runner = makeRunner();
     const seen: { body?: Record<string, unknown> } = {};
-    const server = http.createServer((req, res) => {
+    const worker = await startWorker((req, res) => {
       const chunks: Buffer[] = [];
       req.on("data", (c: Buffer) => chunks.push(c));
       req.on("end", () => {
@@ -684,12 +662,7 @@ describe("ContainerSessionRunner — sub-agent spawn cancellation (planning#280)
         res.end(JSON.stringify({ status: "success", text: "ok", truncated: false, durationMs: 1, costUsd: 0 }));
       });
     });
-    const sockets: Socket[] = [];
-    server.on("connection", (s) => sockets.push(s));
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const addr = server.address();
-    if (typeof addr === "string" || !addr) throw new Error("no server address");
-    runner.setWorkerUrl(`http://127.0.0.1:${addr.port}`);
+    runner.setWorkerUrl(worker.url);
 
     const result = await runner.spawnSubAgent({
       agentId: "claude",
@@ -703,22 +676,18 @@ describe("ContainerSessionRunner — sub-agent spawn cancellation (planning#280)
     expect(result.status).toBe("success");
     expect(seen.body?.homeDir).toBe("/credentials/sub-agent-homes/spawn-2");
     expect(seen.body?.sandbox).toBe(true);
-    for (const s of sockets) s.destroy();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await worker.close();
   });
 });
 
 describe("ContainerSessionRunner — background-work marker", () => {
   it("names an in-flight consult, and stops naming it once the run settles", async () => {
     const runner = makeRunner();
-    const server = http.createServer((_req, res) => {
+    const worker = await startWorker((_req, res) => {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ status: "success", text: "ok", truncated: false, durationMs: 1, costUsd: 0 }));
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const addr = server.address();
-    if (typeof addr === "string" || !addr) throw new Error("no server address");
-    runner.setWorkerUrl(`http://127.0.0.1:${addr.port}`);
+    runner.setWorkerUrl(worker.url);
 
     expect(runner.backgroundWorkDescriptions).toEqual([]);
 
@@ -732,7 +701,7 @@ describe("ContainerSessionRunner — background-work marker", () => {
     await spawn;
     expect(runner.backgroundWorkDescriptions).toEqual([]);
 
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await worker.close();
   });
 
   // planning#710 — the SSE announcement reaches the sidebar only, so the open chat kept its row.
@@ -817,24 +786,12 @@ describe("ContainerSessionRunner — dispose({ preserveAgent }) (docs/113)", () 
     close: () => Promise<void>;
   }> {
     const paths: string[] = [];
-    const sockets: Socket[] = [];
-    const server = http.createServer((req, res) => {
+    const worker = await startWorker((req, res) => {
       paths.push(req.url ?? "");
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ killed: true }));
     });
-    server.on("connection", (s) => sockets.push(s));
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const addr = server.address();
-    if (typeof addr === "string" || !addr) throw new Error("no server address");
-    return {
-      url: `http://127.0.0.1:${addr.port}`,
-      paths,
-      close: async () => {
-        for (const s of sockets) s.destroy();
-        await new Promise<void>((resolve) => server.close(() => resolve()));
-      },
-    };
+    return { ...worker, paths };
   }
 
   function installAgent(runner: ContainerSessionRunner): void {
@@ -873,15 +830,10 @@ describe("ContainerSessionRunner — dispose({ preserveAgent }) (docs/113)", () 
   });
 
   it("leaves an in-flight sub-agent consult running on the preserve path", async () => {
-    const server = http.createServer(() => { /* never respond */ });
-    const sockets: Socket[] = [];
-    server.on("connection", (s) => sockets.push(s));
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const addr = server.address();
-    if (typeof addr === "string" || !addr) throw new Error("no server address");
+    const worker = await startWorker(neverRespond);
 
     const runner = makeRunner();
-    runner.setWorkerUrl(`http://127.0.0.1:${addr.port}`);
+    runner.setWorkerUrl(worker.url);
     const spawn = runner.spawnSubAgent({
       agentId: "codex", prompt: "review", spawnId: "spawn-1", depth: 0, model: "gpt-5.6-sol",
     });
@@ -898,8 +850,7 @@ describe("ContainerSessionRunner — dispose({ preserveAgent }) (docs/113)", () 
 
     expect(settled).toBe(false);
 
-    for (const s of sockets) s.destroy();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await worker.close();
   });
 });
 
@@ -910,18 +861,15 @@ describe("ContainerSessionRunner — plugin prepare results (docs/262 req 13)", 
     body: { current: unknown },
     run: (runner: ContainerSessionRunner, messages: WsServerMessage[]) => Promise<void>,
   ): Promise<void> {
-    const server = http.createServer((_req, res) => {
+    const worker = await startWorker((_req, res) => {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(body.current));
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const addr = server.address();
-    if (typeof addr === "string" || !addr) throw new Error("no server address");
     const runner = new ContainerSessionRunner({
       sessionId: SESSION,
       sessionDir: "/tmp/s1",
       defaultAgentId: "claude",
-      workerUrl: `http://127.0.0.1:${addr.port}`,
+      workerUrl: worker.url,
     });
     const messages: WsServerMessage[] = [];
     runner.on("message", (m) => messages.push(m));
@@ -929,7 +877,7 @@ describe("ContainerSessionRunner — plugin prepare results (docs/262 req 13)", 
       await run(runner, messages);
     } finally {
       runner.dispose({ force: true });
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await worker.close();
     }
   }
 
@@ -1024,19 +972,13 @@ describe("ContainerSessionRunner — an in-flight install counts as busy", () =>
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   it("counts an in-flight install as busy, so idle reclaim cannot dispose it", async () => {
-    const server = http.createServer((req, res) => {
-      res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify(req.url === "/install" ? { started: true } : { running: true }));
-    });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const addr = server.address();
-    if (typeof addr === "string" || !addr) throw new Error("no server address");
+    const worker = await startWorker(installRuns);
     try {
       const runner = new ContainerSessionRunner({
         sessionId: "s1",
         sessionDir: path.join(dir, "workspace"),
         defaultAgentId: "claude",
-        workerUrl: `http://127.0.0.1:${addr.port}`,
+        workerUrl: worker.url,
       });
       vi.spyOn(runner, "emitMessage").mockImplementation(() => undefined);
       expect(runner.agentBusy).toBe(false);
@@ -1049,7 +991,7 @@ describe("ContainerSessionRunner — an in-flight install counts as busy", () =>
       await install;
       expect(runner.agentBusy).toBe(false);
     } finally {
-      server.close();
+      await worker.close();
     }
   });
 });
@@ -1106,7 +1048,7 @@ describe("ContainerSessionRunner — syncServiceMcp (docs/327)", () => {
     opts: { agent?: boolean } = {},
   ): Promise<void> {
     const requests: { path: string; body: unknown }[] = [];
-    const server = http.createServer((req, res) => {
+    const worker = await startWorker((req, res) => {
       const chunks: Buffer[] = [];
       req.on("data", (c: Buffer) => chunks.push(c));
       req.on("end", () => {
@@ -1115,14 +1057,11 @@ describe("ContainerSessionRunner — syncServiceMcp (docs/327)", () => {
         res.end(JSON.stringify(answer));
       });
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const addr = server.address();
-    if (typeof addr === "string" || !addr) throw new Error("no server address");
     const runner = new ContainerSessionRunner({
       sessionId: SESSION,
       sessionDir: "/tmp/s1",
       defaultAgentId: "claude",
-      workerUrl: `http://127.0.0.1:${addr.port}`,
+      workerUrl: worker.url,
     });
     runner.serviceMcp = () => ({ servers: [verseshot], candidates: ["verseshot"] });
     if (opts.agent ?? true) (runner as unknown as { _agent: unknown })._agent = {};
@@ -1131,7 +1070,7 @@ describe("ContainerSessionRunner — syncServiceMcp (docs/327)", () => {
     } finally {
       (runner as unknown as { _agent: unknown })._agent = null;
       runner.dispose({ force: true });
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await worker.close();
     }
   }
 
@@ -1184,7 +1123,7 @@ describe("ContainerSessionRunner — syncServiceMcp (docs/327)", () => {
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const server = http.createServer((req, res) => {
+    const worker = await startWorker((req, res) => {
       req.resume();
       void (async () => {
         await held;
@@ -1192,13 +1131,11 @@ describe("ContainerSessionRunner — syncServiceMcp (docs/327)", () => {
         res.end(JSON.stringify({ live: [] }));
       })();
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const { port } = server.address() as { port: number };
     const runner = new ContainerSessionRunner({
       sessionId: SESSION,
       sessionDir: "/tmp/s1",
       defaultAgentId: "claude",
-      workerUrl: `http://127.0.0.1:${port}`,
+      workerUrl: worker.url,
     });
     runner.serviceMcp = () => ({ servers: [verseshot], candidates: [] });
     const slot = runner as unknown as { _agent: unknown };
@@ -1217,7 +1154,7 @@ describe("ContainerSessionRunner — syncServiceMcp (docs/327)", () => {
       release();
       slot._agent = null;
       runner.dispose({ force: true });
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await worker.close();
     }
   });
 

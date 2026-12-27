@@ -20,6 +20,13 @@ afterEach(() => {
 
 const reboot = () => new CredentialStore(dir);
 
+const storeRoute = (id: string, billingMode: "sub" | "key", secret: string) => {
+  store.upsertCredentialRouteWithSecret({
+    id, serviceId: "anthropic", billingMode, via: "string", label: "Mine",
+    isPrimary: false, priority: 0, status: "ready", createdAt: 1, updatedAt: 1,
+  }, secret);
+};
+
 describe("adoptEnvCredentials", () => {
   it("turns a deployment's variable into a stored, listed credential", () => {
     const env = { ANTHROPIC_API_KEY: "sk-first" };
@@ -113,13 +120,8 @@ describe("adoptEnvCredentials", () => {
     });
 
     it("records nothing when the removed credential was added by hand", () => {
-      const store2 = new CredentialStore(dir);
-      store2.upsertCredentialRouteWithSecret({
-        id: "cred_hand", serviceId: "anthropic", billingMode: "key", via: "string",
-        label: "By hand", isPrimary: false, priority: 0, status: "ready",
-        createdAt: 1, updatedAt: 1,
-      }, "sk-hand");
-      deleteCredentialRoute(store2, "cred_hand");
+      storeRoute("cred_hand", "key", "sk-hand");
+      deleteCredentialRoute(store, "cred_hand");
 
       const next = reboot();
       expect(adoptEnvCredentials(next, { ANTHROPIC_API_KEY: "sk-first" }).adopted)
@@ -128,11 +130,7 @@ describe("adoptEnvCredentials", () => {
   });
 
   it("does not adopt a second key into a mode that holds exactly one", () => {
-    store.upsertCredentialRouteWithSecret({
-      id: "cred_hand", serviceId: "anthropic", billingMode: "key", via: "string",
-      label: "Mine", isPrimary: false, priority: 0, status: "ready",
-      createdAt: 1, updatedAt: 1,
-    }, "sk-hand");
+    storeRoute("cred_hand", "key", "sk-hand");
 
     const result = adoptEnvCredentials(store, { ANTHROPIC_API_KEY: "sk-from-env" });
 
@@ -141,11 +139,7 @@ describe("adoptEnvCredentials", () => {
   });
 
   it("still adopts a second credential into a subscription, which is what failover is for", () => {
-    store.upsertCredentialRouteWithSecret({
-      id: "cred_hand", serviceId: "anthropic", billingMode: "sub", via: "string",
-      label: "Mine", isPrimary: false, priority: 0, status: "ready",
-      createdAt: 1, updatedAt: 1,
-    }, "token-hand");
+    storeRoute("cred_hand", "sub", "token-hand");
 
     expect(adoptEnvCredentials(store, { ANTHROPIC_AUTH_TOKEN: "token-env" }).adopted)
       .toEqual(["ANTHROPIC_AUTH_TOKEN"]);
@@ -153,13 +147,7 @@ describe("adoptEnvCredentials", () => {
   });
 
   describe("the same secret is one credential", () => {
-    const alreadyStored = (secret: string) => {
-      store.upsertCredentialRouteWithSecret({
-        id: "cred_seeded", serviceId: "anthropic", billingMode: "sub", via: "string",
-        label: "Anthropic plan (dogfood secret)", isPrimary: false, priority: 0,
-        status: "ready", createdAt: 1, updatedAt: 1,
-      }, secret);
-    };
+    const alreadyStored = (secret: string) => storeRoute("cred_seeded", "sub", secret);
 
     it("does not adopt a variable a stored credential already holds", () => {
       alreadyStored("token-shared");
@@ -217,11 +205,7 @@ describe("adoptEnvCredentials", () => {
   });
 
   it("appends to the group's order rather than taking the front", () => {
-    store.upsertCredentialRouteWithSecret({
-      id: "cred_existing", serviceId: "anthropic", billingMode: "sub", via: "string",
-      label: "Mine", isPrimary: false, priority: 0, status: "ready",
-      createdAt: 1, updatedAt: 1,
-    }, "token-mine");
+    storeRoute("cred_existing", "sub", "token-mine");
 
     adoptEnvCredentials(store, { ANTHROPIC_AUTH_TOKEN: "token-from-env" });
 

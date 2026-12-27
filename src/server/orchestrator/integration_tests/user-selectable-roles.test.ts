@@ -119,25 +119,12 @@ describe("Integration: user-selectable roles (docs/272)", () => {
     return body.session;
   }
 
-  async function drainUntil(
-    client: TestClient,
-    predicate: (m: AnyMsg) => boolean,
-    maxMsgs = 30,
-    timeoutMs = 2000,
-  ): Promise<AnyMsg> {
-    for (let i = 0; i < maxMsgs; i++) {
-      const msg: AnyMsg = await client.receive(timeoutMs);
-      if (predicate(msg)) return msg;
-    }
-    return null;
-  }
-
   it("seeds the session from the role and names it back (reqs 1, 5)", async () => {
     const client = await TestClient.connect(port);
     await client.receive();
 
     client.send({ type: "set_role", roleName: "deep dive" });
-    const echo = await drainUntil(client, (m) => m.type === "model_selection_changed");
+    const echo: AnyMsg = await client.receiveType("model_selection_changed");
     expect(echo).not.toBeNull();
     expect(echo.roleName).toBe("deep dive");
     expect(echo.agentId).toBe("claude");
@@ -160,17 +147,14 @@ describe("Integration: user-selectable roles (docs/272)", () => {
     await client.receive();
 
     client.send({ type: "set_role", roleName: "deep dive" });
-    await drainUntil(client, (m) => m.type === "model_selection_changed");
+    await client.receiveType("model_selection_changed");
 
     client.send({ type: "set_reasoning", effort: "high" });
-    await drainUntil(client, (m) => m.type === "model_selection_changed");
+    await client.receiveType("model_selection_changed");
     expect(sessionManager.get(client.sessionId!)?.roleName).toBe("deep dive");
 
     client.send({ type: "set_reasoning", effort: "low" });
-    const after = await drainUntil(
-      client,
-      (m) => m.type === "model_selection_changed" && m.reasoningEffort === "low",
-    );
+    const after: AnyMsg = await client.receiveUntil((m) => m.type === "model_selection_changed" && m.reasoningEffort === "low");
     expect(after.roleName).toBeNull();
     const row = sessionManager.get(client.sessionId!);
     expect(row?.roleName).toBeUndefined();
@@ -184,7 +168,7 @@ describe("Integration: user-selectable roles (docs/272)", () => {
     const client = await TestClient.connect(port);
     await client.receive();
     client.send({ type: "set_role", roleName: "deep dive" });
-    await drainUntil(client, (m) => m.type === "model_selection_changed");
+    await client.receiveType("model_selection_changed");
 
     client.send({
       type: "set_model",
@@ -192,7 +176,7 @@ describe("Integration: user-selectable roles (docs/272)", () => {
       serviceId: "vercel",
       billingMode: "key",
     });
-    await drainUntil(client, (m) => m.type === "model_selection_changed");
+    await client.receiveType("model_selection_changed");
     expect(sessionManager.get(client.sessionId!)?.roleName).toBeUndefined();
 
     client.close();
@@ -202,13 +186,10 @@ describe("Integration: user-selectable roles (docs/272)", () => {
     const client = await TestClient.connect(port);
     await client.receive();
     client.send({ type: "set_role", roleName: "deep dive" });
-    await drainUntil(client, (m) => m.type === "model_selection_changed");
+    await client.receiveType("model_selection_changed");
 
     client.send({ type: "set_role", roleName: null });
-    const echo = await drainUntil(
-      client,
-      (m) => m.type === "model_selection_changed" && m.roleName === null,
-    );
+    const echo: AnyMsg = await client.receiveUntil((m) => m.type === "model_selection_changed" && m.roleName === null);
     expect(echo).not.toBeNull();
 
     const row = sessionManager.get(client.sessionId!);
@@ -226,11 +207,11 @@ describe("Integration: user-selectable roles (docs/272)", () => {
     const client = await TestClient.connect(port);
     await client.receive();
     client.send({ type: "set_role", roleName: "deep dive" });
-    await drainUntil(client, (m) => m.type === "model_selection_changed");
+    await client.receiveType("model_selection_changed");
     sessionManager.setAgentPinned(client.sessionId!);
 
     client.send({ type: "set_role", roleName: null });
-    const err = await drainUntil(client, (m) => m.type === "error");
+    const err: AnyMsg = await client.receiveType("error");
     expect(err.message).toMatch(/before the session's first message/);
     expect(sessionManager.get(client.sessionId!)?.roleName).toBe("deep dive");
 
@@ -242,7 +223,7 @@ describe("Integration: user-selectable roles (docs/272)", () => {
     await client.receive();
 
     client.send({ type: "set_role", roleName: "reviewer" });
-    const err = await drainUntil(client, (m) => m.type === "error");
+    const err: AnyMsg = await client.receiveType("error");
     expect(err.message).toMatch(/furthest from whatever produced the work/);
     expect(sessionManager.get(client.sessionId!)?.roleName).toBeUndefined();
 
@@ -254,7 +235,7 @@ describe("Integration: user-selectable roles (docs/272)", () => {
     await client.receive();
 
     client.send({ type: "set_role", roleName: "deap dive" });
-    const err = await drainUntil(client, (m) => m.type === "error");
+    const err: AnyMsg = await client.receiveType("error");
     expect(err.message).toContain("deep dive");
     expect(sessionManager.get(client.sessionId!)?.roleName).toBeUndefined();
 
@@ -267,7 +248,7 @@ describe("Integration: user-selectable roles (docs/272)", () => {
     sessionManager.setAgentPinned(client.sessionId!);
 
     client.send({ type: "set_role", roleName: "deep dive" });
-    const err = await drainUntil(client, (m) => m.type === "error");
+    const err: AnyMsg = await client.receiveType("error");
     expect(err.message).toMatch(/before the session's first message/);
     expect(sessionManager.get(client.sessionId!)?.roleName).toBeUndefined();
 
@@ -299,7 +280,7 @@ describe("Integration: user-selectable roles (docs/272)", () => {
       reasoning: "low",
       role: "deep dive",
     });
-    const answer: AnyMsg = await drainUntil(client, (m) => m.type === "model_selection_changed");
+    const answer: AnyMsg = await client.receiveType("model_selection_changed");
     expect(answer).toBeTruthy();
     expect(answer.sessionId).toBe(client.sessionId);
     expect(answer.roleName).toBe("deep dive");
@@ -317,7 +298,7 @@ describe("Integration: user-selectable roles (docs/272)", () => {
     expect(created.kind).toBe("ops");
 
     const client = await TestClient.connect(port, created.id, { role: "deep dive" });
-    const answer: AnyMsg = await drainUntil(client, (m) => m.type === "model_selection_changed");
+    const answer: AnyMsg = await client.receiveType("model_selection_changed");
     expect(answer).toBeTruthy();
     expect(answer.roleName).toBe("deep dive");
     expect(sessionManager.get(created.id)?.roleName).toBe("deep dive");
@@ -328,7 +309,7 @@ describe("Integration: user-selectable roles (docs/272)", () => {
 
   it("says nothing about the selection on a connect that seeds no role", async () => {
     const first = await TestClient.connect(port, undefined, { role: "deep dive" });
-    await drainUntil(first, (m) => m.type === "model_selection_changed");
+    await first.receiveType("model_selection_changed");
     const sessionId = first.sessionId!;
     first.close();
 
@@ -351,14 +332,14 @@ describe("Integration: user-selectable roles (docs/272)", () => {
     const sessionId = first.sessionId!;
     expect(sessionManager.get(sessionId)?.roleName).toBe("deep dive");
     first.send({ type: "set_role", roleName: null });
-    await drainUntil(first, (m) => m.type === "model_selection_changed" && m.roleName === null);
+    await first.receiveUntil((m) => m.type === "model_selection_changed" && m.roleName === null);
     first.close();
 
     const again = await TestClient.connect(port, sessionId, { role: "deep dive" });
     await again.receive();
     expect(sessionManager.get(sessionId)?.roleName).toBeUndefined();
     again.send({ type: "set_role", roleName: "deep dive" });
-    await drainUntil(again, (m) => m.type === "model_selection_changed" && m.roleName === "deep dive");
+    await again.receiveUntil((m) => m.type === "model_selection_changed" && m.roleName === "deep dive");
     expect(sessionManager.get(sessionId)?.roleName).toBe("deep dive");
     again.close();
   });
@@ -367,7 +348,7 @@ describe("Integration: user-selectable roles (docs/272)", () => {
     const first = await TestClient.connect(port);
     await first.receive();
     first.send({ type: "set_role", roleName: "deep dive" });
-    await drainUntil(first, (m) => m.type === "model_selection_changed");
+    await first.receiveType("model_selection_changed");
     first.close();
     const sessionId = first.sessionId!;
 
@@ -411,7 +392,7 @@ describe("Integration: user-selectable roles (docs/272)", () => {
     sessionManager.setModel(sessionId, "a-model-no-harness-lists", "openrouter");
 
     const again = await TestClient.connect(port, sessionId, { role: "deep dive" });
-    await drainUntil(again, (m) => m.type === "model_selection_changed");
+    await again.receiveType("model_selection_changed");
     const row = sessionManager.get(sessionId);
     expect(row?.roleName).toBe("deep dive");
     expect(row?.model).toBe(ROLE_MODEL);
@@ -426,16 +407,13 @@ describe("Integration: user-selectable roles (docs/272)", () => {
     // The URL is memoized per session, so it goes on naming the role the page
     // loaded with however many times the user picks another one.
     first.send({ type: "set_role", roleName: "quick take" });
-    await drainUntil(
-      first,
-      (m) => m.type === "model_selection_changed" && m.roleName === "quick take",
-    );
+    await first.receiveUntil((m) => m.type === "model_selection_changed" && m.roleName === "quick take");
     first.close();
 
     sessionManager.setModel(sessionId, "a-model-no-harness-lists", "openrouter");
 
     const again = await TestClient.connect(port, sessionId, { role: "deep dive" });
-    const answer: AnyMsg = await drainUntil(again, (m) => m.type === "model_selection_changed");
+    const answer: AnyMsg = await again.receiveType("model_selection_changed");
     expect(answer.roleName).toBeNull();
     expect(answer.roleAutoCleared).toBe(true);
     expect(sessionManager.get(sessionId)?.roleName).toBeUndefined();
@@ -460,7 +438,7 @@ describe("Integration: user-selectable roles (docs/272)", () => {
 
     // No `?role=`, so nothing re-applies it: the clear is what the viewer sees.
     const again = await TestClient.connect(port, sessionId, {});
-    const answer: AnyMsg = await drainUntil(again, (m) => m.type === "model_selection_changed");
+    const answer: AnyMsg = await again.receiveType("model_selection_changed");
     expect(answer, "the automatic clear reached the viewer as nothing at all").toBeTruthy();
     expect(answer.roleName).toBeNull();
     expect(answer.roleAutoCleared).toBe(true);

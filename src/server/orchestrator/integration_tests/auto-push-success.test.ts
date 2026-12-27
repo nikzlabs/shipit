@@ -110,6 +110,20 @@ function createBareRemote(sessionDir: string): string {
   return bareDir;
 }
 
+const remoteHas = (bareDir: string, file: string): boolean =>
+  execSync(`git ls-tree -r --name-only --full-tree refs/heads/${SESSION_BRANCH} || true`, {
+    cwd: bareDir,
+    env: { ...process.env, HOME: tmpDir },
+  }).toString().includes(file);
+
+const waitForRemote = async (bareDir: string, file: string): Promise<boolean> => {
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline && !remoteHas(bareDir, file)) {
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return remoteHas(bareDir, file);
+};
+
 describe("auto-push: success and failure", () => {
   it("pushes after auto-commit when authenticated with a remote", { timeout: 15_000 }, async () => {
     await githubAuth.setToken("test-token");
@@ -154,19 +168,7 @@ describe("auto-push: success and failure", () => {
 
     app.runnerRegistry.dispose(sessionId, { force: true });
 
-    const remoteHas = async (): Promise<boolean> => {
-      const files = execSync(`git ls-tree -r --name-only --full-tree refs/heads/${SESSION_BRANCH} || true`, {
-        cwd: bareDir,
-        env: { ...process.env, HOME: tmpDir },
-      }).toString();
-      return files.includes("survives-disposal.txt");
-    };
-    const deadline = Date.now() + 8000;
-    while (Date.now() < deadline && !(await remoteHas())) {
-      await new Promise((r) => setTimeout(r, 100));
-    }
-
-    expect(await remoteHas()).toBe(true);
+    expect(await waitForRemote(bareDir, "survives-disposal.txt")).toBe(true);
   });
 
   it("pushes when HEAD moves during a clean turn", { timeout: 15_000 }, async () => {
@@ -278,26 +280,12 @@ describe("auto-push: success and failure", () => {
 });
 
 describe("auto-push: a branch left ahead converges without another turn", () => {
-  const remoteHas = (bareDir: string, file: string): boolean =>
-    execSync(`git ls-tree -r --name-only --full-tree refs/heads/${SESSION_BRANCH} || true`, {
-      cwd: bareDir,
-      env: { ...process.env, HOME: tmpDir },
-    }).toString().includes(file);
-
   /** The auto-push holds a post-turn lease from arm time until well after the remote has the objects. */
   const waitForPushSettled = async (sessionId: string): Promise<void> => {
     const deadline = Date.now() + 8000;
     while (Date.now() < deadline && app.runnerRegistry.get(sessionId)?.agentBusy) {
       await new Promise((r) => setTimeout(r, 25));
     }
-  };
-
-  const waitForRemote = async (bareDir: string, file: string): Promise<boolean> => {
-    const deadline = Date.now() + 8000;
-    while (Date.now() < deadline && !remoteHas(bareDir, file)) {
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    return remoteHas(bareDir, file);
   };
 
   // Stand in for a push that was armed and never landed: the commit exists, the

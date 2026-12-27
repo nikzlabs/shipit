@@ -1,77 +1,30 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { SessionRunner } from "./session-runner.js";
 import type { SystemTurnDeps } from "./session-runner.js";
 import type { AgentId } from "../shared/types.js";
-import { testDispatch } from "./integration_tests/dispatch-test-helpers.js";
-
-interface FakeAgent extends EventEmitter {
-  run: ReturnType<typeof vi.fn>;
-  kill: ReturnType<typeof vi.fn>;
-  setPermissionMode: ReturnType<typeof vi.fn>;
-}
-
-function makeFakeAgent(): FakeAgent {
-  const agent = new EventEmitter() as FakeAgent;
-  agent.run = vi.fn();
-  agent.kill = vi.fn();
-  agent.setPermissionMode = vi.fn();
-  return agent;
-}
-
-async function flush(): Promise<void> {
-  await new Promise((r) => setImmediate(r));
-  await new Promise((r) => setTimeout(r, 0));
-}
-
-async function waitFor(fn: () => boolean, label = "condition", timeoutMs = 5000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fn()) return;
-    await flush();
-  }
-  throw new Error(`Timed out waiting for ${label}`);
-}
-
-function makeListenerDeps(): SystemTurnDeps["listenerDeps"] {
-  return {
-    sessionManager: {
-      setAgentSessionId: vi.fn(),
-      setLastTurnErrored: vi.fn(),
-      get: vi.fn(),
-      track: vi.fn(),
-      touchUnlessResolved: vi.fn(),
-      setMuted: vi.fn(),
-      list: vi.fn().mockReturnValue([]),
-    } as never,
-    chatHistoryManager: {
-      replaceInProgress: vi.fn(),
-      finalizeInProgress: vi.fn(),
-      append: vi.fn(),
-      updateLastMessage: vi.fn().mockReturnValue(null),
-      indexOfMessageId: vi.fn().mockReturnValue(-1),
-    } as never,
-    usageManager: { record: vi.fn(), getSessionUsage: vi.fn(), getSessionTokenTotals: vi.fn() } as never,
-    sseBroadcast: vi.fn(),
-    broadcastLog: vi.fn(),
-    getSelectedModel: () => undefined,
-  };
-}
+import {
+  flushTurn as flush,
+  makeFakeAgent,
+  makeListenerDeps,
+  testDispatch,
+  waitForTurn as waitFor,
+  type FakeAgent,
+} from "./integration_tests/dispatch-test-helpers.js";
 
 describe("post-turn auto-push arm ordering", () => {
   let repoDir: string;
   let order: string[];
 
-  function makeDeps(over: Partial<SystemTurnDeps> = {}): SystemTurnDeps {
+  function setup(over: Partial<SystemTurnDeps> = {}) {
+    const runner = new SessionRunner({ sessionId: "s1", sessionDir: repoDir, defaultAgentId: "claude" as AgentId });
     const agents: FakeAgent[] = [];
-    return {
+    runner.setSystemTurnDeps({
       agentFactory: () => {
         const a = makeFakeAgent();
         agents.push(a);
-        (makeDeps as unknown as { agents: FakeAgent[] }).agents = agents;
         return a as unknown as ReturnType<SystemTurnDeps["agentFactory"]>;
       },
       autoCommit: vi.fn(),
@@ -84,7 +37,8 @@ describe("post-turn auto-push arm ordering", () => {
       listenerDeps: makeListenerDeps(),
       buildRunParams: vi.fn().mockResolvedValue({ prompt: "p", cwd: repoDir }),
       ...over,
-    } as SystemTurnDeps;
+    } as SystemTurnDeps);
+    return { runner, agents };
   }
 
   async function runOneTurn(runner: SessionRunner, agents: FakeAgent[]): Promise<void> {
@@ -106,21 +60,13 @@ describe("post-turn auto-push arm ordering", () => {
   });
 
   it("arms the push after the PR flow, which does its own synchronous push", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: repoDir, defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const deps = makeDeps({
-      agentFactory: () => {
-        const a = makeFakeAgent();
-        agents.push(a);
-        return a as unknown as ReturnType<SystemTurnDeps["agentFactory"]>;
-      },
+    const { runner, agents } = setup({
       postTurnPrFlow: vi.fn(async () => {
         order.push("pr-flow-start");
         await new Promise((r) => setTimeout(r, 5));
         order.push("pr-flow-end");
       }),
     });
-    runner.setSystemTurnDeps(deps);
 
     await runOneTurn(runner, agents);
 
@@ -129,17 +75,9 @@ describe("post-turn auto-push arm ordering", () => {
   });
 
   it("arms after the release flow too — it can publish a branch of its own", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: repoDir, defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const deps = makeDeps({
-      agentFactory: () => {
-        const a = makeFakeAgent();
-        agents.push(a);
-        return a as unknown as ReturnType<SystemTurnDeps["agentFactory"]>;
-      },
+    const { runner, agents } = setup({
       postTurnReleaseFlow: vi.fn(async () => { order.push("release-flow"); }),
     });
-    runner.setSystemTurnDeps(deps);
 
     await runOneTurn(runner, agents);
 
@@ -148,20 +86,12 @@ describe("post-turn auto-push arm ordering", () => {
   });
 
   it("still arms when a post-turn flow throws — the commit is already made", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: repoDir, defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const deps = makeDeps({
-      agentFactory: () => {
-        const a = makeFakeAgent();
-        agents.push(a);
-        return a as unknown as ReturnType<SystemTurnDeps["agentFactory"]>;
-      },
+    const { runner, agents } = setup({
       postTurnPrFlow: vi.fn(async () => {
         order.push("pr-flow");
         throw new Error("GitHub is down");
       }),
     });
-    runner.setSystemTurnDeps(deps);
 
     await runOneTurn(runner, agents);
 
@@ -170,16 +100,7 @@ describe("post-turn auto-push arm ordering", () => {
   });
 
   it("arms when the turn is superseded after committing, even with no `done`", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: repoDir, defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const deps = makeDeps({
-      agentFactory: () => {
-        const a = makeFakeAgent();
-        agents.push(a);
-        return a as unknown as ReturnType<SystemTurnDeps["agentFactory"]>;
-      },
-    });
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents } = setup();
 
     runner.dispatch(testDispatch({ text: "first" }));
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "turn 1 started");
@@ -195,16 +116,7 @@ describe("post-turn auto-push arm ordering", () => {
   });
 
   it("arms exactly once, however many terminal paths reach the post-turn flow", async () => {
-    const runner = new SessionRunner({ sessionId: "s1", sessionDir: repoDir, defaultAgentId: "claude" as AgentId });
-    const agents: FakeAgent[] = [];
-    const deps = makeDeps({
-      agentFactory: () => {
-        const a = makeFakeAgent();
-        agents.push(a);
-        return a as unknown as ReturnType<SystemTurnDeps["agentFactory"]>;
-      },
-    });
-    runner.setSystemTurnDeps(deps);
+    const { runner, agents } = setup();
 
     runner.dispatch(testDispatch({ text: "do the thing" }));
     await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "turn started");

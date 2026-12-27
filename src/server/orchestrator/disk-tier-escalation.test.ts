@@ -115,6 +115,25 @@ describe("escalateDiskTiers", () => {
     };
   }
 
+  /** A light session on `main`, just past the unmerged evict threshold. */
+  function insertEvictable(id: string, workspaceDir: string) {
+    insertSession({
+      id,
+      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
+      diskTier: "light",
+      workspaceDir,
+      branch: "main",
+    });
+  }
+
+  function escalateWithGit(sm: SessionManager, overrides: Partial<TierEscalationDeps> = {}) {
+    return escalateDiskTiers({
+      ...baseDeps(sm, fakeRegistry().registry),
+      createGitManager: (dir) => new GitManager(dir),
+      ...overrides,
+    });
+  }
+
   async function initRepo(dir: string, opts: { dirty?: boolean; noRemote?: boolean } = {}) {
     fs.mkdirSync(dir, { recursive: true });
     const g = simpleGit(dir);
@@ -385,19 +404,9 @@ describe("escalateDiskTiers", () => {
     const wsDir = path.join(tmpDir, "ws-clean");
     await initRepo(wsDir);
     const head = (await simpleGit(wsDir).revparse(["HEAD"])).trim();
-    insertSession({
-      id: "old-light",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("old-light", wsDir);
 
-    const { registry } = fakeRegistry();
-    const result = await escalateDiskTiers({
-      ...baseDeps(sm, registry),
-      createGitManager: (dir) => new GitManager(dir),
-    });
+    const result = await escalateWithGit(sm);
 
     expect(result.toEvicted).toBe(1);
     expect(sm.publishedBranch("old-light")).toEqual({ branch: "main", sha: head });
@@ -411,20 +420,11 @@ describe("escalateDiskTiers", () => {
     const sm = new SessionManager(dbManager!);
     const wsDir = path.join(tmpDir, "ws-surviving-stack");
     await initRepo(wsDir);
-    insertSession({
-      id: "stack-survivor",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("stack-survivor", wsDir);
 
     const order: string[] = [];
-    const { registry } = fakeRegistry();
-    const result = await escalateDiskTiers({
-      ...baseDeps(sm, registry),
+    const result = await escalateWithGit(sm, {
       serviceManagers: new Map(),
-      createGitManager: (dir) => new GitManager(dir),
       stopComposeStack: (sid) => {
         order.push(`stop:${sid}`);
         expect(fs.existsSync(wsDir)).toBe(true);
@@ -442,20 +442,9 @@ describe("escalateDiskTiers", () => {
     const sm = new SessionManager(dbManager!);
     const wsDir = path.join(tmpDir, "ws-stack-stuck");
     await initRepo(wsDir);
-    insertSession({
-      id: "stack-stuck",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("stack-stuck", wsDir);
 
-    const { registry } = fakeRegistry();
-    const result = await escalateDiskTiers({
-      ...baseDeps(sm, registry),
-      createGitManager: (dir) => new GitManager(dir),
-      stopComposeStack: () => Promise.reject(new Error("daemon unreachable")),
-    });
+    const result = await escalateWithGit(sm, { stopComposeStack: () => Promise.reject(new Error("daemon unreachable")) });
 
     expect(result.toEvicted).toBe(0);
     expect(sm.get("stack-stuck")?.diskTier).toBe("light");
@@ -467,13 +456,7 @@ describe("escalateDiskTiers", () => {
     const sm = new SessionManager(dbManager!);
     const wsDir = path.join(tmpDir, "ws-active-during-teardown");
     await initRepo(wsDir);
-    insertSession({
-      id: "late-active",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("late-active", wsDir);
 
     let attached = false;
     const registry = {
@@ -551,19 +534,9 @@ describe("escalateDiskTiers", () => {
     const scratchFile = path.join(sessionRoot, "scratch", "kept.txt");
     fs.mkdirSync(path.dirname(scratchFile), { recursive: true });
     fs.writeFileSync(scratchFile, "survives eviction");
-    insertSession({
-      id: "evict-scratch",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("evict-scratch", wsDir);
 
-    const { registry } = fakeRegistry();
-    const result = await escalateDiskTiers({
-      ...baseDeps(sm, registry),
-      createGitManager: (dir) => new GitManager(dir),
-    });
+    const result = await escalateWithGit(sm);
 
     expect(result.toEvicted).toBe(1);
     expect(fs.existsSync(wsDir)).toBe(false);
@@ -582,19 +555,9 @@ describe("escalateDiskTiers", () => {
     const uploadFile = path.join(sessionRoot, "uploads", "photo.png");
     fs.mkdirSync(path.dirname(uploadFile), { recursive: true });
     fs.writeFileSync(uploadFile, "user upload");
-    insertSession({
-      id: "evict-overlay",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("evict-overlay", wsDir);
 
-    const { registry } = fakeRegistry();
-    const result = await escalateDiskTiers({
-      ...baseDeps(sm, registry),
-      createGitManager: (dir) => new GitManager(dir),
-    });
+    const result = await escalateWithGit(sm);
 
     expect(result.toEvicted).toBe(1);
     expect(fs.existsSync(wsDir)).toBe(false);
@@ -611,21 +574,11 @@ describe("escalateDiskTiers", () => {
     const sm = new SessionManager(dbManager!);
     const wsDir = path.join(tmpDir, "ws-archived");
     await initRepo(wsDir, {});
-    insertSession({
-      id: "archived-light",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("archived-light", wsDir);
     underlyingDb!.prepare("UPDATE sessions SET user_archived = 1, archived = 1 WHERE id = ?")
       .run("archived-light");
 
-    const { registry } = fakeRegistry();
-    const result = await escalateDiskTiers({
-      ...baseDeps(sm, registry),
-      createGitManager: (dir) => new GitManager(dir),
-    });
+    const result = await escalateWithGit(sm);
 
     expect(result.toEvicted).toBe(1);
     expect(fs.existsSync(wsDir)).toBe(false);
@@ -636,19 +589,9 @@ describe("escalateDiskTiers", () => {
     const sm = new SessionManager(dbManager!);
     const wsDir = path.join(tmpDir, "ws-dirty");
     await initRepo(wsDir, { dirty: true, noRemote: true });
-    insertSession({
-      id: "dirty-light",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("dirty-light", wsDir);
 
-    const { registry } = fakeRegistry();
-    const result = await escalateDiskTiers({
-      ...baseDeps(sm, registry),
-      createGitManager: (dir) => new GitManager(dir),
-    });
+    const result = await escalateWithGit(sm);
 
     expect(result.toEvicted).toBe(0);
     expect(result.evictBlockedByPush).toBe(1);
@@ -679,24 +622,12 @@ describe("escalateDiskTiers", () => {
         const clean = shape === "clean, pushed to an origin";
         const wsDir = path.join(tmpDir, `ws-${kind}-${clean ? "clean" : "dirty"}`);
         await initRepo(wsDir, { dirty: !clean, noRemote: !clean });
-        insertSession({
-          id: `${kind}-light`,
-          lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-          diskTier: "light",
-          workspaceDir: wsDir,
-          branch: "main",
-        });
+        insertEvictable(`${kind}-light`, wsDir);
         sm.setKind(`${kind}-light`, kind);
 
-        const { registry } = fakeRegistry();
         const { appended, chatHistory } = fakeChatHistory();
         const before = (await new GitManager(wsDir).log()).length;
-        const result = await escalateDiskTiers({
-          ...baseDeps(sm, registry),
-          createGitManager: (dir) => new GitManager(dir),
-          chatHistory,
-          notifiedEvictBlocked: new Set<string>(),
-        });
+        const result = await escalateWithGit(sm, { chatHistory, notifiedEvictBlocked: new Set<string>() });
 
         expect(result.toEvicted).toBe(0);
         expect(sm.get(`${kind}-light`)?.diskTier).toBe("light");
@@ -714,19 +645,9 @@ describe("escalateDiskTiers", () => {
     const sm = new SessionManager(dbManager!);
     const wsDir = path.join(tmpDir, "ws-ordinary-clean");
     await initRepo(wsDir);
-    insertSession({
-      id: "ordinary-light",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("ordinary-light", wsDir);
 
-    const { registry } = fakeRegistry();
-    const result = await escalateDiskTiers({
-      ...baseDeps(sm, registry),
-      createGitManager: (dir) => new GitManager(dir),
-    });
+    const result = await escalateWithGit(sm);
 
     expect(result.toEvicted).toBe(1);
     expect(sm.get("ordinary-light")?.diskTier).toBe("evicted");
@@ -747,22 +668,10 @@ describe("escalateDiskTiers", () => {
     const uploadFile = path.join(sessionRoot, "uploads", "photo.png");
     fs.mkdirSync(path.dirname(uploadFile), { recursive: true });
     fs.writeFileSync(uploadFile, "user upload");
-    insertSession({
-      id: "secret-light",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("secret-light", wsDir);
 
-    const { registry } = fakeRegistry();
     const { appended, chatHistory } = fakeChatHistory();
-    const result = await escalateDiskTiers({
-      ...baseDeps(sm, registry),
-      createGitManager: (dir) => new GitManager(dir),
-      chatHistory,
-      notifiedEvictBlocked: new Set<string>(),
-    });
+    const result = await escalateWithGit(sm, { chatHistory, notifiedEvictBlocked: new Set<string>() });
 
     expect(result.toEvicted).toBe(0);
     expect(result.evictBlockedByDirty).toBe(1);
@@ -797,22 +706,10 @@ describe("escalateDiskTiers", () => {
     await g.add(".");
     await g.commit("mine");
     await g.merge(["other"]).catch(() => { /* expected conflict */ });
-    insertSession({
-      id: "conflict-light",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("conflict-light", wsDir);
 
-    const { registry } = fakeRegistry();
     const { appended, chatHistory } = fakeChatHistory();
-    const result = await escalateDiskTiers({
-      ...baseDeps(sm, registry),
-      createGitManager: (dir) => new GitManager(dir),
-      chatHistory,
-      notifiedEvictBlocked: new Set<string>(),
-    });
+    const result = await escalateWithGit(sm, { chatHistory, notifiedEvictBlocked: new Set<string>() });
 
     expect(result.toEvicted).toBe(0);
     expect(result.evictBlockedByDirty).toBe(1);
@@ -826,13 +723,7 @@ describe("escalateDiskTiers", () => {
     const sm = new SessionManager(dbManager!);
     const wsDir = path.join(tmpDir, "ws-race");
     await initRepo(wsDir);
-    insertSession({
-      id: "race-light",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("race-light", wsDir);
 
     let cleanCalls = 0;
     const stubGit = {
@@ -881,23 +772,11 @@ describe("escalateDiskTiers", () => {
     await g.push("origin", "main");
     fs.writeFileSync(path.join(dataDir, "PG_VERSION"), "15\n");
     fs.chmodSync(dataDir, 0o000);
-    insertSession({
-      id: "unreadable-light",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("unreadable-light", wsDir);
 
     try {
-      const { registry } = fakeRegistry();
       const { appended, chatHistory } = fakeChatHistory();
-      const result = await escalateDiskTiers({
-        ...baseDeps(sm, registry),
-        createGitManager: (dir) => new GitManager(dir),
-        chatHistory,
-        notifiedEvictBlocked: new Set<string>(),
-      });
+      const result = await escalateWithGit(sm, { chatHistory, notifiedEvictBlocked: new Set<string>() });
 
       expect(result.toEvicted).toBe(0);
       expect(result.evictBlockedByDirty).toBe(1);
@@ -919,23 +798,11 @@ describe("escalateDiskTiers", () => {
     fs.writeFileSync(path.join(dataDir, "PG_VERSION"), "14\n");
     fs.chmodSync(dataDir, 0o000);
     fs.writeFileSync(path.join(wsDir, "a.txt"), "agent edit");
-    insertSession({
-      id: "mixed-light",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("mixed-light", wsDir);
 
     try {
-      const { registry } = fakeRegistry();
       const { appended, chatHistory } = fakeChatHistory();
-      const result = await escalateDiskTiers({
-        ...baseDeps(sm, registry),
-        createGitManager: (dir) => new GitManager(dir),
-        chatHistory,
-        notifiedEvictBlocked: new Set<string>(),
-      });
+      const result = await escalateWithGit(sm, { chatHistory, notifiedEvictBlocked: new Set<string>() });
 
       expect(result.evictBlockedByDirty).toBe(1);
       expect(fs.existsSync(wsDir)).toBe(true);
@@ -951,13 +818,7 @@ describe("escalateDiskTiers", () => {
     const sm = new SessionManager(dbManager!);
     const wsDir = path.join(tmpDir, "ws-unpushed");
     await initRepo(wsDir, { dirty: true, noRemote: true });
-    insertSession({
-      id: "unpushed-light",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("unpushed-light", wsDir);
 
     const { registry } = fakeRegistry();
     const deps = { ...baseDeps(sm, registry), createGitManager: (dir: string) => new GitManager(dir) };
@@ -981,22 +842,10 @@ describe("escalateDiskTiers", () => {
     await initRepo(wsDir);
     expect(await new GitManager(wsDir).isClean()).toBe(true);
     fs.mkdirSync(path.join(wsDir, ".git", "rebase-merge"), { recursive: true });
-    insertSession({
-      id: "rebasing-light",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("rebasing-light", wsDir);
 
-    const { registry } = fakeRegistry();
     const { appended, chatHistory } = fakeChatHistory();
-    const result = await escalateDiskTiers({
-      ...baseDeps(sm, registry),
-      createGitManager: (dir) => new GitManager(dir),
-      chatHistory,
-      notifiedEvictBlocked: new Set<string>(),
-    });
+    const result = await escalateWithGit(sm, { chatHistory, notifiedEvictBlocked: new Set<string>() });
 
     expect(result.toEvicted).toBe(0);
     expect(result.evictBlockedByDirty).toBe(1);
@@ -1010,27 +859,16 @@ describe("escalateDiskTiers", () => {
       const wsDir = path.join(tmpDir, `ws-${id}`);
       await initRepo(wsDir);
       fs.mkdirSync(path.join(wsDir, ".git", "rebase-merge"), { recursive: true });
-      insertSession({
-        id,
-        lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-        diskTier: "light",
-        workspaceDir: wsDir,
-        branch: "main",
-      });
+      insertEvictable(id, wsDir);
       return { sm, wsDir };
     }
 
     it("records the block that held the evict, and announces the changed list", async () => {
       setup();
       const { sm } = await rebasingSession("stuck");
-      const { registry } = fakeRegistry();
       const onSessionsChanged = vi.fn();
 
-      await escalateDiskTiers({
-        ...baseDeps(sm, registry),
-        createGitManager: (dir) => new GitManager(dir),
-        onSessionsChanged,
-      });
+      await escalateWithGit(sm, { onSessionsChanged });
 
       expect(sm.get("stuck")?.workspaceBlock).toBe("conflict");
       expect(onSessionsChanged).toHaveBeenCalledTimes(1);
@@ -1059,22 +897,11 @@ describe("escalateDiskTiers", () => {
       const sm = new SessionManager(dbManager!);
       const wsDir = path.join(tmpDir, "ws-repaired");
       await initRepo(wsDir);
-      insertSession({
-        id: "repaired",
-        lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-        diskTier: "light",
-        workspaceDir: wsDir,
-        branch: "main",
-      });
+      insertEvictable("repaired", wsDir);
       expect(sm.setWorkspaceBlock("repaired", "conflict")).toBe(true);
 
-      const { registry } = fakeRegistry();
       const onSessionsChanged = vi.fn();
-      const result = await escalateDiskTiers({
-        ...baseDeps(sm, registry),
-        createGitManager: (dir) => new GitManager(dir),
-        onSessionsChanged,
-      });
+      const result = await escalateWithGit(sm, { onSessionsChanged });
 
       expect(result.toEvicted).toBe(1);
       expect(sm.get("repaired")?.workspaceBlock).toBeUndefined();
@@ -1086,20 +913,10 @@ describe("escalateDiskTiers", () => {
       setup();
       const sm = new SessionManager(dbManager!);
       const wsDir = path.join(tmpDir, "ws-vanished");
-      insertSession({
-        id: "vanished",
-        lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-        diskTier: "light",
-        workspaceDir: wsDir,
-        branch: "main",
-      });
+      insertEvictable("vanished", wsDir);
       expect(sm.setWorkspaceBlock("vanished", "no-repository")).toBe(true);
 
-      const { registry } = fakeRegistry();
-      const result = await escalateDiskTiers({
-        ...baseDeps(sm, registry),
-        createGitManager: (dir) => new GitManager(dir),
-      });
+      const result = await escalateWithGit(sm);
 
       expect(result.toEvicted).toBe(1);
       expect(sm.get("vanished")?.diskTier).toBe("evicted");
@@ -1111,22 +928,11 @@ describe("escalateDiskTiers", () => {
       const sm = new SessionManager(dbManager!);
       const wsDir = path.join(tmpDir, "ws-unpushable");
       await initRepo(wsDir, { noRemote: true });
-      insertSession({
-        id: "unpushable",
-        lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-        diskTier: "light",
-        workspaceDir: wsDir,
-        branch: "main",
-      });
+      insertEvictable("unpushable", wsDir);
       expect(sm.setWorkspaceBlock("unpushable", "conflict")).toBe(true);
 
-      const { registry } = fakeRegistry();
       const onSessionsChanged = vi.fn();
-      const result = await escalateDiskTiers({
-        ...baseDeps(sm, registry),
-        createGitManager: (dir) => new GitManager(dir),
-        onSessionsChanged,
-      });
+      const result = await escalateWithGit(sm, { onSessionsChanged });
 
       // A failed push is offline/auth trouble, not a workspace the user repairs.
       expect(result.evictBlockedByPush).toBe(1);
@@ -1140,19 +946,9 @@ describe("escalateDiskTiers", () => {
     const sm = new SessionManager(dbManager!);
     const wsDir = path.join(tmpDir, "ws-standalone");
     await initRepo(wsDir, { noRemote: true });
-    insertSession({
-      id: "standalone-light",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("standalone-light", wsDir);
 
-    const { registry } = fakeRegistry();
-    const result = await escalateDiskTiers({
-      ...baseDeps(sm, registry),
-      createGitManager: (dir) => new GitManager(dir),
-    });
+    const result = await escalateWithGit(sm);
 
     expect(result.toEvicted).toBe(0);
     expect(result.evictBlockedByPush).toBe(1);
@@ -1170,19 +966,9 @@ describe("escalateDiskTiers", () => {
     await g.add(".");
     await g.commit("work on a detached HEAD");
     expect(await new GitManager(wsDir).isClean()).toBe(true);
-    insertSession({
-      id: "detached-light",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("detached-light", wsDir);
 
-    const { registry } = fakeRegistry();
-    const result = await escalateDiskTiers({
-      ...baseDeps(sm, registry),
-      createGitManager: (dir) => new GitManager(dir),
-    });
+    const result = await escalateWithGit(sm);
 
     expect(result.toEvicted).toBe(0);
     expect(result.evictBlockedByPush).toBe(1);
@@ -1194,13 +980,7 @@ describe("escalateDiskTiers", () => {
     const sm = new SessionManager(dbManager!);
     const wsDir = path.join(tmpDir, "ws-activated");
     await initRepo(wsDir);
-    insertSession({
-      id: "activated-light",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("activated-light", wsDir);
 
     let lookups = 0;
     const registry = {
@@ -1224,19 +1004,9 @@ describe("escalateDiskTiers", () => {
     setup();
     const sm = new SessionManager(dbManager!);
     const wsDir = path.join(tmpDir, "ws-vanished", "workspace");
-    insertSession({
-      id: "vanished-light",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("vanished-light", wsDir);
 
-    const { registry } = fakeRegistry();
-    const result = await escalateDiskTiers({
-      ...baseDeps(sm, registry),
-      createGitManager: (dir) => new GitManager(dir),
-    });
+    const result = await escalateWithGit(sm);
 
     expect(result.toEvicted).toBe(1);
     expect(sm.get("vanished-light")?.diskTier).toBe("evicted");
@@ -1247,19 +1017,9 @@ describe("escalateDiskTiers", () => {
     const sm = new SessionManager(dbManager!);
     const wsDir = path.join(tmpDir, "ws-remnant");
     fs.mkdirSync(wsDir, { recursive: true });
-    insertSession({
-      id: "remnant-light",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("remnant-light", wsDir);
 
-    const { registry } = fakeRegistry();
-    const result = await escalateDiskTiers({
-      ...baseDeps(sm, registry),
-      createGitManager: (dir) => new GitManager(dir),
-    });
+    const result = await escalateWithGit(sm);
 
     expect(result.toEvicted).toBe(1);
     expect(sm.get("remnant-light")?.diskTier).toBe("evicted");
@@ -1275,13 +1035,7 @@ describe("escalateDiskTiers", () => {
     fs.writeFileSync(path.join(wsDir, "only-copy.txt"), "never pushed anywhere");
     const overlayDir = path.join(sessionRoot, "overlay");
     fs.mkdirSync(overlayDir, { recursive: true });
-    insertSession({
-      id: "derepoed-light",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("derepoed-light", wsDir);
 
     const { registry } = fakeRegistry();
     const { appended, chatHistory } = fakeChatHistory();
@@ -1320,11 +1074,7 @@ describe("escalateDiskTiers", () => {
       remoteUrl: "",
     });
 
-    const { registry } = fakeRegistry();
-    const result = await escalateDiskTiers({
-      ...baseDeps(sm, registry),
-      createGitManager: (dir) => new GitManager(dir),
-    });
+    const result = await escalateWithGit(sm);
 
     expect(result.toEvicted).toBe(0);
     expect(sm.get("remnant-noremote")?.diskTier).toBe("light");
@@ -1338,19 +1088,9 @@ describe("escalateDiskTiers", () => {
     await initRepo(wsDir);
     fs.rmSync(path.join(wsDir, ".git"), { recursive: true, force: true });
     fs.writeFileSync(path.join(wsDir, ".git"), "gitdir: /elsewhere/.git/worktrees/w\n");
-    insertSession({
-      id: "gitfile-light",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("gitfile-light", wsDir);
 
-    const { registry } = fakeRegistry();
-    const result = await escalateDiskTiers({
-      ...baseDeps(sm, registry),
-      createGitManager: (dir) => new GitManager(dir),
-    });
+    const result = await escalateWithGit(sm);
 
     expect(result.toEvicted).toBe(0);
     expect(result.evictBlockedByPush).toBe(0);
@@ -1364,13 +1104,7 @@ describe("escalateDiskTiers", () => {
     await initRepo(wsDir);
     fs.rmSync(path.join(wsDir, ".git"), { recursive: true, force: true });
     fs.writeFileSync(path.join(wsDir, ".git"), "not a gitfile\n");
-    insertSession({
-      id: "corrupt-light",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("corrupt-light", wsDir);
 
     const { registry } = fakeRegistry();
     const deps = {
@@ -1407,13 +1141,7 @@ describe("escalateDiskTiers", () => {
     await initRepo(wsDir);
     fs.rmSync(path.join(wsDir, ".git"), { recursive: true, force: true });
     fs.writeFileSync(path.join(wsDir, ".git"), "not a gitfile\n");
-    insertSession({
-      id: "changing-light",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("changing-light", wsDir);
 
     const { registry } = fakeRegistry();
     const deps = {
@@ -1443,13 +1171,7 @@ describe("escalateDiskTiers", () => {
     const wsDir = path.join(tmpDir, "ws-secret-repeat");
     await initRepo(wsDir);
     fs.writeFileSync(path.join(wsDir, ".env"), `AWS_ACCESS_KEY_ID=${FIXTURE_AWS_KEY}\n`);
-    insertSession({
-      id: "repeat-light",
-      lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
-      diskTier: "light",
-      workspaceDir: wsDir,
-      branch: "main",
-    });
+    insertEvictable("repeat-light", wsDir);
 
     const { registry } = fakeRegistry();
     const { appended, chatHistory } = fakeChatHistory();
@@ -1507,10 +1229,7 @@ describe("escalateDiskTiers", () => {
     }
     let free = 100;
     const prunes: unknown[] = [];
-    const { registry } = fakeRegistry();
-    const result = await escalateDiskTiers({
-      ...baseDeps(sm, registry),
-      createGitManager: (dir) => new GitManager(dir),
+    const result = await escalateWithGit(sm, {
       diskFreeLow: 1000,
       diskFreeHigh: 5000,
       getFreeDiskBytes: () => Promise.resolve(free),
@@ -1558,11 +1277,7 @@ describe("escalateDiskTiers", () => {
       branch: "main",
     });
 
-    const { registry } = fakeRegistry();
-    const result = await escalateDiskTiers({
-      ...baseDeps(sm, registry),
-      createGitManager: (dir) => new GitManager(dir),
-    });
+    const result = await escalateWithGit(sm);
 
     expect(result.toEvicted).toBe(1);
     expect(sm.get("merged-light")?.diskTier).toBe("evicted");
@@ -1582,11 +1297,7 @@ describe("escalateDiskTiers", () => {
       branch: "main",
     });
 
-    const { registry } = fakeRegistry();
-    const result = await escalateDiskTiers({
-      ...baseDeps(sm, registry),
-      createGitManager: (dir) => new GitManager(dir),
-    });
+    const result = await escalateWithGit(sm);
 
     expect(result.toEvicted).toBe(0);
     expect(sm.get("unmerged-light")?.diskTier).toBe("light");
@@ -1608,11 +1319,7 @@ describe("escalateDiskTiers", () => {
       branch: "main",
     });
 
-    const { registry } = fakeRegistry();
-    const result = await escalateDiskTiers({
-      ...baseDeps(sm, registry),
-      createGitManager: (dir) => new GitManager(dir),
-    });
+    const result = await escalateWithGit(sm);
 
     expect(result.toEvicted).toBe(0);
     expect(sm.get("merged-viewed")?.diskTier).toBe("light");
@@ -1652,11 +1359,7 @@ describe("escalateDiskTiers", () => {
       branch: "shipit/merged-dirty",
     });
 
-    const { registry } = fakeRegistry();
-    const result = await escalateDiskTiers({
-      ...baseDeps(sm, registry),
-      createGitManager: (dir) => new GitManager(dir),
-    });
+    const result = await escalateWithGit(sm);
 
     expect(result.toEvicted).toBe(1);
     expect(result.evictBlockedByPush).toBe(0);

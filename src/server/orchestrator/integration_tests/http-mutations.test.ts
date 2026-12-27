@@ -581,6 +581,15 @@ describe("Integration: HTTP mutation endpoints", () => {
   });
 
   describe("provider account settings endpoints", () => {
+    async function createAccount(provider: string, label: string): Promise<string> {
+      const res = await app.inject({
+        method: "POST",
+        url: "/api/provider-accounts",
+        payload: { provider, label },
+      });
+      return (res.json() as { account: { id: string } }).account.id;
+    }
+
     it("creates, renames, reorders, and disconnects provider accounts", async () => {
       const created = await app.inject({
         method: "POST",
@@ -602,12 +611,7 @@ describe("Integration: HTTP mutation endpoints", () => {
       expect(renamed.statusCode).toBe(200);
       expect((renamed.json() as { account: { label: string } }).account.label).toBe("Primary Anthropic");
 
-      const second = await app.inject({
-        method: "POST",
-        url: "/api/provider-accounts",
-        payload: { provider: "claude", label: "Backup Anthropic" },
-      });
-      const secondId = (second.json() as { account: { id: string } }).account.id;
+      const secondId = await createAccount("claude", "Backup Anthropic");
 
       const primary = await app.inject({
         method: "PUT",
@@ -630,12 +634,7 @@ describe("Integration: HTTP mutation endpoints", () => {
     });
 
     it("disconnects the last account over HTTP: {accounts} only, no stranded/switched reporting (docs/260-turn-level-account-routing req 3)", async () => {
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/provider-accounts",
-        payload: { provider: "codex", label: "Team ChatGPT" },
-      });
-      const accountId = (created.json() as { account: { id: string } }).account.id;
+      const accountId = await createAccount("codex", "Team ChatGPT");
       await createSession("codex-session", "Codex session");
       sessionManager.setAgentId("codex-session", "codex");
       const tokenPath = path.join(tmpDir, "sessions", "codex-session", ".codex", "auth.json");
@@ -660,12 +659,7 @@ describe("Integration: HTTP mutation endpoints", () => {
     });
 
     it("refuses to disconnect while a live process on the account is busy, and allows it once idle (docs/260-turn-level-account-routing req 13)", async () => {
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/provider-accounts",
-        payload: { provider: "codex", label: "Team ChatGPT" },
-      });
-      const accountId = (created.json() as { account: { id: string } }).account.id;
+      const accountId = await createAccount("codex", "Team ChatGPT");
       const session = sessionManager.track("running-session", "Running session", path.join(tmpDir, "session"));
       sessionManager.setAgentId(session.id, "codex");
       const runner = app.runnerRegistry.getOrCreate(session.id, path.join(tmpDir, "session"), "codex");
@@ -692,15 +686,9 @@ describe("Integration: HTTP mutation endpoints", () => {
     });
 
     it("PUT /order changes the order returned by the reorder response AND by GET", async () => {
-      const mk = async (label: string): Promise<string> => {
-        const res = await app.inject({
-          method: "POST", url: "/api/provider-accounts", payload: { provider: "claude", label },
-        });
-        return (res.json() as { account: { id: string } }).account.id;
-      };
-      const a = await mk("Account A");
-      const b = await mk("Account B");
-      const c = await mk("Account C");
+      const a = await createAccount("claude", "Account A");
+      const b = await createAccount("claude", "Account B");
+      const c = await createAccount("claude", "Account C");
 
       const claudeIds = (payload: unknown): string[] =>
         (payload as { accounts: { id: string; serviceId: string }[] }).accounts
@@ -725,12 +713,7 @@ describe("Integration: HTTP mutation endpoints", () => {
     });
 
     it("starts, feeds a code to, and cancels an account-scoped login (docs/150)", async () => {
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/provider-accounts",
-        payload: { provider: "claude", label: "Work Anthropic" },
-      });
-      const accountId = (created.json() as { account: { id: string } }).account.id;
+      const accountId = await createAccount("claude", "Work Anthropic");
 
       const login = await app.inject({
         method: "POST",
@@ -761,14 +744,8 @@ describe("Integration: HTTP mutation endpoints", () => {
     });
 
     it("refuses a second concurrent sign-in with 409, and frees up after cancel", async () => {
-      const mk = async (label: string): Promise<string> => {
-        const res = await app.inject({
-          method: "POST", url: "/api/provider-accounts", payload: { provider: "claude", label },
-        });
-        return (res.json() as { account: { id: string } }).account.id;
-      };
-      const first = await mk("First Anthropic");
-      const second = await mk("Second Anthropic");
+      const first = await createAccount("claude", "First Anthropic");
+      const second = await createAccount("claude", "Second Anthropic");
 
       expect((await app.inject({
         method: "POST", url: `/api/provider-accounts/claude/${first}/login`,
@@ -793,12 +770,7 @@ describe("Integration: HTTP mutation endpoints", () => {
     });
 
     it("rejects an empty login code and an unknown account (docs/150)", async () => {
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/provider-accounts",
-        payload: { provider: "claude", label: "Work Anthropic" },
-      });
-      const accountId = (created.json() as { account: { id: string } }).account.id;
+      const accountId = await createAccount("claude", "Work Anthropic");
 
       const emptyCode = await app.inject({
         method: "POST",

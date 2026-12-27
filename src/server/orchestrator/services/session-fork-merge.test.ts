@@ -5,7 +5,7 @@ import path from "node:path";
 import { execSync } from "node:child_process";
 import { GitManager } from "../../shared/git.js";
 import { initGlobalGitConfig, setGitIdentity } from "../git-config.js";
-import { forkSession, mergeSession } from "./session-fork-merge.js";
+import { forkSession, mergeSession, type ForkReportSinks } from "./session-fork-merge.js";
 import { handWorkspaceBackToWorker } from "../session-worker-uid.js";
 import type { SessionManager } from "../sessions.js";
 import type { SessionStatus } from "../../shared/types.js";
@@ -155,6 +155,67 @@ describe("session-fork-merge: mergeSession ownership handoff (planning#146 analo
   });
 });
 
+interface StubRow {
+  id: string; title: string; workspaceDir?: string; branch?: string; remoteUrl?: string;
+  sessionStatus?: SessionStatus;
+}
+
+interface ForkOptions {
+  parentDir: string;
+  remoteUrl?: string;
+  sessionStatus?: SessionStatus;
+  cacheDir?: string;
+  branchName?: string;
+  resolveRemoteCredential?: GitRemoteCredentialResolver;
+  report?: ForkReportSinks;
+}
+
+/** Forks "parent-id", a session on `shipit/parent-desc` in `parentDir`. No bare cache is on disk by default. */
+async function runFork(opts: ForkOptions) {
+  const { parentDir, remoteUrl, sessionStatus } = opts;
+  const rows = new Map<string, StubRow>([["parent-id", {
+    id: "parent-id", title: "Parent", workspaceDir: parentDir, branch: "shipit/parent-desc", remoteUrl, sessionStatus,
+  }]]);
+  const upsert = (id: string, patch: Partial<StubRow>) =>
+    rows.set(id, { id, title: "", ...rows.get(id), ...patch });
+  const manager = {
+    get: (id: string) => rows.get(id),
+    list: () => [...rows.values()],
+    track: (id: string, title?: string, workspaceDir?: string) =>
+      upsert(id, { ...(title ? { title } : {}), ...(workspaceDir ? { workspaceDir } : {}) }),
+    setBranch: (id: string, branch: string) => upsert(id, { branch }),
+    setRemoteUrl: (id: string, url: string) => upsert(id, { remoteUrl: url }),
+    setWarm: () => {},
+    rename: (id: string, title: string) => upsert(id, { title }),
+    setBranchRenamed: () => {},
+    setSessionStatus: (id: string, status: SessionStatus | null) =>
+      upsert(id, { ...(status ? { sessionStatus: status } : {}) }),
+  } as unknown as SessionManager;
+  const sessionsRoot = path.join(path.dirname(parentDir), "sessions");
+  fs.mkdirSync(sessionsRoot, { recursive: true });
+  const { session } = await forkSession(
+    manager,
+    () => opts.cacheDir ?? path.join(path.dirname(parentDir), "no-such-cache"),
+    sessionsRoot,
+    { authenticated: false, configureGitCredentials: () => {} },
+    "parent-id",
+    parentDir,
+    opts.branchName ?? "shipit/forkslug",
+    undefined,
+    "Forked",
+    {
+      sessionManager: manager,
+      runnerRegistry: { get: () => undefined } as never,
+      repoStore: { touch: () => {} } as never,
+      createGitManager: (dir: string) => new GitManager(dir),
+      sseBroadcast: () => {},
+    },
+    opts.resolveRemoteCredential,
+    opts.report,
+  );
+  return { session, rows };
+}
+
 describe("session-fork-merge: forkSession base-branch inheritance", () => {
   let tmpDir: string;
   let origGitConfigGlobal: string | undefined;
@@ -192,72 +253,13 @@ describe("session-fork-merge: forkSession base-branch inheritance", () => {
     return { bareDir, parentDir };
   }
 
-  interface StubRow {
-    id: string; title: string; workspaceDir?: string; branch?: string; remoteUrl?: string;
-    sessionStatus?: SessionStatus;
-  }
-
-  function makeForkSessionManager(parent: StubRow) {
-    const rows = new Map<string, StubRow>([[parent.id, { ...parent }]]);
-    const upsert = (id: string, patch: Partial<StubRow>) =>
-      rows.set(id, { id, title: "", ...rows.get(id), ...patch });
-    return {
-      rows,
-      manager: {
-        get: (id: string) => rows.get(id),
-        list: () => [...rows.values()],
-        track: (id: string, title?: string, workspaceDir?: string) =>
-          upsert(id, { ...(title ? { title } : {}), ...(workspaceDir ? { workspaceDir } : {}) }),
-        setBranch: (id: string, branch: string) => upsert(id, { branch }),
-        setRemoteUrl: (id: string, remoteUrl: string) => upsert(id, { remoteUrl }),
-        setWarm: () => {},
-        rename: (id: string, title: string) => upsert(id, { title }),
-        setBranchRenamed: () => {},
-        setSessionStatus: (id: string, sessionStatus: SessionStatus | null) =>
-          upsert(id, { ...(sessionStatus ? { sessionStatus } : {}) }),
-      } as unknown as SessionManager,
-    };
-  }
-
-  async function fork(
-    parentDir: string,
-    parentRow: StubRow,
-    cacheDir = path.join(tmpDir, "no-such-cache"),
-    branchName = "shipit/forkslug",
-  ) {
-    const { rows, manager } = makeForkSessionManager(parentRow);
-    const sessionsRoot = path.join(path.dirname(parentDir), "sessions");
-    fs.mkdirSync(sessionsRoot, { recursive: true });
-    const result = await forkSession(
-      manager,
-      () => cacheDir,
-      sessionsRoot,
-      { authenticated: false, configureGitCredentials: () => {} },
-      parentRow.id,
-      parentDir,
-      branchName,
-      undefined,
-      "Forked",
-      {
-        sessionManager: manager,
-        runnerRegistry: { get: () => undefined } as never,
-        repoStore: { touch: () => {} } as never,
-        createGitManager: (dir: string) => new GitManager(dir),
-        sseBroadcast: () => {},
-      },
-    );
-    return { result, rows };
-  }
-
   // docs/312-base-branch-push-protection req 8
   it("refuses to fork onto the repository's default branch", async () => {
     const { bareDir, parentDir } = setupParentOnFeatureBranch("main");
     const sessionsRoot = path.join(path.dirname(parentDir), "sessions");
 
-    await expect(fork(parentDir, {
-      id: "parent-id", title: "Parent", workspaceDir: parentDir,
-      branch: "shipit/parent-desc", remoteUrl: bareDir,
-    }, bareDir, "main")).rejects.toThrow(/default branch/);
+    await expect(runFork({ parentDir, remoteUrl: bareDir, cacheDir: bareDir, branchName: "main" }))
+      .rejects.toThrow(/default branch/);
 
     expect(fs.existsSync(sessionsRoot) && fs.readdirSync(sessionsRoot).length > 0).toBe(false);
   });
@@ -270,30 +272,23 @@ describe("session-fork-merge: forkSession base-branch inheritance", () => {
     });
     expect(await new GitManager(parentDir).getDefaultBranch()).toBe("shipit/parent-desc");
 
-    await expect(fork(parentDir, {
-      id: "parent-id", title: "Parent", workspaceDir: parentDir,
-      branch: "shipit/parent-desc", remoteUrl: bareDir,
-    }, bareDir, "main")).rejects.toThrow(/default branch/);
+    await expect(runFork({ parentDir, remoteUrl: bareDir, cacheDir: bareDir, branchName: "main" }))
+      .rejects.toThrow(/default branch/);
   });
 
   it.each(["  ", "has spaces", "a..b"])("refuses the branch name %j", async (branchName) => {
     const { bareDir, parentDir } = setupParentOnFeatureBranch("main");
-    await expect(fork(parentDir, {
-      id: "parent-id", title: "Parent", workspaceDir: parentDir,
-      branch: "shipit/parent-desc", remoteUrl: bareDir,
-    }, bareDir, branchName)).rejects.toMatchObject({ statusCode: 400 });
+    await expect(runFork({ parentDir, remoteUrl: bareDir, cacheDir: bareDir, branchName }))
+      .rejects.toMatchObject({ statusCode: 400 });
   });
 
   it("targets the repo's default branch, not the parent session's branch", async () => {
     const { bareDir, parentDir } = setupParentOnFeatureBranch("main");
-    const { result } = await fork(parentDir, {
-      id: "parent-id", title: "Parent", workspaceDir: parentDir,
-      branch: "shipit/parent-desc", remoteUrl: bareDir,
-    }, bareDir);
+    const { session } = await runFork({ parentDir, remoteUrl: bareDir, cacheDir: bareDir });
 
     expect(await new GitManager(parentDir).getDefaultBranch()).toBe("main");
 
-    const forkDir = result.session.workspaceDir!;
+    const forkDir = session.workspaceDir!;
     const forkGit = new GitManager(forkDir);
     expect(await forkGit.getDefaultBranch()).toBe("main");
     expect(await forkGit.getCurrentBranch()).toBe("shipit/forkslug");
@@ -310,24 +305,18 @@ describe("session-fork-merge: forkSession base-branch inheritance", () => {
       fresh: true,
       writeSeq: 3, turnSeq: 0,
     };
-    const { result, rows } = await fork(parentDir, {
-      id: "parent-id", title: "Parent", workspaceDir: parentDir,
-      branch: "shipit/parent-desc", remoteUrl: bareDir, sessionStatus: card,
-    }, bareDir);
+    const { session, rows } = await runFork({ parentDir, remoteUrl: bareDir, sessionStatus: card, cacheDir: bareDir });
 
-    expect(rows.get(result.session.id)?.sessionStatus).toEqual({ ...card, fresh: false });
+    expect(rows.get(session.id)?.sessionStatus).toEqual({ ...card, fresh: false });
     // The parent's own card is untouched.
     expect(rows.get("parent-id")?.sessionStatus).toEqual(card);
   });
 
   it("leaves a fork of a card-less parent with no card at all (req 22)", async () => {
     const { bareDir, parentDir } = setupParentOnFeatureBranch("main");
-    const { result, rows } = await fork(parentDir, {
-      id: "parent-id", title: "Parent", workspaceDir: parentDir,
-      branch: "shipit/parent-desc", remoteUrl: bareDir,
-    }, bareDir);
+    const { session, rows } = await runFork({ parentDir, remoteUrl: bareDir, cacheDir: bareDir });
 
-    expect(rows.get(result.session.id)?.sessionStatus).toBeUndefined();
+    expect(rows.get(session.id)?.sessionStatus).toBeUndefined();
   });
 
   it("reads the bare cache's HEAD in preference to the parent's, healing a fork of a fork", async () => {
@@ -337,22 +326,17 @@ describe("session-fork-merge: forkSession base-branch inheritance", () => {
     });
     expect(await new GitManager(parentDir).getDefaultBranch()).toBe("shipit/parent-desc");
 
-    const { result } = await fork(parentDir, {
-      id: "parent-id", title: "Parent", workspaceDir: parentDir,
-      branch: "shipit/parent-desc", remoteUrl: bareDir,
-    }, bareDir);
+    const { session } = await runFork({ parentDir, remoteUrl: bareDir, cacheDir: bareDir });
 
-    expect(await new GitManager(result.session.workspaceDir!).getDefaultBranch()).toBe("main");
+    expect(await new GitManager(session.workspaceDir!).getDefaultBranch()).toBe("main");
   });
 
   it("falls back to the parent's origin/HEAD when no bare cache is on disk", async () => {
     const { bareDir, parentDir } = setupParentOnFeatureBranch("trunk");
-    const { result } = await fork(parentDir, {
-      id: "parent-id", title: "Parent", workspaceDir: parentDir,
-      branch: "shipit/parent-desc", remoteUrl: bareDir,
-    });
+    const cacheDir = path.join(tmpDir, "no-such-cache");
+    const { session } = await runFork({ parentDir, remoteUrl: bareDir, cacheDir });
 
-    expect(await new GitManager(result.session.workspaceDir!).getDefaultBranch()).toBe("trunk");
+    expect(await new GitManager(session.workspaceDir!).getDefaultBranch()).toBe("trunk");
   });
 
   it("drops the inherited origin/HEAD when the parent has none (no remote)", async () => {
@@ -365,11 +349,9 @@ describe("session-fork-merge: forkSession base-branch inheritance", () => {
     fs.writeFileSync(path.join(parentDir, "b.txt"), "b\n");
     execSync("git add -A && git commit -m More", { cwd: parentDir, stdio: "pipe" });
 
-    const { result } = await fork(parentDir, {
-      id: "parent-id", title: "Sandbox", workspaceDir: parentDir, branch: "shipit/parent-desc",
-    });
+    const { session } = await runFork({ parentDir });
 
-    const forkDir = result.session.workspaceDir!;
+    const forkDir = session.workspaceDir!;
     expect(() =>
       execSync("git symbolic-ref refs/remotes/origin/HEAD", { cwd: forkDir, stdio: "pipe" }),
     ).toThrow();
@@ -396,8 +378,6 @@ describe("session-fork-merge: forkSession reports unresolved LFS content (planni
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  interface Row { id: string; title: string; workspaceDir?: string; branch?: string; remoteUrl?: string }
-
   function setupParent(name = "a"): { parentDir: string; remoteUrl: string } {
     const remoteUrl = path.join(tmpDir, name, "origin.git");
     fs.mkdirSync(path.join(tmpDir, name), { recursive: true });
@@ -411,64 +391,23 @@ describe("session-fork-merge: forkSession reports unresolved LFS content (planni
     return { parentDir, remoteUrl };
   }
 
-  async function forkWithReport(
-    parentDir: string,
-    remoteUrl: string,
-    resolveRemoteCredential?: GitRemoteCredentialResolver,
-    bareCacheDir = path.join(tmpDir, "no-such-cache"),
-  ) {
-    const rows = new Map<string, Row>([[
-      "parent-id",
-      { id: "parent-id", title: "Parent", workspaceDir: parentDir, branch: "shipit/parent-desc", remoteUrl },
-    ]]);
-    const upsert = (id: string, patch: Partial<Row>) =>
-      rows.set(id, { id, title: "", ...rows.get(id), ...patch });
+  async function forkWithReport(opts: ForkOptions) {
     const notices: { sessionId: string; notice: string }[] = [];
     const warnings: string[] = [];
-    const manager = {
-      get: (id: string) => rows.get(id),
-      list: () => [...rows.values()],
-      track: (id: string, title?: string, workspaceDir?: string) =>
-        upsert(id, { ...(title ? { title } : {}), ...(workspaceDir ? { workspaceDir } : {}) }),
-      setBranch: (id: string, branch: string) => upsert(id, { branch }),
-      setRemoteUrl: (id: string, url: string) => upsert(id, { remoteUrl: url }),
-      setWarm: () => {},
-      rename: (id: string, title: string) => upsert(id, { title }),
-      setBranchRenamed: () => {},
-    } as unknown as SessionManager;
-
-    const sessionsRoot = path.join(path.dirname(parentDir), "sessions");
-    fs.mkdirSync(sessionsRoot, { recursive: true });
-    const result = await forkSession(
-      manager,
-      () => bareCacheDir,
-      sessionsRoot,
-      { authenticated: false, configureGitCredentials: () => {} },
-      "parent-id",
-      parentDir,
-      "shipit/forkslug",
-      undefined,
-      "Forked",
-      {
-        sessionManager: manager,
-        runnerRegistry: { get: () => undefined } as never,
-        repoStore: { touch: () => {} } as never,
-        createGitManager: (dir: string) => new GitManager(dir),
-        sseBroadcast: () => {},
-      },
-      resolveRemoteCredential,
-      {
+    const { session } = await runFork({
+      ...opts,
+      report: {
         warn: (message) => warnings.push(message),
         noticeForAgent: (sessionId, notice) => notices.push({ sessionId, notice }),
       },
-    );
-    return { result, notices, warnings };
+    });
+    return { session, notices, warnings };
   }
 
   // The fork has no row when it pulls; its secret must not be looked up by its origin.
   it("names the parent's repository to the pull, for a declared LFS host's secret", async () => {
     const { parentDir, remoteUrl } = setupParent();
-    await forkWithReport(parentDir, remoteUrl);
+    await forkWithReport({ parentDir, remoteUrl });
     const call = vi.mocked(materializeLfsWithWarning).mock.calls.at(-1);
     expect(call?.[3]).toEqual({ repoUrl: remoteUrl });
   });
@@ -480,11 +419,11 @@ describe("session-fork-merge: forkSession reports unresolved LFS content (planni
       warning: "git lfs pull exited 2: could not read Username",
     });
 
-    const { result, notices } = await forkWithReport(parentDir, remoteUrl);
+    const { session, notices } = await forkWithReport({ parentDir, remoteUrl });
 
-    expect(result.session.workspaceDir).toBeTruthy();
+    expect(session.workspaceDir).toBeTruthy();
     expect(notices).toHaveLength(1);
-    expect(notices[0].sessionId).toBe(result.session.id);
+    expect(notices[0].sessionId).toBe(session.id);
     expect(notices[0].sessionId).not.toBe("parent-id");
     expect(notices[0].notice).toBe("[System] LFS-UNRESOLVED-NOTICE");
   });
@@ -493,7 +432,7 @@ describe("session-fork-merge: forkSession reports unresolved LFS content (planni
     for (const status of ["disabled", "binary-missing", "failed"] as const) {
       const { parentDir, remoteUrl } = setupParent(status);
       vi.mocked(materializeLfsWithWarning).mockResolvedValueOnce({ status, usesLfs: true });
-      const { notices } = await forkWithReport(parentDir, remoteUrl);
+      const { notices } = await forkWithReport({ parentDir, remoteUrl });
       expect(notices, `status ${status} must be reported`).toHaveLength(1);
     }
   });
@@ -505,7 +444,7 @@ describe("session-fork-merge: forkSession reports unresolved LFS content (planni
     ]) {
       const { parentDir, remoteUrl } = setupParent(result.status);
       vi.mocked(materializeLfsWithWarning).mockResolvedValueOnce(result);
-      const { notices, warnings } = await forkWithReport(parentDir, remoteUrl);
+      const { notices, warnings } = await forkWithReport({ parentDir, remoteUrl });
       expect(notices, `status ${result.status} must stay silent`).toEqual([]);
       expect(warnings).toEqual([]);
     }
@@ -550,9 +489,9 @@ describe("session-fork-merge: forkSession reports unresolved LFS content (planni
     const actualLfs = await vi.importActual<typeof import("../git-lfs.js")>("../git-lfs.js");
     vi.mocked(materializeLfsWithWarning).mockImplementationOnce(actualLfs.materializeLfsWithWarning);
 
-    const { result, notices, warnings } = await forkWithReport(parentDir, remoteUrl, undefined, cacheDir);
+    const { session, notices, warnings } = await forkWithReport({ parentDir, remoteUrl, cacheDir });
 
-    const forkDir = result.session.workspaceDir ?? "";
+    const forkDir = session.workspaceDir ?? "";
     // A recursive chown after the link would take the shared store's inodes, and without the
     // handback the fork could not write into the fanout directories the link created
     // (docs/272-shared-cache-ownership).
@@ -571,10 +510,10 @@ describe("session-fork-merge: forkSession reports unresolved LFS content (planni
     const { parentDir } = setupParent("cred");
     const remoteUrl = "https://github.com/acme/widgets.git";
     const resolver: GitRemoteCredentialResolver = () => Promise.resolve(null);
-    const { result } = await forkWithReport(parentDir, remoteUrl, resolver);
+    const { session } = await forkWithReport({ parentDir, remoteUrl, resolveRemoteCredential: resolver });
 
     expect(resolveTreeRemoteCredential).toHaveBeenCalledWith(
-      result.session.workspaceDir,
+      session.workspaceDir,
       "origin",
       resolver,
     );
@@ -586,9 +525,9 @@ describe("session-fork-merge: forkSession reports unresolved LFS content (planni
       execSync(`git ${command}`, { cwd: parentDir, encoding: "utf8", stdio: "pipe" }).trim();
     parentGit("branch shipit/other-local");
     parentGit("commit --allow-empty -m Unpushed");
-    const { result, warnings } = await forkWithReport(parentDir, `file://${path.join(tmpDir, "gone.git")}`);
+    const { session, warnings } = await forkWithReport({ parentDir, remoteUrl: `file://${path.join(tmpDir, "gone.git")}` });
     const refs = execSync("git for-each-ref --format='%(refname)' refs/remotes/origin", {
-      cwd: result.session.workspaceDir, encoding: "utf8",
+      cwd: session.workspaceDir, encoding: "utf8",
     });
 
     expect(warnings.join("\n")).toContain("could not fetch the latest branches");
@@ -604,33 +543,10 @@ describe("session-fork-merge: forkSession reports unresolved LFS content (planni
     execSync("git add -A && git commit -m Initial", { cwd: parentDir, stdio: "pipe" });
     execSync("git checkout -b shipit/parent-desc", { cwd: parentDir, stdio: "pipe" });
 
-    const rows = new Map([["parent-id", {
-      id: "parent-id", title: "Parent", workspaceDir: parentDir, branch: "shipit/parent-desc",
-    }]]);
-    const manager = {
-      get: (id: string) => rows.get(id),
-      list: () => [...rows.values()],
-      track: () => {}, setBranch: () => {}, setRemoteUrl: () => {},
-      setWarm: () => {}, rename: () => {}, setBranchRenamed: () => {},
-    } as unknown as SessionManager;
-    const sessionsRoot = path.join(tmpDir, "sandbox-sessions");
-    fs.mkdirSync(sessionsRoot, { recursive: true });
-
-    await forkSession(
-      manager, () => path.join(tmpDir, "no-such-cache"),
-      sessionsRoot, { authenticated: false, configureGitCredentials: () => {} },
-      "parent-id", parentDir, "shipit/forkslug", undefined, "Forked",
-      {
-        sessionManager: manager,
-        runnerRegistry: { get: () => undefined } as never,
-        repoStore: { touch: () => {} } as never,
-        createGitManager: (dir: string) => new GitManager(dir),
-        sseBroadcast: () => {},
-      },
-      () => Promise.resolve(null),
-    );
+    await runFork({ parentDir, resolveRemoteCredential: () => Promise.resolve(null) });
 
     expect(resolveTreeRemoteCredential).not.toHaveBeenCalled();
+    const sessionsRoot = path.join(tmpDir, "sessions");
     const [forkId] = fs.readdirSync(sessionsRoot);
     expect(execSync("git for-each-ref refs/remotes/origin", {
       cwd: path.join(sessionsRoot, forkId, "workspace"), encoding: "utf8",

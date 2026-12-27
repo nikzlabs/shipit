@@ -2,7 +2,7 @@ import { usePrStore, useActiveAutoMerge } from "../../../stores/pr-store.js";
 import type { PrCardState } from "../../../stores/pr-store.js";
 import { useUiStore } from "../../../stores/ui-store.js";
 import { useSettingsStore } from "../../../stores/settings-store.js";
-import { useCiDisplay } from "../../../hooks/useCiDisplay.js";
+import { useCheckRunDisplay, useCiDisplay } from "../../../hooks/useCiDisplay.js";
 import { useIsMobile } from "../../../hooks/useMediaQuery.js";
 import { useState } from "react";
 import { WarningIcon, XIcon } from "@phosphor-icons/react";
@@ -26,6 +26,7 @@ export function OpenPhase({
   const pr = card.pr;
   const deployments = usePrStore((s) => s.statusBySession[sessionId]?.deployments);
   const ciDisplay = useCiDisplay(card.checks);
+  const checkRuns = useCheckRunDisplay(card.checks);
 
   const isMobile = useIsMobile();
   // Never the raw card field: `useActiveAutoMerge` drops an arming left from an earlier PR.
@@ -37,7 +38,7 @@ export function OpenPhase({
   const isAutoFixRunning = autoFix?.status === "running";
   const isAutoFixExhausted = autoFix?.status === "exhausted";
   const isCiFailed = ciDisplay.kind === "failure";
-  const isCiNone = ciDisplay.kind === "none";
+  const isCiNone = checkRuns.kind === "none";
 
   return (
     <div className="min-w-0 flex-1 flex items-start gap-x-3">

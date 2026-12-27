@@ -59,6 +59,7 @@ export interface PrCardState {
     pending: number;
 
     failedChecks?: { name: string; summary: string }[];
+    startupFailures?: { name: string; summary: string }[];
 
     graceUntil?: number;
   };

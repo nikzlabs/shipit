@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,33 +7,16 @@ import { SessionRunner } from "./session-runner.js";
 import type { SystemTurnDeps } from "./session-runner.js";
 import { executeAgentTurn, type TurnInput } from "./turn-executor.js";
 import type { AgentId } from "../shared/types.js";
+import {
+  makeDispatchTurnDeps,
+  makeFakeAgent,
+  makeListenerDeps,
+  waitForTurn as waitFor,
+  type FakeAgent,
+} from "./integration_tests/dispatch-test-helpers.js";
 
 // docs/342-transient-provider-retry — the executor's half: it reports the error, never re-sends
 // the prompt, and leaves auth alone. The manager's half is in services/quota-continuation.test.ts.
-
-interface FakeAgent extends EventEmitter {
-  run: ReturnType<typeof vi.fn>;
-  kill: ReturnType<typeof vi.fn>;
-  setPermissionMode: ReturnType<typeof vi.fn>;
-}
-
-function makeFakeAgent(): FakeAgent {
-  const agent = new EventEmitter() as FakeAgent;
-  agent.run = vi.fn();
-  agent.kill = vi.fn();
-  agent.setPermissionMode = vi.fn();
-  return agent;
-}
-
-async function waitFor(fn: () => boolean, label: string, timeoutMs = 5000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fn()) return;
-    await new Promise((r) => setImmediate(r));
-    await new Promise((r) => setTimeout(r, 0));
-  }
-  throw new Error(`Timed out waiting for ${label}`);
-}
 
 // Claude Code's words for the 2026-11-13 block page, and OpenCode 2's notice for it (#3351).
 const CLAUDE_CODE_403 = "Failed to authenticate. API Error: 403 Attention Required! | Cloudflare";
@@ -62,39 +44,17 @@ describe("a temporary provider error ends a turn (docs/342-transient-provider-re
     const ensureAgentTokenFresh = vi.fn().mockResolvedValue(true);
     const onAgentAuthRequired = vi.fn();
     const deps: SystemTurnDeps = {
-      agentFactory: () => {
-        const a = makeFakeAgent();
-        agents.push(a);
-        return a as unknown as ReturnType<SystemTurnDeps["agentFactory"]>;
-      },
+      ...makeDispatchTurnDeps(agents, []).deps,
       autoCommit: async () => ({ committed: false, parentHash: null }) as never,
-      scheduleAutoPush: vi.fn(),
       ensureAgentTokenFresh,
       recordTransientProviderError,
-      listenerDeps: {
+      listenerDeps: makeListenerDeps({
         sessionManager: {
-          setAgentSessionId: vi.fn(),
-          setLastTurnErrored: vi.fn(),
           get: vi.fn(() => ({ id: "s1", agentId: "claude", agentSessionId: "a1" })),
-          track: vi.fn(),
-          touchUnlessResolved: vi.fn(),
-          setMuted: vi.fn(),
-          list: vi.fn().mockReturnValue([]),
           appendPendingAgentNotice: vi.fn(),
-        } as never,
-        chatHistoryManager: {
-          replaceInProgress: vi.fn(),
-          finalizeInProgress: vi.fn(),
-          append: vi.fn(),
-          updateLastMessage: vi.fn().mockReturnValue(null),
-          indexOfMessageId: vi.fn().mockReturnValue(-1),
-        } as never,
-        usageManager: { record: vi.fn(), getSessionUsage: vi.fn(), getSessionTokenTotals: vi.fn() } as never,
-        sseBroadcast: vi.fn(),
-        broadcastLog: vi.fn(),
-        getSelectedModel: () => undefined,
+        },
         onAgentAuthRequired,
-      },
+      }),
       buildRunParams: vi.fn().mockResolvedValue({ prompt: "p", cwd: repoDir }),
     };
     const start = (agent: FakeAgent, deliveryId?: string, useStreaming = false, over: Partial<TurnInput> = {}) =>

@@ -39,6 +39,7 @@ describe("Integration: session-status route", () => {
   let credentialStore: CredentialStore;
   let sessionManager: SessionManager;
   let sessionId: string;
+  let viewer: TestClient | null = null;
   // Lets a test run something inside the route's provenance await.
   let duringGitRead: (() => void) | null;
 
@@ -77,6 +78,8 @@ describe("Integration: session-status route", () => {
   });
 
   afterEach(async () => {
+    viewer?.close();
+    viewer = null;
     await app.close();
     dbManager.close();
     await new Promise((r) => setTimeout(r, 50));
@@ -91,9 +94,14 @@ describe("Integration: session-status route", () => {
   const get = (id: string = sessionId) =>
     app.inject({ method: "GET", url: `/api/sessions/${id}/session-status` });
 
+  // The route needs a runner, and a connected viewer gives the session one.
+  async function connectViewer(): Promise<void> {
+    viewer = await TestClient.connect(port, sessionId);
+    await viewer.receive();
+  }
+
   it("persists the card with per-offer provenance and marks the turn updated", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
+    await connectViewer();
 
     const res = await post({
       status: "Billing service.\n\n- routes done\n- webhook not started",
@@ -130,8 +138,7 @@ describe("Integration: session-status route", () => {
   });
 
   it("accepts a bare call as a confirmation once a card is stored", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
+    await connectViewer();
 
     await post({ status: "Half done.", needsYou: ["Paste the key."] });
     const before = sessionManager.get(sessionId)?.sessionStatus;
@@ -149,8 +156,7 @@ describe("Integration: session-status route", () => {
   });
 
   it("carries the last-turn line through, and drops it on the next write (req 31)", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
+    await connectViewer();
 
     const res = await post({ status: "Billing service.", lastTurn: "Wired the webhook route." });
     expect(res.statusCode).toBe(200);
@@ -168,8 +174,7 @@ describe("Integration: session-status route", () => {
   });
 
   it("refuses a bare call before the session has a card, naming status", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
+    await connectViewer();
 
     const res = await post({});
     expect(res.statusCode).toBe(400);
@@ -178,8 +183,7 @@ describe("Integration: session-status route", () => {
   });
 
   it("rejects an over-long status, naming the size and the advertised cap (req 49)", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
+    await connectViewer();
 
     const res = await post({ status: "x".repeat(MAX_STATUS_LEN + 1) });
     expect(res.statusCode).toBe(400);
@@ -189,8 +193,7 @@ describe("Integration: session-status route", () => {
   });
 
   it("refuses while the setting is off, naming propose_actions (req 21)", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
+    await connectViewer();
     credentialStore.setSessionStatusCard(false);
 
     const res = await post({ status: "Written with the card off." });
@@ -201,8 +204,7 @@ describe("Integration: session-status route", () => {
   });
 
   it("does not credit a successor turn with a write the stopped turn made", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
+    await connectViewer();
     const runner = app.runnerRegistry.get(sessionId)!;
 
     // The turn that called is stopped and another starts while the route awaits.
@@ -221,8 +223,7 @@ describe("Integration: session-status route", () => {
   });
 
   it("replaces the offered list when asked, and clears it with an empty one", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
+    await connectViewer();
 
     await post({
       status: "Done.",
@@ -250,8 +251,7 @@ describe("Integration: session-status route", () => {
   });
 
   it("clears the manual steps on an empty list, and refuses a bad one", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
+    await connectViewer();
 
     await post({ status: "Waiting on a key.", needsYou: ["Paste the key."] });
     expect(sessionManager.get(sessionId)?.sessionStatus?.needsYou).toEqual(["Paste the key."]);
@@ -268,8 +268,7 @@ describe("Integration: session-status route", () => {
   });
 
   it("refuses an offer with no description, naming it (req 26)", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
+    await connectViewer();
 
     const res = await post({
       status: "Done.",
@@ -290,8 +289,7 @@ describe("Integration: session-status route", () => {
   });
 
   it("reports each offer's taken state so the agent can keep or replace it", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
+    await connectViewer();
 
     const first = await post({
       status: "Done.",
@@ -320,8 +318,7 @@ describe("Integration: session-status route", () => {
   });
 
   it("fetches the whole card, payloads included, where the per-turn block withholds them", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
+    await connectViewer();
 
     const bulky = Array.from({ length: 12 }, (_, i) => ({
       id: `big-${i}`,
@@ -357,8 +354,7 @@ describe("Integration: session-status route", () => {
   });
 
   it("is a read: it marks nothing fresh, bumps no writeSeq, and answers no update", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
+    await connectViewer();
 
     await post({ status: "Stored once." });
     const before = sessionManager.get(sessionId)!.sessionStatus!;
@@ -379,8 +375,7 @@ describe("Integration: session-status route", () => {
   });
 
   it("reports a sent offer as sent, so a replacement keeps its provenance", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
+    await connectViewer();
 
     await post({
       status: "One offer.",

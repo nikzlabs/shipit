@@ -17,6 +17,7 @@ import {
   createTestCredentialStore,
   createTestDatabaseManager,
   createTestSession,
+  answeredTurn,
 } from "./test-helpers.js";
 import type { DatabaseManager } from "../../shared/database.js";
 import type { CredentialStore } from "../credential-store.js";
@@ -349,34 +350,16 @@ describe("Integration: propose-repo-session route", () => {
 
   // docs/303 req 11, through the WebSocket send path (`agent-execution.ts`).
   describe("telling the proposing agent", () => {
-    /** Send a user turn, let the agent answer it, and return the prompt it was given. */
-    async function answeredTurn(text: string): Promise<string> {
-      const before = agents.length;
-      client.send({ type: "send_message", text });
-      const deadline = Date.now() + 5000;
-      for (;;) {
-        const agent = agents[before];
-        if (agent?.runCalled) {
-          agent.emit("event", { type: "result", subtype: "success", session_id: "agent-sid" });
-          agent.emit("done", 0);
-          await new Promise((r) => setTimeout(r, 50));
-          return agent.lastPrompt;
-        }
-        if (Date.now() > deadline) throw new Error(`no agent ran for ${JSON.stringify(text)}`);
-        await new Promise((r) => setTimeout(r, 25));
-      }
-    }
-
     it("tells the next turn that the user declined, once", async () => {
       const { cardId } = (await propose(validProposal)).json() as { cardId: string };
       await decline(cardId);
 
-      const first = await answeredTurn("What next?");
+      const first = await answeredTurn(client, agents, "What next?");
       expect(first).toContain("[ShipIt] Since your last turn, the user acted on a card you posted");
       expect(first).toContain(`acme/api "${validProposal.title}" — DECLINED by the user`);
       expect(first.endsWith("What next?")).toBe(true);
 
-      const second = await answeredTurn("And now?");
+      const second = await answeredTurn(client, agents, "And now?");
       expect(second).not.toContain("[ShipIt] Since your last turn");
     });
 
@@ -387,13 +370,13 @@ describe("Integration: propose-repo-session route", () => {
         startedSessionId: "ses_started",
       });
 
-      const prompt = await answeredTurn("Carry on");
+      const prompt = await answeredTurn(client, agents, "Carry on");
       expect(prompt).toContain("STARTED by the user, as session ses_started");
     });
 
     it("says nothing about a card the user has not acted on", async () => {
       await propose(validProposal);
-      const prompt = await answeredTurn("Carry on");
+      const prompt = await answeredTurn(client, agents, "Carry on");
       expect(prompt).not.toContain("[ShipIt] Since your last turn");
     });
   });

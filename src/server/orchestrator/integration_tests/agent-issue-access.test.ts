@@ -15,16 +15,10 @@ import {
   StubGitHubAuthManager,
   FakeClaudeProcess,
   createTestDatabaseManager,
+  jsonResponse,
 } from "./test-helpers.js";
 import type { DatabaseManager } from "../../shared/database.js";
 import { runShim, type ShimIO } from "../../session/agent-shim/shipit.js";
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 describe("Integration: agent issue access (docs/175)", () => {
   let app: FastifyInstance;

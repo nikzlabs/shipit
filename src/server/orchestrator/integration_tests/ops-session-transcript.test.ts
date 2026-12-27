@@ -67,6 +67,9 @@ describe("Integration: Ops session transcript (docs/326)", () => {
     return sessionId;
   }
 
+  const readTranscript = (caller: string, query: string) =>
+    app.inject({ method: "GET", url: `/api/sessions/${caller}/host-session-transcript?${query}` });
+
   function seedSubject(): void {
     sessionManager.track(SUBJECT, "Merge watch investigation");
     chatHistoryManager.append(SUBJECT, { role: "user", text: "USER-TEXT-MARKER tell me when the PR merges" });
@@ -112,10 +115,7 @@ describe("Integration: Ops session transcript (docs/326)", () => {
     const ops = await createSession("ops");
     seedSubject();
 
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ops}/host-session-transcript?target=7bc72326`,
-    });
+    const res = await readTranscript(ops, "target=7bc72326");
 
     expect(res.statusCode).toBe(200);
     const body = res.json() as Body;
@@ -133,10 +133,7 @@ describe("Integration: Ops session transcript (docs/326)", () => {
     const ops = await createSession("ops");
     seedSubject();
 
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ops}/host-session-transcript?target=${SUBJECT}&full=true`,
-    });
+    const res = await readTranscript(ops, `target=${SUBJECT}&full=true`);
 
     expect(res.body).not.toContain(GITHUB_TOKEN);
     expect(res.body).toContain("GITHUB_TOKEN=[REDACTED]");
@@ -150,10 +147,7 @@ describe("Integration: Ops session transcript (docs/326)", () => {
     sessionManager.setDiskTier(SUBJECT, "evicted");
     sessionManager.archive(SUBJECT);
 
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ops}/host-session-transcript?target=${SUBJECT}`,
-    });
+    const res = await readTranscript(ops, `target=${SUBJECT}`);
 
     expect(res.statusCode).toBe(200);
     const body = res.json() as Body;
@@ -167,16 +161,10 @@ describe("Integration: Ops session transcript (docs/326)", () => {
     chatHistoryManager.saveMessages(SUBJECT, []);
     sessionManager.track("cccc1111-0000-0000-0000-000000000000", "Never used");
 
-    const removed = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ops}/host-session-transcript?target=${SUBJECT}`,
-    });
+    const removed = await readTranscript(ops, `target=${SUBJECT}`);
     expect(removed.json() as Body).toMatchObject({ stored: 0, entries: [], everStored: true });
 
-    const never = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ops}/host-session-transcript?target=cccc1111`,
-    });
+    const never = await readTranscript(ops, "target=cccc1111");
     expect(never.json() as Body).toMatchObject({ stored: 0, entries: [], everStored: false });
   });
 
@@ -184,10 +172,7 @@ describe("Integration: Ops session transcript (docs/326)", () => {
     const ops = await createSession("ops");
     seedSubject();
 
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ops}/host-session-transcript?target=${SUBJECT}&last=1&before=3`,
-    });
+    const res = await readTranscript(ops, `target=${SUBJECT}&last=1&before=3`);
 
     const body = res.json() as Body & { truncated: boolean; olderBefore: number };
     expect(body.entries.map((e) => e.position)).toEqual([2]);
@@ -202,10 +187,7 @@ describe("Integration: Ops session transcript (docs/326)", () => {
       // Given with no value: an error, not the default page.
       "last=", "before=", "since=", "until=",
     ]) {
-      const res = await app.inject({
-        method: "GET",
-        url: `/api/sessions/${ops}/host-session-transcript?target=${SUBJECT}&${query}`,
-      });
+      const res = await readTranscript(ops, `target=${SUBJECT}&${query}`);
       expect(res.statusCode, query).toBe(400);
     }
   });
@@ -216,10 +198,7 @@ describe("Integration: Ops session transcript (docs/326)", () => {
     const broken = chatHistoryManager.append(SUBJECT, { role: "assistant", text: "x" });
     dbManager.db.prepare("UPDATE messages SET tool_use = ? WHERE id = ?").run(`${GITHUB_TOKEN} is not JSON`, broken);
 
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ops}/host-session-transcript?target=${SUBJECT}`,
-    });
+    const res = await readTranscript(ops, `target=${SUBJECT}`);
 
     expect(res.statusCode).toBe(200);
     expect(res.body).not.toContain(GITHUB_TOKEN);
@@ -230,10 +209,7 @@ describe("Integration: Ops session transcript (docs/326)", () => {
 
   it("404s a target that matches no session", async () => {
     const ops = await createSession("ops");
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ops}/host-session-transcript?target=deadbeef`,
-    });
+    const res = await readTranscript(ops, "target=deadbeef");
     expect(res.statusCode).toBe(404);
   });
 
@@ -243,10 +219,7 @@ describe("Integration: Ops session transcript (docs/326)", () => {
     chatHistoryManager.append(ordinary, { role: "user", text: "OWN-TEXT-MARKER" });
 
     for (const target of [SUBJECT, ordinary]) {
-      const res = await app.inject({
-        method: "GET",
-        url: `/api/sessions/${ordinary}/host-session-transcript?target=${target}`,
-      });
+      const res = await readTranscript(ordinary, `target=${target}`);
       expect(res.statusCode).toBe(403);
       expect((res.json() as { error: string }).error).toMatch(/only available in Ops sessions/);
       expect(res.body).not.toContain("USER-TEXT-MARKER");
@@ -256,10 +229,7 @@ describe("Integration: Ops session transcript (docs/326)", () => {
 
   it("returns 404 for a caller session that doesn't exist", async () => {
     seedSubject();
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/sessions/nope/host-session-transcript?target=${SUBJECT}`,
-    });
+    const res = await readTranscript("nope", `target=${SUBJECT}`);
     expect(res.statusCode).toBe(404);
   });
 

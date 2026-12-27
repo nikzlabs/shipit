@@ -19,6 +19,8 @@ import { killProcessTree } from "../../../shared/kill-child.js";
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "__fixtures__");
 
+const homes: string[] = [];
+
 // An inherited GROK_HOME could make these tests overwrite the parent CLI's auth.json.
 const ORIGINAL_GROK_HOME = process.env.GROK_HOME;
 beforeEach(() => {
@@ -27,6 +29,7 @@ beforeEach(() => {
 afterEach(() => {
   if (ORIGINAL_GROK_HOME === undefined) delete process.env.GROK_HOME;
   else process.env.GROK_HOME = ORIGINAL_GROK_HOME;
+  for (const home of homes.splice(0)) fs.rmSync(home, { recursive: true, force: true });
 });
 
 function capture(name: string): string[] {
@@ -66,6 +69,7 @@ function makeHarness(params?: Partial<AgentRunParams>): Harness {
   const child = new FakeChild();
   const events: AgentEvent[] = [];
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "grok-adapter-test-"));
+  homes.push(home);
   const captured: { args: string[]; env: Record<string, string> } = { args: [], env: {} };
   const adapter = new GrokAdapter({
     resolveHome: () => home,
@@ -85,11 +89,6 @@ function makeHarness(params?: Partial<AgentRunParams>): Harness {
 }
 
 describe("GrokAdapter — spawn shape", () => {
-  const homes: string[] = [];
-  afterEach(() => {
-    for (const h of homes.splice(0)) fs.rmSync(h, { recursive: true, force: true });
-  });
-
   it("trusts the workspace folder, so the repo's own project config is not skipped", () => {
     for (const params of [
       {},
@@ -98,7 +97,6 @@ describe("GrokAdapter — spawn shape", () => {
       { permissionMode: "guarded" as const },
     ]) {
       const h = makeHarness(params);
-      homes.push(h.home);
       expect(h.args, JSON.stringify(params)).toContain("--trust");
       h.child.close(0);
     }
@@ -106,7 +104,6 @@ describe("GrokAdapter — spawn shape", () => {
 
   it("passes the prompt as a FILE, never on argv", () => {
     const h = makeHarness({ prompt: "x".repeat(300_000) });
-    homes.push(h.home);
     expect(h.args).toContain("--prompt-file");
     expect(h.args.some((a) => a.includes("x".repeat(1000)))).toBe(false);
     const promptPath = h.args[h.args.indexOf("--prompt-file") + 1];
@@ -116,14 +113,12 @@ describe("GrokAdapter — spawn shape", () => {
 
   it("PRE-ASSIGNS a session id on a new conversation and resumes with -r", () => {
     const fresh = makeHarness();
-    homes.push(fresh.home);
     expect(fresh.args).toContain("-s");
     expect(fresh.args).not.toContain("-r");
     expect(fresh.args[fresh.args.indexOf("-s") + 1]).toMatch(/^[0-9a-f-]{36}$/);
     fresh.child.close(0);
 
     const resumed = makeHarness({ sessionId: "01a01473-26aa-7a21-ac7c-2ca7c9cb4944" });
-    homes.push(resumed.home);
     expect(resumed.args).toContain("-r");
     expect(resumed.args).not.toContain("-s");
     expect(resumed.args[resumed.args.indexOf("-r") + 1]).toBe("01a01473-26aa-7a21-ac7c-2ca7c9cb4944");
@@ -138,7 +133,6 @@ describe("GrokAdapter — spawn shape", () => {
     ];
     for (const [mode, expected] of cases) {
       const h = makeHarness(mode ? { permissionMode: mode } : {});
-      homes.push(h.home);
       for (const [i, token] of expected.entries()) {
         expect(h.args[h.args.indexOf(expected[0]) + i], `mode ${String(mode)}`).toBe(token);
       }
@@ -148,13 +142,11 @@ describe("GrokAdapter — spawn shape", () => {
 
   it("passes the reasoning level it is handed, and none when handed none", () => {
     const withEffort = makeHarness({ reasoningEffort: "xhigh" });
-    homes.push(withEffort.home);
     expect(withEffort.args).toContain("--reasoning-effort");
     expect(withEffort.args[withEffort.args.indexOf("--reasoning-effort") + 1]).toBe("xhigh");
     withEffort.child.close(0);
 
     const without = makeHarness({});
-    homes.push(without.home);
     expect(without.args).not.toContain("--reasoning-effort");
     expect(without.args).not.toContain("--effort");
     without.child.close(0);
@@ -178,7 +170,6 @@ describe("GrokAdapter — spawn shape", () => {
           credentialTarget: { kind: "env", name: "XAI_API_KEY" },
         },
       });
-      homes.push(h.home);
       expect(h.env.XAI_API_KEY).toBe("routed-right-account");
       expect(h.env.GROK_AUTH).toBeUndefined();
       expect(h.env.GROK_XAI_API_BASE_URL).toBe("https://api.x.ai/v1");
@@ -192,7 +183,6 @@ describe("GrokAdapter — spawn shape", () => {
 
   it("states every harness-compat toggle, leaving only Claude skills and rules on", () => {
     const h = makeHarness();
-    homes.push(h.home);
     expect(h.env.GROK_CLAUDE_SKILLS_ENABLED).toBe("1");
     expect(h.env.GROK_CLAUDE_RULES_ENABLED).toBe("1");
     for (const off of [
@@ -210,10 +200,28 @@ describe("GrokAdapter — spawn shape", () => {
 });
 
 describe("GrokAdapter — the captured tool tour (docs/272)", () => {
-  const homes: string[] = [];
-  afterEach(() => {
-    for (const h of homes.splice(0)) fs.rmSync(h, { recursive: true, force: true });
-  });
+  function replay(file: string): AgentEvent[] {
+    const h = makeHarness();
+    h.child.emitStdout(capture(file));
+    h.child.close(0);
+    return h.events;
+  }
+
+  interface ToolUse { type: string; id?: string; name?: string; input?: Record<string, unknown> }
+  function toolUses(events: AgentEvent[]): ToolUse[] {
+    return events
+      .filter((e) => e.type === "agent_assistant")
+      .flatMap((e) => (e as { content?: ToolUse[] }).content ?? [])
+      .filter((b) => b.type === "tool_use");
+  }
+
+  interface ToolResult { type: string; tool_use_id?: string; content?: string }
+  function toolResults(events: AgentEvent[]): ToolResult[] {
+    return events
+      .filter((e) => e.type === "agent_tool_result")
+      .flatMap((e) => (e as { content?: ToolResult[] }).content ?? [])
+      .filter((b) => b.type === "tool_result");
+  }
 
   for (const [label, file, model, sessionId] of [
     ["grok-4.6", "tool-tour-grok-4.6.ndjson", "grok-4.6", "01a01473-26aa-7a21-ac7c-2ca7c9cb4944"],
@@ -221,12 +229,8 @@ describe("GrokAdapter — the captured tool tour (docs/272)", () => {
   ] as const) {
     describe(label, () => {
       it("converts the whole stream into the normalized event union", () => {
-        const h = makeHarness();
-        homes.push(h.home);
-        h.child.emitStdout(capture(file));
-        h.child.close(0);
-
-        const kinds = h.events.map((e) => e.type);
+        const events = replay(file);
+        const kinds = events.map((e) => e.type);
         expect(kinds.filter((k) => k === "agent_init")).toHaveLength(1);
         expect(kinds.filter((k) => k === "agent_result")).toHaveLength(1);
         expect(kinds.filter((k) => k === "agent_assistant").length).toBeGreaterThan(0);
@@ -237,12 +241,8 @@ describe("GrokAdapter — the captured tool tour (docs/272)", () => {
       });
 
       it("lists every call once, summing exactly to the result's totals (docs/329-tiered-model-pricing)", () => {
-        const h = makeHarness();
-        homes.push(h.home);
-        h.child.emitStdout(capture(file));
-        h.child.close(0);
-
-        const result = h.events.find((e) => e.type === "agent_result");
+        const events = replay(file);
+        const result = events.find((e) => e.type === "agent_result");
         if (result?.type !== "agent_result") throw new Error("no result");
         const calls = capture(file).filter((l) => JSON.parse(l).type === "assistant").length;
         const requests = result.requests ?? [];
@@ -260,7 +260,6 @@ describe("GrokAdapter — the captured tool tour (docs/272)", () => {
         try {
           vi.mocked(killProcessTree).mockClear();
           const h = makeHarness();
-          homes.push(h.home);
           h.child.emitStdout(capture(file));
           expect(vi.mocked(killProcessTree)).not.toHaveBeenCalled();
 
@@ -278,7 +277,6 @@ describe("GrokAdapter — the captured tool tour (docs/272)", () => {
 
       it("carries the init handshake's model, session and tool list", () => {
         const h = makeHarness();
-        homes.push(h.home);
         h.child.emitStdout(capture(file));
         const init = h.events.find((e) => e.type === "agent_init");
         expect(init).toMatchObject({ agentId: "grok", model });
@@ -288,16 +286,8 @@ describe("GrokAdapter — the captured tool tour (docs/272)", () => {
       });
 
       it("surfaces every tool call the tour drove, under the TRANSCRIPT vocabulary", () => {
-        const h = makeHarness();
-        homes.push(h.home);
-        h.child.emitStdout(capture(file));
-        h.child.close(0);
-
-        const toolNames = h.events
-          .filter((e) => e.type === "agent_assistant")
-          .flatMap((e) => (e as { content?: { type: string; name?: string }[] }).content ?? [])
-          .filter((b) => b.type === "tool_use")
-          .map((b) => b.name);
+        const events = replay(file);
+        const toolNames = toolUses(events).map((b) => b.name);
         for (const expected of ["TodoWrite", "Read", "Bash", "Grep", "Edit", "Write"]) {
           expect(toolNames, `${label} tour drove ${expected}`).toContain(expected);
         }
@@ -307,15 +297,8 @@ describe("GrokAdapter — the captured tool tour (docs/272)", () => {
       });
 
       it("renames the divergent input keys so the summary and diff registries read them", () => {
-        const h = makeHarness();
-        homes.push(h.home);
-        h.child.emitStdout(capture(file));
-        h.child.close(0);
-
-        const calls = h.events
-          .filter((e) => e.type === "agent_assistant")
-          .flatMap((e) => (e as { content?: { type: string; name?: string; input?: Record<string, unknown> }[] }).content ?? [])
-          .filter((b) => b.type === "tool_use");
+        const events = replay(file);
+        const calls = toolUses(events);
         const read = calls.find((c) => c.name === "Read");
         expect(read?.input?.file_path).toBeTruthy();
         expect(read?.input?.target_file).toBeUndefined();
@@ -328,59 +311,27 @@ describe("GrokAdapter — the captured tool tour (docs/272)", () => {
       });
 
       it("pairs every tool_use with a tool_result carrying the same id", () => {
-        const h = makeHarness();
-        homes.push(h.home);
-        h.child.emitStdout(capture(file));
-        h.child.close(0);
-
-        const callIds = new Set(
-          h.events
-            .filter((e) => e.type === "agent_assistant")
-            .flatMap((e) => (e as { content?: { type: string; id?: string }[] }).content ?? [])
-            .filter((b) => b.type === "tool_use")
-            .map((b) => b.id),
-        );
-        const resultIds = new Set(
-          h.events
-            .filter((e) => e.type === "agent_tool_result")
-            .flatMap((e) => (e as { content?: { type: string; tool_use_id?: string }[] }).content ?? [])
-            .filter((b) => b.type === "tool_result")
-            .map((b) => b.tool_use_id),
-        );
+        const events = replay(file);
+        const callIds = new Set(toolUses(events).map((b) => b.id));
+        const resultIds = new Set(toolResults(events).map((b) => b.tool_use_id));
         for (const id of callIds) expect(resultIds, `no result for ${String(id)}`).toContain(id);
       });
 
       it("unwraps the spawn_subagent result so the persisted body is the report, not the envelope", () => {
-        const h = makeHarness();
-        homes.push(h.home);
-        h.child.emitStdout(capture(file));
-        h.child.close(0);
-
-        const spawnId = h.events
-          .filter((e) => e.type === "agent_assistant")
-          .flatMap((e) => (e as { content?: { type: string; name?: string; id?: string }[] }).content ?? [])
-          .find((b) => b.type === "tool_use" && b.name === "Agent")?.id;
+        const events = replay(file);
+        const spawnId = toolUses(events).find((b) => b.name === "Agent")?.id;
         expect(spawnId, `${label} tour drove a subagent`).toBeTruthy();
-        const result = h.events
-          .filter((e) => e.type === "agent_tool_result")
-          .flatMap((e) => (e as { content?: { type: string; tool_use_id?: string; content?: string }[] }).content ?? [])
-          .find((b) => b.type === "tool_result" && b.tool_use_id === spawnId);
+        const result = toolResults(events).find((b) => b.tool_use_id === spawnId);
         expect(result?.content?.startsWith("{")).toBe(false);
-        const todoResult = h.events
-          .filter((e) => e.type === "agent_tool_result")
-          .flatMap((e) => (e as { content?: { type: string; tool_use_id?: string; content?: string }[] }).content ?? [])
-          .find((b) => b.type === "tool_result" && b.tool_use_id !== spawnId && b.content?.includes("TodosUpdated"));
+        const todoResult = toolResults(events)
+          .find((b) => b.tool_use_id !== spawnId && b.content?.includes("TodosUpdated"));
         expect(todoResult?.content?.startsWith("{")).toBe(true);
       });
 
       it("reports DISJOINT token figures and the CLI's own cost", () => {
-        const h = makeHarness();
-        homes.push(h.home);
+        const events = replay(file);
         const lines = capture(file);
-        h.child.emitStdout(lines);
-        h.child.close(0);
-
-        const result = h.events.find((e) => e.type === "agent_result") as {
+        const result = events.find((e) => e.type === "agent_result") as {
           status: string;
           tokens?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
           cost?: { totalUsd: number };
@@ -409,14 +360,8 @@ describe("GrokAdapter — the captured tool tour (docs/272)", () => {
 });
 
 describe("GrokAdapter — the paths a capture cannot show", () => {
-  const homes: string[] = [];
-  afterEach(() => {
-    for (const h of homes.splice(0)) fs.rmSync(h, { recursive: true, force: true });
-  });
-
   it("synthesizes a failed result when the stream is truncated by a crash", () => {
     const h = makeHarness();
-    homes.push(h.home);
     h.child.emitStdout(capture("tool-tour-grok-4.6.ndjson").slice(0, 5));
     h.child.close(1);
 
@@ -427,7 +372,6 @@ describe("GrokAdapter — the paths a capture cannot show", () => {
 
   it("stays SILENT when a signal killed the process mid-turn", () => {
     const h = makeHarness();
-    homes.push(h.home);
     h.child.emitStdout(capture("tool-tour-grok-4.6.ndjson").slice(0, 5));
     h.child.close(null);
     expect(h.events.filter((e) => e.type === "agent_result")).toHaveLength(0);
@@ -435,14 +379,12 @@ describe("GrokAdapter — the paths a capture cannot show", () => {
 
   it("emits no result for a silent exit 0, leaving the abnormal-exit path to own it", () => {
     const h = makeHarness();
-    homes.push(h.home);
     h.child.close(0);
     expect(h.events.filter((e) => e.type === "agent_result")).toHaveLength(0);
   });
 
   it("does not emit a second result when the CLI exits after one", () => {
     const h = makeHarness();
-    homes.push(h.home);
     h.child.emitStdout(capture("tool-tour-grok-4.6.ndjson"));
     h.child.close(0);
     expect(h.events.filter((e) => e.type === "agent_result")).toHaveLength(1);
@@ -450,7 +392,6 @@ describe("GrokAdapter — the paths a capture cannot show", () => {
 
   it("tolerates interleaved non-JSON output without losing the turn", () => {
     const h = makeHarness();
-    homes.push(h.home);
     const lines = capture("tool-tour-grok-4.6.ndjson");
     h.child.emitStdout([
       "warning: something the CLI decided to print",
@@ -463,7 +404,6 @@ describe("GrokAdapter — the paths a capture cannot show", () => {
 
   it("refuses a second concurrent turn rather than running two CLIs", () => {
     const h = makeHarness();
-    homes.push(h.home);
     const errors: Error[] = [];
     h.adapter.on("error", (e) => errors.push(e));
     h.adapter.run({ prompt: "again", cwd: "/workspace" });
@@ -475,11 +415,6 @@ describe("GrokAdapter — the paths a capture cannot show", () => {
 
 // The 429 fixture is CLI 1.0.1 output from a local HTTP recorder, 2026-08-23.
 describe("GrokAdapter — an errored terminal event (planning#453)", () => {
-  const homes: string[] = [];
-  afterEach(() => {
-    for (const h of homes.splice(0)) fs.rmSync(h, { recursive: true, force: true });
-  });
-
   function capturedRefusal(): string {
     const line = capture("rate-limited-429-grok-4.5.ndjson")
       .map((l) => JSON.parse(l) as { type: string; errors?: string[] })
@@ -489,7 +424,6 @@ describe("GrokAdapter — an errored terminal event (planning#453)", () => {
 
   it("reports the provider's own refusal, not a placeholder naming the subtype", () => {
     const h = makeHarness();
-    homes.push(h.home);
     h.child.emitStdout(capture("rate-limited-429-grok-4.5.ndjson"));
     h.child.close(1);
 
@@ -506,7 +440,6 @@ describe("GrokAdapter — an errored terminal event (planning#453)", () => {
 
   it("keeps a SUCCESS reading its text off `result`, which is where success puts it", () => {
     const h = makeHarness();
-    homes.push(h.home);
     h.child.emitStdout(capture("tool-tour-grok-4.6.ndjson"));
     h.child.close(0);
     const result = h.events.find((e) => e.type === "agent_result") as { status: string; error?: string };
@@ -516,7 +449,6 @@ describe("GrokAdapter — an errored terminal event (planning#453)", () => {
 
   it("forwards a fatal `error` event's message instead of naming the exit code", () => {
     const h = makeHarness();
-    homes.push(h.home);
     h.child.emitStdout([JSON.stringify({ type: "error", message: "usage limit reached" })]);
     h.child.close(1);
     const result = h.events.find((e) => e.type === "agent_result") as { status: string; error?: string };
@@ -526,7 +458,6 @@ describe("GrokAdapter — an errored terminal event (planning#453)", () => {
 
   it("keeps a character that two chunks of stdout or stderr hold", () => {
     const h = makeHarness();
-    homes.push(h.home);
     const logs: string[] = [];
     h.adapter.on("log", (_source, text) => logs.push(text));
     for (const byte of Buffer.from(`${JSON.stringify({ type: "error", message: "límite 日本 🎉" })}\n`)) {
@@ -540,7 +471,6 @@ describe("GrokAdapter — an errored terminal event (planning#453)", () => {
 
   it("reports a non-zero exit code when a signal killed the CLI", () => {
     const h = makeHarness();
-    homes.push(h.home);
     const done: number[] = [];
     h.adapter.on("done", (code) => done.push(code));
     h.child.emit("close", null, "SIGKILL");
@@ -549,7 +479,6 @@ describe("GrokAdapter — an errored terminal event (planning#453)", () => {
 
   it("still names the exit code when the CLI died without saying anything", () => {
     const h = makeHarness();
-    homes.push(h.home);
     h.child.emitStdout(capture("tool-tour-grok-4.6.ndjson").slice(0, 5));
     h.child.close(1);
     const result = h.events.find((e) => e.type === "agent_result") as { error?: string };
@@ -1066,14 +995,8 @@ describe("GrokAdapter — the per-spawn config root", () => {
 
 // CLI 1.0.1 captured this fixture from a manual /compact, but reported trigger="auto".
 describe("GrokAdapter — compaction (docs/276)", () => {
-  const homes: string[] = [];
-  afterEach(() => {
-    for (const h of homes.splice(0)) fs.rmSync(h, { recursive: true, force: true });
-  });
-
   it("needs no special argv — `/compact` rides the prompt file", () => {
     const h = makeHarness({ prompt: "/compact", sessionId: "01a01f5d-b222-72c1-ba3d-a00426df1c32", compact: true });
-    homes.push(h.home);
     expect(h.args).toContain("--prompt-file");
     const promptPath = h.args[h.args.indexOf("--prompt-file") + 1];
     expect(fs.readFileSync(promptPath, "utf8")).toBe("/compact");
@@ -1083,14 +1006,12 @@ describe("GrokAdapter — compaction (docs/276)", () => {
 
   it("announces the compaction up front, because Grok emits no progress event", () => {
     const h = makeHarness({ prompt: "/compact", sessionId: "s-1", compact: true });
-    homes.push(h.home);
     expect(h.events).toContainEqual({ type: "agent_compaction_started", trigger: "manual" });
     h.child.close(0);
   });
 
   it("maps compact_boundary to agent_compacted, labeling MANUAL by correlation", () => {
     const h = makeHarness({ prompt: "/compact", sessionId: "s-1", compact: true });
-    homes.push(h.home);
     h.child.emitStdout(capture("compact-boundary-grok-4.20.ndjson"));
     h.child.close(0);
 
@@ -1107,7 +1028,6 @@ describe("GrokAdapter — compaction (docs/276)", () => {
 
   it("labels an UNSOLICITED mid-turn compaction as auto", () => {
     const h = makeHarness({ prompt: "do the tour", sessionId: "s-1" });
-    homes.push(h.home);
     h.child.emitStdout(capture("compact-boundary-grok-4.20.ndjson"));
     h.child.close(0);
 
@@ -1119,7 +1039,6 @@ describe("GrokAdapter — compaction (docs/276)", () => {
 
   it("still emits agent_init from the same stream — the boundary is not swallowing it", () => {
     const h = makeHarness({ prompt: "/compact", sessionId: "s-1", compact: true });
-    homes.push(h.home);
     h.child.emitStdout(capture("compact-boundary-grok-4.20.ndjson"));
     h.child.close(0);
     expect(h.events.filter((e) => e.type === "agent_init")).toHaveLength(1);
@@ -1153,23 +1072,19 @@ describe("GrokAdapter — the contract it declines", () => {
 
 // docs/298 — goal state lives in the CLI; ShipIt reads it with zero-cost control spawns.
 describe("GrokAdapter — goals", () => {
-  const homes: string[] = [];
-  afterEach(() => {
-    for (const h of homes.splice(0)) fs.rmSync(h, { recursive: true, force: true });
-  });
-
   const CONTROL_PROMPTS = new Set(["/goal status", "/goal pause", "/goal clear"]);
 
-  function resultLine(text: string): string {
-    return JSON.stringify({ type: "result", subtype: "success", is_error: false, result: text });
+  function resultLine(text: string, sessionId?: string): string {
+    return JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: sessionId, result: text });
   }
 
   /**
    * Answers control spawns from a queue and hands back the turn's own child, which
    * a test drives. The two are told apart by the prompt: a control spawn sends one
    * of the CLI's local goal commands, a turn sends the user's text.
+   * With `scoped: false` the adapter gets no home resolver, so an inherited one applies.
    */
-  function goalHarness(answers: string[]) {
+  function goalHarness(answers: string[], { scoped = true } = {}) {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "grok-goal-test-"));
     homes.push(home);
     const controlArgs: string[][] = [];
@@ -1177,7 +1092,7 @@ describe("GrokAdapter — goals", () => {
     const controlEnvs: Record<string, string>[] = [];
     const turnChildren: FakeChild[] = [];
     const adapter = new GrokAdapter({
-      resolveHome: () => home,
+      ...(scoped ? { resolveHome: () => home } : {}),
       spawnFn: (_cmd, args, opts) => {
         const prompt = fs.readFileSync(args[args.indexOf("--prompt-file") + 1], "utf8");
         const child = new FakeChild();
@@ -1240,9 +1155,7 @@ describe("GrokAdapter — goals", () => {
     homes.push(turnHome);
     const done = new Promise<void>((resolve) => g.adapter.on("done", () => { resolve(); }));
     g.adapter.run({ prompt: "/goal ship it", cwd: "/workspace", sessionId: "thread-9", homeDir: turnHome });
-    g.turnChildren[0].emitStdout([JSON.stringify({
-      type: "result", subtype: "success", is_error: false, session_id: "thread-9", result: "done",
-    })]);
+    g.turnChildren[0].emitStdout([resultLine("done", "thread-9")]);
     g.turnChildren[0].close(0);
     await done;
     expect(g.controlEnvs[1].GROK_HOME).toBe(path.join(turnHome, ".grok"));
@@ -1252,38 +1165,18 @@ describe("GrokAdapter — goals", () => {
     const inherited = fs.mkdtempSync(path.join(os.tmpdir(), "grok-goal-inherited-"));
     homes.push(inherited);
     process.env.GROK_HOME = inherited;
-    const controlEnvs: Record<string, string>[] = [];
-    let turnChild: FakeChild | undefined;
-    const adapter = new GrokAdapter({
-      spawnFn: (_cmd, args, opts) => {
-        const prompt = fs.readFileSync(args[args.indexOf("--prompt-file") + 1], "utf8");
-        const child = new FakeChild();
-        if (!CONTROL_PROMPTS.has(prompt)) {
-          turnChild = child;
-          return child as unknown as ChildProcess;
-        }
-        controlEnvs.push((opts.env ?? {}) as Record<string, string>);
-        queueMicrotask(() => {
-          child.emitStdout([resultLine(REPORT)]);
-          child.close(0);
-        });
-        return child as unknown as ChildProcess;
-      },
-    });
-    const done = new Promise<void>((resolve) => adapter.on("done", () => { resolve(); }));
-    adapter.run({ prompt: "/goal ship it", cwd: "/workspace", sessionId: "thread-9" });
-    turnChild?.emitStdout([JSON.stringify({
-      type: "result", subtype: "success", is_error: false, session_id: "thread-9", result: "done",
-    })]);
-    turnChild?.close(0);
+    const g = goalHarness([REPORT], { scoped: false });
+    const done = new Promise<void>((resolve) => g.adapter.on("done", () => { resolve(); }));
+    g.adapter.run({ prompt: "/goal ship it", cwd: "/workspace", sessionId: "thread-9" });
+    g.turnChildren[0].emitStdout([resultLine("done", "thread-9")]);
+    g.turnChildren[0].close(0);
     await done;
-    expect(controlEnvs.map((env) => env.GROK_HOME)).toEqual([inherited]);
+    expect(g.controlEnvs.map((env) => env.GROK_HOME)).toEqual([inherited]);
   });
 
   // Two processes on one session write the same goal files; a mid-turn read was measured doing it.
   it("refuses a goal command while a turn is running", async () => {
     const h = makeHarness();
-    homes.push(h.home);
     await expect(h.adapter.goalCommand("thread-1", { action: "get" })).rejects.toThrow(/turn is running/);
     h.child.close(0);
   });
@@ -1299,9 +1192,7 @@ describe("GrokAdapter — goals", () => {
     });
     const done = new Promise<void>((resolve) => g.adapter.on("done", () => { order.push("done"); resolve(); }));
     g.adapter.run({ prompt: "/goal ship it", cwd: "/workspace", sessionId: "thread-9" });
-    g.turnChildren[0].emitStdout([JSON.stringify({
-      type: "result", subtype: "success", is_error: false, session_id: "thread-9", result: "done",
-    })]);
+    g.turnChildren[0].emitStdout([resultLine("done", "thread-9")]);
     expect(order).toEqual([]);
     g.turnChildren[0].close(0);
     await done;
@@ -1326,9 +1217,7 @@ describe("GrokAdapter — goals", () => {
       const done = new Promise<void>((resolve) => adapter.on("done", () => { order.push("done"); resolve(); }));
       adapter.run({ prompt: "/goal ship it", cwd: "/workspace", sessionId: "thread-9" });
       const turnChild = (adapter as unknown as { proc: FakeChild }).proc;
-      turnChild.emitStdout([JSON.stringify({
-        type: "result", subtype: "success", is_error: false, session_id: "thread-9", result: "done",
-      })]);
+      turnChild.emitStdout([resultLine("done", "thread-9")]);
       turnChild.close(0);
       expect(order).toEqual([]);
 
@@ -1345,9 +1234,7 @@ describe("GrokAdapter — goals", () => {
     const order: string[] = [];
     g.adapter.on("event", (e) => { if (e.type === "agent_result") order.push("result"); });
     g.adapter.run({ prompt: "fix the build", cwd: "/workspace", sessionId: "thread-9" });
-    g.turnChildren[0].emitStdout([JSON.stringify({
-      type: "result", subtype: "success", is_error: false, session_id: "thread-9", result: "done",
-    })]);
+    g.turnChildren[0].emitStdout([resultLine("done", "thread-9")]);
     expect(order).toEqual(["result"]);
   });
 
@@ -1421,14 +1308,8 @@ describe("GrokAdapter — goals", () => {
  * required, and the allowlisted name must be a tool grok actually has.
  */
 describe("GrokAdapter — tools off", () => {
-  const homes: string[] = [];
-  afterEach(() => {
-    for (const h of homes.splice(0)) fs.rmSync(h, { recursive: true, force: true });
-  });
-
   it("pairs a real allowlist entry with a denylist that removes it", () => {
     const h = makeHarness({ toolsOff: true });
-    homes.push(h.home);
     expect(h.args[h.args.indexOf("--tools") + 1]).toBe("read_file");
     expect(h.args[h.args.indexOf("--disallowed-tools") + 1])
       .toBe("read_file,search_tool,use_tool,Agent");
@@ -1437,7 +1318,6 @@ describe("GrokAdapter — tools off", () => {
 
   it("leaves an ordinary turn's tools alone", () => {
     const h = makeHarness();
-    homes.push(h.home);
     expect(h.args).not.toContain("--tools");
     expect(h.args).not.toContain("--disallowed-tools");
     h.child.close(0);

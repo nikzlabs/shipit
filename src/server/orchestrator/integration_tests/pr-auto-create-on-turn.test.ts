@@ -134,6 +134,16 @@ async function setupPrimedSession(): Promise<{ sessionId: string; sessionDir: st
   return { sessionId, sessionDir };
 }
 
+async function runTurn(sessionId: string, text: string, reply?: string): Promise<void> {
+  client.send({ type: "send_message", text, sessionId });
+  const prev = latestClaude;
+  const claude = await waitForClaude(() => latestClaude, prev);
+  if (reply) {
+    claude.emit("event", { type: "assistant", message: { content: [{ type: "text", text: reply }] } });
+  }
+  claude.finish("agent-session-1");
+}
+
 describe("auto-create PR after meaningful turn", () => {
   it(
     "auto-creates a PR on a non-new (resumed) session when files change",
@@ -144,15 +154,7 @@ describe("auto-create PR after meaningful turn", () => {
       const { sessionId, sessionDir } = await setupPrimedSession();
 
       fs.writeFileSync(path.join(sessionDir, "feature.ts"), "export const x = 1;\n");
-      client.send({ type: "send_message", text: "make a feature", sessionId });
-
-      const prev = latestClaude;
-      const claude2 = await waitForClaude(() => latestClaude, prev);
-      claude2.emit("event", {
-        type: "assistant",
-        message: { content: [{ type: "text", text: "Added a feature" }] },
-      });
-      claude2.finish("agent-session-1");
+      await runTurn(sessionId, "make a feature", "Added a feature");
 
       const openEvent = (await client.receiveType(
         "pr_lifecycle_update",
@@ -203,14 +205,7 @@ describe("auto-create PR after meaningful turn", () => {
       reArmProgressed = true;
 
       fs.writeFileSync(path.join(sessionDir, "next.ts"), "export const y = 2;\n");
-      client.send({ type: "send_message", text: "more work", sessionId });
-      const prev = latestClaude;
-      const claude2 = await waitForClaude(() => latestClaude, prev);
-      claude2.emit("event", {
-        type: "assistant",
-        message: { content: [{ type: "text", text: "did more" }] },
-      });
-      claude2.finish("agent-session-1");
+      await runTurn(sessionId, "more work", "did more");
 
       let evt = (await client.receiveType("pr_lifecycle_update", 5000)) as WsServerMessage & {
         phase: string;
@@ -239,14 +234,7 @@ describe("auto-create PR after meaningful turn", () => {
       const { sessionId, sessionDir } = await setupPrimedSession();
 
       fs.writeFileSync(path.join(sessionDir, "feature.ts"), "x");
-      client.send({ type: "send_message", text: "make a feature", sessionId });
-      const prev = latestClaude;
-      const claude2 = await waitForClaude(() => latestClaude, prev);
-      claude2.emit("event", {
-        type: "assistant",
-        message: { content: [{ type: "text", text: "did it" }] },
-      });
-      claude2.finish("agent-session-1");
+      await runTurn(sessionId, "make a feature", "did it");
 
       // A quiet period alone can end before the PR flow starts.
       const messages = await client.collectUntil(
@@ -269,14 +257,7 @@ describe("auto-create PR after meaningful turn", () => {
       credentialStore.setAutoCreatePr(true);
       const { sessionId } = await setupPrimedSession();
 
-      client.send({ type: "send_message", text: "tell me a joke", sessionId });
-      const prev = latestClaude;
-      const claude2 = await waitForClaude(() => latestClaude, prev);
-      claude2.emit("event", {
-        type: "assistant",
-        message: { content: [{ type: "text", text: "haha" }] },
-      });
-      claude2.finish("agent-session-1");
+      await runTurn(sessionId, "tell me a joke", "haha");
 
       const messages = await client.drain({ quietMs: 250 });
       const phases = messages
@@ -308,10 +289,7 @@ describe("auto-create PR after meaningful turn", () => {
       const { sessionId, sessionDir } = await setupPrimedSession();
 
       fs.writeFileSync(path.join(sessionDir, "feature.ts"), "x");
-      client.send({ type: "send_message", text: "make a feature", sessionId });
-      const prev = latestClaude;
-      const claude2 = await waitForClaude(() => latestClaude, prev);
-      claude2.finish("agent-session-1");
+      await runTurn(sessionId, "make a feature");
 
       const messages = await client.drain({ quietMs: 250 });
       const phases = messages

@@ -20,7 +20,20 @@ export type CiDisplay =
   | { kind: "success"; total: number }
   | { kind: "failure"; passed: number; failed: number; total: number };
 
+/** What the CI surfaces show: GitHub's checks plus the workflows that did not start. */
 export function deriveCiDisplay(checks: Checks, now: number = Date.now()): CiDisplay {
+  const notStarted = checks?.startupFailures?.length ?? 0;
+  if (!checks || notStarted === 0) return deriveCheckRunDisplay(checks, now);
+  return {
+    kind: "failure",
+    passed: checks.passed,
+    failed: checks.failed + notStarted,
+    total: checks.total + notStarted,
+  };
+}
+
+/** GitHub's checks alone, for the merge and Fix CI controls: a workflow that did not start gates no merge and has no log. */
+export function deriveCheckRunDisplay(checks: Checks, now: number = Date.now()): CiDisplay {
   if (!checks) return { kind: "unknown" };
 
   switch (checks.state) {
@@ -49,7 +62,22 @@ export function deriveCiDisplay(checks: Checks, now: number = Date.now()): CiDis
   }
 }
 
+/** The workflows that did not start come first, so that a capped list keeps them. */
+export function listCiFailures(checks: Checks): { name: string; summary: string }[] {
+  return [...(checks?.startupFailures ?? []), ...(checks?.failedChecks ?? [])];
+}
+
 export function useCiDisplay(checks: Checks): CiDisplay {
+  useGraceExpiry(checks);
+  return deriveCiDisplay(checks);
+}
+
+export function useCheckRunDisplay(checks: Checks): CiDisplay {
+  useGraceExpiry(checks);
+  return deriveCheckRunDisplay(checks);
+}
+
+function useGraceExpiry(checks: Checks): void {
   const [, forceRender] = useState(0);
   const graceUntil = checks?.state === "pending" && checks.total === 0
     ? checks.graceUntil
@@ -63,6 +91,4 @@ export function useCiDisplay(checks: Checks): CiDisplay {
     const timer = setTimeout(() => { forceRender((n) => n + 1); }, delay + 100);
     return () => { clearTimeout(timer); };
   }, [graceUntil]);
-
-  return deriveCiDisplay(checks);
 }

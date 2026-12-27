@@ -1,9 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { EventEmitter } from "node:events";
 import { access, mkdtemp, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { AgentProcess, AgentProcessEvents, AgentId, AgentRunParams } from "../../shared/types.js";
 import type {
   WsServerMessage,
   WsPresentContentMessage,
@@ -13,27 +11,14 @@ import { SessionWorker } from "../../session/session-worker.js";
 import { ContainerSessionRunner } from "../container-session-runner.js";
 import { DatabaseManager } from "../../shared/database.js";
 import { PresentStore } from "../present-store.js";
+import { FakeWorkerAgent, waitFor } from "./container-test-helpers.js";
 
-class FakeWorkerAgent extends EventEmitter<AgentProcessEvents> implements AgentProcess {
-  readonly agentId: AgentId = "claude";
-  readonly isStreaming = false;
-  run(_params: AgentRunParams): void {}
-  writeStdin(_data: string): void {}
-  sendUserMessage(_text: string): void {}
-  interrupt(): void {}
-  kill(): void {}
-  writeMcpConfig(): { mcpConfigPath?: string; runtimeEnv?: Record<string, string>; cleanup?: () => void } {
-    return {};
-  }
-}
-
-async function waitFor(fn: () => boolean, timeoutMs = 3000, label = "condition"): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fn()) return;
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  throw new Error(`waitFor(${label}) timed out after ${timeoutMs}ms`);
+function postPresent(workerUrl: string, action: "submit" | "remove", body: Record<string, unknown>): Promise<Response> {
+  return fetch(`${workerUrl}/agent-ops/present/${action}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
 }
 
 async function fetchRaw(workerUrl: string, presentId: string): Promise<{ content: string; mimeType: string }> {
@@ -48,14 +33,10 @@ async function submitPresent(
 ): Promise<{ presentId: string; status: string; filePath: string }> {
   const filePath = body.file ?? path.join(tmpDir, `artifact-${fileCounter++}.${body.mimeType === "text/plain" ? "txt" : "html"}`);
   await writeFile(filePath, body.content, "utf8");
-  const res = await fetch(`${workerUrl}/agent-ops/present/submit`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      file: filePath,
-      ...(body.mimeType !== undefined ? { mimeType: body.mimeType } : {}),
-      ...(body.title !== undefined ? { title: body.title } : {}),
-    }),
+  const res = await postPresent(workerUrl, "submit", {
+    file: filePath,
+    ...(body.mimeType !== undefined ? { mimeType: body.mimeType } : {}),
+    ...(body.title !== undefined ? { title: body.title } : {}),
   });
   expect(res.ok).toBe(true);
   const json = (await res.json()) as { presentId: string; status: string };
@@ -151,11 +132,7 @@ describe("Integration: present tool pipeline (worker → SSE → runner WS)", ()
     const outsidePath = path.join(outsideDir, "throwaway.html");
     await writeFile(outsidePath, "<p>throwaway</p>", "utf8");
     try {
-      const res = await fetch(`${workerUrl}/agent-ops/present/submit`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ file: outsidePath, mimeType: "text/html" }),
-      });
+      const res = await postPresent(workerUrl, "submit", { file: outsidePath, mimeType: "text/html" });
       expect(res.ok).toBe(true);
       const { presentId } = (await res.json()) as { presentId: string };
 
@@ -180,11 +157,7 @@ describe("Integration: present tool pipeline (worker → SSE → runner WS)", ()
   });
 
   it("rejects a submit whose file does not exist", async () => {
-    const res = await fetch(`${workerUrl}/agent-ops/present/submit`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ file: path.join(tmpDir, "does-not-exist.html") }),
-    });
+    const res = await postPresent(workerUrl, "submit", { file: path.join(tmpDir, "does-not-exist.html") });
     expect(res.status).toBe(400);
     const body = (await res.json()) as { error?: string };
     expect(body.error).toContain("Could not read file");
@@ -197,11 +170,7 @@ describe("Integration: present tool pipeline (worker → SSE → runner WS)", ()
     const paths = absoluteFirst ? [absolutePath, relativePath] : [relativePath, absolutePath];
     const ids: string[] = [];
     for (const file of paths) {
-      const res = await fetch(`${workerUrl}/agent-ops/present/submit`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ file }),
-      });
+      const res = await postPresent(workerUrl, "submit", { file });
       expect(res.ok).toBe(true);
       ids.push(((await res.json()) as { presentId: string }).presentId);
     }
@@ -276,11 +245,7 @@ describe("Integration: present tool pipeline (worker → SSE → runner WS)", ()
     await waitFor(() => runner.presentations.length === 2, 3000, "both presented");
 
     const file = form === "relative" ? `./${path.relative(tmpDir, gone.filePath)}` : gone.filePath;
-    const res = await fetch(`${workerUrl}/agent-ops/present/remove`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ file }),
-    });
+    const res = await postPresent(workerUrl, "remove", { file });
     expect(res.ok).toBe(true);
     expect(await res.json()).toEqual({ status: "removed" });
 
@@ -294,19 +259,11 @@ describe("Integration: present tool pipeline (worker → SSE → runner WS)", ()
   it("removes only the entry whose id the given path derives, like present", async () => {
     const plain = await submitPresent(workerUrl, { content: "<p>plain</p>", mimeType: "text/html", file: path.join(tmpDir, "same.html") });
     const dotted = `${tmpDir}/./same.html`;
-    const res = await fetch(`${workerUrl}/agent-ops/present/submit`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ file: dotted }),
-    });
+    const res = await postPresent(workerUrl, "submit", { file: dotted });
     const dottedId = ((await res.json()) as { presentId: string }).presentId;
     await waitFor(() => runner.presentations.length === 2, 3000, "both spellings presented");
 
-    await fetch(`${workerUrl}/agent-ops/present/remove`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ file: dotted }),
-    });
+    await postPresent(workerUrl, "remove", { file: dotted });
     await waitFor(() => presentClearedMsgs().length === 1, 3000, "present_cleared");
     await new Promise((r) => setTimeout(r, 100));
     expect(presentClearedMsgs().map((m) => m.presentId)).toEqual([dottedId]);
@@ -314,11 +271,7 @@ describe("Integration: present tool pipeline (worker → SSE → runner WS)", ()
   });
 
   it("rejects a remove without a file", async () => {
-    const res = await fetch(`${workerUrl}/agent-ops/present/remove`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    });
+    const res = await postPresent(workerUrl, "remove", {});
     expect(res.status).toBe(400);
   });
 });
@@ -365,11 +318,7 @@ describe("Integration: present persistence across container restart", () => {
 
   async function submit(url: string, file: string, content: string): Promise<string> {
     await writeFile(file, content, "utf8");
-    const res = await fetch(`${url}/agent-ops/present/submit`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ file, mimeType: "text/html" }),
-    });
+    const res = await postPresent(url, "submit", { file, mimeType: "text/html" });
     expect(res.ok).toBe(true);
     return ((await res.json()) as { presentId: string }).presentId;
   }
@@ -422,11 +371,7 @@ describe("Integration: present persistence across container restart", () => {
 
       const titled = path.join(work, "titled.md");
       await writeFile(titled, "# Titled", "utf8");
-      await fetch(`${url}/agent-ops/present/submit`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ file: titled, title: "The plan" }),
-      });
+      await postPresent(url, "submit", { file: titled, title: "The plan" });
       await waitFor(() => presentStore.list("restart-session").length === 2, 3000, "titled persisted");
       expect((await runner.presentFile(titled)).title).toBe("The plan");
 
@@ -481,11 +426,7 @@ describe("Integration: present persistence across container restart", () => {
     const b = await startWorker();
     const runnerB = makeRunner(b.url);
     await new Promise((r) => setTimeout(r, 200));
-    const res = await fetch(`${b.url}/agent-ops/present/remove`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ file: "stale.html" }),
-    });
+    const res = await postPresent(b.url, "remove", { file: "stale.html" });
     expect(res.ok).toBe(true);
 
     await waitFor(() => presentStore.list("restart-session").length === 0, 3000, "row deleted");
@@ -508,10 +449,7 @@ describe("Integration: inline presentations (docs/280)", () => {
   // Capture history writes; this fixture does not persist transcript rows.
   let appended: { presentInline?: { presentId: string; filePath: string } }[];
 
-  beforeEach(async () => {
-    dbManager = new DatabaseManager(":memory:");
-    presentStore = new PresentStore(dbManager);
-    work = await mkdtemp(path.join(os.tmpdir(), "present-inline-"));
+  async function startInlineSession(sink: WsServerMessage[]): Promise<void> {
     worker = new SessionWorker({
       agentFactory: () => new FakeWorkerAgent(),
       port: 0,
@@ -521,7 +459,6 @@ describe("Integration: inline presentations (docs/280)", () => {
     const address = await worker.start();
     workerUrl = `http://127.0.0.1:${Number(/:(\d+)$/.exec(address)?.[1] ?? 0)}`;
 
-    appended = [];
     runner = new ContainerSessionRunner({
       sessionId: "inline-session",
       sessionDir: "/tmp/present-inline-test",
@@ -535,10 +472,18 @@ describe("Integration: inline presentations (docs/280)", () => {
         },
       },
     });
-    messages = [];
-    runner.on("message", (m: WsServerMessage) => messages.push(m));
+    runner.on("message", (m: WsServerMessage) => sink.push(m));
     runner.attachViewer();
     await new Promise((r) => setTimeout(r, 200));
+  }
+
+  beforeEach(async () => {
+    dbManager = new DatabaseManager(":memory:");
+    presentStore = new PresentStore(dbManager);
+    work = await mkdtemp(path.join(os.tmpdir(), "present-inline-"));
+    messages = [];
+    appended = [];
+    await startInlineSession(messages);
   });
 
   afterEach(async () => {
@@ -551,11 +496,7 @@ describe("Integration: inline presentations (docs/280)", () => {
 
   async function present(file: string, content: string, inline?: boolean): Promise<void> {
     await writeFile(file, content, "utf8");
-    const res = await fetch(`${workerUrl}/agent-ops/present/submit`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ file, ...(inline !== undefined ? { inline } : {}) }),
-    });
+    const res = await postPresent(workerUrl, "submit", { file, ...(inline !== undefined ? { inline } : {}) });
     expect(res.ok).toBe(true);
   }
 
@@ -622,31 +563,8 @@ describe("Integration: inline presentations (docs/280)", () => {
 
     runner.dispose({ force: true });
     await worker.stop();
-    worker = new SessionWorker({
-      agentFactory: () => new FakeWorkerAgent(),
-      port: 0,
-      host: "127.0.0.1",
-      workspaceDir: work,
-    });
-    const address = await worker.start();
-    workerUrl = `http://127.0.0.1:${Number(/:(\d+)$/.exec(address)?.[1] ?? 0)}`;
     const restartedCards: WsServerMessage[] = [];
-    runner = new ContainerSessionRunner({
-      sessionId: "inline-session",
-      sessionDir: "/tmp/present-inline-test",
-      defaultAgentId: "claude",
-      workerUrl,
-      presentStore,
-      chatHistoryManager: {
-        replaceInProgress: () => {},
-        append: (_sessionId, message) => {
-          appended.push(message as (typeof appended)[number]);
-        },
-      },
-    });
-    runner.on("message", (m: WsServerMessage) => restartedCards.push(m));
-    runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
+    await startInlineSession(restartedCards);
 
     await present(file, "<h1>kept v2</h1>", true);
     await waitFor(

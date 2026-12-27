@@ -91,12 +91,8 @@ describe("isAllowedOrigin", () => {
   });
 
   it("allows a configured extra origin", () => {
-    const policy: OriginPolicy = {
-      extraOrigins: [{ host: "shipit.example.com", protocol: null }],
-      devClientPort: null,
-    };
-    expect(isAllowedOrigin("https://shipit.example.com", ["internal-upstream:4123"], policy)).toBe(true);
-    expect(isAllowedOrigin("http://shipit.example.com", ["internal-upstream:4123"], policy)).toBe(true);
+    expect(isAllowedOrigin("https://shipit.example.com", ["internal-upstream:4123"], DECLARED)).toBe(true);
+    expect(isAllowedOrigin("http://shipit.example.com", ["internal-upstream:4123"], DECLARED)).toBe(true);
   });
 
   it("honours a scheme the operator wrote in SHIPIT_ALLOWED_ORIGINS", () => {

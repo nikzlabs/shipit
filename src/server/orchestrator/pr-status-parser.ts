@@ -9,6 +9,8 @@ import type { GitHubDeploymentStatus } from "../shared/types/deployment-types.js
 
 // GitHub rejects files(first: N) above 100; larger PRs have truncated file lists.
 const FILES_PAGE_SIZE = 100;
+// One suite per workflow run and per installed app.
+const CHECK_SUITES_PAGE_SIZE = 50;
 const PR_LIGHT_FIELDS = `
         number
         title
@@ -46,11 +48,23 @@ const PR_LIGHT_FIELDS = `
                       conclusion
                       title
                       detailsUrl
+                      checkSuite { id }
                     }
                     ... on StatusContext {
                       context
                       state
                     }
+                  }
+                }
+              }
+              checkSuites(last: ${CHECK_SUITES_PAGE_SIZE}) {
+                nodes {
+                  id
+                  conclusion
+                  workflowRun {
+                    event
+                    runNumber
+                    workflow { id name }
                   }
                 }
               }
@@ -190,9 +204,17 @@ export interface GraphQLPrNode {
         statusCheckRollup: {
           state: string;
           contexts: {
-            nodes: (| { databaseId?: number; name: string; status: string; conclusion: string | null; title?: string | null; detailsUrl?: string | null }
+            nodes: (| { databaseId?: number; name: string; status: string; conclusion: string | null; title?: string | null; detailsUrl?: string | null; checkSuite?: { id: string } | null }
               | { context: string; state: string })[];
           };
+        } | null;
+        checkSuites?: {
+          nodes: ({
+            id: string;
+            conclusion: string | null;
+            /** Null for a suite of another app, when the token cannot read Actions, or in a partial answer. */
+            workflowRun: { event: string; runNumber: number; workflow: { id: string; name: string } } | null;
+          } | null)[];
         } | null;
         deployments?: {
           nodes: {
@@ -295,6 +317,42 @@ const FAILED_CONCLUSIONS: ReadonlySet<string | null> = new Set([
   "FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE",
 ]);
 
+/** A workflow that fails at startup gets no check run, so the check rollup does not show it. */
+function parseStartupFailures(node: GraphQLPrNode): { name: string; summary: string }[] {
+  const commit = node.commits.nodes[0]?.commit;
+  if (!commit?.checkSuites?.nodes) return [];
+  // After a push, this commit can still be the previous head.
+  if (node.headRefOid && commit.oid && node.headRefOid !== commit.oid) return [];
+
+  const suitesWithCheckRun = new Set<string>();
+  for (const ctx of commit.statusCheckRollup?.contexts?.nodes ?? []) {
+    if ("checkSuite" in ctx && ctx.checkSuite) suitesWithCheckRun.add(ctx.checkSuite.id);
+  }
+
+  // A newer run of the same workflow for the same event replaces an older one.
+  const latest = new Map<string, { runNumber: number; workflow: { id: string; name: string }; failed: boolean }>();
+  let unnamed = false;
+  for (const suite of commit.checkSuites.nodes) {
+    if (!suite) continue;
+    const failed = suite.conclusion === "STARTUP_FAILURE" && !suitesWithCheckRun.has(suite.id);
+    const run = suite.workflowRun;
+    if (!run) {
+      unnamed ||= failed;
+      continue;
+    }
+    const key = `${run.workflow.id}:${run.event}`;
+    if ((latest.get(key)?.runNumber ?? -1) > run.runNumber) continue;
+    latest.set(key, { runNumber: run.runNumber, workflow: run.workflow, failed });
+  }
+
+  const nameByWorkflow = new Map<string, string>();
+  for (const { workflow, failed } of latest.values()) {
+    if (failed) nameByWorkflow.set(workflow.id, workflow.name);
+  }
+  const names = [...nameByWorkflow.values(), ...(unnamed ? ["GitHub Actions"] : [])];
+  return names.map((name) => ({ name, summary: "workflow did not start" }));
+}
+
 export function parsePrNode(
   node: GraphQLPrNode,
   sessionId: string,
@@ -342,6 +400,8 @@ export function parsePrNode(
     pending > 0 ? "pending" :
     "success";
 
+  const startupFailures = parseStartupFailures(node);
+
   const deploymentNodes = commit?.deployments?.nodes;
   let deployments: GitHubDeploymentStatus[] | undefined;
   if (deploymentNodes && deploymentNodes.length > 0) {
@@ -376,6 +436,7 @@ export function parsePrNode(
       failed,
       pending,
       failedChecks: failedChecks.length > 0 ? failedChecks : undefined,
+      ...(startupFailures.length > 0 ? { startupFailures } : {}),
     },
     mergeable:
       node.mergeable === "MERGEABLE" ? "mergeable" :
@@ -487,6 +548,7 @@ export function prStatusEqual(a: PrStatusSummary, b: PrStatusSummary): boolean {
     a.checks.pending === b.checks.pending &&
     a.checks.graceUntil === b.checks.graceUntil &&
     failedChecksEqual(a.checks.failedChecks, b.checks.failedChecks) &&
+    failedChecksEqual(a.checks.startupFailures, b.checks.startupFailures) &&
     a.mergeable === b.mergeable &&
     a.reviewDecision === b.reviewDecision &&
     a.branchSync?.state === b.branchSync?.state &&

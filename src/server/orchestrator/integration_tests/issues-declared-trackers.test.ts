@@ -13,19 +13,13 @@ import {
   StubGitHubAuthManager,
   FakeClaudeProcess,
   createTestDatabaseManager,
+  jsonResponse,
 } from "./test-helpers.js";
 import { GitHubAuthManager } from "../github-auth.js";
 import { CredentialStore } from "../credential-store.js";
 import { initGlobalGitConfig } from "../git-config.js";
 import type { GetIssueResult, TrackerInfo, TrackerIssue } from "../../shared/types.js";
 import { expectInvalidShipitConfig } from "../../shared/shipit-config-test-guard.js";
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 function ghIssue(owner: string, repo: string, number: number, title: string) {
   return {
@@ -122,11 +116,7 @@ describe("Integration: declared issue trackers (docs/248)", () => {
     }
   });
 
-  const trackers = async (): Promise<TrackerInfo[]> => {
-    const res = await app.inject({ method: "GET", url: "/api/trackers?sessionId=sess" });
-    expect(res.statusCode).toBe(200);
-    return (res.json() as { trackers: TrackerInfo[] }).trackers;
-  };
+  const trackers = async (): Promise<TrackerInfo[]> => (await trackersResponse()).trackers;
 
   const destinations = async (): Promise<{
     destinations: { id: string; name?: string; kind: string }[];

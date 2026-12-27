@@ -2,7 +2,6 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import http from "node:http";
 import { buildApp } from "../index.js";
 
 import type { FastifyInstance } from "fastify";
@@ -20,6 +19,8 @@ import {
   StubGitHubAuthManager,
   FakeClaudeProcess,
   createTestDatabaseManager,
+  recordSse,
+  waitFor,
 } from "./test-helpers.js";
 
 /**
@@ -28,67 +29,6 @@ import {
  * event and not only the response.
  */
 
-interface SseFrame { event: string; data: Record<string, unknown> }
-
-class SseTestClient {
-  private req: http.ClientRequest;
-  private buffer = "";
-  readonly frames: SseFrame[] = [];
-
-  private constructor(req: http.ClientRequest) {
-    this.req = req;
-  }
-
-  static connect(port: number): Promise<SseTestClient> {
-    return new Promise((resolve, reject) => {
-      const req = http.get(
-        `http://127.0.0.1:${port}/api/events`,
-        { headers: { Accept: "text/event-stream" } },
-        (res) => {
-          res.setEncoding("utf-8");
-          res.on("data", (chunk: string) => client.ingest(chunk));
-        },
-      );
-      const client = new SseTestClient(req);
-      req.on("error", reject);
-      req.on("response", () => setTimeout(() => resolve(client), 20));
-    });
-  }
-
-  private ingest(chunk: string): void {
-    this.buffer += chunk;
-    let sep: number;
-    while ((sep = this.buffer.indexOf("\n\n")) !== -1) {
-      const raw = this.buffer.slice(0, sep);
-      this.buffer = this.buffer.slice(sep + 2);
-      let event = "message";
-      const dataLines: string[] = [];
-      for (const line of raw.split("\n")) {
-        if (line.startsWith("event:")) event = line.slice(6).trim();
-        else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
-      }
-      if (dataLines.length === 0) continue;
-      try {
-        this.frames.push({ event, data: JSON.parse(dataLines.join("\n")) as Record<string, unknown> });
-      } catch {
-        // Non-JSON keepalive / comment — ignore.
-      }
-    }
-  }
-
-  /** Every setting key named by a `settings_changed` frame so far. */
-  async changedKeys(): Promise<string[]> {
-    await new Promise((r) => setTimeout(r, 60));
-    return this.frames
-      .filter((f) => f.event === "settings_changed")
-      .flatMap((f) => (f.data.keys as string[] | undefined) ?? []);
-  }
-
-  close(): void {
-    this.req.destroy();
-  }
-}
-
 describe("the shared settings apply layer", () => {
   let app: FastifyInstance;
   let dbManager: DatabaseManager;
@@ -96,7 +36,7 @@ describe("the shared settings apply layer", () => {
   let egressAllowlistStore: EgressAllowlistStore;
   let repoStore: RepoStore;
   let tmpDir: string;
-  let sse: SseTestClient;
+  let sse: Awaited<ReturnType<typeof recordSse>>;
   let port: number;
 
   beforeEach(async () => {
@@ -122,7 +62,7 @@ describe("the shared settings apply layer", () => {
     egressAllowlistStore = new EgressAllowlistStore(dbManager);
     const address = await app.listen({ port: 0, host: "127.0.0.1" });
     port = Number(/:(\d+)$/.exec(address)?.[1] ?? 0);
-    sse = await SseTestClient.connect(port);
+    sse = await recordSse(port);
   });
 
   afterEach(async () => {
@@ -137,6 +77,13 @@ describe("the shared settings apply layer", () => {
     }
   });
 
+  /** Waits for a `settings_changed` event that names the setting key. */
+  const waitForChangedKey = (key: string) => waitFor(
+    () => sse.events.some((e) =>
+      e.event === "settings_changed" && (e.data as { keys?: string[] }).keys?.includes(key)),
+    `settings_changed for ${key}`,
+  );
+
   it("raises a settings broadcast for a saved global setting, which the route never did", async () => {
     const res = await app.inject({
       method: "PUT",
@@ -146,7 +93,7 @@ describe("the shared settings apply layer", () => {
 
     expect(res.statusCode).toBe(200);
     expect(credentialStore.getDeclaredSetting("advanced.enableSubAgents")).toBe(false);
-    expect(await sse.changedKeys()).toContain("enableSubAgents");
+    await waitForChangedKey("enableSubAgents");
   });
 
   it("raises it for a git identity too", async () => {
@@ -157,7 +104,7 @@ describe("the shared settings apply layer", () => {
     });
 
     expect(res.statusCode).toBe(200);
-    expect(await sse.changedKeys()).toContain("git.identity");
+    await waitForChangedKey("git.identity");
   });
 
   it("does the egress route's WHOLE act for a built-in default: unsuppress, not a duplicate row", async () => {
@@ -174,7 +121,7 @@ describe("the shared settings apply layer", () => {
     expect(res.statusCode).toBe(200);
     expect(egressAllowlistStore.listSuppressedDefaults()).not.toContain("openrouter.ai");
     expect(egressAllowlistStore.listHosts(EGRESS_GLOBAL_SCOPE)).not.toContain("openrouter.ai");
-    expect(await sse.changedKeys()).toContain("network.egress.hosts");
+    await waitForChangedKey("network.egress.hosts");
   });
 
   it("raises it for the global containment toggle", async () => {
@@ -186,7 +133,7 @@ describe("the shared settings apply layer", () => {
 
     expect(res.statusCode).toBe(200);
     expect(egressAllowlistStore.getGlobalEnabled()).toBe(false);
-    expect(await sse.changedKeys()).toContain("network.egressContained");
+    await waitForChangedKey("network.egressContained");
   });
 
   it("raises it for an MCP server write", async () => {
@@ -198,7 +145,7 @@ describe("the shared settings apply layer", () => {
 
     expect(res.statusCode).toBe(200);
     expect(credentialStore.getMcpServer("notion")).toBeDefined();
-    expect(await sse.changedKeys()).toContain("mcp.servers");
+    await waitForChangedKey("mcp.servers");
   });
 
   it("raises it for a repository setting, and still broadcasts the repository list", async () => {
@@ -212,8 +159,8 @@ describe("the shared settings apply layer", () => {
 
     expect(res.statusCode).toBe(200);
     expect(repoStore.get("https://github.com/acme/widgets.git")?.allowAgentMerge).toBe(true);
-    expect(await sse.changedKeys()).toContain("project.allowAgentMerge");
-    expect(sse.frames.map((f) => f.event)).toContain("repo_list");
+    await waitForChangedKey("project.allowAgentMerge");
+    await waitFor(() => sse.events.some((e) => e.event === "repo_list"), "repo_list");
   });
 
   it("raises it for the Docker socket grant", async () => {
@@ -227,13 +174,13 @@ describe("the shared settings apply layer", () => {
 
     expect(res.statusCode).toBe(200);
     expect(repoStore.get("https://github.com/acme/widgets.git")?.allowDockerSocket).toBe(true);
-    expect(await sse.changedKeys()).toContain("project.allowDockerSocket");
+    await waitForChangedKey("project.allowDockerSocket");
   });
 
   it("answers 500 rather than 200 when a write did not land", async () => {
     // The layer reports a store failure as an outcome, so the route must map it to 500.
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const failing = vi.spyOn(fs, "renameSync").mockImplementation(() => {
+    vi.spyOn(fs, "renameSync").mockImplementation(() => {
       throw new Error("EROFS: read-only file system");
     });
 
@@ -242,7 +189,6 @@ describe("the shared settings apply layer", () => {
       url: "/api/settings",
       payload: { enableSubAgents: false },
     });
-    failing.mockRestore();
     vi.restoreAllMocks();
 
     expect(res.statusCode).toBe(500);
@@ -273,7 +219,7 @@ describe("the shared settings apply layer", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     let writes = 0;
     const realRename = fs.renameSync;
-    const spy = vi.spyOn(fs, "renameSync").mockImplementation(((...args: unknown[]) => {
+    vi.spyOn(fs, "renameSync").mockImplementation(((...args: unknown[]) => {
       writes += 1;
       if (writes === 1) throw new Error("EROFS: read-only file system");
       return (realRename as (...a: unknown[]) => unknown)(...args);
@@ -284,7 +230,6 @@ describe("the shared settings apply layer", () => {
       url: "/api/settings",
       payload: { roles: { author: { previousName: "writer", description: "drafts", params: pinned } } },
     });
-    spy.mockRestore();
     vi.restoreAllMocks();
 
     expect(res.statusCode).toBe(500);

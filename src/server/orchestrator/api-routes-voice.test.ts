@@ -108,6 +108,20 @@ function buildMultipartBody(parts: {
   return { payload: Buffer.concat(buffers), boundary };
 }
 
+function postTranscribe(app: FastifyInstance, fields: { cleanup: string; sttProvider: string }) {
+  const { payload, boundary } = buildMultipartBody([
+    { name: "audio", filename: "audio.webm", contentType: "audio/webm", value: Buffer.from("audio-bytes") },
+    { name: "cleanup", value: fields.cleanup },
+    { name: "sttProvider", value: fields.sttProvider },
+  ]);
+  return app.inject({
+    method: "POST",
+    url: "/api/voice/transcribe",
+    payload,
+    headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+  });
+}
+
 let tmpDir: string;
 
 async function buildApp(overrides?: {
@@ -429,18 +443,8 @@ describe("POST /api/voice/transcribe", () => {
       ),
     );
 
-    const { payload, boundary } = buildMultipartBody([
-      { name: "audio", filename: "audio.webm", contentType: "audio/webm", value: Buffer.from("audio-bytes") },
-      { name: "cleanup", value: "false" },
-      { name: "sttProvider", value: "openai" },
-    ]);
     const { app } = await buildApp({ credentialStore });
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/voice/transcribe",
-      payload,
-      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
-    });
+    const res = await postTranscribe(app, { cleanup: "false", sttProvider: "openai" });
 
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ text: "recognized text", rawText: "recognized text" });
@@ -465,18 +469,8 @@ describe("POST /api/voice/transcribe", () => {
     );
     vi.stubGlobal("fetch", fetchImpl);
 
-    const { payload, boundary } = buildMultipartBody([
-      { name: "audio", filename: "audio.webm", contentType: "audio/webm", value: Buffer.from("audio-bytes") },
-      { name: "cleanup", value: "true" },
-      { name: "sttProvider", value: "deepgram" },
-    ]);
     const { app } = await buildApp({ credentialStore });
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/voice/transcribe",
-      payload,
-      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
-    });
+    const res = await postTranscribe(app, { cleanup: "true", sttProvider: "deepgram" });
 
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({
@@ -506,18 +500,8 @@ describe("POST /api/voice/transcribe", () => {
     );
     vi.stubGlobal("fetch", fetchImpl);
 
-    const { payload, boundary } = buildMultipartBody([
-      { name: "audio", filename: "audio.webm", contentType: "audio/webm", value: Buffer.from("audio-bytes") },
-      { name: "cleanup", value: "true" },
-      { name: "sttProvider", value: "openai" },
-    ]);
     const { app } = await buildApp({ credentialStore });
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/voice/transcribe",
-      payload,
-      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
-    });
+    const res = await postTranscribe(app, { cleanup: "true", sttProvider: "openai" });
 
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({
@@ -550,18 +534,8 @@ describe("POST /api/voice/transcribe", () => {
       ),
     );
 
-    const { payload, boundary } = buildMultipartBody([
-      { name: "audio", filename: "audio.webm", contentType: "audio/webm", value: Buffer.from("audio-bytes") },
-      { name: "cleanup", value: "true" },
-      { name: "sttProvider", value: "openai" },
-    ]);
     const { app } = await buildApp({ credentialStore, chatHistoryManager, runnerRegistry: registry });
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/voice/transcribe",
-      payload,
-      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
-    });
+    const res = await postTranscribe(app, { cleanup: "true", sttProvider: "openai" });
 
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({
@@ -589,18 +563,8 @@ describe("POST /api/voice/transcribe", () => {
       ),
     );
 
-    const { payload, boundary } = buildMultipartBody([
-      { name: "audio", filename: "audio.webm", contentType: "audio/webm", value: Buffer.from("audio-bytes") },
-      { name: "cleanup", value: "false" },
-      { name: "sttProvider", value: "openai" },
-    ]);
     const { app } = await buildApp({ credentialStore });
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/voice/transcribe",
-      payload,
-      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
-    });
+    const res = await postTranscribe(app, { cleanup: "false", sttProvider: "openai" });
 
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toContain("Couldn't transcribe: OpenAI transcription returned 400");

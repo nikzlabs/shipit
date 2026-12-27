@@ -130,6 +130,14 @@ describe("Integration: child-message container resume (Ops docs/162 follow-up)",
     return dir;
   }
 
+  const messageChild = (parentId: string, childId: string, text: string) =>
+    app.inject({
+      method: "POST",
+      remoteAddress: BROWSER,
+      url: `/api/sessions/${parentId}/children/${childId}/message`,
+      payload: { text },
+    });
+
   async function setupParentAndChild(): Promise<{ parentId: string; childId: string }> {
     const parentId = "parent-1";
     const childId = "child-1";
@@ -137,12 +145,7 @@ describe("Integration: child-message container resume (Ops docs/162 follow-up)",
     await mkSession(childId, "Child");
     sessionManager.setParentSession(childId, parentId);
 
-    const first = await app.inject({
-      method: "POST",
-      remoteAddress: BROWSER,
-      url: `/api/sessions/${parentId}/children/${childId}/message`,
-      payload: { text: "first turn" },
-    });
+    const first = await messageChild(parentId, childId, "first turn");
     expect(first.statusCode).toBe(200);
     await new Promise((r) => setTimeout(r, 300));
     expect(fakeDocker._createCount()).toBe(1);
@@ -162,12 +165,7 @@ describe("Integration: child-message container resume (Ops docs/162 follow-up)",
     await containerManager.destroy(childId);
     expect(containerManager.get(childId)).toBeUndefined();
 
-    const res = await app.inject({
-      method: "POST",
-      remoteAddress: BROWSER,
-      url: `/api/sessions/${parentId}/children/${childId}/message`,
-      payload: { text: "resume me" },
-    });
+    const res = await messageChild(parentId, childId, "resume me");
     expect(res.statusCode).toBe(200);
     await new Promise((r) => setTimeout(r, 300));
 
@@ -184,12 +182,7 @@ describe("Integration: child-message container resume (Ops docs/162 follow-up)",
     await containerManager.destroy(childId);
     expect(containerManager.get(childId)).toBeUndefined();
 
-    const res = await app.inject({
-      method: "POST",
-      remoteAddress: BROWSER,
-      url: `/api/sessions/${parentId}/children/${childId}/message`,
-      payload: { text: "resume after idle" },
-    });
+    const res = await messageChild(parentId, childId, "resume after idle");
     expect(res.statusCode).toBe(200);
     await new Promise((r) => setTimeout(r, 300));
 
@@ -206,12 +199,7 @@ describe("Integration: child-message container resume (Ops docs/162 follow-up)",
 
     await containerManager.destroy(childId);
 
-    const res = await app.inject({
-      method: "POST",
-      remoteAddress: BROWSER,
-      url: `/api/sessions/${parentId}/children/${childId}/message`,
-      payload: { text: "this must not be lost" },
-    });
+    const res = await messageChild(parentId, childId, "this must not be lost");
 
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ told: "failed", enqueued: true });
