@@ -247,6 +247,30 @@ describe("AskUserQuestion", () => {
       expect(screen.getByText("and more")).toBeInTheDocument();
     });
 
+    it("shows what was picked after submit, also when a label joins two others", () => {
+      renderAsk([{ ...multiSelectQuestion[0], options: ["Read", "Write", "Read, Write"].map((label) => ({ label, description: "" })) }]);
+      fireEvent.click(screen.getByTestId("option-Read"));
+      fireEvent.click(screen.getByTestId("option-Write"));
+      fireEvent.click(screen.getByTestId("option-other"));
+      fireEvent.change(screen.getByTestId("other-input"), { target: { value: "Audit" } });
+      fireEvent.click(screen.getByTestId("submit-answer"));
+      expect(screen.getByTestId("option-Read").className).toContain("color-accent-subtle");
+      expect(screen.getByTestId("option-Write").className).toContain("color-accent-subtle");
+      expect(screen.getByTestId("option-Read, Write").className).not.toContain("color-accent-subtle");
+      expect(screen.getByText("Audit")).toBeInTheDocument();
+    });
+
+    it("restores two checked options when a third label joins them with a comma", () => {
+      const joined: AskQuestionItem[] = [{
+        ...multiSelectQuestion[0],
+        options: ["Read", "Write", "Read, Write"].map((label) => ({ label, description: "" })),
+      }];
+      renderAsk(joined, { resolvedAnswer: "Read, Write" });
+      expect(screen.getByTestId("option-Read").className).toContain("color-accent-subtle");
+      expect(screen.getByTestId("option-Write").className).toContain("color-accent-subtle");
+      expect(screen.getByTestId("option-Read, Write").className).not.toContain("color-accent-subtle");
+    });
+
     it("submit button is disabled when nothing is selected", () => {
       renderAsk(multiSelectQuestion);
       const submit = screen.getByTestId("submit-answer");

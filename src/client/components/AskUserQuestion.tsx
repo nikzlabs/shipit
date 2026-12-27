@@ -126,9 +126,11 @@ function splitAnsweredValue(
     const matched = q.options.some((o) => o.label === answered);
     return { labels: matched ? new Set([answered]) : new Set(), extra: matched ? null : answered };
   }
-  const labels = new Set<string>();
+  const parts = answered.split(", ");
+  if (parts.every((part) => q.options.some((o) => o.label === part))) return { labels: new Set(parts), extra: null };
   // Longest first, because one label can start another. buildAnswers appends free text last.
   const byLength = q.options.map((o) => o.label).sort((a, b) => b.length - a.length);
+  const labels = new Set<string>();
   let rest = answered;
   while (rest) {
     const label = byLength.find((l) => l && (rest === l || rest.startsWith(`${l}, `)));
@@ -301,7 +303,11 @@ export function AskUserQuestion({ toolUseId, questions, onAnswer, disabled: disa
         const selectedSet = selections.get(qIndex) ?? new Set<string>();
         const isOther = usingOther.has(qIndex);
         const answeredValue = submittedAnswers?.[String(qIndex)];
-        const answered = answeredValue ? splitAnsweredValue(q, answeredValue) : null;
+        const answered = !answeredValue
+          ? null
+          : localSubmitted
+            ? { labels: selectedSet, extra: (isOther && otherTexts.get(qIndex)?.trim()) || null }
+            : splitAnsweredValue(q, answeredValue);
 
         return (
           <div key={qIndex} className={`p-3 ${qIndex > 0 ? "border-t border-(--color-border-secondary)" : ""}`}>

@@ -6,19 +6,9 @@ const CURRENT_MATCH_HIGHLIGHT = "shipit-search-current";
 /** A markdown link's or image's `(destination)`, which the row does not show. */
 const LINK_DESTINATION = /\]\([^)]*\)/g;
 
-/**
- * Lowercase that keeps every offset. A character whose lowercase is longer
- * (`İ`) stays as it is, so a match through one falls back to its row.
- */
+/** Lowercase that keeps every offset: `İ`, the one character whose lowercase is longer, stays as it is. */
 export function foldCase(text: string): string {
-  const lower = text.toLowerCase();
-  if (lower.length === text.length) return lower;
-  let out = "";
-  for (const ch of text) {
-    const folded = ch.toLowerCase();
-    out += folded.length === ch.length ? folded : ch;
-  }
-  return out;
+  return text.split("İ").map((part) => part.toLowerCase()).join("İ");
 }
 
 export interface MatchDescription {

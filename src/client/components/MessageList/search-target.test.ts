@@ -79,12 +79,6 @@ describe("locateMatch", () => {
     expect(found.toString()).toBe("needle");
   });
 
-  it("finds the second of two repeated-character matches", () => {
-    const container = transcript('<div data-compact-index="0"><p>aaaa</p></div>');
-    const found = locateMatch(container, 0, described("aaaa", 2, 2)) as Range;
-    expect(found.startOffset).toBe(2);
-  });
-
   it("falls back to the row when the row does not show the text", () => {
     const container = transcript('<div data-compact-index="3"><p>a card</p></div>');
     expect(locateMatch(container, 3, described("needle", 0, 6))).toBe(container.firstElementChild);

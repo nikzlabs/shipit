@@ -83,6 +83,13 @@ describe("useSearch", () => {
       expect(result.current.matches).toEqual([{ messageIndex: 0, start: text.indexOf("foo"), length: 3 }]);
     });
 
+    it("finds a word that ends in a Greek sigma next to text whose lowercase is longer", () => {
+      const { result } = renderHook(() => useSearch(makeMessages("ΚΟΣΜΟΣ İstanbul")));
+
+      act(() => result.current.setQuery("ΚΟΣΜΟΣ"));
+      expect(result.current.matches).toHaveLength(1);
+    });
+
     it("skips messages with empty text", () => {
       const messages: ChatMessage[] = [
         { role: "user", text: "" },

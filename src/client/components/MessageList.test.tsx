@@ -485,6 +485,20 @@ describe("MessageList", () => {
       expect(marks).toHaveLength(1);
       expect(marks[0].textContent).toBe("hello");
     });
+
+    it("marks only the active match as current when a code block separates two matches", () => {
+      const text = "afoo\n```js\nx\n```\nfoo";
+      const searchMatches = [1, text.lastIndexOf("foo")].map((start) => ({ messageIndex: 0, start, length: 3 }));
+
+      for (const [at, currentMatch] of searchMatches.entries()) {
+        const { container, unmount } = render(
+          <MessageList messages={[msg("user", text)]} isLoading={false} searchMatches={searchMatches} currentMatch={currentMatch} />,
+        );
+        const marks = [...container.querySelectorAll("mark")];
+        expect(marks.map((m) => m.className.includes("--current"))).toEqual([at === 0, at === 1]);
+        unmount();
+      }
+    });
   });
 
   describe("parseMessageSegments", () => {
@@ -529,6 +543,14 @@ describe("MessageList", () => {
         ["code", "b()\n"],
       ]);
       expect(segments[0]).toMatchObject({ language });
+    });
+
+    it("does not take punctuation after backticks in prose for a language", () => {
+      const segments = parseMessageSegments("End with ```.\nPlease fix:\n```js\nx()\n```");
+      expect(segments.map(({ type, content }) => [type, content])).toEqual([
+        ["text", "End with ```.\nPlease fix:\n"],
+        ["code", "x()\n"],
+      ]);
     });
 
     it("parses multiple code blocks", () => {

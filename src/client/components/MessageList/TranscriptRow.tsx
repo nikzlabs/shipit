@@ -291,7 +291,7 @@ function TranscriptRowInner({
                 <HighlightedText
                   text={seg.content}
                   matches={segMatches}
-                  currentMatch={currentMatch}
+                  currentMatch={currentMatch && { ...currentMatch, start: currentMatch.start - seg.offset }}
                   currentMatchRef={currentMatchRef}
                 />
               </span>
