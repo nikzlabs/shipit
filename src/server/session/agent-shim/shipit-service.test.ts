@@ -1,65 +1,6 @@
 
 import { describe, it, expect } from "vitest";
-import { runShim, type ShimIO } from "./shipit.js";
-
-interface RecordedCall {
-  method: "GET" | "POST" | "PATCH";
-  path: string;
-  body: unknown;
-  timeoutMs?: number;
-}
-
-interface MockResponse {
-  status: number;
-  body: Record<string, unknown>;
-}
-
-function makeRunner() {
-  let stdout = "";
-  let stderr = "";
-  let exitCode: number | null = null;
-  const calls: RecordedCall[] = [];
-
-  const io: ShimIO = {
-    stdout: (text) => { stdout += text; },
-    stderr: (text) => { stderr += text; },
-    exit: (code) => {
-      exitCode = code;
-      throw new Error("__shim_exit__");
-    },
-  };
-
-  async function run(
-    argv: string[],
-    responses: Record<string, MockResponse> = {},
-  ): Promise<{ stdout: string; stderr: string; exitCode: number | null; calls: RecordedCall[] }> {
-    stdout = "";
-    stderr = "";
-    exitCode = null;
-    calls.length = 0;
-
-    const fakeCall = async (
-      method: "GET" | "POST" | "PATCH",
-      path: string,
-      body: unknown,
-      _env: unknown,
-      timeoutMs?: number,
-    ) => {
-      calls.push({ method, path, body, timeoutMs });
-      const key = `${method} ${path.split("?")[0]}`;
-      return responses[key] ?? { status: 200, body: {} };
-    };
-
-    try {
-      await runShim(argv, io, {}, fakeCall as never);
-    } catch (err) {
-      if (err instanceof Error && err.message !== "__shim_exit__") throw err;
-    }
-    return { stdout, stderr, exitCode, calls: [...calls] };
-  }
-
-  return { run };
-}
+import { makeRunner, type MockResponse } from "./shim-test-helpers.js";
 
 const LIST_RESPONSE: MockResponse = {
   status: 200,

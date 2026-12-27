@@ -1,60 +1,23 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import Fastify from "fastify";
-import type { FastifyInstance } from "fastify";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { InstallController } from "./install-controller.js";
-import type { WorkerSSEEvent } from "./sse-broadcaster.js";
-import type { McpConfigController } from "./mcp-config-controller.js";
+import { installHarness, makeWorkspace, type InstallHarness } from "./install-controller-test-helpers.js";
 import { INSTALL_MARKER_FILE } from "../shared/fs-constants.js";
 
-// Quote "true" commands in YAML: booleans invalidate config and bypass the dep checks.
-function makeWorkspace(agentBlock: string): { workspaceDir: string; stateDir: string } {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "install-dep-outcome-"));
-  const workspaceDir = path.join(root, "workspace");
-  const stateDir = path.join(root, "state");
-  fs.mkdirSync(workspaceDir, { recursive: true });
-  fs.mkdirSync(stateDir, { recursive: true });
-  fs.writeFileSync(path.join(workspaceDir, "shipit.yaml"), `agent:\n${agentBlock}`);
-  fs.writeFileSync(
-    path.join(workspaceDir, "package.json"),
-    JSON.stringify({ name: "fixture", version: "0.0.0" }),
-  );
-  return { workspaceDir, stateDir };
-}
-
 describe("install outcome — declared dep dirs must actually hold something", () => {
-  let app: FastifyInstance;
-  let events: WorkerSSEEvent[];
-  let tmpRoots: string[];
+  let harness: InstallHarness;
 
   beforeEach(() => {
-    events = [];
-    tmpRoots = [];
-    app = Fastify({ logger: false });
+    harness = installHarness();
   });
 
-  afterEach(async () => {
-    await app.close();
-    for (const dir of tmpRoots) fs.rmSync(dir, { recursive: true, force: true });
-  });
-
-  function register(workspaceDir: string, stateDir: string): void {
-    tmpRoots.push(path.dirname(workspaceDir));
-    new InstallController({
-      workspaceDir,
-      stateDir,
-      broadcast: (e) => events.push(e),
-      mcpConfig: {} as McpConfigController,
-    }).registerRoutes(app);
-  }
+  afterEach(() => harness.close());
 
   async function runInstall(commands: string[]): Promise<{ ok: boolean; message?: string }> {
-    const res = await app.inject({ method: "POST", url: "/install", payload: { commands } });
+    const res = await harness.app.inject({ method: "POST", url: "/install", payload: { commands } });
     expect(res.json()).toEqual({ started: true });
     for (let i = 0; i < 200; i++) {
-      const status = (await app.inject({ method: "GET", url: "/install/status" })).json() as {
+      const status = (await harness.app.inject({ method: "GET", url: "/install/status" })).json() as {
         running: boolean;
         lastResult: { ok: boolean; message?: string } | null;
       };
@@ -65,7 +28,7 @@ describe("install outcome — declared dep dirs must actually hold something", (
   }
 
   const errorMessages = () =>
-    events
+    harness.events
       .filter((e) => e.type === "install_error")
       .map((e) => (e.data as { message: string }).message);
 
@@ -73,7 +36,7 @@ describe("install outcome — declared dep dirs must actually hold something", (
     const { workspaceDir, stateDir } = makeWorkspace(
       "  install:\n    - mkdir -p node_modules\n  dep-dirs:\n    - node_modules\n",
     );
-    register(workspaceDir, stateDir);
+    harness.register(workspaceDir, stateDir);
 
     const result = await runInstall(["mkdir -p node_modules"]);
 
@@ -87,7 +50,7 @@ describe("install outcome — declared dep dirs must actually hold something", (
     const { workspaceDir, stateDir } = makeWorkspace(
       "  install:\n    - mkdir -p node_modules && false || true\n  dep-dirs:\n    - node_modules\n",
     );
-    register(workspaceDir, stateDir);
+    harness.register(workspaceDir, stateDir);
 
     const result = await runInstall(["mkdir -p node_modules && false || true"]);
 
@@ -99,7 +62,7 @@ describe("install outcome — declared dep dirs must actually hold something", (
     const { workspaceDir, stateDir } = makeWorkspace(
       "  install:\n    - mkdir -p node_modules/pkg\n  dep-dirs:\n    - node_modules\n",
     );
-    register(workspaceDir, stateDir);
+    harness.register(workspaceDir, stateDir);
 
     const result = await runInstall(["mkdir -p node_modules/pkg"]);
 
@@ -113,7 +76,7 @@ describe("install outcome — declared dep dirs must actually hold something", (
       "  install:\n    - mkdir -p node_modules/pkg tools/node_modules\n" +
         "  dep-dirs:\n    - node_modules\n    - tools/node_modules\n",
     );
-    register(workspaceDir, stateDir);
+    harness.register(workspaceDir, stateDir);
 
     const result = await runInstall(["mkdir -p node_modules/pkg tools/node_modules"]);
 
@@ -126,7 +89,7 @@ describe("install outcome — declared dep dirs must actually hold something", (
     const { workspaceDir, stateDir } = makeWorkspace(
       "  install:\n    - \"true\"\n  dep-dirs:\n    - node_modules\n",
     );
-    register(workspaceDir, stateDir);
+    harness.register(workspaceDir, stateDir);
 
     const result = await runInstall(["true"]);
 
@@ -138,7 +101,7 @@ describe("install outcome — declared dep dirs must actually hold something", (
     const { workspaceDir, stateDir } = makeWorkspace(
       "  install:\n    - mkdir -p node_modules\n  dep-dirs: []\n",
     );
-    register(workspaceDir, stateDir);
+    harness.register(workspaceDir, stateDir);
 
     const result = await runInstall(["mkdir -p node_modules"]);
 
@@ -165,7 +128,7 @@ describe("install outcome — declared dep dirs must actually hold something", (
       "  install:\n    - false || true\n  dep-dirs:\n    - node_modules\n",
     );
     writeNpmTree(workspaceDir, { "node_modules/vite": { version: "5.4.0" } }, { "node_modules/vite": { version: "4.0.0" } });
-    register(workspaceDir, stateDir);
+    harness.register(workspaceDir, stateDir);
 
     const result = await runInstall(["false || true"]);
 
@@ -180,7 +143,7 @@ describe("install outcome — declared dep dirs must actually hold something", (
       "  install:\n    - \"true\"\n  dep-dirs:\n    - node_modules\n",
     );
     writeNpmTree(workspaceDir, { "node_modules/vite": { version: "5.4.0" } }, { "node_modules/vite": { version: "5.4.0" } });
-    register(workspaceDir, stateDir);
+    harness.register(workspaceDir, stateDir);
 
     const result = await runInstall(["true"]);
 
@@ -197,7 +160,7 @@ describe("install outcome — declared dep dirs must actually hold something", (
     fs.mkdirSync(path.join(workspaceDir, "node_modules", "vite"), { recursive: true });
     fs.mkdirSync(path.join(workspaceDir, "dist"), { recursive: true });
     fs.writeFileSync(path.join(workspaceDir, "dist", "bundle.js"), "// built once");
-    register(workspaceDir, stateDir);
+    harness.register(workspaceDir, stateDir);
 
     const result = await runInstall(["true"]);
 
@@ -222,14 +185,14 @@ describe("install outcome — declared dep dirs must actually hold something", (
     fs.writeFileSync(path.join(workspaceDir, "package-lock.json"), lockfile);
     fs.mkdirSync(path.join(workspaceDir, "server", "node_modules"), { recursive: true });
     fs.mkdirSync(path.join(workspaceDir, "web", "node_modules"), { recursive: true });
-    register(workspaceDir, stateDir);
+    harness.register(workspaceDir, stateDir);
 
     const result = await runInstall(["true"]);
 
     expect(result.ok).toBe(true);
     expect(errorMessages()).toEqual([]);
     expect(fs.existsSync(path.join(stateDir, INSTALL_MARKER_FILE))).toBe(true);
-    const logs = events
+    const logs = harness.events
       .filter((e) => e.type === "install_log")
       .map((e) => (e.data as { text: string }).text)
       .join("");
@@ -254,7 +217,7 @@ describe("install outcome — declared dep dirs must actually hold something", (
     fs.writeFileSync(path.join(workspaceDir, "package-lock.json"), lockfile);
     fs.mkdirSync(path.join(workspaceDir, "server", "node_modules"), { recursive: true });
     fs.mkdirSync(path.join(workspaceDir, "web", "node_modules"), { recursive: true });
-    register(workspaceDir, stateDir);
+    harness.register(workspaceDir, stateDir);
 
     const result = await runInstall(["true"]);
 
@@ -270,7 +233,7 @@ describe("install outcome — declared dep dirs must actually hold something", (
     );
     fs.mkdirSync(path.join(workspaceDir, "node_modules"), { recursive: true });
     fs.mkdirSync(path.join(workspaceDir, "server", "node_modules"), { recursive: true });
-    register(workspaceDir, stateDir);
+    harness.register(workspaceDir, stateDir);
 
     const result = await runInstall(["false || true"]);
 
@@ -283,7 +246,7 @@ describe("install outcome — declared dep dirs must actually hold something", (
     const { workspaceDir, stateDir } = makeWorkspace(
       "  install:\n    - exit 3\n  dep-dirs:\n    - node_modules\n",
     );
-    register(workspaceDir, stateDir);
+    harness.register(workspaceDir, stateDir);
 
     const result = await runInstall(["exit 3"]);
 

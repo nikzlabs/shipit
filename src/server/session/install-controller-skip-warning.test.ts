@@ -1,30 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import Fastify from "fastify";
-import type { FastifyInstance } from "fastify";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { InstallController } from "./install-controller.js";
-import type { WorkerSSEEvent } from "./sse-broadcaster.js";
-import type { McpConfigController } from "./mcp-config-controller.js";
+import { installHarness, makeWorkspace, type InstallHarness } from "./install-controller-test-helpers.js";
 import { runtimeKey } from "./install-runtime.js";
 import { makeMarker, serializeMarker } from "../shared/install-marker.js";
 import { computeInstallDepsHash } from "../shared/deps-hash.js";
 import { INSTALL_MARKER_FILE } from "../shared/fs-constants.js";
-
-function makeWorkspace(agentBlock: string): { workspaceDir: string; stateDir: string } {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "install-skip-warn-"));
-  const workspaceDir = path.join(root, "workspace");
-  const stateDir = path.join(root, "state");
-  fs.mkdirSync(workspaceDir, { recursive: true });
-  fs.mkdirSync(stateDir, { recursive: true });
-  fs.writeFileSync(path.join(workspaceDir, "shipit.yaml"), `agent:\n${agentBlock}`);
-  fs.writeFileSync(
-    path.join(workspaceDir, "package.json"),
-    JSON.stringify({ name: "fixture", version: "0.0.0" }),
-  );
-  return { workspaceDir, stateDir };
-}
 
 function writeMatchingMarker(workspaceDir: string, stateDir: string, commands: string[]): void {
   const stamp = {
@@ -40,33 +21,16 @@ function writeMatchingMarker(workspaceDir: string, stateDir: string, commands: s
 }
 
 describe("install skip warning — controller wiring", () => {
-  let app: FastifyInstance;
-  let events: WorkerSSEEvent[];
-  let tmpRoots: string[];
+  let harness: InstallHarness;
 
   beforeEach(() => {
-    events = [];
-    tmpRoots = [];
-    app = Fastify({ logger: false });
+    harness = installHarness();
   });
 
-  afterEach(async () => {
-    await app.close();
-    for (const dir of tmpRoots) fs.rmSync(dir, { recursive: true, force: true });
-  });
-
-  function register(workspaceDir: string, stateDir: string): void {
-    tmpRoots.push(path.dirname(workspaceDir));
-    new InstallController({
-      workspaceDir,
-      stateDir,
-      broadcast: (e) => events.push(e),
-      mcpConfig: {} as McpConfigController,
-    }).registerRoutes(app);
-  }
+  afterEach(() => harness.close());
 
   const logText = () =>
-    events
+    harness.events
       .filter((e) => e.type === "install_log")
       .map((e) => (e.data as { text: string }).text)
       .join("");
@@ -75,9 +39,9 @@ describe("install skip warning — controller wiring", () => {
     const commands = ["npm ci", "npm run build"];
     const { workspaceDir, stateDir } = makeWorkspace("  install:\n    - npm ci\n    - npm run build\n");
     writeMatchingMarker(workspaceDir, stateDir, commands);
-    register(workspaceDir, stateDir);
+    harness.register(workspaceDir, stateDir);
 
-    const res = await app.inject({ method: "POST", url: "/install", payload: { commands } });
+    const res = await harness.app.inject({ method: "POST", url: "/install", payload: { commands } });
 
     expect(res.json()).toEqual({ skipped: true, reason: "marker" });
     expect(logText()).toContain("npm run build");
@@ -91,9 +55,9 @@ describe("install skip warning — controller wiring", () => {
       "  install:\n    - npm ci\n    - npm run build\n  dep-dirs:\n    - node_modules\n    - dist\n",
     );
     writeMatchingMarker(workspaceDir, stateDir, commands);
-    register(workspaceDir, stateDir);
+    harness.register(workspaceDir, stateDir);
 
-    const res = await app.inject({ method: "POST", url: "/install", payload: { commands } });
+    const res = await harness.app.inject({ method: "POST", url: "/install", payload: { commands } });
 
     expect(res.json()).toEqual({ skipped: true, reason: "marker" });
     expect(logText()).toBe("");
@@ -103,9 +67,9 @@ describe("install skip warning — controller wiring", () => {
     const commands = ["npm ci"];
     const { workspaceDir, stateDir } = makeWorkspace("  install:\n    - npm ci\n");
     writeMatchingMarker(workspaceDir, stateDir, commands);
-    register(workspaceDir, stateDir);
+    harness.register(workspaceDir, stateDir);
 
-    const res = await app.inject({ method: "POST", url: "/install", payload: { commands } });
+    const res = await harness.app.inject({ method: "POST", url: "/install", payload: { commands } });
 
     expect(res.json()).toEqual({ skipped: true, reason: "marker" });
     expect(logText()).toBe("");
@@ -133,15 +97,15 @@ describe("install skip warning — controller wiring", () => {
     fs.mkdirSync(path.join(workspaceDir, "web"));
     writeNpmProject(workspaceDir, { recorded: false });
     writeMatchingMarker(workspaceDir, stateDir, commands);
-    register(workspaceDir, stateDir);
+    harness.register(workspaceDir, stateDir);
 
-    const res = await app.inject({ method: "POST", url: "/install", payload: { commands } });
+    const res = await harness.app.inject({ method: "POST", url: "/install", payload: { commands } });
 
     expect(res.json()).toEqual({ started: true });
     expect(logText()).toContain("web/node_modules");
     expect(logText()).toContain("reinstalling");
     for (let i = 0; i < 200; i++) {
-      const status = (await app.inject({ method: "GET", url: "/install/status" })).json() as {
+      const status = (await harness.app.inject({ method: "GET", url: "/install/status" })).json() as {
         running: boolean;
       };
       if (!status.running) break;
@@ -157,9 +121,9 @@ describe("install skip warning — controller wiring", () => {
     fs.mkdirSync(path.join(workspaceDir, "web"));
     writeNpmProject(workspaceDir, { recorded: true });
     writeMatchingMarker(workspaceDir, stateDir, commands);
-    register(workspaceDir, stateDir);
+    harness.register(workspaceDir, stateDir);
 
-    const res = await app.inject({ method: "POST", url: "/install", payload: { commands } });
+    const res = await harness.app.inject({ method: "POST", url: "/install", payload: { commands } });
 
     expect(res.json()).toEqual({ skipped: true, reason: "marker" });
     expect(logText()).toBe("");

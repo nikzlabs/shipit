@@ -669,44 +669,71 @@ describe("agent-ops routes", () => {
     await errApp.close();
   });
 
-  it("GET /agent-ops/issue/view forwards tracker and id", async () => {
-    client.setResponse("GET", "/issue/view", {
-      ok: true, status: 200, body: { tracker: { id: "github" }, issue: { identifier: "x/y#1" } },
-    });
-    const res = await app.inject({ method: "GET", url: "/agent-ops/issue/view?tracker=github&id=42" });
+  it.each([
+    [
+      "GET /agent-ops/issue/view forwards tracker and id",
+      "/agent-ops/issue/view?tracker=github&id=42",
+      "/issue/view?tracker=github&id=42",
+    ],
+    [
+      "GET /agent-ops/issue/list forwards tracker and state",
+      "/agent-ops/issue/list?tracker=linear&state=all",
+      "/issue/list?tracker=linear&state=all",
+    ],
+    [
+      "GET /agent-ops/issue/list forwards search, every label and the limit",
+      "/agent-ops/issue/list?tracker=linear&search=page%20list&label=bug&label=cli&limit=20",
+      "/issue/list?tracker=linear&search=page+list&label=bug&label=cli&limit=20",
+    ],
+    [
+      "GET /agent-ops/issue/labels forwards the tracker (planning#201)",
+      "/agent-ops/issue/labels?tracker=github",
+      "/issue/labels?tracker=github",
+    ],
+    [
+      "GET /agent-ops/issue/statuses forwards the tracker (planning#201)",
+      "/agent-ops/issue/statuses?tracker=linear",
+      "/issue/statuses?tracker=linear",
+    ],
+    [
+      "GET /agent-ops/source/status forwards to /source/status",
+      "/agent-ops/source/status",
+      "/source/status",
+    ],
+    [
+      "GET /agent-ops/source/tree forwards the path query",
+      "/agent-ops/source/tree?path=src/server",
+      "/source/tree?path=src%2Fserver",
+    ],
+    [
+      "GET /agent-ops/source/search forwards q and path",
+      "/agent-ops/source/search?q=Runner&path=src",
+      "/source/search?q=Runner&path=src",
+    ],
+    [
+      "GET /agent-ops/source/cat forwards the path query",
+      "/agent-ops/source/cat?path=src/index.ts",
+      "/source/cat?path=src%2Findex.ts",
+    ],
+    [
+      "GET /agent-ops/source/log forwards path and limit",
+      "/agent-ops/source/log?path=src/server&limit=5",
+      "/source/log?path=src%2Fserver&limit=5",
+    ],
+    [
+      "GET /agent-ops/source/blame forwards the path query",
+      "/agent-ops/source/blame?path=src/index.ts",
+      "/source/blame?path=src%2Findex.ts",
+    ],
+    [
+      "GET /agent-ops/source/show forwards commit and path",
+      "/agent-ops/source/show?commit=abc123&path=src/a.ts",
+      "/source/show?commit=abc123&path=src%2Fa.ts",
+    ],
+  ])("%s", async (_title, url, path) => {
+    const res = await app.inject({ method: "GET", url });
     expect(res.statusCode).toBe(200);
-    expect(client.calls[0].path).toBe("/issue/view?tracker=github&id=42");
-  });
-
-  it("GET /agent-ops/issue/list forwards tracker and state", async () => {
-    client.setResponse("GET", "/issue/list", { ok: true, status: 200, body: { tracker: { id: "linear" }, issues: [] } });
-    const res = await app.inject({ method: "GET", url: "/agent-ops/issue/list?tracker=linear&state=all" });
-    expect(res.statusCode).toBe(200);
-    expect(client.calls[0].path).toBe("/issue/list?tracker=linear&state=all");
-  });
-
-  it("GET /agent-ops/issue/list forwards search, every label and the limit", async () => {
-    client.setResponse("GET", "/issue/list", { ok: true, status: 200, body: { tracker: { id: "linear" }, issues: [] } });
-    const res = await app.inject({
-      method: "GET",
-      url: "/agent-ops/issue/list?tracker=linear&search=page%20list&label=bug&label=cli&limit=20",
-    });
-    expect(res.statusCode).toBe(200);
-    expect(client.calls[0].path).toBe("/issue/list?tracker=linear&search=page+list&label=bug&label=cli&limit=20");
-  });
-
-  it("GET /agent-ops/issue/labels forwards the tracker (planning#201)", async () => {
-    client.setResponse("GET", "/issue/labels", { ok: true, status: 200, body: { labels: [{ name: "bug" }] } });
-    const res = await app.inject({ method: "GET", url: "/agent-ops/issue/labels?tracker=github" });
-    expect(res.statusCode).toBe(200);
-    expect(client.calls[0].path).toBe("/issue/labels?tracker=github");
-  });
-
-  it("GET /agent-ops/issue/statuses forwards the tracker (planning#201)", async () => {
-    client.setResponse("GET", "/issue/statuses", { ok: true, status: 200, body: { statuses: [{ name: "Open" }] } });
-    const res = await app.inject({ method: "GET", url: "/agent-ops/issue/statuses?tracker=linear" });
-    expect(res.statusCode).toBe(200);
-    expect(client.calls[0].path).toBe("/issue/statuses?tracker=linear");
+    expect(client.calls[0]).toMatchObject({ method: "GET", path });
   });
 
   it("POST /agent-ops/issue/comment/edit relays the issue + comment id (planning#88)", async () => {
@@ -743,56 +770,6 @@ describe("agent-ops routes", () => {
     const res = await app.inject({ method: "GET", url: "/agent-ops/issue/view?tracker=linear&id=SHI-99" });
     expect(res.statusCode).toBe(404);
     expect(res.json().error).toBe("Issue not found: SHI-99");
-  });
-
-  it("GET /agent-ops/source/status forwards to /source/status", async () => {
-    client.setResponse("GET", "/source/status", { ok: true, status: 200, body: { available: true } });
-    const res = await app.inject({ method: "GET", url: "/agent-ops/source/status" });
-    expect(res.statusCode).toBe(200);
-    expect(client.calls[0]).toMatchObject({ method: "GET", path: "/source/status" });
-  });
-
-  it("GET /agent-ops/source/tree forwards the path query", async () => {
-    client.setResponse("GET", "/source/tree", { ok: true, status: 200, body: { entries: [] } });
-    const res = await app.inject({ method: "GET", url: "/agent-ops/source/tree?path=src/server" });
-    expect(res.statusCode).toBe(200);
-    expect(client.calls[0].path).toBe("/source/tree?path=src%2Fserver");
-  });
-
-  it("GET /agent-ops/source/search forwards q and path", async () => {
-    client.setResponse("GET", "/source/search", { ok: true, status: 200, body: { matches: [] } });
-    const res = await app.inject({ method: "GET", url: "/agent-ops/source/search?q=Runner&path=src" });
-    expect(res.statusCode).toBe(200);
-    expect(client.calls[0].path).toContain("q=Runner");
-    expect(client.calls[0].path).toContain("path=src");
-  });
-
-  it("GET /agent-ops/source/cat forwards the path query", async () => {
-    client.setResponse("GET", "/source/cat", { ok: true, status: 200, body: { content: "x" } });
-    const res = await app.inject({ method: "GET", url: "/agent-ops/source/cat?path=src/index.ts" });
-    expect(res.statusCode).toBe(200);
-    expect(client.calls[0].path).toBe("/source/cat?path=src%2Findex.ts");
-  });
-
-  it("GET /agent-ops/source/log forwards path and limit", async () => {
-    client.setResponse("GET", "/source/log", { ok: true, status: 200, body: { commits: [] } });
-    const res = await app.inject({ method: "GET", url: "/agent-ops/source/log?path=src/server&limit=5" });
-    expect(res.statusCode).toBe(200);
-    expect(client.calls[0].path).toBe("/source/log?path=src%2Fserver&limit=5");
-  });
-
-  it("GET /agent-ops/source/blame forwards the path query", async () => {
-    client.setResponse("GET", "/source/blame", { ok: true, status: 200, body: { lines: [] } });
-    const res = await app.inject({ method: "GET", url: "/agent-ops/source/blame?path=src/index.ts" });
-    expect(res.statusCode).toBe(200);
-    expect(client.calls[0].path).toBe("/source/blame?path=src%2Findex.ts");
-  });
-
-  it("GET /agent-ops/source/show forwards commit and path", async () => {
-    client.setResponse("GET", "/source/show", { ok: true, status: 200, body: { content: "diff" } });
-    const res = await app.inject({ method: "GET", url: "/agent-ops/source/show?commit=abc123&path=src/a.ts" });
-    expect(res.statusCode).toBe(200);
-    expect(client.calls[0].path).toBe("/source/show?commit=abc123&path=src%2Fa.ts");
   });
 
   it("GET /agent-ops/session/cohort forwards to /cohort with no agent-supplied target", async () => {

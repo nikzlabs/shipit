@@ -1,37 +1,6 @@
 
 import { describe, it, expect } from "vitest";
-import { runShim, type ShimIO } from "./shipit.js";
-
-interface RecordedCall { method: string; path: string; body: unknown }
-interface MockResponse { status: number; body: Record<string, unknown> }
-
-function makeRunner() {
-  let stdout = "";
-  let stderr = "";
-  let exitCode: number | null = null;
-  const calls: RecordedCall[] = [];
-  const io: ShimIO = {
-    stdout: (t) => { stdout += t; },
-    stderr: (t) => { stderr += t; },
-    exit: (code) => { exitCode = code; throw new Error("__shim_exit__"); },
-  };
-
-  async function run(argv: string[], responses: Record<string, MockResponse> = {}) {
-    stdout = ""; stderr = ""; exitCode = null; calls.length = 0;
-    const fakeCall = async (method: string, path: string, body: unknown) => {
-      calls.push({ method, path, body });
-      const key = `${method} ${path.split("?")[0]}`;
-      return responses[key] ?? { status: 200, body: {} };
-    };
-    try {
-      await runShim(argv, io, {}, fakeCall as never);
-    } catch (err) {
-      if (err instanceof Error && err.message !== "__shim_exit__") throw err;
-    }
-    return { stdout, stderr, exitCode, calls: [...calls] };
-  }
-  return { run };
-}
+import { makeRunner } from "./shim-test-helpers.js";
 
 describe("shipit release plan", () => {
   it("maps a bump + flags to the plan payload", async () => {
