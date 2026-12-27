@@ -377,11 +377,7 @@ describe("sandboxLifelineEgressConfig", () => {
     expect(cfg!.contained).toBe(true);
     expect(cfg!.extraHosts).toEqual([]);
     expect(cfg!.base).toEqual([...EGRESS_LIFELINE_ALLOWLIST]);
-  });
-
-  it("network OFF states that it admits no user hosts, rather than leaving it inferred", () => {
-    expect(sandboxLifelineEgressConfig(sandbox({ network: false }), "")!.userHostsExcluded).toBe(true);
-    expect(sandboxLifelineEgressConfig(sandbox({ network: true }), "")).toBeNull();
+    expect(cfg!.userHostsExcluded).toBe(true);
   });
 
   it("network OFF + git ON → github.com spliced into the lifeline base", () => {

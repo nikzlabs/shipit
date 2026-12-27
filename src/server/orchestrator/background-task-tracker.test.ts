@@ -54,14 +54,6 @@ describe("BackgroundTaskTracker", () => {
     expect(t.descriptions(true, now + 30 * 60_000)).toEqual(["sleep 1800"]);
   });
 
-  it("expires exactly one hour after the list last changed", () => {
-    const t = new BackgroundTaskTracker();
-    t.set([task("a", "sleep 3600")]);
-    const start = Date.now();
-    expect(t.count(true, start + 60 * 60_000 - 1)).toBe(1);
-    expect(t.count(true, start + 60 * 60_000)).toBe(0);
-  });
-
   it("restarts the window when any later list update arrives", () => {
     const t = new BackgroundTaskTracker();
     t.set([task("a", "long")]);
@@ -69,7 +61,7 @@ describe("BackgroundTaskTracker", () => {
     t.set([task("a", "long"), task("b", "short")]);
     t.set([task("a", "long")]);
     const renewed = Date.now();
-    expect(t.count(true, renewed + 59 * 60_000)).toBe(1);
+    expect(t.count(true, renewed + 60 * 60_000 - 1)).toBe(1);
     expect(t.count(true, renewed + 60 * 60_000)).toBe(0);
   });
 

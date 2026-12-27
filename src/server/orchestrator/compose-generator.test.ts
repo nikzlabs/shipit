@@ -1907,10 +1907,11 @@ describe("rewriteResolvedModel", () => {
       const doc = render([
         bind(WS, "/a"), bind(`${WS}/`, "/b"), bind(`${WS}/.`, "/c"),
         bind(`${WS}/x`, "/d"), bind(`${WS}/x/./y/`, "/e"), bind(`${WS}/x//y`, "/f"),
+        { type: "bind", source: WS, target: "/g" },
       ]);
       const volumes = doc.services.api.volumes ?? [];
       const shared = volumes.filter((v) => v.source === "shipit-workspace");
-      expect(shared.map((v) => v.target)).toEqual(["/a", "/b", "/c"]);
+      expect(shared.map((v) => v.target)).toEqual(["/a", "/b", "/c", "/g"]);
       for (const mount of shared) expect(mount.volume).toEqual({ subpath: "sessions/abc/workspace" });
       expect(volumes.filter((v) => v.source === "shipit-session-workspace").map((v) => v.volume))
         .toEqual([{ subpath: "x" }, { subpath: "x/y" }, { subpath: "x/y" }]);
@@ -1986,16 +1987,6 @@ describe("rewriteResolvedModel", () => {
     expect(doc.services.web.volumes).toEqual([pgdata]);
   });
 
-  it("rewrites object-form workspace volumes", () => {
-    const doc = rewrite(
-      stack([{ type: "bind", source: WS, target: "/app" }]),
-      { ...rewriteOpts, workspaceSubpath: "ws/dir" },
-    );
-    expect(doc.services.web.volumes).toEqual([
-      { type: "volume", source: "shipit-workspace", target: "/app", volume: { subpath: "ws/dir" } },
-    ]);
-  });
-
   it("drops empty env_file, label_file and ports, and lists built services and project files", () => {
     const model = {
       name: PROJECT,
@@ -2047,12 +2038,6 @@ describe("generateComposeOverride — session-worker UID (#1646)", () => {
     vi.stubEnv("SHIPIT_SESSION_WORKER_UID", undefined);
     const { web } = overrideFor([{ name: "web", ports: ["5173:5173"] }]).services;
     expect(web.user).toBeUndefined();
-  });
-
-  it("runs services as the worker UID when the var is set", () => {
-    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", "1000");
-    const { web } = overrideFor([{ name: "web", ports: ["5173:5173"] }]).services;
-    expect(web.user).toBe("1000:1000");
   });
 
   it("applies the UID to every service in the stack", () => {
@@ -2377,20 +2362,6 @@ services:
       .toThrow("not a valid env var name");
   });
 
-  it("accepts object-form entries with a name (Phase 2 forward-compat)", () => {
-    const p = composeFile(`
-services:
-  api:
-    image: node:20
-    x-shipit-secrets:
-      - name: DATABASE_URL
-        description: PostgreSQL connection string
-        required: true
-`);
-    const services = parseComposeFile(p, { dockerSocket: false });
-    expect(services[0].secrets).toEqual(["DATABASE_URL"]);
-  });
-
   it("silently skips object entries without a name", () => {
     const p = composeFile(`
 services:
@@ -2449,6 +2420,7 @@ services:
     x-shipit-secrets:
       - FIRST
       - name: SECOND
+        description: second key
         required: true
       - THIRD
 `);

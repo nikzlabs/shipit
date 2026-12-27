@@ -189,8 +189,6 @@ describe("reapSessionEgressSidecars (crash-site reap)", () => {
     expect(await reapSessionEgressSidecars(docker, "s1", "agent-old")).toBe(2);
 
     expect([...removed].sort()).toEqual(["proxy-old", "res-old"]);
-    expect(removed).not.toContain("res-new");
-    expect(removed).not.toContain("proxy-new");
   });
 
   it("leaves OTHER sessions' sidecars alone", async () => {
@@ -246,17 +244,6 @@ describe("reapSessionEgressSidecars (crash-site reap)", () => {
     expect(removed).toEqual([]);
   });
 
-  it("never rejects when Docker is unavailable — it's called fire-and-forget from an event handler", async () => {
-    const docker = {
-      listContainers: vi.fn(async () => { throw new Error("ECONNREFUSED"); }),
-      getContainer: vi.fn(),
-    } as unknown as Docker;
-
-    await expect(
-      reapSessionEgressSidecars(docker, "s1", "agent-1", { backoffMs: 0 }),
-    ).resolves.toBe(0);
-  });
-
   it("reaps an EXITED sidecar — the common orphan, and invisible without `all: true`", async () => {
     const { docker, removed } = fakeDocker({
       "agent-1": agent(false),
@@ -282,7 +269,7 @@ describe("reapSessionEgressSidecars (crash-site reap)", () => {
     expect([...removed].sort()).toEqual(["proxy-1", "res-1"]);
   });
 
-  it("gives up after the last attempt without rejecting, reaping nothing", async () => {
+  it("gives up after the last attempt without rejecting, reaping nothing — it's called fire-and-forget from an event handler", async () => {
     const docker = {
       listContainers: vi.fn(async () => { throw new Error("ECONNREFUSED"); }),
       getContainer: vi.fn(),

@@ -77,7 +77,6 @@ describe("EgressAllowlistStore", () => {
 
       expect(store.listHosts("session-1")).toEqual(["session.example.com"]);
       expect(store.effectiveHosts("session-1")).toEqual(["global.example.com", "session.example.com"]);
-      expect(store.effectiveHosts("session-1")).not.toContain("other.example.com");
     });
 
     it("de-dupes a host present in both global and session scope", () => {

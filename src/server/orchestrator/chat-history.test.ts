@@ -10,7 +10,7 @@ const EVERY_OPTIONAL_FIELD_MESSAGE: PersistedMessage = {
   agentInterface: { source: "agent_interface_sdk", surface: "preview" },
   messageOrigin: { sessionId: "parent", sessionTitle: "Parent", relation: "parent" },
   whileAnswerWaits: true,
-  toolUse: [{ type: "tool_use", id: "t1", name: "Edit", input: { path: "a.ts" } }],
+  toolUse: [{ type: "tool_use", id: "t1", name: "Edit", input: { path: "a.ts" }, startedAt: "2026-09-11T14:32:05.000Z" }],
   images: [{ data: "abc", mediaType: "image/png" }],
   files: [{ path: "a.ts", contentPreview: "x", startLine: 1, endLine: 2 }],
   isError: true,
@@ -26,7 +26,7 @@ const EVERY_OPTIONAL_FIELD_MESSAGE: PersistedMessage = {
   forkChild: { childSessionId: "child", title: "T", branch: "b" },
   codeRollbackHash: "c0ffee",
   voiceNote: { id: "v1", headline: "h", kind: "authored", createdAt: "t" },
-  bugReport: { cardId: "b1", phase: "filed", title: "T", body: "B", stage2Ran: true, producer: "ops", issueNumber: 5, issueUrl: "u" },
+  bugReport: { cardId: "b1", phase: "filed", title: "T", body: "B", stage2Ran: true, producer: "ops", filedAs: "octocat", createdAt: "2026-06-03T00:00:00.000Z", issueNumber: 5, issueUrl: "u" },
   permissionPrompt: { requestId: "p1", phase: "approved", toolName: "Write", path: ".npmrc", summary: "Write .npmrc", details: "{\n  \"file_path\": \".npmrc\"\n}", agentId: "claude", createdAt: "2026-06-05T00:00:00.000Z", remembered: true },
   egressPrompt: { cardId: "eg1", host: "evil.example.com", phase: "denied", createdAt: "2026-06-05T00:00:00.000Z" },
   compaction: { id: "c1", trigger: "manual", preTokens: 100, postTokens: 20, durationMs: 9, createdAt: "t" },
@@ -292,7 +292,15 @@ const EVERY_OPTIONAL_FIELD_MESSAGE: PersistedMessage = {
   },
   userReview: { filePaths: ["a.ts", "b.ts"], commentCount: 3 },
   noticeId: "notice-1",
-  subagentEvents: [],
+  subagentEvents: [
+    {
+      kind: "assistant",
+      parentToolUseId: "t1",
+      text: "Reading...",
+      toolUse: [{ type: "tool_use", id: "sub-r1", name: "Read", input: { file_path: "/a.ts" } }],
+    },
+    { kind: "tool_result", parentToolUseId: "t1", toolResults: [{ toolUseId: "sub-r1", content: "file contents" }] },
+  ],
 };
 
 describe("ChatHistoryManager", () => {
@@ -344,51 +352,6 @@ describe("ChatHistoryManager", () => {
     expect(mgr.load("sess-1")[0].text).toBe("Session 1");
     expect(mgr.load("sess-2")).toHaveLength(1);
     expect(mgr.load("sess-2")[0].text).toBe("Session 2");
-  });
-
-  it("persists tool use blocks", () => {
-    const mgr = new ChatHistoryManager(dbManager);
-    const msg: PersistedMessage = {
-      role: "assistant",
-      text: "I'll edit that file.",
-      toolUse: [
-        {
-          type: "tool_use",
-          id: "tool-1",
-          name: "Edit",
-          input: { file_path: "/workspace/app.ts", old_string: "x", new_string: "y" },
-          startedAt: "2026-09-11T14:32:05.000Z",
-        },
-      ],
-    };
-
-    mgr.append("sess-1", msg);
-    const loaded = mgr.load("sess-1");
-    expect(loaded[0].toolUse).toHaveLength(1);
-    expect(loaded[0].toolUse![0].name).toBe("Edit");
-    // The call time is what the tool-call dialog shows, so it has to survive a
-    // reload — not just the live emit.
-    expect(loaded[0].toolUse![0].startedAt).toBe("2026-09-11T14:32:05.000Z");
-  });
-
-  it("persists a compaction card so it survives a reload (docs/178)", () => {
-    const mgr = new ChatHistoryManager(dbManager);
-    const msg: PersistedMessage = {
-      role: "assistant",
-      text: "",
-      compaction: {
-        id: "compaction-1",
-        trigger: "manual",
-        preTokens: 180_000,
-        postTokens: 42_000,
-        durationMs: 3200,
-        createdAt: "2026-06-06T00:00:00.000Z",
-      },
-    };
-
-    mgr.append("sess-1", msg);
-    const loaded = mgr.load("sess-1");
-    expect(loaded[0].compaction).toEqual(msg.compaction);
   });
 
   it("persists a bare compaction card (Codex supplies no detail fields)", () => {
@@ -956,13 +919,6 @@ describe("ChatHistoryManager", () => {
       expect(card?.path).toBe(".npmrc");
     });
 
-    it("updatePermissionCard records a denied terminal state", () => {
-      const mgr = new ChatHistoryManager(dbManager);
-      mgr.append("sess-1", pendingCard("perm-1"));
-      mgr.updatePermissionCard("sess-1", "perm-1", { phase: "denied" });
-      expect(mgr.load("sess-1")[0].permissionPrompt?.phase).toBe("denied");
-    });
-
     it("keeps the reason of a card that nobody answered after a reload (docs/193-sensitive-file-permission req 8)", () => {
       const mgr = new ChatHistoryManager(dbManager);
       mgr.append("sess-1", pendingCard("perm-1"));
@@ -1211,15 +1167,6 @@ describe("ChatHistoryManager", () => {
       const mgr = new ChatHistoryManager(dbManager);
       mgr.append("sess-1", proposal("set-a"));
       expect(mgr.updateDecisionCard("settingsProposal", "sess-1", "set-missing", { phase: "applied" })).toBeNull();
-    });
-
-    it("skips an unparseable row rather than losing the readable cards beside it", () => {
-      const mgr = new ChatHistoryManager(dbManager);
-      dbManager.db
-        .prepare("INSERT INTO messages (session_id, role, content, settings_proposal) VALUES (?, 'assistant', '', ?)")
-        .run("sess-1", "{not json");
-      mgr.append("sess-1", proposal("set-a"));
-      expect(mgr.getSettingsProposalCard("sess-1", "set-a")?.cardId).toBe("set-a");
     });
 
     it("updates a card past an unparseable row beside it", () => {
@@ -1490,14 +1437,6 @@ describe("ChatHistoryManager", () => {
     });
   });
 
-  it("persists error messages with isError flag", () => {
-    const mgr = new ChatHistoryManager(dbManager);
-    mgr.append("sess-1", { role: "assistant", text: "Error: something broke", isError: true });
-
-    const loaded = mgr.load("sess-1");
-    expect(loaded[0].isError).toBe(true);
-  });
-
   it("deletes a session's history", () => {
     const mgr = new ChatHistoryManager(dbManager);
     mgr.append("sess-1", { role: "user", text: "To delete" });
@@ -1510,58 +1449,6 @@ describe("ChatHistoryManager", () => {
   it("returns false when deleting nonexistent session", () => {
     const mgr = new ChatHistoryManager(dbManager);
     expect(mgr.delete("nonexistent")).toBe(false);
-  });
-
-  it("loads persisted history across manager instances", () => {
-    const mgr1 = new ChatHistoryManager(dbManager);
-    mgr1.append("sess-1", { role: "user", text: "Persisted" });
-
-    const mgr2 = new ChatHistoryManager(dbManager);
-    const loaded = mgr2.load("sess-1");
-    expect(loaded).toHaveLength(1);
-    expect(loaded[0].text).toBe("Persisted");
-  });
-
-  it("persists subagent events for Task tool transparency (109)", () => {
-    const mgr = new ChatHistoryManager(dbManager);
-    const msg: PersistedMessage = {
-      role: "assistant",
-      text: "Spawning subagent...",
-      toolUse: [
-        {
-          type: "tool_use",
-          id: "task-1",
-          name: "Task",
-          input: { description: "Audit", prompt: "Audit the codebase." },
-        },
-      ],
-      toolResults: [{ toolUseId: "task-1", content: "## Report\n\nDone." }],
-      subagentEvents: [
-        {
-          kind: "assistant",
-          parentToolUseId: "task-1",
-          text: "Reading...",
-          toolUse: [
-            { type: "tool_use", id: "sub-r1", name: "Read", input: { file_path: "/a.ts" } },
-          ],
-        },
-        {
-          kind: "tool_result",
-          parentToolUseId: "task-1",
-          toolResults: [{ toolUseId: "sub-r1", content: "file contents" }],
-        },
-      ],
-    };
-
-    mgr.append("sess-1", msg);
-
-    const mgr2 = new ChatHistoryManager(dbManager);
-    const loaded = mgr2.load("sess-1");
-    expect(loaded).toHaveLength(1);
-    expect(loaded[0].subagentEvents).toHaveLength(2);
-    expect(loaded[0].subagentEvents![0].kind).toBe("assistant");
-    expect(loaded[0].subagentEvents![0].parentToolUseId).toBe("task-1");
-    expect(loaded[0].subagentEvents![1].kind).toBe("tool_result");
   });
 
   describe("updateLastMessage", () => {

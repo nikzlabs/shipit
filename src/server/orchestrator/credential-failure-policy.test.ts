@@ -101,13 +101,6 @@ describe("vendorOwnedRecovery — whose healer can act on this credential", () =
         .vendorOwnedRecovery,
     ).toBe(false);
   });
-
-  it("does not conflate the two axes", () => {
-    const glm = credentialFailurePolicyFor(
-      session({ agentId: "claude", serviceId: "zai", billingMode: "sub" }),
-    );
-    expect(glm).toMatchObject({ stopsOnFailure: false, vendorOwnedRecovery: false });
-  });
 });
 
 it("routes OpenCode recovery to ChatGPT only for subscription billing", () => {
