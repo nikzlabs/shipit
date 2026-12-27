@@ -110,9 +110,9 @@ below** (those are kept only to explain what the command does and as a fallback)
 
     **Cold-start caveat — the merge-trigger workflow must be on the branch.**
     GitHub Actions evaluates a workflow as it exists *on the branch that was
-    pushed*. Merge-publish only fires once the maintenance branch carries the
-    merge-triggered `release.yml` (`on: push: { branches: [<branch>] }`). If the
-    branch has **no** workflow or still has the **legacy tag-triggered** one
+    pushed*. Merge-publish only fires when the merge leaves the merge-triggered
+    `release.yml` (`on: push: { branches: [<branch>] }`) on the maintenance branch.
+    If it leaves **no** workflow or the **legacy tag-triggered** one
     (`on: push: { tags: ['v*'] }`), merging the bump PR matches no trigger and
     runs **nothing** — the PR merges cleanly but **no tag, no Release**. `plan`
     and `prepare` detect this and print a **⚠ warning** when it applies. `plan`
@@ -120,9 +120,9 @@ below** (those are kept only to explain what the command does and as a fallback)
     one that the release brings, so its answer is the one that counts. If you see
     it, **relay it to the user and do not present the merge as the release**.
     The fix is to bring the merge-triggered workflow into the release: `--from
-    <branch>` from a branch that has it, or `--bootstrap` when the release branch
-    doesn't exist yet. Otherwise cut the first release via the **tag path** (push a
-    `vX.Y.Z` tag on a commit whose workflow also has a tag trigger).
+    <branch>` from a branch that has it, `--pick` of the commit that adds it, or
+    `--bootstrap` when the release branch doesn't exist yet and the default branch
+    has it. A pick takes the whole commit, so check what else that commit changes before you add it to a hotfix.
   - **prerelease (rc):** `shipit release prepare --prerelease` proposes the rc;
     re-run with `--confirm` to cut + push the `vX.Y.Z-rc.N` tag (a tag push is
     always confirmation-gated). The tag names a new commit that changes only the
@@ -183,8 +183,8 @@ When the user clicks **Confirm & publish**, ShipIt injects a templated reply tha
 leads with a provenance marker (`[Release card → Confirm & publish]`). Treat that
 marker as a signal: the message is the user's **intent** to publish this version,
 not a verbatim command to execute literally — follow the repo's release mechanism
-and **re-check the current repo state first**, especially the card's
-auto-publish/cold-start warning, adapting if a merge won't actually tag yet.
+and **re-check the current repo state first**, especially the auto-publish
+warning that `prepare` prints, adapting if a merge won't actually tag yet.
 
 ### 2. Idempotency — check before you act
 

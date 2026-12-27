@@ -1,7 +1,6 @@
 /**
  * The chat message that "Confirm & publish" sends (docs/171, docs/214). For release-branch
- * repositories CI tags on merge, but do not forbid tagging outright: a release branch without
- * that workflow can need one tag pushed by hand.
+ * repositories CI tags on merge, but only when the merge leaves that workflow on the release branch.
  */
 
 import type { ReleaseMechanism } from "../../server/shared/types.js";
@@ -15,8 +14,8 @@ export function buildReleaseConfirmMessage(version: string, mechanism: ReleaseMe
       `not a literal command: follow this repo's release-branch mechanism and re-check ` +
       `the current state before acting. Bump the version and open (or merge) the ` +
       `version-bump PR into the release branch, and let CI tag and publish on merge — ` +
-      `but FIRST check the card's auto-publish/cold-start warning, and if a merge ` +
-      `won't actually tag yet, adapt per the documented one-time bootstrap rather than ` +
+      `but FIRST check the auto-publish warning that \`shipit release prepare\` prints, and if a ` +
+      `merge won't actually tag yet, bring the workflow into the release as it says rather than ` +
       `assuming the merge alone ships it.`
     );
   }

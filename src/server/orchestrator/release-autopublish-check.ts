@@ -86,9 +86,9 @@ function buildWarning(branch: string, workflowPresent: boolean, prepared: boolea
   return [
     `⚠ Merging into \`${branch}\` will NOT auto-publish a release: ${cause}.`,
     "GitHub Actions evaluates the workflow as it exists on the pushed branch, so the merge will run nothing — no tag, no GitHub Release.",
-    ...(workflowPresent ? [`If its branch filter leaves \`${branch}\` out, correct the filter ${prepared ? "in this release" : `on \`${branch}\`; the steps below do not change it`}.`] : []),
+    ...(workflowPresent ? [`If its branch filter leaves \`${branch}\` out, correct the filter in the workflow that the release brings.`] : []),
     prepared
-      ? "Bring the merge-triggered `release.yml` into the release (for example `--from main`, when `main` has it), then prepare it again."
-      : `Bootstrap the maintenance branch once before relying on merge-publish: cut the first release via the tag path (push a \`vX.Y.Z\` tag on a commit that already carries the merge-triggered workflow), or run \`shipit release prepare --bootstrap\` when \`${branch}\` doesn't exist yet. Once the merge-triggered \`release.yml\` is on \`${branch}\`, every future merge auto-publishes.`,
+      ? "Add the merge-triggered `release.yml` to this release, then prepare it again: a `--pick` release also picks the commit that adds the workflow, and any other release needs it on its source branch first, then `--from` that branch."
+      : `The release can bring the merge-triggered \`release.yml\` itself: \`--from\` a branch that has it, \`--pick\` the commit that adds it, or \`--bootstrap\` from a default branch that has it when \`${branch}\` doesn't exist yet. \`prepare\` then checks the workflow that the release brings.`,
   ].join(" ");
 }

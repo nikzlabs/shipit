@@ -477,10 +477,9 @@ async function prepareFinalRelease(
   // (docs/309-agent-authored-release-notes req 6, 9). Checked before the checkout, so a refusal leaves
   // the tree alone. A successful run consumes the draft, so a re-run without one keeps the notes on the
   // pushed branch.
-  const payloadRef = await resolvePayloadRef(git, args.from, releaseBranch, remoteBranches);
-  const notesPublished = await workflowPublishesAuthoredNotes(git, payloadRef);
+  const payloadRef = await resolvePayloadRef(git, args, releaseBranch, remoteBranches);
   const notesBody = draftNotes ?? (await git.showFileAtRef(`origin/${headBranch}`, notesRelPath(tag)));
-  if (notesPublished && !notesBody?.trim()) {
+  if ((await workflowPublishesAuthoredNotes(git, payloadRef)) && !notesBody?.trim()) {
     throw new ServiceError(
       400,
       `This release has no notes, and its release workflow publishes authored notes rather than ` +
@@ -489,13 +488,6 @@ async function prepareFinalRelease(
         `(It is gitignored, so it will not dirty the tree this command checks.)`,
     );
   }
-  const notesWarning =
-    !notesPublished && notesBody?.trim()
-      ? `⚠ These release notes will NOT be published: the \`.github/workflows/release.yml\` this release ships ` +
-        `(from \`${payloadRef}\`) does not read \`.release-notes/<tag>.md\`, so ${tag} publishes GitHub's ` +
-        `generated per-PR list instead. Bring the notes-aware workflow into the release (e.g. \`--from main\`) ` +
-        `to publish authored notes.`
-      : undefined;
 
   const startPoint = `origin/${releaseBranch}`;
   if (!remoteBranches.includes(releaseBranch)) {
@@ -626,6 +618,13 @@ async function prepareFinalRelease(
   // is the only copy, and every path above can still fail.
   if (draftNotes && notesRel) await rm(path.join(args.dir, NOTES_DRAFT_FILE), { force: true });
 
+  const notesWarning =
+    notesBody?.trim() && !(await workflowPublishesAuthoredNotes(git, "HEAD"))
+      ? `⚠ These release notes will NOT be published: the \`.github/workflows/release.yml\` this release ships ` +
+        `does not read \`.release-notes/<tag>.md\`. ` +
+        `Bring the notes-aware workflow into the release to publish authored notes.`
+      : undefined;
+
   return {
     kind: "pr-opened",
     ...(notesWarning ? { warning: notesWarning } : {}),
@@ -729,14 +728,17 @@ function notesRelPath(tag: string): string {
 
 /**
  * The ref whose release workflow is checked before the checkout. Mirrors the branch selection in
- * `prepareFinalRelease`; with `--pick` it is the maintenance branch, before the picks are applied.
+ * `prepareFinalRelease`; with `--pick` it is a pick that starts to publish authored notes, or else the maintenance branch.
  */
 async function resolvePayloadRef(
   git: GitManager,
-  from: string | undefined,
+  { from, pick }: Pick<PrepareReleaseArgs, "from" | "pick">,
   releaseBranch: string,
   remoteBranches: string[],
 ): Promise<string> {
+  for (const sha of [...(pick ?? [])].reverse()) {
+    if (await workflowPublishesAuthoredNotes(git, sha) && !(await workflowPublishesAuthoredNotes(git, `${sha}^`))) return sha;
+  }
   if (from) return remoteBranches.includes(from) ? `origin/${from}` : from;
   if (remoteBranches.includes(releaseBranch)) return `origin/${releaseBranch}`;
   return `origin/${await git.getDefaultBranch()}`;

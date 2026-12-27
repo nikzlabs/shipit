@@ -147,10 +147,10 @@ describe("assessMergeAutoPublish (git-backed)", () => {
     expect(warning).toBeNull();
   });
 
-  it("says to correct a branch filter that leaves the maintenance branch out", async () => {
+  it("says to correct a branch filter that leaves the maintenance branch out, where the release takes it from", async () => {
     const filtered = "on:\n  push:\n    branches: ['**', '!stable']\njobs: {}\n";
     const git = await setup({ mainWorkflow: MERGE_TRIGGERED, stableWorkflow: filtered });
-    expect(await assessMergeAutoPublish(git, "stable")).toContain("correct the filter on `stable`");
+    expect(await assessMergeAutoPublish(git, "stable")).toContain("correct the filter in the workflow that the release brings");
   });
 
   it("warns when the maintenance branch still has the legacy tag-only workflow", async () => {
@@ -165,6 +165,7 @@ describe("assessMergeAutoPublish (git-backed)", () => {
     const warning = await assessMergeAutoPublish(git, "stable");
     expect(warning).toContain("has no `.github/workflows/release.yml`");
     expect(warning).toContain("--bootstrap");
+    expect(warning).not.toMatch(/push a `v/);
   });
 
   it.each([
@@ -176,7 +177,7 @@ describe("assessMergeAutoPublish (git-backed)", () => {
     const warning = await assessMergeAutoPublish(git, "stable", "release/1.1.0");
     if (warns) {
       expect(warning).toContain("that this release ships has no `push` trigger for `stable`");
-      expect(warning).not.toContain("--bootstrap");
+      expect(warning).toContain("a `--pick` release also picks the commit");
     } else expect(warning).toBeNull();
   });
 
