@@ -1,18 +1,17 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
-import { EventEmitter } from "node:events";
-import fs from "node:fs";
 import os from "node:os";
-import path from "node:path";
 import type Docker from "dockerode";
 
-import { createContainer, type LifecycleDeps } from "./container-lifecycle.js";
-import type { ContainerConfig } from "./session-container.js";
+import { createContainer } from "./container-lifecycle.js";
 import { GPU_DEVICE_REQUEST, GPU_GRAPHICS_ENV } from "./session-gpu.js";
-import { TEST_CREDENTIALS_DIR } from "./credentials-test-helpers.js";
+import {
+  fakeCreatedContainer,
+  fakeLifecycleDocker,
+  lifecycleDeps,
+  sessionConfig,
+} from "./container-lifecycle-test-helpers.js";
 
 /** docs/325-session-gpu-access req 1, 5, 6 and 7, at the one place the request is made. */
-
-const SESSION_ID = "sess-gpu";
 
 interface Created {
   id: string;
@@ -32,28 +31,13 @@ function fakeDocker(
 ): { docker: Docker; created: Created[]; removedById: string[] } {
   const created: Created[] = [];
   const removedById: string[] = [];
-  const docker = {
-    createVolume: async () => {},
-    getVolume: () => ({
-      inspect: async () => { throw Object.assign(new Error("none"), { statusCode: 404 }); },
-      remove: async () => {},
-    }),
-    listContainers: async () => [],
-    listNetworks: async () => [],
-    listVolumes: async () => ({ Volumes: [] }),
-    getNetwork: () => ({ remove: async () => {} }),
-    getContainer: (id: string) => ({
-      inspect: async () => { throw Object.assign(new Error("none"), { statusCode: 404 }); },
-      stop: async () => {},
-      remove: async () => { removedById.push(id); },
-    }),
+  const docker = fakeLifecycleDocker({
     createContainer: async (options: Docker.ContainerCreateOptions) => {
       const err = more.createFails?.(created.length + 1);
       if (err) throw err;
       const record: Created = { id: `cid-${created.length + 1}`, options, removed: false };
       created.push(record);
-      return {
-        id: record.id,
+      return fakeCreatedContainer(record.id, {
         start: async () => {
           const startErr = startFails(record);
           if (startErr) throw startErr;
@@ -62,58 +46,27 @@ function fakeDocker(
           if (more.removeFails?.(record)) throw new Error("removal failed");
           record.removed = true;
         },
-        inspect: async () => ({
-          Config: { Labels: {} },
-          NetworkSettings: { Networks: { "shipit-net": { IPAddress: "172.20.0.9" } } },
-        }),
-      };
+      });
     },
-  } as unknown as Docker;
+  }, removedById);
   return { docker, created, removedById };
 }
 
 const WSL2_KERNEL = "6.6.87.2-microsoft-standard-WSL2";
 
-const tmpDirs: string[] = [];
 // A WSL2 host gets one more GPU attempt, so the kernel is pinned: these tests also run on WSL2.
 beforeEach(() => {
   vi.spyOn(os, "release").mockReturnValue("6.8.0-1017-azure");
 });
 afterEach(() => {
   vi.restoreAllMocks();
-  for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
 async function create(docker: Docker, gpuAccess?: () => boolean, extraLabels?: Record<string, string>) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-gpu-"));
-  tmpDirs.push(tmp);
-  fs.mkdirSync(path.join(tmp, "session", "workspace"), { recursive: true });
-  const deps = {
-    docker,
-    containers: new Map(),
-    standbySessionIds: new Set<string>(),
-    destroyEpochs: new Map<string, number>(),
-    emitter: new EventEmitter(),
-    baseLabels: () => ({ "shipit-managed": "true" }),
-    networkName: "shipit-net",
-    workerPort: 9100,
-    imageName: "shipit-worker:test",
-    skipHealthCheck: true,
-    ...(gpuAccess ? { gpuAccess } : {}),
-  } as unknown as LifecycleDeps;
-  const config = {
-    sessionId: SESSION_ID,
-    sessionDir: path.join(tmp, "session"),
-    workspaceDir: path.join(tmp, "session", "workspace"),
-    sessionStateDir: path.join(tmp, "session", "state"),
-    credentialsDir: TEST_CREDENTIALS_DIR,
-    imageName: "shipit-worker:test",
-    memoryLimit: 512 * 1024 * 1024,
-    cpuQuota: 50_000,
-    pidsLimit: 256,
-    ...(extraLabels ? { extraLabels } : {}),
-  } as unknown as ContainerConfig;
-  return createContainer(deps, config);
+  return createContainer(
+    lifecycleDeps(docker, gpuAccess ? { gpuAccess } : {}),
+    sessionConfig("sess-gpu", extraLabels ? { extraLabels } : {}),
+  );
 }
 
 const requested = (c: Created) => c.options.HostConfig?.DeviceRequests;

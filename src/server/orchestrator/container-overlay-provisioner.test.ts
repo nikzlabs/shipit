@@ -67,6 +67,27 @@ async function makeWorkspace(at?: string): Promise<string> {
   return dir;
 }
 
+function stateDirWithPointer(
+  scopeHash: string,
+  generation: number,
+  opts: { materialize?: boolean } = {},
+): string {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "overlay-claim-state-"));
+  tmpDirs.push(stateDir);
+  const metaDir = path.join(stateDir, "overlay-base-meta");
+  fs.mkdirSync(metaDir, { recursive: true });
+  const baseDir = path.join(stateDir, "overlay-base", scopeHash, `g${generation}`);
+  fs.writeFileSync(
+    path.join(metaDir, `${scopeHash}.json`),
+    JSON.stringify({
+      scopeHash, commit: "a".repeat(40), depth: 1, generation, baseDir,
+      updatedAt: "2026-08-19T10:00:00Z",
+    }),
+  );
+  if (opts.materialize !== false) fs.mkdirSync(baseDir, { recursive: true });
+  return stateDir;
+}
+
 describe("resolveSiblingOverlayDepDirs (#2426)", () => {
   it("mounts exactly what the agent container was provisioned with", async () => {
     const provisioned = [
@@ -142,27 +163,6 @@ describe("resolveSiblingOverlayDepDirs (#2426)", () => {
 
 describe("prepareOverlaySpecs base-generation claims (planning#440)", () => {
   afterEach(() => { clearOverlayBaseClaims(); });
-
-  function stateDirWithPointer(
-    scopeHash: string,
-    generation: number,
-    opts: { materialize?: boolean } = {},
-  ): string {
-    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "overlay-claim-state-"));
-    tmpDirs.push(stateDir);
-    const metaDir = path.join(stateDir, "overlay-base-meta");
-    fs.mkdirSync(metaDir, { recursive: true });
-    const baseDir = path.join(stateDir, "overlay-base", scopeHash, `g${generation}`);
-    fs.writeFileSync(
-      path.join(metaDir, `${scopeHash}.json`),
-      JSON.stringify({
-        scopeHash, commit: "a".repeat(40), depth: 1, generation, baseDir,
-        updatedAt: "2026-08-19T10:00:00Z",
-      }),
-    );
-    if (opts.materialize !== false) fs.mkdirSync(baseDir, { recursive: true });
-    return stateDir;
-  }
 
   const nodeModulesHash = (): string =>
     overlayScopeHash(SESSION.remoteUrl!, overlayRuntimeKey(), "node_modules");
@@ -294,23 +294,7 @@ describe("prepareOverlaySpecs — the pnpm consumer gates (docs/276 section 5)",
   const pnpmScopeHash = (): string =>
     overlayScopeHash(SESSION.remoteUrl!, overlayRuntimeKey(), "node_modules", PNPM_VERIFIED_NAMESPACE);
 
-  function verifiedStateDir(generation: number): string {
-    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "overlay-pnpm-state-"));
-    tmpDirs.push(stateDir);
-    const scopeHash = pnpmScopeHash();
-    const metaDir = path.join(stateDir, "overlay-base-meta");
-    fs.mkdirSync(metaDir, { recursive: true });
-    const baseDir = path.join(stateDir, "overlay-base", scopeHash, `g${generation}`);
-    fs.mkdirSync(baseDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(metaDir, `${scopeHash}.json`),
-      JSON.stringify({
-        scopeHash, commit: "b".repeat(40), depth: 1, generation, baseDir,
-        updatedAt: "2026-09-21T10:00:00Z",
-      }),
-    );
-    return stateDir;
-  }
+  const verifiedStateDir = (generation: number): string => stateDirWithPointer(pnpmScopeHash(), generation);
 
   async function pnpmWorkspace(opts: { lockfile: boolean; manifest?: object; at?: string }): Promise<string> {
     const dir = await makeWorkspace(opts.at);
@@ -339,19 +323,7 @@ describe("prepareOverlaySpecs — the pnpm consumer gates (docs/276 section 5)",
   it("leaves an npm checkout with a published pointer mounting its base", async () => {
     const workspaceDir = await makeWorkspace();
     const scopeHash = overlayScopeHash(SESSION.remoteUrl!, overlayRuntimeKey(), "node_modules");
-    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "overlay-npm-state-"));
-    tmpDirs.push(stateDir);
-    const metaDir = path.join(stateDir, "overlay-base-meta");
-    fs.mkdirSync(metaDir, { recursive: true });
-    const baseDir = path.join(stateDir, "overlay-base", scopeHash, "g3");
-    fs.mkdirSync(baseDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(metaDir, `${scopeHash}.json`),
-      JSON.stringify({
-        scopeHash, commit: "c".repeat(40), depth: 1, generation: 3, baseDir,
-        updatedAt: "2026-09-21T10:00:00Z",
-      }),
-    );
+    const stateDir = stateDirWithPointer(scopeHash, 3);
     const deps = makeDeps(["shipit-workspace"], { workspaceVolume: "shipit-workspace", stateDir });
 
     const specs = await prepareOverlaySpecs(deps, {

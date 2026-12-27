@@ -66,7 +66,7 @@ function svc(name: string, over: Partial<ManagedService> = {}): ManagedService {
 }
 
 async function request(
-  manager: ReturnType<typeof makeManager>,
+  manager: ReturnType<typeof makeManager> | null,
   action: string,
   name?: string,
   lines?: number,
@@ -78,8 +78,10 @@ async function request(
     workerUrl: "http://127.0.0.1:1",
   }) as Runner;
 
-  (runner as unknown as { _serviceManager: unknown })._serviceManager =
-    manager as unknown as ServiceManager;
+  if (manager) {
+    (runner as unknown as { _serviceManager: unknown })._serviceManager =
+      manager as unknown as ServiceManager;
+  }
 
   await (
     runner as unknown as {
@@ -256,18 +258,8 @@ describe("handleServiceRequest — logs", () => {
 
 describe("handleServiceRequest — failure modes", () => {
   it("reports a missing compose stack", async () => {
-    const runner = new ContainerSessionRunner({
-      sessionId: "s1",
-      sessionDir: "/tmp/s1",
-      defaultAgentId: "claude",
-      workerUrl: "http://127.0.0.1:1",
-    }) as Runner;
-    await (
-      runner as unknown as { handleServiceRequest(id: string, a: string): Promise<void> }
-    ).handleServiceRequest("req-1", "list");
-
-    const payload = workerPost.mock.calls.at(-1)?.[2] as { error?: string };
-    expect(payload.error).toMatch(/No compose stack/);
+    const { error } = await request(null, "list");
+    expect(error).toMatch(/No compose stack/);
   });
 
   it("reports an unknown action", async () => {

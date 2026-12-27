@@ -19,6 +19,26 @@ const stubCredentialStore = {
   getAllMcpOAuthTokens: () => ({}),
 } as unknown as CredentialStore;
 
+async function egressApp(
+  store: EgressAllowlistStore,
+  sessions: Map<string, { id: string; warm: boolean }>,
+  overrides: Record<string, unknown> = {},
+): Promise<FastifyInstance> {
+  const app = Fastify();
+  await registerEgressRoutes(app, {
+    egressAllowlistStore: store,
+    credentialStore: stubCredentialStore,
+    egressEnforcementActive: true,
+    sseBroadcast: () => {},
+    runnerRegistry: { get: () => undefined },
+    chatHistoryManager: { append: () => {} },
+    sessionManager: { get: (id: string) => sessions.get(id) },
+    ...overrides,
+  } as unknown as ApiDeps);
+  await app.ready();
+  return app;
+}
+
 describe("egress settings routes", () => {
   let app: FastifyInstance;
   let db: DatabaseManager;
@@ -45,25 +65,17 @@ describe("egress settings routes", () => {
     knownSessions = new Map([
       ["session-1", { id: "session-1", warm: false }],
     ]);
-    app = Fastify();
-    const deps = {
-      egressAllowlistStore: store,
-      credentialStore: stubCredentialStore,
-      egressEnforcementActive: true,
+    app = await egressApp(store, knownSessions, {
       sseBroadcast: (event: string, data: unknown) => broadcasts.push({ event, data }),
       containerManager: {
         reloadEgress,
         get: (id: string) => liveContainers.get(id),
         resolveEgress: (id: string) => resolvedEgress.get(id),
         replacementEgressContainment: () => replacementContainment,
-      } as unknown,
+      },
       serviceManagers,
-      runnerRegistry: { get: () => undefined },
       chatHistoryManager: { append: (_id: string, m: unknown) => appendedCards.push(m) },
-      sessionManager: { get: (id: string) => knownSessions.get(id) },
-    } as unknown as ApiDeps;
-    await registerEgressRoutes(app, deps);
-    await app.ready();
+    });
   });
 
   afterEach(async () => {
@@ -263,23 +275,14 @@ describe("egress settings routes", () => {
       let floorApp: FastifyInstance;
 
       beforeEach(async () => {
-        floorApp = Fastify();
-        await registerEgressRoutes(floorApp, {
-          egressAllowlistStore: store,
-          credentialStore: stubCredentialStore,
-          egressEnforcementActive: true,
+        floorApp = await egressApp(store, knownSessions, {
           egressDnsControlDeployed: false,
-          sseBroadcast: () => {},
           containerManager: {
             reloadEgress,
             get: (id: string) => liveContainers.get(id),
             resolveEgress: (id: string) => resolvedEgress.get(id),
-          } as unknown,
-          runnerRegistry: { get: () => undefined },
-          chatHistoryManager: { append: () => {} },
-          sessionManager: { get: (id: string) => knownSessions.get(id) },
-        } as unknown as ApiDeps);
-        await floorApp.ready();
+          },
+        });
       });
       afterEach(async () => {
         await floorApp.close();
@@ -433,18 +436,10 @@ describe("egress settings routes", () => {
   });
 
   it("reports enforcementActive=false when the deployment can't enforce (no sidecar image)", async () => {
-    const app2 = Fastify();
-    await registerEgressRoutes(app2, {
-      egressAllowlistStore: store,
-      credentialStore: stubCredentialStore,
+    const app2 = await egressApp(store, knownSessions, {
       egressEnforcementActive: false,
-      sseBroadcast: () => {},
-      containerManager: { reloadEgress, get: () => undefined } as unknown,
-      runnerRegistry: { get: () => undefined },
-      chatHistoryManager: { append: () => {} },
-      sessionManager: { get: (id: string) => knownSessions.get(id) },
-    } as unknown as ApiDeps);
-    await app2.ready();
+      containerManager: { reloadEgress, get: () => undefined },
+    });
     try {
       const settings = (await app2.inject({ method: "GET", url: "/api/egress/settings" })).json<EgressSettings>();
       expect(settings).toEqual({
@@ -637,22 +632,15 @@ describe("egress settings routes", () => {
       emitted = [];
       appended = [];
       await app.close();
-      app = Fastify();
       store.addHost(EGRESS_GLOBAL_SCOPE, "fal.run");
       setEgressDurableSource((sessionId) => store.effectiveHosts(sessionId));
-      await registerEgressRoutes(app, {
-        egressAllowlistStore: store,
-        credentialStore: stubCredentialStore,
-        egressEnforcementActive: true,
-        sseBroadcast: () => {},
+      app = await egressApp(store, knownSessions, {
         containerManager: { reloadEgress, get: () => undefined, resolveEgress: (id: string) => resolvedEgress.get(id) },
         runnerRegistry: {
           get: () => ({ emitMessage: (m: unknown) => emitted.push(m), running: false }),
         },
         chatHistoryManager: { append: (_id: string, m: unknown) => appended.push(m) },
-        sessionManager: { get: (id: string) => knownSessions.get(id) },
-      } as unknown as ApiDeps);
-      await app.ready();
+      });
     });
     afterEach(() => {
       _resetEgressPolicies();
@@ -717,22 +705,13 @@ describe("changing an ungraduated session's mode rebuilds its container (docs/28
       ["warm-1", { id: "warm-1", warm: true }],
       ["live-1", { id: "live-1", warm: false }],
     ]);
-    app = Fastify();
-    await registerEgressRoutes(app, {
-      egressAllowlistStore: store,
-      credentialStore: stubCredentialStore,
-      egressEnforcementActive: true,
-      sseBroadcast: () => {},
-      containerManager: { get: () => undefined, resolveEgress: () => undefined } as unknown,
-      runnerRegistry: { get: () => undefined },
-      chatHistoryManager: { append: () => {} },
-      sessionManager: { get: (id: string) => sessions.get(id) },
+    app = await egressApp(store, sessions, {
+      containerManager: { get: () => undefined, resolveEgress: () => undefined },
       reconcileSessionEgress: async (sid: string) => {
         reconcileCalls.push(sid);
         return outcome;
       },
-    } as unknown as ApiDeps);
-    await app.ready();
+    });
   });
 
   afterEach(async () => {
@@ -782,16 +761,8 @@ describe("changing an ungraduated session's mode rebuilds its container (docs/28
   it("serializes two concurrent writes, so two rebuilds never interleave", async () => {
     let inFlight = 0;
     let maxConcurrent = 0;
-    const localApp = Fastify();
-    await registerEgressRoutes(localApp, {
-      egressAllowlistStore: store,
-      credentialStore: stubCredentialStore,
-      egressEnforcementActive: true,
-      sseBroadcast: () => {},
-      containerManager: { get: () => undefined, resolveEgress: () => undefined } as unknown,
-      runnerRegistry: { get: () => undefined },
-      chatHistoryManager: { append: () => {} },
-      sessionManager: { get: (id: string) => sessions.get(id) },
+    const localApp = await egressApp(store, sessions, {
+      containerManager: { get: () => undefined, resolveEgress: () => undefined },
       reconcileSessionEgress: async () => {
         inFlight += 1;
         maxConcurrent = Math.max(maxConcurrent, inFlight);
@@ -799,8 +770,7 @@ describe("changing an ungraduated session's mode rebuilds its container (docs/28
         inFlight -= 1;
         return { action: "restarted" };
       },
-    } as unknown as ApiDeps);
-    await localApp.ready();
+    });
 
     await Promise.all([
       localApp.inject({
@@ -817,17 +787,7 @@ describe("changing an ungraduated session's mode rebuilds its container (docs/28
   });
 
   it("still persists on a runtime with no rebuild wired", async () => {
-    const bare = Fastify();
-    await registerEgressRoutes(bare, {
-      egressAllowlistStore: store,
-      credentialStore: stubCredentialStore,
-      egressEnforcementActive: true,
-      sseBroadcast: () => {},
-      runnerRegistry: { get: () => undefined },
-      chatHistoryManager: { append: () => {} },
-      sessionManager: { get: (id: string) => sessions.get(id) },
-    } as unknown as ApiDeps);
-    await bare.ready();
+    const bare = await egressApp(store, sessions);
     const res = await bare.inject({
       method: "PUT", url: "/api/egress/session/warm-1", payload: { override: true },
     });
