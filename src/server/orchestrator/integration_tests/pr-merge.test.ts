@@ -17,6 +17,7 @@ import { DatabaseManager } from "../../shared/database.js";
 import { SessionManager } from "../sessions.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { UsageManager } from "../usage.js";
+import { makeGraphQLPrNode } from "../pr-poller-test-helpers.js";
 import type { FastifyInstance } from "fastify";
 
 let tmpDir: string;
@@ -89,6 +90,20 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+function openPrPayload(rollup = "SUCCESS") {
+  const node = makeGraphQLPrNode({
+    title: "Test PR",
+    url: "https://github.com/test-user/test-repo/pull/42",
+    headRefName: "shipit/test-feature",
+    additions: 10,
+    deletions: 5,
+    commits: {
+      nodes: [{ commit: { oid: "abc123", statusCheckRollup: { state: rollup, contexts: { nodes: [] } } } }],
+    },
+  });
+  return { data: { repository: { pullRequests: { nodes: [node] } } } };
+}
+
 describe("POST /api/sessions/:id/pr/auto-merge", () => {
   it("returns 400 when body missing 'enabled' field", async () => {
     const res = await app.inject({
@@ -155,34 +170,7 @@ describe("POST /api/sessions/:id/pr/merge — agent-running guard", () => {
   });
 
   it("returns 409 when the session's runner is mid-turn", async () => {
-    githubAuth.setGraphqlResult({
-      data: {
-        repository: {
-          pullRequests: {
-            nodes: [{
-              number: 42,
-              title: "Test PR",
-              url: "https://github.com/test-user/test-repo/pull/42",
-              state: "OPEN",
-              mergeable: "MERGEABLE",
-              autoMergeRequest: null,
-              headRefName: "shipit/test-feature",
-              baseRefName: "main",
-              additions: 10,
-              deletions: 5,
-              commits: {
-                nodes: [{
-                  commit: {
-                    oid: "abc123",
-                    statusCheckRollup: { state: "SUCCESS", contexts: { nodes: [] } },
-                  },
-                }],
-              },
-            }],
-          },
-        },
-      },
-    });
+    githubAuth.setGraphqlResult(openPrPayload());
     prStatusPoller.trackSession(sessionId, "https://github.com/test-user/test-repo.git");
     await new Promise((r) => setTimeout(r, 100));
 
@@ -209,34 +197,7 @@ describe("POST /api/sessions/:id/pr/merge — agent-running guard", () => {
   });
 
   it("returns 409 while post-turn work (commit + debounced push) is in flight", async () => {
-    githubAuth.setGraphqlResult({
-      data: {
-        repository: {
-          pullRequests: {
-            nodes: [{
-              number: 42,
-              title: "Test PR",
-              url: "https://github.com/test-user/test-repo/pull/42",
-              state: "OPEN",
-              mergeable: "MERGEABLE",
-              autoMergeRequest: null,
-              headRefName: "shipit/test-feature",
-              baseRefName: "main",
-              additions: 10,
-              deletions: 5,
-              commits: {
-                nodes: [{
-                  commit: {
-                    oid: "abc123",
-                    statusCheckRollup: { state: "SUCCESS", contexts: { nodes: [] } },
-                  },
-                }],
-              },
-            }],
-          },
-        },
-      },
-    });
+    githubAuth.setGraphqlResult(openPrPayload());
     prStatusPoller.trackSession(sessionId, "https://github.com/test-user/test-repo.git");
     await new Promise((r) => setTimeout(r, 100));
 
@@ -269,34 +230,7 @@ describe("POST /api/sessions/:id/pr/merge — agent-running guard", () => {
   });
 
   it("allows merge after the runner finishes the turn", async () => {
-    githubAuth.setGraphqlResult({
-      data: {
-        repository: {
-          pullRequests: {
-            nodes: [{
-              number: 42,
-              title: "Test PR",
-              url: "https://github.com/test-user/test-repo/pull/42",
-              state: "OPEN",
-              mergeable: "MERGEABLE",
-              autoMergeRequest: null,
-              headRefName: "shipit/test-feature",
-              baseRefName: "main",
-              additions: 10,
-              deletions: 5,
-              commits: {
-                nodes: [{
-                  commit: {
-                    oid: "abc123",
-                    statusCheckRollup: { state: "SUCCESS", contexts: { nodes: [] } },
-                  },
-                }],
-              },
-            }],
-          },
-        },
-      },
-    });
+    githubAuth.setGraphqlResult(openPrPayload());
     prStatusPoller.trackSession(sessionId, "https://github.com/test-user/test-repo.git");
     await new Promise((r) => setTimeout(r, 100));
 
@@ -324,34 +258,7 @@ describe("POST /api/sessions/:id/pr/merge — agent-running guard", () => {
   });
 
   it("forces a merged PR status update after merge succeeds", async () => {
-    githubAuth.setGraphqlResult({
-      data: {
-        repository: {
-          pullRequests: {
-            nodes: [{
-              number: 42,
-              title: "Test PR",
-              url: "https://github.com/test-user/test-repo/pull/42",
-              state: "OPEN",
-              mergeable: "MERGEABLE",
-              autoMergeRequest: null,
-              headRefName: "shipit/test-feature",
-              baseRefName: "main",
-              additions: 10,
-              deletions: 5,
-              commits: {
-                nodes: [{
-                  commit: {
-                    oid: "abc123",
-                    statusCheckRollup: { state: "SUCCESS", contexts: { nodes: [] } },
-                  },
-                }],
-              },
-            }],
-          },
-        },
-      },
-    });
+    githubAuth.setGraphqlResult(openPrPayload());
     githubAuth.setPrData({
       url: "https://github.com/test-user/test-repo/pull/42",
       number: 42,
@@ -416,34 +323,7 @@ describe("POST /api/sessions/:id/pr/merge — CI-not-ready guard", () => {
   });
 
   it("blocks merge when checks are pending with zero total", async () => {
-    githubAuth.setGraphqlResult({
-      data: {
-        repository: {
-          pullRequests: {
-            nodes: [{
-              number: 42,
-              title: "Test PR",
-              url: "https://github.com/test-user/test-repo/pull/42",
-              state: "OPEN",
-              mergeable: "MERGEABLE",
-              autoMergeRequest: null,
-              headRefName: "shipit/test-feature",
-              baseRefName: "main",
-              additions: 10,
-              deletions: 5,
-              commits: {
-                nodes: [{
-                  commit: {
-                    oid: "abc123",
-                    statusCheckRollup: { state: "PENDING", contexts: { nodes: [] } },
-                  },
-                }],
-              },
-            }],
-          },
-        },
-      },
-    });
+    githubAuth.setGraphqlResult(openPrPayload("PENDING"));
 
     prStatusPoller.trackSession(sessionId, "https://github.com/test-user/test-repo.git");
 
@@ -490,34 +370,7 @@ describe("POST /api/sessions/:id/pr/merge — obsolete-state guard", () => {
     runGit(`git remote set-url origin ${bareDir}`, sessionDir);
     runGit("git push origin shipit/test-feature", sessionDir);
 
-    githubAuth.setGraphqlResult({
-      data: {
-        repository: {
-          pullRequests: {
-            nodes: [{
-              number: 42,
-              title: "Test PR",
-              url: "https://github.com/test-user/test-repo/pull/42",
-              state: "OPEN",
-              mergeable: "MERGEABLE",
-              autoMergeRequest: null,
-              headRefName: "shipit/test-feature",
-              baseRefName: "main",
-              additions: 10,
-              deletions: 5,
-              commits: {
-                nodes: [{
-                  commit: {
-                    oid: "abc123",
-                    statusCheckRollup: { state: "SUCCESS", contexts: { nodes: [] } },
-                  },
-                }],
-              },
-            }],
-          },
-        },
-      },
-    });
+    githubAuth.setGraphqlResult(openPrPayload());
     prStatusPoller.trackSession(sessionId, "https://github.com/test-user/test-repo.git");
     await new Promise((r) => setTimeout(r, 100));
   });

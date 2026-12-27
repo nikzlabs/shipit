@@ -20,6 +20,7 @@ import {
   createTestDatabaseManager,
   createTestSession,
   waitFor,
+  jsonResponse,
 } from "./test-helpers.js";
 import type { DatabaseManager } from "../../shared/database.js";
 import { buildIssueSeedPrompt } from "../../shared/issue-ref.js";
@@ -40,13 +41,6 @@ const ISSUE_REF = {
 };
 
 const REPO_URL = "https://github.com/octocat/hello-world.git";
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 describe("Integration: issue-seeded session branch + started (planning#322)", () => {
   let app: FastifyInstance;

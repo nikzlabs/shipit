@@ -224,6 +224,9 @@ describe("POST /api/repos/trust (docs/178)", () => {
   });
 });
 
+const patchRepo = (url: string, payload: object) =>
+  app.inject({ method: "PATCH", url: `/api/repos/${encodeURIComponent(url)}`, payload });
+
 describe("PATCH /api/repos/:url (hide/show, docs/222)", () => {
   const url = "https://github.com/owner/repo.git";
 
@@ -232,11 +235,7 @@ describe("PATCH /api/repos/:url (hide/show, docs/222)", () => {
     sessionManager.track("sess-a", "A");
     sessionManager.setRemoteUrl("sess-a", url);
 
-    const res = await app.inject({
-      method: "PATCH",
-      url: `/api/repos/${encodeURIComponent(url)}`,
-      payload: { hidden: true },
-    });
+    const res = await patchRepo(url, { hidden: true });
     expect(res.statusCode).toBe(200);
     expect(res.json().repo).toMatchObject({ url, hidden: true });
 
@@ -250,11 +249,7 @@ describe("PATCH /api/repos/:url (hide/show, docs/222)", () => {
     repoStore.add(url);
     repoStore.setHidden(url, true);
 
-    const res = await app.inject({
-      method: "PATCH",
-      url: `/api/repos/${encodeURIComponent(url)}`,
-      payload: { hidden: false },
-    });
+    const res = await patchRepo(url, { hidden: false });
     expect(res.statusCode).toBe(200);
     expect(res.json().repo).toMatchObject({ url, hidden: false });
     expect(repoStore.get(url)?.hidden).toBe(false);
@@ -276,20 +271,12 @@ describe("PATCH /api/repos/:url (hide/show, docs/222)", () => {
 
   it("returns 400 when 'hidden' is missing or not a boolean", async () => {
     repoStore.add(url);
-    const res = await app.inject({
-      method: "PATCH",
-      url: `/api/repos/${encodeURIComponent(url)}`,
-      payload: {},
-    });
+    const res = await patchRepo(url, {});
     expect(res.statusCode).toBe(400);
   });
 
   it("returns 404 for an unknown repo", async () => {
-    const res = await app.inject({
-      method: "PATCH",
-      url: `/api/repos/${encodeURIComponent("https://github.com/never/added.git")}`,
-      payload: { hidden: true },
-    });
+    const res = await patchRepo("https://github.com/never/added.git", { hidden: true });
     expect(res.statusCode).toBe(404);
   });
 });
@@ -300,20 +287,12 @@ describe("PATCH /api/repos/:url (agent-merge grant, docs/287)", () => {
   it("grants and revokes, and reports the flag back", async () => {
     repoStore.add(url);
 
-    const on = await app.inject({
-      method: "PATCH",
-      url: `/api/repos/${encodeURIComponent(url)}`,
-      payload: { allowAgentMerge: true },
-    });
+    const on = await patchRepo(url, { allowAgentMerge: true });
     expect(on.statusCode).toBe(200);
     expect(on.json().repo).toMatchObject({ url, allowAgentMerge: true });
     expect(repoStore.allowsAgentMerge(url)).toBe(true);
 
-    const off = await app.inject({
-      method: "PATCH",
-      url: `/api/repos/${encodeURIComponent(url)}`,
-      payload: { allowAgentMerge: false },
-    });
+    const off = await patchRepo(url, { allowAgentMerge: false });
     expect(off.statusCode).toBe(200);
     expect(repoStore.allowsAgentMerge(url)).toBe(false);
   });
@@ -338,16 +317,8 @@ describe("PATCH /api/repos/:url (agent-merge grant, docs/287)", () => {
       sessionId: "s2", repoId: "github:owner/other", prNumber: 3, expectedSha: "sha2", method: "merge",
     });
 
-    await app.inject({
-      method: "PATCH",
-      url: `/api/repos/${encodeURIComponent(url)}`,
-      payload: { allowAgentMerge: true },
-    });
-    const off = await app.inject({
-      method: "PATCH",
-      url: `/api/repos/${encodeURIComponent(url)}`,
-      payload: { allowAgentMerge: false },
-    });
+    await patchRepo(url, { allowAgentMerge: true });
+    const off = await patchRepo(url, { allowAgentMerge: false });
 
     expect(off.statusCode).toBe(200);
     expect(claims.get("s1")).toBeNull();
@@ -371,16 +342,8 @@ describe("PATCH /api/repos/:url (agent-merge grant, docs/287)", () => {
       sessionId: "s4", repoId: "github:owner/repo", prNumber: 11, expectedSha: "sha4", method: "merge",
     });
 
-    await app.inject({
-      method: "PATCH",
-      url: `/api/repos/${encodeURIComponent(url)}`,
-      payload: { allowAgentMerge: true },
-    });
-    await app.inject({
-      method: "PATCH",
-      url: `/api/repos/${encodeURIComponent(url)}`,
-      payload: { allowAgentMerge: false },
-    });
+    await patchRepo(url, { allowAgentMerge: true });
+    await patchRepo(url, { allowAgentMerge: false });
 
     expect(claims.get("s4")).toBeNull();
     const unread = new SessionInboxStore(dbManager).unread("s4");
@@ -397,21 +360,13 @@ describe("PATCH /api/repos/:url (agent-merge grant, docs/287)", () => {
       sessionId: "s3", repoId: "github:owner/repo", prNumber: 9, expectedSha: "sha3", method: "merge",
     });
 
-    await app.inject({
-      method: "PATCH",
-      url: `/api/repos/${encodeURIComponent(url)}`,
-      payload: { allowAgentMerge: false },
-    });
+    await patchRepo(url, { allowAgentMerge: false });
     expect(claims.get("s3")).toMatchObject({ state: "merging" });
   });
 
   it("rejects a non-boolean rather than reading it as truthy", async () => {
     repoStore.add(url);
-    const res = await app.inject({
-      method: "PATCH",
-      url: `/api/repos/${encodeURIComponent(url)}`,
-      payload: { allowAgentMerge: "yes" },
-    });
+    const res = await patchRepo(url, { allowAgentMerge: "yes" });
     expect(res.statusCode).toBe(400);
     expect(repoStore.allowsAgentMerge(url)).toBe(false);
   });
@@ -419,11 +374,7 @@ describe("PATCH /api/repos/:url (agent-merge grant, docs/287)", () => {
   it("refuses a remote with no GitHub identity — without echoing it back", async () => {
     const gitlab = "https://gitlab.com/owner/repo.git";
     repoStore.add(gitlab);
-    const res = await app.inject({
-      method: "PATCH",
-      url: `/api/repos/${encodeURIComponent(gitlab)}`,
-      payload: { allowAgentMerge: true },
-    });
+    const res = await patchRepo(gitlab, { allowAgentMerge: true });
     expect(res.statusCode).toBe(400);
     expect(res.json().error).not.toContain("gitlab.com");
   });
@@ -431,33 +382,21 @@ describe("PATCH /api/repos/:url (agent-merge grant, docs/287)", () => {
   it("does not mutate any other field when the grant is refused", async () => {
     const gitlab = "https://gitlab.com/owner/repo.git";
     repoStore.add(gitlab);
-    const res = await app.inject({
-      method: "PATCH",
-      url: `/api/repos/${encodeURIComponent(gitlab)}`,
-      payload: { hidden: true, allowAgentMerge: true },
-    });
+    const res = await patchRepo(gitlab, { hidden: true, allowAgentMerge: true });
     expect(res.statusCode).toBe(400);
     expect(repoStore.get(gitlab)?.hidden).toBeFalsy();
   });
 
   it("404s for a parseable repository ShipIt does not hold", async () => {
     const never = "https://github.com/never/added.git";
-    const res = await app.inject({
-      method: "PATCH",
-      url: `/api/repos/${encodeURIComponent(never)}`,
-      payload: { allowAgentMerge: true },
-    });
+    const res = await patchRepo(never, { allowAgentMerge: true });
     expect(res.statusCode).toBe(404);
     expect(repoStore.add(never).allowAgentMerge).toBe(false);
   });
 
   it("applies the grant under a different spelling of the same repository", async () => {
     repoStore.add(url);
-    const res = await app.inject({
-      method: "PATCH",
-      url: `/api/repos/${encodeURIComponent("git@GitHub.com:Owner/Repo.git")}`,
-      payload: { allowAgentMerge: true },
-    });
+    const res = await patchRepo("git@GitHub.com:Owner/Repo.git", { allowAgentMerge: true });
     expect(res.statusCode).toBe(200);
     expect(repoStore.allowsAgentMerge(url)).toBe(true);
   });
@@ -465,22 +404,20 @@ describe("PATCH /api/repos/:url (agent-merge grant, docs/287)", () => {
 
 describe("PATCH /api/repos/:url (preview permissions, docs/351-preview-browser-permissions)", () => {
   const url = "https://github.com/owner/repo.git";
-  const patch = (payload: object) =>
-    app.inject({ method: "PATCH", url: `/api/repos/${encodeURIComponent(url)}`, payload });
 
   it("gives several at once, and takes one away", async () => {
     repoStore.add(url);
-    const on = await patch({ allowPreviewCamera: true, allowPreviewMicrophone: true });
+    const on = await patchRepo(url, { allowPreviewCamera: true, allowPreviewMicrophone: true });
     expect(on.json().repo).toMatchObject({
       allowPreviewCamera: true, allowPreviewMicrophone: true, allowPreviewScreenCapture: false,
     });
-    await patch({ allowPreviewCamera: false });
+    await patchRepo(url, { allowPreviewCamera: false });
     expect(repoStore.get(url)).toMatchObject({ allowPreviewCamera: false, allowPreviewMicrophone: true });
   });
 
   it("rejects a non-boolean, and writes nothing from that request", async () => {
     repoStore.add(url);
-    const res = await patch({ allowPreviewCamera: true, allowPreviewScreenCapture: "yes" });
+    const res = await patchRepo(url, { allowPreviewCamera: true, allowPreviewScreenCapture: "yes" });
     expect(res.statusCode).toBe(400);
     expect(repoStore.get(url)?.allowPreviewCamera).toBe(false);
   });
@@ -489,15 +426,13 @@ describe("PATCH /api/repos/:url (preview permissions, docs/351-preview-browser-p
     const encoded = "https://git.example.com/team/My%20Project.git";
     repoStore.add(encoded);
     repoStore.setPreviewMedia(encoded, "allowPreviewCamera", true);
-    const res = await app.inject({
-      method: "PATCH", url: `/api/repos/${encodeURIComponent(encoded)}`, payload: { allowPreviewCamera: false },
-    });
+    const res = await patchRepo(encoded, { allowPreviewCamera: false });
     expect(res.statusCode).toBe(200);
     expect(repoStore.get(encoded)?.allowPreviewCamera).toBe(false);
   });
 
   it("404s for a repository ShipIt does not hold", async () => {
-    expect((await patch({ allowPreviewCamera: true })).statusCode).toBe(404);
+    expect((await patchRepo(url, { allowPreviewCamera: true })).statusCode).toBe(404);
   });
 });
 
@@ -507,32 +442,20 @@ describe("PATCH /api/repos/:url (Docker socket grant, docs/318-compose-remaining
   it("grants and revokes, and reports the flag back", async () => {
     repoStore.add(url);
 
-    const on = await app.inject({
-      method: "PATCH",
-      url: `/api/repos/${encodeURIComponent(url)}`,
-      payload: { allowDockerSocket: true },
-    });
+    const on = await patchRepo(url, { allowDockerSocket: true });
     expect(on.statusCode).toBe(200);
     expect(on.json().repo).toMatchObject({ url, allowDockerSocket: true });
     expect(repoStore.allowsDockerSocket(url)).toBe(true);
     expect(repoStore.allowsAgentMerge(url)).toBe(false);
 
-    const off = await app.inject({
-      method: "PATCH",
-      url: `/api/repos/${encodeURIComponent(url)}`,
-      payload: { allowDockerSocket: false },
-    });
+    const off = await patchRepo(url, { allowDockerSocket: false });
     expect(off.statusCode).toBe(200);
     expect(repoStore.allowsDockerSocket(url)).toBe(false);
   });
 
   it("rejects a non-boolean rather than reading it as truthy", async () => {
     repoStore.add(url);
-    const res = await app.inject({
-      method: "PATCH",
-      url: `/api/repos/${encodeURIComponent(url)}`,
-      payload: { allowDockerSocket: "yes" },
-    });
+    const res = await patchRepo(url, { allowDockerSocket: "yes" });
     expect(res.statusCode).toBe(400);
     expect(repoStore.allowsDockerSocket(url)).toBe(false);
   });
@@ -540,22 +463,14 @@ describe("PATCH /api/repos/:url (Docker socket grant, docs/318-compose-remaining
   it("grants a remote with no GitHub identity", async () => {
     const gitlab = "https://gitlab.com/owner/repo.git";
     repoStore.add(gitlab);
-    const res = await app.inject({
-      method: "PATCH",
-      url: `/api/repos/${encodeURIComponent(gitlab)}`,
-      payload: { allowDockerSocket: true },
-    });
+    const res = await patchRepo(gitlab, { allowDockerSocket: true });
     expect(res.statusCode).toBe(200);
     expect(repoStore.allowsDockerSocket(gitlab)).toBe(true);
   });
 
   it("404s for a repository ShipIt does not hold", async () => {
     const never = "https://github.com/never/added.git";
-    const res = await app.inject({
-      method: "PATCH",
-      url: `/api/repos/${encodeURIComponent(never)}`,
-      payload: { allowDockerSocket: true },
-    });
+    const res = await patchRepo(never, { allowDockerSocket: true });
     expect(res.statusCode).toBe(404);
     expect(repoStore.add(never).allowDockerSocket).toBe(false);
   });

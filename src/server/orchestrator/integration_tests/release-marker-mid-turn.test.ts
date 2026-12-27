@@ -13,6 +13,7 @@ import {
   StubAuthManager,
   StubGitHubAuthManager,
   FakeClaudeProcess,
+  waitFor,
   waitForClaude,
   createTestCredentialStore,
   createTestDatabaseManager,
@@ -20,8 +21,6 @@ import {
 import { DatabaseManager } from "../../shared/database.js";
 import type { CredentialStore } from "../credential-store.js";
 import { RepoStore } from "../repo-store.js";
-
-type AnyMsg = any;
 
 const REPO_URL = "https://github.com/owner/repo";
 const MARKER =
@@ -79,21 +78,8 @@ describe("Integration: release marker in a turn that is followed by more work", 
 
   const latest = () => claudes[claudes.length - 1] ?? null;
 
-  async function drainUntil(client: TestClient, predicate: (m: AnyMsg) => boolean, maxMsgs = 60): Promise<AnyMsg> {
-    for (let i = 0; i < maxMsgs; i++) {
-      const msg: AnyMsg = await client.receive(2000);
-      if (predicate(msg)) return msg;
-    }
-    return null;
-  }
-
-  async function waitForProposal(sessionId: string, ms = 4000) {
-    const deadline = Date.now() + ms;
-    while (Date.now() < deadline) {
-      const card = app.releaseStatusPoller?.getStatus(sessionId);
-      if (card) return card;
-      await new Promise((r) => setTimeout(r, 25));
-    }
+  async function waitForProposal(sessionId: string) {
+    await waitFor(() => !!app.releaseStatusPoller?.getStatus(sessionId), "release card");
     return app.releaseStatusPoller?.getStatus(sessionId);
   }
 
@@ -143,7 +129,7 @@ describe("Integration: release marker in a turn that is followed by more work", 
     const { sessionId, claude } = await startSession(client, "agent-queued");
 
     client.send({ type: "send_message", text: "Maybe 0.5.1?", sessionId });
-    await drainUntil(client, (m) => m.type === "message_queued");
+    await client.receiveType("message_queued");
 
     markerThenToolCall(claude);
     // One-shot: the drain runs at the result and the release flow at `done`, so let the
@@ -177,7 +163,7 @@ describe("Integration: release marker in a turn that is followed by more work", 
         ] },
       });
       client.send({ type: "send_message", text: "Maybe 0.5.1?", sessionId });
-      await drainUntil(client, (m) => m.type === "message_steered");
+      await client.receiveType("message_steered");
       claude.emit("event", {
         type: "user",
         message: { content: [{ type: "tool_result", tool_use_id: "write-1", content: "ok" }] },
@@ -200,9 +186,9 @@ describe("Integration: release marker in a turn that is followed by more work", 
 
       markerThenToolCall(claude);
       client.send({ type: "send_message", text: "Maybe 0.5.1?", sessionId });
-      await drainUntil(client, (m) => m.type === "message_steered");
+      await client.receiveType("message_steered");
       claude.emit("event", { type: "result", subtype: "success", session_id: "agent-gap" });
-      await drainUntil(client, (m) => m.type === "message_queued");
+      await client.receiveType("message_queued");
 
       const card = await waitForProposal(sessionId);
       expect(card).toMatchObject({ phase: "proposed", version: "0.5.1" });

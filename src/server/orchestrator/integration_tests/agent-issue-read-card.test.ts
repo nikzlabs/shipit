@@ -17,16 +17,10 @@ import {
   createTestCredentialStore,
   createTestDatabaseManager,
   createTestSession,
+  jsonResponse,
 } from "./test-helpers.js";
 import type { DatabaseManager } from "../../shared/database.js";
 import type { WsIssueRefCard, WsIssueWriteCard } from "../../shared/types.js";
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 describe("Integration: issue read navigation card (docs/188)", () => {
   let app: FastifyInstance;
@@ -37,6 +31,7 @@ describe("Integration: issue read navigation card (docs/188)", () => {
   let sessionManager: SessionManager;
   let githubAuthManager: StubGitHubAuthManager;
   let sessionId: string;
+  let client: TestClient;
 
   beforeEach(async () => {
     dbManager = createTestDatabaseManager();
@@ -84,9 +79,13 @@ describe("Integration: issue read navigation card (docs/188)", () => {
     const created = await createTestSession(sessionManager, tmpDir);
     sessionId = created.sessionId;
     sessionManager.setRemoteUrl(sessionId, "https://github.com/octocat/hello-world.git");
+
+    client = await TestClient.connect(port, sessionId);
+    await client.receive();
   });
 
   afterEach(async () => {
+    client.close();
     await app.close();
     dbManager.close();
     await new Promise((r) => setTimeout(r, 50));
@@ -112,8 +111,6 @@ describe("Integration: issue read navigation card (docs/188)", () => {
   }
 
   it("emits + records a navigation card when the agent views an issue", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
     markTurnRunning();
 
     const res = await app.inject({
@@ -131,13 +128,9 @@ describe("Integration: issue read navigation card (docs/188)", () => {
     const recorded = runnerRecordedCards();
     expect(recorded).toHaveLength(1);
     expect(recorded[0].message.issueRef?.cardId).toBe(card.card.cardId);
-
-    client.close();
   });
 
   it("dedupes repeated views of the same issue within a turn", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
     markTurnRunning();
 
     for (let i = 0; i < 3; i++) {
@@ -149,14 +142,9 @@ describe("Integration: issue read navigation card (docs/188)", () => {
     }
 
     expect(runnerRecordedCards()).toHaveLength(1);
-
-    client.close();
   });
 
   it("persists the write card to history the instant it fires — no reconnect-clobber window (docs/191)", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
-
     const res = await app.inject({
       method: "POST",
       url: `/api/sessions/${sessionId}/issue/comment`,
@@ -175,8 +163,6 @@ describe("Integration: issue read navigation card (docs/188)", () => {
     expect(writeCards).toHaveLength(1);
     expect(writeCards[0]?.cardId).toBe(card.card.cardId);
     expect(writeCards[0]?.undoState).toBe("available");
-
-    client.close();
   });
 
   it("records the declared tracker name on the read card", async () => {
@@ -184,8 +170,6 @@ describe("Integration: issue read navigation card (docs/188)", () => {
       path.join(sessionManager.get(sessionId)!.workspaceDir!, "shipit.yaml"),
       "issues:\n  trackers:\n    - kind: github\n      repo: octocat/hello-world\n      name: planning\n",
     );
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
     markTurnRunning();
 
     const res = await app.inject({
@@ -202,19 +186,13 @@ describe("Integration: issue read navigation card (docs/188)", () => {
       .map((m) => m.issueRef)
       .filter(Boolean);
     expect(refCards[0]?.trackerName).toBe("planning");
-
-    client.close();
   });
 
   it("records no tracker name for the session's own unnamed repository", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
     markTurnRunning();
 
     await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/issue/view?tracker=github&id=42` });
     const card = (await client.receiveType("issue_ref_card")) as WsIssueRefCard;
     expect(card.card.trackerName).toBeUndefined();
-
-    client.close();
   });
 });

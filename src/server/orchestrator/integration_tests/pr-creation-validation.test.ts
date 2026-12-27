@@ -166,56 +166,20 @@ describe("Integration: PR creation — validation errors", () => {
     client.close();
   });
 
-  it("returns error when title is empty", async () => {
+  it.each([
+    ["title is empty", { title: "", body: "some body", base: "main" }, "PR title is required"],
+    ["title is too long", { title: "x".repeat(257), body: "", base: "main" }, "PR title too long (max 256 characters)"],
+    ["base branch is empty", { title: "Valid Title", body: "", base: "" }, "Base branch is required"],
+  ])("returns error when %s", async (_name, payload, error) => {
     const client = await TestClient.connect(port);
     await client.receive();
 
     const sessionId = await setupSessionWithRemote(client);
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/pr`,
-      payload: { title: "", body: "some body", base: "main" },
-    });
+    const res = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/pr`, payload });
 
     expect(res.statusCode).toBe(400);
-    expect(res.json().error).toBe("PR title is required");
-
-    client.close();
-  });
-
-  it("returns error when title is too long", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    const sessionId = await setupSessionWithRemote(client);
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/pr`,
-      payload: { title: "x".repeat(257), body: "", base: "main" },
-    });
-
-    expect(res.statusCode).toBe(400);
-    expect(res.json().error).toBe("PR title too long (max 256 characters)");
-
-    client.close();
-  });
-
-  it("returns error when base branch is empty", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    const sessionId = await setupSessionWithRemote(client);
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/pr`,
-      payload: { title: "Valid Title", body: "", base: "" },
-    });
-
-    expect(res.statusCode).toBe(400);
-    expect(res.json().error).toBe("Base branch is required");
+    expect(res.json().error).toBe(error);
 
     client.close();
   });

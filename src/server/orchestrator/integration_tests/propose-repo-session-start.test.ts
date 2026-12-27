@@ -115,14 +115,21 @@ describe("Integration: starting a proposed cross-repo session", () => {
     } catch { /* ignore */ }
   });
 
-  async function proposeAndStart(): Promise<{ cardId: string; startedSessionId: string }> {
+  async function propose(): Promise<string> {
     const proposed = await app.inject({
       method: "POST",
       url: `/api/sessions/${parentId}/propose-repo-session`,
       payload: { repo: "acme/api", title: "Cursor pagination", prompt: PROMPT },
     });
     expect(proposed.statusCode).toBe(200);
-    const { cardId } = proposed.json() as { cardId: string };
+    return (proposed.json() as { cardId: string }).cardId;
+  }
+
+  const onTarget = () =>
+    sessionManager.listAllIncludingWarm().filter((s) => s.remoteUrl === TARGET_URL && !s.warm);
+
+  async function proposeAndStart(): Promise<{ cardId: string; startedSessionId: string }> {
+    const cardId = await propose();
 
     const started = await app.inject({
       method: "POST",
@@ -202,17 +209,10 @@ describe("Integration: starting a proposed cross-repo session", () => {
       url: `/api/sessions/${parentId}/repo-session-proposals/${cardId}/start`,
       ...(payload ? { payload } : {}),
     });
-    const onTarget = () =>
-      sessionManager.listAllIncludingWarm().filter((s) => s.remoteUrl === TARGET_URL && !s.warm);
 
     beforeEach(async () => {
       repoStore.setTrusted(TARGET_URL, false);
-      const proposed = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${parentId}/propose-repo-session`,
-        payload: { repo: "acme/api", title: "Cursor pagination", prompt: PROMPT },
-      });
-      cardId = (proposed.json() as { cardId: string }).cardId;
+      cardId = await propose();
     });
 
     it("refuses a start without the consent, before it creates a session there", { timeout: 30_000 }, async () => {
@@ -275,8 +275,6 @@ describe("Integration: starting a proposed cross-repo session", () => {
       url: `/api/sessions/${parentId}/repo-session-proposals/${cardId}/${action}`,
     });
     const storedCard = () => chatHistory.findRepoSessionProposalCard(parentId, cardId)!;
-    const onTarget = () =>
-      sessionManager.listAllIncludingWarm().filter((s) => s.remoteUrl === TARGET_URL && !s.warm);
 
     /** Fails the chosen card write, the given number of times, and passes every other one through. */
     function failCardWrites(when: (patch: Partial<RepoSessionProposalCard>) => boolean, times = Infinity): void {
@@ -305,12 +303,7 @@ describe("Integration: starting a proposed cross-repo session", () => {
     }
 
     beforeEach(async () => {
-      const proposed = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${parentId}/propose-repo-session`,
-        payload: { repo: "acme/api", title: "Cursor pagination", prompt: PROMPT },
-      });
-      cardId = (proposed.json() as { cardId: string }).cardId;
+      cardId = await propose();
     });
 
     it("records the allocated session on the card before its prompt is sent", { timeout: 30_000 }, async () => {

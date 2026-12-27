@@ -20,7 +20,6 @@ import { UsageManager } from "../usage.js";
 import { CredentialStore } from "../credential-store.js";
 import { AUTO_RESOLVE_SETTLE_MS, MAX_AUTO_RESOLVE_ATTEMPTS } from "../auto-conflict-resolve-manager.js";
 import type { PrStatusSummary } from "../../shared/types/github-types.js";
-import type { WsServerMessage } from "../../shared/types.js";
 
 let tmpDir: string;
 let app: Awaited<ReturnType<typeof buildApp>>;
@@ -76,10 +75,7 @@ async function createSession(): Promise<{ sessionId: string; sessionDir: string 
   const claude = await waitForClaude(() => latestClaude);
   claude.emit("event", { type: "system", subtype: "init", session_id: "test-session-1" });
   claude.finish("test-session-1");
-  const deadline = Date.now() + 3000;
-  while (Date.now() < deadline) {
-    try { await client.receive(500); } catch { break; }
-  }
+  await client.drain({ quietMs: 500 });
   const sessionsDir = path.join(tmpDir, "sessions");
   const sessionId = fs.readdirSync(sessionsDir)[0];
   const sessionDir = path.join(sessionsDir, sessionId, "workspace");
@@ -129,26 +125,6 @@ function makeConflictingSummary(sessionId: string): PrStatusSummary {
   };
 }
 
-async function collectMessages(timeoutMs = 3000): Promise<WsServerMessage[]> {
-  const messages: WsServerMessage[] = [];
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      messages.push(await client.receive(Math.max(50, deadline - Date.now())));
-    } catch { break; }
-  }
-  return messages;
-}
-
-async function waitForMessage(type: string, timeoutMs = 5000): Promise<WsServerMessage> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const msg = await client.receive(Math.max(100, deadline - Date.now()));
-    if (msg.type === type) return msg;
-  }
-  throw new Error(`Timed out waiting for "${type}" message`);
-}
-
 describe("auto-resolve-conflicts integration", () => {
   it("1. happy path: conflicting transition with idle agent → fires the rebase + emits success", { timeout: 20_000 }, async () => {
     await githubAuth.setToken("test-token");
@@ -161,16 +137,16 @@ describe("auto-resolve-conflicts integration", () => {
     expect(manager).toBeDefined();
     await manager!.handleTransition(sessionId, makeConflictingSummary(sessionId), "main", "sha-1");
 
-    await waitForMessage("auto_resolve_started");
-    await waitForMessage("rebase_started");
-    await waitForMessage("rebase_conflicts");
+    await client.receiveType("auto_resolve_started", 5000);
+    await client.receiveType("rebase_started", 5000);
+    await client.receiveType("rebase_conflicts", 5000);
 
     const conflictAgent = await waitForClaude(() => latestClaude, claudeBefore);
     fs.writeFileSync(path.join(sessionDir, "shared.txt"), "merged\n");
     conflictAgent.finish("test-session-1");
 
-    await waitForMessage("rebase_complete", 10_000);
-    const result = await waitForMessage("auto_resolve_result", 5_000);
+    await client.receiveType("rebase_complete", 10_000);
+    const result = await client.receiveType("auto_resolve_result", 5_000);
     expect(result).toMatchObject({ type: "auto_resolve_result", outcome: "success", attempt: 1 });
   });
 
@@ -183,24 +159,24 @@ describe("auto-resolve-conflicts integration", () => {
     const manager = app.prStatusPoller?.autoConflictResolveManager;
     await manager!.handleTransition(sessionId, makeConflictingSummary(sessionId), "main", "sha-1");
 
-    await waitForMessage("auto_resolve_started");
-    await waitForMessage("rebase_started");
-    await waitForMessage("rebase_conflicts");
+    await client.receiveType("auto_resolve_started", 5000);
+    await client.receiveType("rebase_started", 5000);
+    await client.receiveType("rebase_conflicts", 5000);
 
     const conflictAgent = await waitForClaude(() => latestClaude);
     client.send({ type: "send_message", text: "queued during auto-resolve", sessionId });
-    await waitForMessage("message_queued");
+    await client.receiveType("message_queued", 5000);
 
     fs.writeFileSync(path.join(sessionDir, "shared.txt"), "merged\n");
     conflictAgent.finish("test-session-1");
 
-    await waitForMessage("rebase_complete", 10_000);
-    await waitForMessage("auto_resolve_result", 5_000);
+    await client.receiveType("rebase_complete", 10_000);
+    await client.receiveType("auto_resolve_result", 5_000);
 
     const queuedAgent = await waitForClaude(() => latestClaude, conflictAgent);
     expect(queuedAgent.lastPrompt).toContain("queued during auto-resolve");
     queuedAgent.finish("test-session-2");
-    const status = await waitForMessage("session_status", 5_000);
+    const status = await client.receiveType("session_status", 5_000);
     expect(status).toMatchObject({ type: "session_status", running: false, queueLength: 0 });
   });
 
@@ -214,7 +190,7 @@ describe("auto-resolve-conflicts integration", () => {
     const manager = app.prStatusPoller?.autoConflictResolveManager;
     await manager!.handleTransition(sessionId, makeConflictingSummary(sessionId), "main", "sha-1");
 
-    const messages = await collectMessages(1500);
+    const messages = await client.drain({ quietMs: 1500, maxMs: 1500 });
     expect(messages.find((m) => m.type === "auto_resolve_started")).toBeUndefined();
     expect(messages.find((m) => m.type === "rebase_started")).toBeUndefined();
     expect(latestClaude).toBe(claudeBefore);

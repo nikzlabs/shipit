@@ -93,6 +93,29 @@ Unit and integration tests.
   const planPath = `docs/${featureId}/plan.md`;
   const codePath = "src/api.ts";
 
+  async function createDraft(filePath = planPath): Promise<FileReview> {
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/sessions/${sessionId}/file-reviews/draft`,
+      payload: { filePath },
+    });
+    return res.json() as FileReview;
+  }
+
+  async function addComment(draftId: string, payload: Record<string, unknown>): Promise<ReviewComment> {
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/sessions/${sessionId}/file-reviews/${draftId}/comments`,
+      payload,
+    });
+    return res.json() as ReviewComment;
+  }
+
+  const getDraft = () => app.inject({
+    method: "GET",
+    url: `/api/sessions/${sessionId}/file-reviews/draft?filePath=${encodeURIComponent(planPath)}`,
+  });
+
   it("POST /file-reviews/draft creates a markdown draft", async () => {
     const res = await app.inject({
       method: "POST",
@@ -120,27 +143,15 @@ Unit and integration tests.
   });
 
   it("POST /file-reviews/draft is idempotent — returns the same draft on repeat calls", async () => {
-    const first = (await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/draft`,
-      payload: { filePath: planPath },
-    })).json() as FileReview;
+    const first = await createDraft();
 
-    const second = (await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/draft`,
-      payload: { filePath: planPath },
-    })).json() as FileReview;
+    const second = await createDraft();
 
     expect(second.id).toBe(first.id);
   });
 
   it("GET /file-reviews/draft returns existing draft", async () => {
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/draft`,
-      payload: { filePath: planPath },
-    });
+    await createDraft();
 
     const res = await app.inject({
       method: "GET",
@@ -159,11 +170,7 @@ Unit and integration tests.
   });
 
   it("POST /comments adds a selection comment to a markdown draft", async () => {
-    const draft = (await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/draft`,
-      payload: { filePath: planPath },
-    })).json() as FileReview;
+    const draft = await createDraft();
 
     const res = await app.inject({
       method: "POST",
@@ -183,11 +190,7 @@ Unit and integration tests.
   });
 
   it("POST /comments adds a line comment to a code draft", async () => {
-    const draft = (await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/draft`,
-      payload: { filePath: codePath },
-    })).json() as FileReview;
+    const draft = await createDraft(codePath);
 
     const res = await app.inject({
       method: "POST",
@@ -202,11 +205,7 @@ Unit and integration tests.
   });
 
   it("POST /comments rejects line comment on a markdown review", async () => {
-    const draft = (await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/draft`,
-      payload: { filePath: planPath },
-    })).json() as FileReview;
+    const draft = await createDraft();
 
     const res = await app.inject({
       method: "POST",
@@ -217,11 +216,7 @@ Unit and integration tests.
   });
 
   it("POST /comments rejects selection comment on a code review", async () => {
-    const draft = (await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/draft`,
-      payload: { filePath: codePath },
-    })).json() as FileReview;
+    const draft = await createDraft(codePath);
 
     const res = await app.inject({
       method: "POST",
@@ -232,11 +227,7 @@ Unit and integration tests.
   });
 
   it("POST /comments validates empty text", async () => {
-    const draft = (await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/draft`,
-      payload: { filePath: planPath },
-    })).json() as FileReview;
+    const draft = await createDraft();
 
     const res = await app.inject({
       method: "POST",
@@ -247,11 +238,7 @@ Unit and integration tests.
   });
 
   it("POST /comments validates empty selection", async () => {
-    const draft = (await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/draft`,
-      payload: { filePath: planPath },
-    })).json() as FileReview;
+    const draft = await createDraft();
 
     const res = await app.inject({
       method: "POST",
@@ -262,17 +249,9 @@ Unit and integration tests.
   });
 
   it("PATCH /comments/:id updates comment text", async () => {
-    const draft = (await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/draft`,
-      payload: { filePath: planPath },
-    })).json() as FileReview;
+    const draft = await createDraft();
 
-    const comment = (await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/${draft.id}/comments`,
-      payload: { kind: "selection", quotedText: "Add deployment support", text: "Original" },
-    })).json() as ReviewComment;
+    const comment = await addComment(draft.id, { kind: "selection", quotedText: "Add deployment support", text: "Original" });
 
     const res = await app.inject({
       method: "PATCH",
@@ -281,25 +260,14 @@ Unit and integration tests.
     });
     expect(res.statusCode).toBe(200);
 
-    const draftRes = (await app.inject({
-      method: "GET",
-      url: `/api/sessions/${sessionId}/file-reviews/draft?filePath=${encodeURIComponent(planPath)}`,
-    })).json() as FileReview;
+    const draftRes = (await getDraft()).json() as FileReview;
     expect(draftRes.comments[0].text).toBe("Updated");
   });
 
   it("DELETE /comments/:id removes comment", async () => {
-    const draft = (await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/draft`,
-      payload: { filePath: planPath },
-    })).json() as FileReview;
+    const draft = await createDraft();
 
-    const comment = (await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/${draft.id}/comments`,
-      payload: { kind: "selection", quotedText: "Add deployment support", text: "Delete me" },
-    })).json() as ReviewComment;
+    const comment = await addComment(draft.id, { kind: "selection", quotedText: "Add deployment support", text: "Delete me" });
 
     const res = await app.inject({
       method: "DELETE",
@@ -307,28 +275,17 @@ Unit and integration tests.
     });
     expect(res.statusCode).toBe(200);
 
-    const draftRes = (await app.inject({
-      method: "GET",
-      url: `/api/sessions/${sessionId}/file-reviews/draft?filePath=${encodeURIComponent(planPath)}`,
-    })).json() as FileReview;
+    const draftRes = (await getDraft()).json() as FileReview;
     expect(draftRes.comments).toHaveLength(0);
   });
 
   it("POST /send marks markdown review as sent and returns a quoted-text prompt", async () => {
-    const draft = (await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/draft`,
-      payload: { filePath: planPath },
-    })).json() as FileReview;
+    const draft = await createDraft();
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/${draft.id}/comments`,
-      payload: {
-        kind: "selection",
-        quotedText: "Plugin-based approach",
-        text: "Add Netlify support",
-      },
+    await addComment(draft.id, {
+      kind: "selection",
+      quotedText: "Plugin-based approach",
+      text: "Add Netlify support",
     });
 
     const res = await app.inject({
@@ -342,25 +299,14 @@ Unit and integration tests.
     expect(body.prompt).toContain(planPath);
     expect(body.review.status).toBe("sent");
 
-    const draftRes = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${sessionId}/file-reviews/draft?filePath=${encodeURIComponent(planPath)}`,
-    });
+    const draftRes = await getDraft();
     expect(draftRes.statusCode).toBe(404);
   });
 
   it("POST /send returns a snippet-based prompt for code reviews", async () => {
-    const draft = (await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/draft`,
-      payload: { filePath: codePath },
-    })).json() as FileReview;
+    const draft = await createDraft(codePath);
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/${draft.id}/comments`,
-      payload: { kind: "line", line: 2, text: "Hardcoded value" },
-    });
+    await addComment(draft.id, { kind: "line", line: 2, text: "Hardcoded value" });
 
     const res = await app.inject({
       method: "POST",
@@ -374,17 +320,9 @@ Unit and integration tests.
   });
 
   it("POST /send carries the note into the prompt and onto the sent review", async () => {
-    const draft = (await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/draft`,
-      payload: { filePath: planPath },
-    })).json() as FileReview;
+    const draft = await createDraft();
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/${draft.id}/comments`,
-      payload: { kind: "selection", quotedText: "Plugin-based approach", text: "Add Netlify support" },
-    });
+    await addComment(draft.id, { kind: "selection", quotedText: "Plugin-based approach", text: "Add Netlify support" });
 
     const res = await app.inject({
       method: "POST",
@@ -411,17 +349,9 @@ Unit and integration tests.
   });
 
   it("POST /send still works with no body, and stores no note", async () => {
-    const draft = (await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/draft`,
-      payload: { filePath: planPath },
-    })).json() as FileReview;
+    const draft = await createDraft();
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/${draft.id}/comments`,
-      payload: { kind: "selection", quotedText: "Plugin-based approach", text: "x" },
-    });
+    await addComment(draft.id, { kind: "selection", quotedText: "Plugin-based approach", text: "x" });
 
     const res = await app.inject({
       method: "POST",
@@ -432,17 +362,9 @@ Unit and integration tests.
   });
 
   it("POST /send rejects an over-long note", async () => {
-    const draft = (await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/draft`,
-      payload: { filePath: planPath },
-    })).json() as FileReview;
+    const draft = await createDraft();
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/${draft.id}/comments`,
-      payload: { kind: "selection", quotedText: "Plugin-based approach", text: "x" },
-    });
+    await addComment(draft.id, { kind: "selection", quotedText: "Plugin-based approach", text: "x" });
 
     const res = await app.inject({
       method: "POST",
@@ -450,25 +372,14 @@ Unit and integration tests.
       payload: { note: "x".repeat(4001) },
     });
     expect(res.statusCode).toBe(400);
-    const draftRes = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${sessionId}/file-reviews/draft?filePath=${encodeURIComponent(planPath)}`,
-    });
+    const draftRes = await getDraft();
     expect(draftRes.statusCode).toBe(200);
   });
 
   it("POST /send fulfils only one of two concurrent sends of the same draft", async () => {
-    const draft = (await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/draft`,
-      payload: { filePath: planPath },
-    })).json() as FileReview;
+    const draft = await createDraft();
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/${draft.id}/comments`,
-      payload: { kind: "selection", quotedText: "Plugin-based approach", text: "x" },
-    });
+    await addComment(draft.id, { kind: "selection", quotedText: "Plugin-based approach", text: "x" });
 
     const send = () => app.inject({
       method: "POST",
@@ -482,11 +393,7 @@ Unit and integration tests.
   });
 
   it("POST /send rejects review with no comments", async () => {
-    const draft = (await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/draft`,
-      payload: { filePath: planPath },
-    })).json() as FileReview;
+    const draft = await createDraft();
 
     const res = await app.inject({
       method: "POST",
@@ -496,26 +403,14 @@ Unit and integration tests.
   });
 
   it("GET /file-reviews lists all reviews for a (session, file)", async () => {
-    const first = (await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/draft`,
-      payload: { filePath: planPath },
-    })).json() as FileReview;
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/${first.id}/comments`,
-      payload: { kind: "selection", quotedText: "Add deployment support", text: "Good" },
-    });
+    const first = await createDraft();
+    await addComment(first.id, { kind: "selection", quotedText: "Add deployment support", text: "Good" });
     await app.inject({
       method: "POST",
       url: `/api/sessions/${sessionId}/file-reviews/${first.id}/send`,
     });
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/draft`,
-      payload: { filePath: planPath },
-    });
+    await createDraft();
 
     const res = await app.inject({
       method: "GET",
@@ -527,11 +422,7 @@ Unit and integration tests.
   });
 
   it("DELETE /file-reviews/:reviewId deletes an empty draft", async () => {
-    const draft = (await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/draft`,
-      payload: { filePath: planPath },
-    })).json() as FileReview;
+    const draft = await createDraft();
 
     const res = await app.inject({
       method: "DELETE",
@@ -539,24 +430,13 @@ Unit and integration tests.
     });
     expect(res.statusCode).toBe(200);
 
-    const draftRes = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${sessionId}/file-reviews/draft?filePath=${encodeURIComponent(planPath)}`,
-    });
+    const draftRes = await getDraft();
     expect(draftRes.statusCode).toBe(404);
   });
 
   it("DELETE /file-reviews/:reviewId refuses a draft that has comments", async () => {
-    const draft = (await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/draft`,
-      payload: { filePath: planPath },
-    })).json() as FileReview;
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/${draft.id}/comments`,
-      payload: { kind: "selection", quotedText: "Plugin-based", contextBefore: "", contextAfter: "", text: "keep me" },
-    });
+    const draft = await createDraft();
+    await addComment(draft.id, { kind: "selection", quotedText: "Plugin-based", contextBefore: "", contextAfter: "", text: "keep me" });
 
     const res = await app.inject({
       method: "DELETE",
@@ -564,10 +444,7 @@ Unit and integration tests.
     });
     expect(res.statusCode).toBe(409);
 
-    const draftRes = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${sessionId}/file-reviews/draft?filePath=${encodeURIComponent(planPath)}`,
-    });
+    const draftRes = await getDraft();
     expect(draftRes.statusCode).toBe(200);
     expect((draftRes.json() as FileReview).comments).toHaveLength(1);
   });

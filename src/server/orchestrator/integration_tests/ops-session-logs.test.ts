@@ -62,6 +62,9 @@ describe("Integration: Ops session logs (docs/264)", () => {
     return sessionId;
   }
 
+  const readLogs = (caller: string, query: string) =>
+    app.inject({ method: "GET", url: `/api/sessions/${caller}/host-session-logs?${query}` });
+
   function seedLogs(sessionId: string, entries: { ts: string; source: string; text: string }[]): void {
     const dir = path.join(tmpDir, "sessions", sessionId, "logs");
     fs.mkdirSync(dir, { recursive: true });
@@ -97,10 +100,7 @@ describe("Integration: Ops session logs (docs/264)", () => {
     const ops = await createSession("ops");
     seedSubject();
 
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ops}/host-session-logs?target=${SUBJECT}`,
-    });
+    const res = await readLogs(ops, `target=${SUBJECT}`);
     expect(res.statusCode).toBe(200);
     const body = res.json() as {
       sessionId: string;
@@ -120,10 +120,7 @@ describe("Integration: Ops session logs (docs/264)", () => {
     const ops = await createSession("ops");
     seedSubject();
 
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ops}/host-session-logs?target=${SUBJECT}&lines=2000`,
-    });
+    const res = await readLogs(ops, `target=${SUBJECT}&lines=2000`);
     expect(res.statusCode).toBe(200);
     for (const marker of [
       "AGENT-STDOUT-MARKER",
@@ -149,10 +146,7 @@ describe("Integration: Ops session logs (docs/264)", () => {
     seedSubject();
     sessionManager.setDiskTier(SUBJECT, "evicted");
 
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ops}/host-session-logs?target=${SUBJECT}`,
-    });
+    const res = await readLogs(ops, `target=${SUBJECT}`);
     expect(res.statusCode).toBe(200);
     const body = res.json() as { diskTier: string; entries: unknown[] };
     expect(body.diskTier).toBe("evicted");
@@ -163,18 +157,12 @@ describe("Integration: Ops session logs (docs/264)", () => {
     const ops = await createSession("ops");
     seedSubject();
 
-    const empty = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ops}/host-session-logs?target=${SUBJECT}&since=2026-08-15T00%3A00%3A00Z`,
-    });
+    const empty = await readLogs(ops, `target=${SUBJECT}&since=2026-08-15T00%3A00%3A00Z`);
     expect((empty.json() as { entries: unknown[]; logsRetained: boolean }).entries).toHaveLength(0);
     expect((empty.json() as { logsRetained: boolean }).logsRetained).toBe(true);
 
     sessionManager.track("cccc1111-0000-0000-0000-000000000000", "No logs at all");
-    const pruned = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ops}/host-session-logs?target=cccc1111-0000-0000-0000-000000000000`,
-    });
+    const pruned = await readLogs(ops, "target=cccc1111-0000-0000-0000-000000000000");
     expect((pruned.json() as { logsRetained: boolean }).logsRetained).toBe(false);
   });
 
@@ -182,10 +170,7 @@ describe("Integration: Ops session logs (docs/264)", () => {
     const ops = await createSession("ops");
     seedSubject();
 
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ops}/host-session-logs?target=7bc72326`,
-    });
+    const res = await readLogs(ops, "target=7bc72326");
     expect(res.statusCode).toBe(200);
     expect((res.json() as { sessionId: string }).sessionId).toBe(SUBJECT);
   });
@@ -194,10 +179,7 @@ describe("Integration: Ops session logs (docs/264)", () => {
     const ops = await createSession("ops");
     seedSubject();
     for (const value of ["0", "-1", "garbage"]) {
-      const res = await app.inject({
-        method: "GET",
-        url: `/api/sessions/${ops}/host-session-logs?target=${SUBJECT}&lines=${value}`,
-      });
+      const res = await readLogs(ops, `target=${SUBJECT}&lines=${value}`);
       expect(res.statusCode, `lines=${value}`).toBe(400);
     }
   });
@@ -206,20 +188,14 @@ describe("Integration: Ops session logs (docs/264)", () => {
     const ops = await createSession("ops");
     seedSubject();
 
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ops}/host-session-logs?target=${SUBJECT}&since=1%20hour%20ago`,
-    });
+    const res = await readLogs(ops, `target=${SUBJECT}&since=1%20hour%20ago`);
     expect(res.statusCode).toBe(400);
     expect((res.json() as { error: string }).error).toMatch(/ISO-8601/);
   });
 
   it("404s a target that matches no session", async () => {
     const ops = await createSession("ops");
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ops}/host-session-logs?target=deadbeef`,
-    });
+    const res = await readLogs(ops, "target=deadbeef");
     expect(res.statusCode).toBe(404);
   });
 
@@ -227,20 +203,14 @@ describe("Integration: Ops session logs (docs/264)", () => {
     const ordinary = await createSession();
     seedSubject();
 
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ordinary}/host-session-logs?target=${SUBJECT}`,
-    });
+    const res = await readLogs(ordinary, `target=${SUBJECT}`);
     expect(res.statusCode).toBe(403);
     expect((res.json() as { error: string }).error).toMatch(/only available in Ops sessions/);
     expect(res.body).not.toContain("Auto-push rejected");
   });
 
   it("returns 404 for a caller session that doesn't exist", async () => {
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/sessions/nope/host-session-logs?target=${SUBJECT}`,
-    });
+    const res = await readLogs("nope", `target=${SUBJECT}`);
     expect(res.statusCode).toBe(404);
   });
 });

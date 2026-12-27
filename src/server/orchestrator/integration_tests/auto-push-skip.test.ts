@@ -16,7 +16,6 @@ import { DatabaseManager } from "../../shared/database.js";
 import { SessionManager } from "../sessions.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { UsageManager } from "../usage.js";
-import type { WsServerMessage } from "../../shared/types.js";
 
 let tmpDir: string;
 let app: Awaited<ReturnType<typeof buildApp>>;
@@ -70,14 +69,7 @@ async function createSession(): Promise<{ sessionId: string; sessionDir: string 
   claude.emit("event", { type: "system", subtype: "init", session_id: "test-session-1" });
   claude.finish("test-session-1");
 
-  const deadline = Date.now() + 3000;
-  while (Date.now() < deadline) {
-    try {
-      await client.receive(500);
-    } catch {
-      break;
-    }
-  }
+  await client.drain({ quietMs: 500 });
 
   const sessionsDir = path.join(tmpDir, "sessions");
   const entries = fs.readdirSync(sessionsDir);
@@ -85,20 +77,6 @@ async function createSession(): Promise<{ sessionId: string; sessionDir: string 
   const sessionDir = path.join(sessionsDir, sessionId, "workspace");
 
   return { sessionId, sessionDir };
-}
-
-async function drainMessages(timeoutMs = 2000): Promise<WsServerMessage[]> {
-  const messages: WsServerMessage[] = [];
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const msg = await client.receive(Math.max(100, deadline - Date.now()));
-      messages.push(msg);
-    } catch {
-      break;
-    }
-  }
-  return messages;
 }
 
 describe("auto-push: skip conditions", () => {
@@ -130,7 +108,7 @@ describe("auto-push: skip conditions", () => {
     const claude2 = await waitForClaude(() => latestClaude, prevClaude);
     claude2.finish("test-session-1");
 
-    const messages = await drainMessages();
+    const messages = await client.drain({ quietMs: 2000, maxMs: 2000 });
     const pushResult = messages.find((m) => m.type === "github_push_result");
     expect(pushResult).toBeUndefined();
   });
@@ -146,7 +124,7 @@ describe("auto-push: skip conditions", () => {
     const claude2 = await waitForClaude(() => latestClaude, prevClaude);
     claude2.finish("test-session-1");
 
-    const messages = await drainMessages();
+    const messages = await client.drain({ quietMs: 2000, maxMs: 2000 });
     const pushResult = messages.find((m) => m.type === "github_push_result");
     expect(pushResult).toBeUndefined();
   });

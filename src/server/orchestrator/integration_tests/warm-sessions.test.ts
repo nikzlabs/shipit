@@ -29,6 +29,7 @@ import {
   getRepoCacheDir,
   seedRepoCacheWithLocalBare,
 } from "./test-helpers.js";
+import { waitFor } from "./container-test-helpers.js";
 import { DatabaseManager } from "../../shared/database.js";
 import {
   INSTALL_MARKER_FILE,
@@ -43,18 +44,6 @@ function installMarkerPath(workspaceDir: string): string {
     sessionSharedStateDir(sessionStateDirForWorkspace(workspaceDir)),
     INSTALL_MARKER_FILE,
   );
-}
-
-async function waitFor(
-  predicate: () => boolean,
-  timeoutMs = 10000,
-  label = "condition",
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error(`waitFor("${label}") timed out`);
-    await new Promise((r) => setTimeout(r, 20));
-  }
 }
 
 describe("Integration: warm session lifecycle", () => {
@@ -123,14 +112,20 @@ describe("Integration: warm session lifecycle", () => {
     }
   });
 
+  async function waitForWarmId(): Promise<string> {
+    await waitFor(() => !!repoStore.get(REPO_URL)?.warmSessionId, 10000, "warm session");
+    return repoStore.get(REPO_URL)!.warmSessionId!;
+  }
+
+  const claim = async (payload?: { tabId: string }) => app.inject({
+    method: "POST", url: `/api/repos/${encodeURIComponent(REPO_URL)}/claim-session`, payload,
+  });
+
   describe("warmSessionForRepo", () => {
     it("leaves no session when the repository is removed during a pool clone that a claim waits for", async () => {
-      await waitFor(() => !!repoStore.get(REPO_URL)?.warmSessionId, 10000, "first warm session");
+      await waitForWarmId();
       const known = new Set(sessionManager.findAllByRemoteUrl(REPO_URL).map((s) => s.id));
       const clone = RepoGit.prototype.cloneFromCache;
-      const claim = async () => app.inject({
-        method: "POST", url: `/api/repos/${encodeURIComponent(REPO_URL)}/claim-session`,
-      });
       let waitingClaim: ReturnType<typeof claim> | undefined;
       let refill: { id: string; dir: string } | undefined;
       const spy = vi.spyOn(RepoGit.prototype, "cloneFromCache").mockImplementationOnce(async function (this: RepoGit, dir, url) {
@@ -153,11 +148,7 @@ describe("Integration: warm session lifecycle", () => {
     });
 
     it("creates a warm session on startup for a ready repo", async () => {
-      await waitFor(
-        () => !!repoStore.get(REPO_URL)?.warmSessionId,
-        10000,
-        "warm session created",
-      );
+      await waitForWarmId();
 
       const repo = repoStore.get(REPO_URL)!;
       expect(repo.warmSessionId).toBeDefined();
@@ -172,11 +163,7 @@ describe("Integration: warm session lifecycle", () => {
     }, 15000);
 
     it("warm session has a cloned directory with repo files", async () => {
-      await waitFor(
-        () => !!repoStore.get(REPO_URL)?.warmSessionId,
-        10000,
-        "warm session",
-      );
+      await waitForWarmId();
 
       const session = sessionManager.get(repoStore.get(REPO_URL)!.warmSessionId!)!;
       expect(session.workspaceDir).toBeDefined();
@@ -192,18 +179,9 @@ describe("Integration: warm session lifecycle", () => {
 
   describe("claim-session with warm session", () => {
     it("claims the pre-created warm session", async () => {
-      await waitFor(
-        () => !!repoStore.get(REPO_URL)?.warmSessionId,
-        10000,
-        "warm session",
-      );
-      const warmSessionId = repoStore.get(REPO_URL)!.warmSessionId!;
+      const warmSessionId = await waitForWarmId();
 
-      const encodedUrl = encodeURIComponent(REPO_URL);
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/repos/${encodedUrl}/claim-session`,
-      });
+      const res = await claim();
 
       expect(res.statusCode).toBe(200);
       const body = res.json();
@@ -214,22 +192,13 @@ describe("Integration: warm session lifecycle", () => {
     }, 15000);
 
     it("resets createdAt so workspace files don't appear modified-in-session", async () => {
-      await waitFor(
-        () => !!repoStore.get(REPO_URL)?.warmSessionId,
-        10000,
-        "warm session",
-      );
-      const warmSessionId = repoStore.get(REPO_URL)!.warmSessionId!;
+      const warmSessionId = await waitForWarmId();
       const warmCreatedAt = sessionManager.get(warmSessionId)!.createdAt;
 
       // Separate timestamps across millisecond clock ticks.
       await new Promise((r) => setTimeout(r, 5));
 
-      const encodedUrl = encodeURIComponent(REPO_URL);
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/repos/${encodedUrl}/claim-session`,
-      });
+      const res = await claim();
       expect(res.statusCode).toBe(200);
 
       const claimedCreatedAt = sessionManager.get(warmSessionId)!.createdAt;
@@ -242,20 +211,13 @@ describe("Integration: warm session lifecycle", () => {
 
     // Test mode disables the prefetcher; its missing-cache path is tested separately.
     it("still claims when the bare cache was reclaimed underneath it", async () => {
-      await waitFor(
-        () => !!repoStore.get(REPO_URL)?.warmSessionId,
-        10000,
-        "warm session",
-      );
+      await waitForWarmId();
 
       const cacheDir = getRepoCacheDir(tmpDir, REPO_URL);
       fs.rmSync(cacheDir, { recursive: true, force: true });
       expect(fs.existsSync(cacheDir)).toBe(false);
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/repos/${encodeURIComponent(REPO_URL)}/claim-session`,
-      });
+      const res = await claim();
 
       expect(res.statusCode).toBe(200);
       const body = res.json();
@@ -265,11 +227,7 @@ describe("Integration: warm session lifecycle", () => {
 
     // Over a real socket: inject() never destroys the request stream, so it cannot see a false cancel.
     it("claims over a real connection when no warm session is ready", async () => {
-      await waitFor(
-        () => !!repoStore.get(REPO_URL)?.warmSessionId,
-        10000,
-        "warm session",
-      );
+      await waitForWarmId();
       repoStore.setWarmSessionId(REPO_URL, undefined);
 
       const res = await fetch(`http://127.0.0.1:${port}/api/repos/${encodeURIComponent(REPO_URL)}/claim-session`, {
@@ -287,33 +245,20 @@ describe("Integration: warm session lifecycle", () => {
     }, 20000);
 
     it("stamps the repo's lastUsedAt on claim, not only on graduation", async () => {
-      await waitFor(
-        () => !!repoStore.get(REPO_URL)?.warmSessionId,
-        10000,
-        "warm session",
-      );
+      await waitForWarmId();
       const before = repoStore.get(REPO_URL)!.lastUsedAt;
       await new Promise((r) => setTimeout(r, 5));
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/repos/${encodeURIComponent(REPO_URL)}/claim-session`,
-      });
+      const res = await claim();
       expect(res.statusCode).toBe(200);
 
       expect(repoStore.get(REPO_URL)!.lastUsedAt > before).toBe(true);
     }, 15000);
 
     it("triggers re-warming after claim", async () => {
-      await waitFor(
-        () => !!repoStore.get(REPO_URL)?.warmSessionId,
-        10000,
-        "first warm session",
-      );
-      const firstWarmId = repoStore.get(REPO_URL)!.warmSessionId!;
+      const firstWarmId = await waitForWarmId();
 
-      const encodedUrl = encodeURIComponent(REPO_URL);
-      await app.inject({ method: "POST", url: `/api/repos/${encodedUrl}/claim-session` });
+      await claim();
 
       await waitFor(
         () => {
@@ -333,18 +278,11 @@ describe("Integration: warm session lifecycle", () => {
     }, 25000);
 
     it("rapid back-to-back claims each yield a usable session (docs/144 fix #1)", async () => {
-      await waitFor(
-        () => !!repoStore.get(REPO_URL)?.warmSessionId,
-        10000,
-        "first warm session",
-      );
+      await waitForWarmId();
 
-      const encodedUrl = encodeURIComponent(REPO_URL);
       const N = 5;
       const responses = await Promise.all(
-        Array.from({ length: N }, () =>
-          app.inject({ method: "POST", url: `/api/repos/${encodedUrl}/claim-session` }),
-        ),
+        Array.from({ length: N }, () => claim()),
       );
 
       for (const res of responses) {
@@ -361,18 +299,9 @@ describe("Integration: warm session lifecycle", () => {
     }, 30000);
 
     it("does not recycle an abandoned draft that carries a network mode (docs/285 req 8)", async () => {
-      await waitFor(
-        () => !!repoStore.get(REPO_URL)?.warmSessionId,
-        10000,
-        "first warm session",
-      );
-      const encodedUrl = encodeURIComponent(REPO_URL);
+      await waitForWarmId();
 
-      const first = (await app.inject({
-        method: "POST",
-        url: `/api/repos/${encodedUrl}/claim-session`,
-        payload: { tabId: "tab-a" },
-      })).json();
+      const first = (await claim({ tabId: "tab-a" })).json();
       await app.inject({
         method: "PUT",
         url: `/api/egress/session/${first.sessionId}`,
@@ -380,11 +309,7 @@ describe("Integration: warm session lifecycle", () => {
       });
 
       // The same tab claims again, so only the carried setting refuses the draft.
-      const second = (await app.inject({
-        method: "POST",
-        url: `/api/repos/${encodedUrl}/claim-session`,
-        payload: { tabId: "tab-a" },
-      })).json();
+      const second = (await claim({ tabId: "tab-a" })).json();
       expect(second.sessionId).not.toBe(first.sessionId);
 
       const fresh = (await app.inject({
@@ -400,23 +325,14 @@ describe("Integration: warm session lifecycle", () => {
     }, 30000);
 
     it("does not recycle an abandoned draft that carries SSH grants (docs/285 req 12)", async () => {
-      await waitFor(
-        () => !!repoStore.get(REPO_URL)?.warmSessionId,
-        10000,
-        "first warm session",
-      );
-      const encodedUrl = encodeURIComponent(REPO_URL);
+      await waitForWarmId();
 
       const host = (await app.inject({
         method: "POST",
         url: "/api/ssh-hosts",
         payload: { label: "prod", address: "10.0.0.5", user: "deploy", port: 22 },
       })).json().host;
-      const first = (await app.inject({
-        method: "POST",
-        url: `/api/repos/${encodedUrl}/claim-session`,
-        payload: { tabId: "tab-a" },
-      })).json();
+      const first = (await claim({ tabId: "tab-a" })).json();
       const grant = await app.inject({
         method: "PUT",
         url: `/api/sessions/${first.sessionId}/ssh-hosts`,
@@ -425,11 +341,7 @@ describe("Integration: warm session lifecycle", () => {
       expect(grant.statusCode).toBe(200);
 
       // The same tab claims again, so only the carried setting refuses the draft.
-      const second = (await app.inject({
-        method: "POST",
-        url: `/api/repos/${encodedUrl}/claim-session`,
-        payload: { tabId: "tab-a" },
-      })).json();
+      const second = (await claim({ tabId: "tab-a" })).json();
       expect(second.sessionId).not.toBe(first.sessionId);
       const fresh = (await app.inject({
         method: "GET",
@@ -439,36 +351,22 @@ describe("Integration: warm session lifecycle", () => {
     }, 30000);
 
     it("reuses a draft only for the tab it was given to (docs/285 req 13)", async () => {
-      await waitFor(
-        () => !!repoStore.get(REPO_URL)?.warmSessionId,
-        10000,
-        "first warm session",
-      );
-      const encodedUrl = encodeURIComponent(REPO_URL);
-      const claim = async (tabId: string): Promise<string> =>
-        (await app.inject({
-          method: "POST",
-          url: `/api/repos/${encodedUrl}/claim-session`,
-          payload: { tabId },
-        })).json().sessionId;
+      await waitForWarmId();
+      const claimForTab = async (tabId: string): Promise<string> =>
+        (await claim({ tabId })).json().sessionId;
 
-      const [a1, a2] = await Promise.all([claim("tab-a"), claim("tab-a")]);
+      const [a1, a2] = await Promise.all([claimForTab("tab-a"), claimForTab("tab-a")]);
       expect(a2).toBe(a1);
 
-      const b = await claim("tab-b");
+      const b = await claimForTab("tab-b");
       expect(b).not.toBe(a1);
-      expect(await claim("tab-a")).toBe(a1);
+      expect(await claimForTab("tab-a")).toBe(a1);
     }, 30000);
 
     it("claim → graduate → claim yields a fresh, distinct usable session (docs/144 fix #1)", async () => {
-      await waitFor(
-        () => !!repoStore.get(REPO_URL)?.warmSessionId,
-        10000,
-        "first warm session",
-      );
-      const encodedUrl = encodeURIComponent(REPO_URL);
+      await waitForWarmId();
 
-      const claim1 = await app.inject({ method: "POST", url: `/api/repos/${encodedUrl}/claim-session` });
+      const claim1 = await claim();
       expect(claim1.statusCode).toBe(200);
       const first = claim1.json().sessionId as string;
 
@@ -488,7 +386,7 @@ describe("Integration: warm session lifecycle", () => {
         10000,
         "replenished warm session",
       );
-      const claim2 = await app.inject({ method: "POST", url: `/api/repos/${encodedUrl}/claim-session` });
+      const claim2 = await claim();
       expect(claim2.statusCode).toBe(200);
       const second = claim2.json().sessionId as string;
 
@@ -500,12 +398,7 @@ describe("Integration: warm session lifecycle", () => {
 
   describe("claim-session leaves the install marker for the worker to judge", () => {
     it("preserves install marker when no new commits were fetched", async () => {
-      await waitFor(
-        () => !!repoStore.get(REPO_URL)?.warmSessionId,
-        10000,
-        "warm session",
-      );
-      const warmSessionId = repoStore.get(REPO_URL)!.warmSessionId!;
+      const warmSessionId = await waitForWarmId();
       const warmSession = sessionManager.get(warmSessionId)!;
       const workspaceDir = warmSession.workspaceDir!;
 
@@ -514,11 +407,7 @@ describe("Integration: warm session lifecycle", () => {
       fs.writeFileSync(marker, new Date().toISOString());
       expect(fs.existsSync(marker)).toBe(true);
 
-      const encodedUrl = encodeURIComponent(REPO_URL);
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/repos/${encodedUrl}/claim-session`,
-      });
+      const res = await claim();
 
       expect(res.statusCode).toBe(200);
       expect(fs.existsSync(marker)).toBe(true);
@@ -527,12 +416,7 @@ describe("Integration: warm session lifecycle", () => {
     // Deleting it forced a reinstall whose gate stopped the pre-started preview (docs/288); the
     // worker's stamp already reinstalls when the new HEAD's dependencies differ.
     it("keeps the install marker when the claim moves HEAD", async () => {
-      await waitFor(
-        () => !!repoStore.get(REPO_URL)?.warmSessionId,
-        10000,
-        "warm session",
-      );
-      const warmSessionId = repoStore.get(REPO_URL)!.warmSessionId!;
+      const warmSessionId = await waitForWarmId();
       const warmSession = sessionManager.get(warmSessionId)!;
       const workspaceDir = warmSession.workspaceDir!;
 
@@ -553,11 +437,7 @@ describe("Integration: warm session lifecycle", () => {
         stdio: "ignore",
       });
 
-      const encodedUrl = encodeURIComponent(REPO_URL);
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/repos/${encodedUrl}/claim-session`,
-      });
+      const res = await claim();
 
       expect(res.statusCode).toBe(200);
       expect(res.json().sessionId).toBe(warmSessionId);
@@ -568,18 +448,9 @@ describe("Integration: warm session lifecycle", () => {
 
   describe("graduation on first message", () => {
     it("graduates warm session when user sends first message", async () => {
-      await waitFor(
-        () => !!repoStore.get(REPO_URL)?.warmSessionId,
-        10000,
-        "warm session",
-      );
-      const warmSessionId = repoStore.get(REPO_URL)!.warmSessionId!;
+      const warmSessionId = await waitForWarmId();
 
-      const encodedUrl = encodeURIComponent(REPO_URL);
-      const claimRes = await app.inject({
-        method: "POST",
-        url: `/api/repos/${encodedUrl}/claim-session`,
-      });
+      const claimRes = await claim();
       expect(claimRes.statusCode).toBe(200);
 
       const client = await TestClient.connect(port, warmSessionId);

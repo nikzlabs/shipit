@@ -24,6 +24,7 @@ import {
   readPendingBuilds,
 } from "../pnpm-base-builder.js";
 import { prunePnpmBase } from "../pnpm-base-prune.js";
+import { killChild } from "../../shared/kill-child.js";
 import {
   sha512Integrity,
   stageVerifiedRegistry,
@@ -182,6 +183,44 @@ function freePort(): Promise<number> {
 const SHIM_DIR = path.join(os.tmpdir(), `pnpm-vb-shim-${process.pid}`);
 const pnpmCmd = resolvePnpm(SHIM_DIR);
 
+/** Serves `registryDir` on `port` while `fn` runs. */
+async function withRegistry<T>(
+  registryDir: string, port: number, scratch: string, fn: () => Promise<T>,
+): Promise<T> {
+  const readyFile = path.join(scratch, "consumer-registry.ready");
+  const server = spawn(
+    "node",
+    [path.join(registryDir, "server.mjs"), registryDir, String(port), readyFile],
+    { stdio: "ignore" },
+  );
+  try {
+    for (let i = 0; i < 300 && !fs.existsSync(readyFile); i++) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    if (!fs.existsSync(readyFile)) throw new Error(`the registry on port ${port} never became ready`);
+    return await fn();
+  } finally {
+    killChild(server);
+  }
+}
+
+const FROZEN_FLAGS = ["--frozen-lockfile", "--ignore-scripts", "--ignore-pnpmfile"];
+
+function consumerInstall(
+  cwd: string, storeDir: string, port: number, scratch: string, extraArgs: string[] = [],
+): Promise<{ stdout: string; stderr: string }> {
+  return run(
+    pnpmCmd!,
+    ["install", ...extraArgs, "--store-dir", storeDir, "--registry", `http://127.0.0.1:${port}/`],
+    {
+      cwd,
+      timeout: PNPM_TIMEOUT_MS,
+      maxBuffer: 16 * 1024 * 1024,
+      env: envFor(path.join(scratch, "consumer-home")),
+    },
+  );
+}
+
 describe.skipIf(pnpmCmd === null)("docs/276 section 5 — verified-base builder", () => {
   let tmp: string;
   let registryDir: string;
@@ -234,25 +273,49 @@ describe.skipIf(pnpmCmd === null)("docs/276 section 5 — verified-base builder"
       rootFiles,
     );
 
-    const fixtureFetch = fetchFrom(tarballs);
+    const staged = await stageRegistry(tarballs, registryDir, `http://127.0.0.1:${ports[0]}/`);
+    expect(staged.ok).toBe(true);
 
+    writeProject(projectDir);
+  }, PNPM_TIMEOUT_MS);
+
+  async function stageRegistry(
+    set: Map<string, Buffer>,
+    destDir: string,
+    builderRegistryUrl: string,
+  ): ReturnType<typeof stageVerifiedRegistry> {
     const staged = await stageVerifiedRegistry({
       packages: [ROOT, LEAF].map((name) => ({
         key: `${name}@${VERSION}`,
         name,
         version: VERSION,
-        integrity: sha512Integrity(tarballs.get(`${name}@${VERSION}`)!),
+        integrity: sha512Integrity(set.get(`${name}@${VERSION}`)!),
       })),
-      destDir: registryDir,
+      destDir,
       registryUrl: "https://fixture.test/",
-      builderRegistryUrl: `http://127.0.0.1:${ports[0]}/`,
-      fetchImpl: fixtureFetch,
+      builderRegistryUrl,
+      fetchImpl: fetchFrom(set),
     });
-    expect(staged.ok).toBe(true);
-    fs.writeFileSync(path.join(registryDir, "server.mjs"), BUILD_REGISTRY_SERVER);
+    fs.writeFileSync(path.join(destDir, "server.mjs"), BUILD_REGISTRY_SERVER);
+    return staged;
+  }
 
-    writeProject(projectDir);
-  }, PNPM_TIMEOUT_MS);
+  /** Builds `dir` with the store, the ready file and the home of the builder under `scratch`. */
+  function buildIn(
+    scratch: string, dir: string, port: number, opts: { registry?: string } = {},
+  ): ReturnType<typeof runBuild> {
+    return runBuild(
+      builderScript({
+        pnpmBin: pnpmCmd!,
+        projectDir: dir,
+        registryDir: opts.registry ?? registryDir,
+        storeDir: path.join(scratch, "store"),
+        registryUrl: `http://127.0.0.1:${port}/`,
+        readyFile: path.join(scratch, "registry.ready"),
+      }),
+      path.join(scratch, "home"),
+    );
+  }
 
   /**
    * The staged registry for the build-bearing variant of the fixture, through the production
@@ -265,20 +328,7 @@ describe.skipIf(pnpmCmd === null)("docs/276 section 5 — verified-base builder"
   ): ReturnType<typeof stageVerifiedRegistry> {
     const scriptedSet = new Map(tarballs);
     scriptedSet.set(`${ROOT}@${VERSION}`, scriptedRoot);
-    const staged = await stageVerifiedRegistry({
-      packages: [ROOT, LEAF].map((name) => ({
-        key: `${name}@${VERSION}`,
-        name,
-        version: VERSION,
-        integrity: sha512Integrity(scriptedSet.get(`${name}@${VERSION}`)!),
-      })),
-      destDir,
-      registryUrl: "https://fixture.test/",
-      builderRegistryUrl,
-      fetchImpl: fetchFrom(scriptedSet),
-    });
-    fs.writeFileSync(path.join(destDir, "server.mjs"), BUILD_REGISTRY_SERVER);
-    return staged;
+    return stageRegistry(scriptedSet, destDir, builderRegistryUrl);
   }
 
   /** The committed inputs: a repo pin the builder must ignore, and the graph it must follow. */
@@ -422,17 +472,7 @@ snapshots:
     const built = path.join(scratch, "built");
     const sharedStorePath = path.join(scratch, "store");
     writeProject(built);
-    await runBuild(
-      builderScript({
-        pnpmBin: pnpmCmd!,
-        projectDir: built,
-        registryDir,
-        storeDir: sharedStorePath,
-        registryUrl: `http://127.0.0.1:${ports[3]}/`,
-        readyFile: path.join(scratch, "registry.ready"),
-      }),
-      path.join(scratch, "home"),
-    );
+    await buildIn(scratch, built, ports[3]);
 
     // A second session: the base tree, its own committed inputs, and an EMPTY store at the
     // path the base records. Emptying it is what makes this a base hit rather than a reinstall.
@@ -453,33 +493,10 @@ snapshots:
     // registry metadata the consumer's cold cache does not have. `--offline` here would fail
     // on that, not on the tree (FINDINGS.md).
     const consumerPort = ports[4];
-    const server = spawn(
-      "node",
-      [path.join(registryDir, "server.mjs"), registryDir, String(consumerPort),
-        path.join(scratch, "consumer-registry.ready")],
-      { stdio: "ignore" },
-    );
-    try {
-      for (let i = 0; i < 300 && !fs.existsSync(path.join(scratch, "consumer-registry.ready")); i++) {
-        await new Promise((r) => setTimeout(r, 100));
-      }
-      const result = await run(
-        pnpmCmd!,
-        [
-          "install", "--frozen-lockfile", "--ignore-scripts", "--ignore-pnpmfile",
-          "--store-dir", sharedStorePath, "--registry", `http://127.0.0.1:${consumerPort}/`,
-        ],
-        {
-          cwd: consumer,
-          timeout: PNPM_TIMEOUT_MS,
-          maxBuffer: 16 * 1024 * 1024,
-          env: envFor(path.join(scratch, "consumer-home")),
-        },
-      );
+    await withRegistry(registryDir, consumerPort, scratch, async () => {
+      const result = await consumerInstall(consumer, sharedStorePath, consumerPort, scratch, FROZEN_FLAGS);
       expect(result.stdout).toContain("resolution step is skipped");
-    } finally {
-      server.kill();
-    }
+    });
     // Nothing was imported: the consumer read the tree, not a store.
     expect(fs.readdirSync(sharedStorePath)).toEqual([]);
     expect(fs.readFileSync(path.join(consumer, "node_modules", ROOT, "index.js"), "utf-8"))
@@ -550,17 +567,7 @@ snapshots:
     const built = path.join(scratch, "built");
     writeProject(built, scriptedRoot);
     const sharedStorePath = path.join(scratch, "store");
-    await runBuild(
-      builderScript({
-        pnpmBin: pnpmCmd!,
-        projectDir: built,
-        registryDir: scriptedRegistry,
-        storeDir: sharedStorePath,
-        registryUrl: `http://127.0.0.1:${ports[8]}/`,
-        readyFile: path.join(scratch, "registry.ready"),
-      }),
-      path.join(scratch, "home"),
-    );
+    await buildIn(scratch, built, ports[8], { registry: scriptedRegistry });
 
     const modules = path.join(built, "node_modules");
     // The builder's own output, before the prune: pnpm built the WHOLE lockfile, so the
@@ -617,30 +624,11 @@ snapshots:
     const retainedBefore = fs.statSync(retained);
 
     const consumerPort = ports[9];
-    const server = spawn(
-      "node",
-      [path.join(scriptedRegistry, "server.mjs"), scriptedRegistry, String(consumerPort),
-        path.join(scratch, "consumer-registry.ready")],
-      { stdio: "ignore" },
-    );
-    try {
-      for (let i = 0; i < 300 && !fs.existsSync(path.join(scratch, "consumer-registry.ready")); i++) {
-        await new Promise((r) => setTimeout(r, 100));
-      }
+    await withRegistry(scriptedRegistry, consumerPort, scratch, async () => {
       // No `--frozen-lockfile`: the pruned carried lockfile is what makes the hole visible to
       // the weaker command. With the tree pruned and the lockfile left alone, pnpm reports
       // "Already up to date" and leaves the hole (measured, `ineligible-sharing-spike.sh` E).
-      const install = (cwd: string): ReturnType<typeof run> =>
-        run(
-          pnpmCmd!,
-          ["install", "--store-dir", consumerStore, "--registry", `http://127.0.0.1:${consumerPort}/`],
-          {
-            cwd,
-            timeout: PNPM_TIMEOUT_MS,
-            maxBuffer: 16 * 1024 * 1024,
-            env: envFor(path.join(scratch, "consumer-home")),
-          },
-        );
+      const install = (cwd: string) => consumerInstall(cwd, consumerStore, consumerPort, scratch);
 
       // Control, on a copy: with the state file put back, pnpm short-circuits and the hole survives.
       //
@@ -657,16 +645,14 @@ snapshots:
       state.projects = { [control]: Object.values(state.projects)[0] };
       fs.writeFileSync(path.join(control, "node_modules", stateFile!), JSON.stringify(state));
       const controlRun = await install(control);
-      expect(String(controlRun.stdout) + String(controlRun.stderr)).toContain("Already up to date");
+      expect(controlRun.stdout + controlRun.stderr).toContain("Already up to date");
       expect(
         fs.existsSync(path.join(control, "node_modules", ".pnpm", `${ROOT}@${VERSION}`)),
       ).toBe(false);
 
       const result = await install(consumer);
-      expect(String(result.stdout) + String(result.stderr)).not.toContain("Already up to date");
-    } finally {
-      server.kill();
-    }
+      expect(result.stdout + result.stderr).not.toContain("Already up to date");
+    });
 
     const restored = path.join(consumer, "node_modules", ".pnpm", `${ROOT}@${VERSION}`, "node_modules", ROOT);
     expect(fs.existsSync(restored)).toBe(true);
@@ -738,17 +724,7 @@ snapshots:
     fs.writeFileSync(path.join(project, "patches", `${ROOT}.patch`), patch);
     writePatchedProject(project, crypto.createHash("sha256").update(patch).digest("hex"));
 
-    await runBuild(
-      builderScript({
-        pnpmBin: pnpmCmd!,
-        projectDir: project,
-        registryDir,
-        storeDir: path.join(scratch, "store"),
-        registryUrl: `http://127.0.0.1:${ports[5]}/`,
-        readyFile: path.join(scratch, "registry.ready"),
-      }),
-      path.join(scratch, "home"),
-    );
+    await buildIn(scratch, project, ports[5]);
 
     const installed = path.join(project, "node_modules", ROOT, "index.js");
     expect(fs.readFileSync(installed, "utf-8")).toContain("root-patched");
@@ -775,17 +751,7 @@ snapshots:
     fs.writeFileSync(path.join(project, "patches", `${ROOT}.patch`), patch);
     writePatchedProject(project, crypto.createHash("sha256").update(patch).digest("hex"));
 
-    await runBuild(
-      builderScript({
-        pnpmBin: pnpmCmd!,
-        projectDir: project,
-        registryDir,
-        storeDir: path.join(scratch, "store"),
-        registryUrl: `http://127.0.0.1:${ports[6]}/`,
-        readyFile: path.join(scratch, "registry.ready"),
-      }),
-      path.join(scratch, "home"),
-    );
+    await buildIn(scratch, project, ports[6]);
 
     const pending = readPendingBuilds(path.join(project, "node_modules"), ["."]);
     expect(pending.kind).toBe("pending");
@@ -807,17 +773,7 @@ snapshots:
       JSON.stringify({ ...manifest, scripts: { postinstall: 'node -e "1"' } }),
     );
 
-    await runBuild(
-      builderScript({
-        pnpmBin: pnpmCmd!,
-        projectDir: project,
-        registryDir,
-        storeDir: path.join(scratch, "store"),
-        registryUrl: `http://127.0.0.1:${ports[7]}/`,
-        readyFile: path.join(scratch, "registry.ready"),
-      }),
-      path.join(scratch, "home"),
-    );
+    await buildIn(scratch, project, ports[7]);
 
     const modules = path.join(project, "node_modules");
     // The positive control: pnpm really did defer it, so the filter is doing work.
@@ -909,17 +865,7 @@ snapshots:
     const built = path.join(scratch, "built");
     const sharedStorePath = path.join(scratch, "store");
     writeWorkspaceProject(built, { memberSource: false });
-    await runBuild(
-      builderScript({
-        pnpmBin: pnpmCmd!,
-        projectDir: built,
-        registryDir,
-        storeDir: sharedStorePath,
-        registryUrl: `http://127.0.0.1:${ports[8]}/`,
-        readyFile: path.join(scratch, "registry.ready"),
-      }),
-      path.join(scratch, "home"),
-    );
+    await buildIn(scratch, built, ports[8]);
 
     // What the base carries for the member: one RELATIVE link out of `node_modules`, nothing else.
     const builtModules = path.join(built, "node_modules");
@@ -939,32 +885,8 @@ snapshots:
     fs.mkdirSync(sharedStorePath, { recursive: true });
 
     const consumerPort = ports[9];
-    const server = spawn(
-      "node",
-      [path.join(registryDir, "server.mjs"), registryDir, String(consumerPort),
-        path.join(scratch, "consumer-registry.ready")],
-      { stdio: "ignore" },
-    );
-    try {
-      for (let i = 0; i < 300 && !fs.existsSync(path.join(scratch, "consumer-registry.ready")); i++) {
-        await new Promise((r) => setTimeout(r, 100));
-      }
-      await run(
-        pnpmCmd!,
-        [
-          "install", "--frozen-lockfile", "--ignore-scripts", "--ignore-pnpmfile",
-          "--store-dir", sharedStorePath, "--registry", `http://127.0.0.1:${consumerPort}/`,
-        ],
-        {
-          cwd: consumer,
-          timeout: PNPM_TIMEOUT_MS,
-          maxBuffer: 16 * 1024 * 1024,
-          env: envFor(path.join(scratch, "consumer-home")),
-        },
-      );
-    } finally {
-      server.kill();
-    }
+    await withRegistry(registryDir, consumerPort, scratch, () =>
+      consumerInstall(consumer, sharedStorePath, consumerPort, scratch, FROZEN_FLAGS));
 
     // The member link resolves to the CONSUMER's own source, which the base never saw.
     expect(

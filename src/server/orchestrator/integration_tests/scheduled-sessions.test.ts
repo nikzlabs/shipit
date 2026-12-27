@@ -27,6 +27,7 @@ import {
   StubAuthManager,
   StubGitHubAuthManager,
   createTestCredentialStore,
+  waitFor,
 } from "./test-helpers.js";
 
 /** docs/324-scheduled-sessions — the scheduler end to end, on real headless starts of sandbox runs. */
@@ -81,14 +82,6 @@ async function restart(over: Partial<AppDeps> = {}): Promise<void> {
   app = await buildApp(appDeps(over));
 }
 
-async function waitFor(predicate: () => boolean, label: string, timeoutMs = 5000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error(`waitFor("${label}") timed out`);
-    await new Promise((r) => setTimeout(r, 20));
-  }
-}
-
 /** Created through the route, then made active since 08:00 UTC on 2026-10-07 (or the given time). */
 async function createSchedule(activeSince = "2026-10-07T08:00:00.000Z", spec: object = SPEC): Promise<string> {
   const res = await app.inject({
@@ -110,6 +103,15 @@ async function runsOf(scheduleId: string): Promise<ScheduleRun[]> {
 
 function runSessions(scheduleId: string) {
   return sessionManager.list().filter((s) => s.scheduleId === scheduleId);
+}
+
+const registry = () => (app as unknown as { runnerRegistry: SessionRunnerRegistry }).runnerRegistry;
+const idle = (sessionId: string) => !(registry().get(sessionId)?.agentBusy ?? false);
+const finishedAt = (sessionId: string) => sessionManager.get(sessionId)?.runFinishedAt;
+
+async function stop(scheduleId: string, runId: string): Promise<void> {
+  const res = await app.inject({ method: "POST", url: `/api/schedules/${scheduleId}/runs/${runId}/stop` });
+  expect(res.statusCode, res.body).toBe(200);
 }
 
 /** A run whose turn the fake agent is still working on. */
@@ -387,15 +389,6 @@ describe("Integration: schedule routes", () => {
 });
 
 describe("Integration: finished runs, Stop and Delete (reqs 22, 31, 32, 33)", () => {
-  const registry = () => (app as unknown as { runnerRegistry: SessionRunnerRegistry }).runnerRegistry;
-  const idle = (sessionId: string) => !(registry().get(sessionId)?.agentBusy ?? false);
-  const finishedAt = (sessionId: string) => sessionManager.get(sessionId)?.runFinishedAt;
-
-  async function stop(scheduleId: string, runId: string): Promise<void> {
-    const res = await app.inject({ method: "POST", url: `/api/schedules/${scheduleId}/runs/${runId}/stop` });
-    expect(res.statusCode, res.body).toBe(200);
-  }
-
   it("files a run whose turn left nothing for the user as finished, and keeps its result (req 22)", { timeout: 15_000 }, async () => {
     const id = await createSchedule();
     const sessionId = await startRunningRun(id, "2026-10-07T09:00:30Z");
@@ -521,15 +514,6 @@ describe("Integration: finished runs, Stop and Delete (reqs 22, 31, 32, 33)", ()
 });
 
 describe("Integration: a run's notes (reqs 13, 27, 32)", () => {
-  const registry = () => (app as unknown as { runnerRegistry: SessionRunnerRegistry }).runnerRegistry;
-  const idle = (sessionId: string) => !(registry().get(sessionId)?.agentBusy ?? false);
-  const finishedAt = (sessionId: string) => sessionManager.get(sessionId)?.runFinishedAt;
-
-  async function stop(scheduleId: string, runId: string): Promise<void> {
-    const res = await app.inject({ method: "POST", url: `/api/schedules/${scheduleId}/runs/${runId}/stop` });
-    expect(res.statusCode, res.body).toBe(200);
-  }
-
   it("gives a run its own notes folder, and tells only its first turn about it (req 13)", { timeout: 15_000 }, async () => {
     const id = await createSchedule();
     const sessionId = await startRunningRun(id, "2026-10-07T09:00:30Z");

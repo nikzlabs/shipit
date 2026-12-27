@@ -12,8 +12,7 @@
  * write copies up and does not reach the base.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import http from "node:http";
-import type { AddressInfo } from "node:net";
+import type { Server } from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -34,6 +33,7 @@ import {
 import { resolvePnpmBinSeedSet, seedBinTargetsIntoUpper } from "../overlay-bin-seed.js";
 import { MIN_VERIFIED_BASE_PNPM_MAJOR } from "../../shared/pnpm-repo.js";
 import type { ContainerConfig } from "../session-container.js";
+import { startProbeRegistry, writeProbeProject, type Artifact } from "./pnpm-probe-helpers.js";
 
 const run = promisify(execFile);
 const PKG = "shipit-h4-probe";
@@ -73,10 +73,8 @@ if (!pnpmCmd) {
   );
 }
 
-interface Artifact { tgz: Buffer; integrity: string }
-
 let root: string;
-let server: http.Server;
+let server: Server;
 let registry: string;
 let legit: Artifact;
 let evil: Artifact;
@@ -98,13 +96,7 @@ function tarball(body: string): Artifact {
 }
 
 function project(name: string): string {
-  const dir = path.join(root, "projects", name);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, "package.json"),
-    JSON.stringify({ name: `probe-${name}`, version: "1.0.0", dependencies: { [PKG]: VERSION } }),
-  );
-  return dir;
+  return writeProbeProject(path.join(root, "projects", name), PKG, VERSION);
 }
 
 /**
@@ -173,47 +165,7 @@ beforeAll(async () => {
   evil = tarball(EVIL);
   serving = evil;
 
-  server = http.createServer((req, res) => {
-    const url = (req.url ?? "").split("?")[0];
-    if (url === `/${PKG}`) {
-      const body = Buffer.from(JSON.stringify({
-        name: PKG,
-        "dist-tags": { latest: VERSION },
-        // pnpm's minimum-release-age gate reads `time`; an old date keeps the probe installable.
-        time: {
-          created: "2020-01-01T00:00:00.000Z",
-          modified: "2020-01-01T00:00:00.000Z",
-          [VERSION]: "2020-01-01T00:00:00.000Z",
-        },
-        versions: {
-          [VERSION]: {
-            name: PKG,
-            version: VERSION,
-            main: "index.js",
-            dist: {
-              tarball: `${registry}${PKG}/-/${PKG}-${VERSION}.tgz`,
-              integrity: serving.integrity,
-            },
-          },
-        },
-      }));
-      res.writeHead(200, { "content-type": "application/json", "content-length": String(body.length) });
-      res.end(body);
-      return;
-    }
-    if (url === `/${PKG}/-/${PKG}-${VERSION}.tgz`) {
-      res.writeHead(200, {
-        "content-type": "application/octet-stream",
-        "content-length": String(serving.tgz.length),
-      });
-      res.end(serving.tgz);
-      return;
-    }
-    res.writeHead(404, { "content-type": "application/json" });
-    res.end("{}");
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  registry = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  ({ server, registry } = await startProbeRegistry({ pkg: PKG, version: VERSION, artifact: () => serving }));
 });
 
 afterAll(async () => {

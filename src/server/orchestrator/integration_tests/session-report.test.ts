@@ -5,109 +5,30 @@ vi.mock("../session-namer.js", () => ({
   generateSessionName: vi.fn().mockResolvedValue({ name: null }),
 }));
 
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { execSync } from "node:child_process";
 import type { FastifyInstance } from "fastify";
-import { buildApp } from "../index.js";
-import { GitManager } from "../../shared/git.js";
-import { SessionManager } from "../sessions.js";
-import { RepoStore } from "../repo-store.js";
-import { AuthManager } from "../agents/claude/auth-manager.js";
-import type { GitHubAuthManager } from "../github-auth.js";
-import { DatabaseManager } from "../../shared/database.js";
 import { clearSessionReportRateLimits } from "../services/session-report.js";
-import {
-  StubAuthManager,
-  StubGitHubAuthManager,
-  FakeClaudeProcess,
-  createTestCredentialStore,
-  createTestDatabaseManager,
-  seedRepoCacheWithLocalBare,
-} from "./test-helpers.js";
+import type { FakeClaudeProcess } from "./test-helpers.js";
+import { waitFor } from "./container-test-helpers.js";
+import { createSpawnTestApp, type SpawnTestApp } from "./spawn-test-helpers.js";
 
 const REPO_URL = "https://github.com/owner/session-report-test.git";
 
-async function waitFor(predicate: () => boolean, timeoutMs = 10000, label = "condition"): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error(`waitFor("${label}") timed out`);
-    await new Promise((r) => setTimeout(r, 20));
-  }
-}
-
 describe("Integration: session report (docs/233)", () => {
+  let spawnApp: SpawnTestApp;
   let app: FastifyInstance;
-  let tmpDir: string;
-  let sessionManager: SessionManager;
-  let repoStore: RepoStore;
-  let dbManager: DatabaseManager;
-  let origGitTerminalPrompt: string | undefined;
   let spawnedAgents: FakeClaudeProcess[];
+  let createParent: SpawnTestApp["createParent"];
 
   beforeEach(async () => {
     clearSessionReportRateLimits();
-    dbManager = createTestDatabaseManager();
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-session-report-"));
-    origGitTerminalPrompt = process.env.GIT_TERMINAL_PROMPT;
-    process.env.GIT_TERMINAL_PROMPT = "0";
-    spawnedAgents = [];
-
-    sessionManager = new SessionManager(dbManager);
-    repoStore = new RepoStore(dbManager);
-    const credentialStore = createTestCredentialStore(tmpDir);
-    seedRepoCacheWithLocalBare({ tmpDir, repoUrl: REPO_URL, seedFiles: { "README.md": "# x\n" } });
-    repoStore.add(REPO_URL);
-    repoStore.setReady(REPO_URL);
-    repoStore.setTrusted(REPO_URL, true);
-
-    app = await buildApp({
-      credentialStore,
-      createGitManager: (dir: string) => new GitManager(dir),
-      sessionManager,
-      repoStore,
-      authManager: new StubAuthManager() as unknown as AuthManager,
-      githubAuthManager: new StubGitHubAuthManager() as unknown as GitHubAuthManager,
-      agentFactory: () => {
-        const a = new FakeClaudeProcess();
-        spawnedAgents.push(a);
-        return a as never;
-      },
-      workspaceDir: tmpDir,
-      serveStatic: false,
-    });
-    await app.listen({ port: 0, host: "127.0.0.1" });
+    spawnApp = await createSpawnTestApp(REPO_URL);
+    ({ app, spawnedAgents, createParent } = spawnApp);
   });
 
-  afterEach(async () => {
-    await app.close();
-    dbManager.close();
-    if (origGitTerminalPrompt === undefined) delete process.env.GIT_TERMINAL_PROMPT;
-    else process.env.GIT_TERMINAL_PROMPT = origGitTerminalPrompt;
-    await new Promise((r) => setTimeout(r, 50));
-    try { fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* ignore */ }
-  });
+  afterEach(() => spawnApp.close());
 
-  async function createParent(title = "Parent"): Promise<string> {
-    const res = await app.inject({ method: "POST", url: "/api/_test/sessions", payload: { title } });
-    expect(res.statusCode).toBe(200);
-    const { sessionId, workspaceDir } = res.json() as { sessionId: string; workspaceDir: string };
-    fs.writeFileSync(path.join(workspaceDir, "README.md"), "# Parent\n");
-    execSync("git add README.md && git -c user.email=t@t.com -c user.name=T commit -m init", { cwd: workspaceDir });
-    sessionManager.setRemoteUrl(sessionId, REPO_URL);
-    return sessionId;
-  }
-
-  async function spawnChild(parentId: string, title: string): Promise<string> {
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: `Work on ${title}`, title, spawnedByTurn: "turn-1" },
-    });
-    expect(res.statusCode).toBe(200);
-    return (res.json() as { sessionId: string }).sessionId;
-  }
+  const spawnChild = (parentId: string, title: string) =>
+    spawnApp.spawnChild(parentId, { prompt: `Work on ${title}`, title });
 
   function report(sessionId: string, payload: Record<string, unknown>) {
     return app.inject({ method: "POST", url: `/api/sessions/${sessionId}/report`, payload });
