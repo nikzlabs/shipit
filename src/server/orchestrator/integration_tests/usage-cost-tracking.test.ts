@@ -170,17 +170,7 @@ describe("Integration: Usage & cost tracking", () => {
       duration_ms: 2000,
     });
 
-    let update2: any = null;
-    for (let i = 0; i < 10; i++) {
-      const msg = await client.receive();
-      if (msg.type === "usage_update") {
-        update2 = msg;
-        break;
-      }
-    }
-
-    expect(update2).toBeDefined();
-    expect(update2.type).toBe("usage_update");
+    const update2 = await client.receiveType("usage_update", 5000) as any;
     expect(update2.turnCount).toBe(2);
     // The CLI reports cumulative cost; the second turn adds 0.10.
     expect(spend(update2.totals)).toBeCloseTo(0.20);
@@ -243,17 +233,8 @@ describe("Integration: Usage & cost tracking", () => {
     });
 
     lastClaude.emit("done", 0);
-    await new Promise((r) => setTimeout(r, 200));
-
-    const allMessages: any[] = [];
-    try {
-      for (let i = 0; i < 20; i++) {
-        allMessages.push(await client.receive(200));
-      }
-    } catch {
-      // timeout is expected when no more messages
-    }
-    expect(allMessages.every((m: any) => m.type !== "usage_update")).toBe(true);
+    const allMessages = await client.drain({ quietMs: 400, maxMs: 10_000 });
+    expect(allMessages.every((m) => m.type !== "usage_update")).toBe(true);
 
     client.close();
   });

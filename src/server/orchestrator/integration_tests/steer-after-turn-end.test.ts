@@ -15,6 +15,7 @@ import {
   StubAuthManager,
   FakeClaudeProcess,
   waitForClaude,
+  waitFor,
   createTestCredentialStore,
   createTestDatabaseManager,
 } from "./test-helpers.js";
@@ -94,38 +95,44 @@ describe("Integration: a steer whose turn ended while its attachments were read"
     } catch { /* ignore cleanup errors */ }
   });
 
-  async function waitUntil(predicate: () => boolean, label: string, timeoutMs = 3000): Promise<void> {
-    const deadline = Date.now() + timeoutMs;
-    while (!predicate()) {
-      if (Date.now() > deadline) throw new Error(`waitUntil("${label}") timed out`);
-      await new Promise((r) => setTimeout(r, 10));
-    }
+  async function startResidentTurn(): Promise<{
+    client: TestClient;
+    resident: FakeClaudeProcess;
+    runner: SessionRunnerInterface;
+  }> {
+    const client = await TestClient.connect(port);
+    await client.receive();
+    client.send({ type: "send_message", text: "Refactor the parser" });
+    const resident = await waitForClaude(() => lastClaude);
+    resident.initSession("agent-a");
+    return { client, resident, runner: app.runnerRegistry.get(client.sessionId)! };
+  }
+
+  /** Sends a message with note.txt, and holds its attachment read open until the returned release is called. */
+  async function sendHeldAttachment(client: TestClient, text: string): Promise<() => void> {
+    let open = (): void => {};
+    attachments.gate = new Promise<void>((resolve) => { open = resolve; });
+    const readsBefore = attachments.reads;
+    client.send({ type: "send_message", text, files: [{ path: "note.txt" }] });
+    await waitFor(() => attachments.reads === readsBefore + 1, "the message is reading its attachment");
+    return () => {
+      attachments.gate = null;
+      open();
+    };
   }
 
   // docs/329-user-steers-every-turn — the hold is re-read after the awaits of a typed send.
   it("queues a message whose attachment read outlasted the start of a session hold", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "Refactor the parser" });
-    const resident = await waitForClaude(() => lastClaude);
-    resident.initSession("agent-a");
-    const runner = (app as unknown as { runnerRegistry: { get(id: string): SessionRunnerInterface } })
-      .runnerRegistry.get(client.sessionId);
+    const { client, resident, runner } = await startResidentTurn();
     resident.emit("event", { type: "result", subtype: "success", session_id: "agent-a" });
-    await waitUntil(() => !runner.running && !runner.postTurnWorkInFlight, "the first turn ended");
+    await waitFor(() => !runner.running && !runner.postTurnWorkInFlight, "the first turn ended");
     fs.writeFileSync(path.join(runner.sessionDir, "note.txt"), "a note\n");
 
-    let openAttachments = (): void => {};
-    attachments.gate = new Promise<void>((resolve) => { openAttachments = resolve; });
-    const readsBefore = attachments.reads;
-    client.send({ type: "send_message", text: "read this note", files: [{ path: "note.txt" }] });
-    await waitUntil(() => attachments.reads === readsBefore + 1, "the send is reading its attachment");
+    const openAttachments = await sendHeldAttachment(client, "read this note");
 
     const hold = takeSessionHold(runner);
-    attachments.gate = null;
     openAttachments();
-    await waitUntil(() => runner.queueLength === 1, "the message queued under the hold");
+    await waitFor(() => runner.queueLength === 1, "the message queued under the hold");
 
     expect(runner.running).toBe(false);
     expect(resident.stdinData.some((d) => d.includes("read this note"))).toBe(false);
@@ -135,37 +142,25 @@ describe("Integration: a steer whose turn ended while its attachments were read"
   });
 
   it("dispatches the message behind the finished turn's commit instead of writing it to the idle agent", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "Refactor the parser" });
-    const resident = await waitForClaude(() => lastClaude);
-    resident.initSession("agent-a");
-    const runner = (app as unknown as { runnerRegistry: { get(id: string): SessionRunnerInterface } })
-      .runnerRegistry.get(client.sessionId);
-    await waitUntil(() => runner.running && runner.isStreamingActive, "the turn runs and streams");
+    const { client, resident, runner } = await startResidentTurn();
+    await waitFor(() => runner.running && runner.isStreamingActive, "the turn runs and streams");
     fs.writeFileSync(path.join(runner.sessionDir, "note.txt"), "a note\n");
 
-    let openAttachments = (): void => {};
-    attachments.gate = new Promise<void>((resolve) => { openAttachments = resolve; });
-    const readsBefore = attachments.reads;
-    client.send({ type: "send_message", text: "and read this note", files: [{ path: "note.txt" }] });
-    await waitUntil(() => attachments.reads === readsBefore + 1, "the steer is reading its attachment");
+    const openAttachments = await sendHeldAttachment(client, "and read this note");
 
     let landCommit = (): void => {};
     commitGate = new Promise<void>((resolve) => { landCommit = resolve; });
     resident.emit("event", { type: "result", subtype: "success", session_id: "agent-a" });
-    await waitUntil(() => commitsStarted === 1, "the turn's commit started");
+    await waitFor(() => commitsStarted === 1, "the turn's commit started");
     expect([runner.running, runner.turnCommitPending]).toEqual([false, true]);
 
-    attachments.gate = null;
     openAttachments();
-    await waitUntil(() => runner.queueLength === 1, "the message queued behind the commit");
+    await waitFor(() => runner.queueLength === 1, "the message queued behind the commit");
     expect(resident.stdinData.some((d) => d.includes("and read this note"))).toBe(false);
 
     commitGate = null;
     landCommit();
-    await waitUntil(
+    await waitFor(
       () => resident.stdinData.some((d) => d.includes("and read this note")),
       "the message reached the agent after the commit",
     );
@@ -179,35 +174,23 @@ describe("Integration: a steer whose turn ended while its attachments were read"
 
   // docs/329-user-steers-every-turn — a turn that ShipIt started takes the steer as a typed one does.
   it("steers into a turn that ShipIt started in place of its own during the attachment read", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "Refactor the parser" });
-    const resident = await waitForClaude(() => lastClaude);
-    resident.initSession("agent-a");
-    const runner = (app as unknown as { runnerRegistry: { get(id: string): SessionRunnerInterface } })
-      .runnerRegistry.get(client.sessionId);
-    await waitUntil(() => runner.running && runner.isStreamingActive, "the turn runs and streams");
+    const { client, resident, runner } = await startResidentTurn();
+    await waitFor(() => runner.running && runner.isStreamingActive, "the turn runs and streams");
     fs.writeFileSync(path.join(runner.sessionDir, "note.txt"), "a note\n");
     runner.dispatch(testDispatch({ text: "Child PR #42 merged", automatic: true }), { whenBusy: "queue" });
     expect(runner.queueLength).toBe(1);
 
-    let openAttachments = (): void => {};
-    attachments.gate = new Promise<void>((resolve) => { openAttachments = resolve; });
-    const readsBefore = attachments.reads;
-    client.send({ type: "send_message", text: "and read this note", files: [{ path: "note.txt" }] });
-    await waitUntil(() => attachments.reads === readsBefore + 1, "the steer is reading its attachment");
+    const openAttachments = await sendHeldAttachment(client, "and read this note");
 
     resident.emit("event", { type: "result", subtype: "success", session_id: "agent-a" });
-    await waitUntil(
+    await waitFor(
       () => runner.running && resident.stdinData.some((d) => d.includes("Child PR #42 merged")),
       "the queued turn runs on the same agent",
     );
     expect(lastClaude).toBe(resident);
 
-    attachments.gate = null;
     openAttachments();
-    await waitUntil(
+    await waitFor(
       () => resident.stdinData.some((d) => d.includes("and read this note")),
       "the message reached the turn that ShipIt started",
     );
@@ -220,35 +203,23 @@ describe("Integration: a steer whose turn ended while its attachments were read"
   // The dispatch the handler falls back to steers the text alone, so a steer that the turn
   // running now can still take must be delivered here, with what it read.
   it("steers into the turn that is running now, and keeps its attachment", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "Refactor the parser" });
-    const resident = await waitForClaude(() => lastClaude);
-    resident.initSession("agent-a");
-    const runner = (app as unknown as { runnerRegistry: { get(id: string): SessionRunnerInterface } })
-      .runnerRegistry.get(client.sessionId);
-    await waitUntil(() => runner.running && runner.isStreamingActive, "the turn runs and streams");
+    const { client, resident, runner } = await startResidentTurn();
+    await waitFor(() => runner.running && runner.isStreamingActive, "the turn runs and streams");
     fs.writeFileSync(path.join(runner.sessionDir, "note.txt"), "the note's own words\n");
 
-    let openAttachments = (): void => {};
-    attachments.gate = new Promise<void>((resolve) => { openAttachments = resolve; });
-    const readsBefore = attachments.reads;
-    client.send({ type: "send_message", text: "and read this note", files: [{ path: "note.txt" }] });
-    await waitUntil(() => attachments.reads === readsBefore + 1, "the steer is reading its attachment");
+    const openAttachments = await sendHeldAttachment(client, "and read this note");
 
     resident.emit("event", { type: "result", subtype: "success", session_id: "agent-a" });
-    await waitUntil(() => !runner.running && !runner.turnCommitPending, "the first turn ended and committed");
+    await waitFor(() => !runner.running && !runner.turnCommitPending, "the first turn ended and committed");
     runner.dispatch(testDispatch({ text: "a follow-up turn" }));
-    await waitUntil(
+    await waitFor(
       () => runner.running && resident.stdinData.some((d) => d.includes("a follow-up turn")),
       "a second turn runs on the same agent",
     );
     expect(lastClaude).toBe(resident);
 
-    attachments.gate = null;
     openAttachments();
-    await waitUntil(
+    await waitFor(
       () => resident.stdinData.some((d) => d.includes("and read this note")),
       "the steer reached the agent",
     );
@@ -262,27 +233,15 @@ describe("Integration: a steer whose turn ended while its attachments were read"
   // The fallback is a dispatch, and a dispatch into a running turn tries a steer of its own
   // before it reads the merge hold. That steer sends the text alone, so it must not be taken.
   it("queues the message with its attachment when a merge hold arrived during the read", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "Refactor the parser" });
-    const resident = await waitForClaude(() => lastClaude);
-    resident.initSession("agent-a");
-    const runner = (app as unknown as { runnerRegistry: { get(id: string): SessionRunnerInterface } })
-      .runnerRegistry.get(client.sessionId);
-    await waitUntil(() => runner.running && runner.isStreamingActive, "the turn runs and streams");
+    const { client, resident, runner } = await startResidentTurn();
+    await waitFor(() => runner.running && runner.isStreamingActive, "the turn runs and streams");
     fs.writeFileSync(path.join(runner.sessionDir, "note.txt"), "a note\n");
 
-    let openAttachments = (): void => {};
-    attachments.gate = new Promise<void>((resolve) => { openAttachments = resolve; });
-    const readsBefore = attachments.reads;
-    client.send({ type: "send_message", text: "and read this note", files: [{ path: "note.txt" }] });
-    await waitUntil(() => attachments.reads === readsBefore + 1, "the steer is reading its attachment");
+    const openAttachments = await sendHeldAttachment(client, "and read this note");
 
     runner.mergeHold = true;
-    attachments.gate = null;
     openAttachments();
-    await waitUntil(() => runner.queueLength === 1, "the message queued");
+    await waitFor(() => runner.queueLength === 1, "the message queued");
     expect(runner.messageQueue[0]?.files).toEqual([{ path: "note.txt" }]);
     expect(resident.stdinData.some((d) => d.includes("and read this note"))).toBe(false);
 

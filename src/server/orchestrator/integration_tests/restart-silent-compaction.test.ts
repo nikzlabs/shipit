@@ -1,52 +1,17 @@
 // docs/333-idle-compaction piece 4 — the worker keeps a silent compaction's class with its turn,
 // so a restarted orchestrator adopts the turn as the maintenance it is, missed-card check included.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { EventEmitter } from "node:events";
 import { SessionWorker } from "../../session/session-worker.js";
 import { ContainerSessionRunner } from "../container-session-runner.js";
 import { SessionManager } from "../sessions.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { UsageManager } from "../usage.js";
 import { DatabaseManager } from "../../shared/database.js";
-import type { SystemTurnDeps } from "../session-runner.js";
 import { MISSED_COMPACTION_NOTICE } from "../compact-before-turn.js";
 import { testDispatch } from "./dispatch-test-helpers.js";
-import type {
-  AgentProcess,
-  AgentProcessEvents,
-  AgentId,
-  AgentRunParams,
-  WorkerAgentStatus,
-} from "../../shared/types.js";
-
-class FakeWorkerAgent extends EventEmitter<AgentProcessEvents> implements AgentProcess {
-  readonly agentId: AgentId = "claude";
-  runCalled = false;
-  lastParams: AgentRunParams | null = null;
-  readonly isStreaming = false;
-  readonly messages: string[] = [];
-
-  run(params: AgentRunParams): void {
-    this.runCalled = true;
-    this.lastParams = params;
-  }
-  writeStdin(): void {}
-  sendUserMessage(text: string): void { this.messages.push(text); }
-  interrupt(): void {}
-  kill(): void {}
-  writeMcpConfig(): { mcpConfigPath?: string; runtimeEnv?: Record<string, string>; cleanup?: () => void } {
-    return {};
-  }
-}
-
-async function waitFor(fn: () => boolean, label: string, timeoutMs = 3000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fn()) return;
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  throw new Error(`waitFor(${label}) timed out after ${timeoutMs}ms`);
-}
+import { FakeWorkerAgent, restartTurnDeps } from "./container-test-helpers.js";
+import { waitFor } from "./test-helpers.js";
+import type { WorkerAgentStatus } from "../../shared/types.js";
 
 const SESSION = "idle-session";
 const LONG_AGO = "2026-10-01T08:00:00.000Z";
@@ -93,25 +58,12 @@ describe("Integration: a silent compaction across an orchestrator restart (docs/
       defaultAgentId: "claude",
       workerUrl,
     });
-    const deps: SystemTurnDeps = {
-      agentFactory: (agentId) => runner.createAgent(agentId),
-      autoCommit: async () => ({
-        commitHash: null, parentHash: null, conflictedFiles: [], rebaseInProgress: false, secretFindings: [], unreadable: null, hookFailure: null,
-      }),
-      scheduleAutoPush: () => {},
+    const usageManager = new UsageManager(dbManager);
+    runner.setSystemTurnDeps(restartTurnDeps(runner, { sessionManager, chatHistoryManager, usageManager }, {
       buildRunParams: async (_sessionId, _agentId, prompt, _route, opts) => ({
         prompt, cwd: "/workspace", ...(opts?.compact ? { compact: true } : {}),
       }),
-      listenerDeps: {
-        sessionManager,
-        chatHistoryManager,
-        usageManager: new UsageManager(dbManager),
-        sseBroadcast: () => {},
-        broadcastLog: () => {},
-        getSelectedModel: () => undefined,
-      },
-    };
-    runner.setSystemTurnDeps(deps);
+    }));
     runners.push(runner);
     return runner;
   }

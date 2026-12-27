@@ -107,14 +107,6 @@ describe("Integration: mid-turn reattach snapshot", () => {
     });
   }
 
-  async function drainAll(client: TestClient): Promise<AnyMsg[]> {
-    const msgs: AnyMsg[] = [];
-    try {
-      for (let i = 0; i < 40; i++) msgs.push(await client.receive(300));
-    } catch { /* drained */ }
-    return msgs;
-  }
-
   it("sends the whole running turn when a persist lands between the history read and the attach", async () => {
     const client = await startTurnWithOneGroup();
     const sessionId = client.sessionId;
@@ -130,7 +122,7 @@ describe("Integration: mid-turn reattach snapshot", () => {
     await settle();
 
     const back = await TestClient.connect(port, sessionId);
-    const replayed = await drainAll(back);
+    const replayed: AnyMsg[] = await back.drain({ quietMs: 300, maxMs: 12_000 });
 
     const snapshot = replayed.find((m) => m.type === "turn_snapshot");
     expect(snapshot).toBeDefined();
@@ -153,7 +145,7 @@ describe("Integration: mid-turn reattach snapshot", () => {
     await settle();
 
     const back = await TestClient.connect(port, sessionId);
-    const replayed = await drainAll(back);
+    const replayed: AnyMsg[] = await back.drain({ quietMs: 300, maxMs: 12_000 });
 
     const snapshot = replayed.find((m) => m.type === "turn_snapshot");
     expect(snapshot.messages.map((m: AnyMsg) => m.text)).toEqual(["GROUP-ONE", "TAIL-TEXT"]);
@@ -171,14 +163,14 @@ describe("Integration: mid-turn reattach snapshot", () => {
     });
     await settle();
     expect(
-      (await drainAll(client)).some((m) => m.type === "background_tasks"),
+      (await client.drain({ quietMs: 300 })).some((m) => m.type === "background_tasks"),
     ).toBe(true);
 
     client.close();
     await settle();
 
     const back = await TestClient.connect(port, sessionId);
-    const replayed = await drainAll(back);
+    const replayed = await back.drain({ quietMs: 300, maxMs: 12_000 });
 
     expect(replayed.filter((m) => m.type === "background_tasks")).toEqual([]);
     back.close();
@@ -193,7 +185,7 @@ describe("Integration: mid-turn reattach snapshot", () => {
     await settle();
 
     const back = await TestClient.connect(port, sessionId);
-    const replayed = await drainAll(back);
+    const replayed = await back.drain({ quietMs: 300, maxMs: 12_000 });
 
     expect(replayed.find((m) => m.type === "turn_snapshot")).toBeUndefined();
     back.close();

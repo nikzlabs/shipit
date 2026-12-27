@@ -92,19 +92,6 @@ describe("Integration: mid-session model switching across services (docs/252 pha
     }
   });
 
-  async function drainUntil(
-    client: TestClient,
-    predicate: (m: AnyMsg) => boolean,
-    maxMsgs = 30,
-    timeoutMs = 2000,
-  ): Promise<AnyMsg> {
-    for (let i = 0; i < maxMsgs; i++) {
-      const msg: AnyMsg = await client.receive(timeoutMs);
-      if (predicate(msg)) return msg;
-    }
-    return null;
-  }
-
   it("respawns on the newly picked SERVICE even though the model id is unchanged", async () => {
     const client = await TestClient.connect(port);
     await client.receive();
@@ -123,7 +110,7 @@ describe("Integration: mid-session model switching across services (docs/252 pha
       session_id: "cross-service-session",
       duration_ms: 100,
     });
-    await drainUntil(client, (m) => m.type === "session_status" && (m as AnyMsg).running === false);
+    await client.receiveUntil((m) => m.type === "session_status" && (m as AnyMsg).running === false);
     expect(claude1.killed).toBe(false);
 
     client.send({ type: "set_model", model: MODEL, serviceId: "vercel", billingMode: "key" });
@@ -158,7 +145,7 @@ describe("Integration: mid-session model switching across services (docs/252 pha
       session_id: "route-repin-session",
       duration_ms: 100,
     });
-    await drainUntil(client, (m) => m.type === "session_status" && (m as AnyMsg).running === false);
+    await client.receiveUntil((m) => m.type === "session_status" && (m as AnyMsg).running === false);
 
     const sessionId = sessionManager.list()[0]!.id;
     const afterTurnOne = sessionManager.get(sessionId);
@@ -166,7 +153,7 @@ describe("Integration: mid-session model switching across services (docs/252 pha
     expect(afterTurnOne?.providerRouteServiceId).toBeUndefined();
 
     client.send({ type: "set_model", model: MODEL, serviceId: "vercel", billingMode: "key" });
-    await drainUntil(client, (m) => m.type === "model_selection_changed");
+    await client.receiveType("model_selection_changed");
     expect(sessionManager.get(sessionId)?.serviceId).toBe("vercel");
 
     client.send({ type: "send_message", text: "Turn two" });
@@ -184,7 +171,7 @@ describe("Integration: mid-session model switching across services (docs/252 pha
     await client.receive();
 
     client.send({ type: "set_model", model: MODEL, serviceId: "vercel", billingMode: "key" });
-    const confirmation = await drainUntil(client, (m) => m.type === "model_selection_changed");
+    const confirmation: AnyMsg = await client.receiveType("model_selection_changed");
     expect(confirmation.selection).toEqual({
       serviceId: "vercel",
       billingMode: "key",
@@ -200,7 +187,7 @@ describe("Integration: mid-session model switching across services (docs/252 pha
     await client.receive();
 
     client.send({ type: "set_model", model: MODEL, serviceId: "openrouter", billingMode: "key" });
-    await drainUntil(client, (m) => m.type === "model_selection_changed");
+    await client.receiveType("model_selection_changed");
     const sessionId = sessionManager.list()[0]!.id;
 
     client.send({
@@ -209,8 +196,7 @@ describe("Integration: mid-session model switching across services (docs/252 pha
       serviceId: "anthropic",
       billingMode: "key",
     });
-    const refusal = await drainUntil(
-      client,
+    const refusal: AnyMsg = await client.receiveUntil(
       (m) => m.type === "model_selection_changed" && !!(m as AnyMsg).notice,
     );
     expect(refusal.notice).toContain("anthropic");
@@ -233,7 +219,7 @@ describe("Integration: mid-session model switching across services (docs/252 pha
     await client.receive();
 
     client.send({ type: "set_model", model: MODEL, serviceId: "openrouter", billingMode: "key" });
-    await drainUntil(client, (m) => m.type === "model_selection_changed");
+    await client.receiveType("model_selection_changed");
     const sessionId = sessionManager.list()[0]!.id;
     expect(sessionManager.get(sessionId)?.agentId).toBe("claude");
 
@@ -243,8 +229,7 @@ describe("Integration: mid-session model switching across services (docs/252 pha
       serviceId: "openai",
       billingMode: "key",
     });
-    await drainUntil(
-      client,
+    await client.receiveUntil(
       (m) => m.type === "model_selection_changed" && !!(m as AnyMsg).notice,
     );
 

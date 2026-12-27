@@ -2,7 +2,6 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { EventEmitter } from "node:events";
 import { buildApp } from "../index.js";
 import { SessionManager } from "../sessions.js";
 import { GitManager } from "../../shared/git.js";
@@ -14,60 +13,10 @@ import {
   createTestCredentialStore,
   createTestDatabaseManager,
 } from "./test-helpers.js";
-import { allocateDeadLoopbackPort } from "./container-test-helpers.js";
+import { allocateDeadLoopbackPort, createFakeDocker } from "./container-test-helpers.js";
 import { DatabaseManager } from "../../shared/database.js";
 import type { AuthManager } from "../agents/claude/auth-manager.js";
 import type { FastifyInstance } from "fastify";
-
-function createFakeDocker() {
-  let containerCounter = 0;
-  const containers = new Map<string, { id: string; started: boolean; labels: Record<string, string>; ip: string }>();
-  const eventEmitter = new EventEmitter();
-
-  return {
-    _containers: containers,
-    _eventEmitter: eventEmitter,
-
-    ping: async () => "OK",
-
-    createNetwork: async () => ({ id: "net-fake" }),
-
-    getNetwork: () => ({
-      inspect: async () => { throw new Error("not found"); },
-    }),
-
-    createContainer: async (opts: any) => {
-      containerCounter++;
-      const id = `fake-container-${containerCounter}`;
-      const ip = `127.0.0.${containerCounter + 2}`;
-      containers.set(id, { id, started: false, labels: opts.Labels ?? {}, ip });
-
-      return {
-        id,
-        start: async () => { containers.get(id)!.started = true; },
-        inspect: async () => ({
-          id,
-          NetworkSettings: {
-            Networks: { "shipit-test": { IPAddress: ip } },
-          },
-        }),
-        stop: async () => { if (containers.has(id)) containers.get(id)!.started = false; },
-        remove: async () => { containers.delete(id); },
-      };
-    },
-
-    getContainer: (id: string) => ({
-      stop: async () => { if (containers.has(id)) containers.get(id)!.started = false; },
-      remove: async () => { containers.delete(id); },
-    }),
-
-    listContainers: async () =>
-      [...containers.values()]
-        .map((c) => ({ Id: c.id, Labels: c.labels, State: c.started ? "running" : "exited" })),
-
-    getEvents: async () => eventEmitter,
-  };
-}
 
 // Container state lookup requires the sessionDir/workspace layout.
 async function createSession(
@@ -84,62 +33,62 @@ async function createSession(
   return { id, dir };
 }
 
+let tmpDir: string;
+let sessionsDir: string;
+let app: FastifyInstance;
+let port: number;
+let sessionManager: SessionManager;
+let containerManager: SessionContainerManager;
+let fakeDocker: ReturnType<typeof createFakeDocker>;
+let dbManager: DatabaseManager;
+
+beforeEach(async () => {
+  dbManager = createTestDatabaseManager();
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-container-lifecycle-"));
+  sessionsDir = path.join(tmpDir, "sessions");
+  fs.mkdirSync(sessionsDir, { recursive: true });
+
+  sessionManager = new SessionManager(dbManager);
+
+  fakeDocker = createFakeDocker();
+  containerManager = new SessionContainerManager({
+    docker: fakeDocker as any,
+    imageName: "shipit-session-worker:test",
+    networkName: "shipit-test",
+    workerPort: await allocateDeadLoopbackPort(),
+    skipHealthCheck: true,
+    stackName: "shipit-test",
+  });
+
+  app = await buildApp({
+    workspaceDir: tmpDir,
+    credentialsDir: tmpDir,
+    credentialStore: createTestCredentialStore(tmpDir),
+    createGitManager: (dir: string) => new GitManager(dir),
+    sessionManager,
+    authManager: new StubAuthManager() as unknown as AuthManager,
+    agentFactory: () => new FakeClaudeProcess() as any,
+    serveStatic: false,
+    sessionContainerManager: containerManager,
+  });
+
+  const address = await app.listen({ port: 0, host: "127.0.0.1" });
+  const match = /:(\d+)$/.exec(address);
+  port = match ? Number(match[1]) : 0;
+});
+
+afterEach(async () => {
+  await app.close();
+  dbManager.close();
+  await new Promise((r) => setTimeout(r, 50));
+  try {
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch {
+    // Ignore cleanup errors
+  }
+});
+
 describe("container lifecycle integration", () => {
-  let tmpDir: string;
-  let sessionsDir: string;
-  let app: FastifyInstance;
-  let port: number;
-  let sessionManager: SessionManager;
-  let containerManager: SessionContainerManager;
-  let fakeDocker: ReturnType<typeof createFakeDocker>;
-  let dbManager: DatabaseManager;
-
-  beforeEach(async () => {
-    dbManager = createTestDatabaseManager();
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-container-lifecycle-"));
-    sessionsDir = path.join(tmpDir, "sessions");
-    fs.mkdirSync(sessionsDir, { recursive: true });
-
-    sessionManager = new SessionManager(dbManager);
-
-    fakeDocker = createFakeDocker();
-    containerManager = new SessionContainerManager({
-      docker: fakeDocker as any,
-      imageName: "shipit-session-worker:test",
-      networkName: "shipit-test",
-      workerPort: await allocateDeadLoopbackPort(),
-      skipHealthCheck: true,
-      stackName: "shipit-test",
-    });
-
-    app = await buildApp({
-      workspaceDir: tmpDir,
-      credentialsDir: tmpDir,
-      credentialStore: createTestCredentialStore(tmpDir),
-      createGitManager: (dir: string) => new GitManager(dir),
-      sessionManager,
-      authManager: new StubAuthManager() as unknown as AuthManager,
-      agentFactory: () => new FakeClaudeProcess() as any,
-      serveStatic: false,
-      sessionContainerManager: containerManager,
-    });
-
-    const address = await app.listen({ port: 0, host: "127.0.0.1" });
-    const match = /:(\d+)$/.exec(address);
-    port = match ? Number(match[1]) : 0;
-  });
-
-  afterEach(async () => {
-    await app.close();
-    dbManager.close();
-    await new Promise((r) => setTimeout(r, 50));
-    try {
-      fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-    } catch {
-      // Ignore cleanup errors
-    }
-  });
-
   it("creates a Docker container when a session is activated", async () => {
     const { id: sessionId } = await createSession(sessionManager, sessionsDir, "Container Test");
 
@@ -287,61 +236,6 @@ describe("container lifecycle integration", () => {
 });
 
 describe("container reconnect on re-activation", () => {
-  let tmpDir: string;
-  let sessionsDir: string;
-  let app: FastifyInstance;
-  let port: number;
-  let sessionManager: SessionManager;
-  let containerManager: SessionContainerManager;
-  let fakeDocker: ReturnType<typeof createFakeDocker>;
-  let dbManager: DatabaseManager;
-
-  beforeEach(async () => {
-    dbManager = createTestDatabaseManager();
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-container-reconnect-"));
-    sessionsDir = path.join(tmpDir, "sessions");
-    fs.mkdirSync(sessionsDir, { recursive: true });
-
-    sessionManager = new SessionManager(dbManager);
-
-    fakeDocker = createFakeDocker();
-    containerManager = new SessionContainerManager({
-      docker: fakeDocker as any,
-      imageName: "shipit-session-worker:test",
-      networkName: "shipit-test",
-      workerPort: await allocateDeadLoopbackPort(),
-      skipHealthCheck: true,
-      stackName: "shipit-test",
-    });
-
-    app = await buildApp({
-      workspaceDir: tmpDir,
-      credentialsDir: tmpDir,
-      credentialStore: createTestCredentialStore(tmpDir),
-      createGitManager: (dir: string) => new GitManager(dir),
-      sessionManager,
-      authManager: new StubAuthManager() as unknown as AuthManager,
-      agentFactory: () => new FakeClaudeProcess() as any,
-      serveStatic: false,
-      sessionContainerManager: containerManager,
-    });
-
-    const address = await app.listen({ port: 0, host: "127.0.0.1" });
-    const match = /:(\d+)$/.exec(address);
-    port = match ? Number(match[1]) : 0;
-  });
-
-  afterEach(async () => {
-    await app.close();
-    dbManager.close();
-    await new Promise((r) => setTimeout(r, 50));
-    try {
-      fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-    } catch {
-      // Ignore cleanup errors
-    }
-  });
-
   it("reconnects to existing container after disconnect and reconnect", async () => {
     const { id: sessionId } = await createSession(sessionManager, sessionsDir, "Reconnect Test");
 

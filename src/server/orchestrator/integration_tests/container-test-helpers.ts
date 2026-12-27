@@ -2,24 +2,37 @@ import { EventEmitter } from "node:events";
 import http from "node:http";
 import net from "node:net";
 import type { AgentProcess, AgentProcessEvents, AgentId, AgentRunParams } from "../../shared/types.js";
+import type { ContainerSessionRunner } from "../container-session-runner.js";
+import type { SystemTurnDeps } from "../session-runner.js";
+import type { AgentListenerDeps } from "../ws-handlers/agent-listeners.js";
 
 export class FakeWorkerAgent extends EventEmitter<AgentProcessEvents> implements AgentProcess {
-  readonly agentId: AgentId = "claude";
+  readonly agentId: AgentId;
+  readonly isStreaming: boolean;
 
   runCalled = false;
   lastParams: AgentRunParams | null = null;
   killed = false;
   interrupted = false;
   stdinData: string[] = [];
+  /** User messages alone; `stdinData` also holds raw stdin writes. */
+  sentMessages: string[] = [];
 
-  readonly isStreaming = false;
+  constructor(opts: { agentId?: AgentId; isStreaming?: boolean } = {}) {
+    super();
+    this.agentId = opts.agentId ?? "claude";
+    this.isStreaming = opts.isStreaming ?? false;
+  }
 
   run(params: AgentRunParams): void {
     this.runCalled = true;
     this.lastParams = params;
   }
   writeStdin(data: string): void { this.stdinData.push(data); }
-  sendUserMessage(text: string): void { this.writeStdin(text); }
+  sendUserMessage(text: string): void {
+    this.sentMessages.push(text);
+    this.writeStdin(text);
+  }
   interrupt(): void { this.interrupted = true; }
   kill(): void { this.killed = true; }
   writeMcpConfig(): { mcpConfigPath?: string; runtimeEnv?: Record<string, string>; cleanup?: () => void } {
@@ -68,6 +81,108 @@ export class StubWatcher extends EventEmitter {
   simulateChanges(paths: string[]) {
     this.emit("changes", paths);
   }
+}
+
+export function createFakeDocker() {
+  let containerCounter = 0;
+  const containers = new Map<string, {
+    id: string; started: boolean; labels: Record<string, string>; ip: string;
+    hostConfig: Record<string, unknown>;
+  }>();
+  const eventEmitter = new EventEmitter();
+
+  return {
+    _containers: containers,
+    _eventEmitter: eventEmitter,
+
+    ping: async () => "OK",
+    createNetwork: async () => ({ id: "net-fake" }),
+    getNetwork: () => ({
+      inspect: async () => { throw new Error("not found"); },
+    }),
+
+    createContainer: async (opts: { Labels?: Record<string, string>; HostConfig?: Record<string, unknown> }) => {
+      containerCounter++;
+      const id = `fake-container-${containerCounter}`;
+      const ip = `127.0.0.${containerCounter + 2}`;
+      containers.set(id, {
+        id, started: false, labels: opts.Labels ?? {}, ip,
+        hostConfig: opts.HostConfig ?? {},
+      });
+
+      return {
+        id,
+        start: async () => { containers.get(id)!.started = true; },
+        inspect: async () => ({
+          id,
+          NetworkSettings: {
+            Networks: { "shipit-test": { IPAddress: ip } },
+          },
+        }),
+        stop: async () => { if (containers.has(id)) containers.get(id)!.started = false; },
+        remove: async () => { containers.delete(id); },
+      };
+    },
+
+    getContainer: (id: string) => ({
+      inspect: async () => {
+        const c = [...containers.values()].find((v) => v.id === id);
+        if (!c) throw new Error("not found");
+        return {
+          id,
+          NetworkSettings: {
+            Networks: { "shipit-test": { IPAddress: c.ip } },
+          },
+        };
+      },
+      stop: async () => { if (containers.has(id)) containers.get(id)!.started = false; },
+      remove: async () => { containers.delete(id); },
+    }),
+
+    // Preserve label filtering to distinguish standby and Compose cleanup.
+    listContainers: async (opts?: { filters?: { label?: string[] } }) => {
+      const wanted = opts?.filters?.label ?? [];
+      return [...containers.values()]
+        .filter((c) => wanted.every((f) => {
+          const eq = f.indexOf("=");
+          if (eq === -1) return f in c.labels;
+          return c.labels[f.slice(0, eq)] === f.slice(eq + 1);
+        }))
+        .map((c) => ({
+          Id: c.id,
+          Labels: c.labels,
+          State: c.started ? "running" : "exited",
+        }));
+    },
+
+    getEvents: async () => eventEmitter,
+  };
+}
+
+type RestartListenerDeps =
+  & Pick<AgentListenerDeps, "sessionManager" | "chatHistoryManager" | "usageManager">
+  & Partial<AgentListenerDeps>;
+
+export function restartTurnDeps(
+  runner: ContainerSessionRunner,
+  listenerDeps: RestartListenerDeps,
+  overrides: Partial<Omit<SystemTurnDeps, "listenerDeps">> = {},
+): SystemTurnDeps {
+  return {
+    agentFactory: (agentId) => runner.createAgent(agentId),
+    autoCommit: async () => ({
+      commitHash: null, parentHash: null, conflictedFiles: [], rebaseInProgress: false, secretFindings: [], unreadable: null, hookFailure: null,
+    }),
+    scheduleAutoPush: () => {},
+    buildRunParams: async (_sessionId, _agentId, prompt) => ({ prompt, cwd: "/workspace" }),
+    ...overrides,
+    listenerDeps: {
+      sseBroadcast: () => {},
+      broadcastLog: () => {},
+      getSelectedModel: () => undefined,
+      ...listenerDeps,
+    },
+  };
 }
 
 // Avoid port 9100 and bridge IPs: fixture recovery could kill real session workers.

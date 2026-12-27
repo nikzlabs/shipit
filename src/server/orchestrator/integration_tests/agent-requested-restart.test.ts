@@ -83,6 +83,14 @@ describe("agent-requested restart over real runners (docs/321)", () => {
     return { sessionManager, containerManager, agents, registry, prompts };
   }
 
+  async function startFirstTurn(text: string) {
+    const env = setup();
+    const first = env.registry.getOrCreate(SESSION, "/tmp/s1", "claude");
+    first.dispatch(testDispatch({ text }));
+    await waitForTurn(() => env.agents.length === 1, "first turn");
+    return { ...env, first };
+  }
+
   const endTurn = (agent: FakeAgent) => {
     agent.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
     agent.emit("done", 0);
@@ -124,10 +132,7 @@ describe("agent-requested restart over real runners (docs/321)", () => {
   });
 
   it("keeps a message sent during the restart and runs it before the follow-up turn (docs/329 req 2)", async () => {
-    const { sessionManager, containerManager, agents, registry, prompts } = setup();
-    const first = registry.getOrCreate(SESSION, "/tmp/s1", "claude");
-    first.dispatch(testDispatch({ text: "pin node 22 in .nvmrc" }));
-    await waitForTurn(() => agents.length === 1, "first turn");
+    const { sessionManager, containerManager, agents, registry, prompts, first } = await startFirstTurn("pin node 22 in .nvmrc");
     recordRestartRequest({ sessionManager, containerManager }, SESSION, NOTE);
     await waitForTurn(() => agents[0]!.run.mock.calls.length === 1, "first turn running");
 
@@ -155,10 +160,7 @@ describe("agent-requested restart over real runners (docs/321)", () => {
   });
 
   it("keeps a message that reached the old runner while no runner was registered", async () => {
-    const { sessionManager, containerManager, agents, registry, prompts } = setup();
-    const first = registry.getOrCreate(SESSION, "/tmp/s1", "claude");
-    first.dispatch(testDispatch({ text: "pin node 22 in .nvmrc" }));
-    await waitForTurn(() => agents.length === 1, "first turn");
+    const { sessionManager, containerManager, agents, registry, prompts, first } = await startFirstTurn("pin node 22 in .nvmrc");
     recordRestartRequest({ sessionManager, containerManager }, SESSION, NOTE);
     await waitForTurn(() => agents[0]!.run.mock.calls.length === 1, "first turn running");
 
@@ -183,10 +185,7 @@ describe("agent-requested restart over real runners (docs/321)", () => {
   });
 
   it("a restart requested while a queued message is waiting runs after that message's turn", async () => {
-    const { sessionManager, containerManager, agents, registry } = setup();
-    const first = registry.getOrCreate(SESSION, "/tmp/s1", "claude");
-    first.dispatch(testDispatch({ text: "pin node 22 in .nvmrc" }));
-    await waitForTurn(() => agents.length === 1, "first turn");
+    const { sessionManager, containerManager, agents, registry, first } = await startFirstTurn("pin node 22 in .nvmrc");
     recordRestartRequest({ sessionManager, containerManager }, SESSION, NOTE);
     first.dispatch(testDispatch({ text: "queued during the turn" }));
     expect(first.queueLength).toBe(1);
@@ -210,10 +209,7 @@ describe("agent-requested restart over real runners (docs/321)", () => {
 
   // docs/242-stale-session-container-indicator req 9 — the user's "Restart after turn".
   it("the user's scheduled restart runs after the turn, starts no follow-up turn, and keeps a message", async () => {
-    const { sessionManager, containerManager, agents, registry, prompts } = setup();
-    const first = registry.getOrCreate(SESSION, "/tmp/s1", "claude");
-    first.dispatch(testDispatch({ text: "a long task" }));
-    await waitForTurn(() => agents.length === 1, "first turn");
+    const { sessionManager, containerManager, agents, registry, prompts, first } = await startFirstTurn("a long task");
     await waitForTurn(() => agents[0]!.run.mock.calls.length === 1, "first turn running");
 
     expect(deferRestartToTurnEnd({ sessionManager, containerManager, runnerRegistry: registry }, SESSION)).toBe(true);
@@ -245,10 +241,7 @@ describe("agent-requested restart over real runners (docs/321)", () => {
   });
 
   it("a scheduled restart waits for a consult that outlives the turn, then runs at the next turn's end", async () => {
-    const { sessionManager, containerManager, agents, registry } = setup();
-    const first = registry.getOrCreate(SESSION, "/tmp/s1", "claude");
-    first.dispatch(testDispatch({ text: "start a review" }));
-    await waitForTurn(() => agents.length === 1, "first turn");
+    const { sessionManager, containerManager, agents, registry, first } = await startFirstTurn("start a review");
     await waitForTurn(() => agents[0]!.run.mock.calls.length === 1, "first turn running");
     expect(deferRestartToTurnEnd({ sessionManager, containerManager, runnerRegistry: registry }, SESSION)).toBe(true);
 

@@ -104,25 +104,30 @@ describe("Integration: a finished background subagent's card", () => {
     });
   }
 
-  async function storedResult(sessionId: string): Promise<ToolResultEntry | undefined> {
+  async function startTurn(text: string, agentSessionId: string) {
+    const client = await TestClient.connect(port);
+    await client.receive();
+
+    client.send({ type: "send_message", text });
+    await waitForClaude(() => lastClaude);
+    lastClaude.initSession(agentSessionId);
+    await client.receiveType("session_started");
+    return { client, sessionId: client.sessionId };
+  }
+
+  async function loadMessages(sessionId: string): Promise<ChatMessage[]> {
     const res = await fetch(`http://127.0.0.1:${port}/api/sessions/${sessionId}/history`);
-    const body = await res.json() as { messages: { toolResults?: ToolResultEntry[] }[] };
-    for (const msg of body.messages) {
-      const found = msg.toolResults?.find((r) => r.toolUseId === TOOL_ID);
-      if (found) return found;
-    }
-    return undefined;
+    return (await res.json() as { messages: ChatMessage[] }).messages;
+  }
+
+  async function storedResult(sessionId: string, toolId = TOOL_ID): Promise<ToolResultEntry | undefined> {
+    return (await loadMessages(sessionId))
+      .flatMap((m) => (m as { toolResults?: ToolResultEntry[] }).toolResults ?? [])
+      .find((r) => r.toolUseId === toolId);
   }
 
   it("retires mid-turn, and the retirement survives the next tool-result boundary", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-    const sessionId = client.sessionId;
-
-    client.send({ type: "send_message", text: "Look into the number seven" });
-    await waitForClaude(() => lastClaude);
-    lastClaude.initSession("bg-subagent-1");
-    await client.receiveType("session_started");
+    const { client, sessionId } = await startTurn("Look into the number seven", "bg-subagent-1");
 
     launchBackgroundSubagent();
     await settle();
@@ -166,14 +171,7 @@ describe("Integration: a finished background subagent's card", () => {
   });
 
   it("retires a card whose turn already finished, and it stays retired on reload", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-    const sessionId = client.sessionId;
-
-    client.send({ type: "send_message", text: "Look into the number seven" });
-    await waitForClaude(() => lastClaude);
-    lastClaude.initSession("bg-subagent-2");
-    await client.receiveType("session_started");
+    const { client, sessionId } = await startTurn("Look into the number seven", "bg-subagent-2");
 
     launchBackgroundSubagent();
     lastClaude.finish("bg-subagent-2");
@@ -193,14 +191,7 @@ describe("Integration: a finished background subagent's card", () => {
   });
 
   it("shows an OpenCode 2 background subagent as running until its report arrives (2.2.5 shapes)", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-    const sessionId = client.sessionId;
-
-    client.send({ type: "send_message", text: "Look into the number seven" });
-    await waitForClaude(() => lastClaude);
-    lastClaude.initSession("bg-oc2");
-    await client.receiveType("session_started");
+    const { client, sessionId } = await startTurn("Look into the number seven", "bg-oc2");
 
     const note = "The subagent is working in the background (sessionID: ses_child1). You will be notified automatically when it finishes.\nDO NOT sleep, poll for progress, ask the subagent for status, or duplicate this subagent's work.";
     lastClaude.emit("event", {
@@ -210,31 +201,20 @@ describe("Integration: a finished background subagent's card", () => {
     lastClaude.emit("event", { type: "user", message: { content: [{ type: "tool_result", tool_use_id: TOOL_ID, content: note }] } });
     await settle();
 
-    const messages = async () => {
-      const res = await fetch(`http://127.0.0.1:${port}/api/sessions/${sessionId}/history`);
-      return (await res.json() as { messages: ChatMessage[] }).messages;
-    };
-    expect(deriveSubagentRuns(await messages(), { turnRunning: true })[0]).toMatchObject({ status: "running", backgrounded: true });
+    expect(deriveSubagentRuns(await loadMessages(sessionId), { turnRunning: true })[0]).toMatchObject({ status: "running", backgrounded: true });
 
     lastClaude.emit("event", { type: "agent_self_wake", taskId: "ses_child1", toolUseId: TOOL_ID, status: "completed", summary: REPORT });
     lastClaude.finish("bg-oc2");
     await settle(250);
 
-    const [run] = deriveSubagentRuns(await messages(), { turnRunning: false });
+    const [run] = deriveSubagentRuns(await loadMessages(sessionId), { turnRunning: false });
     expect(run).toMatchObject({ status: "done", backgrounded: false });
     expect(parseSubagentReport((await storedResult(sessionId))!.content).text).toBe(REPORT);
     client.close();
   });
 
   it("keeps an OpenCode 2 subagent resumed in the background running until its second report, each report on its own card", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-    const sessionId = client.sessionId;
-
-    client.send({ type: "send_message", text: "Look into the number seven" });
-    await waitForClaude(() => lastClaude);
-    lastClaude.initSession("bg-oc2-resume");
-    await client.receiveType("session_started");
+    const { client, sessionId } = await startTurn("Look into the number seven", "bg-oc2-resume");
 
     const RESUME_ID = "prt_resume";
     const SECOND_REPORT = "## Follow-up\n\nSeven is also prime.";
@@ -246,42 +226,29 @@ describe("Integration: a finished background subagent's card", () => {
       });
       lastClaude.emit("event", { type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: note }] } });
     };
-    const messages = async () => {
-      const res = await fetch(`http://127.0.0.1:${port}/api/sessions/${sessionId}/history`);
-      return (await res.json() as { messages: ChatMessage[] }).messages;
-    };
-    const result = async (id: string) =>
-      (await messages()).flatMap((m) => (m as { toolResults?: ToolResultEntry[] }).toolResults ?? []).find((r) => r.toolUseId === id);
 
     launch(TOOL_ID, "Count the files");
     lastClaude.emit("event", { type: "agent_self_wake", taskId: "ses_child1", toolUseId: TOOL_ID, status: "completed", summary: REPORT });
     launch(RESUME_ID, "Count them again");
     await settle();
 
-    const runs = deriveSubagentRuns(await messages(), { turnRunning: true });
+    const runs = deriveSubagentRuns(await loadMessages(sessionId), { turnRunning: true });
     expect(runs.map((r) => r.status)).toEqual(["done", "running"]);
-    expect(parseSubagentReport((await result(TOOL_ID))!.content).text).toBe(REPORT);
-    expect(isBackgroundLaunchAck(parseSubagentReport((await result(RESUME_ID))!.content).text)).toBe(true);
+    expect(parseSubagentReport((await storedResult(sessionId))!.content).text).toBe(REPORT);
+    expect(isBackgroundLaunchAck(parseSubagentReport((await storedResult(sessionId, RESUME_ID))!.content).text)).toBe(true);
 
     lastClaude.emit("event", { type: "agent_self_wake", taskId: "ses_child1", toolUseId: RESUME_ID, status: "completed", summary: SECOND_REPORT });
     lastClaude.finish("bg-oc2-resume");
     await settle(250);
 
-    expect(deriveSubagentRuns(await messages(), { turnRunning: false }).map((r) => r.status)).toEqual(["done", "done"]);
-    expect(parseSubagentReport((await result(TOOL_ID))!.content).text).toBe(REPORT);
-    expect(parseSubagentReport((await result(RESUME_ID))!.content).text).toBe(SECOND_REPORT);
+    expect(deriveSubagentRuns(await loadMessages(sessionId), { turnRunning: false }).map((r) => r.status)).toEqual(["done", "done"]);
+    expect(parseSubagentReport((await storedResult(sessionId))!.content).text).toBe(REPORT);
+    expect(parseSubagentReport((await storedResult(sessionId, RESUME_ID))!.content).text).toBe(SECOND_REPORT);
     client.close();
   });
 
   it("marks a failed background subagent's result as an error", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-    const sessionId = client.sessionId;
-
-    client.send({ type: "send_message", text: "Look into the number seven" });
-    await waitForClaude(() => lastClaude);
-    lastClaude.initSession("bg-subagent-3");
-    await client.receiveType("session_started");
+    const { client, sessionId } = await startTurn("Look into the number seven", "bg-subagent-3");
 
     launchBackgroundSubagent();
     lastClaude.finish("bg-subagent-3");
@@ -303,14 +270,7 @@ describe("Integration: a finished background subagent's card", () => {
   });
 
   it("leaves a background Bash command's result untouched", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-    const sessionId = client.sessionId;
-
-    client.send({ type: "send_message", text: "Run the suite in the background" });
-    await waitForClaude(() => lastClaude);
-    lastClaude.initSession("bg-bash");
-    await client.receiveType("session_started");
+    const { client, sessionId } = await startTurn("Run the suite in the background", "bg-bash");
 
     lastClaude.emit("event", {
       type: "assistant",
@@ -337,9 +297,7 @@ describe("Integration: a finished background subagent's card", () => {
     });
     await settle();
 
-    const res = await fetch(`http://127.0.0.1:${port}/api/sessions/${sessionId}/history`);
-    const body = await res.json() as { messages: { toolResults?: ToolResultEntry[] }[] };
-    const bash = body.messages.flatMap((m) => m.toolResults ?? []).find((r) => r.toolUseId === "bash-1");
+    const bash = await storedResult(sessionId, "bash-1");
     expect(bash!.content).toBe("Command running in background");
     client.close();
   });

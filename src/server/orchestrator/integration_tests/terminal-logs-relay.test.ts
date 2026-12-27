@@ -147,13 +147,7 @@ describe("Integration: Terminal/logs relay", () => {
     expect(exitRec!.text).toBe("Agent process exited with code 0");
 
     // Allow post-turn work to finish before removing the workspace.
-    try {
-      for (let i = 0; i < 5; i++) {
-        await client.receive(300);
-      }
-    } catch {
-      // timeout expected when no more messages
-    }
+    await client.drain({ quietMs: 300 });
 
     client.close();
   });
@@ -173,12 +167,7 @@ describe("Integration: Terminal/logs relay", () => {
 
     const client2 = await TestClient.connect(port, client1.sessionId);
 
-    const allMsgs: WsServerMessage[] = [];
-    try {
-      for (let i = 0; i < 15; i++) {
-        allMsgs.push(await client2.receive(500));
-      }
-    } catch { /* timeout expected */ }
+    const allMsgs = await client2.drain({ quietMs: 500 });
 
     const records = agentRecords(allMsgs);
     expect(records.find((r) => r.text === "Agent process started")).toBeDefined();
@@ -203,12 +192,7 @@ describe("Integration: Terminal/logs relay", () => {
     const clientB = await TestClient.connect(port);
     expect(clientB.sessionId).not.toBe(clientA.sessionId);
 
-    const initialMsgs: WsServerMessage[] = [];
-    try {
-      for (let i = 0; i < 6; i++) {
-        initialMsgs.push(await clientB.receive(300));
-      }
-    } catch { /* timeout expected */ }
+    const initialMsgs = await clientB.drain({ quietMs: 300 });
 
     const leaked = agentRecords(initialMsgs).filter(
       (r) => r.text === "Agent process started" || r.text === "Session A debug output",
@@ -233,14 +217,7 @@ describe("Integration: Terminal/logs relay", () => {
 
     const client2 = await TestClient.connect(port, client1.sessionId);
 
-    const msgs: WsServerMessage[] = [];
-    try {
-      for (let i = 0; i < 5; i++) {
-        msgs.push(await client2.receive(200));
-      }
-    } catch {
-      // Timeout — expected
-    }
+    const msgs = await client2.drain();
     expect(agentRecords(msgs)).toHaveLength(0);
 
     client1.close();
@@ -303,14 +280,7 @@ describe("Integration: Terminal/logs relay", () => {
 
     const client2 = await TestClient.connect(port, client1.sessionId);
 
-    const messages: WsServerMessage[] = [];
-    try {
-      for (let i = 0; i < 10; i++) {
-        messages.push(await client2.receive(500));
-      }
-    } catch {
-      // Timeout — we've collected what's available
-    }
+    const messages = await client2.drain({ quietMs: 500 });
     const previewRec = agentRecords(messages).find((r) => r.source === "preview");
     expect(previewRec).toBeDefined();
     expect(previewRec!.text).toContain("Runtime error in preview");
