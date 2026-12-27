@@ -50,13 +50,14 @@ saved state.
 
 ## The answer after a reload
 
-ShipIt suppresses the CLI's own result for a question or a plan, because the CLI answers
-it by itself, so the card's saved row holds no answer. The answer is the user's next
+ShipIt suppresses the CLI's own result for a question, and for a plan in a streaming or
+Code Mode turn, because the CLI answers it by itself, so the card's saved row holds no
+answer. The answer is the user's next
 message, and its `clientRequestId` names the card (`answer:<toolUseId>:<id>`).
 That id already goes with the message through the queue, a steer, the echo and the
 saved row. `withQuestionAnswers` (`src/client/utils/question-answers.ts`) reads it and
 gives the card the answer as its result, on every device. An answer taken back from the
-queue, or left out by a rewind or fork, has no row, so the card waits again. A plan card
+queue, or left out by a rewind or fork, has no row, so the card waits again after a reload. A plan card
 reads the fixed accept text as "accepted" and any other answer as feedback.
 
 ## Key files

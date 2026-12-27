@@ -7,7 +7,7 @@ import type { ChatMessage } from "./types.js";
  * turn, where docs/303 req 30 already holds the status card above it, so it is
  * not one of these.
  */
-const ANSWER_TOOLS = new Set(["AskUserQuestion", "ExitPlanMode"]);
+export const ANSWER_TOOLS = new Set(["AskUserQuestion", "ExitPlanMode"]);
 
 function isAnswerTool(name: string, input: Record<string, unknown>): boolean {
   if (!ANSWER_TOOLS.has(name)) return false;
