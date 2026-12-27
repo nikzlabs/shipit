@@ -1103,8 +1103,8 @@ whether or not it is the pending one, and `answerCardElements` is what finds
 them all. That is the load-bearing decision, and it is not decoration. React can
 only move a node between parents by unmounting it, and `AskUserQuestion` keeps
 the user's selections and their typed "Other" answer in component *state*: an
-interrupted question never receives a tool result, so that state is the only
-record there is of the answer. Give the pending card a container that appears
+interrupted question gets no tool result while the page is open, so that state is the
+only record the page has of the answer. Give the pending card a container that appears
 when it is pending and disappears when it is not, and answering the question
 destroys the answer — `compact-conversation.test.tsx`'s "does not discard an
 answer typed into a question when its turn collapses" is the standing contract

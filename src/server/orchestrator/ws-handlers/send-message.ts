@@ -12,7 +12,7 @@ import { pinIssueSeededSession } from "../services/issue-seeded-session.js";
 import { markIssueStartedFromSeed } from "../issue-lifecycle.js";
 import { attachSeededIssue } from "../services/issue-sessions.js";
 import { recordSteeredMessage, persistTurnInProgress } from "./agent-listeners.js";
-import { persistCardTransition } from "../chat-card-persistence.js";
+import { finalizeTurnRows, persistCardTransition } from "../chat-card-persistence.js";
 import type { SessionRunnerInterface } from "../session-runner.js";
 import { decideCompactBeforeTurn, runCompactionAhead, runAgentWithMessage } from "./agent-execution.js";
 import { resolveRunner } from "./resolve-runner.js";
@@ -29,6 +29,7 @@ import { imageHash, imageUrl } from "../transcript-projection.js";
 import { acquireTurnClaimGate } from "./turn-claim-gate.js";
 import { takeOfferedActions } from "../services/session-status.js";
 import { nextSendOrder } from "../queue-identity.js";
+import { answerQuestionRow } from "../question-answer.js";
 import { returnLateEntry, sentBeforeStop } from "../queue-return.js";
 
 type FullCtx = ConnectionCtx & RunnerCtx & AppCtx;
@@ -634,6 +635,13 @@ export async function handleAnswerQuestion(ctx: FullCtx, msg: WsAnswerQuestion):
     sendOrder,
   });
 
+  const recordAnswer = (): void => {
+    if (!answeredSessionId) return;
+    // The turn that asked can still save its rows again from these groups.
+    for (const group of runnerEarly?.chatMessageGroups ?? []) answerQuestionRow(group, msg.toolUseId, answerText);
+    ctx.chatHistoryManager.recordQuestionAnswer(answeredSessionId, msg.toolUseId, answerText);
+  };
+
   // docs/329-user-steers-every-turn — an answer is a message from the user. A hold keeps it,
   // and a turn that did not ask takes it; neither is a stale process for the cleanup below to
   // end. Dispatched, not awaited as a send is: this handler claims the runner with no gate
@@ -642,6 +650,7 @@ export async function handleAnswerQuestion(ctx: FullCtx, msg: WsAnswerQuestion):
   const held = runnerEarly?.mergeHold || runnerEarly?.turnCommitPending || runnerEarly?.sessionHold;
   const otherTurnRuns = runnerEarly?.running === true && !runnerEarly.awaitingUserAnswer;
   if (runnerEarly && (held || otherTurnRuns)) {
+    recordAnswer();
     runnerEarly.dispatch(
       answerDispatch(runnerEarly),
       runnerEarly.running && runnerEarly.awaitingUserAnswer ? { whenBusy: "queue" } : undefined,
@@ -662,6 +671,10 @@ export async function handleAnswerQuestion(ctx: FullCtx, msg: WsAnswerQuestion):
       (runnerEarly?.isStreamingActive ?? false);
     if (!persistentStreaming) {
       staleAgent.kill();
+      if (runnerEarly?.running && answeredSessionId) {
+        // The answer's turn resets the accumulators, and with them an unsaved question.
+        finalizeTurnRows(ctx.chatHistoryManager, runnerEarly, answeredSessionId, { skipEmpty: true });
+      }
       if (runnerEarly?.getAgent() === staleAgent) {
         runnerEarly.setAgent(null);
         runnerEarly.isStreamingActive = false;
@@ -672,11 +685,13 @@ export async function handleAnswerQuestion(ctx: FullCtx, msg: WsAnswerQuestion):
 
   // The turn that asked has not ended yet, and its process stays: the answer is the next turn.
   if (runnerEarly?.running) {
+    recordAnswer();
     runnerEarly.dispatch(answerDispatch(runnerEarly), { whenBusy: "queue" });
     return;
   }
 
   if (!ensureActiveAgentAuthenticated(ctx)) return;
+  recordAnswer();
 
   {
     const answerActiveId = ctx.getActiveAppSessionId();

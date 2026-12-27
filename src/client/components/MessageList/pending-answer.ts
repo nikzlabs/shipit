@@ -63,7 +63,7 @@ function isCardRow(msg: ChatMessage): boolean {
  * that the pending one can be moved to the end of the conversation and back
  * without ever changing its DOM parent. `AskUserQuestion` keeps the user's
  * selections and their typed "Other" answer in component state, and an
- * interrupted question never receives a tool result to rebuild them from, so a
+ * open page gets no tool result for a question to rebuild them from, so a
  * remount would silently discard an answer the user had already given.
  */
 export function answerCardElements(

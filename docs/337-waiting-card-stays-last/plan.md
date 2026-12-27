@@ -48,8 +48,19 @@ at once, and docs/303 req 32 keeps the row pending until each has an answer. The
 the transcript order and the tool results, so it holds after a reload with no
 saved state.
 
+## The saved answer
+
+ShipIt suppresses the CLI's own result for a question, because the CLI answers it by
+itself. The user's answer goes to the agent as a new user message. So that an answered
+card is also answered after a reload or a session switch, `handleAnswerQuestion` puts
+the answer text on the question's saved row as its tool result
+(`question-answer.ts`). A rewind or fork that drops the answer's user row drops that
+result too, so the question waits again. A live view gets no such result: there the
+card keeps the answer in component state.
+
 ## Key files
 
+- `src/server/orchestrator/question-answer.ts` — the answer on the question's row
 - `src/server/orchestrator/dispatched-turn.ts`, `turn-executor.ts` — the marker on the row and the echo
 - `src/server/orchestrator/chat-history.ts`, `src/server/shared/database.ts` — the saved field
 - `src/client/components/MessageList/pending-answer.ts` — the pin scan

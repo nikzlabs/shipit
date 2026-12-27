@@ -4,6 +4,7 @@ import type { SubagentEvent, ToolResultEntry } from "./session-runner.js";
 import type { IssueWriteCard, IssueRefCard, IssueRuleProposalCard, CompactionCard, ChildMergedCard, SelfMergeWatchCard, TimerCard, SessionReportCard, SubAgentConsultCard, AiReviewCard, ActionChecklistCard, RepoSessionProposalCard, SessionMessageProposalCard, PresentInlineCard, BranchAutoResetCard, BranchSyncedCard, SessionRenamedCard, SessionSettingsChangeCard, SettingsProposalCard, ScheduleProposalCard, ScheduleNotesAccessCard, NonTurnFailureCard, SshHostKeyCard, SessionMessageOrigin, PermissionUnanswered } from "../shared/types.js";
 import type { ReleaseStatusSummary } from "../shared/types/release-types.js";
 import type { AgentInterfaceProvenance } from "../shared/agent-interface-sdk/protocol.js";
+import { answerQuestionRow } from "./question-answer.js";
 import { retireBackgroundSubagentResult } from "./subagent-completion.js";
 import type {
   BackgroundSubagentCompletion,
@@ -881,6 +882,21 @@ export class ChatHistoryManager {
         return true;
       }
       return false;
+    })();
+  }
+
+  /** Without it, a question card loses its answer on a reload. */
+  recordQuestionAnswer(sessionId: string, toolUseId: string, answer: string): void {
+    this.db.transaction(() => {
+      const rows = this.db.prepare(
+        "SELECT * FROM messages WHERE session_id = ? AND tool_use LIKE ? ESCAPE '\\' ORDER BY id DESC",
+      ).all(sessionId, `%${likeEscape(JSON.stringify(toolUseId))}%`) as MessageRow[];
+      for (const row of rows) {
+        const msg = this.fromRow(row);
+        if (!answerQuestionRow(msg, toolUseId, answer)) continue;
+        this.stmtUpdate.run({ ...this.toRow(sessionId, msg), id: row.id });
+        return;
+      }
     })();
   }
 

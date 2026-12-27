@@ -22,6 +22,7 @@ import {
 import { DatabaseManager } from "../../shared/database.js";
 import { ProviderAccountManager } from "../provider-account-manager.js";
 import type { CredentialStore } from "../credential-store.js";
+import type { PersistedMessage } from "../chat-history.js";
 import { buildAccountFailoverNote } from "../account-failover-note.js";
 
 // The turn asks, so the answer that follows is the answer to it. Its process outlives the
@@ -148,6 +149,36 @@ describe("Integration: AskUserQuestion / answer_question flow", () => {
     expect(lastClaude.lastPrompt).toBe("PostgreSQL");
     expect(lastClaude.lastSessionId).toBe("existing-sess");
 
+    client.close();
+  });
+
+  /** What a reload shows on the question card: its result in the saved history. */
+  async function savedAnswer(sessionId: string, toolUseId: string): Promise<string | undefined> {
+    const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/history` });
+    const { messages } = res.json() as { messages: PersistedMessage[] };
+    return messages.flatMap((m) => m.toolResults ?? []).find((r) => r.toolUseId === toolUseId)?.content;
+  }
+
+  it.each(["still ending", "over"])("keeps the answer on the question card in saved history when the turn that asked is %s", async (state) => {
+    const { sessionId } = await createTestSession(sessionManager, tmpDir, "Answer-history");
+    const client = await TestClient.connect(port, sessionId);
+    await client.receive();
+
+    client.send({ type: "send_message", text: "Ask me something", sessionId });
+    const firstClaude = await waitForClaude(() => lastClaude);
+    await askQuestion(firstClaude, "tool-saved");
+    if (state === "over") {
+      firstClaude.finish(sessionId);
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    expect(await savedAnswer(sessionId, "tool-saved")).toBeUndefined();
+
+    client.send({ type: "answer_question", toolUseId: "tool-saved", answers: { "0": "Redis" }, text: "Redis" });
+    const second = await waitForClaude(() => lastClaude, firstClaude);
+    second.finish(sessionId);
+    await new Promise((r) => setTimeout(r, 200));
+
+    expect(await savedAnswer(sessionId, "tool-saved")).toBe("Redis");
     client.close();
   });
 
