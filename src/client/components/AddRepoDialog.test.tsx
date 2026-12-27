@@ -1,10 +1,8 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
-import { act, render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AddRepoDialog } from "./AddRepoDialog.js";
 import type { RepoInfo } from "../../server/shared/types.js";
-
-afterEach(cleanup);
 
 const defaultProps = {
   open: true,

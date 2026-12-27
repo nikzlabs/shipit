@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { act, render, cleanup, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -29,6 +30,14 @@ function makeIssue(over: Partial<TrackerIssue> & { id: string }): TrackerIssue {
   };
 }
 
+function renderPanel(onStartSession: ComponentProps<typeof IssuesPanel>["onStartSession"] = () => {}) {
+  return render(
+    <MemoryRouter>
+      <IssuesPanel onStartSession={onStartSession} onOpenDoc={() => {}} onConnect={() => {}} onOpenSession={() => {}} />
+    </MemoryRouter>,
+  );
+}
+
 afterEach(() => {
   cleanup();
   useIssuesStore.getState().reset();
@@ -37,13 +46,7 @@ afterEach(() => {
 
 describe("IssuesPanel", () => {
   it("renders with an empty store without an infinite render loop", () => {
-    expect(() =>
-      render(
-        <MemoryRouter>
-          <IssuesPanel onStartSession={() => {}} onOpenDoc={() => {}} onConnect={() => {}} onOpenSession={() => {}} />
-        </MemoryRouter>,
-      ),
-    ).not.toThrow();
+    expect(() => renderPanel()).not.toThrow();
   });
 
   it("renders when the active tracker has no issues entry yet", () => {
@@ -52,13 +55,7 @@ describe("IssuesPanel", () => {
       activeTracker: "linear",
       infoByTracker: { linear: { id: "linear", kind: "linear" as const, label: "Linear", configured: true } },
     });
-    expect(() =>
-      render(
-        <MemoryRouter>
-          <IssuesPanel onStartSession={() => {}} onOpenDoc={() => {}} onConnect={() => {}} onOpenSession={() => {}} />
-        </MemoryRouter>,
-      ),
-    ).not.toThrow();
+    expect(() => renderPanel()).not.toThrow();
   });
 
   it("renders without a loop when filters are active", () => {
@@ -72,13 +69,7 @@ describe("IssuesPanel", () => {
     });
     useIssuesStore.getState().togglePriority("urgent");
     useIssuesStore.getState().setQuery("bug");
-    expect(() =>
-      render(
-        <MemoryRouter>
-          <IssuesPanel onStartSession={() => {}} onOpenDoc={() => {}} onConnect={() => {}} onOpenSession={() => {}} />
-        </MemoryRouter>,
-      ),
-    ).not.toThrow();
+    expect(() => renderPanel()).not.toThrow();
   });
 });
 
@@ -96,11 +87,7 @@ describe("IssuesPanel repo picker (docs/236)", () => {
       issuesByTracker: { linear: [makeIssue({ id: "SHI-1", title: "Auth bug" })] },
     });
     const onStartSession = vi.fn();
-    render(
-      <MemoryRouter>
-        <IssuesPanel onStartSession={onStartSession} onOpenDoc={() => {}} onConnect={() => {}} onOpenSession={() => {}} />
-      </MemoryRouter>,
-    );
+    renderPanel(onStartSession);
     return onStartSession;
   }
 
@@ -170,11 +157,7 @@ describe("IssuesPanel repo switch (planning#327)", () => {
       selected: { tracker: "linear:SHI", id: "SHI-1", identifier: "SHI-1", title: "Auth bug" },
       detail: makeIssue({ id: "SHI-1", title: "Auth bug" }),
     });
-    render(
-      <MemoryRouter>
-        <IssuesPanel onStartSession={() => {}} onOpenDoc={() => {}} onConnect={() => {}} onOpenSession={() => {}} />
-      </MemoryRouter>,
-    );
+    renderPanel();
     expect(screen.getByTitle("Back to issues")).toBeInTheDocument();
   }
 
@@ -213,11 +196,6 @@ describe("IssuesPanel repo switch (planning#327)", () => {
 });
 
 describe("issues-store filter pruning", () => {
-  afterEach(() => {
-    useIssuesStore.getState().reset();
-    useIssuesStore.setState({ trackers: [], activeTracker: "linear", infoByTracker: {} });
-  });
-
   it("prunes stale statuses/assignees on tracker switch but keeps query, priorities and Unassigned", () => {
     useIssuesStore.setState({
       activeTracker: "linear",
@@ -247,8 +225,6 @@ describe("issues-store filter pruning", () => {
 describe("issues filter persistence (docs/173)", () => {
   afterEach(() => {
     localStorage.removeItem(ISSUE_FILTERS_KEY);
-    useIssuesStore.getState().reset();
-    useIssuesStore.setState({ trackers: [], activeTracker: "linear", infoByTracker: {} });
   });
 
   it("round-trips filters through localStorage, restoring Sets", () => {

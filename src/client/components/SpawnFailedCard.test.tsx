@@ -25,29 +25,15 @@ describe("SpawnFailedCard", () => {
     expect(screen.getByTestId("spawn-failed-status")).toHaveTextContent("429");
   });
 
-  it("renders the per-turn headline when reason is quota_per_turn", () => {
-    render(<SpawnFailedCard {...BASE_PROPS} reason="quota_per_turn" />);
-    expect(screen.getByTestId("spawn-failed-headline")).toHaveTextContent(/per-turn/i);
-  });
-
-  it("renders the per-session headline when reason is quota_per_parent", () => {
-    render(<SpawnFailedCard {...BASE_PROPS} reason="quota_per_parent" />);
-    expect(screen.getByTestId("spawn-failed-headline")).toHaveTextContent(/per-session/i);
-  });
-
-  it("renders the rejected-request headline when reason is invalid_request", () => {
-    render(<SpawnFailedCard {...BASE_PROPS} reason="invalid_request" />);
-    expect(screen.getByTestId("spawn-failed-headline")).toHaveTextContent(/rejected/i);
-  });
-
-  it("renders the parent-unavailable headline when reason is parent_missing", () => {
-    render(<SpawnFailedCard {...BASE_PROPS} reason="parent_missing" />);
-    expect(screen.getByTestId("spawn-failed-headline")).toHaveTextContent(/parent session unavailable/i);
-  });
-
-  it("falls back to the generic headline when reason is the catch-all error bucket", () => {
-    render(<SpawnFailedCard {...BASE_PROPS} reason="error" />);
-    expect(screen.getByTestId("spawn-failed-headline")).toHaveTextContent(/spawn failed/i);
+  it.each([
+    ["renders the per-turn headline when reason is quota_per_turn", "quota_per_turn", /per-turn/i],
+    ["renders the per-session headline when reason is quota_per_parent", "quota_per_parent", /per-session/i],
+    ["renders the rejected-request headline when reason is invalid_request", "invalid_request", /rejected/i],
+    ["renders the parent-unavailable headline when reason is parent_missing", "parent_missing", /parent session unavailable/i],
+    ["falls back to the generic headline when reason is the catch-all error bucket", "error", /spawn failed/i],
+  ] as const)("%s", (_name, reason, headline) => {
+    render(<SpawnFailedCard {...BASE_PROPS} reason={reason} />);
+    expect(screen.getByTestId("spawn-failed-headline")).toHaveTextContent(headline);
   });
 
   it("falls back to 'Spawned session' when no title is supplied", () => {

@@ -2,8 +2,9 @@ import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { ToolUseItem, formatToolDuration, formatToolCallTime } from "./message-tools.js";
 import { useSessionStore } from "../stores/session-store.js";
-import type { ToolUseBlock } from "./MessageList.js";
+import type { ToolResultBlock, ToolUseBlock } from "./MessageList.js";
 import { highlightCode } from "../syntax-highlight.js";
+import { asRendered } from "./highlight.testing.js";
 
 afterEach(() => {
   cleanup();
@@ -13,22 +14,21 @@ function tool(name: string, input: Record<string, unknown>): ToolUseBlock {
   return { id: "t1", name, input } as ToolUseBlock;
 }
 
+function renderTool(block: ToolUseBlock, result?: ToolResultBlock) {
+  return render(
+    <ToolUseItem tool={block} result={result} isLast={false} isStreaming={false} isQuestionDisabled />,
+  );
+}
+
 describe("ToolUseItem apply_patch", () => {
   it("renders a diff block per changed file with line stats and kind verbs", () => {
-    render(
-      <ToolUseItem
-        tool={tool("apply_patch", {
-          files: ["/workspace/src/game/Game.js", "/workspace/src/new.js"],
-          changes: [
-            { path: "/workspace/src/game/Game.js", kind: "update", diff: "@@ -1 +1 @@\n-a\n+b" },
-            { path: "/workspace/src/new.js", kind: "add", diff: "+x\n+y" },
-          ],
-        })}
-        isLast={false}
-        isStreaming={false}
-        isQuestionDisabled
-      />,
-    );
+    renderTool(tool("apply_patch", {
+      files: ["/workspace/src/game/Game.js", "/workspace/src/new.js"],
+      changes: [
+        { path: "/workspace/src/game/Game.js", kind: "update", diff: "@@ -1 +1 @@\n-a\n+b" },
+        { path: "/workspace/src/new.js", kind: "add", diff: "+x\n+y" },
+      ],
+    }));
 
     expect(screen.getByText("src/game/Game.js")).toBeInTheDocument();
     expect(screen.getByText("src/new.js")).toBeInTheDocument();
@@ -44,16 +44,9 @@ describe("ToolUseItem apply_patch", () => {
   });
 
   it("opens the full diff on click", () => {
-    render(
-      <ToolUseItem
-        tool={tool("apply_patch", {
-          changes: [{ path: "/workspace/a.ts", kind: "update", diff: "@@ -1 +1 @@\n-old\n+new" }],
-        })}
-        isLast={false}
-        isStreaming={false}
-        isQuestionDisabled
-      />,
-    );
+    renderTool(tool("apply_patch", {
+      changes: [{ path: "/workspace/a.ts", kind: "update", diff: "@@ -1 +1 @@\n-old\n+new" }],
+    }));
     fireEvent.click(screen.getByLabelText("Show diff"));
     expect(screen.getByText("+new")).toBeInTheDocument();
     expect(screen.getByText("-old")).toBeInTheDocument();
@@ -62,14 +55,7 @@ describe("ToolUseItem apply_patch", () => {
 
 describe("ToolUseItem inline tool icon", () => {
   it("renders the tool as a glyph + short verb, plus its argument", () => {
-    render(
-      <ToolUseItem
-        tool={tool("Read", { file_path: "/workspace/src/foo.ts" })}
-        isLast={false}
-        isStreaming={false}
-        isQuestionDisabled
-      />,
-    );
+    renderTool(tool("Read", { file_path: "/workspace/src/foo.ts" }));
 
     expect(screen.getByText("Read")).toBeInTheDocument();
 
@@ -77,48 +63,27 @@ describe("ToolUseItem inline tool icon", () => {
   });
 
   it("shows no icon for shell/Bash — just the command, flush", () => {
-    render(
-      <ToolUseItem
-        tool={tool("shell", { command: "ls -la" })}
-        isLast={false}
-        isStreaming={false}
-        isQuestionDisabled
-      />,
-    );
+    renderTool(tool("shell", { command: "ls -la" }));
 
     expect(screen.queryByText("shell")).toBeNull();
     expect(screen.getByText("ls -la")).toBeInTheDocument();
   });
 
   it("labels Code Mode's `execute` as Code with its code's first line (docs/341-code-mode-setting req 3)", () => {
-    render(
-      <ToolUseItem
-        tool={tool("execute", { code: "\n  const r = await tools.probe.snap({});\nreturn r;" })}
-        isLast={false}
-        isStreaming={false}
-        isQuestionDisabled
-      />,
-    );
+    renderTool(tool("execute", { code: "\n  const r = await tools.probe.snap({});\nreturn r;" }));
     expect(screen.getByText("Code")).toBeInTheDocument();
     expect(screen.getByText("const r = await tools.probe.snap({});")).toBeInTheDocument();
   });
 
   it("falls back to text for tools without a mapped icon", () => {
-    render(
-      <ToolUseItem
-        tool={tool("SomeUnknownTool", {})}
-        isLast={false}
-        isStreaming={false}
-        isQuestionDisabled
-      />,
-    );
+    renderTool(tool("SomeUnknownTool", {}));
     expect(screen.getByText("SomeUnknownTool")).toBeInTheDocument();
   });
 });
 
 describe("ToolUseItem with malformed or structured input", () => {
   function line(name: string, input: Record<string, unknown>) {
-    return render(<ToolUseItem tool={tool(name, input)} isLast={false} isStreaming={false} isQuestionDisabled />);
+    return renderTool(tool(name, input));
   }
 
   it.each(["command", "query", "pattern", "url"])("shows an object in `%s` as JSON", (key) => {
@@ -155,19 +120,11 @@ describe("ToolUseItem with malformed or structured input", () => {
 
 describe("ToolUseItem output modal input", () => {
   it("shows the agent's input fields, not just the output", () => {
-    render(
-      <ToolUseItem
-        tool={tool("Read", {
-          file_path: "/workspace/src/foo.ts",
-          offset: 10,
-          limit: 50,
-        })}
-        result={{ toolUseId: "t1", content: "file content here" }}
-        isLast={false}
-        isStreaming={false}
-        isQuestionDisabled
-      />,
-    );
+    renderTool(tool("Read", {
+      file_path: "/workspace/src/foo.ts",
+      offset: 10,
+      limit: 50,
+    }), { toolUseId: "t1", content: "file content here" });
 
     fireEvent.click(screen.getByLabelText("Show output"));
 
@@ -184,29 +141,13 @@ describe("ToolUseItem output modal input", () => {
   });
 
   it("shows the derived tool duration next to Output when present (docs/185)", () => {
-    render(
-      <ToolUseItem
-        tool={tool("Bash", { command: "ls" })}
-        result={{ toolUseId: "t1", content: "out", durationMs: 1234 }}
-        isLast={false}
-        isStreaming={false}
-        isQuestionDisabled
-      />,
-    );
+    renderTool(tool("Bash", { command: "ls" }), { toolUseId: "t1", content: "out", durationMs: 1234 });
     fireEvent.click(screen.getByLabelText("Show output"));
     expect(screen.getByText("1.2 s")).toBeInTheDocument();
   });
 
   it("omits the duration when the result has none", () => {
-    render(
-      <ToolUseItem
-        tool={tool("Bash", { command: "ls" })}
-        result={{ toolUseId: "t1", content: "out" }}
-        isLast={false}
-        isStreaming={false}
-        isQuestionDisabled
-      />,
-    );
+    renderTool(tool("Bash", { command: "ls" }), { toolUseId: "t1", content: "out" });
     fireEvent.click(screen.getByLabelText("Show output"));
     expect(screen.queryByText(/\d+\s?(ms|s)$/)).not.toBeInTheDocument();
   });
@@ -216,15 +157,7 @@ describe("ToolUseItem output modal input", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-09-11T15:00:00Z"));
     try {
-      render(
-        <ToolUseItem
-          tool={{ ...tool("Bash", { command: "ls" }), startedAt }}
-          result={{ toolUseId: "t1", content: "out" }}
-          isLast={false}
-          isStreaming={false}
-          isQuestionDisabled
-        />,
-      );
+      renderTool({ ...tool("Bash", { command: "ls" }), startedAt }, { toolUseId: "t1", content: "out" });
       fireEvent.click(screen.getByLabelText("Show output"));
       expect(screen.getByTestId("tool-call-time")).toHaveTextContent(
         formatToolCallTime(startedAt, new Date("2026-09-11T15:00:00Z")),
@@ -235,15 +168,7 @@ describe("ToolUseItem output modal input", () => {
   });
 
   it("omits the time on a row persisted before the stamp existed", () => {
-    render(
-      <ToolUseItem
-        tool={tool("Bash", { command: "ls" })}
-        result={{ toolUseId: "t1", content: "out" }}
-        isLast={false}
-        isStreaming={false}
-        isQuestionDisabled
-      />,
-    );
+    renderTool(tool("Bash", { command: "ls" }), { toolUseId: "t1", content: "out" });
     fireEvent.click(screen.getByLabelText("Show output"));
     expect(screen.queryByTestId("tool-call-time")).not.toBeInTheDocument();
   });
@@ -370,15 +295,7 @@ describe("ToolUseItem lazy tool input (docs/244)", () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
 
-    render(
-      <ToolUseItem
-        tool={truncatedBash()}
-        result={{ toolUseId: "t1", content: "out" }}
-        isLast={false}
-        isStreaming={false}
-        isQuestionDisabled
-      />,
-    );
+    renderTool(truncatedBash(), { toolUseId: "t1", content: "out" });
 
     expect(screen.getByText("echo one")).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
@@ -391,15 +308,7 @@ describe("ToolUseItem lazy tool input (docs/244)", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    render(
-      <ToolUseItem
-        tool={truncatedBash()}
-        result={{ toolUseId: "t1", content: "out" }}
-        isLast={false}
-        isStreaming={false}
-        isQuestionDisabled
-      />,
-    );
+    renderTool(truncatedBash(), { toolUseId: "t1", content: "out" });
     fireEvent.click(screen.getByLabelText("Show output"));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
@@ -411,15 +320,7 @@ describe("ToolUseItem lazy tool input (docs/244)", () => {
   it("keeps the fields it has and says more is coming, rather than blanking", async () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
 
-    render(
-      <ToolUseItem
-        tool={truncatedBash()}
-        result={{ toolUseId: "t1", content: "out" }}
-        isLast={false}
-        isStreaming={false}
-        isQuestionDisabled
-      />,
-    );
+    renderTool(truncatedBash(), { toolUseId: "t1", content: "out" });
     fireEvent.click(screen.getByLabelText("Show output"));
 
     await waitFor(() => expect(screen.getByText("Loading input…")).toBeInTheDocument());
@@ -430,15 +331,7 @@ describe("ToolUseItem lazy tool input (docs/244)", () => {
   it("surfaces a failed fetch instead of silently showing a partial input", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 404 }));
 
-    render(
-      <ToolUseItem
-        tool={truncatedBash()}
-        result={{ toolUseId: "t1", content: "out" }}
-        isLast={false}
-        isStreaming={false}
-        isQuestionDisabled
-      />,
-    );
+    renderTool(truncatedBash(), { toolUseId: "t1", content: "out" });
     fireEvent.click(screen.getByLabelText("Show output"));
 
     await waitFor(() => expect(screen.getByLabelText("Tool output")).toHaveTextContent("load the full input"));
@@ -448,15 +341,7 @@ describe("ToolUseItem lazy tool input (docs/244)", () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
 
-    render(
-      <ToolUseItem
-        tool={tool("Bash", { command: "ls" })}
-        result={{ toolUseId: "t1", content: "out" }}
-        isLast={false}
-        isStreaming={false}
-        isQuestionDisabled
-      />,
-    );
+    renderTool(tool("Bash", { command: "ls" }), { toolUseId: "t1", content: "out" });
     fireEvent.click(screen.getByLabelText("Show output"));
 
     await waitFor(() => expect(screen.getByText("command")).toBeInTheDocument());
@@ -465,26 +350,10 @@ describe("ToolUseItem lazy tool input (docs/244)", () => {
 });
 
 describe("ToolUseItem read-output highlighting", () => {
-
-  function asRendered(html: string | null): string | null {
-    if (html === null) return null;
-    const el = document.createElement("code");
-    el.innerHTML = html;
-    return el.innerHTML;
-  }
-
   const content = '{"a": 1, "b": [2, 3]}';
 
   it("highlights a Read result as the language of the file_path it was given", () => {
-    render(
-      <ToolUseItem
-        tool={tool("Read", { file_path: "/workspace/config.py" })}
-        result={{ toolUseId: "t1", content }}
-        isLast={false}
-        isStreaming={false}
-        isQuestionDisabled
-      />,
-    );
+    renderTool(tool("Read", { file_path: "/workspace/config.py" }), { toolUseId: "t1", content });
     fireEvent.click(screen.getByLabelText("Show output"));
 
     const code = screen.getByLabelText("Tool output").querySelector("code.hljs");
@@ -493,15 +362,7 @@ describe("ToolUseItem read-output highlighting", () => {
   });
 
   it("falls back to auto-detection when the tool input names no file", () => {
-    render(
-      <ToolUseItem
-        tool={tool("Read", {})}
-        result={{ toolUseId: "t1", content }}
-        isLast={false}
-        isStreaming={false}
-        isQuestionDisabled
-      />,
-    );
+    renderTool(tool("Read", {}), { toolUseId: "t1", content });
     fireEvent.click(screen.getByLabelText("Show output"));
 
     const code = screen.getByLabelText("Tool output").querySelector("code.hljs");

@@ -1,11 +1,9 @@
-import { describe, it, expect, afterEach, vi } from "vitest";
-import { render, screen, cleanup } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PermissionModeSelector, isGuardedModelOk, type NetworkSectionProps } from "./PermissionModeSelector.js";
 import type { AgentOption } from "../agent-types.js";
 import { saveModelId } from "../utils/local-storage.js";
-
-afterEach(cleanup);
 
 const claudeAll: AgentOption[] = [
   {

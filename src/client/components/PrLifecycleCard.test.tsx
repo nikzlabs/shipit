@@ -10,7 +10,7 @@ import { useSessionStore } from "../stores/session-store.js";
 import { useCommentStore } from "../stores/comment-store.js";
 import { useIssuesStore } from "../stores/issues-store.js";
 import { useSettingsStore } from "../stores/settings-store.js";
-import type { PrMergeableState, PrReviewDecision, SessionInfo } from "../../server/shared/types.js";
+import type { PrStatusSummary, SessionInfo } from "../../server/shared/types.js";
 import type { NotableFileChange } from "../../server/shared/types/github-types.js";
 import { saveChangedDocsExpanded } from "../utils/local-storage.js";
 import { CREATE_PR_PROMPT } from "../utils/create-pr.js";
@@ -59,11 +59,19 @@ afterEach(() => {
   cleanup();
 });
 
-function setMergeable(
-  sessionId: string,
-  mergeable: PrMergeableState,
-  reviewDecision: PrReviewDecision = "none",
-) {
+function setCard(sessionId: string, card: PrCardState) {
+  usePrStore.setState((s) => ({
+    cardBySession: { ...s.cardBySession, [sessionId]: card },
+  }));
+}
+
+function setNotableFiles(sessionId: string, files: NotableFileChange[]) {
+  usePrStore.setState((s) => ({
+    notableFilesBySession: { ...s.notableFilesBySession, [sessionId]: files },
+  }));
+}
+
+function setStatus(sessionId: string, overrides: Partial<PrStatusSummary>) {
   usePrStore.setState((s) => ({
     statusBySession: {
       ...s.statusBySession,
@@ -79,54 +87,13 @@ function setMergeable(
         insertions: 10,
         deletions: 5,
         checks: { state: "success", total: 1, passed: 1, failed: 0, pending: 0 },
-        mergeable,
-        reviewDecision,
-        autoMergeEnabled: false,
-      },
-    },
-  }));
-}
-
-function setCard(sessionId: string, card: PrCardState) {
-  usePrStore.setState((s) => ({
-    cardBySession: { ...s.cardBySession, [sessionId]: card },
-  }));
-}
-
-function setNotableFiles(sessionId: string, files: NotableFileChange[]) {
-  usePrStore.setState((s) => ({
-    notableFilesBySession: { ...s.notableFilesBySession, [sessionId]: files },
-  }));
-}
-
-function setStatus(sessionId: string, prState: "open" | "merged", checksState?: string) {
-  usePrStore.setState({
-    statusBySession: {
-      ...usePrStore.getState().statusBySession,
-      [sessionId]: {
-        sessionId,
-        prNumber: 1,
-        prUrl: "https://github.com/o/r/pull/1",
-        prTitle: "Test PR",
-        prBody: "",
-        prState,
-        baseBranch: "main",
-        headBranch: "feature",
-        insertions: 10,
-        deletions: 5,
-        checks: {
-          state: (checksState ?? "none") as "pending" | "success" | "failure" | "none",
-          total: 0,
-          passed: 0,
-          failed: 0,
-          pending: 0,
-        },
         mergeable: "mergeable",
         reviewDecision: "none",
         autoMergeEnabled: false,
+        ...overrides,
       },
     },
-  });
+  }));
 }
 
 const openPrCard: PrCardState = {
@@ -141,6 +108,16 @@ const openPrCard: PrCardState = {
     insertions: 100,
     deletions: 20,
   },
+};
+
+const greenPrCard: PrCardState = {
+  ...openPrCard,
+  checks: { state: "success", total: 3, passed: 3, failed: 0, pending: 0 },
+};
+
+const failingPrCard: PrCardState = {
+  ...openPrCard,
+  checks: { state: "failure", total: 3, passed: 1, failed: 2, pending: 0 },
 };
 
 describe("PrLifecycleCard", () => {
@@ -485,10 +462,7 @@ describe("PrLifecycleCard", () => {
   });
 
   it("renders open phase with PR title (not branch name) and diff stats", () => {
-    setCard("s1", {
-      ...openPrCard,
-      checks: { state: "success", total: 3, passed: 3, failed: 0, pending: 0 },
-    });
+    setCard("s1", greenPrCard);
 
     render(<PrLifecycleCard sessionId="s1" />);
 
@@ -541,10 +515,7 @@ describe("PrLifecycleCard", () => {
   });
 
   it("renders open phase with failing checks", () => {
-    setCard("s1", {
-      ...openPrCard,
-      checks: { state: "failure", total: 3, passed: 1, failed: 2, pending: 0 },
-    });
+    setCard("s1", failingPrCard);
 
     render(<PrLifecycleCard sessionId="s1" />);
 
@@ -576,10 +547,7 @@ describe("PrLifecycleCard", () => {
   });
 
   it("shows Fix CI Issues button when CI fails and auto-fix is off", () => {
-    setCard("s1", {
-      ...openPrCard,
-      checks: { state: "failure", total: 3, passed: 1, failed: 2, pending: 0 },
-    });
+    setCard("s1", failingPrCard);
 
     render(<PrLifecycleCard sessionId="s1" />);
 
@@ -588,10 +556,7 @@ describe("PrLifecycleCard", () => {
 
   it("disables the Fix CI button while the agent is running (no redundant fix turn)", () => {
 
-    setCard("s1", {
-      ...openPrCard,
-      checks: { state: "failure", total: 3, passed: 1, failed: 2, pending: 0 },
-    });
+    setCard("s1", failingPrCard);
     useSessionStore.setState({ activeRunnerSessions: new Set(["s1"]) });
 
     render(<PrLifecycleCard sessionId="s1" />);
@@ -602,10 +567,7 @@ describe("PrLifecycleCard", () => {
 
   it("does NOT show a per-card auto-fix toggle (docs/169 — it moved to global settings)", async () => {
     const user = userEvent.setup();
-    setCard("s1", {
-      ...openPrCard,
-      checks: { state: "failure", total: 3, passed: 1, failed: 2, pending: 0 },
-    });
+    setCard("s1", failingPrCard);
 
     render(<PrLifecycleCard sessionId="s1" canAutoMerge />);
 
@@ -717,10 +679,7 @@ describe("PrLifecycleCard", () => {
   });
 
   it("does not show failure list or fix button when CI passes", () => {
-    setCard("s1", {
-      ...openPrCard,
-      checks: { state: "success", total: 3, passed: 3, failed: 0, pending: 0 },
-    });
+    setCard("s1", greenPrCard);
 
     render(<PrLifecycleCard sessionId="s1" />);
 
@@ -863,10 +822,7 @@ describe("PrLifecycleCard", () => {
 
   it("renders neither Auto-fix nor Auto-merge in the top-bar overflow when the session has no remote", async () => {
     const user = userEvent.setup();
-    setCard("s1", {
-      ...openPrCard,
-      checks: { state: "success", total: 3, passed: 3, failed: 0, pending: 0 },
-    });
+    setCard("s1", greenPrCard);
 
     render(<PrLifecycleCard sessionId="s1" />);
 
@@ -876,10 +832,7 @@ describe("PrLifecycleCard", () => {
   });
 
   it("renders merge button when CI passed", () => {
-    setCard("s1", {
-      ...openPrCard,
-      checks: { state: "success", total: 3, passed: 3, failed: 0, pending: 0 },
-    });
+    setCard("s1", greenPrCard);
 
     render(<PrLifecycleCard sessionId="s1" />);
 
@@ -887,10 +840,7 @@ describe("PrLifecycleCard", () => {
   });
 
   it("puts the merge controls on a row of their own, apart from the diff/CI chips", () => {
-    setCard("s1", {
-      ...openPrCard,
-      checks: { state: "success", total: 3, passed: 3, failed: 0, pending: 0 },
-    });
+    setCard("s1", greenPrCard);
 
     render(<PrLifecycleCard sessionId="s1" />);
 
@@ -924,10 +874,7 @@ describe("PrLifecycleCard", () => {
   });
 
   it("does not render merge button when CI has failed", () => {
-    setCard("s1", {
-      ...openPrCard,
-      checks: { state: "failure", total: 3, passed: 1, failed: 2, pending: 0 },
-    });
+    setCard("s1", failingPrCard);
 
     render(<PrLifecycleCard sessionId="s1" />);
 
@@ -935,10 +882,7 @@ describe("PrLifecycleCard", () => {
   });
 
   it("disables merge button when the agent is mid-turn", () => {
-    setCard("s1", {
-      ...openPrCard,
-      checks: { state: "success", total: 3, passed: 3, failed: 0, pending: 0 },
-    });
+    setCard("s1", greenPrCard);
     useSessionStore.setState({ activeRunnerSessions: new Set(["s1"]) });
 
     render(<PrLifecycleCard sessionId="s1" />);
@@ -950,10 +894,7 @@ describe("PrLifecycleCard", () => {
   });
 
   it("re-enables merge button when the agent finishes mid-render", () => {
-    setCard("s1", {
-      ...openPrCard,
-      checks: { state: "success", total: 3, passed: 3, failed: 0, pending: 0 },
-    });
+    setCard("s1", greenPrCard);
     useSessionStore.setState({ activeRunnerSessions: new Set(["s1"]) });
     const { rerender } = render(<PrLifecycleCard sessionId="s1" />);
     expect(screen.getByText("Squash and merge")).toBeDisabled();
@@ -977,10 +918,7 @@ describe("PrLifecycleCard", () => {
 
   it("renders the auto-merge toggle exactly once (inline) for an open PR, not duplicated in the overflow", async () => {
     const user = userEvent.setup();
-    setCard("s1", {
-      ...openPrCard,
-      checks: { state: "success", total: 3, passed: 3, failed: 0, pending: 0 },
-    });
+    setCard("s1", greenPrCard);
 
     render(<PrLifecycleCard sessionId="s1" canAutoMerge />);
 
@@ -1016,13 +954,7 @@ describe("PrLifecycleCard", () => {
 
   it("moves the status/action cluster to a full-width row below the header on mobile", () => {
 
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: query.includes("767"),
-      media: query,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      dispatchEvent: () => false,
-    }));
+    mockMatchMedia(true);
     setCard("s1", {
       ...openPrCard,
       checks: { state: "success", total: 3, passed: 3, failed: 0, pending: 0 },
@@ -1065,13 +997,7 @@ describe("PrLifecycleCard", () => {
 
   it("indents the mobile actions row to the PR title's offset, tracking the header's sm padding", () => {
 
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: query.includes("767"),
-      media: query,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      dispatchEvent: () => false,
-    }));
+    mockMatchMedia(true);
     setCard("s1", {
       ...openPrCard,
       checks: { state: "success", total: 3, passed: 3, failed: 0, pending: 0 },
@@ -1100,14 +1026,8 @@ describe("PrLifecycleCard", () => {
 
   it("resets the 'Merging...' state when the sessionId prop changes", async () => {
 
-    setCard("s1", {
-      ...openPrCard,
-      checks: { state: "success", total: 3, passed: 3, failed: 0, pending: 0 },
-    });
-    setCard("s2", {
-      ...openPrCard,
-      checks: { state: "success", total: 3, passed: 3, failed: 0, pending: 0 },
-    });
+    setCard("s1", greenPrCard);
+    setCard("s2", greenPrCard);
 
     // Mock fetch with a never-resolving promise so the merge stays "in flight".
     const originalFetch = globalThis.fetch;
@@ -1134,14 +1054,8 @@ describe("PrLifecycleCard", () => {
   it("resets the 'Merging...' state on a session switch on mobile too", async () => {
 
     mockMatchMedia(true);
-    setCard("s1", {
-      ...openPrCard,
-      checks: { state: "success", total: 3, passed: 3, failed: 0, pending: 0 },
-    });
-    setCard("s2", {
-      ...openPrCard,
-      checks: { state: "success", total: 3, passed: 3, failed: 0, pending: 0 },
-    });
+    setCard("s1", greenPrCard);
+    setCard("s2", greenPrCard);
 
     const originalFetch = globalThis.fetch;
     globalThis.fetch = vi.fn(() => new Promise(() => {})) as unknown as typeof fetch;
@@ -1172,15 +1086,7 @@ describe("PrLifecycleCard", () => {
     mockMatchMedia(true);
     const withTitle = (title: string): PrCardState => ({
       ...openPrCard,
-      pr: {
-        number: 42,
-        url: "https://github.com/o/r/pull/42",
-        baseBranch: "main",
-        headBranch: "feature-branch",
-        insertions: 100,
-        deletions: 20,
-        title,
-      },
+      pr: { ...openPrCard.pr!, title },
     });
     setCard("s1", withTitle("PR one"));
     setCard("s2", withTitle("PR two"));
@@ -1267,19 +1173,7 @@ describe("PrLifecycleCard", () => {
   });
 
   it("renders merged phase", () => {
-    setCard("s1", {
-      cardId: "c1",
-      phase: "merged",
-      pr: {
-        number: 42,
-        title: "Add feature",
-        url: "https://github.com/o/r/pull/42",
-        baseBranch: "main",
-        headBranch: "feature-branch",
-        insertions: 100,
-        deletions: 20,
-      },
-    });
+    setCard("s1", { ...openPrCard, phase: "merged" });
 
     render(<PrLifecycleCard sessionId="s1" />);
 
@@ -1318,16 +1212,11 @@ describe("PrLifecycleCard", () => {
   });
 
   describe("review approval gating", () => {
-    const greenCard = {
-      ...openPrCard,
-      checks: { state: "success" as const, total: 1, passed: 1, failed: 0, pending: 0 },
-    };
-
     it.each(["review_required", "changes_requested"] as const)(
       "hides the merge button when reviewDecision is %s",
       (reviewDecision) => {
-        setCard("s1", greenCard);
-        setMergeable("s1", "mergeable", reviewDecision);
+        setCard("s1", greenPrCard);
+        setStatus("s1", { mergeable: "mergeable", reviewDecision });
 
         render(<PrLifecycleCard sessionId="s1" />);
 
@@ -1338,8 +1227,8 @@ describe("PrLifecycleCard", () => {
     it.each(["approved", "none"] as const)(
       "shows the merge button when reviewDecision is %s",
       (reviewDecision) => {
-        setCard("s1", greenCard);
-        setMergeable("s1", "mergeable", reviewDecision);
+        setCard("s1", greenPrCard);
+        setStatus("s1", { mergeable: "mergeable", reviewDecision });
 
         render(<PrLifecycleCard sessionId="s1" />);
 
@@ -1348,26 +1237,26 @@ describe("PrLifecycleCard", () => {
     );
 
     it("renders the review indicator label for each non-none state", () => {
-      setCard("s1", greenCard);
+      setCard("s1", greenPrCard);
 
-      setMergeable("s1", "mergeable", "approved");
+      setStatus("s1", { mergeable: "mergeable", reviewDecision: "approved" });
       const approved = render(<PrLifecycleCard sessionId="s1" />);
       expect(screen.getByText("Approved")).toBeInTheDocument();
       approved.unmount();
 
-      setMergeable("s1", "mergeable", "changes_requested");
+      setStatus("s1", { mergeable: "mergeable", reviewDecision: "changes_requested" });
       const changes = render(<PrLifecycleCard sessionId="s1" />);
       expect(screen.getByText("Changes requested")).toBeInTheDocument();
       changes.unmount();
 
-      setMergeable("s1", "mergeable", "review_required");
+      setStatus("s1", { mergeable: "mergeable", reviewDecision: "review_required" });
       render(<PrLifecycleCard sessionId="s1" />);
       expect(screen.getByText("Review required")).toBeInTheDocument();
     });
 
     it("renders no review indicator when reviewDecision is none", () => {
-      setCard("s1", greenCard);
-      setMergeable("s1", "mergeable", "none");
+      setCard("s1", greenPrCard);
+      setStatus("s1", { mergeable: "mergeable", reviewDecision: "none" });
 
       render(<PrLifecycleCard sessionId="s1" />);
 
@@ -1379,11 +1268,8 @@ describe("PrLifecycleCard", () => {
 
   describe("merge-conflict UI", () => {
     it("hides the merge button when GitHub reports the PR as conflicting", () => {
-      setCard("s1", {
-        ...openPrCard,
-        checks: { state: "success", total: 1, passed: 1, failed: 0, pending: 0 },
-      });
-      setMergeable("s1", "conflicting");
+      setCard("s1", greenPrCard);
+      setStatus("s1", { mergeable: "conflicting" });
 
       render(<PrLifecycleCard sessionId="s1" />);
 
@@ -1392,11 +1278,8 @@ describe("PrLifecycleCard", () => {
 
     it("keeps the merge button visible when mergeability is unknown (avoid post-push flicker)", () => {
 
-      setCard("s1", {
-        ...openPrCard,
-        checks: { state: "success", total: 1, passed: 1, failed: 0, pending: 0 },
-      });
-      setMergeable("s1", "unknown");
+      setCard("s1", greenPrCard);
+      setStatus("s1", { mergeable: "unknown" });
 
       render(<PrLifecycleCard sessionId="s1" />);
 
@@ -1404,11 +1287,8 @@ describe("PrLifecycleCard", () => {
     });
 
     it("renders the conflict indicator and Resolve conflicts button when conflicting", () => {
-      setCard("s1", {
-        ...openPrCard,
-        checks: { state: "success", total: 1, passed: 1, failed: 0, pending: 0 },
-      });
-      setMergeable("s1", "conflicting");
+      setCard("s1", greenPrCard);
+      setStatus("s1", { mergeable: "conflicting" });
 
       render(<PrLifecycleCard sessionId="s1" />);
 
@@ -1418,11 +1298,8 @@ describe("PrLifecycleCard", () => {
 
     it("hides the conflict UI when a rebase is already in progress", () => {
 
-      setCard("s1", {
-        ...openPrCard,
-        checks: { state: "success", total: 1, passed: 1, failed: 0, pending: 0 },
-      });
-      setMergeable("s1", "conflicting");
+      setCard("s1", greenPrCard);
+      setStatus("s1", { mergeable: "conflicting" });
       useGitStore.setState({ rebaseStatus: "in_progress" });
 
       render(<PrLifecycleCard sessionId="s1" />);
@@ -1432,11 +1309,8 @@ describe("PrLifecycleCard", () => {
     });
 
     it("disables the Resolve conflicts button while the agent is in a turn", () => {
-      setCard("s1", {
-        ...openPrCard,
-        checks: { state: "success", total: 1, passed: 1, failed: 0, pending: 0 },
-      });
-      setMergeable("s1", "conflicting");
+      setCard("s1", greenPrCard);
+      setStatus("s1", { mergeable: "conflicting" });
       useSessionStore.setState({ activeRunnerSessions: new Set(["s1"]) });
 
       render(<PrLifecycleCard sessionId="s1" />);
@@ -1448,19 +1322,10 @@ describe("PrLifecycleCard", () => {
     it("calls startRebase with the PR's base branch on click — no confirmation, no chat prefill", async () => {
 
       setCard("s1", {
-        ...openPrCard,
-        pr: {
-          number: 42,
-          title: "Add feature",
-          url: "https://github.com/o/r/pull/42",
-          baseBranch: "develop",
-          headBranch: "feature-branch",
-          insertions: 100,
-          deletions: 20,
-        },
-        checks: { state: "success", total: 1, passed: 1, failed: 0, pending: 0 },
+        ...greenPrCard,
+        pr: { ...openPrCard.pr!, baseBranch: "develop" },
       });
-      setMergeable("s1", "conflicting");
+      setStatus("s1", { mergeable: "conflicting" });
 
       const startRebase = vi.fn().mockResolvedValue(undefined);
       useGitStore.setState({ startRebase });
@@ -1477,11 +1342,8 @@ describe("PrLifecycleCard", () => {
 
     it("does not call startRebase if the agent is running when clicked", async () => {
 
-      setCard("s1", {
-        ...openPrCard,
-        checks: { state: "success", total: 1, passed: 1, failed: 0, pending: 0 },
-      });
-      setMergeable("s1", "conflicting");
+      setCard("s1", greenPrCard);
+      setStatus("s1", { mergeable: "conflicting" });
       useSessionStore.setState({ activeRunnerSessions: new Set(["s1"]) });
 
       const startRebase = vi.fn().mockResolvedValue(undefined);
@@ -1499,13 +1361,15 @@ describe("PrLifecycleCard", () => {
 });
 
 describe("PrStateBadge", () => {
+  const NO_CHECKS: PrStatusSummary["checks"] = { state: "none", total: 0, passed: 0, failed: 0, pending: 0 };
+
   it("renders branch badge when no status or card exists", () => {
     render(<PrStateBadge sessionId="empty" />);
     expect(screen.getByTitle("Branch")).toBeInTheDocument();
   });
 
   it("renders merged badge from poller status", () => {
-    setStatus("s1", "merged");
+    setStatus("s1", { prState: "merged", checks: NO_CHECKS });
 
     render(<PrStateBadge sessionId="s1" />);
 
@@ -1513,7 +1377,7 @@ describe("PrStateBadge", () => {
   });
 
   it("renders open badge for open PR", () => {
-    setStatus("s1", "open", "success");
+    setStatus("s1", { prState: "open", checks: { state: "success", total: 0, passed: 0, failed: 0, pending: 0 } });
 
     render(<PrStateBadge sessionId="s1" />);
 
@@ -1521,7 +1385,7 @@ describe("PrStateBadge", () => {
   });
 
   it("renders open badge regardless of CI state", () => {
-    setStatus("s1", "open", "failure");
+    setStatus("s1", { prState: "open", checks: { state: "failure", total: 0, passed: 0, failed: 0, pending: 0 } });
 
     render(<PrStateBadge sessionId="s1" />);
 
@@ -1529,7 +1393,7 @@ describe("PrStateBadge", () => {
   });
 
   it("falls back to the gray branch badge once a re-armed card retires the merged status", () => {
-    setStatus("s1", "merged");
+    setStatus("s1", { prState: "merged", checks: NO_CHECKS });
     usePrStore.getState().updateCard("s1", {
       cardId: "pr-card-s1",
       phase: "merged",
@@ -1565,26 +1429,7 @@ describe("PrStateBadge", () => {
   });
 
   it("renders a distinct red closed badge for a closed PR (not the gray branch badge)", () => {
-    usePrStore.setState({
-      statusBySession: {
-        s1: {
-          sessionId: "s1",
-          prNumber: 1,
-          prUrl: "https://github.com/o/r/pull/1",
-          prTitle: "Test PR",
-          prBody: "",
-          prState: "closed",
-          baseBranch: "main",
-          headBranch: "feature",
-          insertions: 10,
-          deletions: 5,
-          checks: { state: "none", total: 0, passed: 0, failed: 0, pending: 0 },
-          mergeable: "unknown",
-          reviewDecision: "none",
-          autoMergeEnabled: false,
-        },
-      },
-    });
+    setStatus("s1", { prState: "closed", checks: NO_CHECKS, mergeable: "unknown" });
 
     render(<PrStateBadge sessionId="s1" />);
 

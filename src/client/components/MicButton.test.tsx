@@ -1,29 +1,11 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { MicButton } from "./MicButton.js";
-import type { VoiceInputApi, VoiceInputState } from "../voice/use-voice-input.js";
+import { makeVoice } from "./voice-input.testing.js";
 
 afterEach(() => {
   cleanup();
 });
-
-function makeVoice(overrides: Partial<VoiceInputApi> = {}): VoiceInputApi {
-  return {
-    state: "idle" as VoiceInputState,
-    elapsedMs: 0,
-    errorMessage: null,
-    cleanupWarning: null,
-    canRetryTranscription: false,
-    startRecording: vi.fn(),
-    stopRecording: vi.fn(),
-    cancelRecording: vi.fn(),
-    retryTranscription: vi.fn(),
-    onTranscript: vi.fn(() => () => {}),
-    dismissError: vi.fn(),
-    dismissCleanupWarning: vi.fn(),
-    ...overrides,
-  };
-}
 
 describe("MicButton", () => {
   it("renders an accessible button in idle state", () => {

@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent } from "@testing-library/react";
 import type { VoicePlaybackApi } from "../voice/use-voice-playback.js";
 import type { PlaybackState } from "../voice/playback-store.js";
 
@@ -36,10 +36,6 @@ beforeEach(() => {
   });
   vi.clearAllMocks();
   useSettingsStore.setState({ ttsProvider: "openai", ttsSpeed: 1 });
-});
-
-afterEach(() => {
-  cleanup();
 });
 
 describe("PlayTurnButton", () => {

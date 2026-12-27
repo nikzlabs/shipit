@@ -44,6 +44,17 @@ function renderAfterConnect(
   return result;
 }
 
+function renderAfterGrace(
+  props: Parameters<typeof ConnectionBanner>[0],
+) {
+  vi.useFakeTimers();
+  const result = renderAfterConnect(props);
+  act(() => {
+    vi.advanceTimersByTime(1500);
+  });
+  return result;
+}
+
 describe("ConnectionBanner", () => {
   it("renders nothing when status is open", () => {
     const { container } = render(<ConnectionBanner status="open" />);
@@ -107,87 +118,51 @@ describe("ConnectionBanner", () => {
   });
 
   it("uses yellow styling for connecting state", () => {
-    vi.useFakeTimers();
-    renderAfterConnect({ status: "connecting" });
-    act(() => {
-      vi.advanceTimersByTime(1500);
-    });
+    renderAfterGrace({ status: "connecting" });
     const banner = screen.getByRole("alert");
     expect(banner.className).toContain("warning");
   });
 
   it("uses red styling for closed state", () => {
-    vi.useFakeTimers();
-    renderAfterConnect({ status: "closed" });
-    act(() => {
-      vi.advanceTimersByTime(1500);
-    });
+    renderAfterGrace({ status: "closed" });
     const banner = screen.getByRole("alert");
     expect(banner.className).toContain("error");
   });
 
   it("shows attempt number when reconnectAttempt > 1", () => {
-    vi.useFakeTimers();
-    renderAfterConnect({ status: "closed", reconnectAttempt: 3 });
-    act(() => {
-      vi.advanceTimersByTime(1500);
-    });
+    renderAfterGrace({ status: "closed", reconnectAttempt: 3 });
     expect(screen.getByText(/attempt 3/)).toBeInTheDocument();
   });
 
   it("does not show attempt number on first attempt", () => {
-    vi.useFakeTimers();
-    renderAfterConnect({ status: "closed", reconnectAttempt: 1 });
-    act(() => {
-      vi.advanceTimersByTime(1500);
-    });
+    renderAfterGrace({ status: "closed", reconnectAttempt: 1 });
     expect(screen.queryByText(/attempt/)).not.toBeInTheDocument();
   });
 
   it("renders Reconnect now button when closed and onReconnect provided", () => {
-    vi.useFakeTimers();
-    renderAfterConnect({ status: "closed", onReconnect: vi.fn() });
-    act(() => {
-      vi.advanceTimersByTime(1500);
-    });
+    renderAfterGrace({ status: "closed", onReconnect: vi.fn() });
     expect(screen.getByText("Reconnect now")).toBeInTheDocument();
   });
 
   it("calls onReconnect when button is clicked", () => {
-    vi.useFakeTimers();
     const onReconnect = vi.fn();
-    renderAfterConnect({ status: "closed", onReconnect });
-    act(() => {
-      vi.advanceTimersByTime(1500);
-    });
+    renderAfterGrace({ status: "closed", onReconnect });
     fireEvent.click(screen.getByText("Reconnect now"));
     expect(onReconnect).toHaveBeenCalledOnce();
   });
 
   it("does not show Reconnect button when connecting", () => {
-    vi.useFakeTimers();
-    renderAfterConnect({ status: "connecting" });
-    act(() => {
-      vi.advanceTimersByTime(1500);
-    });
+    renderAfterGrace({ status: "connecting" });
     expect(screen.queryByText("Reconnect now")).not.toBeInTheDocument();
   });
 
   it("does not show Reconnect button when onReconnect is not provided", () => {
-    vi.useFakeTimers();
-    renderAfterConnect({ status: "closed" });
-    act(() => {
-      vi.advanceTimersByTime(1500);
-    });
+    renderAfterGrace({ status: "closed" });
     expect(screen.queryByText("Reconnect now")).not.toBeInTheDocument();
   });
 
   it("shows 'Reconnected' when transitioning from closed to open", () => {
-    vi.useFakeTimers();
-    const { rerender } = renderAfterConnect({ status: "closed" });
-    act(() => {
-      vi.advanceTimersByTime(1500);
-    });
+    const { rerender } = renderAfterGrace({ status: "closed" });
     rerender(<ConnectionBanner status="open" />);
     expect(screen.getByText("Reconnected")).toBeInTheDocument();
     expect(screen.getByRole("status")).toBeInTheDocument();
@@ -212,22 +187,14 @@ describe("ConnectionBanner", () => {
   });
 
   it("uses short copy and label in compact mode", () => {
-    vi.useFakeTimers();
-    renderAfterConnect({ status: "closed", reconnectAttempt: 3, onReconnect: vi.fn(), compact: true });
-    act(() => {
-      vi.advanceTimersByTime(1500);
-    });
+    renderAfterGrace({ status: "closed", reconnectAttempt: 3, onReconnect: vi.fn(), compact: true });
     expect(screen.getByText("Connection lost (3)")).toBeInTheDocument();
     expect(screen.getByText("Reconnect")).toBeInTheDocument();
     expect(screen.queryByText("Reconnect now")).not.toBeInTheDocument();
   });
 
   it("shows compact connecting copy", () => {
-    vi.useFakeTimers();
-    renderAfterConnect({ status: "connecting", compact: true });
-    act(() => {
-      vi.advanceTimersByTime(1500);
-    });
+    renderAfterGrace({ status: "connecting", compact: true });
     expect(screen.getByText("Reconnecting…")).toBeInTheDocument();
   });
 });
