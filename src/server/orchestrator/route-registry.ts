@@ -51,7 +51,7 @@ import * as issueWriteHandlers from "./ws-handlers/issue-write-handlers.js";
 import * as serviceHandlers from "./ws-handlers/service-handlers.js";
 import { registerApiRoutes } from "./api-routes.js";
 import { createPreviewCallerCheck } from "./api-container-guard.js";
-import { buildTurnMessages } from "./chat-card-persistence.js";
+import { buildTurnMessages, turnRowsFinalized } from "./chat-card-persistence.js";
 import type { GitManager } from "../shared/git.js";
 import { readDockerMemoryStats } from "./docker-memory.js";
 import { pruneSessionVolumes } from "./disk-janitor.js";
@@ -827,7 +827,8 @@ export async function registerRoutes(
         prStatusPoller.notifyViewerAttached();
         releaseStatusPoller.notifyViewerAttached();
         // Subscribe and snapshot synchronously so no turn events fall between them.
-        if (runner.running) {
+        // Final rows are in the HTTP history already; as a snapshot they would show twice.
+        if (runner.running && !turnRowsFinalized(runner)) {
           send({
             type: "turn_snapshot",
             sessionId: runner.sessionId,

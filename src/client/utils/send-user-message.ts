@@ -27,14 +27,14 @@ export interface SendUserMessageOptions {
    * owns the entry and every way it is retired.
    */
   queuedAs?: string;
+  /** The message's id, when it says more than that the message is unique. */
+  requestId?: string;
 }
 
 export function sendUserMessage(
-  { bubble, activity, dispatch, queuedAs }: SendUserMessageOptions,
+  { bubble, activity, dispatch, queuedAs, requestId = randomId() }: SendUserMessageOptions,
 ): boolean {
   const session = useSessionStore.getState();
-
-  const requestId = randomId();
 
   const priorIsLoading = session.isLoading;
   const priorActivity = session.activity;

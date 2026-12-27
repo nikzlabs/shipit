@@ -68,16 +68,14 @@ function deriveAnswersFromResult(
 
   if (questions.length > 1 && trimmed.startsWith("- ")) {
     const lineAnswers: Record<string, string> = {};
-    for (const rawLine of trimmed.split("\n")) {
-      const line = rawLine.trim();
-      if (!line.startsWith("- ")) continue;
-      const body = line.slice(2);
-      for (let q = 0; q < questions.length; q++) {
-        const prefix = `${questions[q].question}: `;
-        if (body.startsWith(prefix)) {
-          lineAnswers[String(q)] = body.slice(prefix.length);
-          break;
-        }
+    let last: string | undefined;
+    for (const line of trimmed.split("\n")) {
+      const q = questions.findIndex(({ question }) => line.startsWith(`- ${question}: `));
+      if (q >= 0) {
+        last = String(q);
+        lineAnswers[last] = line.slice(`- ${questions[q].question}: `.length);
+      } else if (last !== undefined) {
+        lineAnswers[last] += `\n${line}`;
       }
     }
     if (Object.keys(lineAnswers).length > 0) return lineAnswers;

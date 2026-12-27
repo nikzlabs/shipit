@@ -425,6 +425,12 @@ describe("AskUserQuestion", () => {
       expect(screen.getByText("Postgres, with citus")).toBeInTheDocument();
     });
 
+    it("keeps every line of a free-text answer", () => {
+      renderAsk(twoQuestions, { resolvedAnswer: "- Pick a cache?: Redis\nWith persistence\n- Pick a DB?: Postgres" });
+      expect(screen.getByText(/With persistence/)).toHaveTextContent("Redis With persistence");
+      expect(screen.getByTestId("option-Postgres").className).toContain("color-accent-subtle");
+    });
+
     it("ignores resolvedAnswer once the user submits via the UI (local state wins)", () => {
       const { onAnswer, rerender } = renderAsk(singleQuestion);
       fireEvent.click(screen.getByTestId("option-In-memory"));

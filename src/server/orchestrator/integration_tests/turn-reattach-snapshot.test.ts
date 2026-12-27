@@ -176,6 +176,24 @@ describe("Integration: mid-turn reattach snapshot", () => {
     back.close();
   });
 
+  it("sends no snapshot of an ended turn while the next one is prepared", async () => {
+    const client = await startTurnWithOneGroup();
+    const sessionId = client.sessionId;
+    lastClaude.finish("reattach-session");
+    await settle(250);
+    client.close();
+    await settle();
+
+    // The next turn claims the runner before it resets what the last one showed.
+    app.runnerRegistry.get(sessionId)!.running = true;
+    const back = await TestClient.connect(port, sessionId);
+    const replayed = await back.drain({ quietMs: 300, maxMs: 12_000 });
+
+    expect(replayed.find((m) => m.type === "turn_snapshot")).toBeUndefined();
+    app.runnerRegistry.get(sessionId)!.running = false;
+    back.close();
+  });
+
   it("sends no snapshot when no turn is running", async () => {
     const client = await startTurnWithOneGroup();
     const sessionId = client.sessionId;

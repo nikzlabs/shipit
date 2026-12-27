@@ -152,14 +152,7 @@ describe("Integration: AskUserQuestion / answer_question flow", () => {
     client.close();
   });
 
-  /** What a reload shows on the question card: its result in the saved history. */
-  async function savedAnswer(sessionId: string, toolUseId: string): Promise<string | undefined> {
-    const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/history` });
-    const { messages } = res.json() as { messages: PersistedMessage[] };
-    return messages.flatMap((m) => m.toolResults ?? []).find((r) => r.toolUseId === toolUseId)?.content;
-  }
-
-  it.each(["still ending", "over"])("keeps the answer on the question card in saved history when the turn that asked is %s", async (state) => {
+  it("keeps the question in saved history when the answer comes before the turn that asked has ended", async () => {
     const { sessionId } = await createTestSession(sessionManager, tmpDir, "Answer-history");
     const client = await TestClient.connect(port, sessionId);
     await client.receive();
@@ -167,18 +160,18 @@ describe("Integration: AskUserQuestion / answer_question flow", () => {
     client.send({ type: "send_message", text: "Ask me something", sessionId });
     const firstClaude = await waitForClaude(() => lastClaude);
     await askQuestion(firstClaude, "tool-saved");
-    if (state === "over") {
-      firstClaude.finish(sessionId);
-      await new Promise((r) => setTimeout(r, 200));
-    }
-    expect(await savedAnswer(sessionId, "tool-saved")).toBeUndefined();
-
-    client.send({ type: "answer_question", toolUseId: "tool-saved", answers: { "0": "Redis" }, text: "Redis" });
+    client.send({ type: "answer_question", toolUseId: "tool-saved", answers: { "0": "Redis" }, text: "Redis", requestId: "answer:tool-saved:1" });
     const second = await waitForClaude(() => lastClaude, firstClaude);
     second.finish(sessionId);
     await new Promise((r) => setTimeout(r, 200));
 
-    expect(await savedAnswer(sessionId, "tool-saved")).toBe("Redis");
+    const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/history` });
+    const { messages } = res.json() as { messages: PersistedMessage[] };
+    const question = messages.findIndex((m) => m.toolUse?.some((t) => t.id === "tool-saved"));
+    const answer = messages.findIndex((m) => m.clientRequestId === "answer:tool-saved:1");
+    expect(question).toBeGreaterThan(-1);
+    expect(answer).toBeGreaterThan(question);
+    expect(messages.filter((m) => m.toolUse?.length)).toHaveLength(1);
     client.close();
   });
 

@@ -218,32 +218,6 @@ describe("Integration: what a rewind does to the agent's conversation (docs/007)
     client.close();
   }, 30_000);
 
-  it("lets a question wait again when the rewind drops its answer, and answers it again on undo", async () => {
-    const client = await TestClient.connect(port);
-    const first = await runTurn(client, "Add the billing routes", { cliId: "conv-1", uuid: "msg-a1", text: TURN_ONE_TEXT });
-    chatHistoryManager.append(client.sessionId, {
-      role: "assistant",
-      text: "",
-      agentMessageId: "msg-q",
-      toolUse: [{ type: "tool_use", id: "ask-1", name: "AskUserQuestion", input: { questions: [{ question: "Which?" }] } }],
-    });
-    const answer = () => chatHistoryManager.load(client.sessionId).flatMap((m) => m.toolResults ?? []);
-
-    client.send({ type: "answer_question", toolUseId: "ask-1", answers: { "0": "Redis" }, text: "Redis" });
-    const second = await waitForClaude(() => lastClaude, first);
-    second.finish("conv-1");
-    await settled(client.sessionId);
-    expect(answer()).toEqual([{ toolUseId: "ask-1", content: "Redis" }]);
-
-    client.send({ type: "rewind_at_gap", gapPosition: gapBefore(client.sessionId, "Redis"), action: "chat" });
-    await client.receiveType("rewind_complete");
-    expect(answer()).toEqual([]);
-
-    client.send({ type: "rewind_restore_request", sessionId: client.sessionId });
-    await waitFor(() => answer().length === 1, "the undo brought the answer back");
-    client.close();
-  }, 30_000);
-
   it("undoes a chat rewind back to the stored conversation as it was", async () => {
     const client = await TestClient.connect(port);
     const second = await twoTurns(client);

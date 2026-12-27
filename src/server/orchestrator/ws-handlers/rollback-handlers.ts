@@ -10,7 +10,6 @@ import { archiveSession, forkSession, forkReportSinks } from "../services/sessio
 import { gitRemoteCredentialResolver } from "../services/github.js";
 import type { PersistedMessage, RewindSnapshotInfo } from "../chat-history.js";
 import { resolveRunner } from "./resolve-runner.js";
-import { rowsBeforeGap } from "../question-answer.js";
 import { codeRollbackNotice, planChatRewind } from "../services/rewind-conversation.js";
 import { retireResident } from "../resident-spawn-guard.js";
 import type { SessionRunnerInterface } from "../session-runner.js";
@@ -291,7 +290,7 @@ export async function handleRewindAtGap(ctx: RewindCtx, msg: WsRewindAtGap): Pro
     if (action !== "fork") clearQueuedMessages(ctx, sessionId);
 
     if (action === "chat" && chatPlan) {
-      const truncated = rowsBeforeGap(allMessages, gapPosition);
+      const truncated = allMessages.slice(0, gapPosition);
       const removed = allMessages.slice(gapPosition);
       const snapshot = ctx.chatHistoryManager.createRewindSnapshot(sessionId, {
         action: "chat",
@@ -353,7 +352,7 @@ export async function handleRewindAtGap(ctx: RewindCtx, msg: WsRewindAtGap): Pro
         gitRemoteCredentialResolver(ctx.githubAuthManager),
         report,
       );
-      const truncatedMessages = withoutAgentMessageIds(rowsBeforeGap(allMessages, gapPosition))
+      const truncatedMessages = withoutAgentMessageIds(allMessages.slice(0, gapPosition))
         .filter((m) => isNotArmedTimer(m) && !isWorkspaceNotice(m.noticeId));
       ctx.chatHistoryManager.saveMessages(result.session.id, truncatedMessages);
       // A turn that runs in the parent is not one of the fork's, whose own first turn would delete its rows.
@@ -393,7 +392,7 @@ export async function handleRewindAtGap(ctx: RewindCtx, msg: WsRewindAtGap): Pro
     const rollbackHash = findCommitBeforeGap(allMessages, gapPosition);
     if (!rollbackHash) {
       if (action === "both" && chatPlan) {
-        const truncated = rowsBeforeGap(allMessages, gapPosition);
+        const truncated = allMessages.slice(0, gapPosition);
         const removed = allMessages.slice(gapPosition);
         const snapshot = ctx.chatHistoryManager.createRewindSnapshot(sessionId, {
           action: "chat",
@@ -470,7 +469,7 @@ export async function handleRewindAtGap(ctx: RewindCtx, msg: WsRewindAtGap): Pro
         uploadsStashId,
       });
       await rollbackAndRestoreLfs(ctx.getActiveGitManager(), sessionDir, rollbackHash, ctx.getRunnerRegistry().get(sessionId));
-      const truncated = rowsBeforeGap(allMessages, gapPosition);
+      const truncated = allMessages.slice(0, gapPosition);
       const removed = allMessages.slice(gapPosition);
       ctx.chatHistoryManager.saveMessages(sessionId, truncated);
       ctx.chatHistoryManager.append(sessionId, {

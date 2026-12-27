@@ -5,6 +5,7 @@ import { usePresentStore } from "../stores/present-store.js";
 import { useUiStore } from "../stores/ui-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useSettingsStore } from "../stores/settings-store.js";
+import { answerRequestId } from "../utils/question-answers.js";
 import type { SessionInfo, SessionStatus } from "../../server/shared/types.js";
 
 beforeAll(() => {
@@ -499,6 +500,20 @@ describe("MessageList", () => {
         unmount();
       }
     });
+  });
+
+  it("shows the answer on a question card from the saved history alone", () => {
+    const question: ChatMessage = {
+      ...msg("assistant", ""),
+      toolUse: [{ type: "tool_use", id: "ask-1", name: "AskUserQuestion", input: { questions: [{
+        question: "Which store?", header: "", multiSelect: false,
+        options: [{ label: "Redis", description: "" }, { label: "Postgres", description: "" }],
+      }] } }],
+    };
+    const answer: ChatMessage = { ...msg("user", "Redis"), clientRequestId: answerRequestId("ask-1") };
+    render(<MessageList messages={[question, answer]} isLoading={false} />);
+    expect(screen.getByTestId("option-Redis").className).toContain("color-accent-subtle");
+    expect(screen.queryByTestId("submit-answer")).toBeNull();
   });
 
   describe("parseMessageSegments", () => {
