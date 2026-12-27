@@ -38,6 +38,37 @@ Use visibility to pause audio, media, animation, polling, and expensive timers. 
 - Only the active Preview or rendered Present HTML frame can send. Background and ordinary file/gallery/diff frames are rejected.
 - A service **embedded inside another page** (`<iframe src="shipit-preview://…">`, see `chat-links.md`) is not that frame. Its handshake never completes, so `ready` rejects and `sendMessage` throws. Put the call in the embedding page.
 
+## Hosted previews
+
+An app listed under `hosted-previews` in `shipit.yaml`
+([shipit-yaml.md](shipit-yaml.md)) loads from its own address, so ShipIt cannot
+inject `window.shipit` into it. The app includes it:
+
+1. Copy `/shipit-docs/agent-interface-sdk.js` into the app and serve it from there.
+   It has no dependencies and no settings.
+2. Load it before the page's own scripts:
+   `<script src="/agent-interface-sdk.js"></script>`.
+3. Let ShipIt frame the app: send no `X-Frame-Options`, and send
+   `Content-Security-Policy: frame-ancestors https://<your ShipIt host>`. Without
+   that header any site can frame the app, and the SDK answers whichever page does.
+   When a header forbids ShipIt, the pane shows the browser's own "refused to
+   connect" page.
+
+The API is the one above, with the same limits. The app does **not** learn which
+session, repository or branch it is shown in; a message goes to the session the
+user has open. A refused message gives the app no reason; ShipIt shows the reason to
+the user. Two more differences from a Compose preview:
+
+- **Sign-in happens inside a frame on another site.** The app's session cookie
+  needs `SameSite=None; Secure`, and some browsers block such cookies anyway.
+  A login page that refuses to be framed must open in a popup.
+- **Outside ShipIt, `ready` rejects.** The same app opened in an ordinary tab has
+  `window.shipit.embedded === false`, so catch the rejection and hide the control.
+
+The pane shows no path for the app, Back is off, and Refresh loads the listed
+address again. The camera, microphone and other permissions the user gives a
+repository's previews do not reach it.
+
 ## Form example
 
 ```html

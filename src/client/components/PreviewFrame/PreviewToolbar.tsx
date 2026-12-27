@@ -1,4 +1,4 @@
-import { ArrowClockwiseIcon, ArrowLeftIcon, ArrowSquareOutIcon, CaretDownIcon, CheckIcon, CornersInIcon, CornersOutIcon, HouseIcon } from "@phosphor-icons/react";
+import { ArrowClockwiseIcon, ArrowLeftIcon, ArrowSquareOutIcon, CaretDownIcon, CheckIcon, CornersInIcon, CornersOutIcon, GlobeIcon, HouseIcon } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../../design-tokens.js";
 import {
   DropdownMenu,
@@ -12,6 +12,7 @@ import { StatusDot } from "../ui/status-dot.js";
 import { DeviceSelector } from "../DeviceSelector.js";
 import { usePreviewStore } from "../../stores/preview-store.js";
 import { usePreviewToolbarCollapse } from "../../hooks/usePreviewToolbarCollapse.js";
+import type { HostedPreview } from "../../../server/shared/shipit-config.js";
 import { PreviewPath } from "./PreviewPath.js";
 
 export interface PortInfo {
@@ -43,6 +44,11 @@ interface PreviewToolbarProps {
   allPorts: PortInfo[];
   activePort: number;
   onSelectPort: (port: number) => void;
+
+  hostedPreviews: HostedPreview[];
+  activeHosted: string | null;
+  canLeaveHosted: boolean;
+  onSelectHosted: (name: string | null) => void;
 
   deviceFrameActive: boolean;
   deviceWidth: number;
@@ -86,6 +92,10 @@ export function PreviewToolbar({
   allPorts,
   activePort,
   onSelectPort,
+  hostedPreviews,
+  activeHosted,
+  canLeaveHosted,
+  onSelectHosted,
   deviceFrameActive,
   deviceWidth,
   deviceHeight,
@@ -149,16 +159,18 @@ export function PreviewToolbar({
 
                 title={portLabel ? `Preview: ${portLabel}` : "Select preview port"}
               >
-                <StatusDot status={statusToDotVariant(activeStatus)} />
+                {activeHosted
+                  ? <GlobeIcon size={ICON_SIZE.XS} />
+                  : <StatusDot status={statusToDotVariant(activeStatus)} />}
                 {/* Last label to go: the only one that says WHICH service you
                     are looking at. The dot and the tooltip carry it after. */}
-                <span className="group-data-[hide-service=true]/ptb:hidden">{portLabel}</span>
+                <span className="group-data-[hide-service=true]/ptb:hidden">{portLabel ?? "Preview"}</span>
                 <CaretDownIcon size={ICON_SIZE.XS} />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="min-w-35">
               {allPorts.map((item) => {
-                const isActive = item.port === activePort;
+                const isActive = !activeHosted && item.port === activePort;
                 return (
                   <DropdownMenuItem
                     key={item.port}
@@ -175,19 +187,48 @@ export function PreviewToolbar({
                   </DropdownMenuItem>
                 );
               })}
+              {canLeaveHosted && (
+                <DropdownMenuItem
+                  onSelect={() => onSelectHosted(null)}
+                  className="text-xs text-(--color-text-secondary)"
+                >
+                  <StatusDot status="info" />
+                  <span className="flex-1">Services</span>
+                </DropdownMenuItem>
+              )}
+              {hostedPreviews.map(({ name }) => {
+                const isActive = name === activeHosted;
+                return (
+                  <DropdownMenuItem
+                    key={`hosted:${name}`}
+                    onSelect={() => onSelectHosted(name)}
+                    className={`text-xs ${
+                      isActive
+                        ? "text-(--color-text-primary) bg-(--color-bg-hover)"
+                        : "text-(--color-text-secondary)"
+                    }`}
+                  >
+                    <GlobeIcon size={ICON_SIZE.XS} aria-label="Hosted" />
+                    <span className="flex-1">{name}</span>
+                    {isActive && <CheckIcon size={ICON_SIZE.XS} className="text-(--color-success)" />}
+                  </DropdownMenuItem>
+                );
+              })}
             </DropdownMenuContent>
           </DropdownMenu>
         ) : (
           <>
             {/* `activeStatus` first: the pane can be parked on a stopped service
                 (planning#478). */}
-            <StatusDot
-              status={
-                activeStatus !== "running"
-                  ? statusToDotVariant(activeStatus)
-                  : isRunning || portLabel ? "success" : "info"
-              }
-            />
+            {activeHosted ? <GlobeIcon size={ICON_SIZE.XS} /> : (
+              <StatusDot
+                status={
+                  activeStatus !== "running"
+                    ? statusToDotVariant(activeStatus)
+                    : isRunning || portLabel ? "success" : "info"
+                }
+              />
+            )}
             {/* Wrapped so the label can carry the hide class. */}
             <span
               className={`group-data-[hide-service=true]/ptb:hidden${portLabel ? "" : " text-(--color-text-tertiary)"}`}

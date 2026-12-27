@@ -9,6 +9,7 @@ import type { CredentialStore } from "./credential-store.js";
 import type { LogSource, SessionInfo } from "../shared/types.js";
 import type { LogStore } from "./log-store.js";
 import type { SessionImages } from "./session-images.js";
+import { offeredHostedPreviews } from "./hosted-previews.js";
 import { resolveShipitConfig, type ShipitConfig } from "../shared/shipit-config.js";
 import { resolveDepsHashInputs } from "../shared/deps-hash.js";
 import { evaluateContentKeyReport, type ContentKeyConfig } from "./install-content-key.js";
@@ -800,6 +801,11 @@ export function setupServiceManager(
   }
 
   setupRefused.delete(runner);
+  runner.emitMessage({
+    type: "hosted_previews",
+    sessionId: runner.sessionId,
+    previews: offeredHostedPreviews(session, shipitConfig.hostedPreviews),
+  });
 
   // Store warnings for viewers that attach after setup emits them.
   if (shipitConfig.warnings.length > 0) {
@@ -924,7 +930,10 @@ export function setupServiceManager(
     runner.on("disposed", () => composeNotConfigured.delete(runner.sessionId));
     return;
   }
-  composeNotConfigured.delete(runner.sessionId);
+  // Clears the viewer's "not configured" before a start that can fail without a service list.
+  if (composeNotConfigured.delete(runner.sessionId)) {
+    runner.emitMessage({ type: "service_list", sessionId: runner.sessionId, services: [] });
+  }
 
   const existing = serviceManagers.get(runner.sessionId);
   if (existing) {
@@ -1168,6 +1177,11 @@ export function applyShipitConfigChange(
     setupServiceManager(runner, deps, shipitConfig);
     return;
   }
+  runner.emitMessage({
+    type: "hosted_previews",
+    sessionId: runner.sessionId,
+    previews: offeredHostedPreviews(session, shipitConfig.hostedPreviews),
+  });
 
   if (shipitConfig.warnings.length > 0) {
     const text = `shipit.yaml needs migration:\n${shipitConfig.warnings.map(w => `• ${w}`).join("\n")}`;

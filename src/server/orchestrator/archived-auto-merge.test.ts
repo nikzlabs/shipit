@@ -1,5 +1,5 @@
 // The archive, its git remote and the poller are real; only GitHub's answers are not.
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi, type MockInstance } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -16,7 +16,7 @@ import { initGlobalGitConfig, setGitIdentity } from "./git-config.js";
 import type { SessionRunnerRegistry } from "./session-runner.js";
 import { PrStatusPoller } from "./pr-status-poller.js";
 import { createPrStatusPoller, type PrPollerDeps } from "./app-lifecycle.js";
-import { HOLD_SETTLE_MS } from "./auto-merge-manager.js";
+import { AutoMergeManager, HOLD_SETTLE_MS } from "./auto-merge-manager.js";
 import { makeGitHubAuth, makeGraphQLPrNode } from "./pr-poller-test-helpers.js";
 
 const BRANCH = "shipit/abc-feature";
@@ -29,6 +29,7 @@ let runnerRegistry: SessionRunnerRegistry;
 let origGitConfigGlobal: string | undefined;
 let workspaceDir: string;
 let poller: PrStatusPoller | undefined;
+let managedChecks: MockInstance<AutoMergeManager["handleManaged"]>;
 
 const git = (cmd: string, cwd = workspaceDir): string =>
   execSync(`git ${cmd}`, { cwd, stdio: "pipe" }).toString().trim();
@@ -46,6 +47,7 @@ const archive = () => archiveSession(
 );
 
 beforeEach(() => {
+  managedChecks = vi.spyOn(AutoMergeManager.prototype, "handleManaged");
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "archived-auto-merge-"));
   origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
   process.env.GIT_CONFIG_GLOBAL = path.join(tmpDir, ".gitconfig");
@@ -76,6 +78,7 @@ beforeEach(() => {
 afterEach(() => {
   poller?.destroy();
   poller = undefined;
+  managedChecks.mockRestore();
   vi.useRealTimers();
   dbManager.close();
   if (origGitConfigGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
@@ -107,7 +110,11 @@ function armedPoller(node: Record<string, unknown>) {
   return { poller, ensureRunner, persistNotice, merge: vi.mocked(githubAuth.mergePullRequest) };
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+/** The merge checks run real git, so a fixed time alone is too short on a busy machine. */
+async function settle(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await Promise.allSettled(managedChecks.mock.results.map((r) => r.value as Promise<void>));
+}
 
 /** Two polls, with the settle time of a hold between them. */
 async function pollPastSettle(p: PrStatusPoller): Promise<void> {

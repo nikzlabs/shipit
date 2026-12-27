@@ -47,6 +47,8 @@ export function useSlotPermissions({
   useEffect(() => {
     const seen: Record<string, string> = {};
     for (const [key, slot] of slots) {
+      // The repository's grants are for its own services.
+      if (slot.hosted) continue;
       const id = key.slice(0, key.indexOf(":"));
       const repoUrl = repoUrlOf(id);
       if (repoUrl !== undefined && known[id] !== repoUrl) seen[id] = repoUrl;

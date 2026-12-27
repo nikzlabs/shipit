@@ -853,3 +853,28 @@ describe("mcp (docs/327-service-mcp-servers)", () => {
     expect(config.mcp.map((m) => m.name)).toEqual(["good"]);
   });
 });
+
+describe("hosted-previews (docs/356-hosted-previews)", () => {
+  const hosted = (body: string) => parseShipitConfig(parseYaml(`hosted-previews:\n${body}`));
+
+  it("reads each app's name and address", () => {
+    const config = hosted("  planning:\n    url: https://planning.example.com/board?team=a\n");
+    expect(config.hostedPreviews).toEqual([
+      { name: "planning", url: "https://planning.example.com/board?team=a" },
+    ]);
+    expect(config.warnings).toEqual([]);
+  });
+
+  it.each([
+    ["no url", "  bad: {}\n"],
+    ["a bare string", "  bad: https://a.example\n"],
+    ["a relative address", "  bad:\n    url: /board\n"],
+    ["a script address", "  bad:\n    url: javascript:alert(1)\n"],
+    ["credentials in the address", "  bad:\n    url: https://me:pw@a.example\n"],
+    ["a name with a space", "  bad name:\n    url: https://a.example\n"],
+  ])("skips %s with a warning and keeps the rest", (_label, bad) => {
+    const config = hosted(`${bad}  good:\n    url: https://good.example\n`);
+    expect(config.hostedPreviews.map((p) => p.name)).toEqual(["good"]);
+    expect(config.warnings).toHaveLength(1);
+  });
+});

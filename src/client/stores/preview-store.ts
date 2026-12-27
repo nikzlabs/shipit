@@ -17,6 +17,13 @@ import {
   withPreviewTargetEntry,
   type PersistedPreviewTarget,
 } from "./preview-target-memory.js";
+import {
+  loadHostedPreviewMemory,
+  saveHostedPreviewMemory,
+  withHostedPreviewEntry,
+  type HostedPreviewMemory,
+} from "./hosted-preview-memory.js";
+import type { HostedPreview } from "../../server/shared/shipit-config.js";
 import type {
   ComposeServiceStatus,
   ComposeServicePreviewMode,
@@ -131,6 +138,7 @@ export interface SessionPreviewSnapshot {
   services: ManagedServiceState[];
   composeError: string | null;
   composeNotConfigured: boolean;
+  hostedPreviews: HostedPreview[];
   secrets: SecretsState;
 }
 
@@ -147,6 +155,10 @@ interface PreviewState {
   composeError: string | null;
 
   composeNotConfigured: boolean;
+
+  hostedPreviews: HostedPreview[];
+
+  hostedPreviewMemory: HostedPreviewMemory;
 
   secrets: SecretsState;
 
@@ -179,6 +191,11 @@ interface PreviewState {
   setStatus: (status: PreviewStatus | null) => void;
 
   setSelectedPort: (port: number | null) => void;
+
+  /** Null goes back to the services. */
+  selectHostedPreview: (name: string | null) => void;
+
+  setHostedPreviews: (previews: HostedPreview[]) => void;
 
   reconcilePreviewTarget: (forSessionId?: string) => void;
   setServicesDrawerExpanded: (expanded: boolean) => void;
@@ -351,6 +368,7 @@ const initialSessionState: SessionPreviewSnapshot = {
   services: [],
   composeError: null,
   composeNotConfigured: false,
+  hostedPreviews: [],
   secrets: emptySecretsState,
 };
 
@@ -438,6 +456,7 @@ const initialState = {
   previewPaths: loadPreviewPaths(),
   viewportMemory: loadViewportMemory(),
   previewTargetMemory: loadPreviewTargetMemory(),
+  hostedPreviewMemory: loadHostedPreviewMemory(),
   selectedPort: null as number | null,
   servicesDrawerIdleCollapsed: false,
   previewLinkIntent: null as PreviewLinkIntent | null,
@@ -458,13 +477,25 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
       const entry = port === null ? null : svc ? { service: svc.name, port } : { port };
       const previewTargetMemory = withPreviewTargetEntry(get().previewTargetMemory, sessionId, entry);
       savePreviewTargetMemory(previewTargetMemory);
-      set({ previewTargetMemory, selectedPort: port });
+      const hostedPreviewMemory = withHostedPreviewEntry(get().hostedPreviewMemory, sessionId, null);
+      saveHostedPreviewMemory(hostedPreviewMemory);
+      set({ previewTargetMemory, hostedPreviewMemory, selectedPort: port });
     } else {
       set({ selectedPort: port });
     }
 
     if (port === null) get().reconcilePreviewTarget();
   },
+
+  selectHostedPreview: (name) => {
+    const sessionId = useSessionStore.getState().sessionId;
+    if (!sessionId) return;
+    const hostedPreviewMemory = withHostedPreviewEntry(get().hostedPreviewMemory, sessionId, name);
+    saveHostedPreviewMemory(hostedPreviewMemory);
+    set({ hostedPreviewMemory });
+  },
+
+  setHostedPreviews: (hostedPreviews) => set({ hostedPreviews }),
 
   reconcilePreviewTarget: (forSessionId) => {
 
@@ -543,7 +574,11 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
 
   setComposeError: (composeError) => set({ composeError }),
 
-  setComposeNotConfigured: (composeNotConfigured) => set({ composeNotConfigured }),
+  // Also sent when a running stack was removed, and nothing else reports its services as gone.
+  setComposeNotConfigured: (composeNotConfigured) =>
+    set({ composeNotConfigured, ...(composeNotConfigured
+      ? { services: [], status: null, secrets: emptySecretsState }
+      : {}) }),
 
   setDevicePreset: (devicePreset) => {
     set((state) => {
@@ -638,6 +673,7 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
           services: state.services,
           composeError: state.composeError,
           composeNotConfigured: state.composeNotConfigured,
+          hostedPreviews: state.hostedPreviews,
           secrets: state.secrets,
         },
       },
@@ -689,12 +725,14 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
       // Must survive too, or the next visit pins the pane to whatever service is running
       // (planning#478).
       previewTargetMemory: state.previewTargetMemory,
+      hostedPreviewMemory: state.hostedPreviewMemory,
     }));
   },
 
   clearPreviewTargetMemory: () => {
     savePreviewTargetMemory({});
-    set({ previewTargetMemory: {} });
+    saveHostedPreviewMemory({});
+    set({ previewTargetMemory: {}, hostedPreviewMemory: {} });
   },
 
   clearPreviewPaths: () => {
@@ -711,6 +749,20 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
         : state
     )),
 }));
+
+/**
+ * The hosted preview the pane shows, or undefined when it shows a service. A project without
+ * Compose has nothing else to show, so its first hosted preview opens by default.
+ */
+export function activeHostedPreview(
+  state: Pick<PreviewState, "hostedPreviews" | "hostedPreviewMemory" | "composeNotConfigured">,
+  sessionId: string | undefined,
+): HostedPreview | undefined {
+  if (!sessionId) return undefined;
+  const chosen = state.hostedPreviewMemory[sessionId];
+  return state.hostedPreviews.find((p) => p.name === chosen)
+    ?? (state.composeNotConfigured ? state.hostedPreviews[0] : undefined);
+}
 
 // `pagehide` may not fire on mobile, so also flush when hidden.
 if (typeof window !== "undefined") {

@@ -546,7 +546,10 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
 
   setServiceManager(mgr: ServiceManager | null): void {
     this.clearServiceManager();
-    if (!mgr) return;
+    if (!mgr) {
+      this._detectedPorts = [];
+      return;
+    }
     this._serviceManager = mgr;
 
     const onStatus = (svc: ManagedService) => {

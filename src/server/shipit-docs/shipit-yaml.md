@@ -566,6 +566,37 @@ the session's private network.
   `path` that does not start with `/`) is skipped with a warning; the rest of
   the file still applies.
 
+### `hosted-previews` (optional)
+
+Lists apps that are **already hosted somewhere** and that the user opens in the
+Preview pane. ShipIt starts nothing for them: every session loads the same
+address, so the app and its data are the same in each one. Use a Compose service
+instead when each session needs its own copy, which includes the app this
+repository builds.
+
+```yaml
+hosted-previews:
+  planning:                                # the name in the Preview pane's menu
+    url: https://planning.example.com/     # the address the pane loads
+```
+
+- **The browser loads the address directly**, not through ShipIt's preview
+  proxy. So the app must allow ShipIt to frame it, and it must include the page
+  SDK itself to reach the agent. Both are in
+  [agent-interface-sdk.md](agent-interface-sdk.md) → Hosted previews.
+- **Use `https`.** A browser refuses an `http` page inside a ShipIt that is open
+  over `https`, except from `localhost`.
+- **Write the final address.** If it redirects to another origin (`example.com` →
+  `www.example.com`), the page shows but its messages are refused.
+- With no `compose` key and no plugins in use, the first app opens by default.
+  Otherwise the user picks it in the pane's first control.
+- The list is offered only after the user has accepted **Trust this
+  repository**, and there is no further approval. The app can change without a
+  commit here, so list only addresses the project controls or trusts.
+- Ops and sandbox sessions have no Preview pane, so the list does nothing there.
+- Never put a token in the address: this file is committed.
+- An invalid entry is skipped with a warning; the rest of the file still applies.
+
 ## Config resolution
 
 1. **shipit.yaml with `compose`** — use the referenced compose file
@@ -574,7 +605,8 @@ the session's private network.
    `docker-compose.yml` at the workspace root that `shipit.yaml` does not name.
    The project gets services only from plugins it uses (/shipit-docs/plugins.md).
 3. **No shipit.yaml** — same as (2)
-4. **No `compose` key and no plugins in use** — preview panel shows onboarding UI
+4. **No `compose` key and no plugins in use** — preview panel shows onboarding UI, or the first
+   `hosted-previews` app if there is one
 
 ShipIt also reads no `x-shipit-secrets` from a compose file that is not named:
 its names get no declared-secret rows in **Project Settings → Secrets**, and
@@ -619,6 +651,7 @@ worker, which writes `.shipit/.install-done` until it is recreated.)
   merge**. So a rebase that brings in a `shipit.yaml` declaring a new `compose:`
   path, new services, or a different `agent.install` is applied to the live
   session; you do not need to restart it.
+- A changed `hosted-previews` block updates the pane's menu at once.
 - **`agent.install` is re-checked after those rewrites too**, not only after an
   edit the in-container file watcher reports. A sync that brings in a changed
   lockfile re-runs the install and restarts the services gated on it; one that

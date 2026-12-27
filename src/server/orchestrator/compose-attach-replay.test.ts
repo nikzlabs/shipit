@@ -114,6 +114,13 @@ describe("buildComposeAttachReplay", () => {
     ]);
   });
 
+  it("sends an empty list before a start error, to clear an old \"not configured\"", () => {
+    expect(buildComposeAttachReplay(makeSource({ startError: "no such file" }), "s1")).toEqual([
+      { type: "service_list", sessionId: "s1", services: [] },
+      { type: "compose_error", sessionId: "s1", message: "no such file" },
+    ]);
+  });
+
   it("omits the service list when no services are known yet", () => {
     const msgs = buildComposeAttachReplay(
       makeSource({ secrets: { declared: [{ name: "K", services: ["web"] }] } }),

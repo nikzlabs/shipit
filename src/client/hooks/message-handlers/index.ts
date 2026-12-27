@@ -40,6 +40,7 @@ import { handleCommitLinked } from "./commit-linked.js";
 import { handleCompactionCard } from "./compaction-card.js";
 import { handleCompactionStatus } from "./compaction-status.js";
 import { handleComposeError } from "./compose-error.js";
+import { handleHostedPreviews } from "./hosted-previews.js";
 import { handleComposeNotConfigured } from "./compose-not-configured.js";
 import { handleContainerRestarting } from "./container-restarting.js";
 import { handleError } from "./error.js";
@@ -161,6 +162,7 @@ const messageHandlers: MessageHandlerMap = {
   compaction_status: handleCompactionStatus,
   compose_error: handleComposeError,
   compose_not_configured: handleComposeNotConfigured,
+  hosted_previews: handleHostedPreviews,
   container_restarting: handleContainerRestarting,
   error: handleError,
   files_changed: handleFilesChanged,
