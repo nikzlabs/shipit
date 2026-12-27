@@ -442,12 +442,15 @@ describe("SessionInbox (docs/328-session-message-inbox)", () => {
   });
 
   // docs/233-child-session-report req 1 — a parent's message wakes a child that is done.
-  it("starts a session whose pull request merged and whose container was stopped", async () => {
+  it("boots a fresh runner for a merged session whose container was stopped", async () => {
     sessionManager.markMerged("parent");
+    const leftover = registry.getOrCreate("parent", "/tmp/parent", "claude");
     const stopped = makeInbox({ containerManager: { get: () => ({ status: "stopped" }) } as never });
     const PARENT = { sessionId: "coordinator", sessionTitle: "Coordinator", relation: "parent" as const };
 
     expect((await stopped.post(parent(), { origin: PARENT, body: "start the second PR" })).told).toBe("started");
+    expect(leftover.disposed).toBe(true);
+    expect(registry.get("parent")).not.toBe(leftover);
     expect(await nextRun(1)).toContain(buildInboxNotice(1));
   });
 

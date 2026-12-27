@@ -73,13 +73,16 @@ _None._
 - 2026-08-14 — Which terminal-PR sessions were eligible for the former cohort
   broadcasts? Chosen: exclude sessions that the existing UI classifies as
   resolved. The cohort-specific part is superseded by the 2026-08-27 decision;
-  the shared classifier still governs direct parent-to-child messages.
+  the shared classifier governed direct parent-to-child messages until the
+  2026-12-27 decision.
 - 2026-08-14 — Did resolved-session ineligibility apply only to cohort reports?
   Chosen: no. It also applies when a parent directly messages its resolved
-  child. A later turn can move the child back to active.
+  child. A later turn can move the child back to active. Superseded by the
+  2026-12-27 decision.
 - 2026-08-14 — What remains in a resolved child's transcript when direct
   delivery is blocked? Chosen: no card. The response must name the child and
-  state that it received no message, card, or wake turn.
+  state that it received no message, card, or wake turn. Superseded by the
+  2026-12-27 decision: direct delivery is no longer blocked.
 - 2026-08-14 — Should the remediation add report-chain IDs, content
   fingerprints, or smart duplicate suppression? Chosen: no. Keep the
   per-reporter rolling rate limit.

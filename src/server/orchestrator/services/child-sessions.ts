@@ -609,7 +609,7 @@ export interface ChildSessionView {
   agent?: AgentId;
   model?: string;
   originRoleName?: string;
-  /** Set when `shipit session message` would refuse the child as resolved. */
+  /** Its PR merged or closed after its last turn; information only, it is still reachable. */
   resolved?: true;
 }
 

@@ -465,7 +465,7 @@ substitutes for the other:
   and ShipIt puts the notice in your inbox and tells you. Use it whenever your
   next step needs the child's work *landed* — you are going to rebase onto it,
   or build on it. A child that is resolved and whose last PR you were already
-  told about is refused: give it more work first (`propose_session_message`).
+  told about is refused: give it more work first (`shipit session message`).
 - **`wait` resolves when the child's agent turn ends**, which is much earlier
   and is a different question. Use it when your next step needs the child
   *finished working*, not merged: you are going to read its PR before anyone

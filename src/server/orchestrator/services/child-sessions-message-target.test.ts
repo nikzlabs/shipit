@@ -83,7 +83,7 @@ describe("sendChildMessage — which child may get a message (docs/233-child-ses
   });
 
   // docs/298 — a blocked checkout is unfinished work, and instructing the child
-  // to repair it is the repair path. The same predicate undemotes it in the sidebar.
+  // to repair it is the repair path.
   it("delivers to a merged child whose workspace is blocked", async () => {
     const inbox = stubInbox();
 
