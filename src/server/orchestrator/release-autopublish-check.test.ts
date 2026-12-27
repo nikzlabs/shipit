@@ -147,6 +147,12 @@ describe("assessMergeAutoPublish (git-backed)", () => {
     expect(warning).toBeNull();
   });
 
+  it("says to correct a branch filter that leaves the maintenance branch out", async () => {
+    const filtered = "on:\n  push:\n    branches: ['**', '!stable']\njobs: {}\n";
+    const git = await setup({ mainWorkflow: MERGE_TRIGGERED, stableWorkflow: filtered });
+    expect(await assessMergeAutoPublish(git, "stable")).toContain("correct the filter on `stable`");
+  });
+
   it("warns when the maintenance branch still has the legacy tag-only workflow", async () => {
     const git = await setup({ mainWorkflow: MERGE_TRIGGERED, stableWorkflow: TAG_ONLY });
     const warning = await assessMergeAutoPublish(git, "stable");

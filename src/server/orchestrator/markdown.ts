@@ -1,8 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { parse as parseYaml } from "yaml";
 
 import { parseIssuePointers } from "../shared/doc-issue-pointers.js";
+import { frontmatterText } from "../shared/frontmatter-text.js";
 import { compareDocsByRecency } from "../shared/doc-sort.js";
 import { openWithinRoot } from "./session-file-open.js";
 import { isWorkspaceSkipDir } from "../shared/fs-constants.js";
@@ -31,20 +31,9 @@ function parseFrontmatterFields(
 
   return {
     issues: issues.length > 0 ? issues : undefined,
-    title: textField(/^title:(.*)$/m.exec(fm)?.[1]),
-    description: textField(/^description:(.*)$/m.exec(fm)?.[1]),
+    title: frontmatterText(/^title:(.*)$/m.exec(fm)?.[1]),
+    description: frontmatterText(/^description:(.*)$/m.exec(fm)?.[1]),
   };
-}
-
-function textField(raw = ""): string | undefined {
-  const value = raw.trim();
-  if (!/^["']/.test(value)) return value || undefined;
-  try {
-    const parsed: unknown = parseYaml(value);
-    return typeof parsed === "string" ? parsed.trim() || undefined : value;
-  } catch {
-    return value;
-  }
 }
 
 const GENERIC_FILENAMES = new Set(["plan", "checklist", "readme", "index"]);

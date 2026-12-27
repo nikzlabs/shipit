@@ -262,13 +262,9 @@ describe("workflowAppliesToPr — event and branch filters", () => {
     expect(workflowAppliesToPr(w, { ...pr, baseBranch: "develop" })).toBe(true);
   });
 
-  it("lets the last matching pattern decide, so a ! pattern excludes", () => {
-    const w = { unparseable: false, events: [ev("pull_request", { branchesInclude: ["**", "!release/**", "release/1"], pathsInclude: ["src/**", "!src/**/*.md"] })] };
-    const at = (baseBranch: string, file: string) => workflowAppliesToPr(w, { baseBranch, changedFiles: [file] });
-    expect(at("main", "src/a.ts")).toBe(true);
-    expect(at("release/2", "src/a.ts")).toBe(false);
-    expect(at("release/1", "src/a.ts")).toBe(true);
-    expect(at("main", "src/docs/a.md")).toBe(false);
+  it("still expects CI for a branch that a ! pattern excludes, because the pushed commit can drop the pattern", () => {
+    const w = { unparseable: false, events: [ev("push", { branchesInclude: ["**", "!shipit/**"] })] };
+    expect(workflowAppliesToPr(w, pr)).toBe(true);
   });
 
   it("supports globs in branch filters", () => {

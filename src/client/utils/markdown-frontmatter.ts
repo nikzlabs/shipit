@@ -1,4 +1,5 @@
 import { parseIssuePointers } from "../../server/shared/doc-issue-pointers.js";
+import { frontmatterText } from "../../server/shared/frontmatter-text.js";
 
 const FRONTMATTER_RE = /^---\s*\n([\s\S]*?)\n---\s*\n?/;
 
@@ -37,7 +38,7 @@ export function parseFrontmatter(content: string): ParsedFrontmatter {
     const fieldMatch = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
     if (!fieldMatch) continue;
     const key = fieldMatch[1].trim();
-    const value = fieldMatch[2].trim();
+    const value = frontmatterText(fieldMatch[2]);
     if (!value) continue;
 
     if (key === "description") {

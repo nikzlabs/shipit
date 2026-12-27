@@ -35,7 +35,7 @@ When managed auto-merge is active, a small info icon (`InfoIcon` from Phosphor) 
 The tooltip surfaces **the real GitHub error** (`reason`) that blocked native auto-merge, rather than a fixed guess. `enableAutoMerge` maps GitHub's cryptic GraphQL errors to actionable text before returning them:
 
 - *"Allow auto-merge" off in repo settings* (most common — fires even when branch protection / rulesets are already configured) → "**Allow auto-merge** is turned off for this repository. Enable it in Settings → General → Pull Requests."
-- *Nothing gating the PR* (GitHub returns "Pull request is in clean status") → "No branch protection rule requires a status check or review on the base branch… Add a required check to the rule (or ruleset)."
+- *Nothing gating the PR* (GitHub returns "Pull request is in clean status") → "GitHub requires nothing more before this pull request can merge… To make it wait, add a required check to the base branch's protection rule (or ruleset)."
 - *Any other error* → passed through verbatim.
 
 When `reason` is present the tooltip reads:

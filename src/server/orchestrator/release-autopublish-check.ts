@@ -1,6 +1,6 @@
 import { parse as parseYaml } from "yaml";
 import type { GitManager } from "../shared/git.js";
-import { globToRegex, patternsInclude } from "./workflow-loader.js";
+import { globToRegex } from "./workflow-loader.js";
 
 const WORKFLOW_PATH = ".github/workflows/release.yml";
 
@@ -30,11 +30,21 @@ function pushFiresForBranch(onNode: unknown, branch: string): boolean {
   const p = push as Record<string, unknown>;
   const branches = normalizePatterns(p.branches);
   const branchesIgnore = normalizePatterns(p["branches-ignore"]);
-  if (branches) return patternsInclude(branches, (pat) => globToRegex(pat).test(branch));
+  if (branches) return lastMatchIncludes(branches, branch);
   if (branchesIgnore) return !branchesIgnore.some((pat) => globToRegex(pat).test(branch));
   // A tag filter without a branch filter excludes branch pushes.
   if ("tags" in p || "tags-ignore" in p) return false;
   return true;
+}
+
+/** GitHub's rule for `branches`: the last pattern that matches decides, and `!` excludes. */
+function lastMatchIncludes(patterns: string[], branch: string): boolean {
+  let included = false;
+  for (const pattern of patterns) {
+    const negated = pattern.startsWith("!");
+    if (globToRegex(negated ? pattern.slice(1) : pattern).test(branch)) included = !negated;
+  }
+  return included;
 }
 
 function normalizePatterns(v: unknown): string[] | null {
@@ -73,6 +83,7 @@ function buildWarning(branch: string, workflowPresent: boolean): string {
   return [
     `⚠ Merging into \`${branch}\` will NOT auto-publish a release: ${cause}.`,
     "GitHub Actions evaluates the workflow as it exists on the pushed branch, so the merge will run nothing — no tag, no GitHub Release.",
+    ...(workflowPresent ? [`If its branch filter leaves \`${branch}\` out, correct the filter on \`${branch}\`; the steps below do not change it.`] : []),
     `Bootstrap the maintenance branch once before relying on merge-publish: cut the first release via the tag path (push a \`vX.Y.Z\` tag on a commit that already carries the merge-triggered workflow), or run \`shipit release prepare --bootstrap\` when \`${branch}\` doesn't exist yet. Once the merge-triggered \`release.yml\` is on \`${branch}\`, every future merge auto-publishes.`,
   ].join(" ");
 }

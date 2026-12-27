@@ -168,24 +168,16 @@ export function workflowAppliesToPr(
   );
 }
 
-/** GitHub's rule for `branches` and `paths`: the last pattern that matches decides, and `!` excludes. */
-export function patternsInclude(patterns: string[], matches: (pattern: string) => boolean): boolean {
-  let included = false;
-  for (const pattern of patterns) {
-    const negated = pattern.startsWith("!");
-    if (matches(negated ? pattern.slice(1) : pattern)) included = !negated;
-  }
-  return included;
-}
-
 function eventBranchApplies(event: ParsedWorkflowEvent, ctx: PrTriggerContext): boolean {
   if (event.tagsOnly) return false;
 
   const ref = event.event === "push" ? ctx.headBranch : ctx.baseBranch;
   if (!ref) return true;
 
+  // `!` patterns are not applied: these are the default branch's filters, and a pushed commit
+  // that dropped one runs CI. A wrong yes costs a short wait; a wrong no merges before CI.
   if (event.branchesInclude.length > 0) {
-    if (!patternsInclude(event.branchesInclude, (p) => globToRegex(p).test(ref))) return false;
+    if (!event.branchesInclude.some((p) => globToRegex(p).test(ref))) return false;
   }
   if (event.branchesIgnore.length > 0) {
     if (event.branchesIgnore.some((p) => globToRegex(p).test(ref))) return false;
@@ -197,10 +189,11 @@ function eventPathsApply(event: ParsedWorkflowEvent, files: string[]): boolean {
   if (event.pathsInclude.length === 0 && event.pathsIgnore.length === 0) return true;
   if (files.length === 0) return true;
 
+  const includeRegexes = event.pathsInclude.map(globToRegex);
   const ignoreRegexes = event.pathsIgnore.map(globToRegex);
   for (const file of files) {
     const matchesInclude =
-      event.pathsInclude.length === 0 || patternsInclude(event.pathsInclude, (p) => globToRegex(p).test(file));
+      includeRegexes.length === 0 || includeRegexes.some((r) => r.test(file));
     if (!matchesInclude) continue;
     if (ignoreRegexes.some((r) => r.test(file))) continue;
     return true;
