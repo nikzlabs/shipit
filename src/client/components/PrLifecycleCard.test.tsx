@@ -332,6 +332,15 @@ describe("PrLifecycleCard", () => {
       expect(startRebase).toHaveBeenCalledWith("s1", "develop");
     });
 
+    it("hides the item when the session has no remote", async () => {
+      const user = userEvent.setup();
+      setCard("s1", openPrCard);
+
+      render(<PrLifecycleCard sessionId="s1" />);
+      await user.click(screen.getByLabelText("Pull request actions"));
+      expect(screen.queryByRole("menuitem", { name: /^Sync with/ })).toBeNull();
+    });
+
     it("disables the item and does not rebase while the agent is in a turn", async () => {
       const user = userEvent.setup();
       setCard("s1", openPrCard);
@@ -1315,6 +1324,24 @@ describe("PrLifecycleCard", () => {
       expect(startRebase).toHaveBeenCalledTimes(1);
       expect(startRebase).toHaveBeenCalledWith("s1", "develop");
     });
+
+    it("does not call startRebase if the agent is running when clicked", async () => {
+
+      setCard("s1", greenPrCard);
+      setStatus("s1", { mergeable: "conflicting" });
+      useSessionStore.setState({ activeRunnerSessions: new Set(["s1"]) });
+
+      const startRebase = vi.fn().mockResolvedValue(undefined);
+      useGitStore.setState({ startRebase });
+
+      render(<PrLifecycleCard sessionId="s1" />);
+
+      await act(async () => {
+        fireEvent.click(screen.getByText("Resolve conflicts"));
+      });
+
+      expect(startRebase).not.toHaveBeenCalled();
+    });
   });
 });
 
@@ -1332,6 +1359,14 @@ describe("PrStateBadge", () => {
     render(<PrStateBadge sessionId="s1" />);
 
     expect(screen.getByTitle("PR merged")).toBeInTheDocument();
+  });
+
+  it("renders open badge for open PR", () => {
+    setStatus("s1", { prState: "open", checks: { state: "success", total: 0, passed: 0, failed: 0, pending: 0 } });
+
+    render(<PrStateBadge sessionId="s1" />);
+
+    expect(screen.getByTitle("PR open")).toBeInTheDocument();
   });
 
   it("renders open badge regardless of CI state", () => {

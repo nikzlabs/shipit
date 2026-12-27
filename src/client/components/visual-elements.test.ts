@@ -174,16 +174,31 @@ describe("buildVisualElements", () => {
   });
 
   describe("standalone tools", () => {
-    it.each(["AskUserQuestion", "EnterPlanMode"])("keeps %s messages standalone", (name) => {
+    it("keeps AskUserQuestion messages standalone", () => {
       const elements = buildVisualElements([
         toolMsg([tool("t1", "Bash")]),
-        toolMsg([tool("t2", name)]),
+        toolMsg([tool("t2", "AskUserQuestion", { questions: [] })]),
         toolMsg([tool("t3", "Grep")]),
       ]);
 
       expect(elements).toHaveLength(3);
       expect(elements[0].kind).toBe("tool-group");
-      expect(elements[1]).toMatchObject({ kind: "standalone-tool", messageIndex: 1, tool: { name } });
+      expect(elements[1]).toMatchObject({ kind: "standalone-tool", messageIndex: 1 });
+      expect(elements[2].kind).toBe("tool-group");
+    });
+
+    it("keeps EnterPlanMode messages standalone", () => {
+      const elements = buildVisualElements([
+        toolMsg([tool("t1", "Bash")]),
+        toolMsg([tool("t2", "EnterPlanMode")]),
+        toolMsg([tool("t3", "Grep")]),
+      ]);
+      expect(elements).toHaveLength(3);
+      expect(elements[0].kind).toBe("tool-group");
+      expect(elements[1]).toMatchObject({ kind: "standalone-tool", messageIndex: 1 });
+      if (elements[1].kind === "standalone-tool") {
+        expect(elements[1].tool.name).toBe("EnterPlanMode");
+      }
       expect(elements[2].kind).toBe("tool-group");
     });
 
@@ -322,11 +337,11 @@ describe("buildVisualElements", () => {
       }
     });
 
-    it.each(["ExitPlanMode", "AskUserQuestion"])("splits mixed groupable + %s into tool-group + standalone (no dialog jump)", (name) => {
+    it("splits mixed groupable + ExitPlanMode into tool-group + standalone (no dialog jump)", () => {
 
       const elements = buildVisualElements([
         assistantMsg("Here is my plan."),
-        toolMsg([tool("t1", "Read"), tool("t2", name)]),
+        toolMsg([tool("t1", "Read"), tool("t2", "ExitPlanMode")]),
       ]);
 
       expect(elements).toHaveLength(3);
@@ -338,7 +353,24 @@ describe("buildVisualElements", () => {
       }
       expect(elements[2]).toMatchObject({ kind: "standalone-tool" });
       if (elements[2].kind === "standalone-tool") {
-        expect(elements[2].tool.name).toBe(name);
+        expect(elements[2].tool.name).toBe("ExitPlanMode");
+      }
+    });
+
+    it("splits mixed groupable + AskUserQuestion into tool-group + standalone", () => {
+      const elements = buildVisualElements([
+        toolMsg([tool("t1", "Grep"), tool("t2", "AskUserQuestion", { questions: [] })]),
+      ]);
+
+      expect(elements).toHaveLength(2);
+      expect(elements[0].kind).toBe("tool-group");
+      if (elements[0].kind === "tool-group") {
+        expect(elements[0].items).toHaveLength(1);
+        expect(elements[0].items[0].tool.name).toBe("Grep");
+      }
+      expect(elements[1]).toMatchObject({ kind: "standalone-tool" });
+      if (elements[1].kind === "standalone-tool") {
+        expect(elements[1].tool.name).toBe("AskUserQuestion");
       }
     });
   });
@@ -598,6 +630,23 @@ describe("buildVisualElements", () => {
       }
     });
 
+    it("earlier tool-groups lose streaming after post-processing", () => {
+      const elements = buildVisualElements([
+        toolMsg([tool("t1", "Bash")], { streaming: true }),
+        toolMsg([tool("t2", "Read")], { text: "checking", streaming: true }),
+        toolMsg([tool("t3", "Grep")], { streaming: true }),
+      ]);
+
+      expect(elements[0].kind).toBe("tool-group");
+      if (elements[0].kind === "tool-group") {
+        expect(elements[0].streaming).toBe(false);
+      }
+      expect(elements[2].kind).toBe("tool-group");
+      if (elements[2].kind === "tool-group") {
+        expect(elements[2].streaming).toBe(true);
+      }
+    });
+
     it("subagent streaming is also de-duped", () => {
       const elements = buildVisualElements([
         toolMsg([tool("t1", "Skill", { skill: "plan" })], { streaming: true }),
@@ -681,6 +730,28 @@ describe("buildVisualElements", () => {
         expect(elements[3].items[1].tool.name).toBe("Bash");
       }
       expect(elements[4]).toMatchObject({ kind: "message", index: 5 });
+    });
+
+    it("handles TodoWrite breaking a tool group", () => {
+      const messages: ChatMessage[] = [
+        toolMsg([tool("t1", "Bash")]),
+        toolMsg([tool("t2", "Read")]),
+        toolMsg([tool("t3", "TodoWrite", { todos: [] })]),
+        toolMsg([tool("t4", "Bash")]),
+        toolMsg([tool("t5", "Grep")]),
+      ];
+      const elements = buildVisualElements(messages);
+
+      expect(elements).toHaveLength(3);
+      expect(elements[0].kind).toBe("tool-group");
+      if (elements[0].kind === "tool-group") {
+        expect(elements[0].items).toHaveLength(2);
+      }
+      expect(elements[1]).toMatchObject({ kind: "message", index: 2, hideTools: false });
+      expect(elements[2].kind).toBe("tool-group");
+      if (elements[2].kind === "tool-group") {
+        expect(elements[2].items).toHaveLength(2);
+      }
     });
 
     it("handles assistant message with no tools (empty toolUse array)", () => {

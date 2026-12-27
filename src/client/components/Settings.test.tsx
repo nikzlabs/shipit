@@ -837,6 +837,13 @@ describe("Settings - Tab switching", () => {
     expect(screen.getByTestId("services-panel")).toBeInTheDocument();
   });
 
+  it("clicking Git tab switches to git section", async () => {
+    render(<Settings {...defaultProps} />);
+    await userEvent.click(screen.getByRole("tab", { name: "Git" }));
+    expect(screen.getByLabelText("Name")).toBeInTheDocument();
+    expect(screen.queryByTestId("claude-auth-card")).not.toBeInTheDocument();
+  });
+
   it("clicking Model providers switches back", async () => {
     render(<Settings {...defaultProps} />);
     await userEvent.click(screen.getByRole("tab", { name: "Integrations" }));

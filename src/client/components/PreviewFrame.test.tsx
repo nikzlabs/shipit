@@ -689,6 +689,13 @@ describe("PreviewFrame", () => {
     expect(background).toBeInTheDocument();
   });
 
+  it("does not hide the slot the user is looking at", async () => {
+    render(<PreviewFrame preview={detectedPreview(5173)} sessionId="s1" {...defaultProps} />);
+    const active = await screen.findByTitle("Live Preview");
+
+    expect(active).not.toHaveClass("hidden");
+  });
+
   it("stops the active preview rendering when its pane is not on screen", async () => {
     const preview = detectedPreview(5173);
     const { rerender } = render(<PreviewFrame preview={preview} sessionId="s1" {...defaultProps} />);
@@ -1024,6 +1031,13 @@ describe("PreviewFrame", () => {
     expect(order(container)).toEqual(["http://localhost:5173", "http://localhost:3000"]);
   });
 
+  it("shows spinner for fresh session start (no stale iframe)", () => {
+
+    render(<PreviewFrame preview={null} sessionId="session-a" {...defaultProps} />);
+    expect(screen.getByText("Starting dev server...")).toBeInTheDocument();
+    expect(screen.queryByTitle("Live Preview")).not.toBeInTheDocument();
+  });
+
   it("keeps the retained iframe (no re-poll, no remount) when the port keeps its owner", async () => {
     usePreviewStore.getState().setServices([
       { name: "web", status: "running", port: 3000, preview: "auto" },
@@ -1177,6 +1191,14 @@ describe("PreviewFrame", () => {
     expect(usePreviewStore.getState().devicePreset?.id).toBe("ipad-mini");
     usePreviewStore.getState().setDevicePreset(null);
     expect(usePreviewStore.getState().devicePreset).toBeNull();
+  });
+
+  it("toggleLandscape flips the isLandscape flag", () => {
+    expect(usePreviewStore.getState().isLandscape).toBe(false);
+    usePreviewStore.getState().toggleLandscape();
+    expect(usePreviewStore.getState().isLandscape).toBe(true);
+    usePreviewStore.getState().toggleLandscape();
+    expect(usePreviewStore.getState().isLandscape).toBe(false);
   });
 
   it("scales the iframe down when the container is smaller than the device", async () => {
@@ -1471,6 +1493,16 @@ describe("PreviewFrame", () => {
       expect(screen.queryByText("web is not running")).not.toBeInTheDocument();
     });
 
+    it("names the service even when it is the only one and everything is down", async () => {
+
+      rememberApi();
+      usePreviewStore.getState().setServices([{ ...API_STOPPED, status: "starting" }]);
+      renderPane({ preview: NOTHING_RUNNING, detectedPorts: [] });
+
+      expect(await screen.findByText("Waiting for api…")).toBeInTheDocument();
+      expect(screen.queryByText("No preview running")).not.toBeInTheDocument();
+    });
+
     it("shows a spinner while the service is starting", async () => {
       rememberApi();
       usePreviewStore.getState().setServices([WEB, { ...API_STOPPED, status: "starting" }]);
@@ -1488,7 +1520,6 @@ describe("PreviewFrame", () => {
       renderPane({ preview: NOTHING_RUNNING, detectedPorts: [] });
 
       expect(await screen.findByText("Waiting for api…")).toBeInTheDocument();
-      expect(screen.queryByText("No preview running")).not.toBeInTheDocument();
       expect(screen.queryByLabelText("Select preview port")).not.toBeInTheDocument();
       expect(document.querySelector(".bg-\\(--color-warning\\)")).toBeInTheDocument();
       expect(document.querySelector(".bg-\\(--color-success\\)")).not.toBeInTheDocument();

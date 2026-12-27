@@ -374,6 +374,15 @@ describe("PluginReposPanel", () => {
       expect(screen.getByText("Allow for ShipIt")).toBeTruthy();
     });
 
+    it("the same host declared REQUIRED is a need — the flag is what decides", () => {
+
+      setSnapshot(withHosts([{ host: "pixellab.ai", reach: "grantable", optional: false }]));
+      render(<PluginReposPanel />);
+      expect(screen.getByTestId("plugin-host-need-artk-pixellab.ai")).toBeTruthy();
+      expect(screen.queryByTestId("plugin-host-optional-artk-pixellab.ai")).toBeNull();
+      expect(screen.getByText("1 need")).toBeTruthy();
+    });
+
     it("an optional host that IS allowed behaves exactly like a required one", () => {
       setSnapshot(withHosts([{ host: "pixellab.ai", reach: "allowed", optional: true }]));
       render(<PluginReposPanel />);

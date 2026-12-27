@@ -129,6 +129,13 @@ describe("FileTree", () => {
     expect(fileButton?.className).not.toContain("bg-(--color-accent-subtle)");
   });
 
+  it("renders files as buttons for clickability", () => {
+    render(<FileTree tree={sampleTree} onRefresh={() => {}} onFileClick={() => {}} />);
+    fireEvent.click(screen.getByText("src"));
+    const fileButton = screen.getByText("index.ts").closest("button");
+    expect(fileButton).not.toBeNull();
+  });
+
   it("renders an Uploads section when uploads are provided", () => {
     const uploads = [
       { id: "1", name: "data.csv", status: "ready" as const, path: "/uploads/data.csv", size: 100, progress: 100 },

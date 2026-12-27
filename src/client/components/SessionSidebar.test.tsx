@@ -692,6 +692,23 @@ describe("SessionSidebar", () => {
       expect(header.compareDocumentPosition(otherResolved) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
+    it("renders the Recently resolved sub-section expanded by default", () => {
+      const sessions = [
+        baseSession({
+          id: "s-merged",
+          title: "Merged work",
+          remoteUrl: repoA.url,
+          createdAt: "2024-01-01T00:00:00.000Z",
+          lastUsedAt: "2024-01-01T00:00:00.000Z",
+          mergedAt: "2024-01-01T00:00:00.000Z",
+        }),
+      ];
+      render(<SessionSidebar {...defaultProps} sessions={sessions} />);
+
+      expect(screen.getByText("Merged work")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Collapse recently resolved" })).toBeTruthy();
+    });
+
     it("collapses the Recently resolved rows on click and remembers it per repo", async () => {
       const user = userEvent.setup();
       const sessions = [

@@ -24,6 +24,10 @@ describe("large-paste", () => {
       expect(isLargePaste("x".repeat(LARGE_PASTE_THRESHOLD_CHARS))).toBe(true);
     });
 
+    it("is false for an empty paste", () => {
+      expect(isLargePaste("")).toBe(false);
+    });
+
     it("counts newlines, so a tall narrow paste can cross the threshold", () => {
       expect(isLargePaste("a\n".repeat(LARGE_PASTE_THRESHOLD_CHARS / 2))).toBe(true);
     });

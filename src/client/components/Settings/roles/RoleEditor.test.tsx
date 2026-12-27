@@ -279,6 +279,20 @@ describe("RoleEditor — the whole role in one place", () => {
     expect(write.prompt).toBe("Review only; do not edit");
   });
 
+  it("shows the server's refusal beside the controls", () => {
+    render(
+      <RoleEditor
+        role={roleOn(DUAL_HARNESS)}
+        agentList={agents}
+        busy={false}
+        error='The role "deep-dive" cannot run: "minimal" is not a reasoning level Claude Code offers.'
+        onCancel={vi.fn()}
+        onSave={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("role-editor-error").textContent).toContain("Claude Code offers");
+  });
+
   it("says so when the install has nothing to run a role on", () => {
     render(
       <RoleEditor

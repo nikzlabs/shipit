@@ -220,6 +220,25 @@ describe("/compact on the quick-capture overlay (docs/294 reqs 5-6)", () => {
     fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
     expect(onSend).not.toHaveBeenCalled();
   });
+
+  it("still sends an ordinary overlay message with its attachment", () => {
+
+    const onSend = vi.fn().mockReturnValue(true);
+    render(<MessageInput surface="overlay" onSend={onSend} disabled={false} />);
+    const textarea = screen.getByRole("textbox");
+    const ev = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(ev, "clipboardData", {
+      value: { items: [], getData: () => "x".repeat(5000) },
+    });
+    fireEvent(textarea, ev);
+    fireEvent.change(textarea, { target: { value: "build me a thing" } });
+
+    expect(screen.getByTestId("send-button")).toBeEnabled();
+    fireEvent.click(screen.getByTestId("send-button"));
+    expect(onSend).toHaveBeenCalledWith(
+      expect.objectContaining({ deferredFiles: [expect.any(File)] }),
+    );
+  });
 });
 
 describe("A refused send keeps what it would have sent (docs/293 req 4)", () => {

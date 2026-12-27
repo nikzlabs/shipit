@@ -51,6 +51,13 @@ describe("SpawnedSessionCard", () => {
     expect(screen.queryByTestId("spawned-session-shipit-fix")).not.toBeInTheDocument();
   });
 
+  it("renders a 'Running' status when the child appears in activeRunnerSessions", () => {
+    seedSessions([mkSession({ id: "child-1" })]);
+    setRunning(["child-1"]);
+    render(<SpawnedSessionCard {...BASE_PROPS} />);
+    expect(screen.getByTestId("spawned-session-status")).toHaveTextContent(/running/i);
+  });
+
   it("transitions between idle and running reactively when activeRunnerSessions changes", () => {
     seedSessions([mkSession({ id: "child-1" })]);
     render(<SpawnedSessionCard {...BASE_PROPS} />);
@@ -96,6 +103,15 @@ describe("SpawnedSessionCard", () => {
     render(<SpawnedSessionCard {...BASE_PROPS} />);
     fireEvent.click(screen.getByRole("button", { name: /open/i }));
     expect(useSessionStore.getState().sessionId).toBe("child-1");
+  });
+
+  it("does NOT call onOpen when the child is missing (defensive)", () => {
+    seedSessions([]);
+    const onOpen = vi.fn();
+    render(<SpawnedSessionCard {...BASE_PROPS} onOpen={onOpen} />);
+    fireEvent.click(screen.getByRole("button", { name: /open/i }));
+
+    expect(onOpen).not.toHaveBeenCalled();
   });
 
   it("omits the branch line when no branch is supplied", () => {

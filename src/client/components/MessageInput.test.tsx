@@ -978,6 +978,16 @@ describe("MessageInput", () => {
       expect(compactOff()).toBe(false);
     });
 
+    it("does not carry the intent at all when the control was not shown", () => {
+      usePrStore.setState({ resetEligibleBySession: {} });
+      useSettingsStore.setState({ autoResetMergedBranch: true });
+      const onSend = renderComposer();
+      typeAndSend();
+
+      expect(onSend).toHaveBeenCalled();
+      expect(optOut()).toEqual({});
+    });
+
     it("re-ticks the reset after a send, and keeps the compaction choice for the next merge (req 5)", () => {
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
       // The send must be accepted, or the controls stay up.
@@ -1207,8 +1217,6 @@ describe("MessageInput", () => {
     }
 
     it("collapses the settings into one control below 700px (req 3)", () => {
-      // A desktop window: the row keys off the composer's width, not the window's (req 2).
-      mockMatchMedia(false);
       renderComposer(520);
       expect(screen.getByTestId("composer-settings-trigger")).toBeInTheDocument();
 
@@ -1224,6 +1232,13 @@ describe("MessageInput", () => {
       expect(screen.queryByTestId("composer-settings-trigger")).toBeNull();
       expect(screen.getByTestId("harness-trigger")).toBeInTheDocument();
       expect(screen.getByTestId("model-trigger")).toBeInTheDocument();
+    });
+
+    it("keys off the COMPOSER's width, not the window's (req 2)", () => {
+
+      mockMatchMedia(false);
+      renderComposer(520);
+      expect(screen.getByTestId("composer-settings-trigger")).toBeInTheDocument();
     });
 
     it("puts Send outside the clipping group so nothing can displace it (req 1)", () => {
