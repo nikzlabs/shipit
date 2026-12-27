@@ -56,11 +56,29 @@ vi.mock("node:child_process", async (importOriginal) => {
   return { ...actual, spawn };
 });
 
-function makeSessionDir(prefix: string): string {
-  const sessionDir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  fs.mkdirSync(path.join(sessionDir, SESSION_WORKSPACE_SUBDIR), { recursive: true });
-  return sessionDir;
+let tmpDir: string;
+
+function setup(): string {
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "service-mgr-"));
+  const dir = path.join(tmpDir, SESSION_WORKSPACE_SUBDIR);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
 }
+
+function writeCompose(dir: string, content: string): void {
+  fs.writeFileSync(path.join(dir, "docker-compose.yml"), content);
+}
+
+async function flushMicrotasks(): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    await new Promise<void>((r) => setImmediate(r));
+  }
+}
+
+afterEach(() => {
+  if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
+  vi.useRealTimers();
+});
 
 function stateOf(workspaceDir: string): string {
   return path.resolve(workspaceDir, "..", SESSION_STATE_SUBDIR);
@@ -78,21 +96,6 @@ function serviceEnvFile(workspaceDir: string, sessionId: string, svc: string): s
 const emptyComposeQuery: ComposeQuery = () => Promise.resolve("");
 
 describe("ServiceManager", () => {
-  let tmpDir: string;
-
-  function setup() {
-    tmpDir = makeSessionDir("service-mgr-");
-    return path.join(tmpDir, SESSION_WORKSPACE_SUBDIR);
-  }
-
-  afterEach(() => {
-    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  function writeCompose(dir: string, content: string): void {
-    fs.writeFileSync(path.join(dir, "docker-compose.yml"), content);
-  }
-
   const fakeComposeRunner: ComposeRunner = () =>
     Promise.reject(new Error("docker not available in test"));
 
@@ -592,8 +595,6 @@ describe("ServiceManager", () => {
       return { dir, mgr, commands, list, web, exit, start };
     }
 
-    afterEach(() => { vi.useRealTimers(); });
-
     it("is marked as such only when its override leaves it the policy", async () => {
       const { dir, mgr } = setupRestarts(`${RESTARTS}  replicas:\n    image: node:20\n    user: "1001:1001"\n    restart: always\n    deploy: { replicas: 2 }\n    x-shipit-preview: manual\n`);
       await mgr.start();
@@ -1017,7 +1018,6 @@ services:
       composeCalls.push(args);
       return Promise.resolve();
     };
-    const composeQuery: ComposeQuery = () => Promise.resolve("");
 
     const mgr = testServiceManager({
       sessionId: "test-session",
@@ -1025,7 +1025,7 @@ services:
       serviceEnvDir: serviceEnvOf(dir),
       composeConfig: { file: "docker-compose.yml", dockerSocket: false },
       composeRunner,
-      composeQuery,
+      composeQuery: emptyComposeQuery,
       pollIntervalMs: 0,
     });
 
@@ -1050,7 +1050,6 @@ services:
 `);
 
     const composeRunner: ComposeRunner = () => Promise.resolve();
-    const composeQuery: ComposeQuery = () => Promise.resolve("");
     const networkJoinCalls: string[] = [];
 
     const mgr = testServiceManager({
@@ -1059,7 +1058,7 @@ services:
       serviceEnvDir: serviceEnvOf(dir),
       composeConfig: { file: "docker-compose.yml", dockerSocket: false },
       composeRunner,
-      composeQuery,
+      composeQuery: emptyComposeQuery,
       pollIntervalMs: 0,
       networkJoinFn: (name) => {
         networkJoinCalls.push(name);
@@ -1768,25 +1767,11 @@ services:
     });
   });
 
-  it("throws for unknown service in startService", async () => {
+  it.each(["startService", "stopService", "restartService"] as const)("throws for unknown service in %s", async (method) => {
     const dir = setup();
     writeCompose(dir, "services:\n  web:\n    image: node:20\n");
     const mgr = createManager(dir);
-    await expect(mgr.startService("nonexistent")).rejects.toThrow("Unknown service");
-  });
-
-  it("throws for unknown service in stopService", async () => {
-    const dir = setup();
-    writeCompose(dir, "services:\n  web:\n    image: node:20\n");
-    const mgr = createManager(dir);
-    await expect(mgr.stopService("nonexistent")).rejects.toThrow("Unknown service");
-  });
-
-  it("throws for unknown service in restartService", async () => {
-    const dir = setup();
-    writeCompose(dir, "services:\n  web:\n    image: node:20\n");
-    const mgr = createManager(dir);
-    await expect(mgr.restartService("nonexistent")).rejects.toThrow("Unknown service");
+    await expect(mgr[method]("nonexistent")).rejects.toThrow("Unknown service");
   });
 
   it("names the failed project-file read, not an unknown service, and registers the services once a read works", async () => {
@@ -1846,21 +1831,6 @@ services:
 });
 
 describe("ServiceManager lifecycle (mocked docker)", () => {
-  let tmpDir: string;
-
-  function setup() {
-    tmpDir = makeSessionDir("service-mgr-lc-");
-    return path.join(tmpDir, SESSION_WORKSPACE_SUBDIR);
-  }
-
-  afterEach(() => {
-    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  function writeCompose(dir: string, content: string): void {
-    fs.writeFileSync(path.join(dir, "docker-compose.yml"), content);
-  }
-
   function createMockedManager(
     dir: string,
     queryResponses: Record<string, string> = {},
@@ -2346,19 +2316,17 @@ describe("ServiceManager lifecycle (mocked docker)", () => {
 });
 
 describe("ServiceManager secret injection", () => {
-  let tmpDir: string;
-
-  function setup() {
-    tmpDir = makeSessionDir("service-mgr-secrets-");
-    return path.join(tmpDir, SESSION_WORKSPACE_SUBDIR);
-  }
-
-  afterEach(() => {
-    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  function writeCompose(dir: string, content: string): void {
-    fs.writeFileSync(path.join(dir, "docker-compose.yml"), content);
+  function secretsManager(dir: string, overrides: Partial<ServiceManagerOptions> = {}) {
+    return testServiceManager({
+      sessionId: "test-session",
+      workspaceDir: dir,
+      serviceEnvDir: serviceEnvOf(dir),
+      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
+      composeQuery: emptyComposeQuery,
+      composeRunner: () => Promise.reject(new Error("no docker")),
+      pollIntervalMs: 0,
+      ...overrides,
+    });
   }
 
   it("writes per-service env files when x-shipit-secrets is declared", async () => {
@@ -2375,17 +2343,7 @@ services:
     x-shipit-secrets:
       - DATABASE_URL
 `);
-    const fakeRunner: ComposeRunner = () => Promise.reject(new Error("no docker"));
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeQuery: emptyComposeQuery,
-      composeRunner: fakeRunner,
-      secretsLoader: async () => ({ STRIPE_KEY: "sk_test_123", DATABASE_URL: "postgres://x" }),
-      pollIntervalMs: 0,
-    });
+    const mgr = secretsManager(dir, { secretsLoader: async () => ({ STRIPE_KEY: "sk_test_123", DATABASE_URL: "postgres://x" }) });
 
     try { await mgr.start(); } catch { /* expected — no docker */ }
 
@@ -2412,17 +2370,7 @@ services:
   db:
     image: postgres:16
 `);
-    const fakeRunner: ComposeRunner = () => Promise.reject(new Error("no docker"));
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeQuery: emptyComposeQuery,
-      composeRunner: fakeRunner,
-      secretsLoader: async () => ({ STRIPE_KEY: "sk" }),
-      pollIntervalMs: 0,
-    });
+    const mgr = secretsManager(dir, { secretsLoader: async () => ({ STRIPE_KEY: "sk" }) });
 
     try { await mgr.start(); } catch { /* expected */ }
 
@@ -2440,16 +2388,7 @@ services:
     x-shipit-secrets:
       - STRIPE_KEY
 `);
-    const fakeRunner: ComposeRunner = () => Promise.reject(new Error("no docker"));
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeQuery: emptyComposeQuery,
-      composeRunner: fakeRunner,
-      pollIntervalMs: 0,
-    });
+    const mgr = secretsManager(dir);
 
     try { await mgr.start(); } catch { /* expected */ }
 
@@ -2480,16 +2419,7 @@ services:
       if (key === "inspect") return Promise.resolve(JSON.stringify([{ NetworkSettings: { Networks: {} } }]));
       return Promise.resolve("");
     };
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeRunner,
-      composeQuery,
-      secretsLoader: async () => ({ ...secrets }),
-      pollIntervalMs: 0,
-    });
+    const mgr = secretsManager(dir, { composeRunner, composeQuery, secretsLoader: async () => ({ ...secrets }) });
 
     await mgr.start();
     expect(fs.readFileSync(serviceEnvFile(dir, "test-session", "api"), "utf-8"))
@@ -2513,16 +2443,7 @@ services:
 `);
     let secret = "old";
     const composeRunner = vi.fn<ComposeRunner>(() => Promise.resolve());
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeRunner,
-      composeQuery: emptyComposeQuery,
-      secretsLoader: async () => ({ API_KEY: secret }),
-      pollIntervalMs: 0,
-    });
+    const mgr = secretsManager(dir, { composeRunner, secretsLoader: async () => ({ API_KEY: secret }) });
 
     await mgr.start();
     secret = "new";
@@ -2549,16 +2470,7 @@ services:
       - API_KEY
 `);
     const composeRunner = vi.fn<ComposeRunner>(() => Promise.resolve());
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeRunner,
-      composeQuery: emptyComposeQuery,
-      secretsLoader: async () => ({ API_KEY: "value" }),
-      pollIntervalMs: 0,
-    });
+    const mgr = secretsManager(dir, { composeRunner, secretsLoader: async () => ({ API_KEY: "value" }) });
 
     await mgr.start();
     composeRunner.mockClear();
@@ -2579,17 +2491,7 @@ services:
     x-shipit-secrets:
       - DATABASE_URL
 `);
-    const fakeRunner: ComposeRunner = () => Promise.reject(new Error("no docker"));
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeQuery: emptyComposeQuery,
-      composeRunner: fakeRunner,
-      secretsLoader: async () => ({ DATABASE_URL: "postgres://x" }),
-      pollIntervalMs: 0,
-    });
+    const mgr = secretsManager(dir, { secretsLoader: async () => ({ DATABASE_URL: "postgres://x" }) });
 
     try { await mgr.start(); } catch { /* expected */ }
 
@@ -2614,17 +2516,7 @@ services:
       - DATABASE_URL
       - STRIPE_KEY
 `);
-    const fakeRunner: ComposeRunner = () => Promise.reject(new Error("no docker"));
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeQuery: emptyComposeQuery,
-      composeRunner: fakeRunner,
-      secretsLoader: async () => ({}),
-      pollIntervalMs: 0,
-    });
+    const mgr = secretsManager(dir, { secretsLoader: async () => ({}) });
 
     try { await mgr.start(); } catch { /* expected */ }
 
@@ -2643,17 +2535,7 @@ services:
         agent: true
       - STRIPE_KEY
 `);
-    const fakeRunner: ComposeRunner = () => Promise.reject(new Error("no docker"));
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeQuery: emptyComposeQuery,
-      composeRunner: fakeRunner,
-      secretsLoader: async () => ({ DATABASE_URL: "postgres://x", STRIPE_KEY: "sk" }),
-      pollIntervalMs: 0,
-    });
+    const mgr = secretsManager(dir, { secretsLoader: async () => ({ DATABASE_URL: "postgres://x", STRIPE_KEY: "sk" }) });
 
     try { await mgr.start(); } catch { /* expected */ }
 
@@ -2683,17 +2565,7 @@ services:
       append: (_sid: string, channel: string, text: string) => { stored.push({ channel, text }); },
       snapshotText: () => "",
     } as unknown as ConstructorParameters<typeof ServiceManager>[0]["logStore"];
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeQuery: emptyComposeQuery,
-      composeRunner: () => Promise.reject(new Error("no docker")),
-      secretsLoader: async () => ({ DATABASE_URL: "postgres://a\0b" }),
-      pollIntervalMs: 0,
-      logStore,
-    });
+    const mgr = secretsManager(dir, { logStore, secretsLoader: async () => ({ DATABASE_URL: "postgres://a\0b" }) });
 
     try { await mgr.start(); } catch { /* expected */ }
 
@@ -2715,17 +2587,7 @@ services:
     x-shipit-secrets:
       - STRIPE_KEY
 `);
-    const fakeRunner: ComposeRunner = () => Promise.reject(new Error("no docker"));
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeQuery: emptyComposeQuery,
-      composeRunner: fakeRunner,
-      secretsLoader: async () => ({ STRIPE_KEY: "sk" }),
-      pollIntervalMs: 0,
-    });
+    const mgr = secretsManager(dir, { secretsLoader: async () => ({ STRIPE_KEY: "sk" }) });
 
     try { await mgr.start(); } catch { /* expected */ }
 
@@ -2745,16 +2607,8 @@ services:
     x-shipit-secrets:
       - DATABASE_URL
 `);
-    const fakeRunner: ComposeRunner = () => Promise.reject(new Error("no docker"));
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeQuery: emptyComposeQuery,
-      composeRunner: fakeRunner,
+    const mgr = secretsManager(dir, {
       secretsLoader: async () => ({ DATABASE_URL: "postgres://x" }),
-      pollIntervalMs: 0,
       dockerSecretsConfig: {
         internalDir: secretsRoot,
         entrypointSourcePath: entrypointPath,
@@ -2796,16 +2650,8 @@ services:
     x-shipit-secrets:
       - DATABASE_URL
 `);
-    const fakeRunner: ComposeRunner = () => Promise.reject(new Error("no docker"));
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeQuery: emptyComposeQuery,
-      composeRunner: fakeRunner,
+    const mgr = secretsManager(dir, {
       secretsLoader: async () => ({ DATABASE_URL: "postgres://x" }),
-      pollIntervalMs: 0,
       dockerSecretsConfig: {
         internalDir: secretsRoot,
         entrypointSourcePath: entrypointPath,
@@ -2835,16 +2681,8 @@ services:
     x-shipit-secrets:
       - DATABASE_URL
 `);
-    const fakeRunner: ComposeRunner = () => Promise.reject(new Error("no docker"));
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeQuery: emptyComposeQuery,
-      composeRunner: fakeRunner,
+    const mgr = secretsManager(dir, {
       secretsLoader: async () => ({ DATABASE_URL: "postgres://x" }),
-      pollIntervalMs: 0,
       dockerSecretsConfig: {
         internalDir: secretsRoot,
         hostDir: "/var/lib/shipit/secrets",
@@ -2877,16 +2715,8 @@ services:
     x-shipit-secrets:
       - DATABASE_URL
 `);
-    const fakeRunner: ComposeRunner = () => Promise.reject(new Error("no docker"));
-    const make = () => testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeQuery: emptyComposeQuery,
-      composeRunner: fakeRunner,
+    const make = () => secretsManager(dir, {
       secretsLoader: async () => ({ DATABASE_URL: "postgres://x" }),
-      pollIntervalMs: 0,
       dockerSecretsConfig: {
         internalDir: secretsRoot,
         entrypointSourcePath: entrypointPath,
@@ -2920,16 +2750,9 @@ services:
     x-shipit-secrets:
       - DATABASE_URL
 `);
-    const fakeRunner: ComposeRunner = () => Promise.reject(new Error("no docker"));
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeQuery: emptyComposeQuery,
-      composeRunner: fakeRunner,
-      secretsLoader: async () => ({ DATABASE_URL: "postgres://x" }),
-      pollIntervalMs: 0,
+    const mgr = secretsManager(dir, {
       serviceEnvDir: serviceEnvRoot,
+      secretsLoader: async () => ({ DATABASE_URL: "postgres://x" }),
     });
 
     try { await mgr.start(); } catch { /* expected — no docker */ }
@@ -2960,16 +2783,9 @@ services:
       - ANTHROPIC_API_KEY
       - GITHUB_TOKEN
 `);
-    const fakeRunner: ComposeRunner = () => Promise.reject(new Error("no docker"));
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeQuery: emptyComposeQuery,
-      composeRunner: fakeRunner,
-      secretsLoader: async () => ({ ANTHROPIC_API_KEY: "sk-ant-xxx", GITHUB_TOKEN: "ghp_xxx" }),
-      pollIntervalMs: 0,
+    const mgr = secretsManager(dir, {
       serviceEnvDir: serviceEnvRoot,
+      secretsLoader: async () => ({ ANTHROPIC_API_KEY: "sk-ant-xxx", GITHUB_TOKEN: "ghp_xxx" }),
     });
 
     try { await mgr.start(); } catch { /* expected */ }
@@ -3007,15 +2823,11 @@ services:
       if (key === "inspect") return Promise.resolve(JSON.stringify([{ NetworkSettings: { Networks: {} } }]));
       return Promise.resolve("");
     };
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
+    const mgr = secretsManager(dir, {
       composeRunner,
       composeQuery,
-      secretsLoader: async () => ({ ...secrets }),
-      pollIntervalMs: 0,
       serviceEnvDir: serviceEnvRoot,
+      secretsLoader: async () => ({ ...secrets }),
     });
 
     await mgr.start();
@@ -3046,17 +2858,10 @@ services:
     x-shipit-secrets:
       - DATABASE_URL
 `);
-    const composeRunner: ComposeRunner = () => Promise.resolve();
-    const composeQuery: ComposeQuery = () => Promise.resolve("");
-    const make = () => testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeRunner,
-      composeQuery,
-      secretsLoader: async () => ({ DATABASE_URL: "postgres://x" }),
-      pollIntervalMs: 0,
+    const make = () => secretsManager(dir, {
+      composeRunner: () => Promise.resolve(),
       serviceEnvDir: serviceEnvRoot,
+      secretsLoader: async () => ({ DATABASE_URL: "postgres://x" }),
     });
     const sessionDir = path.join(serviceEnvRoot, "test-session");
 
@@ -3089,17 +2894,7 @@ services:
         agent: true
       - SENTRY_DSN
 `);
-    const fakeRunner: ComposeRunner = () => Promise.reject(new Error("no docker"));
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeQuery: emptyComposeQuery,
-      composeRunner: fakeRunner,
-      secretsLoader: async () => ({}),
-      pollIntervalMs: 0,
-    });
+    const mgr = secretsManager(dir, { secretsLoader: async () => ({}) });
 
     const events: { declared: { name: string }[]; missingRequired: string[]; agentNames: string[] }[] = [];
     mgr.on("secrets_status", (snap: SecretsStatusInternalSnapshot) => {
@@ -3129,19 +2924,13 @@ services:
 `);
     let declarations: PluginCredentialDeclaration[] = [];
     const composeCalls: string[][] = [];
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeQuery: emptyComposeQuery,
-      composeRunner: (args: string[]) => {
+    const mgr = secretsManager(dir, {
+      composeRunner: (args) => {
         composeCalls.push(args);
         return Promise.reject(new Error("no docker"));
       },
       secretsLoader: async () => ({}),
       pluginCredentialsLoader: () => declarations,
-      pollIntervalMs: 0,
     });
 
     const snapshots: SecretsStatusInternalSnapshot[] = [];
@@ -3168,18 +2957,11 @@ services:
   it("refreshSecretsStatus leaves the snapshot alone when the compose file will not parse", async () => {
     const dir = setup();
     writeCompose(dir, "services:\n  api:\n    image: node:20\n");
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeQuery: emptyComposeQuery,
-      composeRunner: () => Promise.reject(new Error("no docker")),
+    const mgr = secretsManager(dir, {
       secretsLoader: async () => ({}),
       pluginCredentialsLoader: () => [
         { repo: "art-kit", plugin: "palette", alias: "artk", credentials: [{ name: "FAL_KEY", optional: false }] },
       ],
-      pollIntervalMs: 0,
     });
 
     fs.writeFileSync(path.join(dir, "docker-compose.yml"), "services: [unclosed\n  - broken");
@@ -3191,22 +2973,6 @@ services:
 });
 
 describe("ServiceManager install-running retry gate", () => {
-  let tmpDir: string;
-
-  function setup() {
-    tmpDir = makeSessionDir("service-mgr-install-");
-    return path.join(tmpDir, SESSION_WORKSPACE_SUBDIR);
-  }
-
-  afterEach(() => {
-    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
-    vi.useRealTimers();
-  });
-
-  function writeCompose(dir: string, content: string): void {
-    fs.writeFileSync(path.join(dir, "docker-compose.yml"), content);
-  }
-
   function makeManager(dir: string) {
     const composeUpCalls: string[][] = [];
     const composeStopCalls: string[] = [];
@@ -3368,12 +3134,6 @@ describe("ServiceManager install-running retry gate", () => {
     expect(web?.status).toBe("error");
     expect(web?.error).toContain("Exited with code 1");
   });
-
-  async function flushMicrotasks(): Promise<void> {
-    for (let i = 0; i < 20; i++) {
-      await new Promise<void>((r) => setImmediate(r));
-    }
-  }
 
   it("restarts errored services when install finishes", async () => {
     const dir = setup();
@@ -3843,39 +3603,36 @@ services:
 });
 
 describe("ServiceManager install gate (x-shipit-depends-on-install)", () => {
-  let tmpDir: string;
-
-  function setup() {
-    tmpDir = makeSessionDir("service-mgr-gate-");
-    return path.join(tmpDir, SESSION_WORKSPACE_SUBDIR);
-  }
-
-  afterEach(() => {
-    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
-    vi.useRealTimers();
-  });
-
-  function writeCompose(dir: string, content: string): void {
-    fs.writeFileSync(path.join(dir, "docker-compose.yml"), content);
-  }
-
   // Tests that hold the shared stack queue need separate session IDs to isolate failures.
-  function makeManager(dir: string, sessionId = "test-session") {
+  function makeManager(
+    dir: string,
+    { sessionId = "test-session", onStop, oomKilled }: {
+      sessionId?: string;
+      onStop?: () => Promise<void>;
+      oomKilled?: boolean;
+    } = {},
+  ) {
     const upCalls: string[][] = [];
     const stopCalls: string[] = [];
-    let psResponse = "";
+    let psResponse: string | (() => string) = "";
 
     const composeRunner: ComposeRunner = (args) => {
       const upIdx = args.indexOf("up");
       if (upIdx >= 0) upCalls.push(args.slice(upIdx));
       const stopIdx = args.indexOf("stop");
-      if (stopIdx >= 0) stopCalls.push(args[stopIdx + 1]);
-      return Promise.resolve();
+      if (stopIdx < 0) return Promise.resolve();
+      stopCalls.push(args[stopIdx + 1]);
+      return onStop?.() ?? Promise.resolve();
     };
     const composeQuery: ComposeQuery = (args) => {
       const key = args.find(a => a === "ps" || a === "inspect" || a === "rm" || a === "network") ?? args[0];
-      if (key === "ps") return Promise.resolve(psResponse);
-      if (key === "inspect") return Promise.resolve(JSON.stringify([{ NetworkSettings: { Networks: {} } }]));
+      if (key === "ps") return Promise.resolve(typeof psResponse === "string" ? psResponse : psResponse());
+      if (key === "inspect") {
+        return Promise.resolve(JSON.stringify([{
+          ...(oomKilled === undefined ? {} : { State: { OOMKilled: oomKilled } }),
+          NetworkSettings: { Networks: {} },
+        }]));
+      }
       return Promise.resolve("");
     };
 
@@ -3893,7 +3650,9 @@ describe("ServiceManager install gate (x-shipit-depends-on-install)", () => {
       mgr,
       upCalls,
       stopCalls,
-      setPsResponse: (s: string) => { psResponse = s; },
+      webUps: () => upNames(upCalls).filter(n => n === "web").length,
+      poll: () => (mgr as unknown as { poller: { pollOnce(): Promise<void> } }).poller.pollOnce(),
+      setPsResponse: (s: string | (() => string)) => { psResponse = s; },
     };
   }
 
@@ -3906,12 +3665,6 @@ describe("ServiceManager install gate (x-shipit-depends-on-install)", () => {
       }
     }
     return names;
-  }
-
-  async function flushMicrotasks(): Promise<void> {
-    for (let i = 0; i < 20; i++) {
-      await new Promise<void>((r) => setImmediate(r));
-    }
   }
 
   it("does not start a gated service while install is running", async () => {
@@ -4012,7 +3765,7 @@ describe("ServiceManager install gate (x-shipit-depends-on-install)", () => {
   it("reports how long the install gate held the preview services", async () => {
     const dir = setup();
     writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
-    const { mgr, setPsResponse } = makeManager(dir, "test-session-gate-timing");
+    const { mgr, setPsResponse } = makeManager(dir, { sessionId: "test-session-gate-timing" });
 
     mgr.setInstallRunning(true);
     await mgr.start();
@@ -4034,7 +3787,7 @@ describe("ServiceManager install gate (x-shipit-depends-on-install)", () => {
     const dir = setup();
     writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
     const sessionId = "test-session-gate-clock";
-    const { mgr, setPsResponse } = makeManager(dir, sessionId);
+    const { mgr, setPsResponse } = makeManager(dir, { sessionId });
 
     mgr.setInstallRunning(true);
     await mgr.start();
@@ -4056,7 +3809,7 @@ describe("ServiceManager install gate (x-shipit-depends-on-install)", () => {
   it("reports the gate wait as install-failed when the install fails", async () => {
     const dir = setup();
     writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
-    const { mgr } = makeManager(dir, "test-session-gate-timing-failed");
+    const { mgr } = makeManager(dir, { sessionId: "test-session-gate-timing-failed" });
 
     mgr.setInstallRunning(true);
     await mgr.start();
@@ -4077,7 +3830,7 @@ describe("ServiceManager install gate (x-shipit-depends-on-install)", () => {
       dir,
       "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n    x-shipit-depends-on-install: false\n",
     );
-    const { mgr } = makeManager(dir, "test-session-gate-timing-none");
+    const { mgr } = makeManager(dir, { sessionId: "test-session-gate-timing-none" });
 
     const seen = await timingLines(async () => {
       mgr.setInstallRunning(true);
@@ -4093,7 +3846,7 @@ describe("ServiceManager install gate (x-shipit-depends-on-install)", () => {
     const dir = setup();
     writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
     const sessionId = "test-session-gate-queue";
-    const { mgr, upCalls, setPsResponse } = makeManager(dir, sessionId);
+    const { mgr, upCalls, setPsResponse } = makeManager(dir, { sessionId });
 
     mgr.setInstallRunning(true);
     await mgr.start();
@@ -4393,37 +4146,8 @@ services:
 
     let releaseStop = (): void => {};
     const stopLanded = new Promise<void>((resolve) => { releaseStop = resolve; });
-    const upCalls: string[][] = [];
-    let psResponse = JSON.stringify({ Service: "web", ID: "abc", State: "running", ExitCode: 0 });
-
-    const composeRunner: ComposeRunner = async (args) => {
-      const upIdx = args.indexOf("up");
-      if (upIdx >= 0) upCalls.push(args.slice(upIdx));
-      if (args.includes("stop")) await stopLanded;
-    };
-    const composeQuery: ComposeQuery = (args) => {
-      const key = args.find(a => a === "ps" || a === "inspect" || a === "rm" || a === "network") ?? args[0];
-      if (key === "ps") return Promise.resolve(psResponse);
-      if (key === "inspect") {
-        return Promise.resolve(JSON.stringify([{
-          State: { OOMKilled: false },
-          NetworkSettings: { Networks: {} },
-        }]));
-      }
-      return Promise.resolve("");
-    };
-
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeRunner,
-      composeQuery,
-      pollIntervalMs: 0,
-    });
-    const poll = () => (mgr as unknown as { poller: { pollOnce(): Promise<void> } }).poller.pollOnce();
-    const webUps = () => upNames(upCalls).filter(n => n === "web").length;
+    const { mgr, poll, webUps, setPsResponse } = makeManager(dir, { onStop: () => stopLanded, oomKilled: false });
+    setPsResponse(JSON.stringify({ Service: "web", ID: "abc", State: "running", ExitCode: 0 }));
 
     mgr.setInstallRunning(true);
     await mgr.start();
@@ -4433,7 +4157,7 @@ services:
     const upsBefore = webUps();
 
     mgr.setInstallRunning(true);
-    psResponse = JSON.stringify({ Service: "web", ID: "abc", State: "exited", ExitCode: 137 });
+    setPsResponse(JSON.stringify({ Service: "web", ID: "abc", State: "exited", ExitCode: 137 }));
     mgr.setInstallRunning(false);
     await flushMicrotasks();
 
@@ -4454,29 +4178,11 @@ services:
     const dir = setup();
     writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
 
-    const upCalls: string[][] = [];
-    const composeRunner: ComposeRunner = async (args) => {
-      const upIdx = args.indexOf("up");
-      if (upIdx >= 0) upCalls.push(args.slice(upIdx));
-      if (args.includes("stop")) await new Promise<void>(() => { /* never settles */ });
-    };
-    const composeQuery: ComposeQuery = (args) => {
-      const key = args.find(a => a === "ps" || a === "inspect" || a === "rm" || a === "network") ?? args[0];
-      if (key === "ps") return Promise.resolve(JSON.stringify({ Service: "web", ID: "abc", State: "running", ExitCode: 0 }));
-      if (key === "inspect") return Promise.resolve(JSON.stringify([{ NetworkSettings: { Networks: {} } }]));
-      return Promise.resolve("");
-    };
-
-    const mgr = testServiceManager({
+    const { mgr, webUps, setPsResponse } = makeManager(dir, {
       sessionId: "gate-hung-teardown",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeRunner,
-      composeQuery,
-      pollIntervalMs: 0,
+      onStop: () => new Promise<void>(() => { /* never settles */ }),
     });
-    const webUps = () => upNames(upCalls).filter(n => n === "web").length;
+    setPsResponse(JSON.stringify({ Service: "web", ID: "abc", State: "running", ExitCode: 0 }));
 
     mgr.setInstallRunning(true);
     await mgr.start();
@@ -4504,31 +4210,10 @@ services:
     writeCompose(dir,
       "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n    stop_grace_period: 1m30s\n");
 
-    const upCalls: string[][] = [];
     let releaseStop = (): void => {};
     const stopLanded = new Promise<void>((resolve) => { releaseStop = resolve; });
-    const composeRunner: ComposeRunner = async (args) => {
-      const upIdx = args.indexOf("up");
-      if (upIdx >= 0) upCalls.push(args.slice(upIdx));
-      if (args.includes("stop")) await stopLanded;
-    };
-    const composeQuery: ComposeQuery = (args) => {
-      const key = args.find(a => a === "ps" || a === "inspect" || a === "rm" || a === "network") ?? args[0];
-      if (key === "ps") return Promise.resolve(JSON.stringify({ Service: "web", ID: "abc", State: "running", ExitCode: 0 }));
-      if (key === "inspect") return Promise.resolve(JSON.stringify([{ NetworkSettings: { Networks: {} } }]));
-      return Promise.resolve("");
-    };
-
-    const mgr = testServiceManager({
-      sessionId: "gate-long-grace",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeRunner,
-      composeQuery,
-      pollIntervalMs: 0,
-    });
-    const webUps = () => upNames(upCalls).filter(n => n === "web").length;
+    const { mgr, webUps, setPsResponse } = makeManager(dir, { sessionId: "gate-long-grace", onStop: () => stopLanded });
+    setPsResponse(JSON.stringify({ Service: "web", ID: "abc", State: "running", ExitCode: 0 }));
 
     mgr.setInstallRunning(true);
     await mgr.start();
@@ -4555,32 +4240,11 @@ services:
     const dir = setup();
     writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
 
-    const upCalls: string[][] = [];
     let releaseQueueHolder = (): void => {};
     const queueHeld = new Promise<void>((resolve) => { releaseQueueHolder = resolve; });
-    const composeRunner: ComposeRunner = (args) => {
-      const upIdx = args.indexOf("up");
-      if (upIdx >= 0) upCalls.push(args.slice(upIdx));
-      return Promise.resolve();
-    };
-    const composeQuery: ComposeQuery = (args) => {
-      const key = args.find(a => a === "ps" || a === "inspect" || a === "rm" || a === "network") ?? args[0];
-      if (key === "ps") return Promise.resolve(JSON.stringify({ Service: "web", ID: "abc", State: "running", ExitCode: 0 }));
-      if (key === "inspect") return Promise.resolve(JSON.stringify([{ NetworkSettings: { Networks: {} } }]));
-      return Promise.resolve("");
-    };
-
     const sessionId = "gate-stale-queued-batch";
-    const mgr = testServiceManager({
-      sessionId,
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeRunner,
-      composeQuery,
-      pollIntervalMs: 0,
-    });
-    const webUps = () => upNames(upCalls).filter(n => n === "web").length;
+    const { mgr, webUps, setPsResponse } = makeManager(dir, { sessionId });
+    setPsResponse(JSON.stringify({ Service: "web", ID: "abc", State: "running", ExitCode: 0 }));
 
     mgr.setInstallRunning(true);
     await mgr.start();
@@ -4615,30 +4279,12 @@ services:
     const dir = setup();
     writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
 
-    const upCalls: string[][] = [];
     const stopReleases: (() => void)[] = [];
-    const composeRunner: ComposeRunner = async (args) => {
-      const upIdx = args.indexOf("up");
-      if (upIdx >= 0) upCalls.push(args.slice(upIdx));
-      if (args.includes("stop")) await new Promise<void>((r) => stopReleases.push(r));
-    };
-    const composeQuery: ComposeQuery = (args) => {
-      const key = args.find(a => a === "ps" || a === "inspect" || a === "rm" || a === "network") ?? args[0];
-      if (key === "ps") return Promise.resolve(JSON.stringify({ Service: "web", ID: "abc", State: "running", ExitCode: 0 }));
-      if (key === "inspect") return Promise.resolve(JSON.stringify([{ NetworkSettings: { Networks: {} } }]));
-      return Promise.resolve("");
-    };
-
-    const mgr = testServiceManager({
+    const { mgr, webUps, setPsResponse } = makeManager(dir, {
       sessionId: "gate-teardown-generations",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeRunner,
-      composeQuery,
-      pollIntervalMs: 0,
+      onStop: () => new Promise<void>((r) => { stopReleases.push(r); }),
     });
-    const webUps = () => upNames(upCalls).filter(n => n === "web").length;
+    setPsResponse(JSON.stringify({ Service: "web", ID: "abc", State: "running", ExitCode: 0 }));
 
     mgr.setInstallRunning(true);
     await mgr.start();
@@ -4696,58 +4342,33 @@ services:
     const dir = setup();
     writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
 
-    let webUps = 0;
-    const upCalls: string[][] = [];
-    const composeRunner: ComposeRunner = (args) => {
-      const upIdx = args.indexOf("up");
-      if (upIdx >= 0) {
-        const call = args.slice(upIdx);
-        if (call.some(a => a === "web")) webUps++;
-        upCalls.push(call);
-      }
-      return Promise.resolve();
-    };
-    const composeQuery: ComposeQuery = (args) => {
-      const key = args.find(a => a === "ps" || a === "inspect" || a === "rm" || a === "network") ?? args[0];
-      if (key === "ps") {
-        const running = webUps >= 2;
-        return Promise.resolve(JSON.stringify({
-          Service: "web", ID: "abc",
-          State: running ? "running" : "exited",
-          ExitCode: running ? 0 : 127,
-        }));
-      }
-      if (key === "inspect") return Promise.resolve(JSON.stringify([{ NetworkSettings: { Networks: {} } }]));
-      return Promise.resolve("");
-    };
-
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeRunner,
-      composeQuery,
-      pollIntervalMs: 0,
+    const { mgr, upCalls, setPsResponse } = makeManager(dir);
+    const webUpCalls = () => upCalls.filter(call => call.includes("web")).length;
+    setPsResponse(() => {
+      const running = webUpCalls() >= 2;
+      return JSON.stringify({
+        Service: "web", ID: "abc",
+        State: running ? "running" : "exited",
+        ExitCode: running ? 0 : 127,
+      });
     });
 
     mgr.setInstallRunning(true);
     await mgr.start();
-    expect(webUps).toBe(0);
+    expect(webUpCalls()).toBe(0);
 
     mgr.setInstallRunning(false);
     await vi.advanceTimersByTimeAsync(1_000);
 
     expect(mgr.getService("web")?.status).toBe("running");
-    expect(webUps).toBeGreaterThanOrEqual(2);
+    expect(webUpCalls()).toBeGreaterThanOrEqual(2);
   });
 
   it("keeps the post-gate window open while the service establishes — a crash after first `running` is retried", async () => {
     vi.useFakeTimers();
     const dir = setup();
     writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
-    const { mgr, setPsResponse } = makeManager(dir);
-    const poll = () => (mgr as unknown as { poller: { pollOnce(): Promise<void> } }).poller.pollOnce();
+    const { mgr, poll, setPsResponse } = makeManager(dir);
 
     mgr.setInstallRunning(true);
     await mgr.start();
@@ -4770,8 +4391,7 @@ services:
     vi.useFakeTimers();
     const dir = setup();
     writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
-    const { mgr, setPsResponse } = makeManager(dir);
-    const poll = () => (mgr as unknown as { poller: { pollOnce(): Promise<void> } }).poller.pollOnce();
+    const { mgr, poll, setPsResponse } = makeManager(dir);
 
     mgr.setInstallRunning(true);
     await mgr.start();
@@ -4808,71 +4428,76 @@ services:
   });
 });
 
-describe("ServiceManager stuck-starting recovery (#2044)", () => {
-  let tmpDir: string;
+interface ManagerOpts extends Pick<ServiceManagerOptions, "networkJoinFn" | "pollIntervalMs"> {
+  up?: (onOutput?: (chunk: string) => void) => Promise<void>;
+  stop?: () => Promise<void>;
+}
 
-  function setup() {
-    tmpDir = makeSessionDir("service-mgr-stuck-");
-    return path.join(tmpDir, SESSION_WORKSPACE_SUBDIR);
-  }
+/** For the describes below: a manager whose `web` container has an address and was not OOM-killed. */
+function makeManager(dir: string, { up, stop, ...options }: ManagerOpts = {}) {
+  let psResponse = "";
+  let psCalls = 0;
+  let ip = "172.16.0.9";
+  const upCalls: string[][] = [];
+  const stopCalls: string[] = [];
 
-  afterEach(() => {
-    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
-    vi.useRealTimers();
+  const composeRunner: ComposeRunner = (args, _cwd, onOutput) => {
+    const upIdx = args.indexOf("up");
+    if (upIdx >= 0) {
+      upCalls.push(args.slice(upIdx));
+      return up?.(onOutput) ?? Promise.resolve();
+    }
+    const stopIdx = args.indexOf("stop");
+    if (stopIdx >= 0) {
+      stopCalls.push(args[stopIdx + 1]);
+      return stop?.() ?? Promise.resolve();
+    }
+    return Promise.resolve();
+  };
+
+  const composeQuery: ComposeQuery = (args) => {
+    const key = args.find(a => a === "ps" || a === "inspect" || a === "rm" || a === "network") ?? args[0];
+    if (key === "ps") {
+      psCalls += 1;
+      return Promise.resolve(psResponse);
+    }
+    if (key === "inspect") {
+      return Promise.resolve(JSON.stringify([{
+        State: { OOMKilled: false },
+        NetworkSettings: { Networks: { "shipit-session-test-session": { IPAddress: ip } } },
+      }]));
+    }
+    return Promise.resolve("");
+  };
+
+  const mgr = testServiceManager({
+    sessionId: "test-session",
+    workspaceDir: dir,
+    serviceEnvDir: serviceEnvOf(dir),
+    composeConfig: { file: "docker-compose.yml", dockerSocket: false },
+    composeRunner,
+    composeQuery,
+    pollIntervalMs: 0,
+    ...options,
   });
 
-  function writeCompose(dir: string, content: string): void {
-    fs.writeFileSync(path.join(dir, "docker-compose.yml"), content);
-  }
+  return {
+    mgr,
+    upCalls,
+    stopCalls,
+    psCalls: () => psCalls,
+    poll: () => (mgr as unknown as { poller: { pollOnce(): Promise<void> } }).poller.pollOnce(),
+    logProcesses: () =>
+      (mgr as unknown as { logProcesses: Map<string, ChildProcess> }).logProcesses,
+    url: () => mgr.getServices().find(s => s.name === "web")?.url,
+    setPsResponse: (s: string) => { psResponse = s; },
+    setIp: (v: string) => { ip = v; },
+  };
+}
 
+describe("ServiceManager stuck-starting recovery (#2044)", () => {
   const MANUAL_COMPOSE =
     "services:\n  web:\n    image: node:20\n    ports: ['3000:3000']\n    x-shipit-preview: manual\n";
-
-  interface ManagerOpts {
-    up?: () => Promise<void>;
-    networkJoinFn?: (networkName: string) => Promise<void>;
-    pollIntervalMs?: number;
-  }
-
-  function makeManager(dir: string, opts: ManagerOpts = {}) {
-    let psResponse = "";
-    let psCalls = 0;
-
-    const composeRunner: ComposeRunner = (args) =>
-      args.includes("up") ? (opts.up?.() ?? Promise.resolve()) : Promise.resolve();
-
-    const composeQuery: ComposeQuery = (args) => {
-      const key = args.find(a => a === "ps" || a === "inspect" || a === "rm" || a === "network") ?? args[0];
-      if (key === "ps") {
-        psCalls += 1;
-        return Promise.resolve(psResponse);
-      }
-      if (key === "inspect") {
-        return Promise.resolve(JSON.stringify([{
-          State: { OOMKilled: false },
-          NetworkSettings: { Networks: { "shipit-session-test-session": { IPAddress: "172.16.0.9" } } },
-        }]));
-      }
-      return Promise.resolve("");
-    };
-
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeRunner,
-      composeQuery,
-      pollIntervalMs: opts.pollIntervalMs ?? 0,
-      ...(opts.networkJoinFn ? { networkJoinFn: opts.networkJoinFn } : {}),
-    });
-
-    return {
-      mgr,
-      setPsResponse: (s: string) => { psResponse = s; },
-      psCalls: () => psCalls,
-    };
-  }
 
   const createdPs = JSON.stringify({ Service: "web", ID: "abc", State: "created", ExitCode: 0 });
   const runningPs = JSON.stringify({ Service: "web", ID: "abc", State: "running", ExitCode: 0 });
@@ -4896,8 +4521,7 @@ describe("ServiceManager stuck-starting recovery (#2044)", () => {
   it("withholds url once the container is known to be gone", async () => {
     const dir = setup();
     writeCompose(dir, MANUAL_COMPOSE);
-    const { mgr, setPsResponse } = makeManager(dir);
-    const poll = () => (mgr as unknown as { poller: { pollOnce(): Promise<void> } }).poller.pollOnce();
+    const { mgr, poll, setPsResponse } = makeManager(dir);
 
     await mgr.start();
     setPsResponse(runningPs);
@@ -5035,68 +4659,15 @@ describe("ServiceManager stuck-starting recovery (#2044)", () => {
 });
 
 describe("ServiceManager starting-state address hygiene (#2044)", () => {
-  let tmpDir: string;
-
-  function setup() {
-    tmpDir = makeSessionDir("service-mgr-addr-");
-    return path.join(tmpDir, SESSION_WORKSPACE_SUBDIR);
-  }
-
-  afterEach(() => {
-    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
-    vi.useRealTimers();
-  });
-
-  function writeCompose(dir: string, content: string): void {
-    fs.writeFileSync(path.join(dir, "docker-compose.yml"), content);
-  }
-
   const MANUAL_COMPOSE =
     "services:\n  web:\n    image: node:20\n    ports: ['3000:3000']\n    x-shipit-preview: manual\n";
-
-  function makeManager(dir: string, opts: { up?: () => Promise<void> } = {}) {
-    let psResponse = "";
-    let ip = "172.16.0.9";
-
-    const composeRunner: ComposeRunner = (args) =>
-      args.includes("up") ? (opts.up?.() ?? Promise.resolve()) : Promise.resolve();
-
-    const composeQuery: ComposeQuery = (args) => {
-      const key = args.find(a => a === "ps" || a === "inspect" || a === "rm" || a === "network") ?? args[0];
-      if (key === "ps") return Promise.resolve(psResponse);
-      if (key === "inspect") {
-        return Promise.resolve(JSON.stringify([{
-          State: { OOMKilled: false },
-          NetworkSettings: { Networks: { "shipit-session-test-session": { IPAddress: ip } } },
-        }]));
-      }
-      return Promise.resolve("");
-    };
-
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeRunner,
-      composeQuery,
-      pollIntervalMs: 0,
-    });
-
-    return {
-      mgr,
-      setPsResponse: (s: string) => { psResponse = s; },
-      setIp: (v: string) => { ip = v; },
-      url: () => mgr.getServices().find(s => s.name === "web")?.url,
-    };
-  }
 
   const runningPs = JSON.stringify({ Service: "web", ID: "abc", State: "running", ExitCode: 0 });
 
   it("does not republish the previous container's address across a stop/start", async () => {
     const dir = setup();
     writeCompose(dir, MANUAL_COMPOSE);
-    const { mgr, setPsResponse, setIp, url } = makeManager(dir);
+    const { mgr, poll, setPsResponse, setIp, url } = makeManager(dir);
 
     await mgr.start();
     setPsResponse(runningPs);
@@ -5113,14 +4684,14 @@ describe("ServiceManager starting-state address hygiene (#2044)", () => {
     expect(url()).toBeUndefined();
 
     setPsResponse(runningPs);
-    await (mgr as unknown as { poller: { pollOnce(): Promise<void> } }).poller.pollOnce();
+    await poll();
     expect(url()).toBe("http://172.16.0.42:3000/");
   });
 
   it("keeps a running service and its URL when `docker compose run` left an exited container", async () => {
     const dir = setup();
     writeCompose(dir, MANUAL_COMPOSE);
-    const { mgr, setPsResponse, url } = makeManager(dir);
+    const { mgr, poll, setPsResponse, url } = makeManager(dir);
 
     await mgr.start();
     setPsResponse(runningPs);
@@ -5134,7 +4705,7 @@ describe("ServiceManager starting-state address hygiene (#2044)", () => {
         Labels: "com.docker.compose.oneoff=True,com.docker.compose.service=web",
       }),
     ].join("\n"));
-    await (mgr as unknown as { poller: { pollOnce(): Promise<void> } }).poller.pollOnce();
+    await poll();
     expect(mgr.getService("web")?.status).toBe("running");
     expect(url()).toBe("http://172.16.0.9:3000/");
   });
@@ -5169,7 +4740,7 @@ describe("ServiceManager starting-state address hygiene (#2044)", () => {
     vi.useFakeTimers();
     const dir = setup();
     writeCompose(dir, MANUAL_COMPOSE);
-    const { mgr, setPsResponse } = makeManager(dir, {
+    const { mgr, poll, setPsResponse } = makeManager(dir, {
       up: () => new Promise<void>(() => { /* never settles */ }),
     });
 
@@ -5182,7 +4753,7 @@ describe("ServiceManager starting-state address hygiene (#2044)", () => {
     await mgr.reconcile();
 
     setPsResponse(JSON.stringify({ Service: "web", ID: "abc", State: "restarting", ExitCode: 0 }));
-    await (mgr as unknown as { poller: { pollOnce(): Promise<void> } }).poller.pollOnce();
+    await poll();
     expect(mgr.getService("web")?.status).toBe("starting");
 
     await vi.advanceTimersByTimeAsync(STARTING_WATCHDOG_MS + 1_000);
@@ -5193,15 +4764,12 @@ describe("ServiceManager starting-state address hygiene (#2044)", () => {
 });
 
 describe("ServiceManager — compose up output reaches the service log", () => {
-  let tmpDir: string;
-
   beforeEach(() => {
     fakeDocker.enabled = true;
   });
 
   afterEach(() => {
     fakeDocker.enabled = false;
-    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
   const MANUAL_COMPOSE = `
@@ -5254,9 +4822,8 @@ services:
   }
 
   it("relays build progress line by line while the container does not exist yet", async () => {
-    tmpDir = makeSessionDir("service-mgr-");
-    const dir = path.join(tmpDir, SESSION_WORKSPACE_SUBDIR);
-    fs.writeFileSync(path.join(dir, "docker-compose.yml"), MANUAL_COMPOSE);
+    const dir = setup();
+    writeCompose(dir, MANUAL_COMPOSE);
     const { mgr, logs, getBufferDuringUp, getSnapshotDuringUp } = makeBuildingManager(dir);
 
     await mgr.start();
@@ -5278,9 +4845,8 @@ services:
   }, 15_000);
 
   it("emits a record that never ends, instead of buffering it without bound", async () => {
-    tmpDir = makeSessionDir("service-mgr-");
-    const dir = path.join(tmpDir, SESSION_WORKSPACE_SUBDIR);
-    fs.writeFileSync(path.join(dir, "docker-compose.yml"), MANUAL_COMPOSE);
+    const dir = setup();
+    writeCompose(dir, MANUAL_COMPOSE);
 
     const logs: string[] = [];
     const composeRunner: ComposeRunner = (args, _cwd, onOutput) => {
@@ -5312,9 +4878,8 @@ services:
   });
 
   it("does not persist compose output to the durable log store", async () => {
-    tmpDir = makeSessionDir("service-mgr-");
-    const dir = path.join(tmpDir, SESSION_WORKSPACE_SUBDIR);
-    fs.writeFileSync(path.join(dir, "docker-compose.yml"), MANUAL_COMPOSE);
+    const dir = setup();
+    writeCompose(dir, MANUAL_COMPOSE);
     const { mgr, logs, stored } = makeBuildingManager(dir);
 
     await mgr.start();
@@ -5329,87 +4894,17 @@ services:
 });
 
 describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
-  let tmpDir: string;
-
-  function setup() {
-    tmpDir = makeSessionDir("service-mgr-121-");
-    return path.join(tmpDir, SESSION_WORKSPACE_SUBDIR);
-  }
-
   beforeEach(() => {
     fakeDocker.enabled = true;
   });
 
   afterEach(() => {
     fakeDocker.enabled = false;
-    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
-    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
-  function writeCompose(dir: string, content: string): void {
-    fs.writeFileSync(path.join(dir, "docker-compose.yml"), content);
-  }
-
   const MANUAL_COMPOSE =
     "services:\n  web:\n    image: node:20\n    ports: ['3000:3000']\n    x-shipit-preview: manual\n";
-
-  interface ManagerOpts {
-    up?: (onOutput?: (chunk: string) => void) => Promise<void>;
-    stop?: () => Promise<void>;
-  }
-
-  function makeManager(dir: string, opts: ManagerOpts = {}) {
-    let psResponse = "";
-    const upCalls: string[][] = [];
-    const stopCalls: string[] = [];
-
-    const composeRunner: ComposeRunner = (args, _cwd, onOutput) => {
-      const upIdx = args.indexOf("up");
-      if (upIdx >= 0) {
-        upCalls.push(args.slice(upIdx));
-        return opts.up?.(onOutput) ?? Promise.resolve();
-      }
-      const stopIdx = args.indexOf("stop");
-      if (stopIdx >= 0) {
-        stopCalls.push(args[stopIdx + 1]);
-        return opts.stop?.() ?? Promise.resolve();
-      }
-      return Promise.resolve();
-    };
-
-    const composeQuery: ComposeQuery = (args) => {
-      const key = args.find(a => a === "ps" || a === "inspect" || a === "rm" || a === "network") ?? args[0];
-      if (key === "ps") return Promise.resolve(psResponse);
-      if (key === "inspect") {
-        return Promise.resolve(JSON.stringify([{
-          State: { OOMKilled: false },
-          NetworkSettings: { Networks: { "shipit-session-test-session": { IPAddress: "172.16.0.9" } } },
-        }]));
-      }
-      return Promise.resolve("");
-    };
-
-    const mgr = testServiceManager({
-      sessionId: "test-session",
-      workspaceDir: dir,
-      serviceEnvDir: serviceEnvOf(dir),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeRunner,
-      composeQuery,
-      pollIntervalMs: 0,
-    });
-
-    return {
-      mgr,
-      upCalls,
-      stopCalls,
-      poll: () => (mgr as unknown as { poller: { pollOnce(): Promise<void> } }).poller.pollOnce(),
-      logProcesses: () =>
-        (mgr as unknown as { logProcesses: Map<string, ChildProcess> }).logProcesses,
-      setPsResponse: (s: string) => { psResponse = s; },
-    };
-  }
 
   const runningPs = JSON.stringify({ Service: "web", ID: "abc", State: "running", ExitCode: 0 });
   const exitedPs = (exitCode: number) =>
@@ -5615,7 +5110,6 @@ describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
       await vi.advanceTimersByTimeAsync(LOG_FOLLOWER_REARM_MS + 500);
       expect(logProcesses().has("web")).toBe(true);
     }
-    vi.useRealTimers();
   });
 
   // The budget has to cover the attempt a RECONCILE makes too: `onRunning` runs on every one, so a
@@ -5642,7 +5136,6 @@ describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
 
     expect(logProcesses().has("web")).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
-    vi.useRealTimers();
   });
 
   it("follows the logs again once the user restarts the service", async () => {
@@ -5669,7 +5162,6 @@ describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
     await vi.advanceTimersByTimeAsync(LOG_FOLLOWER_REARM_MS + 500);
 
     expect(logProcesses().has("web")).toBe(true);
-    vi.useRealTimers();
   });
 
   it("does not replace a follower that is still alive", async () => {

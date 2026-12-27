@@ -84,6 +84,14 @@ function makeRunner(over: Partial<ScheduleRunnerDeps> = {}): ScheduleRunner {
   });
 }
 
+/** Holds every start before its dispatch gate, until the returned function is called. */
+function holdStart(): () => void {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  runner = makeRunner({ startSession: (opts) => fakeStart(opts, () => held) });
+  return release;
+}
+
 function schedule(over: Partial<NewSchedule> = {}, activeSince = OCT_7_0800) {
   return store.create({
     name: "Security PRs",
@@ -92,6 +100,19 @@ function schedule(over: Partial<NewSchedule> = {}, activeSince = OCT_7_0800) {
     spec: SANDBOX_SPEC,
     ...over,
   }, activeSince);
+}
+
+/** A started run with its session, which has no turn outcome yet. */
+function linkRun(scheduleId: string, sessionId: string, title = "Security PRs · Oct 7, 09:00"): ScheduleRun {
+  const run = store.insertRun({ scheduleId, slotAt: null, outcome: "started" })!;
+  sessions.track(sessionId, title);
+  sessions.setScheduleRun(sessionId, scheduleId, run.id);
+  return run;
+}
+
+/** `linkRun` whose run row names the session too. */
+function linkRunBothWays(scheduleId: string, sessionId: string): ScheduleRun {
+  return store.updateRun(linkRun(scheduleId, sessionId).id, { sessionId })!;
 }
 
 /** Returns what ends it. */
@@ -333,9 +354,7 @@ describe("ScheduleRunner — Run now (req 26)", () => {
   });
 
   it("is not cancelled by a pause while its session is prepared", async () => {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => { release = resolve; });
-    runner = makeRunner({ startSession: (opts) => fakeStart(opts, () => held) });
+    const release = holdStart();
     const s = schedule();
     const run = await runner.runNow(s.id);
     await flush();
@@ -403,9 +422,7 @@ describe("ScheduleRunner — failed starts (req 18)", () => {
   });
 
   it("cancels the start before its dispatch when the schedule is paused meanwhile, without needing the user", async () => {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => { release = resolve; });
-    runner = makeRunner({ startSession: (opts) => fakeStart(opts, () => held) });
+    const release = holdStart();
     const s = schedule();
     const pass = runner.runPass(at("2026-10-07T09:00:30Z"));
     await flush();
@@ -423,9 +440,7 @@ describe("ScheduleRunner — failed starts (req 18)", () => {
   });
 
   it("cancels the start of a schedule deleted meanwhile; the session keeps its schedule id", async () => {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => { release = resolve; });
-    runner = makeRunner({ startSession: (opts) => fakeStart(opts, () => held) });
+    const release = holdStart();
     const s = schedule();
     const pass = runner.runPass(at("2026-10-07T09:00:30Z"));
     await flush();
@@ -693,9 +708,7 @@ describe("ScheduleRunner — finished runs (reqs 22, 31)", () => {
   });
 
   it("decides the session of a start that was called off, which no turn end would decide", async () => {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => { release = resolve; });
-    runner = makeRunner({ startSession: (opts) => fakeStart(opts, () => held) });
+    const release = holdStart();
     const s = schedule();
     const pass = runner.runPass(at("2026-10-07T09:00:30Z"));
     await flush();
@@ -747,9 +760,7 @@ describe("ScheduleRunner — Stop (req 33)", () => {
   });
 
   it("cancels a run still starting before its dispatch, without needing the user", async () => {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => { release = resolve; });
-    runner = makeRunner({ startSession: (opts) => fakeStart(opts, () => held) });
+    const release = holdStart();
     const s = schedule();
     const pass = runner.runPass(at("2026-10-07T09:00:30Z"));
     await flush();
@@ -795,9 +806,7 @@ describe("ScheduleRunner — Stop (req 33)", () => {
         interruptTurn: () => false,
       });
       const s = schedule();
-      const run = store.insertRun({ scheduleId: s.id, slotAt: null, outcome: "started" })!;
-      sessions.track("leftover", "Security PRs · Oct 7, 09:00");
-      sessions.setScheduleRun("leftover", s.id, run.id);
+      const run = linkRun(s.id, "leftover");
       sessions.setLastTurnOutcome("leftover", "ok");
       // A runner made for a viewer is idle: it does not know the worker's background tasks.
       if (viewer) registry.getOrCreate("leftover", "/tmp/leftover", "claude");
@@ -855,16 +864,12 @@ describe("ScheduleRunner — runs that are not finished (reqs 26, 32)", () => {
   it("lists runs still starting and runs not finished, archived ones too, and decides the others first", async () => {
     const s = schedule();
     const starting = store.insertRun({ scheduleId: s.id, slotAt: null, spec: SANDBOX_SPEC }, "2026-10-07T10:15:00.000Z")!;
-    const link = (sessionId: string, title: string): void => {
-      const run = store.insertRun({ scheduleId: s.id, slotAt: null, outcome: "started" })!;
-      sessions.track(sessionId, title);
-      sessions.setScheduleRun(sessionId, s.id, run.id);
-      sessions.setLastTurnOutcome(sessionId, "ok");
-    };
-    link("errored", "Security PRs · Oct 5, 09:00");
+    linkRun(s.id, "errored", "Security PRs · Oct 5, 09:00");
+    sessions.setLastTurnOutcome("errored", "ok");
     sessions.setLastTurnOutcome("errored", "quota-refused");
     sessions.archive("errored");
-    link("undecided", "Security PRs · Oct 6, 09:00");
+    linkRun(s.id, "undecided", "Security PRs · Oct 6, 09:00");
+    sessions.setLastTurnOutcome("undecided", "ok");
 
     expect(await runner.unfinishedRuns(s.id)).toEqual([
       { runId: sessions.get("errored")!.scheduleRunId!, sessionId: "errored", title: "Security PRs · Oct 5, 09:00", archived: true },
@@ -877,19 +882,13 @@ describe("ScheduleRunner — runs that are not finished (reqs 26, 32)", () => {
 describe("ScheduleRunner — the run history's view of each run (req 24)", () => {
   it("adds each run's session row and its current result, and says when the session is gone", async () => {
     const s = schedule();
-    const link = (sessionId: string): ScheduleRun => {
-      const run = store.insertRun({ scheduleId: s.id, slotAt: null, outcome: "started" })!;
-      sessions.track(sessionId, "Security PRs · Oct 7, 09:00");
-      sessions.setScheduleRun(sessionId, s.id, run.id);
-      return store.updateRun(run.id, { sessionId })!;
-    };
-    const going = link("going");
+    const going = linkRunBothWays(s.id, "going");
     chat.set("going", ANSWERED);
-    const finished = link("finished");
+    const finished = linkRunBothWays(s.id, "finished");
     sessions.setRunFinishedAt("finished", "2026-10-07T09:30:00.000Z");
     chat.set("finished", ANSWERED);
-    const kept = store.updateRun(link("kept").id, { result: "Merged 2 security PRs." })!;
-    const deleted = link("deleted");
+    const kept = store.updateRun(linkRunBothWays(s.id, "kept").id, { result: "Merged 2 security PRs." })!;
+    const deleted = linkRunBothWays(s.id, "deleted");
     sessions.delete("deleted");
     sessions.archive("kept");
     const skipped = store.insertRun({ scheduleId: s.id, slotAt: null, outcome: "skipped", reason: "The previous run was still going." })!;
@@ -909,10 +908,7 @@ describe("ScheduleRunner — the run history's view of each run (req 24)", () =>
 
   it("reads a reopened run's current result, not the one its last finish kept", () => {
     const s = schedule();
-    const run = store.insertRun({ scheduleId: s.id, slotAt: null, outcome: "started" })!;
-    sessions.track("reopened", "Security PRs · Oct 7, 09:00");
-    sessions.setScheduleRun("reopened", s.id, run.id);
-    const kept = store.updateRun(run.id, { sessionId: "reopened", result: "Merged 2 security PRs." })!;
+    const kept = store.updateRun(linkRun(s.id, "reopened").id, { sessionId: "reopened", result: "Merged 2 security PRs." })!;
     chat.set("reopened", [...ANSWERED, { role: "user", text: "Now look at #3060." }, { role: "assistant", text: "Should I merge #3060?" }]);
 
     expect(runner.viewRuns([kept])[0]!.result).toBe("Should I merge #3060?");
@@ -922,15 +918,9 @@ describe("ScheduleRunner — the run history's view of each run (req 24)", () =>
     const s = schedule();
     const withFolder = new Set<string>();
     runner = makeRunner({ notes: { prepareRun: vi.fn(), existingRunDir: (_s, runId) => (withFolder.has(runId) ? `/n/${runId}` : null) } });
-    const link = (sessionId: string): ScheduleRun => {
-      const run = store.insertRun({ scheduleId: s.id, slotAt: null, outcome: "started" })!;
-      sessions.track(sessionId, "Security PRs · Oct 7, 09:00");
-      sessions.setScheduleRun(sessionId, s.id, run.id);
-      return store.updateRun(run.id, { sessionId })!;
-    };
-    const noted = link("noted");
-    const bare = link("bare");
-    const gone = link("gone");
+    const noted = linkRunBothWays(s.id, "noted");
+    const bare = linkRunBothWays(s.id, "bare");
+    const gone = linkRunBothWays(s.id, "gone");
     sessions.delete("gone");
     withFolder.add(noted.id).add(gone.id);
 
@@ -946,9 +936,7 @@ function finishedAtOf(sessionId: string): string | undefined {
 describe("ScheduleRunner — runs that are not finished, from a stale or hidden state", () => {
   function linkedRun(sessionId: string): string {
     const s = schedule();
-    const run = store.insertRun({ scheduleId: s.id, slotAt: null, outcome: "started" })!;
-    sessions.track(sessionId, "Security PRs · Oct 7, 09:00");
-    sessions.setScheduleRun(sessionId, s.id, run.id);
+    linkRun(s.id, sessionId);
     sessions.setLastTurnOutcome(sessionId, "ok");
     return s.id;
   }
@@ -982,9 +970,7 @@ describe("ScheduleRunner — runs that are not finished, from a stale or hidden 
     runner = makeRunner({ liveWorkSessions: new Set(["run-b"]), probeLiveWork: () => probing });
     const s = schedule();
     for (const sessionId of ["run-a", "run-b"]) {
-      const run = store.insertRun({ scheduleId: s.id, slotAt: null, outcome: "started" })!;
-      sessions.track(sessionId, "Security PRs · Oct 7, 09:00");
-      sessions.setScheduleRun(sessionId, s.id, run.id);
+      linkRun(s.id, sessionId);
       sessions.setLastTurnOutcome(sessionId, "ok");
       sessions.setRunFinishedAt(sessionId, "2026-10-07T10:00:00.000Z");
     }

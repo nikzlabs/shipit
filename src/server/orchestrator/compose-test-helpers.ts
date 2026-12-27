@@ -9,17 +9,14 @@ import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { ComposeRunner, ComposeOutputSink } from "./compose-cli.js";
 import type { ConfinedComposeApi } from "./compose-helper.js";
-import { serializeComposeModel } from "./compose-generator.js";
+import { isMapping, serializeComposeModel } from "./compose-generator.js";
 import { composeProjectName } from "./compose-stack-reaper.js";
+import type { PluginComposeService } from "./plugin-compose.js";
 import { composeStateDirForWorkspace } from "./session-state-dir.js";
 import type { ProjectComposeAccess } from "./services/plugin-services.js";
 import { ServiceManager, type ServiceManagerOptions } from "./service-manager.js";
 
 type Mapping = Record<string, unknown>;
-
-function isMapping(value: unknown): value is Mapping {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
 
 /** A real Compose, for a test that checks ShipIt's output against Compose's own reader; `config` needs no daemon. */
 export function realComposeCommand(): string[] | undefined {
@@ -357,6 +354,23 @@ export function testServiceManager(
       ...(rest.composeRunner ? { runner: rest.composeRunner } : {}),
     }),
   });
+}
+
+export function pluginService(overrides: Partial<PluginComposeService> = {}): PluginComposeService {
+  return {
+    name: "probe",
+    sourceName: "probe",
+    alias: "probe",
+    repo: "tools",
+    plugin: "probe",
+    preview: "auto",
+    port: 4820,
+    definition: { image: "node:22-alpine", command: "node server.mjs" },
+    credentials: [],
+    externalVolumes: [],
+    self: false,
+    ...overrides,
+  };
 }
 
 /** Plugin readers' access, reading the project file straight from the test's workspace. */

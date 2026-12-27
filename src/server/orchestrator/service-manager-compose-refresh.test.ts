@@ -3,8 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { parse as parseYaml } from "yaml";
-import { recordedOverride, recordedSnapshot, recordedStartFiles, testServiceManager } from "./compose-test-helpers.js";
-import type { PluginComposeService } from "./plugin-compose.js";
+import { pluginService, recordedOverride, recordedSnapshot, recordedStartFiles, testServiceManager } from "./compose-test-helpers.js";
 
 const MANUAL_WEB =
   "services:\n" +
@@ -106,19 +105,7 @@ describe("ServiceManager start files follow a compose edit (#2426)", () => {
 
   it("carries plugin services through a refresh triggered by a project edit", async () => {
     const { mgr, composePath, readSnapshot, readOverride } = makeManager();
-    mgr.setPluginServices([{
-      name: "probe",
-      sourceName: "probe",
-      alias: "probe",
-      repo: "tools",
-      plugin: "probe",
-      preview: "manual",
-      port: 4820,
-      definition: { image: "node:22-alpine", command: "node server.mjs" },
-      credentials: [],
-      externalVolumes: [],
-      self: false,
-    } satisfies PluginComposeService]);
+    mgr.setPluginServices([pluginService({ preview: "manual" })]);
     await mgr.start();
     await mgr.startService("web");
     expect(Object.keys(readOverride().services)).toContain("probe");

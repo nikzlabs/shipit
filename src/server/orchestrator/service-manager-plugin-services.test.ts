@@ -11,13 +11,13 @@ import {
   type ComposeQuery,
   type ComposeRunner,
 } from "./service-manager.js";
-import type { PluginComposeService } from "./plugin-compose.js";
-import { recordedOverride, testServiceManager } from "./compose-test-helpers.js";
+import { pluginService, recordedOverride, testServiceManager } from "./compose-test-helpers.js";
 import { SESSION_WORKSPACE_SUBDIR } from "./session-state-dir.js";
 
 let sessionDir: string;
 
 afterEach(() => {
+  vi.restoreAllMocks();
   if (sessionDir) fs.rmSync(sessionDir, { recursive: true, force: true });
 });
 
@@ -32,23 +32,6 @@ function setup(projectCompose?: string): string {
 }
 
 const emptyQuery: ComposeQuery = () => Promise.resolve("");
-
-function pluginService(overrides: Partial<PluginComposeService> = {}): PluginComposeService {
-  return {
-    name: "probe",
-    sourceName: "probe",
-    alias: "probe",
-    repo: "tools",
-    plugin: "probe",
-    preview: "auto",
-    port: 4820,
-    definition: { image: "node:22-alpine", command: "node server.mjs" },
-    credentials: [],
-    externalVolumes: [],
-    self: false,
-    ...overrides,
-  };
-}
 
 function createManager(
   workspaceDir: string,
@@ -145,185 +128,157 @@ describe("plugin services in the compose stack", () => {
 
   it("refuses a plugin service on one of the project's own ports, naming both (docs/266-plugin-service-ports req 7)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const workspaceDir = setup("services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
-      const upCalls: string[][] = [];
-      const mgr = createManager(workspaceDir, {
-        composeRunner: async (args) => {
-          if (args.includes("up")) upCalls.push(args.filter((a) => !a.startsWith("-") && a !== "compose"));
-        },
-      });
-      const logs: { name: string; text: string }[] = [];
-      mgr.on("service_log", (name: string, text: string) => logs.push({ name, text }));
-      mgr.setPluginServices([pluginService({ port: 5173 })]);
-      await mgr.start();
+    const workspaceDir = setup("services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
+    const upCalls: string[][] = [];
+    const mgr = createManager(workspaceDir, {
+      composeRunner: async (args) => {
+        if (args.includes("up")) upCalls.push(args.filter((a) => !a.startsWith("-") && a !== "compose"));
+      },
+    });
+    const logs: { name: string; text: string }[] = [];
+    mgr.on("service_log", (name: string, text: string) => logs.push({ name, text }));
+    mgr.setPluginServices([pluginService({ port: 5173 })]);
+    await mgr.start();
 
-      expect(upCalls.flat()).not.toContain("probe");
-      expect(readOverride(workspaceDir, "web").services.probe).toBeUndefined();
-      expect(readOverride(workspaceDir, "web").services.web).toBeDefined();
-      const refused = mgr.getService("probe");
-      expect(refused?.status).toBe("error");
-      expect(refused?.error).toContain("web");
-      expect(refused?.error).toContain("5173");
-      expect(refused?.error).toContain("`plugins.use`");
+    expect(upCalls.flat()).not.toContain("probe");
+    expect(readOverride(workspaceDir, "web").services.probe).toBeUndefined();
+    expect(readOverride(workspaceDir, "web").services.web).toBeDefined();
+    const refused = mgr.getService("probe");
+    expect(refused?.status).toBe("error");
+    expect(refused?.error).toContain("web");
+    expect(refused?.error).toContain("5173");
+    expect(refused?.error).toContain("`plugins.use`");
 
-      const line = logs.find((l) => l.text.includes("5173"));
-      expect(line?.name).toBe("probe");
-      expect(mgr.getLogBuffer("probe")).toContain("5173");
-      expect(warn.mock.calls.map((args) => String(args[0]))
-        .some((l) => l.includes("5173"))).toBe(true);
+    const line = logs.find((l) => l.text.includes("5173"));
+    expect(line?.name).toBe("probe");
+    expect(mgr.getLogBuffer("probe")).toContain("5173");
+    expect(warn.mock.calls.map((args) => String(args[0]))
+      .some((l) => l.includes("5173"))).toBe(true);
 
-      mgr.getService("web")!.containerIp = "172.20.0.2";
-      expect(mgr.resolvePreviewTarget(5173)).toEqual({ containerIp: "172.20.0.2", port: 5173 });
-      await mgr.stop();
-    } finally {
-      warn.mockRestore();
-    }
+    mgr.getService("web")!.containerIp = "172.20.0.2";
+    expect(mgr.resolvePreviewTarget(5173)).toEqual({ containerIp: "172.20.0.2", port: 5173 });
+    await mgr.stop();
   });
 
   it("refuses a user's Start of a refused service, keeping the actionable reason", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const workspaceDir = setup("services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
-      const upCalls: string[][] = [];
-      const mgr = createManager(workspaceDir, {
-        composeRunner: async (args) => {
-          if (args.includes("up")) upCalls.push(args.filter((a) => !a.startsWith("-") && a !== "compose"));
-        },
-      });
-      mgr.setPluginServices([pluginService({ port: 5173 })]);
-      await mgr.start();
-      const before = mgr.getService("probe")?.error;
-      upCalls.length = 0;
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const workspaceDir = setup("services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
+    const upCalls: string[][] = [];
+    const mgr = createManager(workspaceDir, {
+      composeRunner: async (args) => {
+        if (args.includes("up")) upCalls.push(args.filter((a) => !a.startsWith("-") && a !== "compose"));
+      },
+    });
+    mgr.setPluginServices([pluginService({ port: 5173 })]);
+    await mgr.start();
+    const before = mgr.getService("probe")?.error;
+    upCalls.length = 0;
 
-      await expect(mgr.startService("probe")).rejects.toThrow(/5173/);
-      await expect(mgr.restartService("probe")).rejects.toThrow(/plugins\.use/);
+    await expect(mgr.startService("probe")).rejects.toThrow(/5173/);
+    await expect(mgr.restartService("probe")).rejects.toThrow(/plugins\.use/);
 
-      expect(upCalls).toEqual([]);
-      expect(mgr.getService("probe")?.error).toBe(before);
-      await mgr.stop();
-    } finally {
-      warn.mockRestore();
-    }
+    expect(upCalls).toEqual([]);
+    expect(mgr.getService("probe")?.error).toBe(before);
+    await mgr.stop();
   });
 
   it("clears the refusal once the consumer moves the port (docs/266-plugin-service-ports req 7)", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const workspaceDir = setup("services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
-      const mgr = createManager(workspaceDir);
-      mgr.setPluginServices([pluginService({ port: 5173 })]);
-      await mgr.start();
-      expect(mgr.getService("probe")?.status).toBe("error");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const workspaceDir = setup("services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
+    const mgr = createManager(workspaceDir);
+    mgr.setPluginServices([pluginService({ port: 5173 })]);
+    await mgr.start();
+    expect(mgr.getService("probe")?.status).toBe("error");
 
-      mgr.setPluginServices([pluginService({ port: 5174 })]);
-      await mgr.reconcile();
+    mgr.setPluginServices([pluginService({ port: 5174 })]);
+    await mgr.reconcile();
 
-      const fixed = mgr.getService("probe");
-      expect(fixed?.status).not.toBe("error");
-      expect(fixed?.error).toBeUndefined();
-      expect(fixed?.port).toBe(5174);
-      expect(fixed?.preview).toBe("auto");
-      await mgr.stop();
-    } finally {
-      warn.mockRestore();
-    }
+    const fixed = mgr.getService("probe");
+    expect(fixed?.status).not.toBe("error");
+    expect(fixed?.error).toBeUndefined();
+    expect(fixed?.port).toBe(5174);
+    expect(fixed?.preview).toBe("auto");
+    await mgr.stop();
   });
 
   it("does not count a plugin service's own outgoing instance as an occupant (nikzlabs/shipit#2379)", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const workspaceDir = setup("services:\n  web:\n    image: node:20\n    ports: ['3000:3000']\n");
-      const mgr = createManager(workspaceDir);
-      mgr.setPluginServices([pluginService({ port: 4310 })]);
-      await mgr.start();
-      expect(mgr.getService("probe")?.status).not.toBe("error");
-      expect(mgr.getService("probe")?.origin).toBeDefined();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const workspaceDir = setup("services:\n  web:\n    image: node:20\n    ports: ['3000:3000']\n");
+    const mgr = createManager(workspaceDir);
+    mgr.setPluginServices([pluginService({ port: 4310 })]);
+    await mgr.start();
+    expect(mgr.getService("probe")?.status).not.toBe("error");
+    expect(mgr.getService("probe")?.origin).toBeDefined();
 
-      mgr.setPluginServices([pluginService({ port: 4310 })]);
-      await mgr.start();
+    mgr.setPluginServices([pluginService({ port: 4310 })]);
+    await mgr.start();
 
-      const again = mgr.getService("probe");
-      expect(again?.status).not.toBe("error");
-      expect(again?.error).toBeUndefined();
-      expect(again?.port).toBe(4310);
-      expect(readOverride(workspaceDir, "probe").services.probe).toBeDefined();
-      await mgr.stop();
-    } finally {
-      warn.mockRestore();
-    }
+    const again = mgr.getService("probe");
+    expect(again?.status).not.toBe("error");
+    expect(again?.error).toBeUndefined();
+    expect(again?.port).toBe(4310);
+    expect(readOverride(workspaceDir, "probe").services.probe).toBeDefined();
+    await mgr.stop();
   });
 
   it("does not count a project service the compose file no longer declares (nikzlabs/shipit#2379)", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const workspaceDir = setup("services:\n  web:\n    image: node:20\n    ports: ['4310:4310']\n");
-      const mgr = createManager(workspaceDir);
-      mgr.setPluginServices([]);
-      await mgr.start();
-      expect(mgr.getService("web")?.port).toBe(4310);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const workspaceDir = setup("services:\n  web:\n    image: node:20\n    ports: ['4310:4310']\n");
+    const mgr = createManager(workspaceDir);
+    mgr.setPluginServices([]);
+    await mgr.start();
+    expect(mgr.getService("web")?.port).toBe(4310);
 
-      fs.writeFileSync(
-        path.join(workspaceDir, "docker-compose.yml"),
-        "services:\n  api:\n    image: node:20\n    ports: ['3000:3000']\n",
-      );
-      mgr.setPluginServices([pluginService({ port: 4310 })]);
-      await mgr.start();
+    fs.writeFileSync(
+      path.join(workspaceDir, "docker-compose.yml"),
+      "services:\n  api:\n    image: node:20\n    ports: ['3000:3000']\n",
+    );
+    mgr.setPluginServices([pluginService({ port: 4310 })]);
+    await mgr.start();
 
-      expect(mgr.getService("probe")?.status).not.toBe("error");
-      expect(mgr.getService("probe")?.error).toBeUndefined();
-      await mgr.stop();
-    } finally {
-      warn.mockRestore();
-    }
+    expect(mgr.getService("probe")?.status).not.toBe("error");
+    expect(mgr.getService("probe")?.error).toBeUndefined();
+    await mgr.stop();
   });
 
   it("names the occupant and where each port is written (nikzlabs/shipit#2379)", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const workspaceDir = setup("services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
-      const mgr = createManager(workspaceDir);
-      mgr.setPluginServices([pluginService({ sourceName: "server", alias: "probe", port: 5173 })]);
-      await mgr.start();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const workspaceDir = setup("services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
+    const mgr = createManager(workspaceDir);
+    mgr.setPluginServices([pluginService({ sourceName: "server", alias: "probe", port: 5173 })]);
+    await mgr.start();
 
-      const error = mgr.getService("probe")?.error ?? "";
-      expect(error).toContain("this project's own service `web` (`docker-compose.yml`)");
-      expect(error).toContain("change `port:` for `server` under the `plugins.use` entry in `shipit.yaml` whose alias is `probe`");
-      expect(error).toContain("give `web` a different port in `docker-compose.yml`");
-      await mgr.stop();
-    } finally {
-      warn.mockRestore();
-    }
+    const error = mgr.getService("probe")?.error ?? "";
+    expect(error).toContain("this project's own service `web` (`docker-compose.yml`)");
+    expect(error).toContain("change `port:` for `server` under the `plugins.use` entry in `shipit.yaml` whose alias is `probe`");
+    expect(error).toContain("give `web` a different port in `docker-compose.yml`");
+    await mgr.stop();
   });
 
   it("tells each side of an ambiguous preview port where its own number lives", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const workspaceDir = setup("services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
-      const mgr = createManager(workspaceDir);
-      const logs: { name: string; text: string }[] = [];
-      mgr.on("service_log", (name: string, text: string) => logs.push({ name, text }));
-      // Inject the collision after admission, which would otherwise reject it.
-      mgr.setPluginServices([]);
-      await mgr.start();
-      mgr.getService("web")!.port = 5173;
-      (mgr as unknown as { warnOnAmbiguousPreviewPorts(): void }).warnOnAmbiguousPreviewPorts();
-      expect(logs.filter((l) => !l.text.includes("Start requested"))).toEqual([]);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const workspaceDir = setup("services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
+    const mgr = createManager(workspaceDir);
+    const logs: { name: string; text: string }[] = [];
+    mgr.on("service_log", (name: string, text: string) => logs.push({ name, text }));
+    // Inject the collision after admission, which would otherwise reject it.
+    mgr.setPluginServices([]);
+    await mgr.start();
+    mgr.getService("web")!.port = 5173;
+    (mgr as unknown as { warnOnAmbiguousPreviewPorts(): void }).warnOnAmbiguousPreviewPorts();
+    expect(logs.filter((l) => !l.text.includes("Start requested"))).toEqual([]);
 
-      mgr.setPluginServices([pluginService({ sourceName: "server", alias: "probe", port: 4310 })]);
-      await mgr.start();
-      mgr.getService("probe")!.port = 5173;
-      (mgr as unknown as { warnOnAmbiguousPreviewPorts(): void }).warnOnAmbiguousPreviewPorts();
+    mgr.setPluginServices([pluginService({ sourceName: "server", alias: "probe", port: 4310 })]);
+    await mgr.start();
+    mgr.getService("probe")!.port = 5173;
+    (mgr as unknown as { warnOnAmbiguousPreviewPorts(): void }).warnOnAmbiguousPreviewPorts();
 
-      const text = logs.map((l) => l.text).join("");
-      expect(text).toContain("this project's own service `web` (`docker-compose.yml`)");
-      expect(text).toContain("the plugin service `probe` (the `plugins.use` entry in `shipit.yaml` whose alias is `probe`)");
-      expect(text).toContain("change `port:` for `server` under the `plugins.use` entry in `shipit.yaml` whose alias is `probe`");
-      expect(text).toContain("give `web` a different port in `docker-compose.yml`");
-      await mgr.stop();
-    } finally {
-      warn.mockRestore();
-    }
+    const text = logs.map((l) => l.text).join("");
+    expect(text).toContain("this project's own service `web` (`docker-compose.yml`)");
+    expect(text).toContain("the plugin service `probe` (the `plugins.use` entry in `shipit.yaml` whose alias is `probe`)");
+    expect(text).toContain("change `port:` for `server` under the `plugins.use` entry in `shipit.yaml` whose alias is `probe`");
+    expect(text).toContain("give `web` a different port in `docker-compose.yml`");
+    await mgr.stop();
   });
 
 	  describe("a plugin that ignores the port it was given (docs/266-plugin-service-ports req 8)", () => {

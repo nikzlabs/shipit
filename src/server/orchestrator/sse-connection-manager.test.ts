@@ -41,14 +41,6 @@ function makeManager(
   return { manager, disconnects, opens: () => openCount };
 }
 
-async function until(predicate: () => boolean, timeoutMs = 5000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error("timed out waiting for condition");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-}
-
 describe("SseConnectionManager.streamDownSince", () => {
   const managers: SseConnectionManager[] = [];
   afterEach(() => {
@@ -69,11 +61,11 @@ describe("SseConnectionManager.streamDownSince", () => {
     managers.push(manager);
 
     void manager.connect();
-    await until(() => disconnects.length >= 1);
+    await vi.waitUntil(() => disconnects.length >= 1, { timeout: 5000 });
     const latched = manager.streamDownSince;
     expect(latched).toBeGreaterThan(0);
 
-    await until(() => disconnects.length >= 3);
+    await vi.waitUntil(() => disconnects.length >= 3, { timeout: 5000 });
     expect(manager.streamDownSince).toBe(latched);
   });
 
@@ -85,13 +77,13 @@ describe("SseConnectionManager.streamDownSince", () => {
     managers.push(manager);
 
     void manager.connect();
-    await until(() => disconnects.length >= 2);
+    await vi.waitUntil(() => disconnects.length >= 2, { timeout: 5000 });
     expect(manager.streamDownSince).toBeGreaterThan(0);
 
     const server = await startServer();
     url = server.url;
     // isConnected reports the request handle before onOpen resets the timestamp.
-    await until(() => opens() >= 1);
+    await vi.waitUntil(() => opens() >= 1, { timeout: 5000 });
 
     expect(manager.streamDownSince).toBe(0);
     manager.disconnect();
@@ -106,11 +98,11 @@ describe("SseConnectionManager.connect", () => {
     let url = `http://127.0.0.1:${port}`;
     const { manager, disconnects, opens } = makeManager(() => url);
     const connected = manager.connect();
-    await until(() => disconnects.length >= 1);
+    await vi.waitUntil(() => disconnects.length >= 1, { timeout: 5000 });
 
     const server = await startServer();
     url = server.url;
-    await until(() => opens() >= 1);
+    await vi.waitUntil(() => opens() >= 1, { timeout: 5000 });
     await connected;
 
     manager.disconnect();

@@ -45,15 +45,18 @@ const { FakeConfinedCompose, testServiceManager } = await import("./compose-test
 describe("ServiceManager.snapshotLogs", () => {
   let tmpDir: string;
 
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "svc-snap-"));
+  });
+
   afterEach(() => {
     spawnCalls.length = 0;
     snapshotStdout = "";
     snapshotShouldError = false;
-    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
   function makeManager(logStore?: InstanceType<typeof LogStore>): ServiceManager {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "svc-snap-"));
     const workspaceDir = path.join(tmpDir, "workspace");
     fs.mkdirSync(workspaceDir, { recursive: true });
     fs.writeFileSync(
@@ -91,24 +94,19 @@ describe("ServiceManager.snapshotLogs", () => {
   });
 
   it("prefers the durable LogStore as the source of truth (docs/192), without spawning docker", async () => {
-    const storeRoot = fs.mkdtempSync(path.join(os.tmpdir(), "svc-snap-store-"));
-    try {
-      const logStore = new LogStore(storeRoot);
-      const mgr = makeManager(logStore);
-      snapshotStdout = "DOCKER STALE\n";
-      logStore.append("test-session", "service:web", "durable line one\ndurable line two\n");
-      await logStore.drain();
+    const logStore = new LogStore(path.join(tmpDir, "store"));
+    const mgr = makeManager(logStore);
+    snapshotStdout = "DOCKER STALE\n";
+    logStore.append("test-session", "service:web", "durable line one\ndurable line two\n");
+    await logStore.drain();
 
-      const out = await mgr.snapshotLogs("web");
-      expect(out).toBe("durable line one\ndurable line two\n");
-      expect(spawnCalls.find((a) => a.includes("logs"))).toBeUndefined();
-    } finally {
-      fs.rmSync(storeRoot, { recursive: true, force: true });
-    }
+    const out = await mgr.snapshotLogs("web");
+    expect(out).toBe("durable line one\ndurable line two\n");
+    expect(spawnCalls.find((a) => a.includes("logs"))).toBeUndefined();
   });
 
-  async function seededManager(storeRoot: string, lineCount: number): Promise<ServiceManager> {
-    const logStore = new LogStore(storeRoot);
+  async function seededManager(lineCount: number): Promise<ServiceManager> {
+    const logStore = new LogStore(path.join(tmpDir, "store"));
     const mgr = makeManager(logStore);
     const stored = Array.from({ length: lineCount }, (_, i) => `line ${i + 1}\n`).join("");
     logStore.append("test-session", "service:web", stored);
@@ -117,46 +115,31 @@ describe("ServiceManager.snapshotLogs", () => {
   }
 
   it("returns only the last `lines` lines of the LogStore snapshot", async () => {
-    const storeRoot = fs.mkdtempSync(path.join(os.tmpdir(), "svc-snap-tail-"));
-    try {
-      const mgr = await seededManager(storeRoot, 10);
+    const mgr = await seededManager(10);
 
-      expect(await mgr.snapshotLogs("web", 3)).toBe("line 8\nline 9\nline 10\n");
-      expect(await mgr.snapshotLogs("web", 50)).toBe(
-        Array.from({ length: 10 }, (_, i) => `line ${i + 1}\n`).join(""),
-      );
-      expect(spawnCalls.find((a) => a.includes("logs"))).toBeUndefined();
-    } finally {
-      fs.rmSync(storeRoot, { recursive: true, force: true });
-    }
+    expect(await mgr.snapshotLogs("web", 3)).toBe("line 8\nline 9\nline 10\n");
+    expect(await mgr.snapshotLogs("web", 50)).toBe(
+      Array.from({ length: 10 }, (_, i) => `line ${i + 1}\n`).join(""),
+    );
+    expect(spawnCalls.find((a) => a.includes("logs"))).toBeUndefined();
   });
 
   it("applies no line limit to the LogStore snapshot when `lines` is not given", async () => {
-    const storeRoot = fs.mkdtempSync(path.join(os.tmpdir(), "svc-snap-default-"));
-    try {
-      const mgr = await seededManager(storeRoot, 2500);
+    const mgr = await seededManager(2500);
 
-      const out = await mgr.snapshotLogs("web");
-      expect(out.split("\n").filter(Boolean)).toHaveLength(2500);
-      expect(out.startsWith("line 1\n")).toBe(true);
-    } finally {
-      fs.rmSync(storeRoot, { recursive: true, force: true });
-    }
+    const out = await mgr.snapshotLogs("web");
+    expect(out.split("\n").filter(Boolean)).toHaveLength(2500);
+    expect(out.startsWith("line 1\n")).toBe(true);
   });
 
   it("falls back to `docker logs` before the store is seeded", async () => {
-    const storeRoot = fs.mkdtempSync(path.join(os.tmpdir(), "svc-snap-empty-"));
-    try {
-      const mgr = makeManager(new LogStore(storeRoot));
-      snapshotStdout = "from docker\n";
-      const out = await mgr.snapshotLogs("web");
-      expect(out).toBe("from docker\n");
-      const snapArgs = spawnCalls.find((a) => a.includes("logs"));
-      expect(snapArgs).toBeDefined();
-      expect(snapArgs![snapArgs!.indexOf("--tail") + 1]).toBe("2000");
-    } finally {
-      fs.rmSync(storeRoot, { recursive: true, force: true });
-    }
+    const mgr = makeManager(new LogStore(path.join(tmpDir, "store")));
+    snapshotStdout = "from docker\n";
+    const out = await mgr.snapshotLogs("web");
+    expect(out).toBe("from docker\n");
+    const snapArgs = spawnCalls.find((a) => a.includes("logs"));
+    expect(snapArgs).toBeDefined();
+    expect(snapArgs![snapArgs!.indexOf("--tail") + 1]).toBe("2000");
   });
 
   it("returns empty string for an unknown service without spawning docker", async () => {

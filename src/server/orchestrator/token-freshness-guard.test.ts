@@ -44,6 +44,24 @@ function markedSource(agentId: AgentId): string {
   return JSON.stringify({ ...parsed, [SOURCE_MARKER]: "SOURCE" });
 }
 
+function seedTokenFiles(
+  sourceRoot: string, replicaRoot: string, agentId: AgentId, sourceContent: string, replicaContent: string,
+): { src: string[]; dst: string[] } {
+  const write = (root: string, content: string) => (AGENT_TOKEN_FILES[agentId] ?? []).map((rel) => {
+    const file = path.join(root, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+    return file;
+  });
+  return { src: write(sourceRoot, sourceContent), dst: write(replicaRoot, replicaContent) };
+}
+
+function unorderableLines(warn: { mock: { calls: unknown[][] } }): string[] {
+  return warn.mock.calls
+    .map((call) => call.join(" "))
+    .filter((line) => line.includes("token-freshness=unorderable"));
+}
+
 describe("planning#449 — token freshness readers against real credential files", () => {
   let root: string;
   const sid = "session-freshness-guard";
@@ -56,25 +74,8 @@ describe("planning#449 — token freshness readers against real credential files
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  function seed(agentId: AgentId, sessionContent: string | null): string[] {
-    const sessionDir = perSessionCredentialsDir(root, sid);
-    const rels = AGENT_TOKEN_FILES[agentId] ?? [];
-    const source = markedSource(agentId);
-    for (const rel of rels) {
-      const src = path.join(root, rel);
-      fs.mkdirSync(path.dirname(src), { recursive: true });
-      fs.writeFileSync(src, source);
-      const dst = path.join(sessionDir, rel);
-      fs.mkdirSync(path.dirname(dst), { recursive: true });
-      if (sessionContent !== null) fs.writeFileSync(dst, sessionContent);
-    }
-    return rels.map((rel) => path.join(sessionDir, rel));
-  }
-
-  function unorderableLines(warn: { mock: { calls: unknown[][] } }): string[] {
-    return warn.mock.calls
-      .map((call) => call.join(" "))
-      .filter((line) => line.includes("token-freshness=unorderable"));
+  function seed(agentId: AgentId, sessionContent: string): string[] {
+    return seedTokenFiles(root, perSessionCredentialsDir(root, sid), agentId, markedSource(agentId), sessionContent).dst;
   }
 
   it("every agent on the token-sync path declares a freshness reader", () => {
@@ -136,23 +137,12 @@ describe("planning#449 — token freshness readers against real credential files
     });
 
     it("refuses to publish over a source credential it cannot order", () => {
-      const sessionDir = perSessionCredentialsDir(root, sid);
-      const rels = AGENT_TOKEN_FILES[agentId] ?? [];
       const captured = fs.readFileSync(fixturePath(agentId), "utf-8");
-      for (const rel of rels) {
-        const src = path.join(root, rel);
-        fs.mkdirSync(path.dirname(src), { recursive: true });
-        fs.writeFileSync(src, ALIEN_CREDENTIAL);
-        const dst = path.join(sessionDir, rel);
-        fs.mkdirSync(path.dirname(dst), { recursive: true });
-        fs.writeFileSync(dst, captured);
-      }
+      const { src } = seedTokenFiles(root, perSessionCredentialsDir(root, sid), agentId, ALIEN_CREDENTIAL, captured);
       const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
       try {
         syncAgentTokenBack(root, sid, agentId);
-        for (const rel of rels) {
-          expect(fs.readFileSync(path.join(root, rel), "utf-8")).toBe(ALIEN_CREDENTIAL);
-        }
+        for (const file of src) expect(fs.readFileSync(file, "utf-8")).toBe(ALIEN_CREDENTIAL);
         expect(unorderableLines(warn)[0]).toContain("outcome=refused-publish");
       } finally {
         warn.mockRestore();
@@ -176,27 +166,7 @@ describe("planning#495 — a blanked Claude credential holds nothing to protect"
   });
 
   function seedPair(sourceContent: string, sessionContent: string): { src: string[]; dst: string[] } {
-    const sessionDir = perSessionCredentialsDir(root, sid);
-    const rels = AGENT_TOKEN_FILES.claude ?? [];
-    const src: string[] = [];
-    const dst: string[] = [];
-    for (const rel of rels) {
-      const s = path.join(root, rel);
-      fs.mkdirSync(path.dirname(s), { recursive: true });
-      fs.writeFileSync(s, sourceContent);
-      src.push(s);
-      const d = path.join(sessionDir, rel);
-      fs.mkdirSync(path.dirname(d), { recursive: true });
-      fs.writeFileSync(d, sessionContent);
-      dst.push(d);
-    }
-    return { src, dst };
-  }
-
-  function unorderableLines(warn: { mock: { calls: unknown[][] } }): string[] {
-    return warn.mock.calls
-      .map((call) => call.join(" "))
-      .filter((line) => line.includes("token-freshness=unorderable"));
+    return seedTokenFiles(root, perSessionCredentialsDir(root, sid), "claude", sourceContent, sessionContent);
   }
 
   it("carries no expiry the reader can order — which is why it wedged", () => {
@@ -298,18 +268,9 @@ describe("planning#495 — a blanked Claude credential holds nothing to protect"
   it("declares a blanked spawn home safe to delete without quarantining an empty file", () => {
     const homeRel = path.join("sub-agent-homes", "spawn");
     const spawnHome = path.join(perSessionCredentialsDir(root, sid), homeRel);
-    for (const rel of AGENT_TOKEN_FILES.claude ?? []) {
-      const file = path.join(spawnHome, rel);
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, BLANKED);
-      const target = path.join(root, rel);
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, LIVE);
-    }
+    const { src } = seedTokenFiles(root, spawnHome, "claude", LIVE, BLANKED);
     expect(syncSubAgentSpawnHomeTokenBack(root, sid, homeRel, "claude")).toBe(true);
-    for (const rel of AGENT_TOKEN_FILES.claude ?? []) {
-      expect(fs.readFileSync(path.join(root, rel), "utf-8")).toBe(LIVE);
-    }
+    for (const file of src) expect(fs.readFileSync(file, "utf-8")).toBe(LIVE);
     expect(fs.existsSync(path.join(root, ".shipit-stranded-tokens"))).toBe(false);
   });
 });

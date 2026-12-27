@@ -8,17 +8,31 @@ function rowCosts(dbManager: DatabaseManager): number[] {
   return rows.map((r) => r.cost_usd);
 }
 
+let dbManager: DatabaseManager;
+
+beforeEach(() => {
+  dbManager = new DatabaseManager(":memory:");
+});
+
+afterEach(() => {
+  dbManager.close();
+});
+
+const rates = { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 };
+const sub = (serviceId: string) => ({ serviceId, billingMode: "sub" as const, rates });
+const key = (serviceId: string) => ({ serviceId, billingMode: "key" as const, rates });
+const tiered = {
+  serviceId: "anthropic",
+  billingMode: "sub" as const,
+  rates: {
+    input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1.25,
+    longPrompt: { aboveTokens: 100_000, input: 5, output: 10, cacheRead: 0.5, cacheWrite: 6.25 },
+  },
+};
+
+const groupOf = (groups: UsageGroup[], k: string) => groups.find((g) => g.key === k);
+
 describe("UsageManager", () => {
-  let dbManager: DatabaseManager;
-
-  beforeEach(() => {
-    dbManager = new DatabaseManager(":memory:");
-  });
-
-  afterEach(() => {
-    dbManager.close();
-  });
-
   it("starts with empty data", () => {
     const mgr = new UsageManager(dbManager);
     const stats = mgr.getStats();
@@ -239,13 +253,6 @@ describe("UsageManager — the idle-compaction record (docs/333-idle-compaction)
   const CODEX = { agentId: "codex" as const, model: "gpt-6-luna" };
   const CLAUDE = { agentId: "claude" as const, model: "claude-sonnet-5-5" };
   const anchor = (at: number) => ({ ...CODEX, at });
-  let dbManager: DatabaseManager;
-  beforeEach(() => {
-    dbManager = new DatabaseManager(":memory:");
-  });
-  afterEach(() => {
-    dbManager.close();
-  });
 
   it("reads the newest cache lifetime only from the session's own turns on the same route", () => {
     const mgr = new UsageManager(dbManager);
@@ -312,14 +319,6 @@ describe("UsageManager — the idle-compaction record (docs/333-idle-compaction)
 });
 
 describe("UsageManager — cumulative cost → per-turn delta", () => {
-  let dbManager: DatabaseManager;
-  beforeEach(() => {
-    dbManager = new DatabaseManager(":memory:");
-  });
-  afterEach(() => {
-    dbManager.close();
-  });
-
   it("converts a monotonically-rising cumulative series into the correct bill", () => {
     const mgr = new UsageManager(dbManager);
     const cumulative = [0.41, 0.41, 0.58, 1.23, 1.23, 6.05];
@@ -390,14 +389,6 @@ describe("UsageManager — cumulative cost → per-turn delta", () => {
 });
 
 describe("UsageManager — turn attribution (docs/252 req 16)", () => {
-  let dbManager: DatabaseManager;
-  beforeEach(() => {
-    dbManager = new DatabaseManager(":memory:");
-  });
-  afterEach(() => {
-    dbManager.close();
-  });
-
   const attribution = {
     serviceId: "deepseek",
     billingMode: "key" as const,
@@ -451,14 +442,6 @@ describe("UsageManager — turn attribution (docs/252 req 16)", () => {
 });
 
 describe("UsageManager — cost-source discriminator", () => {
-  let dbManager: DatabaseManager;
-  beforeEach(() => {
-    dbManager = new DatabaseManager(":memory:");
-  });
-  afterEach(() => {
-    dbManager.close();
-  });
-
   it("stores a per-turn cost verbatim, even for a primary turn", () => {
     const mgr = new UsageManager(dbManager);
     expect(mgr.record("s", 2.0, 1000, 0, 0, { costSource: "per-turn" })).toBeCloseTo(2.0);
@@ -515,11 +498,6 @@ describe("UsageManager — cost-source discriminator", () => {
 });
 
 describe("UsageManager — the delta chain survives a billing-mode switch (docs/252 phase 3)", () => {
-  let dbManager: DatabaseManager;
-
-  beforeEach(() => { dbManager = new DatabaseManager(":memory:"); });
-  afterEach(() => { dbManager.close(); });
-
   it("carries the harness's running total forward on a turn that did not take its cost from it", () => {
     const mgr = new UsageManager(dbManager);
     mgr.record("s1", 0, 100, 10, 5, { costSource: "per-turn", cumulativeSnapshot: 4 });
@@ -538,16 +516,6 @@ describe("UsageManager — the delta chain survives a billing-mode switch (docs/
 });
 
 describe("UsageManager — the usage split (docs/252 req 16)", () => {
-  let dbManager: DatabaseManager;
-  beforeEach(() => { dbManager = new DatabaseManager(":memory:"); });
-  afterEach(() => { dbManager.close(); });
-
-  const rates = { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 };
-  const sub = (serviceId: string) => ({ serviceId, billingMode: "sub" as const, rates });
-  const key = (serviceId: string) => ({ serviceId, billingMode: "key" as const, rates });
-
-  const groupOf = (groups: UsageGroup[], k: string) => groups.find((g) => g.key === k);
-
   it("splits by (service, billing mode) and keeps the two dollar figures apart", () => {
     const mgr = new UsageManager(dbManager);
     mgr.record("s", 0, 1000, 600_000, 400_000, {
@@ -620,14 +588,6 @@ describe("UsageManager — the usage split (docs/252 req 16)", () => {
   });
 
   it("stores each row's figure, so equal totals can owe different amounts (docs/329-tiered-model-pricing)", () => {
-    const tiered = {
-      serviceId: "anthropic",
-      billingMode: "sub" as const,
-      rates: {
-        input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1.25,
-        longPrompt: { aboveTokens: 100_000, input: 5, output: 10, cacheRead: 0.5, cacheWrite: 6.25 },
-      },
-    };
     const mgr = new UsageManager(dbManager);
     // Same 200K input in both turns: two short prompts, then one long and one short.
     mgr.record("s", 0, 1000, 200_000, 0, {
@@ -645,14 +605,6 @@ describe("UsageManager — the usage split (docs/252 req 16)", () => {
   });
 
   it("prices what the list leaves out at the tier of the turn's context size", () => {
-    const tiered = {
-      serviceId: "anthropic",
-      billingMode: "sub" as const,
-      rates: {
-        input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1.25,
-        longPrompt: { aboveTokens: 100_000, input: 5, output: 10, cacheRead: 0.5, cacheWrite: 6.25 },
-      },
-    };
     const mgr = new UsageManager(dbManager);
     mgr.record("s", 0, 1000, 150_000, 1_000, {
       costSource: "per-turn", attribution: tiered, contextTokens: 150_000, requests: [{ input: 150_000 }],
@@ -723,14 +675,6 @@ describe("UsageManager — the usage split (docs/252 req 16)", () => {
 });
 
 describe("UsageManager — install-level spend (docs/299 req 7)", () => {
-  let dbManager: DatabaseManager;
-  beforeEach(() => { dbManager = new DatabaseManager(":memory:"); });
-  afterEach(() => { dbManager.close(); });
-
-  const rates = { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 };
-  const key = (serviceId: string) => ({ serviceId, billingMode: "key" as const, rates });
-  const groupOf = (groups: UsageGroup[], k: string) => groups.find((g) => g.key === k);
-
   it("reports work belonging to no session install-wide, and in no session's own view", () => {
     const mgr = new UsageManager(dbManager);
     mgr.record("s", 0.25, 1000, 100_000, 0, {
@@ -798,10 +742,6 @@ describe("UsageManager — install-level spend (docs/299 req 7)", () => {
 });
 
 describe("UsageManager — background work is classified, not inferred from a harness (docs/299 req 7)", () => {
-  let dbManager: DatabaseManager;
-  beforeEach(() => { dbManager = new DatabaseManager(":memory:"); });
-  afterEach(() => { dbManager.close(); });
-
   it("keeps a harness-less background run out of the session's context dial", () => {
     const mgr = new UsageManager(dbManager);
     mgr.record("s", 0.10, 2000, 800, 100, { contextTokens: 1500, model: "claude-opus-5" });

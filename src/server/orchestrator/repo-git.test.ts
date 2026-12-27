@@ -47,6 +47,41 @@ function createRepoGit(dir: string): RepoGit {
   return new RepoGit(dir);
 }
 
+async function clonedCache(): Promise<{ cacheDir: string; cacheGit: RepoGit }> {
+  const cacheDir = path.join(tmpDir, "cache");
+  fs.mkdirSync(cacheDir);
+  const cacheGit = createRepoGit(cacheDir);
+  await cacheGit.cloneBare(remoteUrl);
+  return { cacheDir, cacheGit };
+}
+
+/** What git sent to a loopback server that answers 401 to every request of `clone`. */
+async function authorizationSent(
+  clone: (port: number) => Promise<unknown>,
+): Promise<{ authorization: string | undefined; requests: number }> {
+  const seen: string[] = [];
+  let requests = 0;
+  const server = http.createServer((req, res) => {
+    requests += 1;
+    if (req.headers.authorization) seen.push(req.headers.authorization);
+    res.writeHead(401, { "WWW-Authenticate": "Basic realm=\"git\"" });
+    res.end("no");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as { port: number }).port;
+  // Test setup permits only file transport; enable HTTP for the loopback server.
+  const allowed = process.env.GIT_ALLOW_PROTOCOL;
+  process.env.GIT_ALLOW_PROTOCOL = "file:http";
+  try {
+    await clone(port).catch(() => undefined);
+  } finally {
+    if (allowed === undefined) Reflect.deleteProperty(process.env, "GIT_ALLOW_PROTOCOL");
+    else process.env.GIT_ALLOW_PROTOCOL = allowed;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+  return { authorization: seen[0], requests };
+}
+
 describe("ensureBareCache", () => {
   it("re-clones when the cache directory is missing", async () => {
     const cacheDir = path.join(tmpDir, "cache-missing");
@@ -151,10 +186,7 @@ function advanceRemote(seedDir: string, remoteUrl: string, content: string): str
 describe("RepoGit bare-cache fetch advances HEAD", () => {
   it("fetchCache moves the bare cache HEAD when the remote advances", async () => {
     const seedDir = path.join(tmpDir, "seed");
-    const cacheDir = path.join(tmpDir, "cache-advance");
-    fs.mkdirSync(cacheDir, { recursive: true });
-    const cacheGit = createRepoGit(cacheDir);
-    await cacheGit.cloneBare(remoteUrl);
+    const { cacheGit } = await clonedCache();
 
     const headBefore = await cacheGit.readHead();
 
@@ -170,10 +202,7 @@ describe("RepoGit bare-cache fetch advances HEAD", () => {
 
   it("a fresh --local clone from the cache sees the advanced commit", async () => {
     const seedDir = path.join(tmpDir, "seed");
-    const cacheDir = path.join(tmpDir, "cache-clone");
-    fs.mkdirSync(cacheDir, { recursive: true });
-    const cacheGit = createRepoGit(cacheDir);
-    await cacheGit.cloneBare(remoteUrl);
+    const { cacheGit } = await clonedCache();
 
     const remoteHead = advanceRemote(seedDir, remoteUrl, "# advanced again\n");
     await cacheGit.fetchCache(0);
@@ -188,10 +217,7 @@ describe("RepoGit bare-cache fetch advances HEAD", () => {
   });
 
   it("a fresh clone has .pnpm-store/ in .git/info/exclude", async () => {
-    const cacheDir = path.join(tmpDir, "cache-exclude");
-    fs.mkdirSync(cacheDir, { recursive: true });
-    const cacheGit = createRepoGit(cacheDir);
-    await cacheGit.cloneBare(remoteUrl);
+    const { cacheGit } = await clonedCache();
 
     const workspaceDir = path.join(tmpDir, "workspace-exclude");
     await cacheGit.cloneFromCache(workspaceDir, remoteUrl);
@@ -203,10 +229,7 @@ describe("RepoGit bare-cache fetch advances HEAD", () => {
 
 describe("RepoGit.deleteBranch", () => {
   it("deletes a branch only while it holds the expected commit", async () => {
-    const cacheDir = path.join(tmpDir, "cache-delete");
-    fs.mkdirSync(cacheDir);
-    const cache = createRepoGit(cacheDir);
-    await cache.cloneBare(remoteUrl);
+    const { cacheGit: cache } = await clonedCache();
     const remoteGit = (...args: string[]): string => execFileSync("git", args, { cwd: remoteDir, encoding: "utf8" }).trim();
     const merged = remoteGit("rev-parse", "main");
     const later = remoteGit(
@@ -225,10 +248,7 @@ describe("RepoGit.deleteBranch", () => {
 
 describe("the bare cache is made ShipIt's own before git touches it", () => {
   it("fetchCache checks the cache it is about to write refs into", async () => {
-    const cacheDir = path.join(tmpDir, "cache-gate-fetch");
-    fs.mkdirSync(cacheDir, { recursive: true });
-    const cacheGit = createRepoGit(cacheDir);
-    await cacheGit.cloneBare(remoteUrl);
+    const { cacheDir, cacheGit } = await clonedCache();
     vi.mocked(ensureSharedTreeOwnedByShipIt).mockClear();
 
     await cacheGit.fetchCache(0);
@@ -237,10 +257,7 @@ describe("the bare cache is made ShipIt's own before git touches it", () => {
   });
 
   it("cloneFromCache checks the SOURCE, which is the tree arming refused", async () => {
-    const cacheDir = path.join(tmpDir, "cache-gate-clone");
-    fs.mkdirSync(cacheDir, { recursive: true });
-    const cacheGit = createRepoGit(cacheDir);
-    await cacheGit.cloneBare(remoteUrl);
+    const { cacheDir, cacheGit } = await clonedCache();
     vi.mocked(ensureSharedTreeOwnedByShipIt).mockClear();
 
     await cacheGit.cloneFromCache(path.join(tmpDir, "workspace-gate"), remoteUrl);
@@ -253,10 +270,7 @@ describe("the bare cache is made ShipIt's own before git touches it", () => {
 describe("RepoGit overlay publish oracle (docs/183)", () => {
   it("isAncestor orders commits by ancestry (reflexive, forward, behind)", async () => {
     const seedDir = path.join(tmpDir, "seed");
-    const cacheDir = path.join(tmpDir, "cache-ancestor");
-    fs.mkdirSync(cacheDir, { recursive: true });
-    const cacheGit = createRepoGit(cacheDir);
-    await cacheGit.cloneBare(remoteUrl);
+    const { cacheGit } = await clonedCache();
     const c0 = await cacheGit.readHead();
 
     const c1 = advanceRemote(seedDir, remoteUrl, "# c1\n");
@@ -270,10 +284,7 @@ describe("RepoGit overlay publish oracle (docs/183)", () => {
 
   it("resolveDefaultBranchCommit tracks the bare cache's default branch tip", async () => {
     const seedDir = path.join(tmpDir, "seed");
-    const cacheDir = path.join(tmpDir, "cache-default");
-    fs.mkdirSync(cacheDir, { recursive: true });
-    const cacheGit = createRepoGit(cacheDir);
-    await cacheGit.cloneBare(remoteUrl);
+    const { cacheGit } = await clonedCache();
 
     expect(await cacheGit.resolveDefaultBranchCommit()).toBe(await cacheGit.readHead());
 
@@ -290,10 +301,7 @@ describe("no credential is recorded in a git config (docs/262 req 19)", () => {
   const CREDENTIAL_IN_URL = /^\s*url\s*=\s*\S+:\/\/[^\s/@]+@/m;
 
   it("cloneFromCache writes a credential-free origin into the session clone", async () => {
-    const cacheDir = path.join(tmpDir, "cache-cred");
-    fs.mkdirSync(cacheDir, { recursive: true });
-    const cacheGit = createRepoGit(cacheDir);
-    await cacheGit.cloneBare(remoteUrl);
+    const { cacheGit } = await clonedCache();
 
     const workspaceDir = path.join(tmpDir, "workspace-cred");
     await cacheGit.cloneFromCache(workspaceDir, CREDENTIALED);
@@ -307,10 +315,7 @@ describe("no credential is recorded in a git config (docs/262 req 19)", () => {
   });
 
   it("setRemoteUrl can only remove a credential, never install one", async () => {
-    const cacheDir = path.join(tmpDir, "cache-seturl");
-    fs.mkdirSync(cacheDir, { recursive: true });
-    const cacheGit = createRepoGit(cacheDir);
-    await cacheGit.cloneBare(remoteUrl);
+    const { cacheDir, cacheGit } = await clonedCache();
 
     await cacheGit.setRemoteUrl(CREDENTIALED);
 
@@ -320,19 +325,6 @@ describe("no credential is recorded in a git config (docs/262 req 19)", () => {
   });
 
   it("cloneBare never offers a URL-embedded credential, and never records one", async () => {
-    let authorization: string | undefined;
-    let requests = 0;
-    const server = http.createServer((req, res) => {
-      requests += 1;
-      if (req.headers.authorization) authorization ??= req.headers.authorization;
-      res.writeHead(401, { "WWW-Authenticate": "Basic realm=\"git\"" });
-      res.end("no");
-    });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const port = (server.address() as { port: number }).port;
-    // Test setup permits only file transport; enable HTTP for the loopback server.
-    const allowed = process.env.GIT_ALLOW_PROTOCOL;
-    process.env.GIT_ALLOW_PROTOCOL = "file:http";
     // Exclude ambient credential helpers from the anonymous-request assertion.
     const emptyGlobal = path.join(tmpDir, "empty.gitconfig");
     fs.writeFileSync(emptyGlobal, "");
@@ -340,17 +332,15 @@ describe("no credential is recorded in a git config (docs/262 req 19)", () => {
     process.env.GIT_CONFIG_GLOBAL = emptyGlobal;
     const cacheDir = path.join(tmpDir, "cache-clonebare-cred");
     fs.mkdirSync(cacheDir, { recursive: true });
+    let sent: Awaited<ReturnType<typeof authorizationSent>>;
     try {
-      await createRepoGit(cacheDir)
-        .cloneBare(`http://x-access-token:pw@127.0.0.1:${port}/plugin.git`)
-        .catch(() => undefined);
+      sent = await authorizationSent((port) =>
+        createRepoGit(cacheDir).cloneBare(`http://x-access-token:pw@127.0.0.1:${port}/plugin.git`));
     } finally {
-      if (allowed === undefined) Reflect.deleteProperty(process.env, "GIT_ALLOW_PROTOCOL");
-      else process.env.GIT_ALLOW_PROTOCOL = allowed;
       if (previousGlobal === undefined) Reflect.deleteProperty(process.env, "GIT_CONFIG_GLOBAL");
       else process.env.GIT_CONFIG_GLOBAL = previousGlobal;
-      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+    const { authorization, requests } = sent;
 
     expect(requests).toBeGreaterThan(0);
     expect(authorization).toBeUndefined();
@@ -412,33 +402,12 @@ describe("per-remote credential (RepoGit credential option)", () => {
     expect(gitCredentialConfig(cred).join(" ")).not.toContain(cred.token!.password);
   });
 
-  async function credentialGitSent(
-    credentialFor: (port: number) => GitRemoteCredential,
-  ): Promise<{ authorization: string | undefined; requests: number }> {
-    const seen: string[] = [];
-    let requests = 0;
-    const server = http.createServer((req, res) => {
-      requests += 1;
-      if (req.headers.authorization) seen.push(req.headers.authorization);
-      res.writeHead(401, { "WWW-Authenticate": "Basic realm=\"git\"" });
-      res.end("no");
+  const credentialGitSent = (credentialFor: (port: number) => GitRemoteCredential) =>
+    authorizationSent((port) => {
+      const cacheDir = path.join(tmpDir, "cache-http");
+      fs.mkdirSync(cacheDir);
+      return new RepoGit(cacheDir, credentialFor(port)).cloneBare(`http://127.0.0.1:${port}/plugin.git`);
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const port = (server.address() as { port: number }).port;
-    const allowed = process.env.GIT_ALLOW_PROTOCOL;
-    process.env.GIT_ALLOW_PROTOCOL = "file:http";
-    try {
-      const cacheDir = path.join(tmpDir, `cache-http-${port}`);
-      fs.mkdirSync(cacheDir, { recursive: true });
-      const git = new RepoGit(cacheDir, credentialFor(port));
-      await git.cloneBare(`http://127.0.0.1:${port}/plugin.git`).catch(() => undefined);
-    } finally {
-      if (allowed === undefined) Reflect.deleteProperty(process.env, "GIT_ALLOW_PROTOCOL");
-      else process.env.GIT_ALLOW_PROTOCOL = allowed;
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
-    return { authorization: seen[0], requests };
-  }
 
   it("actually sends the supplied credential — through simple-git, to a real server", async () => {
     const { authorization } = await credentialGitSent((port) => ({

@@ -17,6 +17,9 @@ interface World {
   dockerRunning: boolean | undefined;
   createdAt: string;
   sessionExists: boolean;
+  waitForWarmSession?: () => Promise<void>;
+  /** Runs while Docker is asked about the container. */
+  onProbe?: () => void;
 }
 
 function makeSweep(world: Partial<World> = {}) {
@@ -55,7 +58,7 @@ function makeSweep(world: Partial<World> = {}) {
 
   const containerManager = {
     get: () => w.tracked ?? undefined,
-    isTrackedContainerRunning: async () => w.dockerRunning,
+    isTrackedContainerRunning: async () => { w.onProbe?.(); return w.dockerRunning; },
     destroy,
   } as unknown as SessionContainerManager;
 
@@ -65,6 +68,7 @@ function makeSweep(world: Partial<World> = {}) {
     containerManager,
     warmSessionForRepo,
     ensureStandbyForWarmSession,
+    waitForWarmSession: w.waitForWarmSession,
     stopPreview,
     repairPreview,
     refreshWarm,
@@ -375,57 +379,20 @@ describe("warm tier sweep — concurrency and failure", () => {
   });
 
   it("never judges a repo whose warm is still in flight", async () => {
-    const ensureStandbyForWarmSession = vi.fn(async () => undefined);
-    const sweep = createWarmTierSweep({
-      repoStore: {
-        list: () => [{ url: URL, status: "ready", warmSessionId: WARM_ID }],
-        get: () => ({ url: URL, status: "ready", warmSessionId: WARM_ID }),
-        setWarmSessionId: vi.fn(),
-      } as unknown as RepoStore,
-      sessionManager: {
-        get: () => ({ id: WARM_ID, workspaceDir: "/w/workspace", createdAt: OLD }),
-      } as unknown as SessionManager,
-      containerManager: {
-        get: () => undefined,
-        isTrackedContainerRunning: async () => false,
-        destroy: vi.fn(),
-      } as unknown as SessionContainerManager,
-      warmSessionForRepo: vi.fn(async () => undefined),
-      ensureStandbyForWarmSession,
-      waitForWarmSession: () => Promise.resolve(),
-    });
+    const world = makeSweep({ tracked: null, dockerRunning: false, waitForWarmSession: () => Promise.resolve() });
 
-    await sweep();
+    await world.sweep();
 
-    expect(ensureStandbyForWarmSession).not.toHaveBeenCalled();
+    expect(world.ensureStandbyForWarmSession).not.toHaveBeenCalled();
   });
 
   it("abandons the repair when a claim takes the session mid-probe", async () => {
-    let claimed = false;
-    const ensureStandbyForWarmSession = vi.fn(async () => undefined);
-    const destroy = vi.fn(async () => undefined);
-    const sweep = createWarmTierSweep({
-      repoStore: {
-        list: () => [{ url: URL, status: "ready", warmSessionId: WARM_ID }],
-        get: () => ({ url: URL, status: "ready", warmSessionId: claimed ? undefined : WARM_ID }),
-        setWarmSessionId: vi.fn(),
-      } as unknown as RepoStore,
-      sessionManager: {
-        get: () => ({ id: WARM_ID, workspaceDir: "/w/workspace", createdAt: OLD }),
-      } as unknown as SessionManager,
-      containerManager: {
-        get: () => ({ status: "running" }),
-        isTrackedContainerRunning: async () => { claimed = true; return false; },
-        destroy,
-      } as unknown as SessionContainerManager,
-      warmSessionForRepo: vi.fn(async () => undefined),
-      ensureStandbyForWarmSession,
-    });
+    const world: ReturnType<typeof makeSweep> = makeSweep({ dockerRunning: false, onProbe: () => world.claim() });
 
-    await sweep();
+    await world.sweep();
 
-    expect(destroy).not.toHaveBeenCalled();
-    expect(ensureStandbyForWarmSession).not.toHaveBeenCalled();
+    expect(world.destroy).not.toHaveBeenCalled();
+    expect(world.ensureStandbyForWarmSession).not.toHaveBeenCalled();
   });
 
   it("keeps going after one repo's repair throws", async () => {

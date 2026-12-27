@@ -213,18 +213,7 @@ describe("ServicePoller — missing-container reconciliation (planning#316)", ()
   it("does not touch a merely-exited container (`ps -a` still reports it)", async () => {
     vi.useFakeTimers();
     const svc: PollerService = { name: "web", preview: "auto", status: "running" };
-    const updateServiceStatus = vi.fn((_n: string, status: PollerService["status"]) => {
-      svc.status = status;
-    });
-    const poller = buildPoller({
-      composeQuery: async (args) =>
-        args.includes("ps")
-          ? JSON.stringify({ Service: "web", ID: "c1", State: "exited", ExitCode: 0 })
-          : JSON.stringify([{ NetworkSettings: { Networks: {} } }]),
-      getService: () => svc,
-      listServices: () => [svc],
-      updateServiceStatus,
-    });
+    const { poller, updateServiceStatus } = buildStatePoller(svc, "exited");
 
     await poller.pollOnce();
     vi.advanceTimersByTime(MISSING_CONTAINER_GRACE_MS * 2);
@@ -911,6 +900,14 @@ describe("ServicePoller — containers left by `docker compose run`", () => {
   });
 });
 
+const runningRow = (ip = "172.20.0.4", ref = "c1"): PollerContainer[] => [{
+  ref,
+  service: "web",
+  state: "running",
+  oneOff: false,
+  networks: { "shipit-session-sess-1": ip },
+}];
+
 describe("ServicePoller — no cadence, one follow-up per pending condition (docs/332)", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -939,18 +936,10 @@ describe("ServicePoller — no cadence, one follow-up per pending condition (doc
     return { poller, updateServiceStatus, inspected };
   }
 
-  const running = (): PollerContainer[] => [{
-    ref: "c1",
-    service: "web",
-    state: "running",
-    oneOff: false,
-    networks: { "shipit-session-sess-1": "172.20.0.4" },
-  }];
-
   it("leaves no timer behind for a healthy stack — the whole point of the change", async () => {
     vi.useFakeTimers();
     const svc: PollerService = { name: "web", preview: "auto", status: "running" };
-    const { poller } = listingPoller(svc, running);
+    const { poller } = listingPoller(svc, runningRow);
 
     await poller.pollOnce();
 
@@ -960,7 +949,7 @@ describe("ServicePoller — no cadence, one follow-up per pending condition (doc
   it("reads a running container's address from the listing, with no inspect at all", async () => {
     const svc: PollerService = { name: "web", preview: "auto", status: "starting" };
     const ips = new Map<string, string | undefined>();
-    const { poller, inspected } = listingPoller(svc, running, {
+    const { poller, inspected } = listingPoller(svc, runningRow, {
       setContainerIp: (name, ip) => ips.set(name, ip),
     });
 
@@ -1056,7 +1045,7 @@ describe("ServicePoller — no cadence, one follow-up per pending condition (doc
     let reachable = false;
     const { poller, updateServiceStatus } = listingPoller(svc, () => {
       if (!reachable) throw new Error("docker unreachable");
-      return running();
+      return runningRow();
     });
 
     await poller.pollOnce();
@@ -1139,7 +1128,6 @@ describe("ServicePoller — no cadence, one follow-up per pending condition (doc
 
     expect(inspected).toEqual(["c1"]);
     expect(onExitedWithError).toHaveBeenCalledWith("web", 137, false, expect.anything());
-    vi.useRealTimers();
   });
 
   it("reads a restarted container's new exit, even though the id is the one it settled", async () => {
@@ -1204,7 +1192,6 @@ describe("ServicePoller — no cadence, one follow-up per pending condition (doc
     await vi.advanceTimersByTimeAsync(COMPOSE_QUERY_TIMEOUT_MS + 1_000);
 
     await expect(poll).resolves.toBeUndefined();
-    vi.useRealTimers();
   });
 
   // The shared listing failed, so this session starts its outage clock without repeating it. One
@@ -1228,7 +1215,6 @@ describe("ServicePoller — no cadence, one follow-up per pending condition (doc
 
     expect(updateServiceStatus).toHaveBeenCalledWith("web", "error", DOCKER_UNREACHABLE_MESSAGE);
     expect(listContainers).toHaveBeenCalledTimes(1);
-    vi.useRealTimers();
   });
 
   it("keeps a requested follow-up that an unrelated exit would otherwise have cleared", async () => {
@@ -1237,7 +1223,7 @@ describe("ServicePoller — no cadence, one follow-up per pending condition (doc
     const refreshes = { count: 0 };
     const { poller } = listingPoller(svc, () => {
       refreshes.count++;
-      return running();
+      return runningRow();
     });
 
     await poller.pollOnce();
@@ -1255,7 +1241,7 @@ describe("ServicePoller — no cadence, one follow-up per pending condition (doc
     vi.useFakeTimers();
     const svc: PollerService = { name: "web", preview: "auto", status: "running" };
     let present = false;
-    const { poller } = listingPoller(svc, () => (present ? running() : []));
+    const { poller } = listingPoller(svc, () => (present ? runningRow() : []));
 
     await poller.pollOnce();
     expect(vi.getTimerCount()).toBeGreaterThan(0);
@@ -1305,7 +1291,7 @@ describe("ServicePoller — no cadence, one follow-up per pending condition (doc
       updateServiceStatus,
     });
 
-    await poller.pollOnce(running());
+    await poller.pollOnce(runningRow());
 
     expect(listContainers).not.toHaveBeenCalled();
     expect(updateServiceStatus).toHaveBeenCalledWith("web", "running", undefined);
@@ -1331,13 +1317,7 @@ describe("ServicePoller — a listing must not overwrite a newer exit (docs/332)
       onExitedWithError,
       updateServiceStatus,
     });
-    const running: PollerContainer[] = [{
-      ref: "c1",
-      service: "web",
-      state: "running",
-      oneOff: false,
-      networks: { "shipit-session-sess-1": "172.20.0.4" },
-    }];
+    const running = runningRow();
     return { poller, svc, running, onRunning, onExitedWithError, updateServiceStatus, ips,
       release: (rows: PollerContainer[]) => releaseListing?.(rows) };
   }
@@ -1380,17 +1360,13 @@ describe("ServicePoller — a listing must not overwrite a newer exit (docs/332)
       listServices: () => [svc],
       setContainerIp: (name, ip) => ips.set(name, ip),
     });
-    const at = (ip: string): PollerContainer[] => [{
-      ref: "c1", service: "web", state: "running", oneOff: false,
-      networks: { "shipit-session-sess-1": ip },
-    }];
 
     const older = poller.pollOnce();
     const newer = poller.pollOnce();
     // The newer listing answers first and publishes; the older one answers afterwards.
-    releases[1]!(at("172.20.0.9"));
+    releases[1]!(runningRow("172.20.0.9"));
     await newer;
-    releases[0]!(at("172.20.0.4"));
+    releases[0]!(runningRow("172.20.0.4"));
     await older;
 
     expect(ips.get("web")).toBe("172.20.0.9");
@@ -1432,10 +1408,7 @@ describe("ServicePoller — a listing must not overwrite a newer exit (docs/332)
       onRunning,
     });
     const takenAt = monotonicNow();
-    const running: PollerContainer[] = [{
-      ref: "c1", service: "web", state: "running", oneOff: false,
-      networks: { "shipit-session-sess-1": "172.20.0.4" },
-    }];
+    const running = runningRow();
 
     // An exit lands after that listing was taken, before its slice reaches this session.
     await new Promise((r) => setTimeout(r, 2));
@@ -1456,10 +1429,7 @@ describe("ServicePoller — a listing must not overwrite a newer exit (docs/332)
 
     poller.applyServiceExit("web", { exitCode: 137, oomKilled: true });
     await new Promise((r) => setTimeout(r, 2));
-    await poller.pollOnce([{
-      ref: "c2", service: "web", state: "running", oneOff: false,
-      networks: { "shipit-session-sess-1": "172.20.0.5" },
-    }], monotonicNow());
+    await poller.pollOnce(runningRow("172.20.0.5", "c2"), monotonicNow());
 
     expect(onRunning).toHaveBeenCalledWith("web");
   });

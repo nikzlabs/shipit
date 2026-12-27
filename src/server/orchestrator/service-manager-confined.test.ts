@@ -8,10 +8,10 @@ import { ComposeValidationError } from "./compose-generator.js";
 import { ComposeHelperError } from "./compose-helper.js";
 import { composeProjectName } from "./compose-stack-reaper.js";
 import { composeStateDirForWorkspace, SESSION_WORKSPACE_SUBDIR } from "./session-state-dir.js";
-import type { PluginComposeService } from "./plugin-compose.js";
 import type { SessionGpu } from "./session-gpu.js";
 import {
   FakeConfinedCompose,
+  pluginService,
   recordedOverride,
   recordedSnapshot,
   recordedStartFiles,
@@ -91,23 +91,6 @@ function harness(dir: string, opts: {
     ...opts.extra,
   });
   return { mgr, fake, runs, queries, order };
-}
-
-function plugin(overrides: Partial<PluginComposeService> = {}): PluginComposeService {
-  return {
-    name: "probe",
-    sourceName: "probe",
-    alias: "probe",
-    repo: "tools",
-    plugin: "probe",
-    preview: "auto",
-    port: 4820,
-    definition: { image: "node:22-alpine", command: "node server.mjs" },
-    credentials: [],
-    externalVolumes: [],
-    self: false,
-    ...overrides,
-  };
 }
 
 const AUTO_WEB = "services:\n  web:\n    image: node:20\n    x-shipit-preview: auto\n";
@@ -219,7 +202,7 @@ services:
         resolveWorkspaceDevice: () => Promise.resolve("/daemon/ws"),
       },
     });
-    h.mgr.setPluginServices([plugin()]);
+    h.mgr.setPluginServices([pluginService()]);
     await h.mgr.start();
     return { dir, ...h };
   }
@@ -368,7 +351,7 @@ describe("the plugin-only path", () => {
   it("starts a stack with no project file from the override alone", async () => {
     const dir = setup();
     const { mgr, fake } = harness(dir, { extra: { noProjectCompose: true } });
-    mgr.setPluginServices([plugin()]);
+    mgr.setPluginServices([pluginService()]);
     await mgr.start();
 
     expect(fake.configs).toEqual([]);
@@ -382,7 +365,7 @@ describe("the plugin-only path", () => {
   it("skips the resolve when a start names only plugin services", async () => {
     const dir = setup(MANUAL_WEB);
     const { mgr, fake } = harness(dir);
-    mgr.setPluginServices([plugin()]);
+    mgr.setPluginServices([pluginService()]);
     await mgr.start();
 
     expect(fake.configs).toEqual([]);
@@ -551,7 +534,7 @@ describe("orphan removal", () => {
   it("removes, before up, containers of services the stack does not declare", async () => {
     const dir = setup(STACK);
     const { mgr, queries, order } = harness(dir, { query: (args) => (isListing(args) ? LISTING : "") });
-    mgr.setPluginServices([plugin({ preview: "manual" })]);
+    mgr.setPluginServices([pluginService({ preview: "manual" })]);
     await mgr.start();
 
     expect(queries.filter((q) => q.args[0] === "rm").map((q) => q.args)).toEqual([["rm", "-f", "p-gone-1"]]);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { assertSessionCanDispatch, createRunnerRegistry } from "./runner-registry-factory.js";
+import { assertSessionCanDispatch, createRunnerRegistry, type RunnerRegistryDeps } from "./runner-registry-factory.js";
 import { ContainerSessionRunner, PLACEHOLDER_WORKER_URL } from "./container-session-runner.js";
 import { SessionRunner } from "./session-runner.js";
 import { createDepCacheDirHelper } from "./session-dir-factory.js";
@@ -9,6 +9,34 @@ import { SessionManager } from "./sessions.js";
 import { requeueUndeliveredSteers } from "./ws-handlers/agent-message-builder.js";
 import { createTestDatabaseManager } from "./integration_tests/test-helpers.js";
 import type { DatabaseManager } from "../shared/database.js";
+
+function testRegistry(overrides: Partial<RunnerRegistryDeps> = {}) {
+  return createRunnerRegistry({
+    effectiveRunnerFactory: undefined,
+    sessionManager: { get: () => undefined, getPrStatus: () => undefined, forgetPublishedBranch: () => {} } as never,
+    repoStore: { isTrusted: () => true } as never,
+    createGitManager: (() => ({})) as never,
+    githubAuthManager: { authenticated: false } as never,
+    agentFactory: undefined,
+    chatHistoryManager: {} as never,
+    autoPushScheduler: {
+      schedule: () => {}, cancel: () => {}, cancelAll: () => {}, pending: () => false, branchPublished: () => {},
+    },
+    sseBroadcast: () => {},
+    enforceIdleContainerLimit: () => {},
+    getDepCacheDir: () => "",
+    serviceManagers: new Map(),
+    composeStopPromises: new Map(),
+    composeWarnings: new Map(),
+    composeNotConfigured: new Set(),
+    containerManager: null,
+    serviceEnvDir: "/tmp/service-env",
+    runtimeMode: "local",
+    broadcastLog: () => {},
+    usageManager: {} as never,
+    ...overrides,
+  });
+}
 
 describe("assertSessionCanDispatch", () => {
   it.each(["ops", "sandbox"] as const)(
@@ -48,7 +76,7 @@ describe("createRunnerRegistry — /dep-cache wiring", () => {
       sandbox: undefined,
     };
     const seen = new Map<string, string | undefined>();
-    const registry = createRunnerRegistry({
+    const registry = testRegistry({
       effectiveRunnerFactory: (opts) => {
         seen.set(opts.sessionId, opts.depCacheDir);
         return new SessionRunner(opts);
@@ -58,26 +86,7 @@ describe("createRunnerRegistry — /dep-cache wiring", () => {
         getPrStatus: () => undefined,
         forgetPublishedBranch: () => {},
       } as never,
-      repoStore: { isTrusted: () => true } as never,
-      createGitManager: (() => ({})) as never,
-      githubAuthManager: { authenticated: false } as never,
-      agentFactory: undefined,
-      chatHistoryManager: {} as never,
-      autoPushScheduler: {
-        schedule: () => {}, cancel: () => {}, cancelAll: () => {}, pending: () => false, branchPublished: () => {},
-      },
-      sseBroadcast: () => {},
-      enforceIdleContainerLimit: () => {},
       getDepCacheDir: createDepCacheDirHelper("/state"),
-      serviceManagers: new Map(),
-      composeStopPromises: new Map(),
-      composeWarnings: new Map(),
-      composeNotConfigured: new Set(),
-      containerManager: null,
-      serviceEnvDir: "/tmp/service-env",
-      runtimeMode: "local",
-      broadcastLog: () => {},
-      usageManager: {} as never,
     });
     for (const id of Object.keys(remoteUrls)) {
       registry.getOrCreate(id, `/tmp/${id}`, "claude").dispose({ force: true });
@@ -92,31 +101,7 @@ describe("createRunnerRegistry — /dep-cache wiring", () => {
 
 describe("createRunnerRegistry — docs/288 merge-hold seeding", () => {
   function makeRegistry(isAgentMergeInFlight?: (sessionId: string) => boolean) {
-    return createRunnerRegistry({
-      effectiveRunnerFactory: undefined,
-      sessionManager: { get: () => undefined, getPrStatus: () => undefined, forgetPublishedBranch: () => {} } as never,
-      repoStore: { isTrusted: () => true } as never,
-      createGitManager: (() => ({})) as never,
-      githubAuthManager: { authenticated: false } as never,
-      agentFactory: undefined,
-      chatHistoryManager: {} as never,
-      autoPushScheduler: {
-        schedule: () => {}, cancel: () => {}, cancelAll: () => {}, pending: () => false, branchPublished: () => {},
-      },
-      sseBroadcast: () => {},
-      enforceIdleContainerLimit: () => {},
-      getDepCacheDir: () => "",
-      serviceManagers: new Map(),
-      composeStopPromises: new Map(),
-      composeWarnings: new Map(),
-      composeNotConfigured: new Set(),
-      containerManager: null,
-      serviceEnvDir: "/tmp/service-env",
-      runtimeMode: "local",
-      broadcastLog: () => {},
-      usageManager: {} as never,
-      ...(isAgentMergeInFlight ? { isAgentMergeInFlight } : {}),
-    });
+    return testRegistry(isAgentMergeInFlight ? { isAgentMergeInFlight } : {});
   }
 
   it("creates a runner already held when its session's merge is in flight", () => {
@@ -154,30 +139,7 @@ describe("createRunnerRegistry — docs/288 merge-hold seeding", () => {
 describe("createRunnerRegistry — background-work marker wiring", () => {
   function makeRegistry() {
     const sseBroadcast = vi.fn();
-    const registry = createRunnerRegistry({
-      effectiveRunnerFactory: undefined,
-      sessionManager: { get: () => undefined, getPrStatus: () => undefined, forgetPublishedBranch: () => {} } as never,
-      repoStore: { isTrusted: () => true } as never,
-      createGitManager: (() => ({})) as never,
-      githubAuthManager: { authenticated: false } as never,
-      agentFactory: undefined,
-      chatHistoryManager: {} as never,
-      autoPushScheduler: {
-        schedule: () => {}, cancel: () => {}, cancelAll: () => {}, pending: () => false, branchPublished: () => {},
-      },
-      sseBroadcast,
-      enforceIdleContainerLimit: () => {},
-      getDepCacheDir: () => "",
-      serviceManagers: new Map(),
-      composeStopPromises: new Map(),
-      composeWarnings: new Map(),
-      composeNotConfigured: new Set(),
-      containerManager: null,
-      serviceEnvDir: "/tmp/service-env",
-      runtimeMode: "local",
-      broadcastLog: () => {},
-      usageManager: {} as never,
-    });
+    const registry = testRegistry({ sseBroadcast });
     const runner = registry.getOrCreate("s1", "/tmp/s1", "claude");
     const attention = () =>
       sseBroadcast.mock.calls
@@ -224,33 +186,14 @@ describe("createRunnerRegistry — background-work marker wiring", () => {
 describe("createRunnerRegistry — a runner with a new container keeps the old turn's rows (docs/240)", () => {
   function runnerFor(workerUrl: string) {
     const finalizeInheritedInProgress = vi.fn();
-    const registry = createRunnerRegistry({
+    const registry = testRegistry({
       effectiveRunnerFactory: (o) => new ContainerSessionRunner({
         sessionId: o.sessionId, sessionDir: o.sessionDir, defaultAgentId: o.defaultAgentId, workerUrl,
       }),
-      sessionManager: { get: () => undefined, getPrStatus: () => undefined, forgetPublishedBranch: () => {} } as never,
-      repoStore: { isTrusted: () => true } as never,
-      createGitManager: (() => ({})) as never,
-      githubAuthManager: { authenticated: false } as never,
-      agentFactory: undefined,
       chatHistoryManager: {
         finalizeInheritedInProgress, finalizeInProgress: () => {},
       } as never,
-      autoPushScheduler: {
-        schedule: () => {}, cancel: () => {}, cancelAll: () => {}, pending: () => false, branchPublished: () => {},
-      },
-      sseBroadcast: () => {},
-      enforceIdleContainerLimit: () => {},
-      getDepCacheDir: () => "",
-      serviceManagers: new Map(),
-      composeStopPromises: new Map(),
-      composeWarnings: new Map(),
-      composeNotConfigured: new Set(),
-      containerManager: null,
-      serviceEnvDir: "/tmp/service-env",
       runtimeMode: "containerized",
-      broadcastLog: () => {},
-      usageManager: {} as never,
     });
     return { runner: registry.getOrCreate("s1", "/tmp/s1", "claude"), finalizeInheritedInProgress };
   }
@@ -271,30 +214,7 @@ describe("createRunnerRegistry — a runner with a new container keeps the old t
 describe("createRunnerRegistry — a turn abandoned by its worker denies its permission cards (docs/193)", () => {
   function makeRegistry(chatHistoryManager: Record<string, unknown>) {
     const sseBroadcast = vi.fn();
-    const registry = createRunnerRegistry({
-      effectiveRunnerFactory: undefined,
-      sessionManager: { get: () => undefined, getPrStatus: () => undefined, forgetPublishedBranch: () => {} } as never,
-      repoStore: { isTrusted: () => true } as never,
-      createGitManager: (() => ({})) as never,
-      githubAuthManager: { authenticated: false } as never,
-      agentFactory: undefined,
-      chatHistoryManager: chatHistoryManager as never,
-      autoPushScheduler: {
-        schedule: () => {}, cancel: () => {}, cancelAll: () => {}, pending: () => false, branchPublished: () => {},
-      },
-      sseBroadcast,
-      enforceIdleContainerLimit: () => {},
-      getDepCacheDir: () => "",
-      serviceManagers: new Map(),
-      composeStopPromises: new Map(),
-      composeWarnings: new Map(),
-      composeNotConfigured: new Set(),
-      containerManager: null,
-      serviceEnvDir: "/tmp/service-env",
-      runtimeMode: "local",
-      broadcastLog: () => {},
-      usageManager: {} as never,
-    });
+    const registry = testRegistry({ chatHistoryManager: chatHistoryManager as never, sseBroadcast });
     return { runner: registry.getOrCreate("s1", "/tmp/s1", "claude"), sseBroadcast };
   }
 
@@ -340,31 +260,11 @@ describe("createRunnerRegistry — a forced disposal keeps the turn it cuts off"
   afterEach(() => { db.close(); });
 
   function containerRunner() {
-    const registry = createRunnerRegistry({
+    const registry = testRegistry({
       effectiveRunnerFactory: (o) => new ContainerSessionRunner({
         sessionId: o.sessionId, sessionDir: o.sessionDir, defaultAgentId: o.defaultAgentId, workerUrl: "http://127.0.0.1:1",
       }),
-      sessionManager: { get: () => undefined, getPrStatus: () => undefined, forgetPublishedBranch: () => {} } as never,
-      repoStore: { isTrusted: () => true } as never,
-      createGitManager: (() => ({})) as never,
-      githubAuthManager: { authenticated: false } as never,
-      agentFactory: undefined,
       chatHistoryManager: history,
-      autoPushScheduler: {
-        schedule: () => {}, cancel: () => {}, cancelAll: () => {}, pending: () => false, branchPublished: () => {},
-      },
-      sseBroadcast: () => {},
-      enforceIdleContainerLimit: () => {},
-      getDepCacheDir: () => "",
-      serviceManagers: new Map(),
-      composeStopPromises: new Map(),
-      composeWarnings: new Map(),
-      composeNotConfigured: new Set(),
-      containerManager: null,
-      serviceEnvDir: "/tmp/service-env",
-      runtimeMode: "local",
-      broadcastLog: () => {},
-      usageManager: {} as never,
     });
     return registry.getOrCreate("s1", "/tmp/s1", "claude");
   }
