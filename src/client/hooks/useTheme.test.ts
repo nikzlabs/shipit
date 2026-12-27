@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, vi, beforeEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { renderHook, cleanup, act } from "@testing-library/react";
 import { useTheme, THEME_OPTIONS } from "./useTheme.js";
 
@@ -12,11 +12,6 @@ afterEach(() => {
 });
 
 describe("useTheme", () => {
-  beforeEach(() => {
-    localStorage.clear();
-    document.documentElement.classList.remove(...ALL_THEME_CLASSES);
-  });
-
   it("defaults to dark when no stored preference and OS prefers dark", () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query.includes("dark"),

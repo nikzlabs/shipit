@@ -44,9 +44,21 @@ function makePrStatus(overrides: Partial<PrStatusSummary> = {}): PrStatusSummary
   };
 }
 
+const originalFetch = globalThis.fetch;
+
+function mockFetchJson(body: unknown, status = 200) {
+  const fetchMock = vi.fn().mockResolvedValue({ ok: status < 400, status, json: async () => body });
+  globalThis.fetch = fetchMock as typeof fetch;
+  return fetchMock;
+}
+
 describe("pr-store", () => {
   beforeEach(() => {
     usePrStore.getState().reset();
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
   });
 
   describe("updateCard", () => {
@@ -354,23 +366,15 @@ describe("pr-store", () => {
 
   describe("toggleAutoMerge", () => {
     it("stores auto-merge state even when no card exists yet", async () => {
-      const originalFetch = globalThis.fetch;
-      globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({
+      mockFetchJson({ enabled: true, mergeMethod: "squash" });
+
+      await usePrStore.getState().toggleAutoMerge("s1", true);
+
+      expect(usePrStore.getState().autoMergeBySession.s1).toMatchObject({
         enabled: true,
         mergeMethod: "squash",
-      }), { status: 200, headers: { "Content-Type": "application/json" } })) as typeof fetch;
-
-      try {
-        await usePrStore.getState().toggleAutoMerge("s1", true);
-
-        expect(usePrStore.getState().autoMergeBySession.s1).toMatchObject({
-          enabled: true,
-          mergeMethod: "squash",
-        });
-        expect(usePrStore.getState().cardBySession.s1).toBeUndefined();
-      } finally {
-        globalThis.fetch = originalFetch;
-      }
+      });
+      expect(usePrStore.getState().cardBySession.s1).toBeUndefined();
     });
 
     it("flips the toggle optimistically before the request resolves", async () => {
@@ -419,11 +423,7 @@ describe("pr-store", () => {
         autoMerge: { enabled: false, mergeMethod: "squash" },
       }));
 
-      globalThis.fetch = vi.fn().mockResolvedValue({
-        ok: false,
-        status: 500,
-        json: async () => ({ error: "boom" }),
-      }) as typeof fetch;
+      mockFetchJson({ error: "boom" }, 500);
 
       await usePrStore.getState().toggleAutoMerge("s1", true);
 
@@ -447,11 +447,7 @@ describe("pr-store", () => {
     });
 
     it("optimistically appends the comment and keeps it on success", async () => {
-      globalThis.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        json: async () => ({ number: 1, commentUrl: "u" }),
-      }) as typeof fetch;
+      mockFetchJson({ number: 1, commentUrl: "u" });
 
       const err = await usePrStore.getState().postComment("s1", "Looks good");
       expect(err).toBeNull();
@@ -461,11 +457,7 @@ describe("pr-store", () => {
     });
 
     it("reverts the optimistic append when the request fails", async () => {
-      globalThis.fetch = vi.fn().mockResolvedValue({
-        ok: false,
-        status: 401,
-        json: async () => ({ error: "Not authenticated with GitHub" }),
-      }) as typeof fetch;
+      mockFetchJson({ error: "Not authenticated with GitHub" }, 401);
 
       const err = await usePrStore.getState().postComment("s1", "Looks good");
       expect(err).toBe("Not authenticated with GitHub");
@@ -476,8 +468,7 @@ describe("pr-store", () => {
   describe("setDraft", () => {
     it("converts to draft via the draft route and updates the card at once", async () => {
       usePrStore.getState().updateCard("s1", makeCard("open"));
-      const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
-      globalThis.fetch = fetchMock as typeof fetch;
+      const fetchMock = mockFetchJson({});
 
       const err = await usePrStore.getState().setDraft("s1", true);
 
@@ -489,8 +480,7 @@ describe("pr-store", () => {
     it("marks ready via the ready route", async () => {
       const card = makeCard("open");
       usePrStore.getState().updateCard("s1", { ...card, pr: { ...card.pr!, isDraft: true } });
-      const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
-      globalThis.fetch = fetchMock as typeof fetch;
+      const fetchMock = mockFetchJson({});
 
       const err = await usePrStore.getState().setDraft("s1", false);
 
@@ -501,11 +491,7 @@ describe("pr-store", () => {
 
     it("reverts the draft flag and returns the error when the request fails", async () => {
       usePrStore.getState().updateCard("s1", makeCard("open"));
-      globalThis.fetch = vi.fn().mockResolvedValue({
-        ok: false,
-        status: 500,
-        json: async () => ({ error: "Draft pull requests are not supported in this repository." }),
-      }) as typeof fetch;
+      mockFetchJson({ error: "Draft pull requests are not supported in this repository." }, 500);
 
       const err = await usePrStore.getState().setDraft("s1", true);
 
@@ -565,12 +551,7 @@ describe("pr-store", () => {
   describe("closePr", () => {
     it("posts to the close route with the card's PR number and flips the card to closed", async () => {
       usePrStore.getState().updateCard("s1", makeCard("open"));
-      const fetchMock = vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        json: async () => ({ number: 1, url: "https://github.com/test/repo/pull/1" }),
-      });
-      globalThis.fetch = fetchMock as typeof fetch;
+      const fetchMock = mockFetchJson({ number: 1, url: "https://github.com/test/repo/pull/1" });
 
       const err = await usePrStore.getState().closePr("s1");
 
@@ -586,12 +567,7 @@ describe("pr-store", () => {
       usePrStore.getState().applyPrStatusUpdates([makePrStatus({ prNumber: 42 })]);
 
       usePrStore.setState({ cardBySession: {} });
-      const fetchMock = vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        json: async () => ({ number: 42, url: "u" }),
-      });
-      globalThis.fetch = fetchMock as typeof fetch;
+      const fetchMock = mockFetchJson({ number: 42, url: "u" });
 
       const err = await usePrStore.getState().closePr("s1");
 
@@ -604,11 +580,7 @@ describe("pr-store", () => {
 
     it("returns an error and leaves the phase unchanged when the request fails", async () => {
       usePrStore.getState().updateCard("s1", makeCard("open"));
-      globalThis.fetch = vi.fn().mockResolvedValue({
-        ok: false,
-        status: 500,
-        json: async () => ({ error: "GitHub said no" }),
-      }) as typeof fetch;
+      mockFetchJson({ error: "GitHub said no" }, 500);
 
       const err = await usePrStore.getState().closePr("s1");
 
@@ -743,11 +715,7 @@ describe("pr-store", () => {
 
     it("stamps the arming with the live PR on the normal path", async () => {
       usePrStore.getState().applyPrStatusUpdates([makePrStatus({ prNumber: 7 })]);
-      globalThis.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        json: async () => ({ enabled: true, mergeMethod: "squash" }),
-      }) as typeof fetch;
+      mockFetchJson({ enabled: true, mergeMethod: "squash" });
 
       await usePrStore.getState().toggleAutoMerge("s1", true);
 
@@ -761,11 +729,7 @@ describe("pr-store", () => {
 
     it("leaves a merged-card pre-arm unstamped so it survives for the next PR", async () => {
       usePrStore.getState().applyPrStatusUpdates([makePrStatus({ prState: "merged" })]);
-      globalThis.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        json: async () => ({ enabled: true, mergeMethod: "squash" }),
-      }) as typeof fetch;
+      mockFetchJson({ enabled: true, mergeMethod: "squash" });
 
       await usePrStore.getState().toggleAutoMerge("s1", true);
 

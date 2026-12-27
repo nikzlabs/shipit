@@ -21,13 +21,14 @@ function repo(url: string, defaultBranch?: string): RepoInfo {
   };
 }
 
-function session(id: string, remoteUrl: string): SessionInfo {
+function session(id: string, remoteUrl?: string, kind?: "ops" | "sandbox"): SessionInfo {
   return {
     id,
     title: id,
     createdAt: "2026-01-01T00:00:00.000Z",
     lastUsedAt: "2026-01-01T00:00:00.000Z",
-    remoteUrl,
+    ...(remoteUrl ? { remoteUrl } : {}),
+    ...(kind ? { kind } : {}),
   } as SessionInfo;
 }
 
@@ -112,30 +113,19 @@ describe("useSessionDefaultBranch", () => {
 });
 
 describe("useSessionHasBaseBranch", () => {
-  function kindSession(id: string, kind?: "ops" | "sandbox", remoteUrl?: string): SessionInfo {
-    return {
-      id,
-      title: id,
-      createdAt: "2026-01-01T00:00:00.000Z",
-      lastUsedAt: "2026-01-01T00:00:00.000Z",
-      ...(remoteUrl ? { remoteUrl } : {}),
-      ...(kind ? { kind } : {}),
-    } as SessionInfo;
-  }
-
   it("is true for a repo-backed session", () => {
-    useSessionStore.setState({ sessions: [kindSession("s1", undefined, MASTER_REPO)] });
+    useSessionStore.setState({ sessions: [session("s1", MASTER_REPO)] });
     expect(renderHook(() => useSessionHasBaseBranch("s1")).result.current).toBe(true);
   });
 
   it("is false without a remote", () => {
-    useSessionStore.setState({ sessions: [kindSession("s1")] });
+    useSessionStore.setState({ sessions: [session("s1")] });
     expect(renderHook(() => useSessionHasBaseBranch("s1")).result.current).toBe(false);
   });
 
   it("is false for ops and sandbox sessions even with a remote", () => {
     useSessionStore.setState({
-      sessions: [kindSession("s1", "ops", MASTER_REPO), kindSession("s2", "sandbox", MASTER_REPO)],
+      sessions: [session("s1", MASTER_REPO, "ops"), session("s2", MASTER_REPO, "sandbox")],
     });
     expect(renderHook(() => useSessionHasBaseBranch("s1")).result.current).toBe(false);
     expect(renderHook(() => useSessionHasBaseBranch("s2")).result.current).toBe(false);

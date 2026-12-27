@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RoleEditor } from "./RoleEditor.js";
-import type { AgentOption } from "../../../agent-types.js";
+import { agents } from "./role-agents.testing.js";
 import type { RoleView } from "../../../../server/shared/types/agent-types.js";
 
 /**
@@ -23,69 +23,6 @@ import type { RoleView } from "../../../../server/shared/types/agent-types.js";
  * either drop the field or silently show the first available value, and the user
  * would then save a role they never chose.
  */
-
-const agents: AgentOption[] = [
-  {
-    id: "claude",
-    name: "Claude Code",
-    installed: true,
-    hasRunnableModels: true,
-    models: ["claude-opus-5", "deepseek-flash"],
-    eligibleModels: [
-      {
-        serviceId: "anthropic",
-        serviceName: "Anthropic",
-        billingMode: "sub",
-        modelId: "claude-opus-5",
-        label: "Opus 5",
-        canonicalModelKey: "claude-opus-5",
-      },
-      {
-        serviceId: "deepseek",
-        serviceName: "DeepSeek",
-        billingMode: "key",
-        modelId: "deepseek-flash",
-        label: "V4.1 Flash",
-        canonicalModelKey: "deepseek-v4.1-flash",
-      },
-    ],
-    supportsReview: true,
-    reasoning: {
-      label: "Reasoning",
-      options: [
-        { value: "high", label: "High" },
-        { value: "max", label: "Max" },
-      ],
-    },
-  },
-  {
-    id: "codex",
-    name: "Codex",
-    installed: true,
-    hasRunnableModels: true,
-    models: ["deepseek-flash"],
-    eligibleModels: [
-      {
-        serviceId: "deepseek",
-        serviceName: "DeepSeek",
-        billingMode: "key",
-        modelId: "deepseek-flash",
-        label: "V4.1 Flash",
-        canonicalModelKey: "deepseek-v4.1-flash",
-      },
-    ],
-    supportsReview: true,
-
-    reasoning: {
-      label: "Reasoning effort",
-      options: [
-        { value: "minimal", label: "Minimal" },
-        { value: "high", label: "High" },
-        { value: "max", label: "Max" },
-      ],
-    },
-  },
-];
 
 function roleOn(
   params: {

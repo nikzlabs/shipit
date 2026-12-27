@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { RolesSettings } from "./RolesSettings.js";
 import { useSettingsStore } from "../../../stores/settings-store.js";
 import { useUiStore } from "../../../stores/ui-store.js";
-import type { AgentOption } from "../../../agent-types.js";
+import { agents } from "../roles/role-agents.testing.js";
 import type { RoleView } from "../../../../server/shared/types/agent-types.js";
 
 /**
@@ -14,69 +14,6 @@ import type { RoleView } from "../../../../server/shared/types/agent-types.js";
  * `deepseek-flash` is on both harnesses and `claude-opus-5` on one, so both harness branches are
  * covered.
  */
-
-const agents: AgentOption[] = [
-  {
-    id: "claude",
-    name: "Claude Code",
-    installed: true,
-    hasRunnableModels: true,
-    models: ["claude-opus-5", "deepseek-flash"],
-    eligibleModels: [
-      {
-        serviceId: "anthropic",
-        serviceName: "Anthropic",
-        billingMode: "sub",
-        modelId: "claude-opus-5",
-        label: "Opus 5",
-        canonicalModelKey: "claude-opus-5",
-      },
-      {
-        serviceId: "deepseek",
-        serviceName: "DeepSeek",
-        billingMode: "key",
-        modelId: "deepseek-flash",
-        label: "V4.1 Flash",
-        canonicalModelKey: "deepseek-v4.1-flash",
-      },
-    ],
-    supportsReview: true,
-    reasoning: {
-      label: "Reasoning",
-      options: [
-        { value: "high", label: "High" },
-        { value: "max", label: "Max" },
-      ],
-    },
-  },
-  {
-
-    id: "codex",
-    name: "Codex",
-    installed: true,
-    hasRunnableModels: true,
-    models: ["deepseek-flash"],
-    eligibleModels: [
-      {
-        serviceId: "deepseek",
-        serviceName: "DeepSeek",
-        billingMode: "key",
-        modelId: "deepseek-flash",
-        label: "V4.1 Flash",
-        canonicalModelKey: "deepseek-v4.1-flash",
-      },
-    ],
-    supportsReview: true,
-    reasoning: {
-      label: "Reasoning effort",
-      options: [
-        { value: "minimal", label: "Minimal" },
-        { value: "high", label: "High" },
-        { value: "max", label: "Max" },
-      ],
-    },
-  },
-];
 
 const REVIEWER: RoleView = { name: "reviewer", params: { kind: "auto" }, reserved: true };
 
