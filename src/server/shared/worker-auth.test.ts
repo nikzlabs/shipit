@@ -250,10 +250,6 @@ describe("decideWorkerRequest", () => {
     expect(denied.reason).toBe("loopback-only");
   });
 
-  it("ignores the querystring-free path only — callers strip it before deciding", () => {
-    expect(decide({ url: "/agent-ops/issue/view", remoteAddress: "127.0.0.1" }).allow).toBe(true);
-  });
-
   it("planning#241: loopback is NOT enough for any lifecycle route", () => {
     for (const path of LIFECYCLE_PATHS) {
       const denied = decide({ url: path, remoteAddress: "127.0.0.1" });

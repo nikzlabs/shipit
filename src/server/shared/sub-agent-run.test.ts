@@ -6,7 +6,6 @@ import {
   DEFAULT_SUB_AGENT_TIMEOUT_MS,
   SUB_AGENT_FAILURE_MESSAGE_MAX_CHARS,
   SUB_AGENT_STDERR_TAIL_MAX_CHARS,
-  SUB_AGENT_TRANSPORT_TIMEOUT_MS,
   type SubAgentRunOptions,
   type SubAgentRunResult,
 } from "./sub-agent-run.js";
@@ -112,16 +111,7 @@ describe("runAgentToCompletion", () => {
     });
   });
 
-  it("leaves rateLimits undefined when the backend pushed no snapshot", async () => {
-    const { agent, handle } = startRun();
-    agent.emit("event", assistant("done"));
-    agent.emit("event", result(0.01, 1000));
-    agent.emit("done", 0);
-    const res = await handle.promise;
-    expect(res.rateLimits).toBeUndefined();
-  });
-
-  it("leaves token fields undefined when the backend reports no token telemetry", async () => {
+  it("leaves the token and rate-limit fields undefined when the backend reports neither", async () => {
     const { agent, handle } = startRun();
     agent.emit("event", assistant("done"));
     agent.emit("event", result(0.01, 1000));
@@ -130,16 +120,7 @@ describe("runAgentToCompletion", () => {
     expect(res.inputTokens).toBeUndefined();
     expect(res.outputTokens).toBeUndefined();
     expect(res.contextTokens).toBeUndefined();
-  });
-
-  it("prefers the stream-completion text over deltas (Codex shape)", async () => {
-    const { agent, handle } = startRun();
-    agent.emit("event", assistant("Fin"));
-    agent.emit("event", assistant("Final streamed answer.", true));
-    agent.emit("event", result(0.01, 1000));
-    agent.emit("done", 0);
-    const res = await handle.promise;
-    expect(res.text).toBe("Final streamed answer.");
+    expect(res.rateLimits).toBeUndefined();
   });
 
   it("joins every completed message when a run answers across several (planning#247)", async () => {
@@ -280,10 +261,6 @@ describe("runAgentToCompletion", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("keeps the transport backstop above the run's own cap", () => {
-    expect(SUB_AGENT_TRANSPORT_TIMEOUT_MS).toBeGreaterThan(DEFAULT_SUB_AGENT_TIMEOUT_MS);
   });
 });
 

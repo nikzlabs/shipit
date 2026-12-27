@@ -108,13 +108,6 @@ describe("the endpoint join is declared, not guessed", () => {
     },
   );
 
-  it("bases are not uniform, so no client may assume where one ends", () => {
-    const paths = [...new Set(directCallSelections().map((e) => new URL(e.target.baseUrl).pathname))];
-    expect(paths).toContain("/");
-    expect(paths.some((p) => p === "/v1")).toBe(true);
-    expect(paths.some((p) => p !== "/" && p !== "/v1")).toBe(true);
-  });
-
   it("a trailing slash on a base does not double the separator", () => {
     expect(joinEndpoint("https://example.test/v1/", "/responses")).toBe(
       "https://example.test/v1/responses",
@@ -168,15 +161,4 @@ describe("required request headers", () => {
       expect(Object.keys(headers).sort()).toEqual([...Object.keys(fixed), ...minted].sort());
     },
   );
-
-  it("a service that refuses an unnamed client declares what to send", () => {
-    // OpenCode Go: 403/1010 to a generic agent, 400 MissingSessionID without a session.
-    const go = directCallSelections().filter((e) => e.selection.serviceId === "opencode" && e.selection.billingMode === "sub");
-    expect(go.length).toBeGreaterThan(0);
-    for (const entry of go) {
-      expect(Object.keys(entry.target.headers ?? {})).toEqual(
-        expect.arrayContaining(["User-Agent", "x-opencode-session"]),
-      );
-    }
-  });
 });

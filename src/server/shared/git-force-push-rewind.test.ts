@@ -62,21 +62,12 @@ describe("GitManager refuses a rewinding force-push", () => {
   it("refuses to publish a stale local main over three later merges", async () => {
     const { oldTip, newTip } = cloneThenAdvanceMain();
     expect(oldTip).not.toBe(newTip);
-
-    await expect(new GitManager(staleCloneDir).forcePush("origin", "main")).rejects.toThrow(
-      /BACKWARDS.*discarding 3 commit\(s\)/s,
-    );
-    expect(remoteTip("main")).toBe(newTip);
-  });
-
-  it("names the commits at risk even when the clone has never fetched them", async () => {
-    const { newTip } = cloneThenAdvanceMain();
     // ls-remote transfers no objects, so without a fetch the ancestry test
     // would answer "unrelated" for exactly the case this guard exists for.
     expect(() => run(`git cat-file -e ${newTip}^{commit}`, staleCloneDir)).toThrow();
 
     await expect(new GitManager(staleCloneDir).forcePush("origin", "main")).rejects.toThrow(
-      /discarding 3 commit\(s\)/,
+      /BACKWARDS.*discarding 3 commit\(s\)/s,
     );
     expect(remoteTip("main")).toBe(newTip);
   });

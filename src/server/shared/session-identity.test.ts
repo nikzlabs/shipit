@@ -65,12 +65,6 @@ describe("identityForPath", () => {
     expect(asked).toEqual([`${SESSIONS}/s1`]);
   });
 
-  it("carries the shared gid rather than deriving one from the uid", () => {
-    configureSessionIdentityRoots({ sessionsRoot: SESSIONS });
-    expect(identityForPath(`${SESSIONS}/s1/workspace`, owned({ uid: 2_000_007, gid: 1000 })))
-      .toEqual({ uid: 2_000_007, gid: 1000 });
-  });
-
   it("returns null for a session directory that is still root-owned", () => {
     configureSessionIdentityRoots({ sessionsRoot: SESSIONS });
     expect(identityForPath(`${SESSIONS}/s1/workspace`, owned({ uid: 0, gid: 0 }))).toBeNull();

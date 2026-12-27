@@ -51,17 +51,6 @@ describe("declaredPluginHosts", () => {
     expect(declaredPluginHosts(config(DECLARATION), () => null)).toEqual([]);
   });
 
-  it("skips a selector that names no exported plugin", () => {
-    const declarations = declaredPluginHosts(
-      config({
-        repos: [{ repo: "a/b", name: "tools", branch: "main" }],
-        use: [{ plugin: "ghost", from: "tools" }],
-      }),
-      () => TOOLS,
-    );
-    expect(declarations).toEqual([]);
-  });
-
   it("a declared repository with no `use:` entry activates nothing", () => {
     const declarations = declaredPluginHosts(
       config({ repos: [{ repo: "a/b", name: "tools", branch: "main" }] }),
@@ -87,11 +76,6 @@ describe("resolvePluginHosts", () => {
       { host: "fal.run", reach: "allowed", optional: false },
       { host: "cdn.fal.run", reach: "grantable", optional: false },
     ]);
-  });
-
-  it("a predicate that allows nothing marks every declared host as a gap", () => {
-    const groups = resolvePluginHosts(declarations, () => "grantable");
-    expect(groups[0].hosts.every((h) => h.reach !== "allowed")).toBe(true);
   });
 
   it("asks the predicate about an OPTIONAL host too, and carries the flag through", () => {

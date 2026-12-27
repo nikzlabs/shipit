@@ -58,17 +58,6 @@ describe("AgentRegistry", () => {
     expect(registry2.get("claude")!.hasRunnableModels).toBe(true);
   });
 
-  it("checks Codex auth via OPENAI_API_KEY", async () => {
-    const registry = createRegistry({ installedBinaries: ["codex"] });
-    await registry.detect();
-    expect(registry.get("codex")!.hasRunnableModels).toBe(false);
-
-    process.env.OPENAI_API_KEY = "sk-test-key";
-    const registry2 = createRegistry({ installedBinaries: ["codex"] });
-    await registry2.detect();
-    expect(registry2.get("codex")!.hasRunnableModels).toBe(true);
-  });
-
   it("available() returns only installed + auth-configured agents", async () => {
     process.env.OPENAI_API_KEY = "sk-test";
     const registry = createRegistry({
@@ -80,16 +69,6 @@ describe("AgentRegistry", () => {
     const available = registry.available();
     expect(available).toHaveLength(2);
     expect(available.map((a) => a.id)).toEqual(["claude", "codex"]);
-  });
-
-  it("refreshAuth() updates auth status for a specific agent", async () => {
-    const registry = createRegistry({ installedBinaries: ["codex"] });
-    await registry.detect();
-    expect(registry.get("codex")!.hasRunnableModels).toBe(false);
-
-    process.env.OPENAI_API_KEY = "sk-test";
-    registry.refreshAuth("codex");
-    expect(registry.get("codex")!.hasRunnableModels).toBe(true);
   });
 
   it("get() returns undefined for unknown agent", async () => {

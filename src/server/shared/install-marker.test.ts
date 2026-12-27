@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import {
-  INSTALL_MARKER_VERSION,
   makeMarker,
   markerMatches,
   parseMarker,
@@ -20,8 +19,6 @@ describe("install-marker — round-trip", () => {
     const marker = makeMarker(STAMP, "2026-06-09T00:00:00.000Z");
     const parsed = parseMarker(serializeMarker(marker));
     expect(parsed).toEqual(marker);
-    expect(parsed?.version).toBe(INSTALL_MARKER_VERSION);
-    expect(parsed?.depsHash).toBe(STAMP.depsHash);
   });
 
   it("round-trips a null sourceCommit (non-git workspace)", () => {

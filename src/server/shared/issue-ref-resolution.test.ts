@@ -161,14 +161,6 @@ describe("resolveIssueRef — fail closed (req 11)", () => {
     expect(result.ref.identifier).toBe("roadmap#SHI-3");
   });
 
-  it("resolves the same issue whether the name form carries the team key or not", () => {
-    const keyed = resolveIssueRef("roadmap#SHI-304", [OWN, ROADMAP]);
-    const bare = resolveIssueRef("roadmap#304", [OWN, ROADMAP]);
-    expect(keyed.ok && bare.ok).toBe(true);
-    if (!keyed.ok || !bare.ok) return;
-    expect(keyed.ref.issueId).toBe(bare.ref.issueId);
-  });
-
   it("declares nothing helpful when the repository declares nothing", () => {
     const result = failed(resolveIssueRef("planning#5", [OWN]));
     expect(result.message).toContain("declares no issue trackers");

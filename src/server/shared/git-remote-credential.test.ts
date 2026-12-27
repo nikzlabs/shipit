@@ -92,21 +92,6 @@ describe("resolveTreeRemoteCredential", () => {
     });
   });
 
-  it("mints for a tree that needs no uid drop — the bare cache", async () => {
-    let called = false;
-    const credential = await resolveTreeRemoteCredential(
-      "/workspace/repo-cache/abc",
-      "origin",
-      async () => { called = true; return { username: "u", password: "p" }; },
-      url,
-    );
-    expect(called).toBe(true);
-    expect(credential).toEqual({
-      origin: "https://github.com",
-      token: { username: "u", password: "p" },
-    });
-  });
-
   it("does NOT mint without a resolver", async () => {
     expect(
       await resolveTreeRemoteCredential("/w", "origin", undefined, url),

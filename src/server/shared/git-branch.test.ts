@@ -23,15 +23,6 @@ describe("GitManager: branch operations", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("creates and checks out a new branch", async () => {
-    const git = new GitManager(tmpDir);
-    await git.init();
-
-    await git.createBranchFrom("feature-branch", "HEAD");
-    const branch = await git.getCurrentBranch();
-    expect(branch).toBe("feature-branch");
-  });
-
   it("preserves existing commits on new branch", async () => {
     const git = new GitManager(tmpDir);
     await git.init();

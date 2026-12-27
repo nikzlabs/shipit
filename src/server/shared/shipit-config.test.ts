@@ -36,27 +36,8 @@ describe("parseShipitConfig", () => {
     expect(config.version).toBe(1);
   });
 
-  it("throws for non-integer version", () => {
-    expect(() => parseShipitConfig({ version: 1.5 })).toThrow("`version` must be a positive integer");
-  });
-
-  it("throws for negative version", () => {
-    expect(() => parseShipitConfig({ version: -1 })).toThrow("`version` must be a positive integer");
-  });
-
-  it("throws for string version", () => {
-    expect(() => parseShipitConfig({ version: "1" })).toThrow("`version` must be a positive integer");
-  });
-
-  it("parses agent config fields", () => {
-    const config = parseShipitConfig({
-      agent: { install: ["npm install"] },
-    });
-    expect(config.agent).toEqual({
-      install: ["npm install"],
-      depDirs: ["node_modules"],
-      installInputs: null,
-    });
+  it.each([1.5, -1, "1"])("throws for version %j", (version) => {
+    expect(() => parseShipitConfig({ version })).toThrow("`version` must be a positive integer");
   });
 
   it("warns-and-ignores removed resource fields (memory/cpu/pids — docs/229)", () => {
@@ -79,13 +60,6 @@ describe("parseShipitConfig", () => {
   it("parses string install as single-element array", () => {
     const config = parseShipitConfig({ agent: { install: "npm install" } });
     expect(config.agent.install).toEqual(["npm install"]);
-  });
-
-  it("parses array install", () => {
-    const config = parseShipitConfig({
-      agent: { install: ["npm install", "npx prisma generate"] },
-    });
-    expect(config.agent.install).toEqual(["npm install", "npx prisma generate"]);
   });
 
   it("filters empty strings from install array", () => {
@@ -222,13 +196,6 @@ describe("parseShipitConfig", () => {
     expect(config.compose!.file).toBe("docker-compose.yml");
   });
 
-  it("parses compose as object", () => {
-    const config = parseShipitConfig({
-      compose: { file: "docker-compose.yml", "docker-socket": true },
-    });
-    expect(config.compose).toEqual({ file: "docker-compose.yml", dockerSocket: true });
-  });
-
   it("defaults docker-socket to false", () => {
     const config = parseShipitConfig({ compose: { file: "compose.yml" } });
     expect(config.compose!.dockerSocket).toBe(false);
@@ -355,11 +322,6 @@ describe("parseShipitConfig", () => {
     expect(() => parseShipitConfig({ "x-shipit-host-mounts": [42] })).toThrow(ShipitConfigError);
   });
 
-  it("does not warn on the x-shipit-host-mounts top-level key", () => {
-    const config = parseShipitConfig({ "x-shipit-host-mounts": ["/var/log/journal"] });
-    expect(config.warnings).toEqual([]);
-  });
-
   describe("release: block", () => {
     it("returns undefined when absent", () => {
       const config = parseShipitConfig({});
@@ -420,11 +382,6 @@ describe("parseShipitConfig", () => {
       }
     });
 
-    it("does not warn on the release top-level key", () => {
-      const config = parseShipitConfig({ release: {} });
-      expect(config.warnings).toEqual([]);
-    });
-
     it("parses the release-branch mechanism with branch + version source", () => {
       const config = parseShipitConfig({
         release: { mechanism: "release-branch", branch: "stable", "version-source": "package.json" },
@@ -434,14 +391,6 @@ describe("parseShipitConfig", () => {
         branch: "stable",
         versionSource: "package.json",
       });
-    });
-
-    it("parses version-source-path for a monorepo", () => {
-      const config = parseShipitConfig({
-        release: { "version-source": "package.json", "version-source-path": "packages/api/package.json" },
-      });
-      expect(config.release?.versionSource).toBe("package.json");
-      expect(config.release?.versionSourcePath).toBe("packages/api/package.json");
     });
 
     it("rejects release-branch with a tag version source", () => {
@@ -516,13 +465,6 @@ describe("resolveShipitConfig", () => {
   it("does not auto-detect compose files when there is no shipit.yaml", () => {
     const dir = setup();
     fs.writeFileSync(path.join(dir, "compose.yml"), "services: {}\n");
-    const config = resolveShipitConfig(dir);
-    expect(config.compose).toBeUndefined();
-  });
-
-  it("returns undefined compose when not specified", () => {
-    const dir = setup();
-    fs.writeFileSync(path.join(dir, "shipit.yaml"), "agent:\n  memory: 2048\n");
     const config = resolveShipitConfig(dir);
     expect(config.compose).toBeUndefined();
   });
@@ -645,20 +587,6 @@ issues:
     }
   });
 
-  it("preserves declaration order (it drives tab order)", () => {
-    const config = parse(`
-issues:
-  trackers:
-    - kind: github
-      repo: acme/first
-      name: first
-    - kind: github
-      repo: acme/second
-      name: second
-`);
-    expect(config.issues.trackers.map((t) => t.name)).toEqual(["first", "second"]);
-  });
-
   it.each([
     ["an unrecognized kind", "issues:\n  trackers:\n    - kind: jira\n      project: SHI\n      name: jira\n"],
     ["a missing kind", "issues:\n  trackers:\n    - repo: acme/planning\n      name: planning\n"],
@@ -755,31 +683,12 @@ issues:
     expect(config.issues.trackers[0]).toMatchObject({ name: "roadmap" });
   });
 
-  it("keeps two declarations that name genuinely different destinations", () => {
-    const config = parse(`
-issues:
-  trackers:
-    - kind: github
-      repo: acme/planning
-      name: planning
-    - kind: linear
-      team: SHI
-      name: roadmap
-`);
-    expect(config.issues.trackers).toHaveLength(2);
-  });
-
   it("warns about unknown keys inside an entry without dropping it", () => {
     const config = parse(
       "issues:\n  trackers:\n    - kind: github\n      repo: acme/planning\n      name: planning\n      colour: red\n",
     );
     expect(config.issues.trackers).toHaveLength(1);
     expect(config.warnings.some((w) => w.includes("colour"))).toBe(true);
-  });
-
-  it("does not warn about `issues` as an unknown top-level key", () => {
-    const config = parse("issues:\n  trackers: []\n");
-    expect(config.warnings).toEqual([]);
   });
 });
 

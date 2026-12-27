@@ -205,14 +205,6 @@ describe("scanDiffForSecrets — secret in a file name", () => {
   });
 });
 
-describe("isAllowlistedPath — anchored", () => {
-  it("only matches the exact repo-relative paths", () => {
-    expect(isAllowlistedPath("src/server/shared/secret-scan.test.ts")).toBe(true);
-    expect(isAllowlistedPath("packages/x/src/server/shared/secret-scan.test.ts")).toBe(false);
-    expect(isAllowlistedPath("evil/secret-scan.ts")).toBe(false);
-  });
-});
-
 describe("redactSecretsInText", () => {
   it("scrubs every secret-shaped substring, leaving surrounding text intact", () => {
     const out = redactSecretsInText(`deploy with ${FAKE.githubPat} now`);
@@ -236,6 +228,10 @@ describe("isAllowlistedPath", () => {
   it("does not allowlist ordinary source or docs", () => {
     expect(isAllowlistedPath("src/server/shared/git.ts")).toBe(false);
     expect(isAllowlistedPath("docs/001-foo/plan.md")).toBe(false);
+  });
+  it("matches from the repository root, not a suffix or a basename", () => {
+    expect(isAllowlistedPath("packages/x/src/server/shared/secret-scan.test.ts")).toBe(false);
+    expect(isAllowlistedPath("evil/secret-scan.ts")).toBe(false);
   });
 });
 

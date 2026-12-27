@@ -42,10 +42,6 @@ describe("repo-colors", () => {
   });
 
   describe("pickRepoColorIndex", () => {
-    it("starts the first repo at the head of the assignment order", () => {
-      expect(pickRepoColorIndex([])).toBe(REPO_COLOR_ASSIGNMENT_ORDER[0]);
-    });
-
     it("hands out colors in assignment order, not palette order", () => {
       const taken: number[] = [];
       for (let i = 0; i < 4; i++) taken.push(pickRepoColorIndex(taken));

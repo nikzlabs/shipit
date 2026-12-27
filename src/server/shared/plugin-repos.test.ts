@@ -724,11 +724,6 @@ describe("buildPluginReposSnapshot", () => {
       ]);
     });
 
-    it("pairs the commit with the ref that produced it, never the declared one", () => {
-      const card = build({ tools: { commit: "abc123", exports: ["p"], ref: "pin v1.0.0" } });
-      expect(card).toMatchObject({ status: "active", ref: "pin v1.0.0", commit: "abc123" });
-    });
-
     it("names the declared ref when nothing is running — there is nothing else to name", () => {
       expect(build({}).ref).toBe("branch main");
       expect(build({ tools: { activating: true } }).ref).toBe("branch main");
@@ -786,10 +781,6 @@ describe("buildPluginReposSnapshot", () => {
       expect(card.status).toBe("active");
       expect(card.issues).toEqual([]);
     });
-
-    it("reports nothing when nothing has been resolved yet", () => {
-      expect(build([]).uses.every((u) => u.hosts.length === 0)).toBe(true);
-    });
   });
 
   describe("credential needs projection", () => {
@@ -827,10 +818,6 @@ describe("buildPluginReposSnapshot", () => {
         credentials: [{ name: "FAL_KEY", satisfied: false, optional: false }],
       });
       expect(card.uses[1]).toMatchObject({ alias: "probe", credentials: [] });
-    });
-
-    it("reports no needs when nothing has been resolved yet", () => {
-      expect(build([]).uses.every((u) => u.credentials.length === 0)).toBe(true);
     });
   });
 

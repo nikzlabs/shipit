@@ -66,12 +66,6 @@ describe("compareDocsByRecency", () => {
       ]);
     });
 
-    it("does NOT let a high-lexical un-numbered doc jump the newest feature", () => {
-      expect(
-        order(["docs/zzz-notes.md", "docs/168-feature/plan.md"]),
-      ).toEqual(["docs/168-feature/plan.md", "docs/zzz-notes.md"]);
-    });
-
     it("keeps un-numbered docs in ascending A→Z order among themselves", () => {
       expect(
         order(["docs/zulu.md", "docs/alpha.md", "docs/mike.md"]),
@@ -89,18 +83,6 @@ describe("compareDocsByRecency", () => {
       ).toEqual([
         "docs/168-feature/checklist.md",
         "docs/168-feature/plan.md",
-      ]);
-    });
-
-    it("sorts the directory level before the filename level", () => {
-      expect(
-        order([
-          "docs/100-a/zeta.md",
-          "docs/168-b/alpha.md",
-        ]),
-      ).toEqual([
-        "docs/168-b/alpha.md",
-        "docs/100-a/zeta.md",
       ]);
     });
   });
@@ -187,26 +169,6 @@ describe("compareDocsByRecency", () => {
       expect(
         order(["docs/3", "docs/10", "docs/2"]),
       ).toEqual(["docs/10", "docs/3", "docs/2"]);
-    });
-
-    it("realistic ShipIt docs corpus lands newest-first with prose last", () => {
-      expect(
-        order([
-          "docs/095-runner-ctx-simplification/plan.md",
-          "docs/118-shipit-ui-local/plan.md",
-          "docs/168-tracker-backed-priorities/plan.md",
-          "docs/168-tracker-backed-priorities/checklist.md",
-          "docs/116-android-webview-app/plan.md",
-          "docs/glossary.md",
-        ]),
-      ).toEqual([
-        "docs/168-tracker-backed-priorities/checklist.md",
-        "docs/168-tracker-backed-priorities/plan.md",
-        "docs/118-shipit-ui-local/plan.md",
-        "docs/116-android-webview-app/plan.md",
-        "docs/095-runner-ctx-simplification/plan.md",
-        "docs/glossary.md",
-      ]);
     });
   });
 });

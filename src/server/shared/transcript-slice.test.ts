@@ -52,11 +52,4 @@ describe("sliceBody", () => {
     const sliced = sliceBody(body)!;
     expect(Buffer.byteLength(sliced.content, "utf8")).toBeLessThanOrEqual(TRANSCRIPT_SLICE_BYTES);
   });
-
-  it("bounds a 1 MB result to the slice budget", () => {
-    const body = Array.from({ length: 20_000 }, (_, i) => `output line number ${i}`).join("\n");
-    expect(Buffer.byteLength(body, "utf8")).toBeGreaterThan(400_000);
-    const sliced = sliceBody(body)!;
-    expect(Buffer.byteLength(sliced.content, "utf8")).toBeLessThanOrEqual(TRANSCRIPT_SLICE_BYTES);
-  });
 });

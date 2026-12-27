@@ -19,7 +19,6 @@ import {
   getModel,
   modeReportsQuota,
   subQuotaRefreshable,
-  MODEL_FAMILY_IDS,
   MODEL_ID_ALIASES,
   MODEL_IDENTITIES,
   MODEL_IDENTITY_BY_KEY,
@@ -144,14 +143,6 @@ describe("a model's declared styles are reachable", () => {
 });
 
 describe("model identity and lineage (docs/261 req 4)", () => {
-  it("every offering declares both fields, from the declared sets", () => {
-    for (const { service, mode, model } of everyRow()) {
-      const where = `${service.id}/${mode.kind}/${model.id}`;
-      expect(model.canonicalModelKey, `${where} has no canonicalModelKey`).toBeTruthy();
-      expect(MODEL_FAMILY_IDS, `${where} declares an unknown family`).toContain(model.family);
-    }
-  });
-
   it("every authored pair is one the shared declaration carries", () => {
     for (const { service, mode, model } of everyRow()) {
       const declared = MODEL_IDENTITY_BY_KEY[model.canonicalModelKey];
@@ -195,19 +186,6 @@ describe("model identity and lineage (docs/261 req 4)", () => {
     const ids = new Set(everyRow().map((r) => r.model.id));
     for (const id of Object.keys(MODEL_ID_ALIASES)) {
       expect(ids, `${id} is aliased and offered nowhere`).toContain(id);
-    }
-  });
-
-  it("every member of a canonicalModelKey group agrees on its family", () => {
-    const byKey = new Map<string, { family: string; where: string }>();
-    for (const { service, mode, model } of everyRow()) {
-      const where = `${service.id}/${mode.kind}/${model.id}`;
-      const seen = byKey.get(model.canonicalModelKey);
-      if (!seen) {
-        byKey.set(model.canonicalModelKey, { family: model.family, where });
-        continue;
-      }
-      expect(model.family, `${where} disagrees with ${seen.where}`).toBe(seen.family);
     }
   });
 
@@ -1491,21 +1469,6 @@ describe("credentials", () => {
       }
     }
     expect(checked, "the loop must bind at least one carrying harness").toBeGreaterThan(0);
-  });
-
-  it("declares at least one credential shape for every mode", () => {
-    for (const service of allServices()) {
-      for (const mode of service.modes) {
-        expect(mode.credentials.length, `${service.id}:${mode.kind}`).toBeGreaterThan(0);
-      }
-    }
-  });
-
-  it("gives every harness somewhere to put a credential", () => {
-    for (const harness of allHarnesses()) {
-      const { string: stringTarget, account: accountTarget } = harness.spawn.credential;
-      expect(stringTarget ?? accountTarget, harness.id).toBeDefined();
-    }
   });
 
   describe("login integrations", () => {

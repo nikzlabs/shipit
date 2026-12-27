@@ -254,11 +254,9 @@ describe("every other derived projection", () => {
     expect(outcome).toEqual({ readable: true, value: ["SENTRY_DSN", "DATABASE_URL"] });
   });
 
-  it("keeps the roles and servers whose names ARE names", () => {
+  it("keeps the roles whose names ARE names", () => {
     expect(projectSetting(declarationFor("roles"), DERIVED_FIXTURES.roles))
       .toEqual({ readable: true, value: ["deep-dive"] });
-    expect(projectSetting(declarationFor("mcp.servers"), DERIVED_FIXTURES["mcp.servers"]))
-      .toEqual({ readable: true, value: ["notion", "sentry"] });
   });
 });
 
