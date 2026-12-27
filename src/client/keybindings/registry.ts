@@ -164,6 +164,10 @@ export function isValidChord(chord: string, requireSecondModifier = false): bool
   return true;
 }
 
+function baseKey(e: KeyboardEvent): string {
+  return e.key === " " ? "space" : e.key.toLowerCase();
+}
+
 export function eventMatchesChord(e: KeyboardEvent, chord: string): boolean {
   const p = parseChord(chord);
   if (!p.key) return false;
@@ -176,7 +180,7 @@ export function eventMatchesChord(e: KeyboardEvent, chord: string): boolean {
     e.metaKey === (p.wantsMeta || (p.wantsMod && e.metaKey)) &&
     e.altKey === p.wantsAlt &&
     e.shiftKey === p.wantsShift &&
-    e.key.toLowerCase() === p.key
+    baseKey(e) === p.key
   );
 }
 
@@ -227,7 +231,6 @@ export function chordFromEvent(e: KeyboardEvent): string | null {
   if (e.ctrlKey || e.metaKey) parts.push("mod");
   if (e.altKey) parts.push("alt");
   if (e.shiftKey) parts.push("shift");
-  const base = key === " " ? "space" : key.toLowerCase();
-  parts.push(base);
+  parts.push(baseKey(e));
   return parts.join("+");
 }

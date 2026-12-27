@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { McpServerSettings } from "./McpServerSettings.js";
 import { useMcpStore } from "../stores/mcp-store.js";
 import type { McpServerConfig, McpServerSignIn } from "../../server/shared/types.js";
@@ -110,6 +110,24 @@ describe("sign-in on a hand-added MCP server's row (docs/344-mcp-server-sign-in 
     await waitFor(() => expect(popup.close).toHaveBeenCalled());
     expect(screen.queryByRole("alert")).toBeNull();
     expect((await row()).getByRole("button", { name: "Connect tunes" })).toBeTruthy();
+  });
+
+  it("keeps a new sign-in when the cancelled one ends after it", async () => {
+    const confirm = await openConfirm();
+    fireEvent.click(confirm.getByRole("button", { name: "Continue to login.example.net" }));
+    const answer = globalThis.fetch;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+      if (input === "/api/mcp-servers") await gate;
+      return answer(input, init);
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel the sign-in to tunes" }));
+    fireEvent.click((await row()).getByRole("button", { name: "Connect tunes" }));
+    await screen.findByTestId("mcp-sign-in-tunes");
+    await act(async () => { release(); await new Promise((resolve) => { setTimeout(resolve, 20); }); });
+    expect(screen.getByTestId("mcp-sign-in-tunes")).toBeInTheDocument();
   });
 
   it("shows why a sign-in failed: at the start, on the login page, and when the popup is blocked", async () => {

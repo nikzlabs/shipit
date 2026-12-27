@@ -1,10 +1,11 @@
 import { CaretRightIcon, CaretDownIcon, FolderIcon, FolderOpenIcon, FileIcon } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../design-tokens.js";
-import { statusIcon, statusColor, type FileTreeNode } from "./diff-utils.js";
+import { dirPath, statusIcon, statusColor, type FileTreeNode } from "./diff-utils.js";
 
 interface DiffTreeNodeProps {
   node: FileTreeNode;
   depth: number;
+  parentPath?: string;
   selectedFileIndex: number;
   onSelect: (idx: number) => void;
   expandedDirs: Set<string>;
@@ -14,6 +15,7 @@ interface DiffTreeNodeProps {
 export function DiffTreeNode({
   node,
   depth,
+  parentPath = "",
   selectedFileIndex,
   onSelect,
   expandedDirs,
@@ -22,15 +24,15 @@ export function DiffTreeNode({
   const isDir = !!node.children;
 
   if (isDir) {
-    const fullDirKey = `dir:${depth}:${node.name}`;
-    const expanded = expandedDirs.has(fullDirKey);
+    const path = dirPath(parentPath, node);
+    const expanded = expandedDirs.has(path);
 
     return (
       <>
         <div
           className="flex items-center gap-1 px-2 py-0.5 text-xs cursor-pointer text-(--color-text-secondary) hover:bg-(--color-bg-hover) hover:text-(--color-text-primary)"
           style={{ paddingLeft: `${depth * 12 + 8}px` }}
-          onClick={() => onToggleDir(fullDirKey)}
+          onClick={() => onToggleDir(path)}
         >
           {expanded
             ? <CaretDownIcon size={10} className="shrink-0" />
@@ -51,6 +53,7 @@ export function DiffTreeNode({
             key={child.path ?? `${child.name}-${i}`}
             node={child}
             depth={depth + 1}
+            parentPath={path}
             selectedFileIndex={selectedFileIndex}
             onSelect={onSelect}
             expandedDirs={expandedDirs}

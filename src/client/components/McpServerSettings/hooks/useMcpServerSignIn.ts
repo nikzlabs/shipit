@@ -40,7 +40,9 @@ export function useMcpServerSignIn(name: string) {
       ? { kind: "paste", loginHost, source: request.source, finishing: false, wasSignedIn: signedIn }
       : { kind: "waiting", loginHost });
     const result = await completeSignIn(name, request, controller.signal);
-    setStep(result.ok || controller.signal.aborted
+    // Whoever aborted has set the step, and the next sign-in may have started since.
+    if (controller.signal.aborted) return;
+    setStep(result.ok
       ? null
       : { kind: "failed", message: result.message ?? "The sign-in did not finish." });
   }

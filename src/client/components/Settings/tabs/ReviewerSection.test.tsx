@@ -464,6 +464,7 @@ describe("ReviewerSection", () => {
 
     expect(agents.find((a) => a.id === "grok")?.reasoning?.options.length).toBeGreaterThan(0);
     expect(screen.queryByTestId("reviewer-reasoning-trigger-first")).toBeNull();
+    expect(screen.getByText("· Grok 4.6")).toBeInTheDocument();
   });
 
   it("offers the levels on a selection whose harness does send them", async () => {

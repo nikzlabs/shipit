@@ -13,7 +13,7 @@ import { createCommentWidgetManager } from "./MonacoCommentWidgets.js";
 import type { CommentWidgetManager, LineCommentLike } from "./MonacoCommentWidgets.js";
 import type { FileDiff } from "../../server/shared/types.js";
 import type { PrReviewThread } from "../../server/shared/types/github-types.js";
-import { buildFileTree, type FileTreeNode } from "./diff-utils.js";
+import { buildFileTree, dirPath, type FileTreeNode } from "./diff-utils.js";
 import { DiffTreeNode } from "./DiffTreeNode.js";
 import { ImageDiffView, SvgDiffView, isSvgPath } from "./DiffMediaView.js";
 import { SourceToggle, type ViewMode } from "./FileContentView/SourceToggle.js";
@@ -153,15 +153,16 @@ export function DiffPanel({ diff, onClose, commitMessage, onSendComments }: Diff
 
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(() => {
     const dirs = new Set<string>();
-    function collectDirKeys(nodes: FileTreeNode[], depth: number) {
+    function collectDirs(nodes: FileTreeNode[], parentPath: string) {
       for (const node of nodes) {
         if (node.children) {
-          dirs.add(`dir:${depth}:${node.name}`);
-          collectDirKeys(node.children, depth + 1);
+          const path = dirPath(parentPath, node);
+          dirs.add(path);
+          collectDirs(node.children, path);
         }
       }
     }
-    collectDirKeys(fileTree, 0);
+    collectDirs(fileTree, "");
     return dirs;
   });
 

@@ -65,6 +65,7 @@ export function FileContentView({
         sessionId={sessionId}
         comments={codeComments}
         readOnly={readOnly}
+        revealLine={revealLine}
         language="html"
       />
     ) : (
@@ -88,6 +89,7 @@ export function FileContentView({
         sessionId={sessionId}
         comments={codeComments}
         readOnly={readOnly}
+        revealLine={revealLine}
         language="xml"
       />
     ) : (

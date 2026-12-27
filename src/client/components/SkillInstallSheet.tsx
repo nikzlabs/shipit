@@ -43,19 +43,20 @@ export function SkillInstallSheet({
 }: SkillInstallSheetProps) {
   const [selectedSkill, setSelectedSkill] = useState<SkillRef | null>(plugin.skills[0] ?? null);
   const [bodyByName, setBodyByName] = useState<Record<string, string | null>>({});
-  const [bodyError, setBodyError] = useState<string | null>(null);
+  const [errorByName, setErrorByName] = useState<Record<string, string | null>>({});
 
   // eslint-disable-next-line no-restricted-syntax -- per-selection async fetch into local cache; effects are the canonical place for "when the input changes, kick off an async load"
   useEffect(() => {
     if (!selectedSkill) return;
     if (bodyByName[selectedSkill.name] !== undefined) return;
-    setBodyError(null);
+    const { name } = selectedSkill;
+    setErrorByName((m) => ({ ...m, [name]: null }));
     void (async () => {
       try {
-        const body = await fetchSkillBody(plugin.name, selectedSkill.name);
-        setBodyByName((m) => ({ ...m, [selectedSkill.name]: body }));
+        const body = await fetchSkillBody(plugin.name, name);
+        setBodyByName((m) => ({ ...m, [name]: body }));
       } catch (err: unknown) {
-        setBodyError((err as Error).message);
+        setErrorByName((m) => ({ ...m, [name]: (err as Error).message }));
       }
     })();
   }, [plugin.name, selectedSkill, bodyByName, fetchSkillBody]);
@@ -150,7 +151,7 @@ export function SkillInstallSheet({
               </div>
               <MonacoPreview
                 body={selectedSkill ? bodyByName[selectedSkill.name] : null}
-                error={bodyError}
+                error={selectedSkill && bodyByName[selectedSkill.name] === undefined ? errorByName[selectedSkill.name] : null}
               />
             </div>
           </div>
@@ -218,7 +219,7 @@ function MonacoPreview({
   error,
 }: {
   body: string | null | undefined;
-  error: string | null;
+  error: string | null | undefined;
 }) {
   const editorRef = useRef<HTMLDivElement>(null);
   const instanceRef = useRef<MonacoEditor.editor.IStandaloneCodeEditor | null>(null);
