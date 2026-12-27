@@ -96,7 +96,7 @@ describe("toggleAutoMerge — PR merges during the GitHub round-trip", () => {
     expect(result).toEqual({ enabled: false, mergeMethod: "squash" });
   });
 
-  it("arms normally when the PR is still open", async () => {
+  it("arms GitHub native when the PR is still open and the sync state is unknown — absence is not a verdict", async () => {
     const p = makePoller(summary());
     const githubAuth = {
       authenticated: true,
@@ -105,6 +105,7 @@ describe("toggleAutoMerge — PR merges during the GitHub round-trip", () => {
 
     const result = await toggleAutoMerge(githubAuth, p.poller, "s1", true);
 
+    expect(githubAuth.enableAutoMerge).toHaveBeenCalledTimes(1);
     expect(p.setAutoMergeEnabled).toHaveBeenCalledWith("s1", true);
     expect(result).toEqual({ enabled: true, mergeMethod: "squash" });
   });
@@ -188,16 +189,6 @@ describe("arming while the session is live", () => {
 
     it("arms GitHub native once the branch is in sync", async () => {
       const p = makePoller(summary({ branchSync: { state: "in-sync", ahead: 0, behind: 0 } }));
-      const enableAutoMerge = vi.fn(async () => ({ success: true }));
-      const githubAuth = { authenticated: true, enableAutoMerge } as unknown as GitHubAuthManager;
-
-      await toggleAutoMerge(githubAuth, p.poller, "s1", true);
-
-      expect(enableAutoMerge).toHaveBeenCalledTimes(1);
-    });
-
-    it("arms GitHub native when the sync state is unknown — absence is not a verdict", async () => {
-      const p = makePoller(summary());
       const enableAutoMerge = vi.fn(async () => ({ success: true }));
       const githubAuth = { authenticated: true, enableAutoMerge } as unknown as GitHubAuthManager;
 

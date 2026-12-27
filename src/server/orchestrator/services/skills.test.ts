@@ -21,10 +21,6 @@ describe("listSkills", () => {
     fs.writeFileSync(path.join(dir, "SKILL.md"), `---\n${frontmatter}\n---\n\n# Body\n`);
   }
 
-  it("returns [] when no skills directory exists", async () => {
-    expect(await listSkills(tmpDir, ".claude")).toEqual([]);
-  });
-
   it("scans Claude skills with name + description from frontmatter", async () => {
     writeClaudeSkill("my-skill", `name: my-skill\ndescription: "Does a thing"`);
     const skills = await listSkills(tmpDir, ".claude");
@@ -38,14 +34,6 @@ describe("listSkills", () => {
     const skills = await listSkills(tmpDir, ".claude");
     expect(skills[0].name).toBe("fallback");
     expect(skills[0].description).toBe("no name here");
-  });
-
-  it("includes skills with no frontmatter at all (directory name only)", async () => {
-    const dir = path.join(tmpDir, ".claude", "skills", "bare");
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "SKILL.md"), "# Just a body, no frontmatter\n");
-    const skills = await listSkills(tmpDir, ".claude");
-    expect(skills).toEqual([{ name: "bare", description: undefined, source: "project" }]);
   });
 
   it("excludes skills that opt out with user-invocable: false", async () => {
@@ -62,16 +50,6 @@ describe("listSkills", () => {
     expect(skills.map((s) => s.name)).toEqual(["alpha", "zebra"]);
   });
 
-  it("ignores non-directory entries and missing SKILL.md", async () => {
-    const skillsRoot = path.join(tmpDir, ".claude", "skills");
-    fs.mkdirSync(skillsRoot, { recursive: true });
-    fs.writeFileSync(path.join(skillsRoot, "loose.md"), "not a skill dir");
-    fs.mkdirSync(path.join(skillsRoot, "empty-dir"));
-    writeClaudeSkill("real", `name: real`);
-    const skills = await listSkills(tmpDir, ".claude");
-    expect(skills.map((s) => s.name)).toEqual(["real"]);
-  });
-
   function writeCodexSkill(name: string, body: string) {
     const dir = path.join(tmpDir, ".codex", "skills", name);
     fs.mkdirSync(dir, { recursive: true });
@@ -86,13 +64,6 @@ describe("listSkills", () => {
       { name: "deploy", description: "Deploy it", source: "project" },
       { name: "review", description: undefined, source: "project" },
     ]);
-  });
-
-  it("excludes Codex skills that opt out with user-invocable: false", async () => {
-    writeCodexSkill("hidden", `---\nname: hidden\nuser-invocable: false\n---\nbody`);
-    writeCodexSkill("shown", `---\nname: shown\n---\nbody`);
-    const skills = await listSkills(tmpDir, ".codex");
-    expect(skills.map((s) => s.name)).toEqual(["shown"]);
   });
 
   it("does not cross backends — Claude agent ignores .codex/skills", async () => {

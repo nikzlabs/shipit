@@ -45,47 +45,26 @@ describe("postTurnCommit — auto-commit gate", () => {
   for (const kind of ["sandbox", "ops"] as const) {
     it(`skips auto-commit/push entirely for a kind=${kind} session`, async () => {
       const { ctx, autoCommit, scheduleAutoPush, createGitManager } = makePostTurnCtx({ session: { kind } });
+      const emit = vi.fn();
       const result = await postTurnCommit(ctx, {
         sessionDir: "/workspace",
         sessionId: "s1",
-        emit: vi.fn(),
+        emit,
         turnSummary: "did stuff",
       });
       expect(result).toBeNull();
       expect(createGitManager).not.toHaveBeenCalled();
       expect(autoCommit).not.toHaveBeenCalled();
+      expect(emit).not.toHaveBeenCalledWith(expect.objectContaining({ type: "git_committed" }));
       expect(scheduleAutoPush).not.toHaveBeenCalled();
     });
   }
-
-  it("runs the normal commit flow for an ordinary session", async () => {
-    const { ctx, autoCommit } = makePostTurnCtx();
-    await postTurnCommit(ctx, {
-      sessionDir: "/workspace",
-      sessionId: "s1",
-      emit: vi.fn(),
-      turnSummary: "did stuff",
-    });
-    expect(autoCommit).toHaveBeenCalledTimes(1);
-  });
 });
 
 describe("postTurnCommit — gate does not widen, and covers the moved-HEAD push", () => {
-  function makeCommittingCtx(session?: Partial<SessionInfo>) {
-    return makePostTurnCtx({ session, commit: { commitHash: "abc1234" }, head: "oldhead" });
+  function makeCommittingCtx() {
+    return makePostTurnCtx({ commit: { commitHash: "abc1234" }, head: "oldhead" });
   }
-
-  it("makes no commit and emits no git_committed for an ops session", async () => {
-    const emit = vi.fn();
-    const { ctx, autoCommit, scheduleAutoPush } = makeCommittingCtx({ kind: "ops" });
-    const hash = await postTurnCommit(ctx, {
-      sessionDir: "/workspace", sessionId: "s1", emit, turnSummary: "investigated",
-    });
-    expect(hash).toBeNull();
-    expect(autoCommit).not.toHaveBeenCalled();
-    expect(emit).not.toHaveBeenCalledWith(expect.objectContaining({ type: "git_committed" }));
-    expect(scheduleAutoPush).not.toHaveBeenCalled();
-  });
 
   it("commits and pushes an ordinary session's turn as before", async () => {
     const { ctx, scheduleAutoPush, autoCommit } = makeCommittingCtx();

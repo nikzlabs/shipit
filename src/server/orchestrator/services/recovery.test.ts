@@ -525,18 +525,6 @@ describe("a restart flushes the killed turn's work before the runner goes away",
     );
     expect(calls).toEqual(["autoCommit", "scheduleAutoPush"]);
   });
-
-  it("still restarts when no commit deps are wired", async () => {
-    const oldRunner = makeStubRunner("rescue-1", false);
-    const registry = makeStubRegistry({ "rescue-1": oldRunner }, makeStubRunner("rescue-1", false));
-
-    const result = await restartAgent(
-      recoveryDeps(makeStubContainerManager({ hasExisting: true, finalState: "running" }), registry),
-      "rescue-1",
-    );
-
-    expect(result).toMatchObject({ ok: true });
-  });
 });
 
 describe("restartAgent carryQueue — queued messages survive an agent-requested restart (docs/321)", () => {

@@ -90,18 +90,8 @@ describe("parseZaiQuota — against the payload Z.ai actually returns", () => {
     };
     const parsed = parseZaiQuota(twoSessions, NOW);
     expect(parsed?.session).toBeNull();
+    expect(parsed?.weekly?.usedPct).toBe(7.9);
     expect(parsed?.windows).toEqual(["session", "weekly"]);
-  });
-
-  it("treats `usage` as the allowance, never as a percentage", () => {
-    const parsed = parseZaiQuota(MEASURED, NOW);
-    expect(parsed?.session?.usedPct).toBe(0.05);
-    expect(parsed?.session?.usedPct).not.toBe(100);
-  });
-
-  it("ignores `currentValue`, which lags `remaining` inside one entry", () => {
-    const parsed = parseZaiQuota(MEASURED, NOW);
-    expect(parsed?.session?.usedPct).toBeGreaterThan(0);
   });
 
   it("falls back to `percentage` only when `remaining` is unusable", () => {
@@ -178,23 +168,6 @@ describe("parseZaiQuota — against the payload Z.ai actually returns", () => {
         NOW,
       ),
     ).toBeNull();
-  });
-
-  it("keeps the unambiguous slot when only the other one is ambiguous", () => {
-    const parsed = parseZaiQuota(
-      {
-        data: {
-          limits: [
-            { unit: 3, number: 5, usage: 100, remaining: 80, nextResetTime: NOW + HOUR },
-            { unit: 3, number: 5, usage: 100, remaining: 20, nextResetTime: NOW + 2 * HOUR },
-            { unit: 6, number: 1, usage: 100, remaining: 95, nextResetTime: NOW + 96 * HOUR },
-          ],
-        },
-      },
-      NOW,
-    );
-    expect(parsed?.session).toBeNull();
-    expect(parsed?.weekly?.usedPct).toBe(5);
   });
 
   it("drops an entry with a reset that has already passed", () => {

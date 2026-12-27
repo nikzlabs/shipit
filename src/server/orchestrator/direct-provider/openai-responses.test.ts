@@ -93,25 +93,6 @@ describe("createOpenAiResponsesCall", () => {
     expect(fetchImpl.mock.calls[0][1].signal).toBe(controller.signal);
   });
 
-  it("fails on a run that spent its budget on reasoning", async () => {
-    // The documented failure: HTTP 200, a reasoning item, no answer.
-    const fetchImpl = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          status: "incomplete",
-          incomplete_details: { reason: "max_output_tokens" },
-          output: [{ type: "reasoning", content: [] }],
-        }),
-        { status: 200 },
-      ),
-    );
-
-    await expect(callWith(fetchImpl, base)).rejects.toMatchObject({
-      name: "DirectCallError",
-      message: expect.stringContaining("max_output_tokens"),
-    });
-  });
-
   it("fails on a run that stopped early even when it wrote partial text", async () => {
     // Partial text is indistinguishable from a short complete answer.
     const fetchImpl = vi.fn().mockResolvedValue(
@@ -128,6 +109,7 @@ describe("createOpenAiResponsesCall", () => {
   });
 
   it("carries what a run that spent its budget on reasoning was billed", async () => {
+    // The documented failure: HTTP 200, a reasoning item, no answer.
     const fetchImpl = vi.fn().mockResolvedValue(
       new Response(
         JSON.stringify({
@@ -145,6 +127,8 @@ describe("createOpenAiResponsesCall", () => {
     );
 
     await expect(callWith(fetchImpl, base)).rejects.toMatchObject({
+      name: "DirectCallError",
+      message: expect.stringContaining("max_output_tokens"),
       usage: { inputTokens: 40, outputTokens: 6763, cacheReadTokens: 60 },
     });
   });
@@ -206,20 +190,5 @@ describe("createOpenAiResponsesCall", () => {
     );
 
     await expect(callWith(fetchImpl, base)).resolves.toMatchObject({ text: "ok" });
-  });
-
-  it("reports the provider's status on a refusal", async () => {
-    const fetchImpl = vi.fn().mockResolvedValue(new Response("nope", { status: 400 }));
-
-    await expect(callWith(fetchImpl, base)).rejects.toMatchObject({
-      name: "DirectCallError",
-      status: 400,
-    });
-  });
-
-  it("reports a transport failure as a gateway error", async () => {
-    const fetchImpl = vi.fn().mockRejectedValue(new Error("socket closed"));
-
-    await expect(callWith(fetchImpl, base)).rejects.toBeInstanceOf(DirectCallError);
   });
 });

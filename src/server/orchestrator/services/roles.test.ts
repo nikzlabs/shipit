@@ -114,14 +114,7 @@ describe("checkRolePinnedParams — the level follows the harness the ROLE names
     if (result.ok) return;
     expect(result.field).toBe("reasoningEffort");
     expect(result.message).toContain("minimal");
-  });
-
-  it("accepts the same Codex-only level when the role names Codex", () => {
-    const result = checkRolePinnedParams(
-      { kind: "pinned", ...DEEPSEEK_ON_CLAUDE, harnessId: "codex", reasoningEffort: "minimal" },
-      depsWith({ routes: [DEEPSEEK_KEY] }),
-    );
-    expect(result.ok).toBe(true);
+    expect(result.message).toContain("Default");
   });
 
   it("accepts a Codex-only level on Codex, and refuses it on Claude Code — both directions", () => {
@@ -157,15 +150,6 @@ describe("checkRolePinnedParams — the level follows the harness the ROLE names
     );
     expect(result.ok).toBe(true);
     if (result.ok) expect("reasoningEffort" in result.params).toBe(false);
-  });
-
-  it("still refuses a level the named harness does not declare, and says Default is available", () => {
-    const result = checkRolePinnedParams(
-      { kind: "pinned", ...DEEPSEEK_ON_CLAUDE, reasoningEffort: "minimal" },
-      depsWith({ routes: [DEEPSEEK_KEY] }),
-    );
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.message).toContain("Default");
   });
 
   it("differs from resolveReviewerPinPatch, which derives the harness and validates against that", () => {

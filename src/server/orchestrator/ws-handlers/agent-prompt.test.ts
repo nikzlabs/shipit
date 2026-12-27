@@ -33,9 +33,6 @@ describe("assembleAgentPrompt", () => {
   describe("dictated messages (docs/144)", () => {
     it("adds nothing when the message was typed", () => {
       expect(
-        assembleAgentPrompt({ userText: "fix the bug", fileContext: "", imageContext: "" }),
-      ).toBe("fix the bug");
-      expect(
         assembleAgentPrompt({
           userText: "fix the bug",
           fileContext: "",
@@ -87,12 +84,6 @@ describe("assembleAgentPrompt", () => {
           roleContext: ROLE_CTX,
         }),
       ).toBe(`${ROLE_CTX}\n\n${IMAGE_CTX}\n\n${FILE_CTX}\n\nfix the bug`);
-    });
-
-    it("changes nothing when the session is not on a role", () => {
-      expect(
-        assembleAgentPrompt({ userText: "fix the bug", fileContext: "", imageContext: "" }),
-      ).toBe("fix the bug");
     });
   });
 });

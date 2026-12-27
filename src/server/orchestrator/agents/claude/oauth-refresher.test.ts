@@ -468,17 +468,6 @@ describe("ClaudeOAuthRefresher", () => {
     expect(rig.refresher._inspectForTest("claude-default").hasTimer).toBe(true);
   });
 
-  it("does not emit claude_account_unauthenticated twice across repeated revoked outcomes", async () => {
-    const rig = accountRig("claude-default", NOW + 5 * 60 * 1000);
-    rig.spawnHandle.effects = [{ stderr: "invalid_grant" }];
-
-    await rig.refresher.refreshNow("claude-default");
-    await rig.refresher.refreshNow("claude-default");
-
-    const perAccount = rig.sseCalls.filter((c) => c.event === "claude_account_unauthenticated");
-    expect(perAccount.length).toBe(1);
-  });
-
   it("reports the account unauthenticated again when its row was set ready over the rejected credential", async () => {
     const rig = accountRig("claude-default", NOW + 5 * 60 * 1000);
     rig.spawnHandle.effects = [{ blank: true }];
@@ -503,38 +492,20 @@ describe("ClaudeOAuthRefresher", () => {
       { stderr: "invalid_grant" },
       { rotateTo: rotatedTo },
     ];
+    const reauthEvents: string[] = [];
+    rig.refresher.on("account_reauthenticated", (accountId: string) => reauthEvents.push(accountId));
 
     await rig.refresher.refreshNow("claude-default");
     expect(rig.sseCalls.some((c) => c.event === "claude_account_unauthenticated")).toBe(true);
+    expect(reauthEvents).toEqual([]);
 
     // A new sign-in: the rejected grant is never probed again.
     writeCredentials(accountRootOf(rig.rootDir, "claude-default"), { expiresAt: nearExpiry });
     const [result] = await rig.refresher.refreshNow("claude-default");
     expect(result!.outcome).toBe("rotated_tier2");
     expect(rig.sseCalls.some((c) => c.event === "claude_account_authenticated")).toBe(true);
-    expect(rig.refresher._inspectForTest("claude-default").emittedUnauthenticated).toBe(false);
-  });
-
-  it("emits account_reauthenticated on the revoked → recovered transition (drives the picker un-stick)", async () => {
-    const nearExpiry = NOW + 5 * 60 * 1000;
-    const rotatedTo = NOW + 8 * 60 * 60 * 1000;
-    const rig = accountRig("claude-default", nearExpiry);
-    rig.spawnHandle.effects = [
-      { stderr: "invalid_grant" },
-      { rotateTo: rotatedTo },
-    ];
-
-    const reauthEvents: string[] = [];
-    rig.refresher.on("account_reauthenticated", (accountId: string) => {
-      reauthEvents.push(accountId);
-    });
-
-    await rig.refresher.refreshNow("claude-default");
-    expect(reauthEvents).toEqual([]);
-
-    writeCredentials(accountRootOf(rig.rootDir, "claude-default"), { expiresAt: nearExpiry });
-    await rig.refresher.refreshNow("claude-default");
     expect(reauthEvents).toEqual(["claude-default"]);
+    expect(rig.refresher._inspectForTest("claude-default").emittedUnauthenticated).toBe(false);
   });
 
   it("does NOT emit account_reauthenticated on a routine healthy rotation (no prior revoke)", async () => {
@@ -650,14 +621,6 @@ describe("ClaudeOAuthRefresher", () => {
   });
 
   describe("ensureFresh", () => {
-    it("is a no-op (no CLI spawn) and returns true when the token is healthy", async () => {
-      const rig = accountRig("claude-default", NOW + 8 * 60 * 60 * 1000);
-
-      const ok = await rig.refresher.ensureFresh("claude-default");
-      expect(ok).toBe(true);
-      expect(rig.spawnHandle.invocations.length).toBe(0);
-    });
-
     it("heals a token at its last chance via a single-flight refresh and returns true", async () => {
       const rotatedTo = NOW + 8 * 60 * 60 * 1000;
       const rig = accountRig("claude-default", NOW + 4 * 60 * 1000);
@@ -724,6 +687,7 @@ describe("ClaudeOAuthRefresher", () => {
       // It tests the token as it is: the copy keeps the real expiry.
       expect(rig.spawnHandle.invocations[0]!.home).not.toBe(accountRootOf(rig.rootDir, "claude-default"));
       expect(rig.spawnHandle.invocations[0]!.credentials!.expiresAt).toBe(future);
+      expect(rig.refresher._inspectForTest("claude-default").failureCount).toBe(0);
     });
 
     it("forced: a probe that rotates repushes the new token to pinned sessions", async () => {
@@ -741,14 +705,6 @@ describe("ClaudeOAuthRefresher", () => {
 
       const ok = await rig.refresher.ensureFresh("claude-default", { force: true });
       expect(ok).toBe(false);
-    });
-
-    it("forced: a live-token probe does not push the account into refresh backoff", async () => {
-      const rig = accountRig("claude-default", NOW + 8 * 60 * 60 * 1000);
-      rig.spawnHandle.effects = [{}];
-
-      await rig.refresher.ensureFresh("claude-default", { force: true });
-      expect(rig.refresher._inspectForTest("claude-default").failureCount).toBe(0);
     });
 
     describe("forced: a probe that did not complete", () => {

@@ -97,6 +97,7 @@ describe("refreshPluginRepos", () => {
 
     expect(again.rows[0]!.status).toBe("unchanged");
     expect(again.rows[0]!.before).toBe(again.rows[0]!.after);
+    expect(again.rows[0]!.degraded).toBeUndefined();
   });
 
   it("refreshes only the repository the agent named", async () => {
@@ -192,13 +193,6 @@ describe("refreshPluginRepos — diagnosing and retrying a live version", () => 
     const again = await refreshPluginRepos("sess", workspaceDir, deps());
     expect(again.rows[0]!.status).toBe("unchanged");
     expect(again.rows[0]!.degraded?.join(" ")).toContain("not installed");
-  });
-
-  it("says nothing extra when the live version is fine", async () => {
-    writeConfig(DECLARATION);
-    await refreshPluginRepos("sess", workspaceDir, deps());
-    const again = await refreshPluginRepos("sess", workspaceDir, deps());
-    expect(again.rows[0]!.degraded).toBeUndefined();
   });
 
   it("reports a FAILED install for the live version on a later plain refresh", async () => {

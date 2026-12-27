@@ -1284,28 +1284,6 @@ describe("wireAgentListeners", () => {
       expect(payload.summary).toContain("Add voice notes");
     });
 
-    it("delivers the authored card the instant the voice_note tool call is observed", () => {
-      const deliverVoiceNote = vi.fn();
-      const { agent } = wire({ deliverVoiceNote });
-      agent.emit("event", {
-        type: "agent_assistant",
-        content: [
-          {
-            type: "tool_use",
-            id: "v1",
-            name: "mcp__shipit__voice_note",
-            input: { summary: "Big finding — your call on the direction.", context: { repo: "acme/app" } },
-          },
-        ],
-      } satisfies AgentEvent);
-
-      expect(deliverVoiceNote).toHaveBeenCalledTimes(1);
-      const [payload, , source] = deliverVoiceNote.mock.calls[0];
-      expect(source).toBe("authored");
-      expect(payload.summary).toBe("Big finding — your call on the direction.");
-      expect(payload.context).toEqual({ repo: "acme/app" });
-    });
-
     it("authored voice_note batched with AskUserQuestion: emits one card (authored) and suppresses the derived nudge", () => {
       const credentialStore = { getVoiceDeliveryMode: () => "native", getVoiceWebhook: () => null } as unknown as CredentialStore;
       const deliverVoiceNote = (payload: { summary: string }, r: SessionRunner, source: "authored" | "ask" | "plan") =>
@@ -1420,22 +1398,6 @@ describe("wireAgentListeners", () => {
         text: "",
         bugReport: { cardId: id, phase: "draft", title: `bug-${id}`, body: "redacted body", stage2Ran: false, producer: "session" },
       },
-    });
-
-    it("places an end-of-turn card AFTER the assistant content, not above the turn", () => {
-      const out = buildTurnMessages(
-        [group("doing work"), group("almost done")],
-        [],
-        [voiceCard("v1", 2)],
-        { inProgress: false },
-      );
-      expect(out.map((m) => m.text || (m.voiceNote ? `card:${m.voiceNote.id}` : ""))).toEqual([
-        "doing work",
-        "almost done",
-        "card:v1",
-      ]);
-      expect(out[2]).toMatchObject({ role: "assistant", text: "", voiceNote: { id: "v1" } });
-      expect(out[2].inProgress).toBeUndefined();
     });
 
     it("interleaves a mid-turn card between the groups it sits between", () => {

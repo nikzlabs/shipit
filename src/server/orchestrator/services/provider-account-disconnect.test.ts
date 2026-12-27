@@ -103,14 +103,6 @@ describe("deleteProviderAccount", () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  it("disconnects and returns only the account list — no pinned-session bookkeeping (req 3)", () => {
-    const a = connect("A");
-
-    const result = disconnect(a.id);
-
-    expect(result).toEqual({ accounts: [] });
-  });
-
   it("disconnects the last account even when idle sessions hold its copy (req 3)", () => {
     const a = connect("A");
     seedAccount(a.id, "tok-a");

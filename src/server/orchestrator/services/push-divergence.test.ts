@@ -272,6 +272,7 @@ describe("formatDivergedPushNotice — the shapes with no safe default", () => {
   it("refuses to pick a side when the histories are unrelated", () => {
     const notice = formatDivergedPushNotice(shape({ ahead: 1, behind: 1, sharedBase: false }));
     expect(notice).toContain("no commit common to the two histories");
+    expect(notice).toContain("or the comparison itself failed");
     expect(notice).toContain("decide with the user");
     expect(notice).not.toContain("Recovery:");
   });
@@ -310,11 +311,6 @@ describe("formatDivergedPushNotice — the shapes with no safe default", () => {
     expect(notice).toContain("git fetch origin shipit/feature");
     expect(notice).not.toContain("Recovery:");
     expect(notice).not.toContain("--force-with-lease");
-  });
-
-  it("allows that an unrelated-histories reading may itself be a failed comparison", () => {
-    const notice = formatDivergedPushNotice(shape({ ahead: 1, behind: 1, sharedBase: false }));
-    expect(notice).toContain("or the comparison itself failed");
   });
 });
 
