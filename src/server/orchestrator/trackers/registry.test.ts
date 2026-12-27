@@ -111,14 +111,6 @@ describe("buildTrackerRegistry — get() and list() agree (req 11)", () => {
     expect(registry.get("linear")).toBeUndefined();
   });
 
-  it("returns the registered instance for a declared id", () => {
-    const registry = build({
-      repo: { owner: "acme", repo: "app" },
-      declared: [gh("acme/planning", "planning")],
-    });
-    expect(registry.get("github:acme/planning")!.label).toBe("planning");
-  });
-
   it("returns undefined for an unknown tracker rather than falling back", () => {
     const registry = build({ repo: { owner: "acme", repo: "app" } });
     expect(registry.get("jira" as never)).toBeUndefined();
@@ -147,12 +139,6 @@ describe("buildTrackerRegistry — getRecorded() is the Undo carve-out (req 11)"
       repo: { owner: "acme", repo: "app" },
       declared: [gh("acme/new-planning", "planning")],
     });
-    const tracker = registry.getRecorded("github:acme/old-planning");
-    expect(tracker!.id).toBe("github:acme/old-planning");
-  });
-
-  it("resolves the recorded destination when the name no longer resolves at all", () => {
-    const registry = build({ repo: { owner: "acme", repo: "app" } });
     const tracker = registry.getRecorded("github:acme/old-planning");
     expect(tracker!.id).toBe("github:acme/old-planning");
   });

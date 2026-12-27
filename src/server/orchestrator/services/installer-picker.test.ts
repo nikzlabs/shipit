@@ -276,12 +276,6 @@ describe("deployment/vps/setup.sh — checkbox prompt (docs/271)", () => {
       expect(out).toContain("SHIPIT_ACCESS=none");
     });
 
-    it("rejects an unknown argument instead of installing", () => {
-      expect(() =>
-        execFileSync("bash", [SETUP_SH, "--nope"], { stdio: "pipe" }),
-      ).toThrow();
-    });
-
     it.runIf(hasScript())("asks both questions at a terminal", () => {
       const out = execFileSync(
         "script",

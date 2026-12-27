@@ -149,9 +149,11 @@ describe("getIssueForTracker (docs/175)", () => {
   });
 
   it("errors when the tracker is unconfigured (Linear, no token)", async () => {
-    await expect(
-      getIssueForTracker(credentialStore, LINEAR_TRACKER, "TRACKER-1", undefined, LINEAR_CTX),
-    ).rejects.toMatchObject({ statusCode: 400 });
+    const err: unknown = await getIssueForTracker(
+      credentialStore, LINEAR_TRACKER, "TRACKER-1", undefined, LINEAR_CTX,
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ServiceError);
+    expect(err).toMatchObject({ statusCode: 400 });
   });
 
   it("errors when the GitHub tracker has no repo binding", async () => {
@@ -1110,12 +1112,6 @@ describe("issue write services (docs/177)", () => {
     ).rejects.toMatchObject({ statusCode: 422 });
   });
 
-  it("rejects an unconfigured tracker with a ServiceError", async () => {
-    await expect(
-      getIssueForTracker(store, LINEAR_TRACKER, "TRACKER-1", undefined, LINEAR_CTX),
-    ).rejects.toBeInstanceOf(ServiceError);
-  });
-
   it("undo: comment → deletes the comment by id", async () => {
     const fetchImpl = ghFetch();
     await undoIssueWrite(
@@ -1196,7 +1192,10 @@ describe("label creation (planning#232)", () => {
     const fetchImpl = ghLabelStoreFetch(["Security"]);
     await expect(
       createLabelForTracker(store, "github", "security", {}, fetchImpl, GH),
-    ).rejects.toMatchObject({ statusCode: 409 });
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining("shipit issue label edit"),
+    });
     expect(fetchImpl.mock.calls.every(([, i]) => (i?.method ?? "GET") === "GET")).toBe(true);
   });
 
@@ -1292,14 +1291,6 @@ describe("label creation (planning#232)", () => {
       ),
     ).rejects.toMatchObject({ message: expect.stringContaining("in use") });
     expect(fetchImpl.mock.calls.some(([, i]) => i?.method === "DELETE")).toBe(false);
-  });
-
-  it("createLabelForTracker's duplicate-name refusal points at `label edit`", async () => {
-    const fetchImpl = ghLabelStoreFetch(["Security"]);
-    await expect(createLabelForTracker(store, "github", "security", {}, fetchImpl, GH)).rejects.toMatchObject({
-      statusCode: 409,
-      message: expect.stringContaining("shipit issue label edit"),
-    });
   });
 });
 

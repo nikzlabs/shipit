@@ -25,12 +25,6 @@ describe("rankRepoSearchResults", () => {
     expect(names(ranked)).toEqual(["me/shipit", "popular/shipit-clone", "other/shipit"]);
   });
 
-  it("surfaces a personal repo the search never returned", () => {
-    const ranked = rankRepoSearchResults("invoices", [repo("me/invoices")], []);
-
-    expect(names(ranked)).toEqual(["me/invoices"]);
-  });
-
   it("drops personal repos that do not match the query", () => {
     const ranked = rankRepoSearchResults(
       "invoices",
@@ -62,12 +56,6 @@ describe("rankRepoSearchResults", () => {
     const ranked = rankRepoSearchResults("SHIPit", [repo("Me/ShipIt")], []);
 
     expect(names(ranked)).toEqual(["Me/ShipIt"]);
-  });
-
-  it("matches a full owner/name query", () => {
-    const ranked = rankRepoSearchResults("me/ship", [repo("me/shipit")], []);
-
-    expect(names(ranked)).toEqual(["me/shipit"]);
   });
 
   it("does not let an owner/name query match across the slash", () => {

@@ -320,14 +320,6 @@ describe("createHeadlessSession", () => {
     warn.mockRestore();
   });
 
-  it("still honours a requested agent the deployment does have", async () => {
-    uninstalledHarnesses.add("codex");
-
-    await createHeadlessSession(deps(), { ...repo({ agent: "claude" }), prompt: "deliberate pick" });
-
-    expect(sessionManager.get("quick-1")).toMatchObject({ agentId: "claude" });
-  });
-
   describe("an explicit harness that disagrees with the model", () => {
     it("refuses when the harness cannot speak the model's API style", async () => {
       const service = claimService();

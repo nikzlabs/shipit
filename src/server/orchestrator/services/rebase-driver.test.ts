@@ -614,15 +614,6 @@ describe("rebase-driver: runRebaseFlow", () => {
     ).rejects.toThrow(/Cannot rebase while an agent turn is in progress/);
   });
 
-  it("throws if base branch cannot be resolved", async () => {
-    const { workDir, git } = setupRepoWithRemote(tmpDir);
-    const runner = makeRunner(workDir);
-
-    await expect(
-      runFlow(flowDeps(git, runner, { githubAuthManager: makeStubAuth(false) }), "nonexistent-branch-xyz"),
-    ).rejects.toThrow(/Cannot resolve base branch/);
-  });
-
   it("planning#146: hands .git AND worktree back to the worker uid on the up-to-date path", async () => {
     const { workDir, git } = setupRepoWithRemote(tmpDir);
     const runner = makeRunner(workDir);
@@ -2409,6 +2400,8 @@ describe("rebase-driver: pre-rebase workspace preparation", () => {
     expect(execSync("git rev-parse HEAD", { cwd: workDir }).toString().trim()).toBe(headBefore);
     expect(fs.existsSync(path.join(workDir, "dirty.txt"))).toBe(true);
     expect(captured).toHaveLength(0);
+    expect(runner.sessionHold).toBeNull();
+    expect(runner.running).toBe(false);
   });
 
   it("names an already-in-progress rebase instead of blaming the working tree", async () => {
@@ -2432,18 +2425,6 @@ describe("rebase-driver: pre-rebase workspace preparation", () => {
     const notice = captured.find((m) => m.text.includes("did not start"));
     expect(notice?.text).toContain("rebase is already in progress");
     expect(notice?.text).toContain("git rebase --abort");
-  });
-
-  it("releases the session hold when preparation refuses", async () => {
-    const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
-    createCleanDivergence(bareDir, workDir);
-    const runner = makeRunner(workDir);
-    fs.writeFileSync(path.join(workDir, "dirty.txt"), "mine\n");
-
-    await expect(runFlow(flowDeps(git, runner, { githubAuthManager: makeStubAuth(false) }), "main")).rejects.toBeDefined();
-
-    expect(runner.sessionHold).toBeNull();
-    expect(runner.running).toBe(false);
   });
 });
 

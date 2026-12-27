@@ -33,12 +33,6 @@ describe("claude user-config defaults", () => {
       });
     });
 
-    it("is idempotent — a config that already has the defaults is unchanged", () => {
-      const config: Record<string, unknown> = {};
-      applyClaudeUserConfigDefaults(config);
-      expect(applyClaudeUserConfigDefaults(config)).toBe(false);
-    });
-
     it("merges into an existing config without clobbering unrelated keys", () => {
       const config: Record<string, unknown> = {
         theme: "dark",
@@ -64,7 +58,10 @@ describe("claude user-config defaults", () => {
       expect(ensureClaudeUserConfigDefaults(configPath)).toBe(true);
       const written = JSON.parse(fs.readFileSync(configPath, "utf-8")) as Record<string, unknown>;
       expect(written.hasCompletedOnboarding).toBe(true);
-      expect(written.projects).toMatchObject({ "/workspace": { hasTrustDialogAccepted: true } });
+      expect(written.projects).toEqual({
+        "/app": { hasTrustDialogAccepted: true },
+        "/workspace": { hasTrustDialogAccepted: true },
+      });
     });
 
     it("does not rewrite a file that already carries the defaults", () => {
@@ -212,20 +209,6 @@ describe("claude user-config defaults", () => {
       const ws = makeWorkspace("s1");
       fs.mkdirSync(configPath);
       expect(ensureClaudeWorkspaceTrusted(configPath, ws)).toBe(false);
-    });
-
-    it("does not change what the containerized writer produces", () => {
-      const containerConfig = path.join(dir, "container.json");
-      ensureClaudeUserConfigDefaults(containerConfig);
-      const written = JSON.parse(fs.readFileSync(containerConfig, "utf-8")) as {
-        hasCompletedOnboarding: boolean;
-        projects: Record<string, unknown>;
-      };
-      expect(written.hasCompletedOnboarding).toBe(true);
-      expect(written.projects).toEqual({
-        "/app": { hasTrustDialogAccepted: true },
-        "/workspace": { hasTrustDialogAccepted: true },
-      });
     });
 
     it("a shallow key like /workspace prunes nothing (containerized shape is inert)", () => {

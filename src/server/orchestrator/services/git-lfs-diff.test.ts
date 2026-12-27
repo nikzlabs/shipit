@@ -80,18 +80,6 @@ describe("getTurnDiff over Git LFS files", () => {
     expect(file.newContent).toBe(`data:image/png;base64,${after.toString("base64")}`);
   });
 
-  it("never leaks the pointer stub into the rendered content", async () => {
-    const dir = makeLfsRepo();
-    const content = fakePng("ONLY____");
-    commitLfsFile(dir, "logo.png", content, "add-logo");
-    const oid = crypto.createHash("sha256").update(content).digest("hex");
-
-    const file = await diffFile(dir, "logo.png");
-
-    expect(file.newContent).not.toContain(oid);
-    expect(file.newContent).not.toContain("git-lfs.github.com");
-  });
-
   it("leaves the before pane empty for an added LFS image", async () => {
     const dir = makeLfsRepo();
     const content = fakePng("ADDED___");
@@ -101,7 +89,7 @@ describe("getTurnDiff over Git LFS files", () => {
 
     expect(file.status).toBe("added");
     expect(file.oldContent).toBe("");
-    expect(file.newContent.startsWith("data:image/png;base64,")).toBe(true);
+    expect(file.newContent).toBe(`data:image/png;base64,${content.toString("base64")}`);
   });
 
   it("renders image panes even when the objects can't be resolved", async () => {

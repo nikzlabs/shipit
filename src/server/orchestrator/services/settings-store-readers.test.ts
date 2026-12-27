@@ -742,19 +742,6 @@ describe("the global egress allowlist", () => {
     expect(entry.effect.detail).toContain("not contained");
   });
 
-  it("says the allowlist is excluded for a sandbox whose own capability decides", async () => {
-    const entry = await detail("network.egress.hosts[].host", {
-      egressEnforcementStatus: "active",
-      containerManager: {
-        // Sealed when its policy was applied too: nothing changed under it.
-        get: () => ({ status: "running", egressContainedAtStart: true, egressUserHostsExcluded: true }),
-        resolveEgress: () => ({ contained: true, userHostsExcluded: true }),
-      },
-    });
-    expect(entry.effect.state).toBe("excluded");
-    expect(entry.effect.detail).toContain("network capability");
-  });
-
   /*
     Revoking the capability does not rebuild the container, so the resolver (the
     next start) and the container's own `egressUserHostsExcluded` (in force now)
@@ -826,7 +813,7 @@ describe("the global egress allowlist", () => {
     });
 
     it("leaves a sandbox nothing changed under saying exactly what it said before", async () => {
-      const entry = await detail("network.egress.hosts", applied(
+      const entry = await detail("network.egress.hosts[].host", applied(
         { status: "running", egressContainedAtStart: true, egressUserHostsExcluded: true },
         { contained: true, userHostsExcluded: true },
       ));

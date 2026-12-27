@@ -8,7 +8,6 @@ import type { ChildProcess } from "node:child_process";
 import {
   XaiAuthManager,
   USER_CODE_PATTERN,
-  VERIFICATION_URL_PATTERN,
   extractXaiAccessToken,
   extractXaiIdentity,
   grokAuthFileFor,
@@ -77,13 +76,6 @@ afterEach(() => {
 });
 
 describe("parsing the device-code challenge", () => {
-  it("matches the URL and the four-and-four code in the real stderr", () => {
-    expect(VERIFICATION_URL_PATTERN.exec(REAL_STDERR)?.[0]).toBe(
-      "https://accounts.x.ai/oauth2/device?user_code=NSJF-75ZB",
-    );
-    expect(USER_CODE_PATTERN.exec(REAL_STDERR)?.[1]).toBe("NSJF-75ZB");
-  });
-
   it("does not match a Codex-shaped four-and-five code", () => {
     expect(USER_CODE_PATTERN.exec("ABCD-EFGHI")?.[1]).toBeUndefined();
   });

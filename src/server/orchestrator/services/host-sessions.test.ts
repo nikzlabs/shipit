@@ -237,6 +237,7 @@ describe("queryHostSessions", () => {
     const first = queryHostSessions(sessions, { branch: "shipit/many", limit: 2 });
     expect(first.sessions).toHaveLength(2);
     expect(first.total).toBe(5);
+    expect(first.truncated).toBe(true);
     expect(first.nextOffset).toBe(2);
 
     const second = queryHostSessions(sessions, { branch: "shipit/many", limit: 2, offset: 2 });
@@ -310,14 +311,6 @@ describe("queryHostSessions", () => {
     expect(queryHostSessions(sessions, { branch: "shipit/shared", pr: 30 }).sessions).toEqual([]);
   });
 
-  it("caps the result set and reports the true total", () => {
-    for (let i = 0; i < 5; i++) seed(`s${i}`, { branch: "shipit/many" });
-    const res = queryHostSessions(sessions, { branch: "shipit/many", limit: 2 });
-    expect(res.sessions).toHaveLength(2);
-    expect(res.total).toBe(5);
-    expect(res.truncated).toBe(true);
-  });
-
   it("clamps an absurd limit rather than honouring it", () => {
     seed("a");
     expect(queryHostSessions(sessions, { limit: 10_000 }).sessions.length).toBeLessThanOrEqual(
@@ -327,7 +320,6 @@ describe("queryHostSessions", () => {
   });
 
   it("rejects a container name with no id in it, and names the label fallback", () => {
-    expect(() => queryHostSessions(sessions, { container: "agent-" })).toThrow(ServiceError);
     expect(() => queryHostSessions(sessions, { container: "payments-db" })).toThrow(
       /shipit-parent-session/,
     );

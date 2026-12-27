@@ -227,19 +227,12 @@ describe("registerMergeWatch — arm-time archived guards (docs/196)", () => {
 
   it("refuses to arm a watch whose PARENT is archived (would only ever be dropped on fire)", () => {
     sessionManager.archive(PARENT);
-    expect(() => registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD)).toThrow(/Parent session is archived/);
+    const arm = () => registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD);
+    expect(arm).toThrow(ServiceError);
+    expect(arm).toThrow(expect.objectContaining({
+      statusCode: 400, message: expect.stringContaining("Parent session is archived"),
+    }));
     expect(sessionManager.getMergeWatch(CHILD)).toBeUndefined();
-  });
-
-  it("propagates the 400 statusCode for an archived parent", () => {
-    sessionManager.archive(PARENT);
-    try {
-      registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD);
-      throw new Error("expected registerMergeWatch to throw");
-    } catch (err) {
-      expect(err).toBeInstanceOf(ServiceError);
-      expect((err as ServiceError).statusCode).toBe(400);
-    }
   });
 
   it("refuses to arm a watch on an archived CHILD", () => {

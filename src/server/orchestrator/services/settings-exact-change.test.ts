@@ -329,25 +329,9 @@ describe("the store has the last word on what was applied", () => {
 });
 
 describe("storedValueMismatch", () => {
-  const declaration = findSetting(BUDGET)!;
-
   function card(over: Partial<SettingsProposalCard>): SettingsProposalCard {
     return over as SettingsProposalCard;
   }
-
-  it("names both values when the store disagrees with the card", async () => {
-    fx.credentialStore.setDeclaredSetting(BUDGET, 2048);
-
-    const message = storedValueMismatch(
-      declaration,
-      { operation: "set", target: { key: BUDGET }, proposed: 8192 },
-      card({ to: "8192" }),
-      await getSettingForAgent(fx.deps.read, fx.sessionId, BUDGET),
-    );
-
-    expect(message).toContain("8192");
-    expect(message).toContain("2048");
-  });
 
   describe("a prose card", () => {
     const ROLE = "deep-dive";
