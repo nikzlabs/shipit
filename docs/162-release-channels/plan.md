@@ -202,8 +202,8 @@ export GIT_TERMINAL_PROMPT=0
 CHANNEL="$(cat "$SHIPIT_DIR/.release-channel" 2>/dev/null || echo edge)"
 fetch_origin
 if [ "$CHANNEL" = "stable" ]; then
-  LATEST_TAG="$(git tag --merged origin/stable \
-    | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+  LATEST_TAG="$(git tag --no-column --merged origin/stable \
+    | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } \
     | sort -V | tail -n1)"
   [ -z "$LATEST_TAG" ] && { echo "no stable release yet"; exit 1; }
   TARGET_SHA="$(git rev-parse "${LATEST_TAG}^{commit}")"
@@ -276,9 +276,10 @@ alone). Add a separate human-facing version resolver:
 - **Existing installs** are running off `main` with no `.release-channel` file.
   The default-when-absent must be **edge** so clicking Update keeps doing exactly
   what it does today (track `main`). The selector lets them opt into stable.
-- **New installs**: `setup.sh` writes `.release-channel=stable` and, ideally,
-  clones/`reset --hard` to `origin/stable` so a fresh box boots on the latest
-  release rather than the tip of `main`. (Requires `stable` to exist — bootstrap
+- **New installs**: `setup.sh` writes `.release-channel=stable` and resets to
+  the latest final tag reachable from `origin/stable`, like `update.sh`, so a
+  fresh box boots on the latest release rather than the tip of either branch. It
+  stops with a message when `stable` has no final tag. (Requires `stable` to exist — bootstrap
   the first `stable` by cutting `v0.1.0` before this ships, otherwise `setup.sh`
   falls back to `main`.)
 - **`setup.sh` re-run path must become channel-aware.** `setup.sh` is documented
@@ -337,7 +338,7 @@ alone). Add a separate human-facing version resolver:
 | `src/server/shared/types/domain-types.ts` | Version/channel types surfaced to client |
 | `src/client/components/Settings.tsx` | Channel selector + version label + inline release notes + downgrade warning |
 | `deployment/vps/update.sh` | Read `.release-channel`, reset to the channel's ref |
-| `deployment/vps/setup.sh` | Default new installs to `stable`; write `.release-channel`; clone/checkout `origin/stable`; **replace the re-run `git pull` (line 88) with a channel-aware `fetch --tags` + `reset --hard <ref>`** so a re-run never un-pins a stable box |
+| `deployment/vps/setup.sh` | Default new installs to `stable`; write `.release-channel`; clone/checkout the latest final tag reachable from `origin/stable`; **replace the re-run `git pull` (line 88) with a channel-aware `fetch --tags` + `reset --hard <ref>`** so a re-run never un-pins a stable box |
 | `deployment/vps/docker-compose.yml` | (no change — `/opt/shipit` mount already present at line 26) |
 | `.gitignore` | Add `.release-channel` |
 | `.github/workflows/release.yml` | docs/214: triggers on `push: { branches: [stable], tags: ['v*'] }`. Branch path derives the tag from `package.json`, gates, tags the merged commit, publishes. Tag path gates + publishes a pushed tag. Still does **not** *move* `stable`. |

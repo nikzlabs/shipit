@@ -436,7 +436,7 @@ ShipIt instances track one of two channels, selectable in the same Software
 Updates panel:
 
 - **Stable** (default for new installs) — advances only to vetted, tagged
-  releases (`vX.Y.Z`). Fewer updates, lower risk. Tracks `origin/stable`.
+  releases (`vX.Y.Z`). Fewer updates, lower risk. Follows the latest release tag on `stable`.
 - **Edge** — tracks `main`, updated on every merge. For early adopters and
   contributors who want the latest changes.
 
@@ -451,16 +451,14 @@ newer on-disk data cleanly.
 
 See [`../RELEASING.md`](../RELEASING.md) for how maintainers cut a stable release.
 
-To update or restart manually via SSH (channel-aware):
+To update manually via SSH, run the script that the UI runs. It follows your release channel:
 
 ```bash
 ssh root@<server-ip>
-cd /opt/shipit
-CHANNEL="$(cat .release-channel 2>/dev/null || echo edge)"
-case "$CHANNEL" in stable) REF=origin/stable;; *) REF=origin/main;; esac
-git fetch origin --tags --prune && git reset --hard "$REF"
-bash deployment/vps/deploy.sh
+bash /opt/shipit/deployment/vps/update.sh
 ```
+
+To rebuild and restart the version you have, run `bash /opt/shipit/deployment/vps/deploy.sh`.
 
 ## Stopping ShipIt
 

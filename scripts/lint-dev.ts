@@ -20,6 +20,7 @@ if (forceAll || findMergeBase(ROOT) === null) {
   if (!forceAll) {
     console.warn("No merge base against main found — falling back to full lint.");
   }
+  if (listOnly) process.exit(0);
   runFullLint();
 }
 

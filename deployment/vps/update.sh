@@ -79,8 +79,8 @@ fetch_origin
 if [ "$CHANNEL" = "stable" ]; then
   # Select the highest final tag reachable from stable, never its untagged tip.
   REF="origin/stable"
-  LATEST_TAG="$(git tag --merged origin/stable \
-    | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+  LATEST_TAG="$(git tag --no-column --merged refs/remotes/origin/stable \
+    | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } \
     | sort -V \
     | tail -n1)"
   if [ -z "$LATEST_TAG" ]; then

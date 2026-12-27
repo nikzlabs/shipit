@@ -7,16 +7,33 @@ CHANNEL_FILE="$SHIPIT_HOME/.release-channel"
 COMPOSE_STACK="shipit-prod"
 EGRESS_SIDECAR_IMAGE="shipit-egress-sidecar:prod"
 
+# Stable is the latest final release: the branch tip can be a release that was merged but
+# not published. Fetch first, so that the tags are current.
 shipit_channel_ref() {
-  local channel
+  local channel tag rc=0
   channel="$(cat "$CHANNEL_FILE" 2>/dev/null || echo stable)"
   case "$channel" in
     stable)
-      if git -C "$SHIPIT_HOME" ls-remote --exit-code --heads origin stable >/dev/null 2>&1; then
-        echo "origin/stable"
-      else
+      git -C "$SHIPIT_HOME" ls-remote --exit-code --heads origin refs/heads/stable >/dev/null || rc=$?
+      # Status 2 is "no such branch"; any other failure says nothing about the branch.
+      if [ "$rc" -eq 2 ]; then
         echo "origin/main"
+        return 0
       fi
+      if [ "$rc" -ne 0 ]; then
+        echo "Error: Could not ask origin for its stable branch. Run this again." >&2
+        return 1
+      fi
+      tag="$(git -C "$SHIPIT_HOME" tag --no-column --merged refs/remotes/origin/stable \
+        | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } \
+        | sort -V \
+        | tail -n1)"
+      if [ -z "$tag" ]; then
+        echo "Error: No final release tag (vX.Y.Z) is reachable from origin/stable, so the stable channel has nothing to install." >&2
+        echo "  To follow main instead, write 'edge' to $CHANNEL_FILE and run this again." >&2
+        return 1
+      fi
+      echo "refs/tags/$tag"
       ;;
     edge)
       echo "origin/main"
@@ -35,11 +52,10 @@ shipit_sync_checkout() {
     return 1
   fi
   local ref channel
+  git -C "$SHIPIT_HOME" fetch origin --tags --prune || return
   ref="$(shipit_channel_ref)" || return 1
   channel="$(cat "$CHANNEL_FILE" 2>/dev/null || echo stable)"
   echo "==> Syncing $SHIPIT_HOME to channel '$channel' (ref $ref)..."
-  git -C "$SHIPIT_HOME" fetch origin --tags --prune
-  git -C "$SHIPIT_HOME" fetch origin "${ref#origin/}"
   git -C "$SHIPIT_HOME" reset --hard "$ref" || return
   # A caller that sourced an older lib.sh (a fresh install sources main's, then syncs
   # to stable) must continue with the synced functions (planning#628). Bash finishes

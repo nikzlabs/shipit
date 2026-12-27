@@ -12,23 +12,24 @@ for dir in "$DOCS_DIR"/*/; do
 
   name=$(basename "$dir")
 
-  status=$(awk '/^---$/{c++; next} c==1 && /^status:/{print $2; exit}' "$plan")
-  status="${status:-unknown}"
+  # The same checkbox rule as parseChecklistProgress in src/server/orchestrator/markdown.ts.
+  open=0
+  status="no checklist"
+  if [ -f "$dir/checklist.md" ]; then
+    read -r open total < <(awk '
+      /^[ \t]*[-*+][ \t]+\[[ xX]\]([ \t]|$)/ { total++; if ($0 ~ /^[ \t]*[-*+][ \t]+\[ \]/) open++ }
+      END { print open + 0, total + 0 }' "$dir/checklist.md")
+    if [ "$open" -gt 0 ]; then status="$open of $total open"; elif [ "$total" -gt 0 ]; then status="done"; fi
+  fi
 
-  title=$(awk '/^---$/{c++; next} c>=2 && /^#/{sub(/^#+ */, ""); print; exit}' "$plan")
+  title=$(awk 'NR==1 && /^---$/{front=1; next} front{if (/^---$/) front=0; next} /^#+ /{sub(/^#+ */, ""); print; exit}' "$plan")
   title="${title:-<no title>}"
 
-  checklist=""
-  [ -f "$dir/checklist.md" ] && checklist=" [has checklist]"
-
-  line="$name ($status)$checklist — $title"
+  line="$name ($status) — $title"
 
   if [ -n "$FILTER" ]; then
     if [ "$FILTER" = "active" ]; then
-      case "$status" in
-        planned|in-progress) ;;
-        *) continue ;;
-      esac
+      [ "$open" -gt 0 ] || continue
     else
       echo "$line" | grep -qi "$FILTER" || continue
     fi

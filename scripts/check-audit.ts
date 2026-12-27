@@ -128,7 +128,11 @@ function loadAllowlist(): AllowlistEntry[] {
     for (const p of problems) console.error(`  ${p}`);
     process.exit(2);
   }
-  return entries;
+  return entries.map((e) => ({ ...e, advisory: canonicalGhsaId(e.advisory) }));
+}
+
+function canonicalGhsaId(id: string): string {
+  return id.toLowerCase().replace(/^ghsa/, "GHSA");
 }
 
 const GHSA_ID = /^GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}$/i;
@@ -147,7 +151,7 @@ function ghsaId(advisory: AuditAdvisory): string {
   const match = /GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}/i.exec(
     advisory.url ?? "",
   );
-  return match ? match[0] : `source-${advisory.source}`;
+  return match ? canonicalGhsaId(match[0]) : `source-${advisory.source}`;
 }
 
 const vulnerabilities = runAudit();
