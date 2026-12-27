@@ -94,7 +94,7 @@ automatically.
   repair path, where the tag is older than the commit CI is running on. No file
   at the tag on a **final** release ⇒ the publish job fails with an error naming
   the missing path; a **hand-pushed final tag must therefore carry that file on
-  its commit**, including the one-time cold-start tag described below.
+  its commit**.
 - Settings → Update reads the same committed file back (`git show
   <tag>:.release-notes/<tag>.md`) as the changelog for a pending stable update.
 
@@ -254,25 +254,23 @@ git push -u origin stable
 From then on `stable` is a long-lived branch you open bump PRs against — CI never
 recreates or moves it.
 
-### Cold-start caveat: the merge-trigger workflow must already be on `stable`
+### Cold-start caveat: the merge must leave the merge-trigger workflow on `stable`
 
 **Merge-publish only works once `stable` carries the merge-triggered `release.yml`**
 (`on: push: { branches: [stable] }`). GitHub Actions evaluates a workflow as it
-exists *on the branch that was pushed*, so merging a bump PR into a `stable` that
-still has the **legacy tag-triggered** workflow (`on: push: { tags: ['v*'] }`,
-no `branches:` trigger) matches no trigger and runs **nothing** — the PR merges
-cleanly but **no tag and no Release** are produced. This is a bootstrap deadlock:
-the very commit that *adds* the merge-trigger workflow is unreleased on `main` and
-only reaches `stable` by being released.
+exists *on the branch that was pushed*, so a merge that leaves `stable` with the
+**legacy tag-triggered** workflow (`on: push: { tags: ['v*'] }`, no `branches:`
+trigger) matches no trigger and runs **nothing** — the PR merges cleanly but **no
+tag and no Release** are produced.
 
-Break it with a **one-time tag-path release** on a `main` commit that already
-carries the merge-triggered workflow (push a `vX.Y.Z` tag — CI evaluates the
-workflow at the tagged commit and publishes). Once that workflow is on `stable`,
-every subsequent merge auto-publishes and you never push a tag again.
+The release PR can bring the workflow itself: `--from main`, or `--pick` of the
+commit that adds it (a pick takes the whole commit, so check what else it changes).
+The merge then leaves it on `stable`, so that merge publishes.
 
-`shipit release plan|prepare` checks the maintenance branch's workflow and
-**warns** when a merge won't auto-publish yet, naming this remedy — so a normal
-prepare never *looks* successful while the merge would silently no-op.
+`shipit release plan` checks the workflow on the maintenance branch and
+`prepare` checks the one that the release brings. Both **warn** when a merge won't
+auto-publish — so a normal prepare never *looks* successful while the merge would
+silently no-op.
 
 ## Versioning notes
 

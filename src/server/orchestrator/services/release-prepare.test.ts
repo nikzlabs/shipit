@@ -791,6 +791,38 @@ describe("prepareRelease — authored release notes (docs/309)", () => {
     expect((res as { warning?: string }).warning).toMatch(/will NOT be published/i);
   });
 
+  it("asks for notes, before the checkout, when a pick brings the workflow that publishes them", async () => {
+    const { git, calls } = makeGit({ commitsAhead: 1 });
+    const workflows: Record<string, string> = { "wf^": LEGACY_WORKFLOW, wf: NOTES_AWARE_WORKFLOW, "fix^": NOTES_AWARE_WORKFLOW, fix: NOTES_AWARE_WORKFLOW, "origin/stable": LEGACY_WORKFLOW };
+    calls.showFileAtRef.mockImplementation(async (ref: string, file: string) =>
+      file.endsWith("release.yml") ? workflows[ref] ?? null : null);
+    fs.rmSync(draft());
+    await expect(prepareRelease(git, githubAuth, { dir, bump: "patch", releaseBranch: "stable", pick: ["wf", "fix"] }))
+      .rejects.toThrow(/no notes.*RELEASE_NOTES\.draft\.md/s);
+    expect(calls.createBranchFrom).not.toHaveBeenCalled();
+  });
+
+  it("does not judge the source branch's workflow by a pick that changes another line of it", async () => {
+    const { git, calls } = makeGit({ commitsAhead: 1 });
+    const workflows: Record<string, string> = { "heap^": NOTES_AWARE_WORKFLOW, heap: `${NOTES_AWARE_WORKFLOW}# heap\n`, "origin/stable": LEGACY_WORKFLOW };
+    calls.showFileAtRef.mockImplementation(async (ref: string, file: string) =>
+      file.endsWith("release.yml") ? workflows[ref] ?? null : null);
+    fs.rmSync(draft());
+    await expect(prepareRelease(git, githubAuth, { dir, bump: "patch", releaseBranch: "stable", pick: ["heap"] }))
+      .resolves.toMatchObject({ kind: "pr-opened" });
+  });
+
+  it.each([
+    { stable: NOTES_AWARE_WORKFLOW, ships: LEGACY_WORKFLOW, warns: true },
+    { stable: LEGACY_WORKFLOW, ships: NOTES_AWARE_WORKFLOW, warns: false },
+  ])("warns about ignored notes from the workflow that the picks leave on the release (warns: $warns)", async ({ stable, ships, warns }) => {
+    const { git, calls } = makeGit({ commitsAhead: 1 });
+    calls.showFileAtRef.mockImplementation(async (ref: string, file: string) =>
+      file.endsWith("release.yml") ? (ref === "HEAD" ? ships : stable) : null);
+    const res = await prepareRelease(git, githubAuth, { dir, bump: "patch", releaseBranch: "stable", pick: ["abc123"] });
+    expect("warning" in res).toBe(warns);
+  });
+
   it("probes the workflow on the ref the release ships, not the maintenance branch", async () => {
     const { git, calls } = makeGit({ diffFiles: 4 });
 

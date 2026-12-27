@@ -96,46 +96,37 @@ Properties: the tag is only created once the build is green; `stable` is never
 *moved* by CI — CI only reads HEAD's version, tags that commit, and publishes. The
 *trigger* moves from a hand-run `npm run release` to **merging the bump PR**.
 
-### Cold-start requirement — the merge-trigger workflow must already be on the branch
+### Cold-start requirement — the merge must leave the merge-trigger workflow on the branch
 
 **GitHub Actions evaluates a workflow file as it exists *on the branch that was
-pushed*.** So merge-publish only fires once the maintenance branch carries the
-merge-triggered `release.yml` (`on: push: { branches: [<branch>] }`). Two cold
-states run **nothing** when a bump PR merges — the PR merges cleanly, but no tag
-and no Release are produced:
+pushed*.** So merge-publish only fires when the merge leaves the merge-triggered
+`release.yml` (`on: push: { branches: [<branch>] }`) on the maintenance branch. Two
+cold states run **nothing** when a bump PR leaves them as they are — the PR merges
+cleanly, but no tag and no Release are produced:
 
 - the branch has **no** `.github/workflows/release.yml` (a brand-new repo), or
 - the branch still carries the **legacy tag-triggered** workflow
   (`on: push: { tags: ['v*'] }`, no `branches:` trigger).
 
-This is a **bootstrap deadlock**: the very commit that *adds* the merge-trigger
-workflow is unreleased on `main`, and only reaches the maintenance branch by being
-released — which can't happen via merge-publish until the workflow is already
-there. It is exactly how this bug was found: a real merge into ShipIt's own
-`stable` (which still had the legacy tag-only `release.yml`) produced **no
-release** and warned nothing.
+The guard exists because a real merge into ShipIt's own `stable`, which kept the
+legacy tag-only `release.yml`, produced **no release** and warned nothing.
 
-**Remedies, both no-manual-git:**
+**The release PR itself can bring the workflow**, because Actions reads it from the
+commit that the merge pushes:
 
 - **Branch absent (true first release):** `shipit release prepare --bootstrap`
-  seeds the maintenance branch off `main` — so it inherits main's merge-trigger
-  workflow — then opens the bump PR. Merging it then auto-publishes.
-- **Branch exists but carries the legacy / no workflow (migration):** cut **one**
-  release via the **tag path** — push a `vX.Y.Z` tag on a commit that already
-  carries the merge-trigger workflow (the legacy workflow on `stable` still fires
-  on a tag push; the new workflow at the tagged commit gates + publishes). After
-  that the workflow is on the branch and every future merge auto-publishes.
+  seeds the maintenance branch off the default branch, so it inherits that workflow.
+- **Branch exists but carries the legacy / no workflow:** `--from` a branch that has
+  the workflow, or `--pick` the commit that adds it.
 
-**Detection / warning (the guard):** `shipit release plan|prepare` reads the
-maintenance branch's `release.yml` (`assessMergeAutoPublish` in
-`release-autopublish-check.ts` → `git show origin/<branch>:.github/workflows/release.yml`,
-parsed by the pure `workflowAutoPublishesOnMerge`) and attaches an **actionable
-warning** when a merge won't auto-publish — naming the remedy above. The prepare
-check runs *after* `prepare`'s fetch (and after a `--bootstrap` that just seeded
-the branch off `main`), so the post-bootstrap state is reflected: bootstrapping
-off a `main` that has the workflow yields **no** warning, while a stale `stable`
-warns. The guard never hard-blocks (a deliberate bootstrap is allowed), but a
-normal prepare can never *look* successful while the merge will silently no-op.
+**Detection / warning (the guard):** `assessMergeAutoPublish`
+(`release-autopublish-check.ts`) attaches an **actionable warning** when a merge
+won't auto-publish. `shipit release plan` does not know `--from` or `--pick`, so it
+reads the `release.yml` on the maintenance branch as it is now. `prepare` reads the
+one on the release head that it has just made, so its answer is the one that counts.
+Both match the workflow's branch filters against the maintenance branch. The guard
+never hard-blocks, but a normal prepare can never *look* successful while the merge
+will silently no-op.
 
 ### Stable-channel safety — track the latest tag (Option A)
 
@@ -377,18 +368,14 @@ independently of `App.tsx`.
 **Card-injected provenance + judgment framing.** The injected reply is templated,
 not hand-typed, but the agent receives it on the same surface as a real user
 instruction and so could mistake the canned wording for a deliberate directive.
-That was actively harmful for the old release-branch string ("Do NOT create or
-push a tag"): during a **cold start** the documented remedy is a one-time tag-path
-bootstrap — which the card already flags via its auto-publish/cold-start warning —
-so an absolute prohibition contradicted the very fix. The builder now mirrors
+The builder therefore mirrors
 `action-checklist-message.ts`: every variant leads with a provenance marker
 (`[Release card → Confirm & publish]`) and frames the body as *intent* ("I approved
 publishing this version") plus a "re-check current state before acting" clause. The
 release-branch variant keeps the safety intent (let CI tag on merge) but phrases it
-as "check the card's auto-publish/cold-start warning first, and adapt if a merge
-won't tag yet" rather than an absolute "never push a tag". The cold-start `warning`
-is not threaded into the builder (the card type carries no such field today); the
-message points the agent at the card's warning generically instead.
+as "check the auto-publish warning that `prepare` prints, and bring the workflow into
+the release if a merge won't tag yet". The card carries no such warning, so the
+message points at the command's.
 
 **Card persistence.** The `release-status-poller` is in-memory only, and the
 `proposed`/`tagging`/`gating` phases are short-lived, so the card today is correctly

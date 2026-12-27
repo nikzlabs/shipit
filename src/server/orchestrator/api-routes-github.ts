@@ -487,7 +487,9 @@ export async function registerGitHubRoutes(
         }
 
         if (result.kind === "pr-opened") {
-          const autoPublishWarning = await assessMergeAutoPublish(git, result.releaseBranch);
+          const autoPublishWarning = await assessMergeAutoPublish(
+            git, result.releaseBranch, `refs/heads/release/${result.version}`,
+          );
           // prepare may already warn that the notes won't publish (docs/309);
           // both describe the same merge, so neither may silence the other.
           const warnings = [result.warning, autoPublishWarning].filter(Boolean);

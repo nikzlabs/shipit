@@ -163,6 +163,55 @@ describe("Integration: release prepare tells the container its tree was rewritte
   });
 });
 
+describe("Integration: the warning that a merge will not publish", () => {
+  it.each([
+    { trigger: "branches: [stable]", warning: undefined },
+    { trigger: "tags: ['v*']", warning: expect.stringContaining("that this release ships has no `push` trigger") as string },
+  ])("judges the workflow that the prepared release brings ($trigger)", async ({ trigger, warning }) => {
+    const { sessionId, sessionDir } = await createSession();
+    setupRemoteWithStable(sessionDir);
+    const workflow = path.join(sessionDir, ".github/workflows/release.yml");
+    fs.writeFileSync(path.join(sessionDir, "package-lock.json"), JSON.stringify({ name: "app", version: "0.2.0" }));
+    fs.mkdirSync(path.dirname(workflow), { recursive: true });
+    fs.writeFileSync(workflow, `on:\n  push:\n    ${trigger}\njobs: {}\n`);
+    execSync("git add -A && git commit -m 'Publish on merge' && git push origin main", {
+      cwd: sessionDir, env: { ...process.env, HOME: tmpDir }, stdio: "pipe",
+    });
+    execSync(`git config url.${path.join(tmpDir, "bare-remote.git")}.insteadOf ${REPO_URL}`, { cwd: sessionDir });
+    // A decoy that an unqualified `release/0.2.1` would find first.
+    execSync("git tag release/0.2.1 main~1", { cwd: sessionDir, stdio: "pipe" });
+    app.sessionManager.setRemoteUrl(sessionId, REPO_URL);
+
+    const res = await postPrepare(sessionId, { from: "main" });
+    expect(res.status, res.body.error).toBe(200);
+    expect(res.body).toMatchObject({ kind: "pr-opened" });
+    expect((res.body as { warning?: string }).warning).toEqual(warning);
+  });
+
+  it.each([
+    { picks: 1, warning: expect.stringContaining("this release has no `.github/workflows/release.yml`") as string },
+    { picks: 2, warning: undefined },
+  ])("judges what the picks ship, not the workflow on main or stable ($picks picked)", async ({ picks, warning }) => {
+    const { sessionId, sessionDir } = await createSession();
+    setupRemoteWithStable(sessionDir);
+    const opts = { cwd: sessionDir, env: { ...process.env, HOME: tmpDir }, stdio: "pipe" as const };
+    fs.writeFileSync(path.join(sessionDir, "package-lock.json"), JSON.stringify({ name: "app", version: "0.2.0" }));
+    execSync("git add -A && git commit -m 'Add lockfile' && git push origin main main:stable", opts);
+    fs.writeFileSync(path.join(sessionDir, "fix.txt"), "fix\n");
+    execSync("git add -A && git commit -m 'Hotfix'", opts);
+    fs.mkdirSync(path.join(sessionDir, ".github/workflows"), { recursive: true });
+    fs.writeFileSync(path.join(sessionDir, ".github/workflows/release.yml"), "on:\n  push:\n    branches: [stable]\njobs: {}\n");
+    execSync("git add -A && git commit -m 'Publish on merge' && git push origin main", opts);
+    execSync(`git config url.${path.join(tmpDir, "bare-remote.git")}.insteadOf ${REPO_URL}`, opts);
+    app.sessionManager.setRemoteUrl(sessionId, REPO_URL);
+
+    const commits = execSync("git rev-parse HEAD~1 HEAD", opts).toString().trim().split("\n");
+    const res = await postPrepare(sessionId, { pick: commits.slice(0, picks) });
+    expect(res.status, res.body.error).toBe(200);
+    expect((res.body as { warning?: string }).warning).toEqual(warning);
+  });
+});
+
 describe("Integration: a release command with an invalid shipit.yaml", () => {
   it.each(["plan", "prepare"])("%s stops, and does not fall back to the default release settings", async (command) => {
     const { sessionId, sessionDir } = await createSession();

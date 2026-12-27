@@ -53,10 +53,13 @@ function normalizePatterns(v: unknown): string[] | null {
   return null;
 }
 
-/** The warning when a merge will not publish, else null. The caller must fetch first: Actions uses the pushed branch's workflow. */
-export async function assessMergeAutoPublish(git: GitManager, branch: string): Promise<string | null> {
-  const yamlText = await git.showFileAtRef(`origin/${branch}`, WORKFLOW_PATH);
-  return workflowAutoPublishesOnMerge(yamlText, branch) ? null : buildWarning(branch, yamlText !== null);
+/**
+ * The warning when a merge into `branch` will not publish, else null. The caller must fetch first.
+ * Actions runs the workflow as the merge leaves it, so a prepared release passes its own head as `payloadRef`.
+ */
+export async function assessMergeAutoPublish(git: GitManager, branch: string, payloadRef?: string): Promise<string | null> {
+  const yamlText = await git.showFileAtRef(payloadRef ?? `origin/${branch}`, WORKFLOW_PATH);
+  return workflowAutoPublishesOnMerge(yamlText, branch) ? null : buildWarning(branch, yamlText !== null, payloadRef !== undefined);
 }
 
 /**
@@ -76,14 +79,16 @@ export function yamlPublishesAuthoredNotes(yamlText: string | null): boolean {
   return yamlText?.includes(".release-notes/") ?? false;
 }
 
-function buildWarning(branch: string, workflowPresent: boolean): string {
+function buildWarning(branch: string, workflowPresent: boolean, prepared: boolean): string {
   const cause = workflowPresent
-    ? `the \`.github/workflows/release.yml\` on \`${branch}\` has no \`push\` trigger for \`${branch}\` (it's the legacy tag-triggered workflow, or its branch filter leaves the branch out)`
-    : `\`${branch}\` has no \`.github/workflows/release.yml\``;
+    ? `the \`.github/workflows/release.yml\` ${prepared ? "that this release ships" : `on \`${branch}\``} has no \`push\` trigger for \`${branch}\` (it's the legacy tag-triggered workflow, or its branch filter leaves the branch out)`
+    : `${prepared ? "this release" : `\`${branch}\``} has no \`.github/workflows/release.yml\``;
   return [
     `⚠ Merging into \`${branch}\` will NOT auto-publish a release: ${cause}.`,
     "GitHub Actions evaluates the workflow as it exists on the pushed branch, so the merge will run nothing — no tag, no GitHub Release.",
-    ...(workflowPresent ? [`If its branch filter leaves \`${branch}\` out, correct the filter on \`${branch}\`; the steps below do not change it.`] : []),
-    `Bootstrap the maintenance branch once before relying on merge-publish: cut the first release via the tag path (push a \`vX.Y.Z\` tag on a commit that already carries the merge-triggered workflow), or run \`shipit release prepare --bootstrap\` when \`${branch}\` doesn't exist yet. Once the merge-triggered \`release.yml\` is on \`${branch}\`, every future merge auto-publishes.`,
+    ...(workflowPresent ? [`If its branch filter leaves \`${branch}\` out, correct the filter in the workflow that the release brings.`] : []),
+    prepared
+      ? "Add the merge-triggered `release.yml` to this release, then prepare it again: a `--pick` release also picks the commit that adds the workflow, and any other release needs it on its source branch first, then `--from` that branch."
+      : `The release can bring the merge-triggered \`release.yml\` itself: \`--from\` a branch that has it, \`--pick\` the commit that adds it, or \`--bootstrap\` from a default branch that has it when \`${branch}\` doesn't exist yet. \`prepare\` then checks the workflow that the release brings.`,
   ].join(" ");
 }
