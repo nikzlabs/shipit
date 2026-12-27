@@ -901,29 +901,36 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     const reloadProxy = egressProxyEnabled();
 
     if (!reloadResolver && !reloadProxy) return sshChanged;
+    let agentFailure: { error: unknown } | undefined;
     if (agentRunning && sc?.id) {
       // The replacement is destructive and sequential — resolver, then proxy —
       // so from here until it returns the container enforces neither policy
       // whole. A definite record through that window is a confident wrong
       // answer in `services/settings-read.ts`.
       delete sc.egressUserHostsExcluded;
-      await reloadEgressSidecars({
-        docker: this.docker,
-        agentContainerId: sc.id,
-        sessionId,
-        sidecarImage,
-        opsSession: sc.opsSession ?? false,
-        extraHosts: cfg.extraHosts,
-        ...(cfg.base ? { base: cfg.base } : {}),
-        ...(cfg.identityRules ? { identityRules: cfg.identityRules } : {}),
-        baseLabels: this.baseLabels(),
-        reloadResolver,
-        reloadProxy,
-      });
-      // The redirect to the sidecars is installed at creation, so on a container that started open
-      // they seal nothing. Unknown boot containment stays unrecorded too.
-      if (sc.egressContainedAtStart === true) {
-        sc.egressUserHostsExcluded = cfg.userHostsExcluded === true;
+      try {
+        await reloadEgressSidecars({
+          docker: this.docker,
+          agentContainerId: sc.id,
+          sessionId,
+          sidecarImage,
+          opsSession: sc.opsSession ?? false,
+          extraHosts: cfg.extraHosts,
+          ...(cfg.base ? { base: cfg.base } : {}),
+          ...(cfg.identityRules ? { identityRules: cfg.identityRules } : {}),
+          baseLabels: this.baseLabels(),
+          reloadResolver,
+          reloadProxy,
+        });
+        // The redirect to the sidecars is installed at creation, so on a container that started open
+        // they seal nothing. Unknown boot containment stays unrecorded too.
+        if (sc.egressContainedAtStart === true) {
+          sc.egressUserHostsExcluded = cfg.userHostsExcluded === true;
+        }
+      } catch (error) {
+        // The services still need the new policy. Logged here, as their own failure would replace it.
+        console.error(`[egress:${sessionId}] agent allowlist refresh failed:`, error);
+        agentFailure = { error };
       }
     }
     try {
@@ -932,6 +939,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
       console.error(`[egress:${sessionId}] service allowlist refresh failed closed:`, error);
       throw error;
     }
+    if (agentFailure) throw agentFailure.error;
     return agentRunning;
   }
 

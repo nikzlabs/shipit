@@ -427,11 +427,11 @@ async function sweepOrphanedOverlayBases(
     // releases its claim only once its container is visible, so the later sample sees it. The
     // reverse order misses a container that came up between the two readings.
     removed += await withScopeLock(entry, async () => {
+      if (livePluginBaseClaims().includes(entry)) return 0;
       const claims = liveOverlayBaseClaims();
       const guarded = new Set([...seenGenKeys, ...claims]);
       const scopeIsLive =
-        liveScopeHashes.has(entry) || claims.some((k) => k.startsWith(`${entry}/`))
-        || livePluginBaseClaims().includes(entry);
+        liveScopeHashes.has(entry) || claims.some((k) => k.startsWith(`${entry}/`));
 
       const candidates = scopeIsLive
         ? await staleGenerationCandidates(stateDir, scopeDir, entry, guarded)

@@ -6,7 +6,6 @@ import {
   DOCKER_UNREACHABLE_GRACE_MS,
   DOCKER_UNREACHABLE_MESSAGE,
   COMPOSE_QUERY_TIMEOUT_MS,
-  RESTART_RECHECK_MS,
   monotonicNow,
   type ServicePollerOptions,
   type PollerService,
@@ -971,26 +970,19 @@ describe("ServicePoller — no cadence, one follow-up per pending condition (doc
     expect(onExitedWithError).toHaveBeenCalledWith("web", 137, false, expect.anything());
   });
 
-  it("does not make up an exit code when the inspect fails, and looks again later", async () => {
-    vi.useFakeTimers();
-    const svc: PollerService = { name: "job", preview: "manual", status: "running" };
+  it("leaves a service that ended well alone when a later inspect fails", async () => {
+    const svc: PollerService = { name: "job", preview: "manual", status: "stopped" };
     const onExitedWithError = vi.fn();
-    const inspectContainer = vi.fn()
-      .mockRejectedValueOnce(new Error("docker inspect failed"))
-      .mockResolvedValue({ oomKilled: false, exitCode: 0, networks: {} });
     const { poller, updateServiceStatus } = listingPoller(
       svc,
       () => [{ ref: "c1", service: "job", state: "exited", oneOff: false, networks: {} }],
-      { onExitedWithError, inspectContainer },
+      { onExitedWithError, inspectContainer: async () => { throw new Error("docker inspect failed"); } },
     );
 
     await poller.pollOnce();
-    expect(updateServiceStatus).not.toHaveBeenCalled();
 
-    await vi.advanceTimersByTimeAsync(RESTART_RECHECK_MS);
     expect(onExitedWithError).not.toHaveBeenCalled();
-    expect(svc.status).toBe("stopped");
-    expect(vi.getTimerCount()).toBe(0);
+    expect(updateServiceStatus).not.toHaveBeenCalled();
   });
 
   // Without the follow-up, nothing would ever take the second look this rule needs: a container

@@ -374,12 +374,10 @@ export class ServicePoller {
         const info = resolved.details.get(container.ref);
         const { ref, restarts } = container;
         const failure = container.failure ?? info?.failure;
-        // The inspect failed, so whether the service ended well is not known yet.
-        if (container.exitCode === undefined && !info && failure === undefined && ref) {
-          this.requestFollowUp(RESTART_RECHECK_MS);
-          continue;
-        }
-        const exitCode = container.exitCode ?? info?.exitCode ?? 1;
+        const known = container.exitCode ?? info?.exitCode;
+        // The inspect gave no code: an exit that is already settled stays as its event told it.
+        if (known === undefined && failure === undefined && (prev === "stopped" || prev === "error")) continue;
+        const exitCode = known ?? 1;
         this.applyExit(name, exitCode, info?.oomKilled, { ref, restarts, failure });
       } else if (state === "restarting") {
         // A Stop between two runs makes no event, so a listing from before it can still say this.

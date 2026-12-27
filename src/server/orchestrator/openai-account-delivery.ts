@@ -21,6 +21,7 @@ interface Binding {
   dataHome: string;
 }
 interface SourceWatch {
+  directory: string;
   watcher: fs.FSWatcher;
   bindings: Map<string, Binding>;
 }
@@ -118,6 +119,14 @@ export function provisionOpenCodeAccount(
 
 function watchBinding(sourceRoot: string, binding: Binding): void {
   const previous = sources.get(sourceRoot);
+  // A directory deleted and made again sends no more events to a watch of the old one.
+  const { ino, birthtimeNs } = fs.statSync(path.join(sourceRoot, ".codex"), { bigint: true });
+  const directory = `${ino}:${birthtimeNs}`;
+  if (previous?.directory === directory) {
+    previous.bindings.set(binding.dataHome, binding);
+    return;
+  }
+  previous?.watcher.close();
   const bindings = previous?.bindings ?? new Map<string, Binding>();
   const update = (): void => {
     for (const [dest, entry] of bindings) {
@@ -137,7 +146,6 @@ function watchBinding(sourceRoot: string, binding: Binding): void {
       sources.delete(sourceRoot);
     }
   };
-  // Watch anew for each binding: a directory deleted and made again sends no more events to the old watch.
   const watcher = fs.watch(path.join(sourceRoot, ".codex"), { persistent: false }, update);
   watcher.on("error", () => {
     for (const entry of bindings.values()) {
@@ -147,10 +155,9 @@ function watchBinding(sourceRoot: string, binding: Binding): void {
     watcher.close();
     sources.delete(sourceRoot);
   });
-  previous?.watcher.close();
-  sources.set(sourceRoot, { watcher, bindings });
+  sources.set(sourceRoot, { directory, watcher, bindings });
   bindings.set(binding.dataHome, binding);
-  // Events the old watch had not delivered yet are lost with it.
+  // The other consumers lost their token with the old directory.
   if (previous) update();
 }
 

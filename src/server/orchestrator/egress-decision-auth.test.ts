@@ -100,6 +100,20 @@ describe("egress decision tokens", () => {
     expect(recover).toHaveBeenCalledTimes(2);
   });
 
+  it("starts a new recovery after the interval when the one before never answered", async () => {
+    vi.useFakeTimers();
+    const survivor = mintEgressDecisionToken("sess-a");
+    clearEgressDecisionTokens("sess-a");
+    const recover = vi.fn<() => Promise<string[]>>()
+      .mockReturnValueOnce(new Promise(() => { /* never settles */ }))
+      .mockResolvedValue([survivor]);
+    setEgressDecisionTokenRecovery(recover);
+
+    void verifyEgressDecisionToken("sess-a", survivor);
+    vi.advanceTimersByTime(5_001);
+    expect(await verifyEgressDecisionToken("sess-a", survivor)).toBe(true);
+  });
+
   it("treats a failing recovery as a denial, not an error", async () => {
     setEgressDecisionTokenRecovery(async () => {
       throw new Error("docker is unavailable");

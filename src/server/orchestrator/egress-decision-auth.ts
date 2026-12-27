@@ -63,15 +63,15 @@ export async function verifyEgressDecisionToken(
   if (matches(sessionId, presented)) return true;
   if (!recover) return false;
 
-  // Bound Docker inspections triggered by container-supplied tokens: one at a time, then an interval.
+  // Bound Docker inspections triggered by container-supplied tokens. A query within the interval shares the one that runs.
   let recovery = recoveries.get(sessionId);
-  if (!recovery) {
-    const now = Date.now();
-    if (now - (lastRecoveryAt.get(sessionId) ?? 0) < RECOVERY_INTERVAL_MS) return false;
+  const now = Date.now();
+  if (now - (lastRecoveryAt.get(sessionId) ?? 0) >= RECOVERY_INTERVAL_MS) {
     lastRecoveryAt.set(sessionId, now);
     recovery = recoverTokens(sessionId, recover);
     recoveries.set(sessionId, recovery);
   }
+  if (!recovery) return false;
   await recovery;
   if (recoveries.get(sessionId) === recovery) recoveries.delete(sessionId);
   return matches(sessionId, presented);
