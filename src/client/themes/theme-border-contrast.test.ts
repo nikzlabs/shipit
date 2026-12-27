@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { contrastRatio, parseHex } from "../contrast.testing.js";
 
 /**
  * `--color-border-primary` is the panel divider, so it must be visible against both surfaces it
@@ -22,19 +23,6 @@ const MIN_CONTRAST = 1.25;
  * about 1.10).
  */
 const MIN_TOKEN_SEPARATION = 1.1;
-
-function relativeLuminance(hex: string): number {
-  const channels = [1, 3, 5].map((i) => {
-    const v = parseInt(hex.slice(i, i + 2), 16) / 255;
-    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
-  }) as [number, number, number];
-  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
-}
-
-function contrastRatio(a: string, b: string): number {
-  const [l1, l2] = [relativeLuminance(a), relativeLuminance(b)];
-  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
-}
 
 /**
  * Comments are stripped and the LAST declaration wins, which is what the cascade
@@ -69,8 +57,8 @@ describe("theme border contrast", () => {
     expect(bgPrimary, `${file} declares --color-bg-primary`).toBeDefined();
     expect(bgSecondary, `${file} declares --color-bg-secondary`).toBeDefined();
 
-    const againstPrimary = contrastRatio(border!, bgPrimary!);
-    const againstSecondary = contrastRatio(border!, bgSecondary!);
+    const againstPrimary = contrastRatio(parseHex(border!), parseHex(bgPrimary!));
+    const againstSecondary = contrastRatio(parseHex(border!), parseHex(bgSecondary!));
 
     expect(
       againstPrimary,
@@ -90,7 +78,7 @@ describe("theme border contrast", () => {
 
     expect(input, `${file} declares --color-border-secondary`).toBeDefined();
     expect(
-      contrastRatio(divider!, input!),
+      contrastRatio(parseHex(divider!), parseHex(input!)),
       `${file}: border-primary -> border-secondary hover transition must stay visible`,
     ).toBeGreaterThanOrEqual(MIN_TOKEN_SEPARATION);
   });

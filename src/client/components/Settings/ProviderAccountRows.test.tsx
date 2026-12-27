@@ -468,8 +468,6 @@ describe("the authorization-code challenge", () => {
  * are both, because ShipIt reads their challenge off the CLI's own output.
  */
 describe("which harnesses hold the output panel open before the first line", () => {
-  afterEach(cleanup);
-
   function renderEmpty(provider: "claude" | "codex" | "opencode" | "grok" | "antigravity") {
     return render(<AuthCliOutput provider={provider} accountId="acct-x" evenWhenEmpty />);
   }

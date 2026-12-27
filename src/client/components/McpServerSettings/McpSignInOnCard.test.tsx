@@ -25,6 +25,13 @@ const created = (over: Partial<CardData> = {}): CardData => ({
   ...over,
 });
 
+const signInResponse = (
+  { pasteBack, loginHost = "login.example.net", scopes = [] }: { pasteBack?: boolean; loginHost?: string; scopes?: string[] },
+): Response => new Response(JSON.stringify({
+  authorizeUrl: AUTHORIZE, source: "server_tunes", pasteBack,
+  prompt: { serverHost: "mcp.example.com", loginHost, tokenHost: loginHost, scopes },
+}));
+
 class FakeChannel {
   static open: FakeChannel[] = [];
   onmessage: ((ev: { data: unknown }) => void) | null = null;
@@ -58,10 +65,7 @@ describe("sign-in on an applied MCP server card (docs/299-agent-settings-access 
     vi.stubGlobal("BroadcastChannel", FakeChannel);
     vi.stubGlobal("open", vi.fn(() => popup));
     listAnswer = () => Promise.resolve(new Response(JSON.stringify({ servers, signIns })));
-    signInAnswer = () => new Response(JSON.stringify({
-      authorizeUrl: AUTHORIZE, source: "server_tunes",
-      prompt: { serverHost: "mcp.example.com", loginHost: "login.example.net", tokenHost: "login.example.net", scopes: ["library:read"] },
-    }));
+    signInAnswer = () => signInResponse({ scopes: ["library:read"] });
     vi.stubGlobal("fetch", (input: string, init?: RequestInit) => {
       const call = `${init?.method ?? "GET"} ${input}`;
       calls.push(call);
@@ -96,10 +100,7 @@ describe("sign-in on an applied MCP server card (docs/299-agent-settings-access 
   });
 
   it("finishes from a pasted address when the server refuses ShipIt's address (docs/344-mcp-server-sign-in req 10)", async () => {
-    signInAnswer = () => new Response(JSON.stringify({
-      authorizeUrl: AUTHORIZE, source: "server_tunes", pasteBack: true,
-      prompt: { serverHost: "mcp.example.com", loginHost: "login.example.net", tokenHost: "login.example.net", scopes: [] },
-    }));
+    signInAnswer = () => signInResponse({ pasteBack: true });
     const LANDED = "http://127.0.0.1/api/mcp-servers/oauth/callback?code=c&state=s";
     finishAnswer = (body) => (JSON.parse(body) as { address: string }).address === LANDED
       ? new Response(JSON.stringify({ ok: true, message: "Connected to tunes." }))
@@ -127,10 +128,7 @@ describe("sign-in on an applied MCP server card (docs/299-agent-settings-access 
   });
 
   it("ends the paste step when the sign-in lands another way, such as a forwarded port", async () => {
-    signInAnswer = () => new Response(JSON.stringify({
-      authorizeUrl: AUTHORIZE, source: "server_tunes", pasteBack: true,
-      prompt: { serverHost: "a", loginHost: "b", tokenHost: "b", scopes: [] },
-    }));
+    signInAnswer = () => signInResponse({ pasteBack: true, loginHost: "b" });
     signIns = { tunes: { connected: true, needsReconnect: true, issuer: "https://login.example.net" } };
     render(<SettingsProposalCard card={created({ target: { key: "mcp.servers[].enabled", item: "tunes" }, operation: "set" })} />);
     fireEvent.click(await screen.findByRole("button", { name: "Reconnect tunes" }));
@@ -148,10 +146,7 @@ describe("sign-in on an applied MCP server card (docs/299-agent-settings-access 
   });
 
   it("shows Signed in after a paste even when the list cannot be read again", async () => {
-    signInAnswer = () => new Response(JSON.stringify({
-      authorizeUrl: AUTHORIZE, source: "server_tunes", pasteBack: true,
-      prompt: { serverHost: "a", loginHost: "b", tokenHost: "b", scopes: [] },
-    }));
+    signInAnswer = () => signInResponse({ pasteBack: true, loginHost: "b" });
     finishAnswer = () => new Response(JSON.stringify({
       ok: true, message: "Connected to tunes.",
       signIn: { connected: true, needsReconnect: false, issuer: "https://login.example.net" },
@@ -173,10 +168,7 @@ describe("sign-in on an applied MCP server card (docs/299-agent-settings-access 
     fireEvent.click(await screen.findByRole("button", { name: "Connect tunes" }));
     expect((await screen.findByRole("alert")).textContent).toBe("did not ask for OAuth");
 
-    signInAnswer = () => new Response(JSON.stringify({
-      authorizeUrl: AUTHORIZE, source: "server_tunes",
-      prompt: { serverHost: "a", loginHost: "b", tokenHost: "b", scopes: [] },
-    }));
+    signInAnswer = () => signInResponse({ loginHost: "b" });
     fireEvent.click(screen.getByRole("button", { name: "Try again: sign in to tunes" }));
     expect(await screen.findByRole("button", { name: "Continue to b" })).toBeInTheDocument();
   });

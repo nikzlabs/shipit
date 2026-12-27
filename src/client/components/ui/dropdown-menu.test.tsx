@@ -1,5 +1,5 @@
 import { describe, expect, it, afterEach, vi } from "vitest";
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import {
   DropdownMenu,
@@ -28,12 +28,12 @@ function RerenderingMenu({ onSelect }: { onSelect: () => void }) {
 afterEach(() => cleanup());
 
 describe("DropdownMenuContent overflow contract", () => {
-  function renderOpenMenu() {
+  function renderOpenMenu(onSelect?: ComponentProps<typeof DropdownMenuItem>["onSelect"]) {
     render(
       <DropdownMenu defaultOpen>
         <DropdownMenuTrigger>open</DropdownMenuTrigger>
         <DropdownMenuContent>
-          <DropdownMenuItem>one</DropdownMenuItem>
+          <DropdownMenuItem onSelect={onSelect}>one</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>,
     );
@@ -54,14 +54,7 @@ describe("DropdownMenuContent overflow contract", () => {
   it("ignores the click of the gesture that opened it, but not a real one", () => {
 
     const onSelect = vi.fn();
-    render(
-      <DropdownMenu defaultOpen>
-        <DropdownMenuTrigger>open</DropdownMenuTrigger>
-        <DropdownMenuContent>
-          <DropdownMenuItem onSelect={onSelect}>one</DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>,
-    );
+    renderOpenMenu(onSelect);
     const item = screen.getByText("one");
 
     fireEvent.click(item, { detail: 1 });
@@ -87,14 +80,7 @@ describe("DropdownMenuContent overflow contract", () => {
 
   it("clears the permission when the next pointerdown begins outside the menu", () => {
     const onSelect = vi.fn();
-    render(
-      <DropdownMenu defaultOpen>
-        <DropdownMenuTrigger>open</DropdownMenuTrigger>
-        <DropdownMenuContent>
-          <DropdownMenuItem onSelect={onSelect}>one</DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>,
-    );
+    renderOpenMenu(onSelect);
     const item = screen.getByText("one");
 
     fireEvent.pointerDown(item, { pointerType: "touch" });
@@ -109,14 +95,7 @@ describe("DropdownMenuContent overflow contract", () => {
     // Radix keeps the content node through the close animation, so the flag cannot rely on a
     // remount to reset.
     const onSelect = vi.fn();
-    render(
-      <DropdownMenu defaultOpen>
-        <DropdownMenuTrigger>open</DropdownMenuTrigger>
-        <DropdownMenuContent>
-          <DropdownMenuItem onSelect={(e) => { e.preventDefault(); onSelect(); }}>one</DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>,
-    );
+    renderOpenMenu((e) => { e.preventDefault(); onSelect(); });
     const item = screen.getByText("one");
 
     fireEvent.pointerDown(item, { pointerType: "touch" });
@@ -130,14 +109,7 @@ describe("DropdownMenuContent overflow contract", () => {
   it("leaves keyboard selection alone", () => {
 
     const onSelect = vi.fn();
-    render(
-      <DropdownMenu defaultOpen>
-        <DropdownMenuTrigger>open</DropdownMenuTrigger>
-        <DropdownMenuContent>
-          <DropdownMenuItem onSelect={onSelect}>one</DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>,
-    );
+    renderOpenMenu(onSelect);
     fireEvent.keyDown(screen.getByText("one"), { key: "Enter" });
     expect(onSelect).toHaveBeenCalledTimes(1);
   });

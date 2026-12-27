@@ -72,6 +72,17 @@ function useConnectionStack(sessionId: string) {
   return ws;
 }
 
+/** Opens session A's socket and waits for its history request, which stays unanswered. */
+async function openSessionA() {
+  useSessionStore.getState().setSessionId("A");
+  const hook = renderHook(({ id }: { id: string }) => useConnectionStack(id), {
+    initialProps: { id: "A" },
+  });
+  await act(async () => { FakeWebSocket.instances[0].simulateOpen(); });
+  await waitFor(() => expect(historyResolvers).toHaveLength(1));
+  return hook;
+}
+
 function historyPayload(texts: string[]) {
   return {
     messages: texts.map((text) => ({ role: "assistant", text, inProgress: true })),
@@ -129,14 +140,7 @@ afterEach(() => {
 
 describe("transcript hydration across session switches and reconnects", () => {
   it("keeps the incoming session's attach snapshot instead of its stale history baseline", async () => {
-    useSessionStore.getState().setSessionId("A");
-    const { result, rerender } = renderHook(
-      ({ id }: { id: string }) => useConnectionStack(id),
-      { initialProps: { id: "A" } },
-    );
-
-    await act(async () => { FakeWebSocket.instances[0].simulateOpen(); });
-    await waitFor(() => expect(historyResolvers).toHaveLength(1));
+    const { result, rerender } = await openSessionA();
 
     await act(async () => { result.current.reconnect(); });
     expect(result.current.status).toBe("connecting");
@@ -174,13 +178,7 @@ describe("transcript hydration across session switches and reconnects", () => {
   // restores the running turn's tail.
   it("restores the running turn's tail after a reconnect whose history load answered 304", async () => {
     historyEtag = '"v1"';
-    useSessionStore.getState().setSessionId("A");
-    const { result } = renderHook(({ id }: { id: string }) => useConnectionStack(id), {
-      initialProps: { id: "A" },
-    });
-
-    await act(async () => { FakeWebSocket.instances[0].simulateOpen(); });
-    await waitFor(() => expect(historyResolvers).toHaveLength(1));
+    const { result } = await openSessionA();
     await act(async () => { historyResolvers[0](historyPayload(["persisted"])); });
     expect(useSessionStore.getState().messages.map((m) => m.text)).toEqual(["persisted"]);
 
@@ -228,13 +226,7 @@ describe("transcript hydration across session switches and reconnects", () => {
   // Hydration must key on the flag itself, or a flag lowered without moving the socket leaves
   // live events queued.
   it("re-issues the history load whenever the baseline is lowered without moving the socket", async () => {
-    useSessionStore.getState().setSessionId("A");
-    renderHook(({ id }: { id: string }) => useConnectionStack(id), {
-      initialProps: { id: "A" },
-    });
-
-    await act(async () => { FakeWebSocket.instances[0].simulateOpen(); });
-    await waitFor(() => expect(historyResolvers).toHaveLength(1));
+    await openSessionA();
     await act(async () => { historyResolvers[0](historyPayload(["A baseline"])); });
     expect(useSessionStore.getState().historyLoaded).toBe(true);
 
@@ -249,13 +241,7 @@ describe("transcript hydration across session switches and reconnects", () => {
   // planning#467: the session id does not change, so no socket is built and no attach comes to
   // repair a cleared transcript.
   it("keeps the running turn's unpersisted tail when the session already on screen is resumed", async () => {
-    useSessionStore.getState().setSessionId("A");
-    renderHook(({ id }: { id: string }) => useConnectionStack(id), {
-      initialProps: { id: "A" },
-    });
-
-    await act(async () => { FakeWebSocket.instances[0].simulateOpen(); });
-    await waitFor(() => expect(historyResolvers).toHaveLength(1));
+    await openSessionA();
     await act(async () => { historyResolvers[0](historyPayload(["persisted"])); });
 
     act(() => {
@@ -274,13 +260,7 @@ describe("transcript hydration across session switches and reconnects", () => {
   // The transcript already has its baseline, so the reconnect must not load again underneath
   // the coming snapshot.
   it("keeps the attach snapshot when a reconnect's old history response landed first", async () => {
-    useSessionStore.getState().setSessionId("A");
-    const { result } = renderHook(({ id }: { id: string }) => useConnectionStack(id), {
-      initialProps: { id: "A" },
-    });
-
-    await act(async () => { FakeWebSocket.instances[0].simulateOpen(); });
-    await waitFor(() => expect(historyResolvers).toHaveLength(1));
+    const { result } = await openSessionA();
 
     await act(async () => { result.current.reconnect(); });
     expect(result.current.status).toBe("connecting");
@@ -307,13 +287,7 @@ describe("transcript hydration across session switches and reconnects", () => {
 
   it("re-arms hydration when the baseline drops after the flag flips but before the load settles", async () => {
     deferPreviewStatus = true;
-    useSessionStore.getState().setSessionId("A");
-    renderHook(({ id }: { id: string }) => useConnectionStack(id), {
-      initialProps: { id: "A" },
-    });
-
-    await act(async () => { FakeWebSocket.instances[0].simulateOpen(); });
-    await waitFor(() => expect(historyResolvers).toHaveLength(1));
+    await openSessionA();
 
     await act(async () => { historyResolvers[0](historyPayload(["A baseline"])); });
     expect(useSessionStore.getState().historyLoaded).toBe(true);
@@ -337,13 +311,7 @@ describe("transcript hydration across session switches and reconnects", () => {
    * message on the wire.
    */
   it("flushes a stashed message on an open that needs no history load", async () => {
-    useSessionStore.getState().setSessionId("A");
-    const { result } = renderHook(({ id }: { id: string }) => useConnectionStack(id), {
-      initialProps: { id: "A" },
-    });
-
-    await act(async () => { FakeWebSocket.instances[0].simulateOpen(); });
-    await waitFor(() => expect(historyResolvers).toHaveLength(1));
+    const { result } = await openSessionA();
     await act(async () => { result.current.reconnect(); });
 
     await act(async () => { historyResolvers[0](historyPayload(["baseline"])); });
@@ -362,13 +330,7 @@ describe("transcript hydration across session switches and reconnects", () => {
   // The render that changes the URL still carries the outgoing socket's "open", which must not
   // start a second load.
   it("issues exactly one history load for an ordinary switch from an open socket", async () => {
-    useSessionStore.getState().setSessionId("A");
-    const { rerender } = renderHook(({ id }: { id: string }) => useConnectionStack(id), {
-      initialProps: { id: "A" },
-    });
-
-    await act(async () => { FakeWebSocket.instances[0].simulateOpen(); });
-    await waitFor(() => expect(historyResolvers).toHaveLength(1));
+    const { rerender } = await openSessionA();
     await act(async () => { historyResolvers[0](historyPayload(["A baseline"])); });
 
     await act(async () => {

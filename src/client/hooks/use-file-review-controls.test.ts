@@ -35,6 +35,26 @@ afterEach(() => {
   useUiStore.getState().setActiveAgentId("claude");
 });
 
+function seedDraft() {
+  act(() => {
+    useFileReviewStore.setState({
+      draftByKey: {
+        "sess_1::docs/x.md": {
+          id: "d1",
+          sessionId: "sess_1",
+          filePath: "docs/x.md",
+          status: "draft",
+          comments: [{
+            id: "c1", kind: "selection", quotedText: "q", contextBefore: "", contextAfter: "",
+            text: "note",
+          }],
+          createdAt: "", updatedAt: "",
+        } as unknown as FileReview,
+      },
+    });
+  });
+}
+
 describe("useFileReviewControls — reviewable gate", () => {
   it("is true for a workspace-relative markdown file", () => {
     const { result } = renderHook(() =>
@@ -112,26 +132,6 @@ describe("useFileReviewControls — canSend", () => {
       useFileReviewControls({ filePath: "docs/x.md", kind: "markdown", content: "# x", onSendComments }),
     );
 
-    const seedDraft = () => {
-      act(() => {
-        useFileReviewStore.setState({
-          draftByKey: {
-            "sess_1::docs/x.md": {
-              id: "d1",
-              sessionId: "sess_1",
-              filePath: "docs/x.md",
-              status: "draft",
-              comments: [{
-                id: "c1", kind: "selection", quotedText: "q", contextBefore: "", contextAfter: "",
-                text: "note",
-              }],
-              createdAt: "", updatedAt: "",
-            } as unknown as FileReview,
-          },
-        });
-      });
-    };
-
     seedDraft();
     expect(result.current.canSend).toBe(true);
 
@@ -168,26 +168,6 @@ describe("useFileReviewControls — canSend", () => {
 });
 
 describe("useFileReviewControls — send dialog", () => {
-  const seedDraft = () => {
-    act(() => {
-      useFileReviewStore.setState({
-        draftByKey: {
-          "sess_1::docs/x.md": {
-            id: "d1",
-            sessionId: "sess_1",
-            filePath: "docs/x.md",
-            status: "draft",
-            comments: [{
-              id: "c1", kind: "selection", quotedText: "q", contextBefore: "", contextAfter: "",
-              text: "note",
-            }],
-            createdAt: "", updatedAt: "",
-          } as unknown as FileReview,
-        },
-      });
-    });
-  };
-
   it("opens the dialog instead of sending", () => {
     const onSendComments = vi.fn();
     const { result } = renderHook(() =>

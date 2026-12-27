@@ -25,6 +25,34 @@ describe("useMessageHandler", () => {
     useSettingsStore.setState({ permissionMode: "auto", permissionModeBySession: {} });
   });
 
+  /** Delivers each message as the socket would, while the history load is still in flight. */
+  function renderDuringHistoryLoad() {
+    const queued: MessageEvent[] = [];
+    const { rerender } = renderHook(
+      ({ last }: { last: MessageEvent | null }) =>
+        useMessageHandler({ lastMessage: last, drainMessages: () => queued.splice(0), terminalRef: { current: null } }),
+      { initialProps: { last: null as MessageEvent | null } },
+    );
+    return (msg: WsServerMessage) => {
+      act(() => {
+        queued.push(messageEvent(msg));
+        rerender({ last: queued[queued.length - 1] });
+      });
+    };
+  }
+
+  const proposal = (phase: NonNullable<ChatMessage["settingsProposal"]>["phase"]) => ({
+    cardId: "set-a",
+    target: { key: "roles[].harness", item: "AstraOpenCode" },
+    label: "Harness",
+    description: "d",
+    path: "Settings › Roles",
+    from: "claude",
+    to: "opencode2",
+    phase,
+    createdAt: "t",
+  });
+
   it("applies a starting turn's model_info after the history load seeds the dial", async () => {
     const event: WsServerMessage = { type: "model_info", sessionId: "session-1", model: "gpt-6.3-astra", contextWindowTokens: 272_000 };
     const queued = [messageEvent(event)];
@@ -56,16 +84,8 @@ describe("useMessageHandler", () => {
         content: [{ type: "text", text: "streamed while reconnecting" }],
       },
     };
-    const queued = [messageEvent(event)];
-    const drainMessages = vi.fn(() => queued.splice(0));
 
-    renderHook(() =>
-      useMessageHandler({
-        lastMessage: messageEvent(event),
-        drainMessages,
-        terminalRef: { current: null },
-      })
-    );
+    renderDuringHistoryLoad()(event);
 
     expect(useSessionStore.getState().messages).toEqual([]);
 
@@ -91,15 +111,8 @@ describe("useMessageHandler", () => {
       spawnId: "spawn-1",
       subAgentId: "codex",
     };
-    const queued = [messageEvent(event)];
 
-    renderHook(() =>
-      useMessageHandler({
-        lastMessage: messageEvent(event),
-        drainMessages: vi.fn(() => queued.splice(0)),
-        terminalRef: { current: null },
-      })
-    );
+    renderDuringHistoryLoad()(event);
 
     expect(useSessionStore.getState().subAgentSpawns).toEqual({});
 
@@ -121,16 +134,8 @@ describe("useMessageHandler", () => {
       text: "sent from my phone",
       clientRequestId: "req-phone",
     };
-    const queued = [messageEvent(event)];
-    const drainMessages = vi.fn(() => queued.splice(0));
 
-    renderHook(() =>
-      useMessageHandler({
-        lastMessage: messageEvent(event),
-        drainMessages,
-        terminalRef: { current: null },
-      })
-    );
+    renderDuringHistoryLoad()(event);
 
     expect(useSessionStore.getState().messages).toEqual([]);
 
@@ -153,15 +158,8 @@ describe("useMessageHandler", () => {
     const event: WsServerMessage = {
       type: "message_steered", sessionId: "session-1", clientRequestId: "r1", text: "look", images,
     };
-    const queued = [messageEvent(event)];
 
-    renderHook(() =>
-      useMessageHandler({
-        lastMessage: messageEvent(event),
-        drainMessages: vi.fn(() => queued.splice(0)),
-        terminalRef: { current: null },
-      })
-    );
+    renderDuringHistoryLoad()(event);
 
     act(() => {
       useSessionStore.getState().setMessages([{ role: "user", text: "earlier turn" }]);
@@ -184,16 +182,8 @@ describe("useMessageHandler", () => {
       text: "sent from my phone",
       clientRequestId: "req-phone",
     };
-    const queued = [messageEvent(event)];
-    const drainMessages = vi.fn(() => queued.splice(0));
 
-    renderHook(() =>
-      useMessageHandler({
-        lastMessage: messageEvent(event),
-        drainMessages,
-        terminalRef: { current: null },
-      })
-    );
+    renderDuringHistoryLoad()(event);
 
     act(() => {
       useSessionStore.getState().setMessages([
@@ -232,27 +222,13 @@ describe("useMessageHandler", () => {
       sessionId: "session-2",
       messages: [{ role: "assistant", text: "live tail" }],
     } as WsServerMessage;
-    const queued: MessageEvent[] = [];
-    const drainMessages = vi.fn(() => queued.splice(0));
-
-    const { rerender } = renderHook(
-      ({ last }: { last: MessageEvent | null }) =>
-        useMessageHandler({
-          lastMessage: last,
-          drainMessages,
-          terminalRef: { current: null },
-        }),
-      { initialProps: { last: null as MessageEvent | null } },
-    );
+    const deliver = renderDuringHistoryLoad();
 
     act(() => {
       resumeSessionInternal("session-2");
     });
 
-    act(() => {
-      queued.push(messageEvent(snapshot));
-      rerender({ last: queued[0] });
-    });
+    deliver(snapshot);
     expect(useSessionStore.getState().messages).toEqual([]);
 
     act(() => {
@@ -297,19 +273,7 @@ describe("useMessageHandler", () => {
       text: "",
       toolUse: [{ type: "tool_use" as const, id: "bash-1", name: "Bash", input: { command: "shipit settings propose …" } }],
     };
-    const queued: MessageEvent[] = [];
-    const drainMessages = vi.fn(() => queued.splice(0));
-    const { rerender } = renderHook(
-      ({ last }: { last: MessageEvent | null }) =>
-        useMessageHandler({ lastMessage: last, drainMessages, terminalRef: { current: null } }),
-      { initialProps: { last: null as MessageEvent | null } },
-    );
-    const deliver = (msg: WsServerMessage) => {
-      act(() => {
-        queued.push(messageEvent(msg));
-        rerender({ last: queued[queued.length - 1] });
-      });
-    };
+    const deliver = renderDuringHistoryLoad();
 
     useSessionStore.getState().setMessages([{ role: "user", text: "switch both roles" }]);
     deliver({ type: "turn_snapshot", sessionId: "session-1", messages: [bash] } as WsServerMessage);
@@ -365,22 +329,6 @@ describe("useMessageHandler", () => {
       ]);
     });
   });
-
-  /** Delivers each message as the socket would, while the history load is still in flight. */
-  function renderDuringHistoryLoad() {
-    const queued: MessageEvent[] = [];
-    const { rerender } = renderHook(
-      ({ last }: { last: MessageEvent | null }) =>
-        useMessageHandler({ lastMessage: last, drainMessages: () => queued.splice(0), terminalRef: { current: null } }),
-      { initialProps: { last: null as MessageEvent | null } },
-    );
-    return (msg: WsServerMessage) => {
-      act(() => {
-        queued.push(messageEvent(msg));
-        rerender({ last: queued[queued.length - 1] });
-      });
-    };
-  }
 
   it("plays a voice note that arrives during the history load once, though the load already holds it", async () => {
     __resetVoiceNotesStateForTest();
@@ -459,20 +407,9 @@ describe("useMessageHandler", () => {
   });
 
   it("applies an update that follows its card during the history load, after the card", async () => {
-    const card = {
-      cardId: "set-a",
-      target: { key: "roles[].harness", item: "AstraOpenCode" },
-      label: "Harness",
-      description: "d",
-      path: "Settings › Roles",
-      from: "claude",
-      to: "opencode2",
-      phase: "pending" as const,
-      createdAt: "t",
-    };
     const deliver = renderDuringHistoryLoad();
-    deliver({ type: "settings_proposal_card", sessionId: "session-1", card });
-    deliver({ type: "settings_proposal_update", sessionId: "session-1", cardId: "set-a", card: { ...card, phase: "dismissed" } });
+    deliver({ type: "settings_proposal_card", sessionId: "session-1", card: proposal("pending") });
+    deliver({ type: "settings_proposal_update", sessionId: "session-1", cardId: "set-a", card: proposal("dismissed") });
 
     act(() => {
       useSessionStore.getState().setMessages([]);
@@ -484,17 +421,6 @@ describe("useMessageHandler", () => {
     });
   });
 
-  const proposal = (phase: NonNullable<ChatMessage["settingsProposal"]>["phase"]) => ({
-    cardId: "set-a",
-    target: { key: "roles[].harness", item: "AstraOpenCode" },
-    label: "Harness",
-    description: "d",
-    path: "Settings › Roles",
-    from: "claude",
-    to: "opencode2",
-    phase,
-    createdAt: "t",
-  });
   const update = (phase: NonNullable<ChatMessage["settingsProposal"]>["phase"]): WsServerMessage => ({
     type: "settings_proposal_update", sessionId: "session-1", cardId: "set-a", card: proposal(phase),
   });

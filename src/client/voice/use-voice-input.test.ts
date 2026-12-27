@@ -60,6 +60,15 @@ function keyEvent(opts: Partial<KeyboardEvent> & { key: string }): KeyboardEvent
   } as KeyboardEvent;
 }
 
+async function recordOnce(result: { current: ReturnType<typeof useVoiceInput> }): Promise<void> {
+  act(() => { result.current.startRecording(); });
+  await flushMicrotasks();
+  expect(result.current.state).toBe("recording");
+  await act(async () => { vi.advanceTimersByTime(300); });
+  act(() => { result.current.stopRecording(); });
+  await flushMicrotasks();
+}
+
 describe("eventMatchesPtt", () => {
   it("matches a held ctrl+shift+space event", () => {
     const e = keyEvent({ key: " ", ctrlKey: true, shiftKey: true });
@@ -178,12 +187,7 @@ describe("useVoiceInput", () => {
     const received: string[] = [];
     act(() => { result.current.onTranscript((t) => received.push(t)); });
 
-    act(() => { result.current.startRecording(); });
-    await flushMicrotasks();
-    expect(result.current.state).toBe("recording");
-    await act(async () => { vi.advanceTimersByTime(300); });
-    act(() => { result.current.stopRecording(); });
-    await flushMicrotasks();
+    await recordOnce(result);
 
     expect(result.current.state).toBe("error");
     expect(result.current.errorMessage).toBe("boom");
@@ -194,11 +198,7 @@ describe("useVoiceInput", () => {
     fetchMock.mockResolvedValue({ ok: false, status: 500, json: () => Promise.reject(new Error("bad json")) });
     const { result } = renderHook(() => useVoiceInput({ enabled: true }));
 
-    act(() => { result.current.startRecording(); });
-    await flushMicrotasks();
-    await act(async () => { vi.advanceTimersByTime(300); });
-    act(() => { result.current.stopRecording(); });
-    await flushMicrotasks();
+    await recordOnce(result);
 
     expect(result.current.state).toBe("error");
     expect(result.current.errorMessage).toBe("Couldn't transcribe — try again");
@@ -211,11 +211,7 @@ describe("useVoiceInput", () => {
     const received: string[] = [];
     act(() => { result.current.onTranscript((t) => received.push(t)); });
 
-    act(() => { result.current.startRecording(); });
-    await flushMicrotasks();
-    await act(async () => { vi.advanceTimersByTime(300); });
-    act(() => { result.current.stopRecording(); });
-    await flushMicrotasks();
+    await recordOnce(result);
 
     expect(result.current.state).toBe("error");
     expect(result.current.canRetryTranscription).toBe(true);
@@ -254,12 +250,7 @@ describe("useVoiceInput", () => {
     const received: string[] = [];
     act(() => { result.current.onTranscript((t) => received.push(t)); });
 
-    act(() => { result.current.startRecording(); });
-    await flushMicrotasks();
-    expect(result.current.state).toBe("recording");
-    await act(async () => { vi.advanceTimersByTime(300); });
-    act(() => { result.current.stopRecording(); });
-    await flushMicrotasks();
+    await recordOnce(result);
 
     expect(result.current.state).toBe("idle");
     expect(result.current.cleanupWarning).toMatch(/cleanup unavailable/i);
@@ -273,11 +264,7 @@ describe("useVoiceInput", () => {
     );
     const { result } = renderHook(() => useVoiceInput({ enabled: true, cleanup: true }));
 
-    act(() => { result.current.startRecording(); });
-    await flushMicrotasks();
-    await act(async () => { vi.advanceTimersByTime(300); });
-    act(() => { result.current.stopRecording(); });
-    await flushMicrotasks();
+    await recordOnce(result);
     expect(result.current.cleanupWarning).toMatch(/cleanup unavailable/i);
 
     act(() => { result.current.dismissCleanupWarning(); });
@@ -294,11 +281,7 @@ describe("useVoiceInput", () => {
       { initialProps: { sessionId: "s1" } },
     );
 
-    act(() => { result.current.startRecording(); });
-    await flushMicrotasks();
-    await act(async () => { vi.advanceTimersByTime(300); });
-    act(() => { result.current.stopRecording(); });
-    await flushMicrotasks();
+    await recordOnce(result);
     expect(result.current.cleanupWarning).toMatch(/cleanup unavailable/i);
 
     act(() => { rerender({ sessionId: "s2" }); });

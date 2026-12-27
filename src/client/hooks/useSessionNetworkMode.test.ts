@@ -24,6 +24,32 @@ function settings(over: Partial<EgressSessionSettings> = {}): EgressSessionSetti
   };
 }
 
+/**
+ * Holds each PUT until the test responds to it, and answers GET with `stored`. A PUT changes
+ * `stored` only with `storeOnPut`; otherwise the test sets it.
+ */
+function stubEgressServer({ storeOnPut = false } = {}) {
+  type Override = EgressSessionSettings["override"];
+  const ok = (override: Override) =>
+    ({ ok: true, status: 200, json: async () => settings({ override }) }) as Response;
+  const server = {
+    stored: null as Override,
+    puts: [] as { override: Override; respond: (answer: Override | 500) => void }[],
+  };
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method !== "PUT") return ok(server.stored);
+    const { override } = JSON.parse(init.body as string) as { override: Override };
+    if (storeOnPut) server.stored = override;
+    return new Promise<Response>((resolve) => {
+      server.puts.push({
+        override,
+        respond: (answer) => { resolve(answer === 500 ? { ok: false, status: 500 } as Response : ok(answer)); },
+      });
+    });
+  }));
+  return server;
+}
+
 afterEach(cleanup);
 
 describe("useSessionNetworkMode (docs/285)", () => {
@@ -34,47 +60,31 @@ describe("useSessionNetworkMode (docs/285)", () => {
 
   it("keeps Send barred while an EARLIER write is still rebuilding", async () => {
 
-    const puts: ((v: Response) => void)[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
-      if (init?.method === "PUT") {
-        return new Promise<Response>((r) => { puts.push(r); });
-      }
-      return { ok: true, status: 200, json: async () => settings() } as Response;
-    }));
+    const server = stubEgressServer();
 
     const { result } = renderHook(() => useSessionNetworkMode("s1"));
     await waitFor(() => expect(result.current.loaded).toBe(true));
 
     act(() => { result.current.setMode("contained"); });
     act(() => { result.current.setMode("open"); });
-    await waitFor(() => expect(puts).toHaveLength(2));
+    await waitFor(() => expect(server.puts).toHaveLength(2));
     expect(result.current.saving).toBe(true);
 
     await act(async () => {
-      puts[1]!({
-        ok: true, status: 200, json: async () => settings({ override: false }),
-      } as Response);
+      server.puts[1].respond(false);
     });
     // …and the barrier must NOT open: the first write is still rebuilding.
     expect(result.current.saving).toBe(true);
 
     await act(async () => {
-      puts[0]!({
-        ok: true, status: 200, json: async () => settings({ override: true }),
-      } as Response);
+      server.puts[0].respond(true);
     });
     await waitFor(() => expect(result.current.saving).toBe(false));
   });
 
   it("reverts a failed write to the SERVER's value, not the last optimistic one", async () => {
     // The two writes must overlap, or the wrong fallback also looks right.
-    const puts: ((v: Response) => void)[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
-      if (init?.method === "PUT") {
-        return new Promise<Response>((r) => { puts.push(r); });
-      }
-      return { ok: true, status: 200, json: async () => settings() } as Response;
-    }));
+    const server = stubEgressServer();
 
     const { result } = renderHook(() => useSessionNetworkMode("s1"));
     await waitFor(() => expect(result.current.loaded).toBe(true));
@@ -83,11 +93,11 @@ describe("useSessionNetworkMode (docs/285)", () => {
     act(() => { result.current.setMode("contained"); });
     act(() => { result.current.setMode("open"); });
     expect(result.current.mode).toBe("open");
-    await waitFor(() => expect(puts).toHaveLength(2));
+    await waitFor(() => expect(server.puts).toHaveLength(2));
 
     await act(async () => {
-      puts[0]?.({ ok: false, status: 500 } as Response);
-      puts[1]?.({ ok: false, status: 500 } as Response);
+      server.puts[0].respond(500);
+      server.puts[1].respond(500);
       await Promise.resolve();
     });
 
@@ -96,39 +106,23 @@ describe("useSessionNetworkMode (docs/285)", () => {
   });
 
   it("does not release Send past a write the server DID accept", async () => {
-    let serverOverride: boolean | null = null;
-    const puts: { resolve: (v: Response) => void; body: boolean | null }[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
-      if (init?.method === "PUT") {
-        const body = JSON.parse((init.body as string) ?? "{}").override as boolean | null;
-        return new Promise<Response>((resolve) => { puts.push({ resolve, body }); });
-      }
-      return {
-        ok: true,
-        status: 200,
-        json: async () => settings({ override: serverOverride }),
-      } as Response;
-    }));
+    const server = stubEgressServer();
 
     const { result } = renderHook(() => useSessionNetworkMode("s1"));
     await waitFor(() => expect(result.current.loaded).toBe(true));
 
     act(() => { result.current.setMode("open"); });
     act(() => { result.current.setMode("contained"); });
-    await waitFor(() => expect(puts).toHaveLength(2));
+    await waitFor(() => expect(server.puts).toHaveLength(2));
 
     await act(async () => {
-      serverOverride = false;
-      puts[0]?.resolve({
-        ok: true,
-        status: 200,
-        json: async () => settings({ override: false }),
-      } as Response);
+      server.stored = false;
+      server.puts[0].respond(false);
       await Promise.resolve();
     });
 
     await act(async () => {
-      puts[1]?.resolve({ ok: false, status: 500 } as Response);
+      server.puts[1].respond(500);
       await Promise.resolve();
     });
 
@@ -169,17 +163,7 @@ describe("useSessionNetworkMode (docs/285)", () => {
 
   it("bars Send while a write is in flight and releases it on success", async () => {
     // GET must reflect what the PUT stored, as the real server does.
-    let stored: boolean | null = null;
-    let releasePut: ((v: Response) => void) | null = null;
-    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
-      if (init?.method === "PUT") {
-        stored = (JSON.parse(init.body as string) as { override: boolean | null }).override;
-        return new Promise<Response>((r) => { releasePut = r; });
-      }
-      return {
-        ok: true, status: 200, json: async () => settings({ override: stored }),
-      } as Response;
-    }));
+    const server = stubEgressServer({ storeOnPut: true });
 
     const { result } = renderHook(() => useSessionNetworkMode("s1"));
     await waitFor(() => expect(result.current.loaded).toBe(true));
@@ -189,11 +173,7 @@ describe("useSessionNetworkMode (docs/285)", () => {
     expect(result.current.saving).toBe(true);
 
     await act(async () => {
-      releasePut?.({
-        ok: true,
-        status: 200,
-        json: async () => settings({ override: true }),
-      } as Response);
+      server.puts[0].respond(true);
       await Promise.resolve();
     });
     await waitFor(() => expect(result.current.saving).toBe(false));
@@ -202,33 +182,23 @@ describe("useSessionNetworkMode (docs/285)", () => {
 
   it("converges on the SERVER's value when responses arrive out of issue order", async () => {
 
-    let stored: boolean | null = null;
-    const puts: { override: boolean | null; resolve: (v: Response) => void }[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
-      if (init?.method === "PUT") {
-        const override = (JSON.parse(init.body as string) as { override: boolean | null }).override;
-        return new Promise<Response>((resolve) => { puts.push({ override, resolve }); });
-      }
-      return {
-        ok: true, status: 200, json: async () => settings({ override: stored }),
-      } as Response;
-    }));
+    const server = stubEgressServer();
 
     const { result } = renderHook(() => useSessionNetworkMode("s1"));
     await waitFor(() => expect(result.current.loaded).toBe(true));
 
     act(() => { result.current.setMode("contained") });                 
     act(() => { result.current.setMode("open") });                       
-    await waitFor(() => expect(puts).toHaveLength(2));
+    await waitFor(() => expect(server.puts).toHaveLength(2));
 
-    stored = puts[1]!.override;
+    server.stored = server.puts[1].override;
     await act(async () => {
-      puts[1]!.resolve({ ok: true, status: 200, json: async () => settings({ override: stored }) } as Response);
+      server.puts[1].respond(server.stored);
       await Promise.resolve();
     });
-    stored = puts[0]!.override;
+    server.stored = server.puts[0].override;
     await act(async () => {
-      puts[0]!.resolve({ ok: true, status: 200, json: async () => settings({ override: stored }) } as Response);
+      server.puts[0].respond(server.stored);
       await Promise.resolve();
     });
 
@@ -245,15 +215,7 @@ describe("useSessionNetworkMode — writes from another surface (docs/285 req 12
   });
 
   it("bars the composer's Send while the Session settings dialog's write is in flight", async () => {
-    let stored: boolean | null = null;
-    let releasePut: ((v: Response) => void) | null = null;
-    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
-      if (init?.method === "PUT") {
-        stored = (JSON.parse(init.body as string) as { override: boolean | null }).override;
-        return new Promise<Response>((r) => { releasePut = r; });
-      }
-      return { ok: true, status: 200, json: async () => settings({ override: stored }) } as Response;
-    }));
+    const server = stubEgressServer({ storeOnPut: true });
 
     // The dialog opens after the composer has loaded, as in the app.
     const composer = renderHook(() => useSessionNetworkMode("s1"));
@@ -265,7 +227,7 @@ describe("useSessionNetworkMode — writes from another surface (docs/285 req 12
     expect(composer.result.current.saving).toBe(true);
 
     await act(async () => {
-      releasePut?.({ ok: true, status: 200, json: async () => settings({ override: true }) } as Response);
+      server.puts[0].respond(true);
       await Promise.resolve();
     });
     await waitFor(() => expect(composer.result.current.saving).toBe(false));
@@ -273,15 +235,7 @@ describe("useSessionNetworkMode — writes from another surface (docs/285 req 12
   });
 
   it("refreshes the composer when the dialog closes before its write lands", async () => {
-    let stored: boolean | null = null;
-    let releasePut: ((v: Response) => void) | null = null;
-    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
-      if (init?.method === "PUT") {
-        stored = (JSON.parse(init.body as string) as { override: boolean | null }).override;
-        return new Promise<Response>((r) => { releasePut = r; });
-      }
-      return { ok: true, status: 200, json: async () => settings({ override: stored }) } as Response;
-    }));
+    const server = stubEgressServer({ storeOnPut: true });
 
     const composer = renderHook(() => useSessionNetworkMode("s1"));
     await waitFor(() => expect(composer.result.current.loaded).toBe(true));
@@ -294,7 +248,7 @@ describe("useSessionNetworkMode — writes from another surface (docs/285 req 12
     dialog.rerender({ id: null });
 
     await act(async () => {
-      releasePut?.({ ok: true, status: 200, json: async () => settings({ override: false }) } as Response);
+      server.puts[0].respond(false);
       await Promise.resolve();
     });
     await waitFor(() => expect(composer.result.current.mode).toBe("open"));
