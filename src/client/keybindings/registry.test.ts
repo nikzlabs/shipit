@@ -74,6 +74,10 @@ describe("eventMatchesChord", () => {
   it("matches a bare named key like Escape", () => {
     expect(eventMatchesChord(kd({ key: "Escape" }), "escape")).toBe(true);
   });
+  it("matches the Space key as it is recorded", () => {
+    const press = kd({ ctrlKey: true, shiftKey: true, key: " " });
+    expect(eventMatchesChord(press, chordFromEvent(press)!)).toBe(true);
+  });
   it("is case-insensitive on the base key", () => {
     expect(eventMatchesChord(kd({ ctrlKey: true, shiftKey: true, key: "O" }), "mod+shift+o")).toBe(true);
   });

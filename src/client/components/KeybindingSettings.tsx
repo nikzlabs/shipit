@@ -5,6 +5,7 @@ import { Button } from "./ui/button.js";
 import { useSettingsStore } from "../stores/settings-store.js";
 import {
   KEYBINDINGS,
+  chordToKeys,
   getKeybindingDef,
   isValidChord,
   normalizeChord,
@@ -108,7 +109,7 @@ export function KeybindingSettings() {
                           size="sm"
                           className="h-7 w-7 p-0"
                           aria-label={`Reset ${def.label} to default`}
-                          title={`Reset to ${getKeybindingDef(def.id).defaultBinding}`}
+                          title={`Reset to ${chordToKeys(getKeybindingDef(def.id).defaultBinding).join("+")}`}
                           onClick={() => {
                             setErrors((e) => {
                               const next = { ...e };

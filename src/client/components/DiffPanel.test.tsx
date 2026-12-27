@@ -96,6 +96,15 @@ describe("DiffPanel", () => {
       expect(screen.getByText("bar.ts")).toBeInTheDocument();
     });
 
+    it("collapses only the clicked one of two folders with the same name", () => {
+      const props = defaultProps();
+      props.diff = makeDiff({ files: ["a/x/1.ts", "a/2.ts", "b/x/3.ts", "b/4.ts"].map((path) => makeFile({ path })) });
+      render(<DiffPanel {...props} />);
+      fireEvent.click(screen.getAllByText("x")[0]!);
+      expect(screen.queryByText("1.ts")).toBeNull();
+      expect(screen.getByText("3.ts")).toBeInTheDocument();
+    });
+
     it("shows status icons for different file statuses", () => {
       const props = defaultProps();
       props.diff = makeDiff({
