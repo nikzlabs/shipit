@@ -66,10 +66,21 @@ function makeHarness(over: {
   git?: GitManager;
   verifyPrState?: () => Promise<void>;
   awaitMergeHandling?: () => Promise<void>;
+  mergeDuring?: "verify" | "handling";
 } = {}): Harness {
-  const session = "session" in over ? over.session : makeSession();
-  const verifyPrState = vi.fn(over.verifyPrState ?? (async () => {}));
-  const awaitMergeHandling = vi.fn(over.awaitMergeHandling ?? (async () => {}));
+  let session = "session" in over ? over.session : makeSession();
+  const mergeAt = (step: "verify" | "handling") => {
+    if (over.mergeDuring !== step) return;
+    session = { ...session!, mergedAt: "2026-08-22 19:32:02", mergedHeadSha: PUSHED_TIP };
+  };
+  const verifyPrState = vi.fn(async () => {
+    mergeAt("verify");
+    await over.verifyPrState?.();
+  });
+  const awaitMergeHandling = vi.fn(async () => {
+    mergeAt("handling");
+    await over.awaitMergeHandling?.();
+  });
   const deps: PreTurnMergeRecheckDeps = {
     getSession: () => session,
     getPrStatus: () => ("prStatus" in over ? over.prStatus ?? null : makePrStatus()),
@@ -85,51 +96,22 @@ const run = (h: Harness, timeoutMs?: number) =>
 
 describe("recheckMergeBeforeTurn — the production race", () => {
   it("discovers a merge the poller has not reached yet, on a clean pushed branch", async () => {
-    let session: SessionInfo | undefined = makeSession();
-    const verifyPrState = vi.fn(async () => {
-      session = { ...session!, mergedAt: "2026-08-22 19:32:02", mergedHeadSha: PUSHED_TIP };
-    });
-    const deps: PreTurnMergeRecheckDeps = {
-      getSession: () => session,
-      getPrStatus: () => makePrStatus(),
-      createGitManager: () => makeGit(),
-      verifyPrState,
-      awaitMergeHandling: vi.fn(async () => {}),
-    };
-
-    await expect(recheckMergeBeforeTurn(deps, "s1", "/ws")).resolves.toBe("merged");
-    expect(verifyPrState).toHaveBeenCalledOnce();
+    const h = makeHarness({ mergeDuring: "verify" });
+    await expect(run(h)).resolves.toBe("merged");
+    expect(h.verifyPrState).toHaveBeenCalledOnce();
   });
 
   it("still probes when the remote-tracking ref is missing rather than merely different", async () => {
-    let session: SessionInfo | undefined = makeSession();
-    const verifyPrState = vi.fn(async () => {
-      session = { ...session!, mergedAt: "2026-08-22 19:32:02", mergedHeadSha: PUSHED_TIP };
+    const h = makeHarness({
+      mergeDuring: "verify",
+      git: makeGit({ getRefHash: vi.fn().mockResolvedValue(null) }),
     });
-    const deps: PreTurnMergeRecheckDeps = {
-      getSession: () => session,
-      getPrStatus: () => makePrStatus(),
-      createGitManager: () => makeGit({ getRefHash: vi.fn().mockResolvedValue(null) }),
-      verifyPrState,
-      awaitMergeHandling: vi.fn(async () => {}),
-    };
-
-    await expect(recheckMergeBeforeTurn(deps, "s1", "/ws")).resolves.toBe("merged");
+    await expect(run(h)).resolves.toBe("merged");
   });
 
   it("waits for the merge bookkeeping, so a probe that lands before `mergedAt` still reports merged", async () => {
-    let session: SessionInfo | undefined = makeSession();
-    const deps: PreTurnMergeRecheckDeps = {
-      getSession: () => session,
-      getPrStatus: () => makePrStatus(),
-      createGitManager: () => makeGit(),
-      verifyPrState: vi.fn(async () => {}),
-      awaitMergeHandling: vi.fn(async () => {
-        session = { ...session!, mergedAt: "2026-08-22 19:32:02", mergedHeadSha: PUSHED_TIP };
-      }),
-    };
-
-    await expect(recheckMergeBeforeTurn(deps, "s1", "/ws")).resolves.toBe("merged");
+    const h = makeHarness({ mergeDuring: "handling" });
+    await expect(run(h)).resolves.toBe("merged");
   });
 
   it("reports not-merged when the pull request is genuinely still open", async () => {
@@ -210,18 +192,10 @@ describe("recheckMergeBeforeTurn — fail-safe", () => {
   });
 
   it("reports `unsettled` when the merge landed but its bookkeeping did not finish", async () => {
-    let session: SessionInfo | undefined = makeSession();
-    const deps: PreTurnMergeRecheckDeps = {
-      getSession: () => session,
-      getPrStatus: () => makePrStatus(),
-      createGitManager: () => makeGit(),
-      verifyPrState: vi.fn(async () => {
-        session = { ...session!, mergedAt: "2026-08-22 19:32:02", mergedHeadSha: PUSHED_TIP };
-      }),
-      awaitMergeHandling: vi.fn(() => new Promise<void>(() => {})),
-    };
-
-    await expect(recheckMergeBeforeTurn(deps, "s1", "/ws", { timeoutMs: 10 }))
-      .resolves.toBe("unsettled");
+    const h = makeHarness({
+      mergeDuring: "verify",
+      awaitMergeHandling: () => new Promise<void>(() => {}),
+    });
+    await expect(run(h, 10)).resolves.toBe("unsettled");
   });
 });

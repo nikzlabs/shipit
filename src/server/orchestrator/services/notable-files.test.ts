@@ -285,14 +285,16 @@ describe("notableFilesForBranch — derive from the merge-base diff", () => {
     });
   }
 
-  it("returns the notable files changed on the feature branch vs the base", async () => {
+  beforeEach(() => {
     git("init -q -b main");
     git("config user.email test@test.com");
     git("config user.name Test");
     fs.writeFileSync(path.join(tmpDir, "README.md"), "# Repo\n");
     git("add -A");
     git("commit -qm initial");
+  });
 
+  it("returns the notable files changed on the feature branch vs the base", async () => {
     git("checkout -q -b feature");
     fs.mkdirSync(path.join(tmpDir, "docs/210-thing"), { recursive: true });
     fs.writeFileSync(path.join(tmpDir, "docs/210-thing/plan.md"), "---\ntitle: A Thing\n---\n");
@@ -311,13 +313,6 @@ describe("notableFilesForBranch — derive from the merge-base diff", () => {
   });
 
   it("ignores notable files that moved on the base after the branch point (merge-base, not two-dot)", async () => {
-    git("init -q -b main");
-    git("config user.email test@test.com");
-    git("config user.name Test");
-    fs.writeFileSync(path.join(tmpDir, "README.md"), "# Repo\n");
-    git("add -A");
-    git("commit -qm initial");
-
     git("checkout -q -b feature");
     fs.mkdirSync(path.join(tmpDir, "docs/210-thing"), { recursive: true });
     fs.writeFileSync(path.join(tmpDir, "docs/210-thing/plan.md"), "---\ntitle: A Thing\n---\n");
@@ -337,13 +332,6 @@ describe("notableFilesForBranch — derive from the merge-base diff", () => {
   });
 
   it("returns [] when the base ref can't be resolved", async () => {
-    git("init -q -b main");
-    git("config user.email test@test.com");
-    git("config user.name Test");
-    fs.writeFileSync(path.join(tmpDir, "plan.md"), "# x\n");
-    git("add -A");
-    git("commit -qm initial");
-
     const manager = new GitManager(tmpDir);
     const result = await notableFilesForBranch(manager, "nonexistent-base");
     expect(result).toEqual([]);

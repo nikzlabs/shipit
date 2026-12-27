@@ -15,58 +15,24 @@ import {
   isPlainHttpNonLoopback,
 } from "./mcp-oauth.js";
 import { _clearDiscoveryCache } from "./mcp-oauth-discovery.js";
+import { fakeNotionDiscovery } from "./mcp-oauth-test-helpers.js";
 import { ServiceError } from "./types.js";
 
-function makeNotionDiscoveryFetch(opts?: {
+function makeNotionFetch(opts: {
   clientId?: string;
   registerStatus?: number;
   registerBody?: unknown;
-}): { fetchImpl: typeof fetch; urls: string[] } {
-  const urls: string[] = [];
-  const clientId = opts?.clientId ?? "issued_client_id";
+} = {}): { fetchImpl: typeof fetch; urls: string[] } {
+  const discovery = fakeNotionDiscovery();
   const fetchImpl: typeof fetch = async (input, init) => {
-    const url =
-      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-    urls.push(url);
-    if (url === "https://mcp.notion.com/mcp" && init?.method === "POST") {
-      return new Response("unauthorized", {
-        status: 401,
-        headers: {
-          "WWW-Authenticate":
-            'Bearer realm="OAuth", resource_metadata="https://mcp.notion.com/.well-known/oauth-protected-resource/mcp", error="invalid_token"',
-        },
-      });
-    }
-    if (url === "https://mcp.notion.com/.well-known/oauth-protected-resource/mcp") {
-      return new Response(
-        JSON.stringify({
-          resource: "https://mcp.notion.com",
-          authorization_servers: ["https://mcp.notion.com"],
-        }),
-        { status: 200 },
-      );
-    }
-    if (url === "https://mcp.notion.com/.well-known/oauth-authorization-server") {
-      return new Response(
-        JSON.stringify({
-          issuer: "https://mcp.notion.com",
-          authorization_endpoint: "https://mcp.notion.com/authorize",
-          token_endpoint: "https://mcp.notion.com/token",
-          registration_endpoint: "https://mcp.notion.com/register",
-          code_challenge_methods_supported: ["plain", "S256"],
-        }),
-        { status: 200 },
-      );
-    }
-    if (url === "https://mcp.notion.com/register") {
-      return new Response(
-        JSON.stringify(opts?.registerBody ?? { client_id: clientId }),
-        { status: opts?.registerStatus ?? 201 },
-      );
-    }
-    return new Response("unexpected", { status: 500 });
+    if (input !== "https://mcp.notion.com/register") return discovery.fetchImpl(input, init);
+    discovery.urls.push(input);
+    return new Response(
+      JSON.stringify(opts.registerBody ?? { client_id: opts.clientId ?? "issued_client_id" }),
+      { status: opts.registerStatus ?? 201 },
+    );
   };
-  return { fetchImpl, urls };
+  return { fetchImpl, urls: discovery.urls };
 }
 
 describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
@@ -74,6 +40,17 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
   let store: CredentialStore;
   let stateStore: InMemoryOAuthStateStore;
   const REDIRECT = "https://shipit.example.com/api/mcp-servers/oauth/callback";
+
+  const start = (fetchImpl: typeof fetch, over: Partial<Parameters<typeof startOAuthFlow>[0]> = {}) =>
+    startOAuthFlow({
+      source: "notion_oauth",
+      stateStore,
+      redirectUri: REDIRECT,
+      credentialStore: store,
+      env: {},
+      fetchImpl,
+      ...over,
+    });
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-oauth-"));
@@ -102,15 +79,8 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
 
   describe("startOAuthFlow — dynamic client registration (docs/139)", () => {
     it("discovers endpoints, registers a client, caches it, and points the authorize URL at the discovered endpoint", async () => {
-      const { fetchImpl, urls } = makeNotionDiscoveryFetch({ clientId: "dcr_cid" });
-      const result = await startOAuthFlow({
-        source: "notion_oauth",
-        stateStore,
-        redirectUri: REDIRECT,
-        credentialStore: store,
-        env: {},
-        fetchImpl,
-      });
+      const { fetchImpl, urls } = makeNotionFetch({ clientId: "dcr_cid" });
+      const result = await start(fetchImpl);
       const url = new URL(result.authorizeUrl);
       expect(url.origin + url.pathname).toBe("https://mcp.notion.com/authorize");
       expect(url.searchParams.get("client_id")).toBe("dcr_cid");
@@ -129,15 +99,8 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
         registeredAt: Date.now(),
         redirectUri: REDIRECT,
       });
-      const { fetchImpl, urls } = makeNotionDiscoveryFetch({ clientId: "should_not_be_used" });
-      const result = await startOAuthFlow({
-        source: "notion_oauth",
-        stateStore,
-        redirectUri: REDIRECT,
-        credentialStore: store,
-        env: {},
-        fetchImpl,
-      });
+      const { fetchImpl, urls } = makeNotionFetch({ clientId: "should_not_be_used" });
+      const result = await start(fetchImpl);
       expect(new URL(result.authorizeUrl).searchParams.get("client_id")).toBe("cached_cid");
       expect(urls).not.toContain("https://mcp.notion.com/register");
     });
@@ -146,10 +109,8 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
       for (const previous of [{ redirectUri: "http://shipit.example.com/api/mcp-servers/oauth/callback" }, {}]) {
         store.setMcpOAuthClient("notion_oauth", { clientId: "old_cid", registeredAt: Date.now(), ...previous });
         _clearDiscoveryCache();
-        const { fetchImpl, urls } = makeNotionDiscoveryFetch({ clientId: "new_cid" });
-        const result = await startOAuthFlow({
-          source: "notion_oauth", stateStore, redirectUri: REDIRECT, credentialStore: store, env: {}, fetchImpl,
-        });
+        const { fetchImpl, urls } = makeNotionFetch({ clientId: "new_cid" });
+        const result = await start(fetchImpl);
         expect(new URL(result.authorizeUrl).searchParams.get("client_id")).toBe("new_cid");
         expect(urls).toContain("https://mcp.notion.com/register");
         expect(store.getMcpOAuthClient("notion_oauth")).toMatchObject({ clientId: "new_cid", redirectUri: REDIRECT });
@@ -159,10 +120,8 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
     describe("after the server forgot the registered client", () => {
       const connect = async (clientId: string) => {
         _clearDiscoveryCache();
-        const { fetchImpl } = makeNotionDiscoveryFetch({ clientId });
-        const { authorizeUrl, state } = await startOAuthFlow({
-          source: "notion_oauth", stateStore, redirectUri: REDIRECT, credentialStore: store, env: {}, fetchImpl,
-        });
+        const { fetchImpl } = makeNotionFetch({ clientId });
+        const { authorizeUrl, state } = await start(fetchImpl);
         return { state, usedClient: new URL(authorizeUrl).searchParams.get("client_id") };
       };
       const invalidClient: typeof fetch = async () =>
@@ -222,34 +181,20 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
     });
 
     it("operator env-var override wins over registration", async () => {
-      const { fetchImpl, urls } = makeNotionDiscoveryFetch();
-      const result = await startOAuthFlow({
-        source: "notion_oauth",
-        stateStore,
-        redirectUri: REDIRECT,
-        credentialStore: store,
-        env: { NOTION_OAUTH_CLIENT_ID: "operator_cid" },
-        fetchImpl,
-      });
+      const { fetchImpl, urls } = makeNotionFetch();
+      const result = await start(fetchImpl, { env: { NOTION_OAUTH_CLIENT_ID: "operator_cid" } });
       expect(new URL(result.authorizeUrl).searchParams.get("client_id")).toBe("operator_cid");
       expect(urls).not.toContain("https://mcp.notion.com/register");
       expect(store.getMcpOAuthClient("notion_oauth")).toBeUndefined();
     });
 
     it("surfaces a 502 when /register returns a 4xx", async () => {
-      const { fetchImpl } = makeNotionDiscoveryFetch({
+      const { fetchImpl } = makeNotionFetch({
         registerStatus: 429,
         registerBody: { error: "rate_limited" },
       });
       try {
-        await startOAuthFlow({
-          source: "notion_oauth",
-          stateStore,
-          redirectUri: REDIRECT,
-          credentialStore: store,
-          env: {},
-          fetchImpl,
-        });
+        await start(fetchImpl);
         throw new Error("expected throw");
       } catch (err) {
         expect(err).toBeInstanceOf(ServiceError);
@@ -263,11 +208,9 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
         error: "invalid_redirect_uri",
         error_description: "plaintext HTTP is allowed only for loopback addresses.",
       };
-      const { fetchImpl } = makeNotionDiscoveryFetch({ registerStatus: 400, registerBody: providerError });
+      const { fetchImpl } = makeNotionFetch({ registerStatus: 400, registerBody: providerError });
       const plainHttp = "http://100.64.1.2.sslip.io:4123/api/mcp-servers/oauth/callback";
-      const err = await startOAuthFlow({
-        source: "notion_oauth", stateStore, redirectUri: plainHttp, credentialStore: store, env: {}, fetchImpl,
-      }).catch((e: unknown) => e);
+      const err = await start(fetchImpl, { redirectUri: plainHttp }).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(ServiceError);
       const message = (err as ServiceError).message;
       expect(message).toContain(plainHttp);
@@ -277,23 +220,18 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
 
       // Over HTTPS the redirect is not the plain-HTTP problem, so the provider's text stays as it was.
       _clearDiscoveryCache();
-      const again = makeNotionDiscoveryFetch({ registerStatus: 400, registerBody: providerError });
-      const raw = await startOAuthFlow({
-        source: "notion_oauth", stateStore, redirectUri: REDIRECT, credentialStore: store, env: {}, fetchImpl: again.fetchImpl,
-      }).catch((e: unknown) => e);
+      const again = makeNotionFetch({ registerStatus: 400, registerBody: providerError });
+      const raw = await start(again.fetchImpl).catch((e: unknown) => e);
       expect((raw as ServiceError).message).toContain("returned 400: invalid_redirect_uri");
       expect((raw as ServiceError).message).not.toContain("http://localhost");
     });
 
     it("keeps the provider's text for another error that mentions a redirect", async () => {
-      const { fetchImpl } = makeNotionDiscoveryFetch({
+      const { fetchImpl } = makeNotionFetch({
         registerStatus: 400,
         registerBody: { error: "invalid_scope", error_description: "scope not allowed for this redirect" },
       });
-      const err = await startOAuthFlow({
-        source: "notion_oauth", stateStore, redirectUri: "http://192.168.1.5:4123/api/mcp-servers/oauth/callback",
-        credentialStore: store, env: {}, fetchImpl,
-      }).catch((e: unknown) => e);
+      const err = await start(fetchImpl, { redirectUri: "http://192.168.1.5:4123/api/mcp-servers/oauth/callback" }).catch((e: unknown) => e);
       expect((err as ServiceError).message).toContain("returned 400: invalid_scope");
     });
   });
@@ -315,15 +253,8 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
 
   describe("handleOAuthCallback", () => {
     it("exchanges code for tokens and persists with obtainedAt stamped", async () => {
-      const { fetchImpl } = makeNotionDiscoveryFetch({ clientId: "dcr_cid" });
-      const { state } = await startOAuthFlow({
-        source: "notion_oauth",
-        stateStore,
-        redirectUri: REDIRECT,
-        credentialStore: store,
-        env: {},
-        fetchImpl,
-      });
+      const { fetchImpl } = makeNotionFetch({ clientId: "dcr_cid" });
+      const { state } = await start(fetchImpl);
 
       const exchangeFetch: typeof fetch = async (input: unknown, init: unknown) => {
         const body = ((init as { body?: string })?.body ?? "") as string;
@@ -363,15 +294,8 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
     });
 
     it("exchanges at the DISCOVERED token endpoint, not the registry value (docs/139 bug fix)", async () => {
-      const { fetchImpl } = makeNotionDiscoveryFetch({ clientId: "dcr_cid" });
-      const { state } = await startOAuthFlow({
-        source: "notion_oauth",
-        stateStore,
-        redirectUri: REDIRECT,
-        credentialStore: store,
-        env: {},
-        fetchImpl,
-      });
+      const { fetchImpl } = makeNotionFetch({ clientId: "dcr_cid" });
+      const { state } = await start(fetchImpl);
 
       let exchangedAt = "";
       const exchangeFetch: typeof fetch = async (input: unknown) => {
@@ -405,15 +329,8 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
     });
 
     it("propagates a non-2xx response with body content in the error", async () => {
-      const { fetchImpl } = makeNotionDiscoveryFetch({ clientId: "dcr_cid" });
-      const { state } = await startOAuthFlow({
-        source: "notion_oauth",
-        stateStore,
-        redirectUri: REDIRECT,
-        credentialStore: store,
-        env: {},
-        fetchImpl,
-      });
+      const { fetchImpl } = makeNotionFetch({ clientId: "dcr_cid" });
+      const { state } = await start(fetchImpl);
       const fakeFetch: typeof fetch = async () =>
         new Response('{"error":"invalid_grant"}', { status: 400 });
       await expect(
@@ -672,39 +589,25 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
   });
 
   describe("InMemoryOAuthStateStore TTL", () => {
+    const flowState = (createdAt = Date.now()) => ({
+      source: "notion_oauth",
+      codeVerifier: "v",
+      redirectUri: REDIRECT,
+      clientId: "cid",
+      authorizationEndpoint: "https://mcp.notion.com/authorize",
+      tokenEndpoint: "https://mcp.notion.com/token",
+      createdAt,
+    });
+
     it("evicts expired entries on read", () => {
-      stateStore.put("s1", {
-        source: "notion_oauth",
-        codeVerifier: "v",
-        redirectUri: REDIRECT,
-        clientId: "cid",
-        authorizationEndpoint: "https://mcp.notion.com/authorize",
-        tokenEndpoint: "https://mcp.notion.com/token",
-        createdAt: Date.now() - 11 * 60 * 1000,
-      });
-      stateStore.put("s2", {
-        source: "notion_oauth",
-        codeVerifier: "v",
-        redirectUri: REDIRECT,
-        clientId: "cid",
-        authorizationEndpoint: "https://mcp.notion.com/authorize",
-        tokenEndpoint: "https://mcp.notion.com/token",
-        createdAt: Date.now(),
-      });
+      stateStore.put("s1", flowState(Date.now() - 11 * 60 * 1000));
+      stateStore.put("s2", flowState());
       expect(stateStore.take("s1")).toBeUndefined();
       expect(stateStore.take("s2")).toBeTruthy();
     });
 
     it("take is single-use", () => {
-      stateStore.put("s", {
-        source: "notion_oauth",
-        codeVerifier: "v",
-        redirectUri: REDIRECT,
-        clientId: "cid",
-        authorizationEndpoint: "https://mcp.notion.com/authorize",
-        tokenEndpoint: "https://mcp.notion.com/token",
-        createdAt: Date.now(),
-      });
+      stateStore.put("s", flowState());
       expect(stateStore.take("s")).toBeTruthy();
       expect(stateStore.take("s")).toBeUndefined();
     });

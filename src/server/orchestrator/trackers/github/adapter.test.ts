@@ -2,11 +2,20 @@ import { describe, it, expect, vi } from "vitest";
 import { GitHubTracker, mapGitHubPriority, resolveGitHubState } from "./adapter.js";
 import { TrackerResolutionError } from "../tracker.js";
 
-function jsonResponse(body: unknown, status = 200): Response {
+function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...headers },
   });
+}
+
+async function rejection(call: Promise<unknown>): Promise<string> {
+  try {
+    await call;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+  throw new Error("expected the call to reject, but it resolved");
 }
 
 const REPO = { owner: "octocat", repo: "hello-world" };
@@ -848,22 +857,6 @@ describe("GitHubTracker writes (docs/177)", () => {
 });
 
 describe("GitHubTracker rate limits (docs/247)", () => {
-  function errorResponse(body: unknown, status: number, headers: Record<string, string> = {}): Response {
-    return new Response(JSON.stringify(body), {
-      status,
-      headers: { "Content-Type": "application/json", ...headers },
-    });
-  }
-
-  async function rejection(call: Promise<unknown>): Promise<string> {
-    try {
-      await call;
-    } catch (err) {
-      return err instanceof Error ? err.message : String(err);
-    }
-    throw new Error("expected the call to reject, but it resolved");
-  }
-
   const SECONDARY_BODY = {
     message: "You have exceeded a secondary rate limit. Please wait a few minutes before you try again.",
     documentation_url: "https://docs.github.com/rest/overview/rate-limits-for-the-rest-api",
@@ -875,7 +868,7 @@ describe("GitHubTracker rate limits (docs/247)", () => {
 
   it("names a secondary rate limit as a throttle, with how long to wait", async () => {
     const tracker = trackerReturning(() =>
-      errorResponse(SECONDARY_BODY, 403, { "Retry-After": "60", "x-ratelimit-remaining": "4287" }),
+      jsonResponse(SECONDARY_BODY, 403, { "Retry-After": "60", "x-ratelimit-remaining": "4287" }),
     );
     const message = await rejection(tracker.listIssues());
     expect(message).toMatch(/secondary rate limit/);
@@ -884,7 +877,7 @@ describe("GitHubTracker rate limits (docs/247)", () => {
   });
 
   it("classifies a throttle on the write path too — the one the migration hit", async () => {
-    const tracker = trackerReturning(() => errorResponse(SECONDARY_BODY, 403, { "Retry-After": "900" }));
+    const tracker = trackerReturning(() => jsonResponse(SECONDARY_BODY, 403, { "Retry-After": "900" }));
     const message = await rejection(tracker.addComment("42", "hi"));
     expect(message).toMatch(/secondary rate limit/);
     expect(message).toMatch(/15 minutes/);
@@ -892,7 +885,7 @@ describe("GitHubTracker rate limits (docs/247)", () => {
   });
 
   it("treats a Retry-After on an otherwise unrecognized 403 as a throttle", async () => {
-    const tracker = trackerReturning(() => errorResponse({ message: "Forbidden" }, 403, { "Retry-After": "30" }));
+    const tracker = trackerReturning(() => jsonResponse({ message: "Forbidden" }, 403, { "Retry-After": "30" }));
     const message = await rejection(tracker.listIssues());
     expect(message).toMatch(/throttling requests/);
     expect(message).toMatch(/30 seconds/);
@@ -901,7 +894,7 @@ describe("GitHubTracker rate limits (docs/247)", () => {
   it("reports a spent primary quota as a quota, with the reset time", async () => {
     const reset = String(Math.floor(Date.now() / 1000) + 600);
     const tracker = trackerReturning(() =>
-      errorResponse({ message: "API rate limit exceeded for user ID 1." }, 403, {
+      jsonResponse({ message: "API rate limit exceeded for user ID 1." }, 403, {
         "x-ratelimit-remaining": "0",
         "x-ratelimit-reset": reset,
       }),
@@ -913,7 +906,7 @@ describe("GitHubTracker rate limits (docs/247)", () => {
   });
 
   it("treats a bare 429 as a throttle even with no corroborating signal", async () => {
-    const tracker = trackerReturning(() => errorResponse({ message: "Too Many Requests" }, 429));
+    const tracker = trackerReturning(() => jsonResponse({ message: "Too Many Requests" }, 429));
     const message = await rejection(tracker.listIssues());
     expect(message).toMatch(/throttling requests/);
     expect(message).toMatch(/a few minutes/);
@@ -921,7 +914,7 @@ describe("GitHubTracker rate limits (docs/247)", () => {
 
   it("REGRESSION: a plain access 403 keeps the repository-missing-or-inaccessible message", async () => {
     const accessDenied = () =>
-      errorResponse(
+      jsonResponse(
         {
           message: "Resource not accessible by integration",
           documentation_url: "https://docs.github.com/rest/issues/issues#create-an-issue",
@@ -938,21 +931,21 @@ describe("GitHubTracker rate limits (docs/247)", () => {
   });
 
   it("REGRESSION: 401 and 404 are untouched by the throttle classification", async () => {
-    expect(await rejection(trackerReturning(() => errorResponse({}, 401)).listIssues())).toMatch(
+    expect(await rejection(trackerReturning(() => jsonResponse({}, 401)).listIssues())).toMatch(
       /rejected the token/,
     );
-    expect(await rejection(trackerReturning(() => errorResponse({}, 404)).listIssues())).toMatch(
+    expect(await rejection(trackerReturning(() => jsonResponse({}, 404)).listIssues())).toMatch(
       /either does not exist or/,
     );
   });
 
   it("leaves a non-throttle failed write on GitHub's own message", async () => {
-    const tracker = trackerReturning(() => errorResponse({ message: "Validation Failed: bad label" }, 422));
+    const tracker = trackerReturning(() => jsonResponse({ message: "Validation Failed: bad label" }, 422));
     expect(await rejection(tracker.addComment("42", "hi"))).toMatch(/Validation Failed: bad label/);
   });
 
   it("classifies on the body alone, with no rate-limit headers at all", async () => {
-    const tracker = trackerReturning(() => errorResponse(SECONDARY_BODY, 403));
+    const tracker = trackerReturning(() => jsonResponse(SECONDARY_BODY, 403));
     const message = await rejection(tracker.listIssues());
     expect(message).toMatch(/secondary rate limit/);
     expect(message).toMatch(/a few minutes/);
@@ -962,7 +955,7 @@ describe("GitHubTracker rate limits (docs/247)", () => {
   it("classifies on the headers alone, with no message it recognizes", async () => {
     const reset = String(Math.floor(Date.now() / 1000) + 1800);
     const tracker = trackerReturning(() =>
-      errorResponse({ message: "Forbidden" }, 403, {
+      jsonResponse({ message: "Forbidden" }, 403, {
         "x-ratelimit-remaining": "0",
         "x-ratelimit-reset": reset,
       }),
@@ -986,7 +979,7 @@ describe("GitHubTracker rate limits (docs/247)", () => {
   it("reports the LONGER wait when Retry-After and a spent quota disagree", async () => {
     const reset = String(Math.floor(Date.now() / 1000) + 1200);
     const tracker = trackerReturning(() =>
-      errorResponse(SECONDARY_BODY, 403, {
+      jsonResponse(SECONDARY_BODY, 403, {
         "Retry-After": "60",
         "x-ratelimit-remaining": "0",
         "x-ratelimit-reset": reset,
@@ -1001,7 +994,7 @@ describe("GitHubTracker rate limits (docs/247)", () => {
   it("does not read x-ratelimit-reset while the quota still has requests left", async () => {
     const reset = String(Math.floor(Date.now() / 1000) + 2400);
     const tracker = trackerReturning(() =>
-      errorResponse(SECONDARY_BODY, 403, {
+      jsonResponse(SECONDARY_BODY, 403, {
         "Retry-After": "60",
         "x-ratelimit-remaining": "4287",
         "x-ratelimit-reset": reset,
@@ -1012,7 +1005,7 @@ describe("GitHubTracker rate limits (docs/247)", () => {
 
   it("does not claim access is healthy when a spent quota accompanies a permission body", async () => {
     const tracker = trackerReturning(() =>
-      errorResponse({ message: "Resource not accessible by integration" }, 403, {
+      jsonResponse({ message: "Resource not accessible by integration" }, 403, {
         "x-ratelimit-remaining": "0",
         "x-ratelimit-reset": String(Math.floor(Date.now() / 1000) + 300),
       }),
@@ -1033,15 +1026,6 @@ describe("GitHubTracker server errors", () => {
       statusText: "Internal Server Error",
       headers: { "x-github-request-id": "C0DE:1234:ABCD" },
     });
-  }
-
-  async function rejection(call: Promise<unknown>): Promise<string> {
-    try {
-      await call;
-    } catch (err) {
-      return err instanceof Error ? err.message : String(err);
-    }
-    throw new Error("expected the call to reject, but it resolved");
   }
 
   it("sends a comment body to GitHub unchanged, cross-repository references included", async () => {

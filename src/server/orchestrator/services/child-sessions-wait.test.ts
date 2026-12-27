@@ -9,6 +9,16 @@ import { ServiceError } from "./types.js";
 import type { PrStatusSummary } from "../../shared/types/github-types.js";
 
 const NO_RUNNERS = { get: () => undefined };
+const PARENT = "parent_1";
+const CHILD = "child_1";
+
+function trackParentAndChild(): SessionManager {
+  const sessionManager = new SessionManager(new DatabaseManager(":memory:"));
+  sessionManager.track(PARENT, "Parent", "/tmp/parent");
+  sessionManager.track(CHILD, "Child", "/tmp/child");
+  sessionManager.setParentSession(CHILD, PARENT);
+  return sessionManager;
+}
 
 class StubRunner extends EventEmitter {
   running = false;
@@ -33,18 +43,9 @@ function asRunner(stub: StubRunner): SessionRunnerInterface {
 }
 
 describe("waitForChildIdle (docs/182)", () => {
-  let dbManager: DatabaseManager;
   let sessionManager: SessionManager;
-  const PARENT = "parent_1";
-  const CHILD = "child_1";
 
-  beforeEach(() => {
-    dbManager = new DatabaseManager(":memory:");
-    sessionManager = new SessionManager(dbManager);
-    sessionManager.track(PARENT, "Parent", "/tmp/parent");
-    sessionManager.track(CHILD, "Child", "/tmp/child");
-    sessionManager.setParentSession(CHILD, PARENT);
-  });
+  beforeEach(() => { sessionManager = trackParentAndChild(); });
 
   function registryWith(stub: StubRunner): SessionRunnerRegistry {
     const registry = new SessionRunnerRegistry({ runnerFactory: () => asRunner(stub) });
@@ -213,18 +214,9 @@ describe("waitForChildIdle (docs/182)", () => {
 });
 
 describe("registerMergeWatch — arm-time archived guards (docs/196)", () => {
-  let dbManager: DatabaseManager;
   let sessionManager: SessionManager;
-  const PARENT = "parent_1";
-  const CHILD = "child_1";
 
-  beforeEach(() => {
-    dbManager = new DatabaseManager(":memory:");
-    sessionManager = new SessionManager(dbManager);
-    sessionManager.track(PARENT, "Parent", "/tmp/parent");
-    sessionManager.track(CHILD, "Child", "/tmp/child");
-    sessionManager.setParentSession(CHILD, PARENT);
-  });
+  beforeEach(() => { sessionManager = trackParentAndChild(); });
 
   it("arms a watch when both parent and child are active", () => {
     const res = registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD);
@@ -258,16 +250,9 @@ describe("registerMergeWatch — arm-time archived guards (docs/196)", () => {
 
 describe("registerMergeWatch — arming again (docs/196-session-notify-on-merge)", () => {
   let sessionManager: SessionManager;
-  const PARENT = "parent_1";
-  const CHILD = "child_1";
   const MERGED_PR = { prNumber: 12, prUrl: "https://github.com/o/r/pull/12", prTitle: "Step", branch: "b" };
 
-  beforeEach(() => {
-    sessionManager = new SessionManager(new DatabaseManager(":memory:"));
-    sessionManager.track(PARENT, "Parent", "/tmp/parent");
-    sessionManager.track(CHILD, "Child", "/tmp/child");
-    sessionManager.setParentSession(CHILD, PARENT);
-  });
+  beforeEach(() => { sessionManager = trackParentAndChild(); });
 
   it("gives every armed watch its own id", () => {
     registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD);
@@ -379,8 +364,6 @@ describe("registerMergeWatch — arming again (docs/196-session-notify-on-merge)
 
 describe("registerMergeWatch — a resolved child (docs/196-session-notify-on-merge req 5)", () => {
   let sessionManager: SessionManager;
-  const PARENT = "parent_1";
-  const CHILD = "child_1";
 
   function prStatus(prState: "open" | "merged"): PrStatusSummary {
     return {
@@ -396,12 +379,7 @@ describe("registerMergeWatch — a resolved child (docs/196-session-notify-on-me
     sessionManager.markMerged(CHILD);
   }
 
-  beforeEach(() => {
-    sessionManager = new SessionManager(new DatabaseManager(":memory:"));
-    sessionManager.track(PARENT, "Parent", "/tmp/parent");
-    sessionManager.track(CHILD, "Child", "/tmp/child");
-    sessionManager.setParentSession(CHILD, PARENT);
-  });
+  beforeEach(() => { sessionManager = trackParentAndChild(); });
 
   it("refuses with a 409 and writes nothing when its last PR was already reported", () => {
     resolveChild();
@@ -470,19 +448,12 @@ describe("registerMergeWatch — a resolved child (docs/196-session-notify-on-me
 
 describe("registerMergeWatch — a child that holds its own self-watch (docs/239)", () => {
   let sessionManager: SessionManager;
-  const PARENT = "parent_1";
-  const CHILD = "child_1";
   const SELF_WATCH = {
     parentSessionId: CHILD, kind: "self" as const, watchId: "w1", prNumber: 251,
     state: "armed" as const, registeredAt: "t0",
   };
 
-  beforeEach(() => {
-    sessionManager = new SessionManager(new DatabaseManager(":memory:"));
-    sessionManager.track(PARENT, "Parent", "/tmp/parent");
-    sessionManager.track(CHILD, "Child", "/tmp/child");
-    sessionManager.setParentSession(CHILD, PARENT);
-  });
+  beforeEach(() => { sessionManager = trackParentAndChild(); });
 
   it("arms beside a live self-watch and leaves that watch as it was", () => {
     sessionManager.setSelfMergeWatch(CHILD, SELF_WATCH);

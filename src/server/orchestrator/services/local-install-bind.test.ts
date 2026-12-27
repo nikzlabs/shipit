@@ -20,6 +20,24 @@ const UPDATE_SH = fileURLToPath(
 
 const tsScript = (ip: string): string => `#!/bin/sh\ncase "$1" in ip) echo "${ip}" ;; esac\n`;
 
+function writeExecutable(file: string, body: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, body);
+  fs.chmodSync(file, 0o755);
+}
+
+const git = (args: string[], cwd: string): string =>
+  execFileSync("git", args, {
+    cwd,
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "t",
+      GIT_AUTHOR_EMAIL: "t@e",
+      GIT_COMMITTER_NAME: "t",
+      GIT_COMMITTER_EMAIL: "t@e",
+    },
+  }).toString();
+
 describe("deployment/local/lib.sh — tailnet bind resolution (docs/254)", () => {
   let root: string;
   let home: string;
@@ -48,12 +66,10 @@ describe("deployment/local/lib.sh — tailnet bind resolution (docs/254)", () =>
         : opts.stopped
           ? `#!/bin/sh\ncase "$1" in ip) echo "${ip}" ;; *) exit 1 ;; esac\n`
           : tsScript(ip);
-    const p = path.join(binDir, "tailscale");
-    fs.writeFileSync(p, script);
-    fs.chmodSync(p, 0o755);
+    writeExecutable(path.join(binDir, "tailscale"), script);
   }
 
-  function refresh(opts: { withTailscale: boolean }): { args: string; stderr: string } {
+  function refresh(opts: { withTailscale: boolean; env?: NodeJS.ProcessEnv }): { args: string; stderr: string } {
     const stderrFile = path.join(root, "stderr.txt");
     const pathEnv = opts.withTailscale
       ? `${binDir}:${process.env.PATH ?? ""}`
@@ -67,7 +83,7 @@ describe("deployment/local/lib.sh — tailnet bind resolution (docs/254)", () =>
       shipit_compose_files
     `;
     const out = execFileSync("bash", ["-c", script], {
-      env: { ...process.env, PATH: pathEnv, HOME: home },
+      env: { ...process.env, PATH: pathEnv, HOME: home, ...opts.env },
       stdio: ["pipe", "pipe", fs.openSync(stderrFile, "w")],
     }).toString();
     return { args: out, stderr: fs.readFileSync(stderrFile, "utf8") };
@@ -149,66 +165,26 @@ describe("deployment/local/lib.sh — tailnet bind resolution (docs/254)", () =>
 
   it("finds the CLI inside the macOS app bundle, absent from PATH (req 4)", () => {
     fs.writeFileSync(envFile, "SHIPIT_TAILNET_BIND=1\n");
-    const bundleDir = path.join(root, "prefix", "Applications", "Tailscale.app", "Contents", "MacOS");
-    fs.mkdirSync(bundleDir, { recursive: true });
-    const bundleBin = path.join(bundleDir, "Tailscale");
-    fs.writeFileSync(bundleBin, tsScript("100.76.154.41"));
-    fs.chmodSync(bundleBin, 0o755);
+    const prefix = path.join(root, "prefix");
+    writeExecutable(
+      path.join(prefix, "Applications", "Tailscale.app", "Contents", "MacOS", "Tailscale"),
+      tsScript("100.76.154.41"),
+    );
 
-    const stderrFile = path.join(root, "bundle-err.txt");
-    const out = execFileSync(
-      "bash",
-      [
-        "-c",
-        `set -euo pipefail
-         SHIPIT_HOME=${JSON.stringify(home)}
-         . ${JSON.stringify(LIB_SH)}
-         shipit_load_env_file
-         shipit_refresh_tailnet_bind
-         shipit_compose_files`,
-      ],
-      {
-        env: {
-          ...process.env,
-          HOME: home,
-          SHIPIT_TAILSCALE_PREFIX: path.join(root, "prefix"),
-        },
-        stdio: ["pipe", "pipe", fs.openSync(stderrFile, "w")],
-      },
-    ).toString();
+    const { args } = refresh({ withTailscale: false, env: { SHIPIT_TAILSCALE_PREFIX: prefix } });
 
     expect(fs.existsSync(overlay)).toBe(true);
     expect(fs.readFileSync(overlay, "utf8")).toContain('"100.76.154.41:4123:4123"');
-    expect(out.trim().split("\n").filter((p) => p === "-f")).toHaveLength(2);
+    expect(args.trim().split("\n").filter((p) => p === "-f")).toHaveLength(2);
   });
 
   it("honours SHIPIT_TAILSCALE_BIN for an install in a nonstandard place", () => {
     fs.writeFileSync(envFile, "SHIPIT_TAILNET_BIND=1\n");
     const custom = path.join(root, "somewhere", "ts");
-    fs.mkdirSync(path.dirname(custom), { recursive: true });
-    fs.writeFileSync(custom, tsScript("100.5.5.5"));
-    fs.chmodSync(custom, 0o755);
+    writeExecutable(custom, tsScript("100.5.5.5"));
     stubTailscale("100.99.99.99");
 
-    execFileSync(
-      "bash",
-      [
-        "-c",
-        `set -euo pipefail
-         SHIPIT_HOME=${JSON.stringify(home)}
-         . ${JSON.stringify(LIB_SH)}
-         shipit_load_env_file
-         shipit_refresh_tailnet_bind`,
-      ],
-      {
-        env: {
-          ...process.env,
-          PATH: `${binDir}:${process.env.PATH ?? ""}`,
-          HOME: home,
-          SHIPIT_TAILSCALE_BIN: custom,
-        },
-      },
-    );
+    refresh({ withTailscale: true, env: { SHIPIT_TAILSCALE_BIN: custom } });
 
     expect(fs.readFileSync(overlay, "utf8")).toContain('"100.5.5.5:4123:4123"');
   });
@@ -491,32 +467,20 @@ describe("deployment/local/lib.sh — shipit_sync_checkout untracked files (docs
   let home: string;
   let bare: string;
 
-  const git = (args: string, cwd: string): string =>
-    execFileSync("git", args.split(" "), {
-      cwd,
-      env: {
-        ...process.env,
-        GIT_AUTHOR_NAME: "t",
-        GIT_AUTHOR_EMAIL: "t@e",
-        GIT_COMMITTER_NAME: "t",
-        GIT_COMMITTER_EMAIL: "t@e",
-      },
-    }).toString();
-
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-sync-"));
     bare = path.join(root, "origin.git");
     home = path.join(root, "home");
     fs.mkdirSync(bare, { recursive: true });
-    git("init --bare -b main .", bare);
-    git(`clone ${bare} ${home}`, root);
+    git(["init", "--bare", "-b", "main", "."], bare);
+    git(["clone", bare, home], root);
     fs.writeFileSync(path.join(home, "tracked.txt"), "v1\n");
     // The sync loads the synced checkout's lib.sh.
     fs.mkdirSync(path.join(home, "deployment/local"), { recursive: true });
     fs.copyFileSync(LIB_SH, path.join(home, "deployment/local/lib.sh"));
-    git("add -A", home);
-    git("commit -m first", home);
-    git("push -u origin main", home);
+    git(["add", "-A"], home);
+    git(["commit", "-m", "first"], home);
+    git(["push", "-u", "origin", "main"], home);
     // Skip the stable-channel remote probe.
     fs.writeFileSync(path.join(home, ".release-channel"), "edge\n");
   });
@@ -588,18 +552,6 @@ describe("deployment/local/update.sh — one run completes an update (planning#6
   let home: string;
   let mark: string;
 
-  const git = (args: string[], cwd: string): string =>
-    execFileSync("git", args, {
-      cwd,
-      env: {
-        ...process.env,
-        GIT_AUTHOR_NAME: "t",
-        GIT_AUTHOR_EMAIL: "t@e",
-        GIT_COMMITTER_NAME: "t",
-        GIT_COMMITTER_EMAIL: "t@e",
-      },
-    }).toString();
-
   // Stands in for lib.sh: the real sync is covered above, and the build is what differs by version.
   const fakeLib = (version: string): string => `
 shipit_sync_checkout() {
@@ -656,18 +608,6 @@ describe("deployment/local/setup.sh — a fresh install builds with the synced l
   let bin: string;
   let mark: string;
   let dockerLog: string;
-
-  const git = (args: string[], cwd: string): string =>
-    execFileSync("git", args, {
-      cwd,
-      env: {
-        ...process.env,
-        GIT_AUTHOR_NAME: "t",
-        GIT_AUTHOR_EMAIL: "t@e",
-        GIT_COMMITTER_NAME: "t",
-        GIT_COMMITTER_EMAIL: "t@e",
-      },
-    }).toString();
 
   const stub = (name: string, body: string): void => {
     fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}`);

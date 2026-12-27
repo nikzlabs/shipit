@@ -11,6 +11,8 @@ import type { ProviderAccountManager } from "../../provider-account-manager.js";
 import { writeSessionAccountMarker } from "../../session-credentials-scaffold.js";
 import type { CredentialRoute, AgentId } from "../../../shared/types.js";
 
+const NOW = 1_700_000_000_000;
+
 function makeAccount(id: string, overrides: Partial<CredentialRoute> = {}): CredentialRoute {
   return {
     id,
@@ -69,9 +71,19 @@ function accountTokenFile(rootDir: string, accountId: string): string {
   return path.join(accountRootOf(rootDir, accountId), ".claude", ".credentials.json");
 }
 
-function readSourceCredentials(rootDir: string, accountId: string): SeenCredentials {
-  const raw = fs.readFileSync(accountTokenFile(rootDir, accountId), "utf8");
+function readCredentials(accountRoot: string): SeenCredentials {
+  const raw = fs.readFileSync(path.join(accountRoot, ".claude", ".credentials.json"), "utf8");
   return (JSON.parse(raw) as { claudeAiOauth: SeenCredentials }).claudeAiOauth;
+}
+
+function readSourceCredentials(rootDir: string, accountId: string): SeenCredentials {
+  return readCredentials(accountRootOf(rootDir, accountId));
+}
+
+function failNextRename(code = "ENOSPC") {
+  return vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
+    throw Object.assign(new Error(`${code}: rename failed`), { code });
+  });
 }
 
 function writeBlankedCredentials(accountRoot: string): void {
@@ -244,13 +256,16 @@ interface TestRig {
   setNow: (n: number) => void;
 }
 
-function buildRig(opts: {
+interface RigOptions {
   accounts: CredentialRoute[];
   initialExpiries?: Record<string, number>;
   initialNow?: number;
   safetyMarginMs?: number;
   lateRotationWaitMs?: number;
-}): TestRig {
+  runtimeMode?: ClaudeOAuthRefresherDeps["runtimeMode"];
+}
+
+function buildRig(opts: RigOptions): TestRig {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-refresh-test-"));
   const accounts = opts.accounts;
   const pam = makeProviderAccountManager({ rootDir, accounts });
@@ -267,7 +282,7 @@ function buildRig(opts: {
 
   const spawnHandle = makeFakeSpawn((env) => env.HOME ?? "");
 
-  let nowValue = opts.initialNow ?? 1_700_000_000_000;
+  let nowValue = opts.initialNow ?? NOW;
   const now = () => nowValue;
   const setNow = (n: number) => {
     nowValue = n;
@@ -282,7 +297,7 @@ function buildRig(opts: {
     sseBroadcast: (event, data) => {
       sseCalls.push({ event, data });
     },
-    runtimeMode: "containerized",
+    runtimeMode: opts.runtimeMode ?? "containerized",
     now,
     spawn: spawnHandle.spawn as unknown as ClaudeOAuthRefresherDeps["spawn"],
     lateRotationWaitMs: opts.lateRotationWaitMs ?? 0,
@@ -314,15 +329,28 @@ describe("ClaudeOAuthRefresher", () => {
     rigs = [];
   });
 
-  it("noop without a CLI spawn when the token is healthy", async () => {
-    const now = 1_700_000_000_000;
-    const future = now + 8 * 60 * 60 * 1000;
+  const inMargin = NOW + 40 * 60 * 1000;
+
+  function accountRig(
+    accountId: string,
+    expiresAt?: number,
+    opts: Pick<RigOptions, "lateRotationWaitMs" | "runtimeMode"> = {},
+  ): TestRig {
     const rig = buildRig({
-      accounts: [makeAccount("claude-default")],
-      initialExpiries: { "claude-default": future },
-      initialNow: now,
+      accounts: [makeAccount(accountId)],
+      ...(expiresAt === undefined ? {} : { initialExpiries: { [accountId]: expiresAt } }),
+      ...opts,
     });
     rigs.push(rig);
+    return rig;
+  }
+
+  function marginRig(lateRotationWaitMs?: number): TestRig {
+    return accountRig("acct-1", inMargin, { lateRotationWaitMs });
+  }
+
+  it("noop without a CLI spawn when the token is healthy", async () => {
+    const rig = accountRig("claude-default", NOW + 8 * 60 * 60 * 1000);
 
     const [result] = await rig.refresher.refreshNow("claude-default");
     expect(result!.outcome).toBe("noop");
@@ -332,15 +360,8 @@ describe("ClaudeOAuthRefresher", () => {
   });
 
   it("rotates a near-expiry token with one CLI run and repushes to pinned sessions", async () => {
-    const now = 1_700_000_000_000;
-    const future = now + 40 * 60 * 1000;
-    const rotatedTo = now + 8 * 60 * 60 * 1000;
-    const rig = buildRig({
-      accounts: [makeAccount("claude-default")],
-      initialExpiries: { "claude-default": future },
-      initialNow: now,
-    });
-    rigs.push(rig);
+    const rotatedTo = NOW + 8 * 60 * 60 * 1000;
+    const rig = accountRig("claude-default", NOW + 40 * 60 * 1000);
     const original = readSourceCredentials(rig.rootDir, "claude-default");
     rig.spawnHandle.effects = [{ rotateTo: rotatedTo }];
 
@@ -358,15 +379,8 @@ describe("ClaudeOAuthRefresher", () => {
   });
 
   it("probes a near-expiry token with the billable model call", async () => {
-    const now = 1_700_000_000_000;
-    const nearExpiry = now + 10 * 60 * 1000;
-    const rotatedTo = now + 8 * 60 * 60 * 1000;
-    const rig = buildRig({
-      accounts: [makeAccount("claude-default")],
-      initialExpiries: { "claude-default": nearExpiry },
-      initialNow: now,
-    });
-    rigs.push(rig);
+    const rotatedTo = NOW + 8 * 60 * 60 * 1000;
+    const rig = accountRig("claude-default", NOW + 10 * 60 * 1000);
     rig.spawnHandle.effects = [{ rotateTo: rotatedTo }];
 
     const [result] = await rig.refresher.refreshNow("claude-default");
@@ -380,14 +394,7 @@ describe("ClaudeOAuthRefresher", () => {
   });
 
   it("classifies a 429 in the debug log as rate_limited and schedules backoff", async () => {
-    const now = 1_700_000_000_000;
-    const nearExpiry = now + 5 * 60 * 1000;
-    const rig = buildRig({
-      accounts: [makeAccount("claude-default")],
-      initialExpiries: { "claude-default": nearExpiry },
-      initialNow: now,
-    });
-    rigs.push(rig);
+    const rig = accountRig("claude-default", NOW + 5 * 60 * 1000);
     rig.spawnHandle.effects = [{ stderr: "HTTP 429 rate_limit_error" }];
 
     const [result] = await rig.refresher.refreshNow("claude-default");
@@ -400,14 +407,7 @@ describe("ClaudeOAuthRefresher", () => {
   });
 
   it("classifies invalid_grant as revoked and emits per-account + global auth events", async () => {
-    const now = 1_700_000_000_000;
-    const nearExpiry = now + 5 * 60 * 1000;
-    const rig = buildRig({
-      accounts: [makeAccount("claude-default")],
-      initialExpiries: { "claude-default": nearExpiry },
-      initialNow: now,
-    });
-    rigs.push(rig);
+    const rig = accountRig("claude-default", NOW + 5 * 60 * 1000);
     rig.spawnHandle.effects = [{ stderr: "OAuth error: invalid_grant — refresh token expired" }];
 
     const [result] = await rig.refresher.refreshNow("claude-default");
@@ -427,14 +427,7 @@ describe("ClaudeOAuthRefresher", () => {
   });
 
   it("classifies runtime 401 invalid-credentials output as unknown_failure (NOT revoked) and keeps retrying", async () => {
-    const now = 1_700_000_000_000;
-    const expired = now - 5 * 60 * 1000;
-    const rig = buildRig({
-      accounts: [makeAccount("claude-default")],
-      initialExpiries: { "claude-default": expired },
-      initialNow: now,
-    });
-    rigs.push(rig);
+    const rig = accountRig("claude-default", NOW - 5 * 60 * 1000);
     rig.spawnHandle.effects = [
       {
         stderr: [
@@ -455,14 +448,7 @@ describe("ClaudeOAuthRefresher", () => {
   });
 
   it("classifies expired-token 401 + refresh 429 as rate_limited (NOT revoked)", async () => {
-    const now = 1_700_000_000_000;
-    const expired = now - 5 * 60 * 1000;
-    const rig = buildRig({
-      accounts: [makeAccount("claude-default")],
-      initialExpiries: { "claude-default": expired },
-      initialNow: now,
-    });
-    rigs.push(rig);
+    const rig = accountRig("claude-default", NOW - 5 * 60 * 1000);
     rig.spawnHandle.effects = [
       {
         stderr: [
@@ -483,14 +469,7 @@ describe("ClaudeOAuthRefresher", () => {
   });
 
   it("does not emit claude_account_unauthenticated twice across repeated revoked outcomes", async () => {
-    const now = 1_700_000_000_000;
-    const nearExpiry = now + 5 * 60 * 1000;
-    const rig = buildRig({
-      accounts: [makeAccount("claude-default")],
-      initialExpiries: { "claude-default": nearExpiry },
-      initialNow: now,
-    });
-    rigs.push(rig);
+    const rig = accountRig("claude-default", NOW + 5 * 60 * 1000);
     rig.spawnHandle.effects = [{ stderr: "invalid_grant" }];
 
     await rig.refresher.refreshNow("claude-default");
@@ -501,13 +480,7 @@ describe("ClaudeOAuthRefresher", () => {
   });
 
   it("reports the account unauthenticated again when its row was set ready over the rejected credential", async () => {
-    const now = 1_700_000_000_000;
-    const rig = buildRig({
-      accounts: [makeAccount("claude-default")],
-      initialExpiries: { "claude-default": now + 5 * 60 * 1000 },
-      initialNow: now,
-    });
-    rigs.push(rig);
+    const rig = accountRig("claude-default", NOW + 5 * 60 * 1000);
     rig.spawnHandle.effects = [{ blank: true }];
     await rig.refresher.refreshNow("claude-default");
     expect(rig.accounts[0]!.status).toBe("auth_failed");
@@ -523,15 +496,9 @@ describe("ClaudeOAuthRefresher", () => {
   });
 
   it("emits claude_account_authenticated when a previously-revoked account rotates successfully", async () => {
-    const now = 1_700_000_000_000;
-    const nearExpiry = now + 5 * 60 * 1000;
-    const rotatedTo = now + 8 * 60 * 60 * 1000;
-    const rig = buildRig({
-      accounts: [makeAccount("claude-default")],
-      initialExpiries: { "claude-default": nearExpiry },
-      initialNow: now,
-    });
-    rigs.push(rig);
+    const nearExpiry = NOW + 5 * 60 * 1000;
+    const rotatedTo = NOW + 8 * 60 * 60 * 1000;
+    const rig = accountRig("claude-default", nearExpiry);
     rig.spawnHandle.effects = [
       { stderr: "invalid_grant" },
       { rotateTo: rotatedTo },
@@ -549,15 +516,9 @@ describe("ClaudeOAuthRefresher", () => {
   });
 
   it("emits account_reauthenticated on the revoked → recovered transition (drives the picker un-stick)", async () => {
-    const now = 1_700_000_000_000;
-    const nearExpiry = now + 5 * 60 * 1000;
-    const rotatedTo = now + 8 * 60 * 60 * 1000;
-    const rig = buildRig({
-      accounts: [makeAccount("claude-default")],
-      initialExpiries: { "claude-default": nearExpiry },
-      initialNow: now,
-    });
-    rigs.push(rig);
+    const nearExpiry = NOW + 5 * 60 * 1000;
+    const rotatedTo = NOW + 8 * 60 * 60 * 1000;
+    const rig = accountRig("claude-default", nearExpiry);
     rig.spawnHandle.effects = [
       { stderr: "invalid_grant" },
       { rotateTo: rotatedTo },
@@ -577,15 +538,8 @@ describe("ClaudeOAuthRefresher", () => {
   });
 
   it("does NOT emit account_reauthenticated on a routine healthy rotation (no prior revoke)", async () => {
-    const now = 1_700_000_000_000;
-    const nearExpiry = now + 5 * 60 * 1000;
-    const rotatedTo = now + 8 * 60 * 60 * 1000;
-    const rig = buildRig({
-      accounts: [makeAccount("claude-default")],
-      initialExpiries: { "claude-default": nearExpiry },
-      initialNow: now,
-    });
-    rigs.push(rig);
+    const rotatedTo = NOW + 8 * 60 * 60 * 1000;
+    const rig = accountRig("claude-default", NOW + 5 * 60 * 1000);
     rig.spawnHandle.effects = [{ rotateTo: rotatedTo }];
 
     const reauthEvents: string[] = [];
@@ -599,15 +553,8 @@ describe("ClaudeOAuthRefresher", () => {
   });
 
   it("single-flight: two concurrent refreshNow calls spawn the CLI exactly once", async () => {
-    const now = 1_700_000_000_000;
-    const future = now + 40 * 60 * 1000;
-    const rotatedTo = now + 8 * 60 * 60 * 1000;
-    const rig = buildRig({
-      accounts: [makeAccount("claude-default")],
-      initialExpiries: { "claude-default": future },
-      initialNow: now,
-    });
-    rigs.push(rig);
+    const rotatedTo = NOW + 8 * 60 * 60 * 1000;
+    const rig = accountRig("claude-default", NOW + 40 * 60 * 1000);
     rig.spawnHandle.effects = [{ rotateTo: rotatedTo, delayMs: 25 }];
 
     const [a, b] = await Promise.all([
@@ -620,13 +567,12 @@ describe("ClaudeOAuthRefresher", () => {
   });
 
   it("per-account isolation: failures on one account don't affect the other", async () => {
-    const now = 1_700_000_000_000;
-    const nearExpiry = now + 5 * 60 * 1000;
-    const healthy = now + 8 * 60 * 60 * 1000;
+    const nearExpiry = NOW + 5 * 60 * 1000;
+    const healthy = NOW + 8 * 60 * 60 * 1000;
     const rig = buildRig({
       accounts: [makeAccount("acct-a"), makeAccount("acct-b", { isPrimary: false })],
       initialExpiries: { "acct-a": nearExpiry, "acct-b": healthy },
-      initialNow: now,
+      initialNow: NOW,
     });
     rigs.push(rig);
     rig.spawnHandle.effects = [{ stderr: "invalid_grant" }];
@@ -643,12 +589,11 @@ describe("ClaudeOAuthRefresher", () => {
   it("start() schedules per known account and stop() cancels all pending timers", () => {
     vi.useFakeTimers();
     try {
-      const now = 1_700_000_000_000;
-      const future = now + 8 * 60 * 60 * 1000;
+      const future = NOW + 8 * 60 * 60 * 1000;
       const rig = buildRig({
         accounts: [makeAccount("acct-a"), makeAccount("acct-b")],
         initialExpiries: { "acct-a": future, "acct-b": future },
-        initialNow: now,
+        initialNow: NOW,
       });
       rigs.push(rig);
 
@@ -668,35 +613,14 @@ describe("ClaudeOAuthRefresher", () => {
   });
 
   it("start() is a no-op in local runtime mode", () => {
-    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-refresh-local-"));
-    const accounts = [makeAccount("claude-default")];
-    const pam = makeProviderAccountManager({ rootDir, accounts });
-    const accountRoot = pam.resolveCredentialRoot("claude", "claude-default");
-    fs.mkdirSync(accountRoot, { recursive: true });
-    writeCredentials(accountRoot, { expiresAt: Date.now() + 60 * 60 * 1000 });
-
-    const spawnHandle = makeFakeSpawn((env) => env.HOME ?? "");
-    const refresher = new ClaudeOAuthRefresher({
-      credentialsDir: rootDir,
-      providerAccountManager: pam,
-      repushAccountToken: () => {},
-      sseBroadcast: () => {},
-      runtimeMode: "local",
-      spawn: spawnHandle.spawn as unknown as ClaudeOAuthRefresherDeps["spawn"],
-    });
-    refresher.start();
-    expect(refresher._knownAccountsForTest().length).toBe(0);
-    expect(spawnHandle.invocations.length).toBe(0);
-    fs.rmSync(rootDir, { recursive: true, force: true });
+    const rig = accountRig("claude-default", NOW + 60 * 60 * 1000, { runtimeMode: "local" });
+    rig.refresher.start();
+    expect(rig.refresher._knownAccountsForTest().length).toBe(0);
+    expect(rig.spawnHandle.invocations.length).toBe(0);
   });
 
   it("marks missing source credentials unauthenticated once and recovers after re-auth", async () => {
-    const now = 1_700_000_000_000;
-    const rig = buildRig({
-      accounts: [makeAccount("claude-default")],
-      initialNow: now,
-    });
-    rigs.push(rig);
+    const rig = accountRig("claude-default");
 
     const unauthenticated: string[] = [];
     const reauthenticated: string[] = [];
@@ -717,7 +641,7 @@ describe("ClaudeOAuthRefresher", () => {
 
     writeCredentials(
       path.join(rig.rootDir, "provider-accounts", "claude", "claude-default"),
-      { expiresAt: now + 8 * 60 * 60 * 1000 },
+      { expiresAt: NOW + 8 * 60 * 60 * 1000 },
     );
     await rig.refresher.refreshNow("claude-default");
     expect(reauthenticated).toEqual(["claude-default"]);
@@ -727,14 +651,7 @@ describe("ClaudeOAuthRefresher", () => {
 
   describe("ensureFresh", () => {
     it("is a no-op (no CLI spawn) and returns true when the token is healthy", async () => {
-      const now = 1_700_000_000_000;
-      const future = now + 8 * 60 * 60 * 1000;
-      const rig = buildRig({
-        accounts: [makeAccount("claude-default")],
-        initialExpiries: { "claude-default": future },
-        initialNow: now,
-      });
-      rigs.push(rig);
+      const rig = accountRig("claude-default", NOW + 8 * 60 * 60 * 1000);
 
       const ok = await rig.refresher.ensureFresh("claude-default");
       expect(ok).toBe(true);
@@ -742,15 +659,8 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("heals a token at its last chance via a single-flight refresh and returns true", async () => {
-      const now = 1_700_000_000_000;
-      const nearExpiry = now + 4 * 60 * 1000;
-      const rotatedTo = now + 8 * 60 * 60 * 1000;
-      const rig = buildRig({
-        accounts: [makeAccount("claude-default")],
-        initialExpiries: { "claude-default": nearExpiry },
-        initialNow: now,
-      });
-      rigs.push(rig);
+      const rotatedTo = NOW + 8 * 60 * 60 * 1000;
+      const rig = accountRig("claude-default", NOW + 4 * 60 * 1000);
       rig.spawnHandle.effects = [{ rotateTo: rotatedTo }];
 
       const ok = await rig.refresher.ensureFresh("claude-default");
@@ -760,33 +670,21 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("leaves a valid token to the schedule: a turn start before the last chance runs no tick", async () => {
-      const now = 1_700_000_000_000;
-      const rig = buildRig({
-        accounts: [makeAccount("claude-default")],
-        initialExpiries: { "claude-default": now + 40 * 60 * 1000 },
-        initialNow: now,
-      });
-      rigs.push(rig);
+      const rig = accountRig("claude-default", NOW + 40 * 60 * 1000);
       rig.spawnHandle.effects = [{}];
 
       const [scheduled] = await rig.refresher.refreshNow("claude-default");
       expect(scheduled!.outcome).toBe("not_rotated");
       const spawnsAfterScheduledTick = rig.spawnHandle.invocations.length;
 
-      rig.setNow(now + 10 * 60 * 1000);
+      rig.setNow(NOW + 10 * 60 * 1000);
       expect(await rig.refresher.ensureFresh("claude-default")).toBe(true);
       expect(rig.spawnHandle.invocations.length).toBe(spawnsAfterScheduledTick);
       expect(rig.refresher._inspectForTest("claude-default").failureCount).toBe(1);
     });
 
     it("does not spend the schedule's backoff at turn starts in the last minutes", async () => {
-      const now = 1_700_000_000_000;
-      const rig = buildRig({
-        accounts: [makeAccount("claude-default")],
-        initialExpiries: { "claude-default": now + 6 * 60 * 1000 },
-        initialNow: now,
-      });
-      rigs.push(rig);
+      const rig = accountRig("claude-default", NOW + 6 * 60 * 1000);
       rig.spawnHandle.effects = Array.from({ length: 3 }, () => ({ stderr: "HTTP 429 rate_limit_error" }));
 
       for (let turn = 0; turn < 5; turn++) await rig.refresher.ensureFresh("claude-default");
@@ -799,14 +697,7 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("returns false when an expired token can't be refreshed (revoked)", async () => {
-      const now = 1_700_000_000_000;
-      const expired = now - 60 * 1000;
-      const rig = buildRig({
-        accounts: [makeAccount("claude-default")],
-        initialExpiries: { "claude-default": expired },
-        initialNow: now,
-      });
-      rigs.push(rig);
+      const rig = accountRig("claude-default", NOW - 60 * 1000);
       rig.spawnHandle.effects = [{ stderr: "invalid_grant" }];
 
       const ok = await rig.refresher.ensureFresh("claude-default");
@@ -814,12 +705,7 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("returns false when there is no source token", async () => {
-      const now = 1_700_000_000_000;
-      const rig = buildRig({
-        accounts: [makeAccount("claude-default")],
-        initialNow: now,
-      });
-      rigs.push(rig);
+      const rig = accountRig("claude-default");
 
       const ok = await rig.refresher.ensureFresh("claude-default");
       expect(ok).toBe(false);
@@ -827,14 +713,8 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("forced: probes a healthy token with one CLI run instead of short-circuiting", async () => {
-      const now = 1_700_000_000_000;
-      const future = now + 8 * 60 * 60 * 1000;
-      const rig = buildRig({
-        accounts: [makeAccount("claude-default")],
-        initialExpiries: { "claude-default": future },
-        initialNow: now,
-      });
-      rigs.push(rig);
+      const future = NOW + 8 * 60 * 60 * 1000;
+      const rig = accountRig("claude-default", future);
       rig.spawnHandle.effects = [{}];
 
       const ok = await rig.refresher.ensureFresh("claude-default", { force: true });
@@ -847,15 +727,8 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("forced: a probe that rotates repushes the new token to pinned sessions", async () => {
-      const now = 1_700_000_000_000;
-      const future = now + 8 * 60 * 60 * 1000;
-      const rig = buildRig({
-        accounts: [makeAccount("claude-default")],
-        initialExpiries: { "claude-default": future },
-        initialNow: now,
-      });
-      rigs.push(rig);
-      rig.spawnHandle.effects = [{ rotateTo: now + 12 * 60 * 60 * 1000 }];
+      const rig = accountRig("claude-default", NOW + 8 * 60 * 60 * 1000);
+      rig.spawnHandle.effects = [{ rotateTo: NOW + 12 * 60 * 60 * 1000 }];
 
       const ok = await rig.refresher.ensureFresh("claude-default", { force: true });
       expect(ok).toBe(true);
@@ -863,14 +736,7 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("forced: reports NOT healed when the probe finds a revoked grant", async () => {
-      const now = 1_700_000_000_000;
-      const future = now + 8 * 60 * 60 * 1000;
-      const rig = buildRig({
-        accounts: [makeAccount("claude-default")],
-        initialExpiries: { "claude-default": future },
-        initialNow: now,
-      });
-      rigs.push(rig);
+      const rig = accountRig("claude-default", NOW + 8 * 60 * 60 * 1000);
       rig.spawnHandle.effects = [{ stderr: "invalid_grant" }];
 
       const ok = await rig.refresher.ensureFresh("claude-default", { force: true });
@@ -878,14 +744,7 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("forced: a live-token probe does not push the account into refresh backoff", async () => {
-      const now = 1_700_000_000_000;
-      const future = now + 8 * 60 * 60 * 1000;
-      const rig = buildRig({
-        accounts: [makeAccount("claude-default")],
-        initialExpiries: { "claude-default": future },
-        initialNow: now,
-      });
-      rigs.push(rig);
+      const rig = accountRig("claude-default", NOW + 8 * 60 * 60 * 1000);
       rig.spawnHandle.effects = [{}];
 
       await rig.refresher.ensureFresh("claude-default", { force: true });
@@ -893,19 +752,12 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     describe("forced: a probe that did not complete", () => {
-      const now = 1_700_000_000_000;
       const NO_VERDICT = "forced probe did not complete — no verdict on the token";
       const FOUND_LIVE = "forced validity probe found a live token that needed no rotation";
       const EXPIRY_SCHEDULE_MS = (8 * 60 - 45) * 60 * 1000;
 
       function forcedRig(): TestRig {
-        const rig = buildRig({
-          accounts: [makeAccount("claude-default")],
-          initialExpiries: { "claude-default": now + 8 * 60 * 60 * 1000 },
-          initialNow: now,
-        });
-        rigs.push(rig);
-        return rig;
+        return accountRig("claude-default", NOW + 8 * 60 * 60 * 1000);
       }
 
       // The heal's answer, the tick's result (a second call joins the forced tick) and the log.
@@ -1018,14 +870,7 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("unforced: still short-circuits on a healthy token (proactive sweep unchanged)", async () => {
-      const now = 1_700_000_000_000;
-      const future = now + 8 * 60 * 60 * 1000;
-      const rig = buildRig({
-        accounts: [makeAccount("claude-default")],
-        initialExpiries: { "claude-default": future },
-        initialNow: now,
-      });
-      rigs.push(rig);
+      const rig = accountRig("claude-default", NOW + 8 * 60 * 60 * 1000);
 
       expect(await rig.refresher.ensureFresh("claude-default", { force: false })).toBe(true);
       expect(await rig.refresher.ensureFresh("claude-default")).toBe(true);
@@ -1033,39 +878,18 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("is a no-op returning true in local runtime mode", async () => {
-      const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-ensure-local-"));
-      const accounts = [makeAccount("claude-default")];
-      const pam = makeProviderAccountManager({ rootDir, accounts });
-      const accountRoot = pam.resolveCredentialRoot("claude", "claude-default");
-      fs.mkdirSync(accountRoot, { recursive: true });
-      writeCredentials(accountRoot, { expiresAt: 1 });
-      const spawnHandle = makeFakeSpawn((env) => env.HOME ?? "");
-      const refresher = new ClaudeOAuthRefresher({
-        credentialsDir: rootDir,
-        providerAccountManager: pam,
-        repushAccountToken: () => {},
-        sseBroadcast: () => {},
-        runtimeMode: "local",
-        spawn: spawnHandle.spawn as unknown as ClaudeOAuthRefresherDeps["spawn"],
-      });
+      const rig = accountRig("claude-default", 1, { runtimeMode: "local" });
 
-      const ok = await refresher.ensureFresh("claude-default");
+      const ok = await rig.refresher.ensureFresh("claude-default");
       expect(ok).toBe(true);
-      expect(spawnHandle.invocations.length).toBe(0);
-      fs.rmSync(rootDir, { recursive: true, force: true });
+      expect(rig.spawnHandle.invocations.length).toBe(0);
     });
   });
 
   describe("harvest before spend", () => {
     it("adopts a pinned session's newer token and never spawns the CLI", async () => {
-      const now = 1_700_000_000_000;
-      const rig = buildRig({
-        accounts: [makeAccount("acct-1")],
-        initialExpiries: { "acct-1": now + 10 * 60 * 1000 },
-        initialNow: now,
-      });
-      rigs.push(rig);
-      const rotatedTo = now + 8 * 60 * 60 * 1000;
+      const rig = accountRig("acct-1", NOW + 10 * 60 * 1000);
+      const rotatedTo = NOW + 8 * 60 * 60 * 1000;
       writeSessionToken(rig.rootDir, "sess-a", { expiresAt: rotatedTo, accountId: "acct-1" });
 
       const [result] = await rig.refresher.refreshNow("acct-1");
@@ -1078,17 +902,11 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("takes the newest copy when several sessions hold rotations", async () => {
-      const now = 1_700_000_000_000;
-      const rig = buildRig({
-        accounts: [makeAccount("acct-1")],
-        initialExpiries: { "acct-1": now + 10 * 60 * 1000 },
-        initialNow: now,
-      });
-      rigs.push(rig);
-      const newest = now + 9 * 60 * 60 * 1000;
-      writeSessionToken(rig.rootDir, "sess-a", { expiresAt: now + 2 * 60 * 60 * 1000, accountId: "acct-1" });
+      const rig = accountRig("acct-1", NOW + 10 * 60 * 1000);
+      const newest = NOW + 9 * 60 * 60 * 1000;
+      writeSessionToken(rig.rootDir, "sess-a", { expiresAt: NOW + 2 * 60 * 60 * 1000, accountId: "acct-1" });
       writeSessionToken(rig.rootDir, "sess-b", { expiresAt: newest, accountId: "acct-1" });
-      writeSessionToken(rig.rootDir, "sess-c", { expiresAt: now + 3 * 60 * 60 * 1000, accountId: "acct-1" });
+      writeSessionToken(rig.rootDir, "sess-c", { expiresAt: NOW + 3 * 60 * 60 * 1000, accountId: "acct-1" });
 
       const [result] = await rig.refresher.refreshNow("acct-1");
 
@@ -1098,16 +916,9 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("ignores a session copy that is behind the source", async () => {
-      const now = 1_700_000_000_000;
-      const sourceExpiry = now + 10 * 60 * 1000;
-      const rig = buildRig({
-        accounts: [makeAccount("acct-1")],
-        initialExpiries: { "acct-1": sourceExpiry },
-        initialNow: now,
-      });
-      rigs.push(rig);
-      writeSessionToken(rig.rootDir, "sess-a", { expiresAt: now + 5 * 60 * 1000, accountId: "acct-1" });
-      rig.spawnHandle.effects = [{ rotateTo: now + 8 * 60 * 60 * 1000 }];
+      const rig = accountRig("acct-1", NOW + 10 * 60 * 1000);
+      writeSessionToken(rig.rootDir, "sess-a", { expiresAt: NOW + 5 * 60 * 1000, accountId: "acct-1" });
+      rig.spawnHandle.effects = [{ rotateTo: NOW + 8 * 60 * 60 * 1000 }];
 
       const [result] = await rig.refresher.refreshNow("acct-1");
 
@@ -1117,15 +928,9 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("ignores a newer copy whose subtree marker names another account", async () => {
-      const now = 1_700_000_000_000;
-      const rig = buildRig({
-        accounts: [makeAccount("acct-1")],
-        initialExpiries: { "acct-1": now + 10 * 60 * 1000 },
-        initialNow: now,
-      });
-      rigs.push(rig);
-      writeSessionToken(rig.rootDir, "sess-a", { expiresAt: now + 8 * 60 * 60 * 1000, accountId: "acct-2" });
-      rig.spawnHandle.effects = [{ rotateTo: now + 6 * 60 * 60 * 1000 }];
+      const rig = accountRig("acct-1", NOW + 10 * 60 * 1000);
+      writeSessionToken(rig.rootDir, "sess-a", { expiresAt: NOW + 8 * 60 * 60 * 1000, accountId: "acct-2" });
+      rig.spawnHandle.effects = [{ rotateTo: NOW + 6 * 60 * 60 * 1000 }];
 
       const [result] = await rig.refresher.refreshNow("acct-1");
 
@@ -1134,15 +939,9 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("ignores a newer copy in a subtree with no recorded account at all", async () => {
-      const now = 1_700_000_000_000;
-      const rig = buildRig({
-        accounts: [makeAccount("acct-1")],
-        initialExpiries: { "acct-1": now + 10 * 60 * 1000 },
-        initialNow: now,
-      });
-      rigs.push(rig);
-      writeSessionToken(rig.rootDir, "sess-a", { expiresAt: now + 8 * 60 * 60 * 1000, accountId: null });
-      rig.spawnHandle.effects = [{ rotateTo: now + 6 * 60 * 60 * 1000 }];
+      const rig = accountRig("acct-1", NOW + 10 * 60 * 1000);
+      writeSessionToken(rig.rootDir, "sess-a", { expiresAt: NOW + 8 * 60 * 60 * 1000, accountId: null });
+      rig.spawnHandle.effects = [{ rotateTo: NOW + 6 * 60 * 60 * 1000 }];
 
       const [result] = await rig.refresher.refreshNow("acct-1");
 
@@ -1151,14 +950,13 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("skips a session whose subtree escapes into another account's root", async () => {
-      const now = 1_700_000_000_000;
       const rig = buildRig({
         accounts: [makeAccount("acct-1"), makeAccount("acct-2")],
         initialExpiries: {
-          "acct-1": now + 10 * 60 * 1000,
-          "acct-2": now + 8 * 60 * 60 * 1000,
+          "acct-1": NOW + 10 * 60 * 1000,
+          "acct-2": NOW + 8 * 60 * 60 * 1000,
         },
-        initialNow: now,
+        initialNow: NOW,
       });
       rigs.push(rig);
 
@@ -1169,7 +967,7 @@ describe("ClaudeOAuthRefresher", () => {
         path.join(rig.rootDir, "provider-accounts", "claude", "acct-2", ".claude"),
         path.join(sessionDir, ".claude"),
       );
-      rig.spawnHandle.effects = [{ rotateTo: now + 6 * 60 * 60 * 1000 }];
+      rig.spawnHandle.effects = [{ rotateTo: NOW + 6 * 60 * 60 * 1000 }];
 
       const [result] = await rig.refresher.refreshNow("acct-1");
 
@@ -1182,11 +980,9 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("does not refill a source that a sign-in emptied from a session's copy of the old credential", async () => {
-      const now = 1_700_000_000_000;
-      const rig = buildRig({ accounts: [makeAccount("acct-1")], initialNow: now });
-      rigs.push(rig);
+      const rig = accountRig("acct-1");
       // The sign-in removed the source. The session holds what was pushed to it before that.
-      writeSessionToken(rig.rootDir, "sess-old", { expiresAt: now + 40 * 60 * 1000, accountId: "acct-1" });
+      writeSessionToken(rig.rootDir, "sess-old", { expiresAt: NOW + 40 * 60 * 1000, accountId: "acct-1" });
       const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
 
       const [result] = await rig.refresher.refreshNow("acct-1");
@@ -1199,8 +995,7 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("leaves an account alone while its sign-in has removed the source", async () => {
-      const now = 1_700_000_000_000;
-      const rig = buildRig({ accounts: [makeAccount("acct-1", { status: "authenticating" })], initialNow: now });
+      const rig = buildRig({ accounts: [makeAccount("acct-1", { status: "authenticating" })], initialNow: NOW });
       rigs.push(rig);
 
       const logs = captureLogs();
@@ -1215,15 +1010,9 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("does not adopt a session's copy of the credential that was rejected", async () => {
-      const now = 1_700_000_000_000;
-      const rig = buildRig({
-        accounts: [makeAccount("acct-1")],
-        initialExpiries: { "acct-1": now + 40 * 60 * 1000 },
-        initialNow: now,
-      });
-      rigs.push(rig);
+      const rig = accountRig("acct-1", NOW + 40 * 60 * 1000);
       const rejected = fs.readFileSync(accountTokenFile(rig.rootDir, "acct-1"), "utf8");
-      rig.spawnHandle.effects = [{ blank: true }, { rotateTo: now + 8 * 60 * 60 * 1000 }];
+      rig.spawnHandle.effects = [{ blank: true }, { rotateTo: NOW + 8 * 60 * 60 * 1000 }];
       await rig.refresher.refreshNow("acct-1");
 
       // A session still holds the rejected credential, and a sign-in's token expires before it.
@@ -1231,7 +1020,7 @@ describe("ClaudeOAuthRefresher", () => {
       fs.mkdirSync(path.dirname(sessionFile), { recursive: true });
       fs.writeFileSync(sessionFile, rejected, "utf8");
       writeSessionAccountMarker(rig.rootDir, "sess-old", "claude", "acct-1");
-      writeCredentials(accountRootOf(rig.rootDir, "acct-1"), { expiresAt: now + 30 * 60 * 1000 });
+      writeCredentials(accountRootOf(rig.rootDir, "acct-1"), { expiresAt: NOW + 30 * 60 * 1000 });
       const signedIn = readSourceCredentials(rig.rootDir, "acct-1");
 
       const [result] = await rig.refresher.refreshNow("acct-1");
@@ -1242,12 +1031,10 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("leaves a blanked source on disk and still reports missing_credentials", async () => {
-      const now = 1_700_000_000_000;
-      const rig = buildRig({ accounts: [makeAccount("acct-1")], initialNow: now });
-      rigs.push(rig);
+      const rig = accountRig("acct-1");
       const accountRoot = path.join(rig.rootDir, "provider-accounts", "claude", "acct-1");
       writeBlankedCredentials(accountRoot);
-      writeSessionToken(rig.rootDir, "sess-a", { expiresAt: now + 8 * 60 * 60 * 1000, accountId: "acct-1" });
+      writeSessionToken(rig.rootDir, "sess-a", { expiresAt: NOW + 8 * 60 * 60 * 1000, accountId: "acct-1" });
 
       const [result] = await rig.refresher.refreshNow("acct-1");
 
@@ -1258,19 +1045,6 @@ describe("ClaudeOAuthRefresher", () => {
   });
 
   describe("private probe copy", () => {
-    const now = 1_700_000_000_000;
-    const inMargin = now + 40 * 60 * 1000;
-
-    function marginRig(lateRotationWaitMs?: number): TestRig {
-      const rig = buildRig({
-        accounts: [makeAccount("acct-1")],
-        initialExpiries: { "acct-1": inMargin },
-        initialNow: now,
-        lateRotationWaitMs,
-      });
-      rigs.push(rig);
-      return rig;
-    }
 
     it("runs the probe in a private copy and removes it, never in the account root", async () => {
       const rig = marginRig();
@@ -1298,7 +1072,7 @@ describe("ClaudeOAuthRefresher", () => {
       expect(copy.accessToken).toBe(source.accessToken);
       expect(copy.refreshToken).toBe(source.refreshToken);
       // Well inside the CLI's 5-minute window, which the source (40 minutes left) is not.
-      expect(copy.expiresAt).toBeLessThanOrEqual(now + 60_000);
+      expect(copy.expiresAt).toBeLessThanOrEqual(NOW + 60_000);
       expect(readSourceCredentials(rig.rootDir, "acct-1").expiresAt).toBe(inMargin);
     });
 
@@ -1339,7 +1113,7 @@ describe("ClaudeOAuthRefresher", () => {
       expect(rig.spawnHandle.invocations.length).toBe(1);
       expect(rig.sseCalls.filter((c) => c.event === "claude_account_unauthenticated").length).toBe(1);
 
-      writeCredentials(accountRootOf(rig.rootDir, "acct-1"), { expiresAt: now + 8 * 60 * 60 * 1000 });
+      writeCredentials(accountRootOf(rig.rootDir, "acct-1"), { expiresAt: NOW + 8 * 60 * 60 * 1000 });
       const [signedIn] = await rig.refresher.refreshNow("acct-1");
       expect(signedIn!.outcome).toBe("noop");
       expect(rig.sseCalls.map((c) => c.event)).toContain("claude_account_authenticated");
@@ -1348,7 +1122,7 @@ describe("ClaudeOAuthRefresher", () => {
 
     it("harvests a session that spent the grant first, and does not report the account revoked", async () => {
       const rig = marginRig();
-      const rotatedTo = now + 8 * 60 * 60 * 1000;
+      const rotatedTo = NOW + 8 * 60 * 60 * 1000;
       rig.spawnHandle.effects = [{
         blank: true,
         sideEffect: () => writeSessionToken(rig.rootDir, "sess-a", { expiresAt: rotatedTo, accountId: "acct-1" }),
@@ -1364,7 +1138,7 @@ describe("ClaudeOAuthRefresher", () => {
 
     it("harvests a session rotation that is written after the probe was rejected", async () => {
       const rig = marginRig(200);
-      const rotatedTo = now + 8 * 60 * 60 * 1000;
+      const rotatedTo = NOW + 8 * 60 * 60 * 1000;
       rig.spawnHandle.effects = [{
         blank: true,
         sideEffect: () => setTimeout(
@@ -1387,7 +1161,7 @@ describe("ClaudeOAuthRefresher", () => {
         blank: true,
         // A session's rotation that its write-back watch published.
         sideEffect: () => setTimeout(
-          () => writeCredentials(accountRootOf(rig.rootDir, "acct-1"), { expiresAt: now + 8 * 60 * 60 * 1000 }),
+          () => writeCredentials(accountRootOf(rig.rootDir, "acct-1"), { expiresAt: NOW + 8 * 60 * 60 * 1000 }),
           50,
         ),
       }];
@@ -1401,7 +1175,7 @@ describe("ClaudeOAuthRefresher", () => {
 
     it("installs the rotation beside a key that another writer changed during the probe", async () => {
       const rig = marginRig();
-      const rotatedTo = now + 8 * 60 * 60 * 1000;
+      const rotatedTo = NOW + 8 * 60 * 60 * 1000;
       const sourceFile = accountTokenFile(rig.rootDir, "acct-1");
       rig.spawnHandle.effects = [{
         rotateTo: rotatedTo,
@@ -1421,7 +1195,7 @@ describe("ClaudeOAuthRefresher", () => {
 
     it("installs over a source that another CLI blanked because this probe won the grant", async () => {
       const rig = marginRig();
-      const rotatedTo = now + 8 * 60 * 60 * 1000;
+      const rotatedTo = NOW + 8 * 60 * 60 * 1000;
       rig.spawnHandle.effects = [{
         rotateTo: rotatedTo,
         sideEffect: () => writeBlankedCredentials(accountRootOf(rig.rootDir, "acct-1")),
@@ -1452,10 +1226,10 @@ describe("ClaudeOAuthRefresher", () => {
 
     it("keeps a source that changed while the probe ran", async () => {
       const rig = marginRig();
-      const signedInUntil = now + 7 * 60 * 60 * 1000;
+      const signedInUntil = NOW + 7 * 60 * 60 * 1000;
       let signedIn: SeenCredentials | null = null;
       rig.spawnHandle.effects = [{
-        rotateTo: now + 8 * 60 * 60 * 1000,
+        rotateTo: NOW + 8 * 60 * 60 * 1000,
         sideEffect: () => {
           writeCredentials(accountRootOf(rig.rootDir, "acct-1"), { expiresAt: signedInUntil });
           signedIn = readSourceCredentials(rig.rootDir, "acct-1");
@@ -1484,7 +1258,7 @@ describe("ClaudeOAuthRefresher", () => {
 
     it("keeps a rotation that it could not install, and installs it on the next tick without a spawn", async () => {
       const rig = marginRig();
-      const rotatedTo = now + 8 * 60 * 60 * 1000;
+      const rotatedTo = NOW + 8 * 60 * 60 * 1000;
       const sourceBefore = fs.readFileSync(accountTokenFile(rig.rootDir, "acct-1"), "utf8");
       rig.spawnHandle.effects = [{ rotateTo: rotatedTo }];
       const errors = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -1516,7 +1290,7 @@ describe("ClaudeOAuthRefresher", () => {
       vi.useFakeTimers();
       try {
         const rig = marginRig();
-        const rotatedTo = now + 8 * 60 * 60 * 1000;
+        const rotatedTo = NOW + 8 * 60 * 60 * 1000;
         rig.spawnHandle.effects = [{ hang: true }];
 
         const tick = rig.refresher.refreshNow("acct-1");
@@ -1542,7 +1316,7 @@ describe("ClaudeOAuthRefresher", () => {
       vi.useFakeTimers();
       try {
         const rig = marginRig();
-        const rotatedTo = now + 8 * 60 * 60 * 1000;
+        const rotatedTo = NOW + 8 * 60 * 60 * 1000;
         rig.spawnHandle.effects = [{ hang: true }];
         const logs = captureLogs();
 
@@ -1575,7 +1349,7 @@ describe("ClaudeOAuthRefresher", () => {
       vi.useFakeTimers();
       try {
         const rig = marginRig();
-        const rotatedTo = now + 8 * 60 * 60 * 1000;
+        const rotatedTo = NOW + 8 * 60 * 60 * 1000;
         rig.spawnHandle.effects = [{ hang: true }];
 
         const tick = rig.refresher.refreshNow("acct-1");
@@ -1585,9 +1359,7 @@ describe("ClaudeOAuthRefresher", () => {
         await vi.advanceTimersByTimeAsync(PROBE_COPY_POLL_MS);
         // The CLI spent the installed credential's grant, so the source must get its successor.
         writeCredentials(home, { expiresAt: rotatedTo + 1 });
-        const successor = (JSON.parse(fs.readFileSync(path.join(home, ".claude", ".credentials.json"), "utf8")) as {
-          claudeAiOauth: SeenCredentials;
-        }).claudeAiOauth;
+        const successor = readCredentials(home);
         rig.spawnHandle.children[0]!.emit("exit", 0, null);
         const [result] = await tick;
 
@@ -1615,13 +1387,8 @@ describe("ClaudeOAuthRefresher", () => {
       };
     }
 
-    function readCopyOf(home: string): SeenCredentials {
-      const raw = fs.readFileSync(path.join(home, ".claude", ".credentials.json"), "utf8");
-      return (JSON.parse(raw) as { claudeAiOauth: SeenCredentials }).claudeAiOauth;
-    }
-
     describe("a rotation installed while the CLI runs", () => {
-      const rotatedTo = now + 8 * 60 * 60 * 1000;
+      const rotatedTo = NOW + 8 * 60 * 60 * 1000;
       beforeEach(() => { vi.useFakeTimers(); });
       afterEach(() => { vi.useRealTimers(); });
 
@@ -1630,7 +1397,7 @@ describe("ClaudeOAuthRefresher", () => {
         const probe = await startHangingProbe(rig);
         writeCredentials(probe.home, { expiresAt: rotatedTo });
         await vi.advanceTimersByTimeAsync(PROBE_COPY_POLL_MS);
-        const installed = readCopyOf(probe.home);
+        const installed = readCredentials(probe.home);
 
         writeBlankedCredentials(accountRootOf(rig.rootDir, "acct-1"));
         probe.exit();
@@ -1648,7 +1415,7 @@ describe("ClaudeOAuthRefresher", () => {
         await vi.advanceTimersByTimeAsync(PROBE_COPY_POLL_MS);
 
         // A shorter life than the rotation's, so that no expiry shows the replacement.
-        writeCredentials(accountRootOf(rig.rootDir, "acct-1"), { expiresAt: now + 2 * 60 * 60 * 1000 });
+        writeCredentials(accountRootOf(rig.rootDir, "acct-1"), { expiresAt: NOW + 2 * 60 * 60 * 1000 });
         const signedIn = readSourceCredentials(rig.rootDir, "acct-1");
         probe.exit();
         const [result] = await probe.tick;
@@ -1685,13 +1452,11 @@ describe("ClaudeOAuthRefresher", () => {
         const probe = await startHangingProbe(rig);
         writeCredentials(probe.home, { expiresAt: rotatedTo });
         await vi.advanceTimersByTimeAsync(PROBE_COPY_POLL_MS);
-        const installed = readCopyOf(probe.home);
+        const installed = readCredentials(probe.home);
 
         writeBlankedCredentials(accountRootOf(rig.rootDir, "acct-1"));
         const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-        const rename = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
-          throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
-        });
+        const rename = failNextRename();
         probe.exit();
         const [failed] = await probe.tick;
         rename.mockRestore();
@@ -1725,14 +1490,12 @@ describe("ClaudeOAuthRefresher", () => {
         const rig = marginRig();
         const keptHome = await keepInstalledCopy(rig);
         const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-        const rename = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
-          throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
-        });
+        const rename = failNextRename();
         let successor: SeenCredentials | null = null;
 
         await rig.refresher.runInPrivateCopy("acct-1", async (home) => {
           writeCredentials(home, { expiresAt: rotatedTo + 1 });
-          successor = readCopyOf(home);
+          successor = readCredentials(home);
         });
         rename.mockRestore();
         errors.mockRestore();
@@ -1757,12 +1520,6 @@ describe("ClaudeOAuthRefresher", () => {
         expect(rig.spawnHandle.invocations).toHaveLength(1);
       });
 
-      const failRename = (): void => {
-        vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
-          throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
-        });
-      };
-
       it("lets a naming run's rotation take the place of a kept installed copy that cannot be installed again", async () => {
         const rig = marginRig();
         await keepInstalledCopy(rig);
@@ -1771,11 +1528,11 @@ describe("ClaudeOAuthRefresher", () => {
 
         await rig.refresher.runInPrivateCopy("acct-1", async (home) => {
           writeCredentials(home, { expiresAt: rotatedTo + 1 });
-          successor = readCopyOf(home);
+          successor = readCredentials(home);
           writeBlankedCredentials(accountRootOf(rig.rootDir, "acct-1"));
           // Both installs fail: the kept copy's over the blank, and this run's.
-          failRename();
-          failRename();
+          failNextRename();
+          failNextRename();
         });
         vi.mocked(fs.renameSync).mockRestore();
         errors.mockRestore();
@@ -1794,7 +1551,7 @@ describe("ClaudeOAuthRefresher", () => {
         await rig.refresher.runInPrivateCopy("acct-1", async (home) => {
           fs.writeFileSync(path.join(home, ".claude", ".credentials.json"), "{", "utf8");
           writeBlankedCredentials(accountRootOf(rig.rootDir, "acct-1"));
-          failRename();
+          failNextRename();
         });
         vi.mocked(fs.renameSync).mockRestore();
         errors.mockRestore();
@@ -1813,7 +1570,7 @@ describe("ClaudeOAuthRefresher", () => {
 
         await rig.refresher.runInPrivateCopy("acct-1", async (home) => {
           writeCredentials(home, { expiresAt: rotatedTo + 1 });
-          successor = readCopyOf(home);
+          successor = readCredentials(home);
           writeBlankedCredentials(accountRootOf(rig.rootDir, "acct-1"));
         });
         errors.mockRestore();
@@ -1829,8 +1586,8 @@ describe("ClaudeOAuthRefresher", () => {
         await vi.advanceTimersByTimeAsync(PROBE_COPY_POLL_MS);
         // The CLI rotates again, and that successor cannot be installed: it is kept.
         writeCredentials(probe.home, { expiresAt: rotatedTo + 1 });
-        const successor = readCopyOf(probe.home);
-        failRename();
+        const successor = readCredentials(probe.home);
+        failNextRename();
         probe.exit();
         await probe.tick;
         expect(fs.existsSync(probe.home)).toBe(true);
@@ -1838,8 +1595,8 @@ describe("ClaudeOAuthRefresher", () => {
         // A naming run of the installed credential rotates it too, and nothing can be installed.
         await rig.refresher.runInPrivateCopy("acct-1", async (home) => {
           writeCredentials(home, { expiresAt: rotatedTo + 2 });
-          failRename();
-          failRename();
+          failNextRename();
+          failNextRename();
         });
         vi.mocked(fs.renameSync).mockRestore();
         errors.mockRestore();
@@ -1897,7 +1654,7 @@ describe("ClaudeOAuthRefresher", () => {
         rig.refresher.once("refreshed", () => { throw new Error("listener failed"); });
         const probe = await startHangingProbe(rig);
         // No later than the source's expiry, so that only the record of the install shows it.
-        writeCredentials(probe.home, { expiresAt: now + 30 * 60 * 1000 });
+        writeCredentials(probe.home, { expiresAt: NOW + 30 * 60 * 1000 });
         await vi.advanceTimersByTimeAsync(PROBE_COPY_POLL_MS);
 
         probe.exit();
@@ -1938,10 +1695,8 @@ describe("ClaudeOAuthRefresher", () => {
         await vi.advanceTimersByTimeAsync(PROBE_COPY_POLL_MS);
 
         writeCredentials(probe.home, { expiresAt: rotatedTo + 1 });
-        const successor = readCopyOf(probe.home);
-        const rename = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
-          throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
-        });
+        const successor = readCredentials(probe.home);
+        const rename = failNextRename();
         probe.exit();
         const [failed] = await probe.tick;
         rename.mockRestore();
@@ -1958,7 +1713,7 @@ describe("ClaudeOAuthRefresher", () => {
         const rig = marginRig();
         const probe = await startHangingProbe(rig);
         // Inside the safety margin, so that the success path schedules a tick in a second.
-        writeCredentials(probe.home, { expiresAt: now + 30 * 60 * 1000 });
+        writeCredentials(probe.home, { expiresAt: NOW + 30 * 60 * 1000 });
         await vi.advanceTimersByTimeAsync(PROBE_COPY_POLL_MS);
         await vi.advanceTimersByTimeAsync(2_000);
 
@@ -2018,7 +1773,7 @@ describe("ClaudeOAuthRefresher", () => {
 
     it("keeps a rotation while the source cannot be read, and does not end the account for it", async () => {
       const rig = marginRig();
-      const rotatedTo = now + 8 * 60 * 60 * 1000;
+      const rotatedTo = NOW + 8 * 60 * 60 * 1000;
       const sourceFile = accountTokenFile(rig.rootDir, "acct-1");
       const sourceBefore = fs.readFileSync(sourceFile, "utf8");
       // Another writer is part-way through the file when the probe ends.
@@ -2042,7 +1797,7 @@ describe("ClaudeOAuthRefresher", () => {
 
     it("keeps a copy that it cannot read after a probe, and judges it again before any new spawn", async () => {
       const rig = marginRig();
-      const rotatedTo = now + 8 * 60 * 60 * 1000;
+      const rotatedTo = NOW + 8 * 60 * 60 * 1000;
       const copyFile = (): string => path.join(rig.spawnHandle.invocations[0]!.home, ".claude", ".credentials.json");
       rig.spawnHandle.effects = [{ sideEffect: () => fs.writeFileSync(copyFile(), "{", "utf8") }];
 
@@ -2081,11 +1836,9 @@ describe("ClaudeOAuthRefresher", () => {
 
     it("releases a kept rotation that it cannot read when a sign-in replaces the source", async () => {
       const rig = marginRig();
-      rig.spawnHandle.effects = [{ rotateTo: now + 8 * 60 * 60 * 1000 }];
+      rig.spawnHandle.effects = [{ rotateTo: NOW + 8 * 60 * 60 * 1000 }];
       const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-      const rename = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
-        throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
-      });
+      const rename = failNextRename();
       await rig.refresher.refreshNow("acct-1");
       rename.mockRestore();
       errors.mockRestore();
@@ -2093,7 +1846,7 @@ describe("ClaudeOAuthRefresher", () => {
       expect(fs.existsSync(keptHome)).toBe(true);
 
       fs.writeFileSync(path.join(keptHome, ".claude", ".credentials.json"), "{", "utf8");
-      writeCredentials(accountRootOf(rig.rootDir, "acct-1"), { expiresAt: now + 8 * 60 * 60 * 1000 });
+      writeCredentials(accountRootOf(rig.rootDir, "acct-1"), { expiresAt: NOW + 8 * 60 * 60 * 1000 });
       const [afterSignIn] = await rig.refresher.refreshNow("acct-1");
 
       expect(afterSignIn!.outcome).toBe("noop");
@@ -2120,25 +1873,7 @@ describe("ClaudeOAuthRefresher", () => {
   });
 
   describe("private run (session naming)", () => {
-    const now = 1_700_000_000_000;
-    const inMargin = now + 40 * 60 * 1000;
-    const rotatedTo = now + 8 * 60 * 60 * 1000;
-
-    function marginRig(lateRotationWaitMs?: number): TestRig {
-      const rig = buildRig({
-        accounts: [makeAccount("acct-1")],
-        initialExpiries: { "acct-1": inMargin },
-        initialNow: now,
-        lateRotationWaitMs,
-      });
-      rigs.push(rig);
-      return rig;
-    }
-
-    function readCopy(home: string): SeenCredentials {
-      const raw = fs.readFileSync(path.join(home, ".claude", ".credentials.json"), "utf8");
-      return (JSON.parse(raw) as { claudeAiOauth: SeenCredentials }).claudeAiOauth;
-    }
+    const rotatedTo = NOW + 8 * 60 * 60 * 1000;
 
     function events(rig: TestRig): string[] {
       return rig.sseCalls.map((c) => c.event);
@@ -2152,7 +1887,7 @@ describe("ClaudeOAuthRefresher", () => {
 
       const value = await rig.refresher.runInPrivateCopy("acct-1", async (home) => {
         seenHome = home;
-        seen = readCopy(home);
+        seen = readCredentials(home);
         return "named";
       });
 
@@ -2233,9 +1968,7 @@ describe("ClaudeOAuthRefresher", () => {
       const rig = marginRig();
       rig.spawnHandle.effects = [{ rotateTo: rotatedTo }];
       const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-      const rename = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
-        throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
-      });
+      const rename = failNextRename();
       await rig.refresher.refreshNow("acct-1");
       rename.mockRestore();
       errors.mockRestore();
@@ -2288,9 +2021,7 @@ describe("ClaudeOAuthRefresher", () => {
       const rig = marginRig();
       rig.spawnHandle.effects = [{ rotateTo: rotatedTo }];
       const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-      const rename = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
-        throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
-      });
+      const rename = failNextRename();
       await rig.refresher.refreshNow("acct-1");
       rename.mockRestore();
       errors.mockRestore();
@@ -2368,9 +2099,7 @@ describe("ClaudeOAuthRefresher", () => {
       const rig = marginRig();
       let home = "";
       const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-      const rename = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
-        throw Object.assign(new Error("EROFS: read-only file system"), { code: "EROFS" });
-      });
+      const rename = failNextRename("EROFS");
 
       await rig.refresher.runInPrivateCopy("acct-1", async (copyHome) => {
         home = copyHome;
@@ -2460,22 +2189,17 @@ describe("ClaudeOAuthRefresher", () => {
       const rig = marginRig();
       rig.spawnHandle.effects = [{ rotateTo: rotatedTo }];
       const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-      const failRename = (): void => {
-        vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
-          throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
-        });
-      };
-      failRename();
+      failNextRename();
       await rig.refresher.refreshNow("acct-1");
       const olderHome = rig.spawnHandle.invocations[0]!.home;
       // A sign-in replaces the token that the kept rotation came from.
       writeCredentials(accountRootOf(rig.rootDir, "acct-1"), { expiresAt: inMargin });
       let newer: SeenCredentials | null = null;
-      failRename();
+      failNextRename();
 
       await rig.refresher.runInPrivateCopy("acct-1", async (home) => {
         writeCredentials(home, { expiresAt: rotatedTo + 1 });
-        newer = readCopy(home);
+        newer = readCredentials(home);
       });
       vi.mocked(fs.renameSync).mockRestore();
       errors.mockRestore();
@@ -2489,13 +2213,11 @@ describe("ClaudeOAuthRefresher", () => {
     it("keeps a kept rotation when a later copy of the same credential cannot be read", async () => {
       const rig = marginRig();
       const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-      vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
-        throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
-      });
+      failNextRename();
       let successor: SeenCredentials | null = null;
       await rig.refresher.runInPrivateCopy("acct-1", async (home) => {
         writeCredentials(home, { expiresAt: rotatedTo });
-        successor = readCopy(home);
+        successor = readCredentials(home);
       });
       vi.mocked(fs.renameSync).mockRestore();
       let unreadableHome = "";
@@ -2528,13 +2250,11 @@ describe("ClaudeOAuthRefresher", () => {
       // A sign-in replaces the token that the earlier run copied.
       writeCredentials(accountRootOf(rig.rootDir, "acct-1"), { expiresAt: inMargin });
       const signedIn = fs.readFileSync(sourceFile, "utf8");
-      vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
-        throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
-      });
+      failNextRename();
       let successor: SeenCredentials | null = null;
       await rig.refresher.runInPrivateCopy("acct-1", async (home) => {
         writeCredentials(home, { expiresAt: rotatedTo + 1 });
-        successor = readCopy(home);
+        successor = readCredentials(home);
       });
       vi.mocked(fs.renameSync).mockRestore();
 
@@ -2574,7 +2294,7 @@ describe("ClaudeOAuthRefresher", () => {
 
       const tick = rig.refresher.refreshNow("acct-1");
       await rig.refresher.runInPrivateCopy("acct-1", async (home) => {
-        seen = readCopy(home);
+        seen = readCredentials(home);
       });
       await tick;
 
@@ -2596,19 +2316,13 @@ describe("ClaudeOAuthRefresher", () => {
   });
 
   describe("retry schedule", () => {
-    const now = 1_700_000_000_000;
 
     // The last chance is 7 minutes before expiry, sooner than the backoff in each row.
     it.each([
       { failure: "rate-limited", stderr: "HTTP 429 rate_limit_error", ticks: 1, expiresInMin: 8.5, clamped: 90_000, backoff: 120_000 },
       { failure: "unclassified", stderr: "", ticks: 2, expiresInMin: 9.5, clamped: 150_000, backoff: 300_000 },
     ])("clamps the backoff to the last chance before the sessions refresh after $failure failures", async (row) => {
-      const rig = buildRig({
-        accounts: [makeAccount("acct-1")],
-        initialExpiries: { "acct-1": now + row.expiresInMin * 60 * 1000 },
-        initialNow: now,
-      });
-      rigs.push(rig);
+      const rig = accountRig("acct-1", NOW + row.expiresInMin * 60 * 1000);
       rig.spawnHandle.effects = Array.from({ length: row.ticks * 2 }, () => ({ stderr: row.stderr }));
       const timeouts = vi.spyOn(globalThis, "setTimeout");
 
@@ -2624,9 +2338,7 @@ describe("ClaudeOAuthRefresher", () => {
 
   describe("failure logging", () => {
     it("names a blanked source distinctly from a missing one", async () => {
-      const now = 1_700_000_000_000;
-      const rig = buildRig({ accounts: [makeAccount("acct-1")], initialNow: now });
-      rigs.push(rig);
+      const rig = accountRig("acct-1");
 
       const [missing] = await rig.refresher.refreshNow("acct-1");
       expect(missing!.outcome).toBe("missing_credentials");
@@ -2644,13 +2356,7 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("logs a redacted excerpt of the CLI output on an unclassified failure", async () => {
-      const now = 1_700_000_000_000;
-      const rig = buildRig({
-        accounts: [makeAccount("acct-1")],
-        initialExpiries: { "acct-1": now - 60 * 1000 },
-        initialNow: now,
-      });
-      rigs.push(rig);
+      const rig = accountRig("acct-1", NOW - 60 * 1000);
       rig.spawnHandle.effects = [
         { stderr: "claude v2.1.0\nError: token refresh did not complete\n"
             + `Authorization: Bearer ${FAKE_OAUTH_TOKEN}\n` },
@@ -2670,13 +2376,7 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("reports a valid token that was not rotated as not_rotated, with the time left", async () => {
-      const now = 1_700_000_000_000;
-      const rig = buildRig({
-        accounts: [makeAccount("acct-1")],
-        initialExpiries: { "acct-1": now + 40 * 60 * 1000 },
-        initialNow: now,
-      });
-      rigs.push(rig);
+      const rig = accountRig("acct-1", NOW + 40 * 60 * 1000);
       rig.spawnHandle.effects = [{ stderr: "Error: token refresh did not complete" }];
 
       const logs = captureLogs();
@@ -2693,13 +2393,7 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("names a CLI that cannot start", async () => {
-      const now = 1_700_000_000_000;
-      const rig = buildRig({
-        accounts: [makeAccount("acct-1")],
-        initialExpiries: { "acct-1": now + 40 * 60 * 1000 },
-        initialNow: now,
-      });
-      rigs.push(rig);
+      const rig = accountRig("acct-1", NOW + 40 * 60 * 1000);
       rig.spawnHandle.effects = [{ failsToStart: true }];
 
       const logs = captureLogs();
@@ -2714,13 +2408,7 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("names what stopped the private copy", async () => {
-      const now = 1_700_000_000_000;
-      const rig = buildRig({
-        accounts: [makeAccount("acct-1")],
-        initialExpiries: { "acct-1": now + 40 * 60 * 1000 },
-        initialNow: now,
-      });
-      rigs.push(rig);
+      const rig = accountRig("acct-1", NOW + 40 * 60 * 1000);
       vi.stubEnv("TMPDIR", path.join(rig.rootDir, "no-such-directory"));
 
       let result: Awaited<ReturnType<typeof rig.refresher.refreshNow>>[number];
@@ -2736,13 +2424,7 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("keeps an email address out of the reason", async () => {
-      const now = 1_700_000_000_000;
-      const rig = buildRig({
-        accounts: [makeAccount("acct-1")],
-        initialExpiries: { "acct-1": now - 60 * 1000 },
-        initialNow: now,
-      });
-      rigs.push(rig);
+      const rig = accountRig("acct-1", NOW - 60 * 1000);
       rig.spawnHandle.effects = [{ stderr: "Error: request failed for person@example.com\n" }];
 
       const logs = captureLogs();
@@ -2760,13 +2442,7 @@ describe("ClaudeOAuthRefresher", () => {
     }
 
     it("says in the first revoked line what ran and what it found, and keeps the repeated line short", async () => {
-      const now = 1_700_000_000_000;
-      const rig = buildRig({
-        accounts: [makeAccount("acct-1")],
-        initialExpiries: { "acct-1": now + 40 * 60 * 1000 },
-        initialNow: now,
-      });
-      rigs.push(rig);
+      const rig = accountRig("acct-1", NOW + 40 * 60 * 1000);
       const source = readSourceCredentials(rig.rootDir, "acct-1");
       rig.spawnHandle.effects = [
         {
@@ -2798,13 +2474,7 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("names a forced heal of a token with time left in the revoked line", async () => {
-      const now = 1_700_000_000_000;
-      const rig = buildRig({
-        accounts: [makeAccount("acct-1")],
-        initialExpiries: { "acct-1": now + 8 * 60 * 60 * 1000 },
-        initialNow: now,
-      });
-      rigs.push(rig);
+      const rig = accountRig("acct-1", NOW + 8 * 60 * 60 * 1000);
       rig.spawnHandle.effects = [{ blank: true }];
 
       const logs = captureLogs();
@@ -2819,13 +2489,7 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("names a turn start, and an expired token, in the revoked line", async () => {
-      const now = 1_700_000_000_000;
-      const rig = buildRig({
-        accounts: [makeAccount("acct-1")],
-        initialExpiries: { "acct-1": now - 3 * 60 * 1000 },
-        initialNow: now,
-      });
-      rigs.push(rig);
+      const rig = accountRig("acct-1", NOW - 3 * 60 * 1000);
       rig.spawnHandle.effects = [{ blank: true }];
 
       const logs = captureLogs();
@@ -2839,13 +2503,7 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("names the output as the source of the verdict when no copy was blanked", async () => {
-      const now = 1_700_000_000_000;
-      const rig = buildRig({
-        accounts: [makeAccount("acct-1")],
-        initialExpiries: { "acct-1": now + 5 * 60 * 1000 },
-        initialNow: now,
-      });
-      rigs.push(rig);
+      const rig = accountRig("acct-1", NOW + 5 * 60 * 1000);
       rig.spawnHandle.effects = [{ stderr: "OAuth error: invalid_refresh_token" }];
 
       const logs = captureLogs();
@@ -2860,13 +2518,7 @@ describe("ClaudeOAuthRefresher", () => {
       vi.useFakeTimers();
       const logs = captureLogs();
       try {
-        const now = 1_700_000_000_000;
-        const rig = buildRig({
-          accounts: [makeAccount("acct-1")],
-          initialExpiries: { "acct-1": now + 40 * 60 * 1000 },
-          initialNow: now,
-        });
-        rigs.push(rig);
+        const rig = accountRig("acct-1", NOW + 40 * 60 * 1000);
         rig.spawnHandle.effects = [{ hang: true }];
 
         rig.refresher.start();
@@ -2885,32 +2537,20 @@ describe("ClaudeOAuthRefresher", () => {
     });
 
     it("logs a rotation under the name that incidents are searched by, and nothing after the expiry", async () => {
-      const now = 1_700_000_000_000;
-      const rig = buildRig({
-        accounts: [makeAccount("acct-1")],
-        initialExpiries: { "acct-1": now + 40 * 60 * 1000 },
-        initialNow: now,
-      });
-      rigs.push(rig);
-      rig.spawnHandle.effects = [{ rotateTo: now + 8 * 60 * 60 * 1000 }];
+      const rig = accountRig("acct-1", NOW + 40 * 60 * 1000);
+      rig.spawnHandle.effects = [{ rotateTo: NOW + 8 * 60 * 60 * 1000 }];
 
       const logs = captureLogs();
       await rig.refresher.refreshNow("acct-1");
       logs.restore();
 
       expect(logs.lines.filter((line) => line.includes("rotated_"))).toEqual([
-        `[claude-oauth-refresh] account=acct-1 rotated_tier2 new_expires_at=${new Date(now + 8 * 60 * 60 * 1000).toISOString()}`,
+        `[claude-oauth-refresh] account=acct-1 rotated_tier2 new_expires_at=${new Date(NOW + 8 * 60 * 60 * 1000).toISOString()}`,
       ]);
     });
 
     it("does not read a debug timestamp's milliseconds as an HTTP 429", async () => {
-      const now = 1_700_000_000_000;
-      const rig = buildRig({
-        accounts: [makeAccount("acct-1")],
-        initialExpiries: { "acct-1": now - 60 * 1000 },
-        initialNow: now,
-      });
-      rigs.push(rig);
+      const rig = accountRig("acct-1", NOW - 60 * 1000);
       rig.spawnHandle.effects = [{ debugLog: "2026-10-11T07:55:36.429Z [DEBUG] Cleared proxy agent cache\n" }];
 
       const [result] = await rig.refresher.refreshNow("acct-1");

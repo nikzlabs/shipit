@@ -57,6 +57,12 @@ function headAndParent(dir: string): { from: string; to: string } {
   return { from, to };
 }
 
+async function diffFile(dir: string, relPath: string) {
+  const { from, to } = headAndParent(dir);
+  const diff = await getTurnDiff(new GitManager(dir), from, to);
+  return diff.files.find((f) => f.path === relPath)!;
+}
+
 describe("getTurnDiff over Git LFS files", () => {
   it("renders both versions of a modified LFS image as data URIs", async () => {
     const dir = makeLfsRepo();
@@ -65,15 +71,13 @@ describe("getTurnDiff over Git LFS files", () => {
     commitLfsFile(dir, "logo.png", before, "add-logo");
     commitLfsFile(dir, "logo.png", after, "change-logo");
 
-    const { from, to } = headAndParent(dir);
-    const diff = await getTurnDiff(new GitManager(dir), from, to);
-    const file = diff.files.find((f) => f.path === "logo.png");
+    const file = await diffFile(dir, "logo.png");
 
     expect(file).toBeDefined();
-    expect(file!.image).toBe(true);
-    expect(file!.lfs).toBe(true);
-    expect(file!.oldContent).toBe(`data:image/png;base64,${before.toString("base64")}`);
-    expect(file!.newContent).toBe(`data:image/png;base64,${after.toString("base64")}`);
+    expect(file.image).toBe(true);
+    expect(file.lfs).toBe(true);
+    expect(file.oldContent).toBe(`data:image/png;base64,${before.toString("base64")}`);
+    expect(file.newContent).toBe(`data:image/png;base64,${after.toString("base64")}`);
   });
 
   it("never leaks the pointer stub into the rendered content", async () => {
@@ -82,9 +86,7 @@ describe("getTurnDiff over Git LFS files", () => {
     commitLfsFile(dir, "logo.png", content, "add-logo");
     const oid = crypto.createHash("sha256").update(content).digest("hex");
 
-    const { from, to } = headAndParent(dir);
-    const diff = await getTurnDiff(new GitManager(dir), from, to);
-    const file = diff.files.find((f) => f.path === "logo.png")!;
+    const file = await diffFile(dir, "logo.png");
 
     expect(file.newContent).not.toContain(oid);
     expect(file.newContent).not.toContain("git-lfs.github.com");
@@ -95,9 +97,7 @@ describe("getTurnDiff over Git LFS files", () => {
     const content = fakePng("ADDED___");
     commitLfsFile(dir, "new.png", content, "add-image");
 
-    const { from, to } = headAndParent(dir);
-    const diff = await getTurnDiff(new GitManager(dir), from, to);
-    const file = diff.files.find((f) => f.path === "new.png")!;
+    const file = await diffFile(dir, "new.png");
 
     expect(file.status).toBe("added");
     expect(file.oldContent).toBe("");
@@ -112,9 +112,7 @@ describe("getTurnDiff over Git LFS files", () => {
     commitLfsFile(dir, "logo.png", after, "change-logo");
     fs.rmSync(path.join(dir, ".git", "lfs"), { recursive: true, force: true });
 
-    const { from, to } = headAndParent(dir);
-    const diff = await getTurnDiff(new GitManager(dir), from, to);
-    const file = diff.files.find((f) => f.path === "logo.png")!;
+    const file = await diffFile(dir, "logo.png");
 
     expect(file.image).toBe(true);
     expect(file.lfs).toBe(true);
@@ -127,9 +125,7 @@ describe("getTurnDiff over Git LFS files", () => {
     const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><rect width="4" height="4"/></svg>');
     commitLfsFile(dir, "icon.svg", svg, "add-icon");
 
-    const { from, to } = headAndParent(dir);
-    const diff = await getTurnDiff(new GitManager(dir), from, to);
-    const file = diff.files.find((f) => f.path === "icon.svg")!;
+    const file = await diffFile(dir, "icon.svg");
 
     expect(file.image).toBe(false);
     expect(file.lfs).toBe(true);
@@ -142,9 +138,7 @@ describe("getTurnDiff over Git LFS files", () => {
     git(dir, "add -A");
     git(dir, "commit -m notes --no-gpg-sign");
 
-    const { from, to } = headAndParent(dir);
-    const diff = await getTurnDiff(new GitManager(dir), from, to);
-    const file = diff.files.find((f) => f.path === "notes.md")!;
+    const file = await diffFile(dir, "notes.md");
 
     expect(file.image).toBe(false);
     expect(file.lfs).toBeUndefined();

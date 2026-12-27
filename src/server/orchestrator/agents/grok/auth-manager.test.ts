@@ -73,6 +73,7 @@ function tempRoot(): string {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
 });
 
 describe("parsing the device-code challenge", () => {
@@ -148,29 +149,15 @@ describe("scoping the flow to one account", () => {
 
   it("scrubs the environment credentials that would redirect the CLI", () => {
     const { spawnFn, calls } = makeSpawn();
-    const prior = {
-      XAI_API_KEY: process.env.XAI_API_KEY,
-      GROK_AUTH: process.env.GROK_AUTH,
-      GROK_AUTH_PATH: process.env.GROK_AUTH_PATH,
-    };
-    process.env.XAI_API_KEY = "a-metered-key";
-    process.env.GROK_AUTH = "/somewhere/else/auth.json";
-    process.env.GROK_AUTH_PATH = "/somewhere/else";
-    try {
-      const mgr = new XaiAuthManager({ spawn: spawnFn, checkAuthFile: () => false });
-      mgr.start({ accountId: "acct_1", credentialDir: tempRoot() });
-      expect(calls[0].env.XAI_API_KEY).toBeUndefined();
-      expect(calls[0].env.GROK_AUTH).toBeUndefined();
-      expect(calls[0].env.GROK_AUTH_PATH).toBeUndefined();
-      mgr.cancel();
-    } finally {
-      if (prior.XAI_API_KEY === undefined) delete process.env.XAI_API_KEY;
-      else process.env.XAI_API_KEY = prior.XAI_API_KEY;
-      if (prior.GROK_AUTH === undefined) delete process.env.GROK_AUTH;
-      else process.env.GROK_AUTH = prior.GROK_AUTH;
-      if (prior.GROK_AUTH_PATH === undefined) delete process.env.GROK_AUTH_PATH;
-      else process.env.GROK_AUTH_PATH = prior.GROK_AUTH_PATH;
-    }
+    vi.stubEnv("XAI_API_KEY", "a-metered-key");
+    vi.stubEnv("GROK_AUTH", "/somewhere/else/auth.json");
+    vi.stubEnv("GROK_AUTH_PATH", "/somewhere/else");
+    const mgr = new XaiAuthManager({ spawn: spawnFn, checkAuthFile: () => false });
+    mgr.start({ accountId: "acct_1", credentialDir: tempRoot() });
+    expect(calls[0].env.XAI_API_KEY).toBeUndefined();
+    expect(calls[0].env.GROK_AUTH).toBeUndefined();
+    expect(calls[0].env.GROK_AUTH_PATH).toBeUndefined();
+    mgr.cancel();
   });
 });
 

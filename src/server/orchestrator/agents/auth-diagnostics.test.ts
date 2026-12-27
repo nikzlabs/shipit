@@ -152,13 +152,16 @@ describe("withoutSubmittedCodes", () => {
   });
 });
 
-describe("createCliLineRelay", () => {
-  function collect() {
-    const lines: { source: string; line: string }[] = [];
-    const relay = createCliLineRelay((source, line) => lines.push({ source, line }));
-    return { relay, lines };
-  }
+function collect(wrapWidth?: number) {
+  const lines: { source: string; line: string }[] = [];
+  const relay = createCliLineRelay(
+    (source, line) => lines.push({ source, line }),
+    wrapWidth === undefined ? undefined : { wrapWidth },
+  );
+  return { relay, lines };
+}
 
+describe("createCliLineRelay", () => {
   it("holds a partial line back until its newline arrives", () => {
     const { relay, lines } = collect();
     relay.push("cli_stdout", "NSJF");
@@ -267,15 +270,6 @@ describe("credentialParseFailure", () => {
 // be half a secret.
 describe("createCliLineRelay, on a CLI that wraps its own output", () => {
   const WIDTH = 80;
-
-  function collect(wrapWidth?: number) {
-    const lines: { source: string; line: string }[] = [];
-    const relay = createCliLineRelay(
-      (source, line) => lines.push({ source, line }),
-      wrapWidth === undefined ? {} : { wrapWidth },
-    );
-    return { relay, lines };
-  }
 
   // A real capture: the login link, broken at exactly the terminal width.
   const LINK = "https://claude.ai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-59"

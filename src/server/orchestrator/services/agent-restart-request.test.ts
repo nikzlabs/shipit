@@ -65,6 +65,8 @@ function setup(note: string | null = "check node -v") {
   return { deps, state, runner, runnerRegistry, turn };
 }
 
+const running = { ok: true, noContainer: false, newContainerState: "running", error: null };
+
 function replacementHold(): QueueHold {
   const replacement = new SessionRunner({ sessionId: SESSION, sessionDir: "/tmp/ws", defaultAgentId: "claude" });
   return takeQueueHold(replacement, { lease: true });
@@ -157,7 +159,7 @@ describe("runRequestedRestart — the restart", () => {
     restartAgent.mockImplementation(async (_deps: RecoveryDeps, _id: string, opts: RestartAgentOpts) => {
       heldDuringRestart = runner.sessionHold !== null;
       expect(opts).toEqual({ carryQueue: true });
-      return { ok: true, noContainer: false, newContainerState: "running", error: null, held: replacementHold() };
+      return { ...running, held: replacementHold() };
     });
     wakeSessionWithTurn.mockResolvedValue({} as TurnHandle);
 
@@ -172,7 +174,7 @@ describe("runRequestedRestart — the restart", () => {
     let settledBeforeRestart = false;
     restartAgent.mockImplementation(async () => {
       settledBeforeRestart = turn.settle.mock.calls.length === 1 && !runner.disposed;
-      return { ok: true, noContainer: false, newContainerState: "running", error: null };
+      return running;
     });
     wakeSessionWithTurn.mockResolvedValue({} as TurnHandle);
 
@@ -196,7 +198,7 @@ describe("runRequestedRestart — the restart", () => {
 
   it("does not reset the OOM breaker or the loop detector, which the button does", async () => {
     const { deps, turn } = setup();
-    restartAgent.mockResolvedValue({ ok: true, noContainer: false, newContainerState: "running", error: null });
+    restartAgent.mockResolvedValue(running);
     wakeSessionWithTurn.mockResolvedValue({} as TurnHandle);
 
     await runRequestedRestart(deps, turn);
@@ -209,7 +211,7 @@ describe("runRequestedRestart — the restart", () => {
   it("wakes the new container with the note, releasing the hold for that turn only", async () => {
     const { deps, turn } = setup();
     const held = replacementHold();
-    restartAgent.mockResolvedValue({ ok: true, noContainer: false, newContainerState: "running", error: null, held });
+    restartAgent.mockResolvedValue({ ...running, held });
     wakeSessionWithTurn.mockResolvedValue({} as TurnHandle);
 
     await runRequestedRestart(deps, turn);
@@ -223,7 +225,7 @@ describe("runRequestedRestart — the restart", () => {
 
   it("parks the follow-up prompt when the wake turn never reaches the agent", async () => {
     const { deps, state, turn } = setup();
-    restartAgent.mockResolvedValue({ ok: true, noContainer: false, newContainerState: "running", error: null });
+    restartAgent.mockResolvedValue(running);
     wakeSessionWithTurn.mockImplementation(async (_d: unknown, _s: unknown, opts: WakeTurnOptions) => {
       opts.onSettled?.(turnDropped("runner disposed mid-turn"));
       return {} as TurnHandle;
@@ -239,7 +241,7 @@ describe("runRequestedRestart — the restart", () => {
   it("parks the follow-up prompt and hands a wake that every credential refused for quota to the quota continuation", async () => {
     const { deps, state, turn } = setup();
     const recordRefusedWake = vi.fn();
-    restartAgent.mockResolvedValue({ ok: true, noContainer: false, newContainerState: "running", error: null });
+    restartAgent.mockResolvedValue(running);
     wakeSessionWithTurn.mockImplementation(async (_d: unknown, _s: unknown, opts: WakeTurnOptions) => {
       opts.onSettled?.(turnQuotaRefused([null]));
       return {} as TurnHandle;
@@ -254,7 +256,7 @@ describe("runRequestedRestart — the restart", () => {
 
   it("parks nothing when the wake turn ran", async () => {
     const { deps, state, turn } = setup();
-    restartAgent.mockResolvedValue({ ok: true, noContainer: false, newContainerState: "running", error: null });
+    restartAgent.mockResolvedValue(running);
     wakeSessionWithTurn.mockImplementation(async (_d: unknown, _s: unknown, opts: WakeTurnOptions) => {
       opts.onSettled?.(TURN_COMPLETED);
       return {} as TurnHandle;
@@ -268,8 +270,6 @@ describe("runRequestedRestart — the restart", () => {
 });
 
 describe("the user's Restart after turn (docs/242-stale-session-container-indicator req 9)", () => {
-  const running = { ok: true, noContainer: false, newContainerState: "running", error: null };
-
   function deferSetup() {
     const base = setup(null);
     const deferDeps = {
@@ -441,7 +441,7 @@ describe("runRequestedRestart — failure", () => {
   it("a wake that throws parks the note and releases the hold", async () => {
     const { deps, state, turn } = setup();
     const held = replacementHold();
-    restartAgent.mockResolvedValue({ ok: true, noContainer: false, newContainerState: "running", error: null, held });
+    restartAgent.mockResolvedValue({ ...running, held });
     wakeSessionWithTurn.mockRejectedValue(new Error("container could not be resumed"));
 
     await runRequestedRestart(deps, turn);
@@ -456,7 +456,7 @@ describe("runRequestedRestart — failure", () => {
     const { deps, turn } = setup();
     const held = replacementHold();
     const other = takeSessionHold(held.runner); // another flow takes the session over
-    restartAgent.mockResolvedValue({ ok: true, noContainer: false, newContainerState: "running", error: null, held });
+    restartAgent.mockResolvedValue({ ...running, held });
     wakeSessionWithTurn.mockRejectedValue(new Error("boom"));
 
     await runRequestedRestart(deps, turn);

@@ -158,8 +158,15 @@ function setup(opts: Setup = {}) {
     });
   };
 
+  const restart = () => {
+    const next = new IdleCompaction(deps);
+    cleanup.push(() => next.stop());
+    next.rederive();
+    return next;
+  };
+
   return {
-    idle, usage, session, sessions, cards, notices, registry, agents, appended, prompts, compactFlags,
+    idle, restart, usage, session, sessions, cards, notices, registry, agents, appended, prompts, compactFlags,
     turnDeps, sseBroadcast, hold, listenerSessions, turn, anchorOf, container, wakes,
   };
 }
@@ -358,33 +365,27 @@ describe("arming the deadline (req 1, 6, 11)", () => {
 
 describe("re-deriving at boot", () => {
   it("arms from the newest anchored turn younger than the longest lifetime", () => {
-    const { idle, turn, usage } = setup();
+    const { restart, turn, usage } = setup();
     turn({ anchorAgo: 10 * MINUTE });
     // A compaction that failed: zero usage, no anchor, no card. Boot tries it once more.
     usage.record(SESSION, 0, 500, 0, 0);
-    const restarted = new IdleCompaction((idle as unknown as { deps: IdleCompactionDeps }).deps);
-    cleanup.push(() => restarted.stop());
-    restarted.rederive();
+    const restarted = restart();
     expect(restarted.isWaiting(SESSION)).toBe(true);
   });
 
   it("arms nothing after a compaction that succeeded", () => {
-    const { idle, turn, cards } = setup();
+    const { restart, turn, cards } = setup();
     turn({ anchorAgo: 10 * MINUTE });
     cards.set(SESSION, { id: "c1", createdAt: new Date(Date.now() + 5_000).toISOString(), postTokens: 12_000 });
-    const restarted = new IdleCompaction((idle as unknown as { deps: IdleCompactionDeps }).deps);
-    cleanup.push(() => restarted.stop());
-    restarted.rederive();
+    const restarted = restart();
     expect(restarted.isWaiting(SESSION)).toBe(false);
   });
 
   it("arms nothing from a turn on a model the session has since left", () => {
-    const { idle, turn, session } = setup({ session: { model: "gpt-6-luna", serviceId: "openai", billingMode: "sub" } });
+    const { restart, turn, session } = setup({ session: { model: "gpt-6-luna", serviceId: "openai", billingMode: "sub" } });
     turn({ anchorAgo: 10 * MINUTE });
     session.model = "gpt-6.1-sol";
-    const restarted = new IdleCompaction((idle as unknown as { deps: IdleCompactionDeps }).deps);
-    cleanup.push(() => restarted.stop());
-    restarted.rederive();
+    const restarted = restart();
     expect(restarted.isWaiting(SESSION)).toBe(false);
   });
 });
