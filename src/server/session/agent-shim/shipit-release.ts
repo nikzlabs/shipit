@@ -17,7 +17,7 @@ function report(io: ShimIO, body: Record<string, unknown>, json: boolean, lines:
   success(io, lines.join("\n"));
 }
 
-/** parseFlags drops the value of a switch, so `--confirm=false` would confirm. */
+/** A release takes no guess about a switch: a value on one is refused, even `=true`. */
 function refuseSwitchValues(args: string[], io: ShimIO): void {
   const arg = args.find((a) => /^--(?:confirm|prerelease|bootstrap|allow-empty|json)=/.test(a));
   if (arg) fail(io, `${arg.split("=")[0]} takes no value: pass it to turn it on, or leave it out.`);

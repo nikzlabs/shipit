@@ -118,7 +118,7 @@ shipit agent result [RUN-ID] [--wait [--timeout SECONDS]] [--json]
   a prompt on the command line gets mangled the moment it contains backticks or
   `$(...)`. Use a single-quoted heredoc, exactly like `gh pr create --body-file -`.
 - **`--json`** (optional) — print the full result object instead of just the
-  text.
+  text. The exit code is the same as without it: non-zero unless the run succeeded.
 
 ### The role — `--role NAME`
 

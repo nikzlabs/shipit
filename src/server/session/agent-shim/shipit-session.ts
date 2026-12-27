@@ -8,6 +8,7 @@ import {
   success,
 } from "./shim-common.js";
 import { INLINE_PROMPT_FLAGS, REJECTED_HELP, formatError, type RunDeps } from "./shipit.js";
+import { visible } from "./shipit-session-transcript.js";
 
 const MAX_WAIT_TIMEOUT_SECS = 60 * 60;
 
@@ -181,7 +182,7 @@ export async function handleSessionCreate(args: string[], deps: RunDeps): Promis
     if (firstWasLost) {
       fail(deps.io, uncertainCreateMessage(res, detached, "refused-after-loss"), 1);
     }
-    fail(deps.io, formatError(res, "Failed to create spawned session"), 1);
+    fail(deps.io, createError(res, "Failed to create spawned session"), 1);
   }
   if (res.body.deduplicated === true) {
     deps.io.stderr(
@@ -237,6 +238,12 @@ const UNCERTAIN_CAUSE: Record<UncertainReason, string> = {
     + "cause of the refusal.",
 };
 
+function createError(res: { status: number; body: Record<string, unknown> }, fallback: string): string {
+  const message = formatError(res, fallback);
+  if (res.status !== 429) return message;
+  return `${message}\n\nThis session has reached its per-turn or per-parent spawn cap. See /shipit-docs/sessions.md.`;
+}
+
 function uncertainCreateMessage(
   res: { status: number; body: Record<string, unknown> },
   detached: boolean,
@@ -247,7 +254,7 @@ function uncertainCreateMessage(
     : "run `shipit session list`";
   return (
     "shipit session create: could not confirm whether the session was created.\n"
-    + `${formatError(res, "the orchestrator did not answer")}\n`
+    + `${createError(res, "the orchestrator did not answer")}\n`
     + `${UNCERTAIN_CAUSE[reason]} That does NOT mean no session exists: `
     + "the request may have been carried out and only its reply lost. "
     + `Check before trying again — ${where}.`
@@ -602,7 +609,7 @@ export async function handleSessionView(args: string[], deps: RunDeps): Promise<
     lines.push(`turn:       ${asString(child.spawnedByTurn)}`);
   }
   if (child.latestAssistantMessage) {
-    lines.push("", asString(child.latestAssistantMessage));
+    lines.push("", visible(asString(child.latestAssistantMessage)));
   }
   success(deps.io, lines.join("\n"));
 }
@@ -825,7 +832,7 @@ export async function handleSessionWait(args: string[], deps: RunDeps): Promise<
     if (!Number.isFinite(n) || n <= 0) {
       fail(deps.io, "shipit session wait: --timeout must be a positive number of seconds.");
     }
-    overallSecs = Math.min(Math.floor(n), MAX_WAIT_TIMEOUT_SECS);
+    overallSecs = Math.min(Math.max(1, Math.floor(n)), MAX_WAIT_TIMEOUT_SECS);
   }
 
   const json = parsed.booleans.has("json");
@@ -890,10 +897,14 @@ function renderSingleWait(result: SingleWaitResult, deps: RunDeps, json: boolean
   const idle = result.outcome === "idle" || result.outcome === "archived";
   const timedOut = result.outcome === "timed-out";
   const lines = [
-    `${asString(child?.title)} (${asString(child?.id)})`,
-    `status:     ${asString(child?.status) || "idle"}`,
-    `branch:     ${asString(child?.branch) || "(no branch)"}`,
-    `queue:      ${asString(child?.queueLength) || "0"}`,
+    ...(child
+      ? [
+          `${asString(child.title)} (${asString(child.id)})`,
+          `status:     ${asString(child.status) || "idle"}`,
+          `branch:     ${asString(child.branch) || "(no branch)"}`,
+          `queue:      ${asString(child.queueLength) || "0"}`,
+        ]
+      : [result.id, "status:     unknown"]),
     `outcome:    ${result.outcome}`,
     `idle:       ${idle}`,
     `timed-out:  ${timedOut}`,
@@ -902,7 +913,7 @@ function renderSingleWait(result: SingleWaitResult, deps: RunDeps, json: boolean
     lines.push(`note:       transport retried (${result.lastTransportError})`);
   }
   if (child?.latestAssistantMessage) {
-    lines.push("", asString(child.latestAssistantMessage));
+    lines.push("", visible(asString(child.latestAssistantMessage)));
   }
   deps.io.stdout(`${lines.join("\n")}\n`);
   deps.io.exit(exitCodeForWait(result.outcome));
@@ -931,6 +942,7 @@ function renderMultiWait(
         id: r.id,
         outcome: r.outcome,
         child: r.child,
+        ...(r.errorMessage ? { error: r.errorMessage } : {}),
         ...(r.lastTransportError ? { lastTransportError: r.lastTransportError } : {}),
       })),
     };
@@ -944,6 +956,7 @@ function renderMultiWait(
     const w = results[0];
     lines.push(`first-finished: ${w.id}`);
     lines.push(`outcome:        ${w.outcome}`);
+    if (w.errorMessage) lines.push(`error:          ${w.errorMessage}`);
     const remaining = ids.filter((id) => id !== w.id);
     if (remaining.length > 0) {
       lines.push(`still-waiting:   ${remaining.join(", ")}`);
@@ -951,6 +964,7 @@ function renderMultiWait(
   } else {
     for (const r of results) {
       lines.push(`${r.id}\t${r.outcome}`);
+      if (r.errorMessage) lines.push(r.errorMessage.replace(/^/gm, "  "));
     }
   }
   deps.io.stdout(`${lines.join("\n")}\n`);

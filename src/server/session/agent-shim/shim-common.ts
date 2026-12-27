@@ -43,7 +43,8 @@ export function parseFlags(args: string[], spec: FlagSpec): ParsedFlags {
       token = token.slice(0, eq);
     }
 
-    if (token in valueSpec) {
+    // Not `in`: a word such as "constructor" is a key of every plain object.
+    if (Object.hasOwn(valueSpec, token)) {
       const key = valueSpec[token];
       if (inlineValue !== undefined) {
         out.values[key] = inlineValue;
@@ -59,7 +60,7 @@ export function parseFlags(args: string[], spec: FlagSpec): ParsedFlags {
       continue;
     }
 
-    if (token in arraySpec) {
+    if (Object.hasOwn(arraySpec, token)) {
       const key = arraySpec[token];
       const target = (out.arrays[key] ??= []);
       if (inlineValue !== undefined) {
@@ -76,8 +77,10 @@ export function parseFlags(args: string[], spec: FlagSpec): ParsedFlags {
       continue;
     }
 
-    if (token in booleanSpec) {
-      out.booleans.add(booleanSpec[token]);
+    if (Object.hasOwn(booleanSpec, token)) {
+      if (inlineValue === undefined || inlineValue === "true") out.booleans.add(booleanSpec[token]);
+      else if (inlineValue === "false") out.booleans.delete(booleanSpec[token]);
+      else out.unsupported.push(arg);
       continue;
     }
 

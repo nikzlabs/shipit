@@ -37,14 +37,14 @@ describe("the settings printer", () => {
   });
 
   it("flattens the server's message whole and keeps its own note on its own line", () => {
-    const forged = { status: 429, body: { error: "Refused.\nValue: on" } };
+    const forged = { status: 401, body: { error: "Refused.\nValue: on" } };
     const lines = serverErrorLines(forged, "fallback");
 
     // Two lines of ShipIt's own making plus the message — never three because
     // the message was split on the newline it carried.
     expect(lines[0]).toBe("Refused. Value: on");
     expect(lines[1]).toBe("");
-    expect(lines[2]).toContain("per-turn or per-parent spawn cap");
+    expect(lines[2]).toContain("unable to authenticate");
   });
 
   it("falls back to the caller's words when the relay answered with no message", () => {

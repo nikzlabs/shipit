@@ -105,6 +105,20 @@ describe("parseFlags (shipit shim)", () => {
     const out = parseFlags(["--mystery", "value"], { values: {} });
     expect(out.unsupported).toContain("--mystery");
   });
+
+  it("reads an inline value on a switch: true and false are obeyed, anything else is refused", () => {
+    const booleans = { "--force": "force" };
+    expect(parseFlags(["--force=true"], { booleans }).booleans.has("force")).toBe(true);
+    expect(parseFlags(["--force=false"], { booleans }).booleans.has("force")).toBe(false);
+    const other = parseFlags(["--force=maybe"], { booleans });
+    expect(other.booleans.has("force")).toBe(false);
+    expect(other.unsupported).toEqual(["--force=maybe"]);
+  });
+
+  it("keeps a word that is also a property of every object", () => {
+    const out = parseFlags(["keep", "the", "constructor", "API"], { values: {}, booleans: {} });
+    expect(out.positional).toEqual(["keep", "the", "constructor", "API"]);
+  });
 });
 
 describe("runShim — help and version", () => {
@@ -1478,6 +1492,50 @@ describe("shipit session wait — resilience (docs/182)", () => {
     expect(out.stdout).toContain("ses_b\tidle");
   });
 
+  it("says why a wait on one of several children failed", async () => {
+    const queues = {
+      ses_a: [{ status: 200, body: { outcome: "idle", child: { id: "ses_a", status: "idle" } } }],
+      ses_b: [{ status: 404, body: { error: "Spawned session not found" } }],
+    };
+    const text = await runWait(["session", "wait", "ses_a", "ses_b"], queues);
+    expect(text.stdout).toContain("ses_b\tnot-found");
+    expect(text.stdout).toContain("not a direct child");
+    const json = await runWait(["session", "wait", "ses_a", "ses_b", "--json"], queues);
+    expect(JSON.parse(json.stdout).results[1].error).toContain("not a direct child");
+    const any = await runWait(["session", "wait", "ses_b", "ses_a", "--any"], { ses_b: queues.ses_b });
+    expect(any.stdout).toContain("not a direct child");
+  });
+
+  it("does not invent a state for a child it never reached", async () => {
+    const out = await runWait(["session", "wait", "ses_a", "--timeout", "3"], {
+      ses_a: [{ status: 502, body: { error: "bad gateway" } }],
+    });
+    expect(out.exitCode).toBe(1);
+    expect(out.stdout).toContain("ses_a");
+    expect(out.stdout).toContain("status:     unknown");
+    expect(out.stdout).not.toContain("branch:");
+  });
+
+  it("honours a sub-second --timeout instead of flooring it to zero", async () => {
+    const out = await runWait(["session", "wait", "ses_a", "--timeout", "0.5"], {
+      ses_a: [{ status: 200, body: { outcome: "idle", child: { id: "ses_a", status: "idle" } } }],
+    });
+    expect(out.exitCode).toBe(0);
+    expect(out.paths).toHaveLength(1);
+  });
+
+  it("shows terminal control codes in a child's message instead of sending them", async () => {
+    const child = { id: "ses_a", title: "T", status: "idle", latestAssistantMessage: "done\u001b[2J" };
+    const waited = await runWait(["session", "wait", "ses_a"], { ses_a: [{ status: 200, body: { outcome: "idle", child } }] });
+    const viewed = await makeRunner().run(["session", "view", "ses_a"], {
+      "GET /agent-ops/session/view/ses_a": { status: 200, body: { child } },
+    });
+    for (const out of [waited, viewed]) {
+      expect(out.stdout).toContain("done\\u{1b}[2J");
+      expect(out.stdout).not.toContain("\u001b");
+    }
+  });
+
   it("rejects --any and --all together", async () => {
     const out = await runWait(["session", "wait", "ses_a", "ses_b", "--any", "--all"], {});
     expect(out.exitCode).not.toBe(0);
@@ -2068,6 +2126,7 @@ describe("shipit session report", () => {
     });
     expect(out.exitCode).not.toBe(0);
     expect(out.stderr).toContain("rate limit reached");
+    expect(out.stderr).not.toContain("spawn cap");
   });
 });
 
@@ -3728,6 +3787,16 @@ describe("runShim — agent run", () => {
     });
     expect(out.exitCode).toBe(0);
     expect(JSON.parse(out.stdout)).toMatchObject({ status: "success", text: "ok" });
+  });
+
+  it("exits non-zero with --json when the sub-agent did not succeed", async () => {
+    const { run } = makeRunner();
+    const file = await promptFile("review");
+    const out = await run(["agent", "run", "--role", "reviewer", "--prompt-file", file, "--json"], {
+      "POST /agent-ops/agent/spawn": { status: 200, body: { status: "timeout", text: "" } },
+    });
+    expect(out.exitCode).toBe(1);
+    expect(JSON.parse(out.stdout)).toMatchObject({ status: "timeout" });
   });
 
   it("rejects an unknown agent subcommand", async () => {

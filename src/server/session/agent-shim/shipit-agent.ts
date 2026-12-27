@@ -155,14 +155,14 @@ export async function handleAgentRun(args: string[], deps: RunDeps): Promise<voi
     fail(deps.io, formatError(res, "Sub-agent spawn failed"), 1);
   }
 
+  const status = asString(res.body.status) || "success";
   if (parsed.booleans.has("json")) {
     deps.io.stdout(`${JSON.stringify(res.body)}\n`);
-    deps.io.exit(0);
+    deps.io.exit(status === "success" ? 0 : 1);
     return;
   }
 
   const text = asString(res.body.text);
-  const status = asString(res.body.status) || "success";
   const truncated = res.body.truncated === true;
   const spawnId = asString(res.body.spawnId);
 

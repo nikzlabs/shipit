@@ -169,6 +169,8 @@ describe("runShim — allowlist", () => {
     const out = await run(["pr", "checkout"]);
     expect(out.exitCode).not.toBe(0);
     expect(out.stderr).toContain("Unsupported gh pr subcommand");
+    expect((await run(["pr", "constructor"])).stderr).toContain("Unsupported gh pr subcommand");
+    expect((await run(["constructor", "x"])).stderr).toContain("Unknown gh subcommand");
   });
 
   it("rejects --web on pr create and pr view", async () => {
@@ -967,6 +969,17 @@ describe("gh pr list", () => {
     );
     expect(out.exitCode).toBe(0);
     expect(JSON.parse(out.stdout)).toEqual([{ number: 9, mergedAt: "2026-08-02T00:00:00Z" }]);
+  });
+});
+
+describe("PR number of the current branch", () => {
+  it("reports why the lookup failed instead of saying there is no PR", async () => {
+    const out = await run(["pr", "merge"], {
+      "GET /agent-ops/pr/status": { status: 500, body: { error: "orchestrator restarting" } },
+    });
+    expect(out.exitCode).toBe(1);
+    expect(out.stderr).toContain("orchestrator restarting");
+    expect(out.stderr).not.toContain("No open PR");
   });
 });
 
