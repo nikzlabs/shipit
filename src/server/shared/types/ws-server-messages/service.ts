@@ -1,4 +1,5 @@
 import type { SecretRequirement } from "../domain-types.js";
+import type { HostedPreview } from "../../shipit-config.js";
 import type { PluginCredentialGroup } from "../../plugin-credentials.js";
 
 export interface WsInstallStatus {
@@ -75,6 +76,13 @@ export interface WsComposeError {
 export interface WsComposeNotConfigured {
   type: "compose_not_configured";
   sessionId: string;
+}
+
+/** docs/356-hosted-previews. The whole list; empty when the project declares none or is not trusted. */
+export interface WsHostedPreviews {
+  type: "hosted_previews";
+  sessionId: string;
+  previews: HostedPreview[];
 }
 
 export interface WsSecretsStatus {

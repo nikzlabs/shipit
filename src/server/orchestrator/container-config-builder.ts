@@ -92,6 +92,7 @@ export function readAgentConfig(workspaceDir: string): ShipitConfig {
       plugins: { declared: false, repos: [], uses: [] },
       pluginExports: [],
       mcp: [],
+      hostedPreviews: [],
       warnings: [],
     };
   }

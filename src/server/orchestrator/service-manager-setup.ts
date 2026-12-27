@@ -800,6 +800,9 @@ export function setupServiceManager(
   }
 
   setupRefused.delete(runner);
+  runner.emitMessage({
+    type: "hosted_previews", sessionId: runner.sessionId, previews: shipitConfig.hostedPreviews,
+  });
 
   // Store warnings for viewers that attach after setup emits them.
   if (shipitConfig.warnings.length > 0) {
@@ -1168,6 +1171,9 @@ export function applyShipitConfigChange(
     setupServiceManager(runner, deps, shipitConfig);
     return;
   }
+  runner.emitMessage({
+    type: "hosted_previews", sessionId: runner.sessionId, previews: shipitConfig.hostedPreviews,
+  });
 
   if (shipitConfig.warnings.length > 0) {
     const text = `shipit.yaml needs migration:\n${shipitConfig.warnings.map(w => `• ${w}`).join("\n")}`;

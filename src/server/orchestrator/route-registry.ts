@@ -63,6 +63,7 @@ import type { OrchestratorRuntime } from "./bootstrap-managers.js";
 import type { StartupMonitors } from "./startup-monitors.js";
 import { getContainerFreshness } from "./container-freshness.js";
 import { userRestartPending } from "./services/agent-restart-request.js";
+import { hostedPreviewsMessage } from "./hosted-previews.js";
 import { buildComposeAttachReplay } from "./compose-attach-replay.js";
 import { startSseKeepalive, startWebSocketKeepalive } from "./keepalive.js";
 import { currentUpdateNotice, versionAnchor } from "./services/update-notice.js";
@@ -884,6 +885,8 @@ export async function registerRoutes(
         if (runner.running || runner.queueLength > 0) {
           send({ type: "session_status", sessionId: runner.sessionId, running: runner.running, queueLength: runner.queueLength });
         }
+        const hosted = hostedPreviewsMessage(runner, { sessionManager, repoStore });
+        if (hosted) send(hosted);
         const mgr = serviceManagers.get(runner.sessionId);
         if (mgr) {
           for (const msg of buildComposeAttachReplay(mgr, runner.sessionId)) send(msg);

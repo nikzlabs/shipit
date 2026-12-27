@@ -52,6 +52,20 @@ Vite, `WATCHPACK_POLLING` for Next.js) — one that has it burns CPU for nothing
 and can drop it. `/shipit-docs/compose.md` has the detail and the two cases
 where polling is still the answer.
 
+## An app that is already hosted
+
+The pane can also show an app that runs somewhere else: a planning board, an
+admin tool. The project lists its address in `shipit.yaml`, ShipIt starts nothing,
+and every session shows the same app with the same data. It sits in the same menu
+as the services, marked with a globe. The app can send messages to you, as a
+service's page can, once it includes ShipIt's small script. **Trust this
+repository** covers it; there is no other prompt.
+
+When the user asks for one, add it yourself: `/shipit-docs/shipit-yaml.md` →
+`hosted-previews`, and `/shipit-docs/agent-interface-sdk.md` → Hosted previews for
+what the app needs. Chat links and page embeds (`shipit-preview://`) reach only
+Compose services, not a hosted app.
+
 ## Which sessions have a preview at all
 
 The **Preview** tab is in the right-hand panel of an ordinary repository-backed
@@ -338,7 +352,7 @@ about itself and each says so in the pane; only the last two are the app.
 3. **The session is still starting.** The pane lists the startup steps —
    fetching changes, installing dependencies, starting the dev server — with
    timings and live log lines. Read them before calling anything broken.
-4. **The project declares no services.** The *"Your app can run here"* invite.
+4. **The project declares no services and no hosted app.** The *"Your app can run here"* invite.
    Write the compose file and name it in `shipit.yaml`'s `compose:` key.
 5. **The stack failed to come up.** The Docker Compose error card, above.
 6. **The service the pane is parked on is not running.** The preview remembers
@@ -369,6 +383,10 @@ about itself and each says so in the pane; only the last two are the app.
     console. Do not use the `{session}--{port}` origin for that: it is the
     user's pane, and it does not resolve from inside your container. The Errors
     panel is worth a glance but proves nothing when empty — see "Errors".
+
+A **hosted app** (globe in the menu) has its own two causes. *"refused to connect"*
+means the app does not allow ShipIt to frame it; *"can't be shown here"* means its
+address is `http` while ShipIt is open over `https`.
 
 ## When nobody is watching
 

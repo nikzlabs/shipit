@@ -44,6 +44,7 @@ import type {
   WsComposeError,
   WsPluginReposUpdated,
   WsComposeNotConfigured,
+  WsHostedPreviews,
   WsSecretsStatus,
 } from "./service.js";
 import type { WsFilesChanged } from "./files.js";
@@ -255,6 +256,7 @@ export type WsServerMessage =
   | WsComposeError
   | WsPluginReposUpdated
   | WsComposeNotConfigured
+  | WsHostedPreviews
   | WsSecretsStatus
   | WsInstallStatus
   | WsInstallLog

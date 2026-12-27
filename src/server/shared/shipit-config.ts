@@ -60,6 +60,12 @@ export interface ProjectMcpServer {
   path: string;
 }
 
+/** docs/356-hosted-previews — an app the Preview pane loads from its own address. */
+export interface HostedPreview {
+  name: string;
+  url: string;
+}
+
 export interface ShipitConfig {
   version?: number;
   agent: AgentConfig;
@@ -71,6 +77,7 @@ export interface ShipitConfig {
   plugins: PluginReposConfig;
   pluginExports: PluginExport[];
   mcp: ProjectMcpServer[];
+  hostedPreviews: HostedPreview[];
   warnings: string[];
 }
 
@@ -100,6 +107,7 @@ const KNOWN_TOP_LEVEL_KEYS = new Set([
   "exports",
   "lfs",
   "mcp",
+  "hosted-previews",
 ]);
 const KNOWN_AGENT_KEYS = new Set(["install", "dep-dirs", "install-inputs"]);
 
@@ -135,6 +143,7 @@ export function parseShipitConfig(doc: unknown): ShipitConfig {
       plugins: { ...EMPTY_PLUGIN_REPOS },
       pluginExports: [],
       mcp: [],
+      hostedPreviews: [],
       warnings,
     };
   }
@@ -183,8 +192,10 @@ export function parseShipitConfig(doc: unknown): ShipitConfig {
 
   const mcp = parseProjectMcp(raw.mcp, warnings);
 
+  const hostedPreviews = parseHostedPreviews(raw["hosted-previews"], warnings);
+
   return {
-    version, agent, compose, release, issues, plugins, pluginExports, hostMounts, mcp,
+    version, agent, compose, release, issues, plugins, pluginExports, hostMounts, mcp, hostedPreviews,
     ...(lfs ? { lfs } : {}),
     warnings,
   };
@@ -240,6 +251,44 @@ function parseProjectMcp(raw: unknown, warnings: string[]): ProjectMcpServer[] {
     servers.push({ name, service, port, path });
   }
   return servers;
+}
+
+/** An invalid entry warns and is skipped; the rest of the file still applies. */
+function parseHostedPreviews(raw: unknown, warnings: string[]): HostedPreview[] {
+  if (raw === undefined || raw === null) return [];
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    warnings.push("`hosted-previews` must be a mapping of app name → `{ url }`; ignoring it.");
+    return [];
+  }
+  const previews: HostedPreview[] = [];
+  for (const [name, entry] of Object.entries(raw as Record<string, unknown>)) {
+    const skip = (reason: string): void => {
+      warnings.push(`Ignoring \`hosted-previews.${name}\` in shipit.yaml: ${reason}.`);
+    };
+    if (!COMPOSE_SERVICE_NAME_RE.test(name)) {
+      skip("the name may hold only letters, digits, `.`, `_` and `-`, and must start with a letter or digit");
+      continue;
+    }
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+      skip("each app must be a mapping with `url:`");
+      continue;
+    }
+    const obj = entry as Record<string, unknown>;
+    for (const key of Object.keys(obj)) {
+      if (key !== "url") warnings.push(`Unknown key \`hosted-previews.${name}.${key}\` in shipit.yaml.`);
+    }
+    const url = typeof obj.url === "string" && URL.canParse(obj.url.trim()) ? new URL(obj.url.trim()) : null;
+    if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) {
+      skip("`url` must be a full `https://` or `http://` address");
+      continue;
+    }
+    if (url.username || url.password) {
+      skip("`url` must not contain a user name or password");
+      continue;
+    }
+    previews.push({ name, url: url.href });
+  }
+  return previews;
 }
 
 const KNOWN_LFS_KEYS = new Set(["host", "credential"]);
@@ -703,6 +752,7 @@ export function resolveShipitConfig(dir: string): ShipitConfig {
       plugins: { ...EMPTY_PLUGIN_REPOS },
       pluginExports: [],
       mcp: [],
+      hostedPreviews: [],
       warnings: [],
     };
   }
@@ -717,6 +767,7 @@ export function resolveShipitConfig(dir: string): ShipitConfig {
       plugins: { ...EMPTY_PLUGIN_REPOS },
       pluginExports: [],
       mcp: [],
+      hostedPreviews: [],
       warnings: [],
     };
   }

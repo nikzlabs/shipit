@@ -32,7 +32,10 @@ export interface IframeSlot {
    */
   outage?: boolean;
   /** The frame's `allow` attribute; `useSlotPermissions` drops the slot when it changes. */
-  allow: string;}
+  allow: string;
+  /** A hosted app, not one of the session's services (docs/356-hosted-previews). */
+  hosted?: boolean;
+}
 
 export interface IframePool {
 
@@ -63,9 +66,9 @@ export interface IframePool {
  * else may evict on its own, because a dropped iframe is a reload the user
  * sees as their preview resetting.
  *
- * There are exactly three documented exceptions, and all are cases where the
- * retained document is already forfeit rather than judgements about when a
- * preview is "worth" keeping.
+ * There are exactly four documented exceptions: three where the retained
+ * document is already forfeit, and one where the user asks for a reload. None
+ * is a judgement about when a preview is "worth" keeping.
  *
  * 1. **planning#394** — `usePreviewSlot` drops a slot whose port has been taken
  *    over by a *different service*. The key is `${sessionId}:${port}`, so a port
@@ -88,6 +91,10 @@ export interface IframePool {
  * 3. **docs/351-preview-browser-permissions** — `useSlotPermissions` drops a
  *    slot, the visible one included, whose browser permissions changed. A
  *    browser applies them only when a frame loads.
+ *
+ * 4. **docs/356-hosted-previews** — Refresh and Home on a hosted app. No ShipIt
+ *    script runs there to reload it, and assigning the same `src` does nothing
+ *    when the address has a fragment.
  *
  * Every drop goes through {@link IframePool.dropSlot}. Add no other reason.
  */

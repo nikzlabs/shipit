@@ -128,6 +128,28 @@ describe("setupServiceManager trust gate (docs/178)", () => {
     expect(deps.composeNotConfigured.has("s1")).toBe(true);
   });
 
+  it("sends the hosted previews once trusted, and again after an edit (docs/356-hosted-previews)", () => {
+    repoStore.add(REMOTE);
+    const file = path.join(tmpDir, "shipit.yaml");
+    fs.writeFileSync(file, "hosted-previews:\n  a:\n    url: https://a.example\n");
+    const runner = makeRunner();
+    const deps = makeDeps(REMOTE);
+    setupServiceManager(runner, deps);
+    expect(runner.emitMessage).not.toHaveBeenCalled();
+
+    repoStore.setTrusted(REMOTE, true);
+    setupServiceManager(runner, deps);
+    expect(runner.emitMessage).toHaveBeenCalledWith({
+      type: "hosted_previews", sessionId: "s1", previews: [{ name: "a", url: "https://a.example/" }],
+    });
+
+    fs.writeFileSync(file, "hosted-previews:\n  b:\n    url: https://b.example\n");
+    applyShipitConfigChange(runner, deps);
+    expect(runner.emitMessage).toHaveBeenCalledWith({
+      type: "hosted_previews", sessionId: "s1", previews: [{ name: "b", url: "https://b.example/" }],
+    });
+  });
+
   it("treats a session with no remote as trusted (locally authored)", () => {
     const runner = makeRunner();
     const deps = makeDeps("");
