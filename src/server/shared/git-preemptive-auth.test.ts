@@ -36,6 +36,14 @@ function startRecordingServer(
   });
 }
 
+/** Refuses the credential, and answers an anonymous request with 404. */
+function startRefusingServer() {
+  return startRecordingServer((_req, res, authenticated) => {
+    res.writeHead(authenticated ? 401 : 404);
+    res.end();
+  });
+}
+
 const TOKEN = { username: "x-access-token", password: "ghs_preemptive_test_token_value" };
 
 describe("preemptive auth: what reaches the wire", () => {
@@ -79,10 +87,7 @@ describe("preemptive auth: what reaches the wire", () => {
   });
 
   it("retries UNAUTHENTICATED when the credential is refused (req 4)", async () => {
-    server = await startRecordingServer((_req, res, authenticated) => {
-      if (authenticated) { res.writeHead(401); res.end(); return; }
-      res.writeHead(404); res.end();
-    });
+    server = await startRefusingServer();
     const bare = path.join(tmpDir, "cache.git");
     execFileSync("git", ["init", "-q", "--bare", bare]);
     execFileSync("git", ["-C", bare, "remote", "add", "origin", `${server.origin}/acme/widgets`]);
@@ -97,10 +102,7 @@ describe("preemptive auth: what reaches the wire", () => {
   });
 
   it("retries a GitManager READ unauthenticated when the credential is refused (req 4)", async () => {
-    server = await startRecordingServer((_req, res, authenticated) => {
-      if (authenticated) { res.writeHead(401); res.end(); return; }
-      res.writeHead(404); res.end();
-    });
+    server = await startRefusingServer();
     const manager = new GitManager(tmpDir, { resolveRemoteCredential: async () => TOKEN });
     execFileSync("git", ["-C", tmpDir, "remote", "add", "origin", `${server.origin}/acme/widgets`]);
 
@@ -111,10 +113,7 @@ describe("preemptive auth: what reaches the wire", () => {
   });
 
   it("does NOT retry a push — an anonymous receive-pack cannot succeed (req 4)", async () => {
-    server = await startRecordingServer((_req, res, authenticated) => {
-      if (authenticated) { res.writeHead(401); res.end(); return; }
-      res.writeHead(404); res.end();
-    });
+    server = await startRefusingServer();
     const manager = new GitManager(tmpDir, { resolveRemoteCredential: async () => TOKEN });
     execFileSync("git", ["-C", tmpDir, "remote", "add", "origin", `${server.origin}/acme/widgets`]);
     fs.writeFileSync(path.join(tmpDir, "f.txt"), "x\n");
@@ -127,10 +126,7 @@ describe("preemptive auth: what reaches the wire", () => {
   });
 
   it("does NOT widen an EXPLICIT credential to the global helper on refusal", async () => {
-    server = await startRecordingServer((_req, res, authenticated) => {
-      if (authenticated) { res.writeHead(401); res.end(); return; }
-      res.writeHead(404); res.end();
-    });
+    server = await startRefusingServer();
     const bare = path.join(tmpDir, "plugin.git");
     execFileSync("git", ["init", "-q", "--bare", bare]);
     execFileSync("git", ["-C", bare, "remote", "add", "origin", `${server.origin}/acme/plugin`]);

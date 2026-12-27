@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -26,7 +27,6 @@ describe("GitManager: push and pull", () => {
   });
 
   it("push sends commits to a bare remote", async () => {
-    const { execSync } = await import("node:child_process");
     execSync("git init --bare -b main", { cwd: bareDir });
 
     const git = new GitManager(tmpDir);
@@ -43,7 +43,6 @@ describe("GitManager: push and pull", () => {
   });
 
   it("pull fetches commits from a bare remote", async () => {
-    const { execSync } = await import("node:child_process");
     execSync("git init --bare -b main", { cwd: bareDir });
 
     // tmpDir already contains config files; clone into empty directories.
@@ -87,7 +86,6 @@ describe("GitManager: forceUpdateBranchRef + getRefHash (docs/221)", () => {
   });
 
   it("force-moves a non-current branch to another ref WITHOUT switching HEAD", async () => {
-    const { execSync } = await import("node:child_process");
     const work = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-git-ff-"));
     try {
       execSync("git init -b main", { cwd: work, stdio: "pipe" });
@@ -112,7 +110,6 @@ describe("GitManager: forceUpdateBranchRef + getRefHash (docs/221)", () => {
   });
 
   it("getRefHash returns null for a ref that doesn't resolve", async () => {
-    const { execSync } = await import("node:child_process");
     const work = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-git-ref-"));
     try {
       execSync("git init -b main", { cwd: work, stdio: "pipe" });

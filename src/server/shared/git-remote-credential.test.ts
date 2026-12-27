@@ -221,6 +221,10 @@ describe("resolveTreeRemoteCredential with a declared LFS host (docs/320-lfs-hos
 });
 
 describe("gitCredentialConfig against real git", () => {
+  const credential = {
+    origin: "https://github.com",
+    token: { username: "x-access-token", password: "ghs_repo_scoped" },
+  };
   let tmpDir: string;
   let globalConfig: string;
 
@@ -259,10 +263,6 @@ describe("gitCredentialConfig against real git", () => {
   });
 
   it("resets the inherited helper and answers with the supplied credential", () => {
-    const credential = {
-      origin: "https://github.com",
-      token: { username: "x-access-token", password: "ghs_repo_scoped" },
-    };
     const out = fill(
       "protocol=https\nhost=github.com\n\n",
       gitCredentialConfig(credential),
@@ -274,10 +274,6 @@ describe("gitCredentialConfig against real git", () => {
   });
 
   it("offers the credential to its own origin and to no other host", () => {
-    const credential = {
-      origin: "https://github.com",
-      token: { username: "x-access-token", password: "ghs_repo_scoped" },
-    };
     const out = fill(
       "protocol=https\nhost=evil.example\n\n",
       gitCredentialConfig(credential),
@@ -295,10 +291,6 @@ describe("gitCredentialConfig against real git", () => {
   });
 
   it("answers a PATH-bearing fill, which is what a real fetch/push/LFS sends", () => {
-    const credential = {
-      origin: "https://github.com",
-      token: { username: "x-access-token", password: "ghs_repo_scoped" },
-    };
     const out = fill(
       "protocol=https\nhost=github.com\npath=acme/widgets.git\n\n",
       gitCredentialConfig(credential),

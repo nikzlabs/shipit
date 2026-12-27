@@ -10,20 +10,20 @@ import {
   usesVerifiedBaseCompatiblePnpm,
 } from "./pnpm-repo.js";
 
-describe("isPnpmRepo (docs/197 Part 2)", () => {
-  const tmpDirs: string[] = [];
-  afterEach(() => {
-    for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
-  });
-  function workspace(files: Record<string, string> = {}): string {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pnpm-detect-"));
-    tmpDirs.push(dir);
-    for (const [rel, content] of Object.entries(files)) {
-      fs.writeFileSync(path.join(dir, rel), content);
-    }
-    return dir;
+const tmpDirs: string[] = [];
+afterEach(() => {
+  for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
+function workspace(files: Record<string, string> = {}): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pnpm-detect-"));
+  tmpDirs.push(dir);
+  for (const [rel, content] of Object.entries(files)) {
+    fs.writeFileSync(path.join(dir, rel), content);
   }
+  return dir;
+}
 
+describe("isPnpmRepo (docs/197 Part 2)", () => {
   it("returns false for an empty/plain workspace (no signal)", () => {
     expect(isPnpmRepo(workspace())).toBe(false);
     expect(isPnpmRepo(workspace({ "package.json": "{}" }))).toBe(false);
@@ -68,31 +68,21 @@ describe("isPnpmRepo (docs/197 Part 2)", () => {
  * got there. A lockfile the session's own pnpm wrote is its own resolution, so it counts.
  */
 describe("hasPnpmLockfile", () => {
-  const tmpDirs: string[] = [];
-  afterEach(() => {
-    for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
-  });
-  function dir(): string {
-    const d = fs.mkdtempSync(path.join(os.tmpdir(), "pnpm-lock-"));
-    tmpDirs.push(d);
-    return d;
-  }
-
   it("is false for a checkout with no lockfile, whatever its package manager says", () => {
-    const d = dir();
+    const d = workspace();
     fs.writeFileSync(path.join(d, "package.json"), JSON.stringify({ packageManager: "pnpm@12.4.1" }));
     expect(isPnpmRepo(d)).toBe(true);
     expect(hasPnpmLockfile(d)).toBe(false);
   });
 
   it("is true once a lockfile exists, committed or written in-session", () => {
-    const d = dir();
+    const d = workspace();
     fs.writeFileSync(path.join(d, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
     expect(hasPnpmLockfile(d)).toBe(true);
   });
 
   it("does not accept a lockfile nested below the root", () => {
-    const d = dir();
+    const d = workspace();
     fs.mkdirSync(path.join(d, "packages", "app"), { recursive: true });
     fs.writeFileSync(path.join(d, "packages", "app", "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
     expect(hasPnpmLockfile(d)).toBe(false);
@@ -102,19 +92,8 @@ describe("hasPnpmLockfile", () => {
 // Which pnpm corepack selects was measured on corepack 0.36.0
 // (docs/276-shared-package-cache-integrity FINDINGS.md).
 describe("declaredPnpmFromManifest / usesVerifiedBaseCompatiblePnpm", () => {
-  const tmpDirs: string[] = [];
-  afterEach(() => {
-    for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
-  });
-  function checkout(manifest: object | string): string {
-    const d = fs.mkdtempSync(path.join(os.tmpdir(), "pnpm-decl-"));
-    tmpDirs.push(d);
-    fs.writeFileSync(
-      path.join(d, "package.json"),
-      typeof manifest === "string" ? manifest : JSON.stringify(manifest),
-    );
-    return d;
-  }
+  const checkout = (manifest: object | string): string =>
+    workspace({ "package.json": typeof manifest === "string" ? manifest : JSON.stringify(manifest) });
 
   it("reads the top-level packageManager pin", () => {
     expect(declaredPnpmFromManifest({ packageManager: "pnpm@10.28.2" }))
