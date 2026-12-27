@@ -1361,13 +1361,15 @@ describe("PrLifecycleCard", () => {
 });
 
 describe("PrStateBadge", () => {
+  const NO_CHECKS: PrStatusSummary["checks"] = { state: "none", total: 0, passed: 0, failed: 0, pending: 0 };
+
   it("renders branch badge when no status or card exists", () => {
     render(<PrStateBadge sessionId="empty" />);
     expect(screen.getByTitle("Branch")).toBeInTheDocument();
   });
 
   it("renders merged badge from poller status", () => {
-    setStatus("s1", { prState: "merged" });
+    setStatus("s1", { prState: "merged", checks: NO_CHECKS });
 
     render(<PrStateBadge sessionId="s1" />);
 
@@ -1391,7 +1393,7 @@ describe("PrStateBadge", () => {
   });
 
   it("falls back to the gray branch badge once a re-armed card retires the merged status", () => {
-    setStatus("s1", { prState: "merged" });
+    setStatus("s1", { prState: "merged", checks: NO_CHECKS });
     usePrStore.getState().updateCard("s1", {
       cardId: "pr-card-s1",
       phase: "merged",
@@ -1427,7 +1429,7 @@ describe("PrStateBadge", () => {
   });
 
   it("renders a distinct red closed badge for a closed PR (not the gray branch badge)", () => {
-    setStatus("s1", { prState: "closed", mergeable: "unknown" });
+    setStatus("s1", { prState: "closed", checks: NO_CHECKS, mergeable: "unknown" });
 
     render(<PrStateBadge sessionId="s1" />);
 

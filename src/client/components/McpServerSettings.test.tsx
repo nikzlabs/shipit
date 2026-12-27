@@ -90,7 +90,7 @@ async function savedBody(fake: FakeFetch) {
     expect(fake.calls.some((c) => c.method === "PUT")).toBe(true);
   });
   return fake.calls.find((c) => c.method === "PUT")!.body as {
-    config: { env: Record<string, string>; headers: Record<string, string> };
+    config: { env?: Record<string, string>; headers?: Record<string, string> };
     secrets: Record<string, string>;
   };
 }
@@ -328,9 +328,9 @@ describe("McpServerSettings (docs/088)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save MCP server" }));
 
     const body = await savedBody(fake);
-    expect(body.config.env.TOKEN).toBe("$secret:mcp__linear__API_KEY");
+    expect(body.config.env?.TOKEN).toBe("$secret:mcp__linear__API_KEY");
     expect(body.secrets).toEqual({ mcp__linear__API_KEY_2: "fresh" });
-    expect(body.config.env.API_KEY).toBe("$secret:mcp__linear__API_KEY_2");
+    expect(body.config.env?.API_KEY).toBe("$secret:mcp__linear__API_KEY_2");
   });
 
   it("rotates the right secret when one expression names it more than once", async () => {

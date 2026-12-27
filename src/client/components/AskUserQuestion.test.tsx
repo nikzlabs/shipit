@@ -54,9 +54,11 @@ const twoQuestions: AskQuestionItem[] = [
 
 function renderAsk(
   questions: AskQuestionItem[],
-  props: Partial<Omit<ComponentProps<typeof AskUserQuestion>, "questions">> = {},
+  {
+    onAnswer = vi.fn<AnswerFn>(() => true),
+    ...props
+  }: Partial<Omit<ComponentProps<typeof AskUserQuestion>, "questions">> = {},
 ) {
-  const onAnswer = vi.fn<AnswerFn>(() => true);
   const { rerender } = render(
     <AskUserQuestion
       toolUseId="t1"
