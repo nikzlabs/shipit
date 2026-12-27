@@ -155,7 +155,14 @@ export async function handleAgentRun(args: string[], deps: RunDeps): Promise<voi
     fail(deps.io, formatError(res, "Sub-agent spawn failed"), 1);
   }
 
-  const status = asString(res.body.status) || "success";
+  const status = asString(res.body.status);
+  if (!status) {
+    fail(
+      deps.io,
+      "shipit agent run: the orchestrator's answer had no result in it. The run may have finished; `shipit agent result` reads the latest run of this session.",
+      1,
+    );
+  }
   if (parsed.booleans.has("json")) {
     deps.io.stdout(`${JSON.stringify(res.body)}\n`);
     deps.io.exit(status === "success" ? 0 : 1);

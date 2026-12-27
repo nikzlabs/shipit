@@ -144,6 +144,7 @@ describe("shipit session create — retry safety (docs/306)", () => {
     // The refusal may be caused by the session the lost first attempt created.
     expect(out.stderr).toContain("could not confirm whether the session was created");
     expect(out.stderr).toContain("A refusal describes the retry");
+    expect(out.stderr).toContain("spawn cap");
     expect(out.stderr).toContain("shipit session list");
   });
 

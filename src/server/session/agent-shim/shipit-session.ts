@@ -8,7 +8,7 @@ import {
   success,
 } from "./shim-common.js";
 import { INLINE_PROMPT_FLAGS, REJECTED_HELP, formatError, type RunDeps } from "./shipit.js";
-import { visible } from "./shipit-session-transcript.js";
+import { oneLine, visible } from "./shipit-session-transcript.js";
 
 const MAX_WAIT_TIMEOUT_SECS = 60 * 60;
 
@@ -292,7 +292,7 @@ function moreLine(total: number, nextOffset: number | undefined, noun: string): 
 
 function renderHostSession(s: Record<string, unknown>): string {
   const lines = [
-    `${asString(s.title) || "(untitled)"} (${asString(s.id)})`,
+    `${oneLine(asString(s.title)) || "(untitled)"} (${asString(s.id)})`,
     `  kind:      ${asString(s.kind) || "session"}`,
     `  branch:    ${asString(s.branch) || "(no branch)"}`,
     `  repo:      ${asString(s.remoteUrl) || "(standalone)"}`,
@@ -436,7 +436,7 @@ export async function handleSessionLogs(args: string[], deps: RunDeps): Promise<
   const withheld = Number(res.body.withheldTotal ?? unclassified);
   const byShape = (res.body.withheldByShape as { shape?: unknown; count?: unknown }[] | undefined) ?? [];
   const header = [
-    `session:   ${asString(res.body.title) || "(untitled)"} (${asString(res.body.sessionId)})`,
+    `session:   ${oneLine(asString(res.body.title)) || "(untitled)"} (${asString(res.body.sessionId)})`,
     `container: ${asString(res.body.containerName)}`,
     `disk:      ${asString(res.body.diskTier)}${res.body.archived === true ? " (archived)" : ""}`,
     `entries:   ${entries.length}${res.body.truncated === true ? ` of ${asString(res.body.total)} (oldest dropped — raise --lines)` : ""}`,
@@ -516,7 +516,7 @@ export async function handleSessionList(args: string[], deps: RunDeps): Promise<
         asString(s.kind) || "session",
         asString(s.branch) || "(no branch)",
         s.pr ? `#${asString((s.pr as Record<string, unknown>).number)}` : "-",
-        asString(s.title),
+        oneLine(asString(s.title)),
       ].join("\t"),
     );
     if (result.truncated) lines.push(moreLine(result.total, result.nextOffset, "sessions"));
@@ -545,7 +545,7 @@ export async function handleSessionList(args: string[], deps: RunDeps): Promise<
       asString(c.id),
       asString(c.status) || "idle",
       asString(c.branch) || "(no branch)",
-      asString(c.title),
+      oneLine(asString(c.title)),
     ].join("\t"),
   );
   success(deps.io, lines.join("\n"));
@@ -587,7 +587,7 @@ export async function handleSessionView(args: string[], deps: RunDeps): Promise<
     return;
   }
   const lines = [
-    `${asString(child.title)} (${asString(child.id)})`,
+    `${oneLine(asString(child.title))} (${asString(child.id)})`,
     `status:     ${asString(child.status) || "idle"}`,
     `branch:     ${asString(child.branch) || "(no branch)"}`,
     `queue:      ${asString(child.queueLength) || "0"}`,
@@ -869,7 +869,7 @@ function waitAnyChild(ids: string[], deadline: number, deps: RunDeps): Promise<S
       const all = await Promise.all(tasks);
       if (done) return;
       done = true;
-      resolve(all[0]);
+      resolve(all.find((r) => r.lastTransportError) ?? all[0]);
     })();
   });
 }
@@ -885,6 +885,8 @@ function renderSingleWait(result: SingleWaitResult, deps: RunDeps, json: boolean
   if (json) {
     const out = {
       ...result.body,
+      // The last segment the server answered was still pending; the deadline ended the wait.
+      ...(result.outcome === "timed-out" ? { pending: false, timedOut: true } : {}),
       outcome: result.outcome,
       ...(result.lastTransportError ? { lastTransportError: result.lastTransportError } : {}),
     };
@@ -899,7 +901,7 @@ function renderSingleWait(result: SingleWaitResult, deps: RunDeps, json: boolean
   const lines = [
     ...(child
       ? [
-          `${asString(child.title)} (${asString(child.id)})`,
+          `${oneLine(asString(child.title))} (${asString(child.id)})`,
           `status:     ${asString(child.status) || "idle"}`,
           `branch:     ${asString(child.branch) || "(no branch)"}`,
           `queue:      ${asString(child.queueLength) || "0"}`,
@@ -956,6 +958,7 @@ function renderMultiWait(
     const w = results[0];
     lines.push(`first-finished: ${w.id}`);
     lines.push(`outcome:        ${w.outcome}`);
+    if (w.lastTransportError) lines.push(`note:           transport retried (${w.lastTransportError})`);
     if (w.errorMessage) lines.push(`error:          ${w.errorMessage}`);
     const remaining = ids.filter((id) => id !== w.id);
     if (remaining.length > 0) {
@@ -964,6 +967,7 @@ function renderMultiWait(
   } else {
     for (const r of results) {
       lines.push(`${r.id}\t${r.outcome}`);
+      if (r.lastTransportError) lines.push(`  transport retried (${r.lastTransportError})`);
       if (r.errorMessage) lines.push(r.errorMessage.replace(/^/gm, "  "));
     }
   }
@@ -1248,13 +1252,13 @@ export async function handleSessionWhoami(args: string[], deps: RunDeps): Promis
   const children = (res.body.children as Record<string, unknown>[] | undefined) ?? [];
 
   const lines = [
-    `session:  ${asString(self.title)} (${asString(self.id)})`,
+    `session:  ${oneLine(asString(self.title))} (${asString(self.id)})`,
     `status:   ${asString(self.status) || "idle"}`,
     `branch:   ${asString(self.branch) || "(no branch)"}`,
   ];
   lines.push(
     parent
-      ? `parent:   ${asString(parent.title)} (${asString(parent.id)})`
+      ? `parent:   ${oneLine(asString(parent.title))} (${asString(parent.id)})`
       : "parent:   (none — this session is top-level or was spawned --detached; `shipit session report` is unavailable)",
   );
   if (res.body.rootSessionId && res.body.rootSessionId !== (parent?.id ?? "")) {
@@ -1270,7 +1274,7 @@ function formatPeer(peer: Record<string, unknown>): string {
     asString(peer.id),
     asString(peer.status) || "idle",
     asString(peer.branch) || "(no branch)",
-    asString(peer.title),
+    oneLine(asString(peer.title)),
   ].join("\t");
 }
 
@@ -1354,7 +1358,7 @@ export async function handleSessionReport(args: string[], deps: RunDeps): Promis
     const outcome = r.woken === true
       ? describeInboxDelivery(r, "parent", "woken")
       : `NOT delivered (${asString(r.error) || "unknown error"}) — the card was still posted in its chat`;
-    lines.push(`delivered: parent ${asString(r.title)} (${asString(r.sessionId)}) — ${outcome}`);
+    lines.push(`delivered: parent ${oneLine(asString(r.title))} (${asString(r.sessionId)}) — ${outcome}`);
   }
   deps.io.stdout(`${lines.join("\n")}\n`);
   deps.io.exit(deliveredCount > 0 ? 0 : 1);
@@ -1400,7 +1404,7 @@ export async function handleSessionInbox(args: string[], deps: RunDeps): Promise
       : `${messages.length} unread message(s), oldest first. They are now marked as read:`,
   ];
   for (const message of messages) {
-    lines.push("", `--- message ${asString(message.id)} · sent ${asString(message.createdAt)}`, asString(message.text));
+    lines.push("", `--- message ${asString(message.id)} · sent ${asString(message.createdAt)}`, visible(asString(message.text)));
   }
   success(deps.io, lines.join("\n"));
 }

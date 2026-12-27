@@ -317,7 +317,7 @@ export function applyJq(value: unknown, expr: string): JqResult {
         if (Array.isArray(v) || typeof v !== "object") {
           return { ok: false, kind: "evaluation", message: `cannot index ${jqTypeName(v)} with "${step.name}"` };
         }
-        next.push((v as Record<string, unknown>)[step.name] ?? null);
+        next.push(Object.hasOwn(v, step.name) ? (v as Record<string, unknown>)[step.name] ?? null : null);
       } else if (step.kind === "index") {
         if (v === null || v === undefined) { next.push(null); continue; }
         if (!Array.isArray(v)) {

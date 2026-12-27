@@ -22,7 +22,7 @@ export function visible(text: string): string {
     .replace(/[^\P{Cc}\n\t]|[\u202a-\u202e\u2066-\u2069]/gu, (c) => `\\u{${c.codePointAt(0)?.toString(16) ?? "?"}}`);
 }
 
-function oneLine(text: string): string {
+export function oneLine(text: string): string {
   return visible(text).replace(/\s+/g, " ").trim();
 }
 

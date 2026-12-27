@@ -878,14 +878,15 @@ async function handleRunRerun(args: string[], deps: RunDeps): Promise<void> {
       "-j": "job", "--job": "job",
     },
   });
+  // Read from the arguments: `--job=false` leaves the switch off, and would re-run every job.
+  if (parsed.booleans.has("job") || args.some((arg) => arg.startsWith("--job="))) {
+    fail(deps.io, "ShipIt's gh shim does not support --job. Use --failed to re-run the failed jobs, or omit it to re-run the whole run.");
+  }
   if (parsed.unsupported.length > 0) {
     fail(deps.io, `Unsupported flag for gh run rerun: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
   }
   if (parsed.booleans.has("debug")) {
     fail(deps.io, "ShipIt's gh shim does not support --debug (re-run with debug logging). Re-run without it and read the logs with gh run view --log-failed.");
-  }
-  if (parsed.booleans.has("job")) {
-    fail(deps.io, "ShipIt's gh shim does not support --job. Use --failed to re-run the failed jobs, or omit it to re-run the whole run.");
   }
 
   if (parsed.positional.length > 1) {
