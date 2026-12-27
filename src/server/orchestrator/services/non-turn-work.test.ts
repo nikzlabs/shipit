@@ -325,7 +325,8 @@ describe("makeNonTurnGenerateText — credential window", () => {
     const { ContainerSessionRunner } = await import("../container-session-runner.js");
     const homes: (string | undefined)[] = [];
     const runner = fakeContainerRunner(ContainerSessionRunner, {
-      spawnSubAgent: async (req: { spawnId: string; homeDir?: string }) => {
+      spawnSubAgent: async (req: { spawnId: string; homeDir?: string; prepareHome?: () => Promise<void> }) => {
+        await req.prepareHome?.();
         calls.push("spawn");
         homes.push(req.homeDir);
         return OK_RESULT;
@@ -354,7 +355,10 @@ describe("makeNonTurnGenerateText — credential window", () => {
     mockSpawnHomes(calls);
     const { ContainerSessionRunner } = await import("../container-session-runner.js");
     const runner = fakeContainerRunner(ContainerSessionRunner, {
-      spawnSubAgent: () => Promise.reject(new Error("worker gone")),
+      spawnSubAgent: async (req: { prepareHome?: () => Promise<void> }) => {
+        await req.prepareHome?.();
+        throw new Error("worker gone");
+      },
     });
     const { deps } = buildDeps({});
     const generate = await makeGenerate(deps, {
@@ -373,7 +377,8 @@ describe("makeNonTurnGenerateText — credential window", () => {
     });
     const { ContainerSessionRunner } = await import("../container-session-runner.js");
     const runner = fakeContainerRunner(ContainerSessionRunner, {
-      spawnSubAgent: async () => {
+      spawnSubAgent: async (req: { prepareHome?: () => Promise<void> }) => {
+        await req.prepareHome?.();
         calls.push("spawn");
         return OK_RESULT;
       },

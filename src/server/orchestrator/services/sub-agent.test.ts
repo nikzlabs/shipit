@@ -20,7 +20,7 @@ import { GitManager } from "../../shared/git.js";
 import { initGlobalGitConfig, setGitIdentity } from "../git-config.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { persistTurnInProgress } from "../chat-card-persistence.js";
-import type { SubAgentRunResult } from "../../shared/sub-agent-run.js";
+import type { SubAgentRunResult, SubAgentSpawnRequest } from "../../shared/sub-agent-run.js";
 import type { SubAgentConsultCard, SubAgentSpawnTarget } from "../../shared/types.js";
 import type { ConsultResultDeliveryRequest } from "./consult-result-delivery.js";
 import type * as InstalledHarnesses from "../../shared/installed-harnesses.js";
@@ -1918,13 +1918,13 @@ describe("sweepSubAgentCredentialsOnSignOut", () => {
     expect(fs.existsSync(dirB)).toBe(true);
   });
 
-  it("removes the signed-out agent's spawn homes, and only those", () => {
+  it("removes the signed-out agent's spawn homes, and only those", async () => {
     for (const agent of [".codex", ".grok"]) {
       fs.mkdirSync(path.join(root, agent), { recursive: true });
       fs.writeFileSync(path.join(root, agent, "auth.json"), codexAuth(`${agent}-SOURCE`, 1_000));
     }
-    provisionSubAgentSpawnHome(root, "sessA", "codex-run", "codex");
-    provisionSubAgentSpawnHome(root, "sessA", "grok-run", "grok");
+    await provisionSubAgentSpawnHome(root, "sessA", "codex-run", "codex");
+    await provisionSubAgentSpawnHome(root, "sessA", "grok-run", "grok");
     const grokHomeFile = path.join(subAgentSpawnHomeDir(root, "sessA", "grok-run"), ".grok", "auth.json");
 
     const sessionManager = { list: () => [{ id: "sessA", agentId: "claude" }] } as never;
@@ -1947,6 +1947,8 @@ describe("sweepSubAgentCredentialsOnSignOut", () => {
   });
 });
 
+type HomedSpawn = Pick<SubAgentSpawnRequest, "spawnId" | "homeDir" | "prepareHome">;
+
 describe("runSubAgent — every provisioned spawn runs from its own home", () => {
   let root: string;
   beforeEach(() => {
@@ -1965,7 +1967,8 @@ describe("runSubAgent — every provisioned spawn runs from its own home", () =>
 
   function captureSpawn(runner: { spawnSubAgent: unknown }, sessionFile: string) {
     const seen: { homeDir?: string; sessionBytes?: string; marker?: string; homeToken?: string } = {};
-    runner.spawnSubAgent = vi.fn(async (req: { spawnId: string; homeDir?: string }) => {
+    runner.spawnSubAgent = vi.fn(async (req: HomedSpawn) => {
+      await req.prepareHome?.();
       seen.homeDir = req.homeDir;
       seen.sessionBytes = fs.readFileSync(sessionFile, "utf-8");
       seen.marker = readSessionAccountMarker(root, "s1").claude;
@@ -2056,7 +2059,8 @@ describe("runSubAgent — every provisioned spawn runs from its own home", () =>
 
     const { deps, runner } = makeDeps({ credentialsDir: root, containerRunner: true });
     const seen: { homeDir?: string; homeToken?: string; sessionCodex?: boolean; marker?: string } = {};
-    runner.spawnSubAgent = vi.fn(async (req: { spawnId: string; homeDir?: string }) => {
+    runner.spawnSubAgent = vi.fn(async (req: HomedSpawn) => {
+      await req.prepareHome?.();
       seen.homeDir = req.homeDir;
       seen.homeToken = fs.readFileSync(path.join(codexHomeOf(req), "auth.json"), "utf-8");
       seen.sessionCodex = fs.existsSync(path.join(sessionDir, ".codex"));
@@ -2086,7 +2090,8 @@ describe("runSubAgent — every provisioned spawn runs from its own home", () =>
     let release: () => void = () => {};
     const allStarted = new Promise<void>((resolve) => { release = resolve; });
     const atEnd: { spawnId: string; homeDir?: string; auth: boolean; state: string | null }[] = [];
-    runner.spawnSubAgent = vi.fn(async (req: { spawnId: string; homeDir?: string }) => {
+    runner.spawnSubAgent = vi.fn(async (req: HomedSpawn) => {
+      await req.prepareHome?.();
       const codexHome = codexHomeOf(req);
       // What the CLI does first: create its state database in its home.
       fs.writeFileSync(path.join(codexHome, "state_5.sqlite"), req.spawnId);
@@ -2131,7 +2136,8 @@ describe("runSubAgent — every provisioned spawn runs from its own home", () =>
 
     const { deps, runner } = makeDeps({ credentialsDir: root, containerRunner: true });
     const held: string[] = [];
-    runner.spawnSubAgent = vi.fn(async (req: { spawnId: string; homeDir?: string }) => {
+    runner.spawnSubAgent = vi.fn(async (req: HomedSpawn) => {
+      await req.prepareHome?.();
       const file = path.join(codexHomeOf(req), "auth.json");
       held.push(fs.readFileSync(file, "utf-8"));
       const account = held.length === 1 ? "acct-primary" : "acct-secondary";
@@ -2170,7 +2176,8 @@ describe("runSubAgent — every provisioned spawn runs from its own home", () =>
     }
     const homes: string[] = [];
     const held: string[] = [];
-    runner.spawnSubAgent = vi.fn(async (req: { spawnId: string; homeDir?: string }) => {
+    runner.spawnSubAgent = vi.fn(async (req: HomedSpawn) => {
+      await req.prepareHome?.();
       const file = path.join(codexHomeOf(req), "auth.json");
       const account = accounts[homes.length];
       homes.push(codexHomeOf(req));
@@ -2209,7 +2216,8 @@ describe("runSubAgent — every provisioned spawn runs from its own home", () =>
 
     const { deps, runner, updateSubAgentConsultCard } = makeDeps({ credentialsDir: root, containerRunner: true });
     let provisionedDuringRun = false;
-    runner.spawnSubAgent = vi.fn(async (req: { spawnId: string; homeDir?: string }) => {
+    runner.spawnSubAgent = vi.fn(async (req: HomedSpawn) => {
+      await req.prepareHome?.();
       provisionedDuringRun = fs.existsSync(path.join(codexHomeOf(req), "auth.json"));
       runner.running = false;
       return { status: "timeout", text: "half a review", truncated: true, durationMs: 1_800_000, costUsd: 0 };

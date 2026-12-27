@@ -137,7 +137,7 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
       console.warn(`[claim-session] ${message}`),
     );
     setLfsNotice(deps.chatHistoryManager, sessionId, lfs);
-    handWorkspaceBackToWorker(sessionDir);
+    await handWorkspaceBackToWorker(sessionDir);
     // Keep the install marker: the worker re-checks it against the new HEAD and dependency hash, and
     // deleting it forced a reinstall that stopped a warm session's pre-started services (docs/288).
     return { fetched, noAccess, fetchDurationMs };
@@ -325,7 +325,7 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
           const lfs = await materializeLfsWithWarning(workspaceDir, url, (message) =>
             console.warn(`[claim-session] ${message}`),
           );
-          handWorkspaceBackToWorker(workspaceDir);
+          await handWorkspaceBackToWorker(workspaceDir);
 
           // Removed during the clone: its removal did not see this session.
           if (!deps.repoStore.get(url)) throw new ServiceError(404, "Repository not found");

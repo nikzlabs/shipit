@@ -131,15 +131,15 @@ describe("deleteProviderAccount", () => {
   });
 
   // A consult's home sets no session marker: its provenance is what names the account.
-  it("removes the spawn homes provisioned from the account, and leaves another account's", () => {
+  it("removes the spawn homes provisioned from the account, and leaves another account's", async () => {
     const a = connect("A");
     const b = connect("B");
     seedAccount(a.id, "tok-a");
     seedAccount(b.id, "tok-b");
     sessions.track("other-harness", "other-harness");
     sessions.setAgentId("other-harness", "codex");
-    provisionSubAgentSpawnHome(root, "other-harness", "run-a", "claude", a.id);
-    provisionSubAgentSpawnHome(root, "other-harness", "run-b", "claude", b.id);
+    await provisionSubAgentSpawnHome(root, "other-harness", "run-a", "claude", a.id);
+    await provisionSubAgentSpawnHome(root, "other-harness", "run-b", "claude", b.id);
 
     disconnect(a.id);
 

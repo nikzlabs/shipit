@@ -64,7 +64,7 @@ and it is often root.
 The group is the only channel a non-owner service has, and it was already shared —
 every session runs with the same GID. What was missing was the write bit.
 
-- **`chownWorktreeRecursive`** (`session-worker-uid.ts`) now adds `g+rwX`, plus
+- **`chownWorktreeToSessionWorker`** (`session-worker-uid.ts`) now adds `g+rwX`, plus
   setgid on directories, to every node it chowns. It runs from
   `handWorkspaceBackToWorker`, i.e. on clone, checkout, reset, rebase and
   fork-merge — every path that materializes worktree files as root.

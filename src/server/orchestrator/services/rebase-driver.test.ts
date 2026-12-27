@@ -3176,7 +3176,7 @@ describe("rebase-driver: planning#556 leases that a neighbour can invalidate", (
     // run its own begin/end over the same counter — which zeroes an expired depth and
     // then drops it, so the teardown needs a lease of its own.
     const busyAtHandback: boolean[] = [];
-    vi.mocked(handWorkspaceBackToWorker).mockImplementation(() => {
+    vi.mocked(handWorkspaceBackToWorker).mockImplementation(async () => {
       busyAtHandback.push(runner.agentBusy);
     });
 

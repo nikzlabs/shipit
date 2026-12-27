@@ -16,6 +16,7 @@ import type { RepoGit, GitRemoteCredential } from "./repo-git.js";
 import { getRepoScopedGitCredential } from "./services/github.js";
 import { repoUrlToHash, parseGitHubRemote } from "./git-utils.js";
 import { sessionCredentialsRoot } from "./session-credentials.js";
+import { sweepSpawnHomeStaging } from "./spawn-home-staging.js";
 import { bareCacheRoot } from "./session-dir-factory.js";
 import { getCatalogCacheRoot } from "./services/marketplace.js";
 import { reclaimSharedTreesUnder } from "./shared-tree-ownership.js";
@@ -157,6 +158,11 @@ export async function runDiskJanitor(deps: DiskJanitorDeps): Promise<DiskJanitor
       );
     } catch (err) {
       console.warn("[disk-janitor] credential-dir sweep failed:", getMessage(err));
+    }
+    try {
+      await sweepSpawnHomeStaging(deps.credentialsDir);
+    } catch (err) {
+      console.warn("[disk-janitor] spawn-home staging sweep failed:", getMessage(err));
     }
   }
 

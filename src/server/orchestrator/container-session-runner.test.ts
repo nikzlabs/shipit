@@ -634,6 +634,41 @@ describe("ContainerSessionRunner — sub-agent spawn cancellation (planning#280)
     await worker.close();
   });
 
+  it("holds the runner while the spawn's home is prepared, and stops there on a forced dispose", async () => {
+    const runner = makeRunner();
+    let requests = 0;
+    const worker = await startWorker((_req, res) => { requests += 1; res.end("{}"); });
+    runner.setWorkerUrl(worker.url);
+    let signal: AbortSignal | undefined;
+    const spawn = runner.spawnSubAgent({
+      agentId: "codex", prompt: "review", spawnId: "spawn-1", depth: 0, model: "gpt-5.6-sol",
+      prepareHome: (s) => new Promise((_resolve, reject) => {
+        signal = s;
+        s?.addEventListener("abort", () => { reject(new Error("copy stopped")); });
+      }),
+    });
+
+    expect(runner.agentBusy).toBe(true);
+    runner.dispose();
+    expect(runner.disposed).toBe(false);
+
+    runner.dispose({ force: true });
+    expect(signal?.aborted).toBe(true);
+    await expect(spawn).rejects.toBeInstanceOf(WorkerAbortedError);
+    await expect(spawn).rejects.toThrow(/runner disposed/);
+    expect(requests).toBe(0);
+    await worker.close();
+  });
+
+  it("reports a failed preparation and posts nothing", async () => {
+    const runner = makeRunner();
+    await expect(runner.spawnSubAgent({
+      agentId: "codex", prompt: "review", spawnId: "spawn-1", depth: 0, model: "gpt-5.6-sol",
+      prepareHome: () => Promise.reject(new Error("ENOSPC")),
+    })).rejects.toThrow("ENOSPC");
+    expect(runner.subAgentSpawnsInFlight).toBe(0);
+  });
+
   it("bounds the transport so a worker that never answers can't hang forever", () => {
     expect(SUB_AGENT_TRANSPORT_TIMEOUT_MS).toBeGreaterThan(DEFAULT_SUB_AGENT_TIMEOUT_MS);
     expect(Number.isFinite(SUB_AGENT_TRANSPORT_TIMEOUT_MS)).toBe(true);

@@ -760,7 +760,7 @@ export async function runRebaseFlow(
       });
 
       // Reconcile git and worktree ownership before the worker edits conflict files.
-      handWorkspaceBackToWorker(runner.sessionDir);
+      await handWorkspaceBackToWorker(runner.sessionDir);
 
       const prompt = buildRebaseConflictPrompt(baseBranch, result.conflicts, armedMergeAt(deps, headBefore));
       try {
@@ -888,7 +888,7 @@ export async function runRebaseFlow(
         }
       }
       cleanupStep = "handing the workspace files back to the session";
-      handWorkspaceBackToWorker(runner.sessionDir);
+      await handWorkspaceBackToWorker(runner.sessionDir);
       cleanupStep = "cleaning up after the rebase";
       // After the handback, since the worker may write into a root the rebase created; before
       // the queue drains, since a turn started now would spawn without the skills.
@@ -1279,7 +1279,7 @@ export async function runAutoResolveAttempt(
   try {
     if (await git.isRebaseInProgress()) {
       try { await git.rebaseAbort(); } catch { /* may already be aborted */ }
-      handWorkspaceBackToWorker(runner.sessionDir);
+      await handWorkspaceBackToWorker(runner.sessionDir);
       return { outcome: "deferred", lastError: "stale_rebase", didWork: false };
     }
   } catch (err) {
@@ -1393,7 +1393,7 @@ export async function runAutoResolveAttempt(
   if (timedOut) winner = await timeoutPromise;
   settled = true;
   if (timeoutHandle) clearTimeout(timeoutHandle);
-  handWorkspaceBackToWorker(runner.sessionDir);
+  await handWorkspaceBackToWorker(runner.sessionDir);
   // Timeout aborts can outlast the flow's restoration. Restore again before draining.
   await restoreLfsForSync(deps, baseBranch, { report: true });
   try {

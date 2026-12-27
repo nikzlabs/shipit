@@ -59,11 +59,11 @@ export async function postTurnCommit(
       return null;
     }
     // Repair before git drops to the tree owner; post-commit repair would be too late.
-    chownWorkspaceGitToSessionWorker(opts.sessionDir);
+    await chownWorkspaceGitToSessionWorker(opts.sessionDir);
     try {
       return await commitInLock();
     } finally {
-      chownWorkspaceGitToSessionWorker(opts.sessionDir);
+      await chownWorkspaceGitToSessionWorker(opts.sessionDir);
     }
   });
 

@@ -1637,35 +1637,35 @@ describe("selfHealWorkspaceOwnership", () => {
   const WS_VOLUME = "shipit-workspace";
   const WS_DIR = "/workspace/sessions/sess-1/workspace";
 
-  it("hands the workspace back to the worker uid on a volume-backed session", () => {
+  it("hands the workspace back to the worker uid on a volume-backed session", async () => {
     const handBack = vi.fn();
-    selfHealWorkspaceOwnership({ workspaceDir: WS_DIR }, WS_VOLUME, handBack);
+    await selfHealWorkspaceOwnership({ workspaceDir: WS_DIR }, WS_VOLUME, handBack);
     expect(handBack).toHaveBeenCalledTimes(1);
     expect(handBack).toHaveBeenCalledWith(WS_DIR);
   });
 
-  it("skips entirely in dev bind-mount mode (no workspaceVolume) — never chowns the host source", () => {
+  it("skips entirely in dev bind-mount mode (no workspaceVolume) — never chowns the host source", async () => {
     const handBack = vi.fn();
     const reconcile = vi.fn();
-    selfHealWorkspaceOwnership({ workspaceDir: WS_DIR }, undefined, handBack, reconcile);
+    await selfHealWorkspaceOwnership({ workspaceDir: WS_DIR }, undefined, handBack, reconcile);
     expect(handBack).not.toHaveBeenCalled();
     expect(reconcile).not.toHaveBeenCalled();
   });
 
-  it("reconciles the workspace dep dirs on a non-overlay session", () => {
+  it("reconciles the workspace dep dirs on a non-overlay session", async () => {
     const handBack = vi.fn();
     const reconcile = vi.fn();
-    selfHealWorkspaceOwnership({ workspaceDir: WS_DIR }, WS_VOLUME, handBack, reconcile);
+    await selfHealWorkspaceOwnership({ workspaceDir: WS_DIR }, WS_VOLUME, handBack, reconcile);
     expect(reconcile).toHaveBeenCalledWith(`${WS_DIR}/node_modules`);
   });
 
-  it("reconciles each overlay upperdir (not the workspace dep dir) on an overlay session", () => {
+  it("reconciles each overlay upperdir (not the workspace dep dir) on an overlay session", async () => {
     const handBack = vi.fn();
     const reconcile = vi.fn();
     const overlaySpecs = [
       { orchDirs: { lowerdir: "/o/lower", upperdir: "/o/upper", workdir: "/o/work" } },
     ] as unknown as ContainerConfig["overlaySpecs"];
-    selfHealWorkspaceOwnership({ workspaceDir: WS_DIR, overlaySpecs }, WS_VOLUME, handBack, reconcile);
+    await selfHealWorkspaceOwnership({ workspaceDir: WS_DIR, overlaySpecs }, WS_VOLUME, handBack, reconcile);
     expect(reconcile).toHaveBeenCalledTimes(1);
     expect(reconcile).toHaveBeenCalledWith("/o/upper");
     expect(reconcile).not.toHaveBeenCalledWith(`${WS_DIR}/node_modules`);

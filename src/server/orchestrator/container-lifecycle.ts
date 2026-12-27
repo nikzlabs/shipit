@@ -609,16 +609,16 @@ export function ensureDepDirMountParents(
   }
 }
 
-export function selfHealWorkspaceOwnership(
+export async function selfHealWorkspaceOwnership(
   config: Pick<ContainerConfig, "workspaceDir" | "overlaySpecs">,
   workspaceVolume: string | undefined,
-  handBack: (workspaceDir: string) => void = handWorkspaceBackToWorker,
+  handBack: (workspaceDir: string) => Promise<void> = handWorkspaceBackToWorker,
   reconcileDepDir: (depDirPath: string) => void = reconcileDepDirCacheOwnership,
-): void {
+): Promise<void> {
   // Dev/dogfood bind mount — never chown the host source tree.
   if (!workspaceVolume) return;
   const workspaceDir = config.workspaceDir;
-  handBack(workspaceDir);
+  await handBack(workspaceDir);
 
   // The worktree handback excludes dep dirs; repair their caches separately.
   const overlaySpecs = config.overlaySpecs;
@@ -774,7 +774,7 @@ export async function createContainer(
   let unpublishedId: string | undefined;
 
   try {
-    selfHealWorkspaceOwnership(config, deps.workspaceVolume);
+    await selfHealWorkspaceOwnership(config, deps.workspaceVolume);
 
     if (config.overlaySpecs) {
       prepareOverlayDirs(config.overlaySpecs, {

@@ -447,7 +447,7 @@ async function claimAndStartChild(
       setStaleCodeNotice(opts.workspaceNotices, newSessionId, null);
       setLfsNotice(opts.workspaceNotices, newSessionId, lfs);
     }
-    handWorkspaceBackToWorker(newWorkspaceDir);
+    await handWorkspaceBackToWorker(newWorkspaceDir);
   }
 
   const rootSessionId = parent.rootSessionId ?? parentSessionId;

@@ -68,6 +68,8 @@ export class CleanupContainerManager implements BackgroundHarnessRunner {
   private adoptedUnverifiedId: string | null = null;
   /** Spawns awaiting the worker right now; a replacement waits for zero. */
   private inFlightSpawns = 0;
+  /** Runs whose credentials are still being copied; a replacement waits for these too. */
+  private preparingRuns = 0;
   private stopped = false;
   private readonly onContainerExited: (sessionId: string) => void;
   private readonly onHealthMonitorResumed: () => void;
@@ -266,16 +268,28 @@ export class CleanupContainerManager implements BackgroundHarnessRunner {
     if (req.signal?.aborted) {
       return failedRun("The cleanup run was abandoned before it started.", startedAt);
     }
+    this.preparingRuns += 1;
+    let preparing = true;
+    const prepared = (): void => {
+      if (preparing) this.preparingRuns -= 1;
+      preparing = false;
+    };
     try {
       return await withSpawnHome(
         this.deps.credentialsDir,
         CLEANUP_CONTAINER_SESSION_ID,
         req.harnessId,
         req.accountId,
-        async (spawnId) => this.spawn(sc, spawnId, req, startedAt),
+        req.signal,
+        async (spawnId) => {
+          prepared();
+          return this.spawn(sc, spawnId, req, startedAt);
+        },
       );
     } catch (err) {
       return failedRun(getErrorMessage(err), startedAt);
+    } finally {
+      prepared();
     }
   }
 
@@ -346,7 +360,7 @@ export class CleanupContainerManager implements BackgroundHarnessRunner {
     // container takes any dictation still running in it, and one request's
     // failure must disturb no other work (req 9). Waiting loses nothing — the
     // id stays provisional until a run succeeds, so the next failure acts.
-    if (this.inFlightSpawns > 0) return;
+    if (this.inFlightSpawns > 0 || this.preparingRuns > 0) return;
     void this.replaceUnverifiedAdoption(sc);
   }
 

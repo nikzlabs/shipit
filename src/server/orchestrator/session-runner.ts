@@ -1042,6 +1042,7 @@ export class SessionRunner extends EventEmitter<SessionRunnerEvents> implements 
     if (!factory) {
       return { status: "error", text: "", truncated: false, durationMs: 0, costUsd: 0, error: "Sub-agent factory unavailable" };
     }
+    await req.prepareHome?.();
     const agent = factory(req.agentId);
     const runOpts = {
       prompt: req.prompt,
