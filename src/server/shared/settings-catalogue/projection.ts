@@ -1,3 +1,4 @@
+import { redactCredentials } from "../credential-redaction.js";
 import {
   joinRendered,
   renderAddress,
@@ -177,6 +178,7 @@ export function userNamesProjection(raw: unknown): string[] {
  * An allowlist entry, but only when it is shaped like a host — a leading dot
  * for a subdomain match, then labels. The dialog stores any text, so a pasted URL
  * is possible; it matches no host and may carry a credential, so it is not emitted.
+ * An underscore is common in tokens, so a name with one must also end in a domain.
  *
  * Unlike {@link userNameProjection} this one may normalize, because the store
  * normalizes identically: `EgressAllowlistStore` puts every entry through
@@ -184,11 +186,13 @@ export function userNamesProjection(raw: unknown): string[] {
  * is the stored row and addresses it back.
  */
 const HOST_ENTRY = /^\.?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/;
+const UNDERSCORE_HOST_ENTRY = /^\.?(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z]{2,24}$/;
 
 export function hostEntryProjection(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const entry = raw.trim().toLowerCase();
-  return HOST_ENTRY.test(entry) ? entry : null;
+  if (HOST_ENTRY.test(entry)) return entry;
+  return UNDERSCORE_HOST_ENTRY.test(entry) && redactCredentials(raw).redactedCount === 0 ? entry : null;
 }
 
 /**

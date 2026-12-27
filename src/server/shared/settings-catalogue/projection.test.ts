@@ -234,7 +234,17 @@ describe("every other derived projection", () => {
     }
   });
 
-  it("drops an allowlist entry that is not a host, since it can match none", () => {
+  it("emits an allowed host with an underscore, but no token that has one", () => {
+    const host = declarationFor("network.egress.hosts[].host");
+    for (const value of ["my_api.example.com", "._internal.example.com"]) {
+      expect(projectSetting(host, value), value).toEqual({ readable: true, value });
+    }
+    for (const value of [`ghp_${"a".repeat(36)}`, `ghp_${"a".repeat(36)}.example.com`, `eyj_${"a".repeat(20)}.eyj${"b".repeat(20)}.${"c".repeat(43)}`]) {
+      expect(projectSetting(host, value), value).toEqual({ readable: true, value: null });
+    }
+  });
+
+  it("drops an allowlist entry that is not shaped like a host", () => {
     const outcome = projectSetting(
       declarationFor("network.egress.hosts"),
       DERIVED_FIXTURES["network.egress.hosts"],

@@ -117,6 +117,14 @@ describe("extractIssueRefsFromText", () => {
     ]);
   });
 
+  it("leaves brackets, backticks and emphasis out of a GitHub short ref", () => {
+    for (const text of ["blocks (acme/app#5)", "[acme/app#5](x)", "`acme/app#5`", "_acme/app#5_", "**acme/app#5**"]) {
+      expect(ids(text), text).toEqual(["acme/app#5"]);
+    }
+    expect(ids("team_corp/my.app-x#5")).toEqual(["team_corp/my.app-x#5"]);
+    expect(ids("example.com/app#5 or a/b_c/d#6 or http://localhost:3000/app#7")).toEqual([]);
+  });
+
   it("collects multiple distinct issues across shapes, in first-seen order", () => {
     const text =
       "Working on issue SHI-1; also blocks octocat/repo#5 and " +

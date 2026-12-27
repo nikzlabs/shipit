@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+import { AGENT_INTERFACE_SDK_SOURCE } from "./bootstrap.js";
 
 function sourceUnderProductionLoader(): string {
   const module = fileURLToPath(new URL("./bootstrap.ts", import.meta.url));
@@ -45,8 +46,22 @@ describe("agent interface SDK bootstrap serialization", () => {
 
     expect(() => vm.runInContext(source, context)).not.toThrow();
 
-    const installed = (context.window as { shipit?: unknown }).shipit;
-    expect(installed).toBeTypeOf("object");
-    void (installed as { ready: Promise<void> }).ready.catch(() => undefined);
+    expect((context.window as { shipit?: unknown }).shipit).toBeTypeOf("object");
+  });
+
+  it("raises no unhandled rejection in a page that does not use the SDK", async () => {
+    const raised: unknown[] = [];
+    const record = (reason: unknown): void => { raised.push(reason); };
+    process.on("unhandledRejection", record);
+    try {
+      const context = vm.createContext(browserStub());
+      vm.runInContext(AGENT_INTERFACE_SDK_SOURCE, context);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(raised).toEqual([]);
+      const { ready } = (context.window as { shipit: { ready: Promise<void> } }).shipit;
+      await expect(ready).rejects.toThrow("not embedded");
+    } finally {
+      process.off("unhandledRejection", record);
+    }
   });
 });

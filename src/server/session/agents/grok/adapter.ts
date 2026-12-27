@@ -638,14 +638,16 @@ export class GrokAdapter
       return;
     }
     if (exitCode === 0) return;
-    this.emit("event", {
+    const result: AgentEvent = {
       type: "agent_result",
       status: "error",
       sessionId: this.turnSessionId,
       error:
         this.fatalErrorText
         ?? `Grok exited with code ${String(exitCode)} before producing a result`,
-    });
+    };
+    if (this.turnWasGoalCommand) this.heldResult = result;
+    else this.emit("event", result);
   }
 
   /**

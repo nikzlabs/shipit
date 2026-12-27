@@ -73,6 +73,17 @@ describe("testMcpServer — HTTP", () => {
     return { name: "probe", type: "http", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, enabled: true };
   }
 
+  it.each([
+    ["JSON", "application/json", (json: string) => json],
+    ["event stream", "text/event-stream", (json: string) => `event: message\n${json.replace(/^/gm, "data: ")}\n\n`],
+  ])("reads a %s answer that spans several lines", async (_label, type, frame) => {
+    const config = await serve((msg, _req, res) => {
+      const result = msg.method === "initialize" ? {} : { tools: [{ name: "find" }] };
+      res.setHeader("Content-Type", type).end(frame(JSON.stringify({ jsonrpc: "2.0", id: 1, result }, null, 2)));
+    });
+    expect(await testMcpServer(config)).toEqual({ ok: true, tools: [{ name: "find" }] });
+  });
+
   it("keeps the session and the protocol version of the handshake", async () => {
     let initialized = false;
     const config = await serve((msg, req, res) => {

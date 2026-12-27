@@ -115,7 +115,7 @@ export function scanCommitMessageForSecrets(sha: string, message: string): Secre
   for (const line of message.split("\n")) {
     for (const { rule, match } of scanLine(line)) {
       const redacted = redactSecret(match);
-      findings.set(`${rule.id}|${redacted}`, {
+      findings.set(`${rule.id}|${match}`, {
         rule: rule.id,
         description: `${rule.description} — in the message of commit ${sha.slice(0, 12)}`,
         file: "(commit message)",
@@ -208,7 +208,7 @@ export function scanNewLinesForSecrets(filePath: string, content: string, oldCon
   const findings = new Map<string, SecretFinding>();
   for (const { rule, match, line, lineNo } of hits) {
     const redacted = redactSecret(match);
-    const key = `${rule.id}|${redacted}`;
+    const key = `${rule.id}|${match}`;
     if (known.has(line) || findings.has(key)) continue;
     findings.set(key, {
       rule: rule.id, description: rule.description, file: displayPath(filePath), line: lineNo, redacted,
@@ -227,7 +227,7 @@ export function scanDiffForSecrets(diff: string, paths: string[] = []): SecretFi
     if (isAllowlistedPath(name)) return;
     for (const { rule, match } of scanLine(name)) {
       const redacted = redactSecret(match);
-      const key = `filename|${rule.id}|${redacted}`;
+      const key = `filename|${rule.id}|${match}`;
       if (seen.has(key)) continue;
       seen.add(key);
       findings.push({
@@ -276,7 +276,7 @@ export function scanDiffForSecrets(diff: string, paths: string[] = []): SecretFi
       if (!fileAllowlisted) {
         for (const { rule, match } of scanLine(content)) {
           const redacted = redactSecret(match);
-          const key = `${currentFile}|${rule.id}|${redacted}`;
+          const key = `${currentFile}|${rule.id}|${match}`;
           if (seen.has(key)) continue;
           seen.add(key);
           findings.push({

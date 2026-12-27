@@ -52,8 +52,9 @@ function dump(value: unknown, indent: string): string[] {
   return Object.entries(value).flatMap(([rawKey, item]) => {
     if (item === null || item === undefined) return [];
     const key = oneLine(rawKey);
-    const inline = typeof item !== "object" && !asString(item).includes("\n");
-    return inline ? [`${indent}${key}: ${asString(item)}`] : [`${indent}${key}:`, ...dump(item, `${indent}  `)];
+    const text = visible(asString(item));
+    const inline = typeof item !== "object" && !text.includes("\n");
+    return inline ? [`${indent}${key}: ${text}`] : [`${indent}${key}:`, ...dump(item, `${indent}  `)];
   });
 }
 

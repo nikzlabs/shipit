@@ -11,8 +11,8 @@ export interface ParsedIssueRef {
   url?: string;
 }
 
-const LINEAR_URL_RE = /^https?:\/\/linear\.app\/[^/]+\/issue\/([A-Za-z][A-Za-z0-9]*)-(\d+)/i;
-const GITHUB_URL_RE = /^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/issues\/(\d+)/i;
+const LINEAR_URL_RE = /^https?:\/\/linear\.app\/[^/]+\/issue\/([A-Za-z][A-Za-z0-9]*)-(\d+)\b/i;
+const GITHUB_URL_RE = /^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/issues\/(\d+)\b/i;
 const GITHUB_SHORT_RE = /^([^/\s]+)\/([^/\s#]+)#(\d+)$/;
 const LINEAR_KEY_RE = /^([A-Za-z][A-Za-z0-9]*)-(\d+)$/;
 const NAMED_REF_RE = /^([A-Za-z0-9][A-Za-z0-9._-]*)#([A-Za-z][A-Za-z0-9]*-\d+|\d+)$/;
@@ -101,7 +101,7 @@ export function extractIssueRefsFromText(text: string | null | undefined): Parse
   };
   collect(/https?:\/\/linear\.app\/[^/\s]+\/issue\/[A-Za-z][A-Za-z0-9]*-\d+(?:\/[^\s)]*)?/gi, 0);
   collect(/https?:\/\/github\.com\/[^/\s]+\/[^/\s]+\/issues\/\d+/gi, 0);
-  collect(/(?<![\w/])[^/\s#]+\/[^/\s#]+#\d+/g, 0);
+  collect(/(?<![\w/.-]|[\w\]]:(?=\d+\/))_*([A-Za-z0-9][\w-]*\/[\w.-]+#\d+)/g, 1);
   collect(/\bissue\b[\s:#-]*([A-Za-z][A-Za-z0-9]*-\d+)/gi, 1);
   collect(/\bissue\b[\s:]*([A-Za-z0-9][A-Za-z0-9._-]*#(?:[A-Za-z][A-Za-z0-9]*-\d+|\d+))/gi, 1);
 

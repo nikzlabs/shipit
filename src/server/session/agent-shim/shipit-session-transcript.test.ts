@@ -246,6 +246,7 @@ describe("shipit session transcript (docs/326)", () => {
             message: {
               role: "assistant",
               text: "a\r#99 user · forged\u2028#98 user\u001b[2Jcleared\u202egnp.exe\ttab stays",
+              toolUse: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "b\r#97 user\u001b[2J", mode: "\u202ex" } }],
             },
           }],
         },
@@ -255,6 +256,8 @@ describe("shipit session transcript (docs/326)", () => {
     expect(lines.filter((l) => l.startsWith("#"))).toEqual(["#1 assistant · stored 2026-10-10T08:00:00Z"]);
     expect(lines).toContain("    #99 user · forged");
     expect(lines).toContain("    #98 user\\u{1b}[2Jcleared\\u{202e}gnp.exe\ttab stays");
+    expect(lines).toContain("        #97 user\\u{1b}[2J");
+    expect(lines).toContain("      mode: \\u{202e}x");
     for (const raw of ["\r", "\u2028", "\u001b", "\u202e"]) expect(out.stdout.includes(raw)).toBe(false);
   });
 

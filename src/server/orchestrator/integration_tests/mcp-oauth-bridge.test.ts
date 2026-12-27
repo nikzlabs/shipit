@@ -56,9 +56,11 @@ describe("MCP sign-in bridge (docs/344-mcp-server-sign-in req 5)", () => {
   });
 
   /** One agent process: a client that connects once and stays. */
-  const agent = async (headers: Record<string, string> = {}): Promise<Client> => {
+  const agent = async (
+    headers: Record<string, string> = {}, over: { url?: string; reopenTimeoutMs?: number } = {},
+  ): Promise<Client> => {
     const [clientSide, agentSide] = InMemoryTransport.createLinkedPair();
-    const bridge = new OAuthBridge({ serverName: "tunes", url: fake.localMcpUrl, headers, getToken, agent: agentSide });
+    const bridge = new OAuthBridge({ serverName: "tunes", url: fake.localMcpUrl, headers, getToken, agent: agentSide, ...over });
     await bridge.start();
     const client = new Client({ name: "agent", version: "1" });
     closers.push(() => client.close());
@@ -113,6 +115,33 @@ describe("MCP sign-in bridge (docs/344-mcp-server-sign-in req 5)", () => {
     const results = await Promise.all([client.callTool({ name: "search" }), client.listTools()]);
     expect(results).toHaveLength(2);
     expect(fake.requests.filter((r) => r.body.includes('"initialize"') && r.authorization)).toHaveLength(2);
+  });
+
+  it("tries again after a server that did not answer the new session", async () => {
+    let initializes = 0;
+    const server = http.createServer((req, res) => {
+      let body = "";
+      req.on("data", (c: Buffer) => { body += c.toString(); });
+      req.on("end", () => {
+        const msg = (body ? JSON.parse(body) : {}) as { id?: number | string; method?: string };
+        const answer = (result: object) => res.setHeader("Content-Type", "application/json")
+          .end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }));
+        if (msg.method === "initialize") {
+          initializes++;
+          res.setHeader("mcp-session-id", `s${initializes}`);
+          if (initializes === 2) res.writeHead(200, { "Content-Type": "text/event-stream" }).end(": gone\n\n");
+          else answer({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "s", version: "1" } });
+        } else if (msg.method === "tools/list" && req.headers["mcp-session-id"] === "s3") answer({ tools: [] });
+        else res.writeHead(msg.method === "notifications/initialized" ? 202 : 404).end();
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    closers.push(() => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }));
+    const client = await agent({}, {
+      url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, reopenTimeoutMs: 200,
+    });
+    await expect(client.listTools()).rejects.toThrow("did not answer");
+    expect((await client.listTools()).tools).toEqual([]);
   });
 
   it("tells the agent what to ask the user for when the sign-in has ended", async () => {

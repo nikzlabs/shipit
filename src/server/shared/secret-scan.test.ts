@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
+  scanCommitMessageForSecrets,
   scanDiffForSecrets,
+  scanNewLinesForSecrets,
   redactSecret,
   redactSecretsInText,
   isAllowlistedPath,
@@ -246,6 +248,13 @@ describe("redactSecret", () => {
   it("dedupes a token repeated across lines into one finding", () => {
     const f = scanDiffForSecrets(addedDiff("a.ts", [FAKE.githubPat, FAKE.githubPat, FAKE.githubPat]));
     expect(f).toHaveLength(1);
+  });
+
+  it("reports each of two different secrets of one kind and length", () => {
+    const other = `ghp_${"C".repeat(36)}`;
+    expect(scanDiffForSecrets(addedDiff("a.ts", [FAKE.githubPat, other])).map((f) => f.line)).toEqual([1, 2]);
+    expect(scanNewLinesForSecrets("a.ts", `${FAKE.githubPat}\n${other}`, []).map((f) => f.line)).toEqual([1, 2]);
+    expect(scanCommitMessageForSecrets("abc", `${FAKE.githubPat}\n${other}`)).toHaveLength(2);
   });
 });
 
