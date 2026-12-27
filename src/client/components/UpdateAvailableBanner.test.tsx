@@ -119,6 +119,8 @@ describe("UpdateAvailableBanner", () => {
     await waitFor(() => {
       expect(screen.getByTestId("update-available-banner")).toBeInTheDocument();
     });
-    expect(useUiStore.getState().toast?.message).toContain("Failed to dismiss");
+    expect(useUiStore.getState().toast).toMatchObject({
+      message: "Failed to dismiss the update notice", variant: "error",
+    });
   });
 });

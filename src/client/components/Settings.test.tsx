@@ -606,6 +606,16 @@ describe("Settings - Advanced tab", () => {
     expect(onFullReset).toHaveBeenCalledOnce();
   });
 
+  it("says why a reset failed and offers it again", async () => {
+    await renderOnAdvancedTab({ onFullReset: () => Promise.reject(new Error("HTTP 500")) });
+    const btn = screen.getByTestId("settings-reset");
+    await userEvent.click(btn);
+    await userEvent.click(btn);
+    await waitFor(() => expect(btn).toHaveTextContent("Reset Everything"));
+    expect(btn).toBeEnabled();
+    expect(useUiStore.getState().toast).toMatchObject({ message: "Reset failed: HTTP 500", variant: "error" });
+  });
+
   it("button shows disabled state after confirmation", async () => {
     const onFullReset = vi.fn();
     await renderOnAdvancedTab({ onFullReset });

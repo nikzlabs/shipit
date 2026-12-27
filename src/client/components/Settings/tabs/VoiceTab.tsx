@@ -118,6 +118,7 @@ export function VoiceTab() {
     } catch (err) {
       useUiStore.getState().setToast({
         message: err instanceof Error ? err.message : "Couldn't add the key as a model provider",
+        variant: "error",
       });
     } finally {
       setAdoptBusy(false);

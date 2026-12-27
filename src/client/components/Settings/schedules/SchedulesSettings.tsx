@@ -83,7 +83,7 @@ export function SchedulesSettings({ onOpenSession }: { onOpenSession?: (sessionI
     try {
       await fn();
     } catch (err) {
-      useUiStore.getState().setToast({ message: err instanceof Error ? err.message : `Failed to ${what}` });
+      useUiStore.getState().setToast({ message: err instanceof Error ? err.message : `Failed to ${what}`, variant: "error" });
     } finally {
       setBusyId(null);
     }
@@ -389,7 +389,7 @@ function DeleteScheduleDialog({ schedule, onClose }: { schedule: ScheduleView; o
       setRuns(await fetchUnfinishedRuns(schedule.id));
     } catch (err) {
       // Delete stays disabled: the dialog cannot say whether a run holds it back.
-      useUiStore.getState().setToast({ message: err instanceof Error ? err.message : "Failed to read the runs" });
+      useUiStore.getState().setToast({ message: err instanceof Error ? err.message : "Failed to read the runs", variant: "error" });
     }
   }, [schedule.id]);
 
@@ -410,7 +410,7 @@ function DeleteScheduleDialog({ schedule, onClose }: { schedule: ScheduleView; o
     try {
       await stopScheduleRun(schedule.id, run.runId);
     } catch (err) {
-      useUiStore.getState().setToast({ message: err instanceof Error ? err.message : "Failed to stop the run" });
+      useUiStore.getState().setToast({ message: err instanceof Error ? err.message : "Failed to stop the run", variant: "error" });
     }
     await reread();
   };
@@ -422,7 +422,7 @@ function DeleteScheduleDialog({ schedule, onClose }: { schedule: ScheduleView; o
       onClose();
     } catch (err) {
       if (err instanceof ScheduleRequestError && err.runs) setRuns(err.runs);
-      else useUiStore.getState().setToast({ message: err instanceof Error ? err.message : "Failed to delete the schedule" });
+      else useUiStore.getState().setToast({ message: err instanceof Error ? err.message : "Failed to delete the schedule", variant: "error" });
     } finally {
       setBusy(false);
     }

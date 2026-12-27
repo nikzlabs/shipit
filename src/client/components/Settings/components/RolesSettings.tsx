@@ -72,7 +72,7 @@ export function RolesSettings() {
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to save the role";
 
-      if (write === null) useUiStore.getState().setToast({ message });
+      if (write === null) useUiStore.getState().setToast({ message, variant: "error" });
       else setError(message);
       console.error("[settings] save role failed:", err);
 

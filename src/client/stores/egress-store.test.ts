@@ -96,6 +96,24 @@ describe("egress-store", () => {
     expect(calls.some((c) => c.method === "POST" && c.body?.host === "new.com")).toBe(true);
   });
 
+  it("editHost() keeps the old host when the new one cannot be added", async () => {
+    const { calls } = stubFetch({ entries: [user("old.com")] });
+    await useEgressStore.getState().load();
+    const answer = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      init?.method === "POST" ? Promise.reject(new Error("network")) : answer(url, init));
+
+    await expect(useEgressStore.getState().editHost("old.com", "new.com")).rejects.toThrow("network");
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+  });
+
+  it("editHost() does not remove the host when only its spelling changes", async () => {
+    const { calls } = stubFetch({ entries: [user("a.com")] });
+    await useEgressStore.getState().load();
+    await useEgressStore.getState().editHost("a.com", "A.com.");
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+  });
+
   it("restoreDefaults() POSTs the restore endpoint and refreshes", async () => {
     const { calls } = stubFetch({ entries: [] });
     await useEgressStore.getState().load();

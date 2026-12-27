@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { usePrStore, selectActiveAutoMerge } from "./pr-store.js";
 import { useUiStore } from "./ui-store.js";
 import type { PrCardState } from "./pr-store.js";
-import type { PrStatusSummary } from "../../server/shared/types/github-types.js";
+import type { PrReviewThread, PrStatusSummary } from "../../server/shared/types/github-types.js";
 
 function makeCard(phase: PrCardState["phase"], overrides: Partial<PrCardState> = {}): PrCardState {
   return {
@@ -456,6 +456,43 @@ describe("pr-store", () => {
       expect(err).toBe("Not authenticated with GitHub");
       expect(usePrStore.getState().cardBySession.s1?.issueComments ?? []).toHaveLength(0);
     });
+  });
+
+  describe("a failed review thread action", () => {
+    const thread = (id: string, isResolved: boolean): PrReviewThread => ({
+      id, path: "a.ts", line: 1, isResolved, isOutdated: false, comments: [],
+    });
+    const threads = () => usePrStore.getState().cardBySession.s1?.reviewThreads;
+
+    it.each([
+      ["resolve", false, () => usePrStore.getState().resolveThread("s1", "T1")],
+      ["reopen", true, () => usePrStore.getState().unresolveThread("s1", "T1")],
+      ["reply", false, () => usePrStore.getState().replyToThread("s1", "T1", "Done")],
+    ])("undoes only its own change (%s)", async (_name, wasResolved, act) => {
+      usePrStore.getState().updateCard("s1", makeCard("open", { reviewThreads: [thread("T1", wasResolved), thread("T2", false)] }));
+      let fail!: () => void;
+      globalThis.fetch = vi.fn(() => new Promise((_resolve, reject) => { fail = () => { reject(new Error("network")); }; })) as typeof fetch;
+      const failing = act();
+      mockFetchJson({});
+      await usePrStore.getState().resolveThread("s1", "T2");
+
+      fail();
+      expect(await failing).toBe("network");
+      expect(threads()).toEqual([thread("T1", wasResolved), thread("T2", true)]);
+    });
+  });
+
+  it("a failed title edit keeps a description saved meanwhile", async () => {
+    usePrStore.getState().updateCard("s1", makeCard("open"));
+    let fail!: () => void;
+    globalThis.fetch = vi.fn(() => new Promise((_resolve, reject) => { fail = () => { reject(new Error("network")); }; })) as typeof fetch;
+    const failing = usePrStore.getState().updatePr("s1", { title: "New title" });
+    mockFetchJson({});
+    await usePrStore.getState().updatePr("s1", { body: "New body" });
+
+    fail();
+    await failing;
+    expect(usePrStore.getState().cardBySession.s1?.pr).toMatchObject({ title: "Test PR", body: "New body" });
   });
 
   describe("setDraft", () => {

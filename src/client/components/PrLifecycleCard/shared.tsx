@@ -1,6 +1,8 @@
 import { useCallback } from "react";
 import { useGitStore } from "../../stores/git-store.js";
 import { useSessionStore } from "../../stores/session-store.js";
+import { useUiStore } from "../../stores/ui-store.js";
+import { errorText } from "../../utils/response-error.js";
 import { useSessionDefaultBranch } from "../../utils/default-branch.js";
 import type { PrCardState } from "../../stores/pr-store.js";
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "../ui/tooltip.js";
@@ -42,8 +44,8 @@ export function useOpenPrDiff(baseBranch?: string) {
     try {
       await useGitStore.getState().fetchDiffVsBranch(sessionId, base);
       useGitStore.getState().openDiffDialog(`Changes vs ${base}`);
-    } catch {
-      // Silently fail
+    } catch (err) {
+      useUiStore.getState().setToast({ message: errorText(err), variant: "error" });
     }
   }, [sessionId, baseBranch, repoDefault]);
 }

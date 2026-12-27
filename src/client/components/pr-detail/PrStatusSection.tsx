@@ -37,7 +37,7 @@ function DraftToggleButton({ sessionId, isDraft }: { sessionId: string; isDraft:
     setBusy(true);
     const error = await setDraft(sessionId, !isDraft);
     setBusy(false);
-    if (error) setToast({ message: `${isDraft ? "Mark ready" : "Convert to draft"} failed: ${error}` });
+    if (error) setToast({ message: `${isDraft ? "Mark ready" : "Convert to draft"} failed: ${error}`, variant: "error" });
   };
 
   return (

@@ -177,6 +177,23 @@ describe("the Instructions tab's Save", () => {
     expect(screen.queryByTestId(`setting-changed-elsewhere-${USER}`)).not.toBeInTheDocument();
   });
 
+  it("settles its own drafts when another tab was saved meanwhile", async () => {
+    const identity = { name: "Ada", email: "ada@example.com" };
+    let answer = () => {};
+    fetchMock.mockReturnValueOnce(new Promise((resolve) => {
+      answer = () => { resolve({ ok: true, json: () => Promise.resolve({ systemPrompt: "Be brief." }) }); };
+    }));
+    useSettingsStore.getState().setSettingDraft(USER, "Be brief.", "");
+
+    const first = commitSettings([[USER, "Be brief."]]);
+    await commitSettings([[IDENTITY, identity]]);
+    answer();
+    await first;
+
+    expect(useSettingsStore.getState().settingValues[USER]).toBe("Be brief.");
+    expect(useSettingsStore.getState().settingDrafts[USER]).toBeUndefined();
+  });
+
   it("refuses a second commit while the first is in flight", async () => {
     let answer = () => {};
     fetchMock.mockReturnValue(new Promise((resolve) => {

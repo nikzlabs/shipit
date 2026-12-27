@@ -139,6 +139,7 @@ export function SkillsTab() {
             } catch (err) {
               useUiStore.getState().setToast({
                 message: `Install failed: ${(err as Error).message}`,
+                variant: "error",
               });
             }
           }}

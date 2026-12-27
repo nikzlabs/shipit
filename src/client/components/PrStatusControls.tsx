@@ -295,7 +295,7 @@ export function useClosePr(sessionId: string) {
     setClosing(true);
     const error = await closePr(sessionId);
     if (error) {
-      setToast({ message: `Close failed: ${error}` });
+      setToast({ message: `Close failed: ${error}`, variant: "error" });
       setClosing(false);
       setConfirmClose(false);
       return false;
@@ -406,7 +406,7 @@ export function MergeButton({ sessionId, autoMerge }: { sessionId: string; autoM
     setMerging(true);
     const error = await merge(sessionId, method);
     if (error) {
-      setToast({ message: `Merge failed: ${error}` });
+      setToast({ message: `Merge failed: ${error}`, variant: "error" });
       setMerging(false);
     }
   };
@@ -474,7 +474,7 @@ export function FixCIButton({ sessionId }: { sessionId: string }) {
     setFixingCI(true);
     const error = await fixCI(sessionId);
     if (error) {
-      setToast({ message: `Fix CI failed: ${error}` });
+      setToast({ message: `Fix CI failed: ${error}`, variant: "error" });
     }
     setFixingCI(false);
   };

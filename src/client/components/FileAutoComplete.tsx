@@ -56,6 +56,10 @@ export function FileAutoComplete({
     setSelectedIndex(0);
   }
 
+  // Matches can disappear under an unchanged query, for example when the agent deletes a file.
+  const lastIndex = Math.max(matches.length - 1, 0);
+  if (selectedIndex > lastIndex) setSelectedIndex(lastIndex);
+
   const scrollSelectedIntoView = useCallback((index: number) => {
     const el = listRef.current?.children[index] as HTMLElement | undefined;
     el?.scrollIntoView({ block: "nearest" });
@@ -67,7 +71,7 @@ export function FileAutoComplete({
       if (e.key === "ArrowDown") {
         e.preventDefault();
         setSelectedIndex((prev) => {
-          const next = Math.min(prev + 1, matches.length - 1);
+          const next = Math.min(prev + 1, lastIndex);
           scrollSelectedIntoView(next);
           return next;
         });
@@ -88,7 +92,7 @@ export function FileAutoComplete({
         onDismiss();
       }
     },
-    [matches, selectedIndex, onSelect, onDismiss, scrollSelectedIntoView],
+    [matches, lastIndex, selectedIndex, onSelect, onDismiss, scrollSelectedIntoView],
   );
 
   useEventListener(window, "keydown", handleKeyDown);

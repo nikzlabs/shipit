@@ -198,7 +198,7 @@ export function SshHostsSettings() {
       if (hosts === null) void load();
     } catch (err) {
       const verb = editingId ? "save the changes to" : "add";
-      useUiStore.getState().setToast({ message: `Could not ${verb} the SSH host: ${String(err)}` });
+      useUiStore.getState().setToast({ message: `Could not ${verb} the SSH host: ${String(err)}`, variant: "error" });
     } finally {
       setBusy(false);
     }
@@ -216,7 +216,7 @@ export function SshHostsSettings() {
       if (!res.ok) throw await responseError(res);
       setHosts((prev) => (prev ?? []).filter((h) => h.id !== host.id));
     } catch (err) {
-      useUiStore.getState().setToast({ message: `Could not remove ${host.label}: ${String(err)}` });
+      useUiStore.getState().setToast({ message: `Could not remove ${host.label}: ${String(err)}`, variant: "error" });
     } finally {
       setBusy(false);
     }
@@ -235,7 +235,7 @@ export function SshHostsSettings() {
       if (!saved) throw new Error("The server did not return the destination");
       setHosts((prev) => (prev ?? []).map((h) => (h.id === host.id ? saved : h)));
     } catch (err) {
-      useUiStore.getState().setToast({ message: `Could not forget the host key: ${String(err)}` });
+      useUiStore.getState().setToast({ message: `Could not forget the host key: ${String(err)}`, variant: "error" });
     } finally {
       setBusy(false);
     }

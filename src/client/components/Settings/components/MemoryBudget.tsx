@@ -19,7 +19,9 @@ function toGb(mb: number | null): string {
 export function MemoryBudget({ settingKey }: { settingKey: SettingKey }) {
   const { value, set } = useSetting(settingKey);
   const storedMb = typeof value === "number" ? value : null;
-  const [draftGb, setDraftGb] = useState(() => toGb(storedMb));
+  /** Null until the box is edited, so that it follows a value stored elsewhere (inventory.md P14). */
+  const [draftGb, setDraftGb] = useState<string | null>(null);
+  const shownGb = draftGb ?? toGb(storedMb);
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   /** Typed since the write in flight was sent, so its "Saved" is not this box's. */
@@ -37,12 +39,14 @@ export function MemoryBudget({ settingKey }: { settingKey: SettingKey }) {
   // value that was SENT: a refusal rolls the record back while this box keeps
   // what was typed, so the button is the only thing that can report either.
   const save = async () => {
-    const gb = Number(draftGb);
+    const gb = Number(shownGb);
     editedSinceSend.current = false;
     setSaving(true);
-    const stored = await set(draftGb.trim() === "" || !(gb > 0) ? null : Math.round(gb * MB_PER_GB));
+    const stored = await set(shownGb.trim() === "" || !(gb > 0) ? null : Math.round(gb * MB_PER_GB));
     setSaving(false);
-    setSaved(stored && !editedSinceSend.current);
+    const settled = stored && !editedSinceSend.current;
+    setSaved(settled);
+    if (settled) setDraftGb(null);
   };
 
   return (
@@ -65,7 +69,7 @@ export function MemoryBudget({ settingKey }: { settingKey: SettingKey }) {
           step={0.5}
           placeholder="whole machine"
           aria-label="Memory budget"
-          value={draftGb}
+          value={shownGb}
           onChange={(e) => {
             setDraftGb(e.target.value);
             setSaved(false);

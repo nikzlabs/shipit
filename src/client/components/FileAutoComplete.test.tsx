@@ -107,6 +107,26 @@ describe("FileAutoComplete", () => {
     expect(onSelect).toHaveBeenCalledWith("src/index.ts");
   });
 
+  it("selects the last remaining file when the highlighted one was deleted", () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const onSelect = vi.fn();
+    const popup = (fileTree: FileTreeNode[]) => (
+      <PopoverWrapper><FileAutoComplete query="" fileTree={fileTree} onSelect={onSelect} onDismiss={() => {}} /></PopoverWrapper>
+    );
+    const { rerender } = render(popup(sampleTree));
+    for (let i = 0; i < 3; i++) fireEvent.keyDown(window, { key: "ArrowDown" });
+
+    rerender(popup(sampleTree.slice(0, 1)));
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(onSelect).toHaveBeenLastCalledWith("src/components/App.tsx");
+
+    rerender(popup([]));
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    rerender(popup(sampleTree));
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(onSelect).toHaveBeenLastCalledWith("src/index.ts");
+  });
+
   it("calls onDismiss on Escape key", async () => {
     const user = userEvent.setup();
     const onDismiss = vi.fn();

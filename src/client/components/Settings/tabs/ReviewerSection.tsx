@@ -122,6 +122,7 @@ export function ReviewerSection({
     } catch (err) {
       useUiStore.getState().setToast({
         message: err instanceof Error ? err.message : "Failed to update the reviewer",
+        variant: "error",
       });
       console.error("[settings] set reviewer failed:", err);
 

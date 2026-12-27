@@ -549,11 +549,9 @@ export const usePrStore = create<PrState>((set, get) => ({
       createdAt: new Date().toISOString(),
     };
 
-    let snapshot: PrReviewThread[] | undefined;
     set((state) => {
       const existing = state.cardBySession[sessionId];
       if (!existing?.reviewThreads) return state;
-      snapshot = existing.reviewThreads;
       return {
         cardBySession: {
           ...state.cardBySession,
@@ -567,19 +565,9 @@ export const usePrStore = create<PrState>((set, get) => ({
       };
     });
 
-    const revert = () => {
-      if (!snapshot) return;
-      set((state) => {
-        const existing = state.cardBySession[sessionId];
-        if (!existing) return state;
-        return {
-          cardBySession: {
-            ...state.cardBySession,
-            [sessionId]: { ...existing, reviewThreads: snapshot },
-          },
-        };
-      });
-    };
+    const revert = () => updateThread(sessionId, threadId, (t) => ({
+      ...t, comments: t.comments.filter((c) => c.id !== optimisticId),
+    }));
 
     try {
       const res = await fetch(
@@ -603,11 +591,9 @@ export const usePrStore = create<PrState>((set, get) => ({
   },
 
   resolveThread: async (sessionId, threadId) => {
-    let snapshot: PrReviewThread[] | undefined;
     set((state) => {
       const existing = state.cardBySession[sessionId];
       if (!existing?.reviewThreads) return state;
-      snapshot = existing.reviewThreads;
       return {
         cardBySession: {
           ...state.cardBySession,
@@ -621,19 +607,7 @@ export const usePrStore = create<PrState>((set, get) => ({
       };
     });
 
-    const revert = () => {
-      if (!snapshot) return;
-      set((state) => {
-        const existing = state.cardBySession[sessionId];
-        if (!existing) return state;
-        return {
-          cardBySession: {
-            ...state.cardBySession,
-            [sessionId]: { ...existing, reviewThreads: snapshot },
-          },
-        };
-      });
-    };
+    const revert = () => updateThread(sessionId, threadId, (t) => ({ ...t, isResolved: false }));
 
     try {
       const res = await fetch(
@@ -656,11 +630,9 @@ export const usePrStore = create<PrState>((set, get) => ({
   },
 
   unresolveThread: async (sessionId, threadId) => {
-    let snapshot: PrReviewThread[] | undefined;
     set((state) => {
       const existing = state.cardBySession[sessionId];
       if (!existing?.reviewThreads) return state;
-      snapshot = existing.reviewThreads;
       return {
         cardBySession: {
           ...state.cardBySession,
@@ -674,19 +646,7 @@ export const usePrStore = create<PrState>((set, get) => ({
       };
     });
 
-    const revert = () => {
-      if (!snapshot) return;
-      set((state) => {
-        const existing = state.cardBySession[sessionId];
-        if (!existing) return state;
-        return {
-          cardBySession: {
-            ...state.cardBySession,
-            [sessionId]: { ...existing, reviewThreads: snapshot },
-          },
-        };
-      });
-    };
+    const revert = () => updateThread(sessionId, threadId, (t) => ({ ...t, isResolved: true }));
 
     try {
       const res = await fetch(
@@ -715,7 +675,11 @@ export const usePrStore = create<PrState>((set, get) => ({
       return "Provide a title or body to update";
     }
     const prNumber = card.pr.number;
-    const prev = { title: card.pr.title, body: card.pr.body };
+    // Only what this edit changes: another edit can land before this one fails.
+    const prev = {
+      ...(typeof changes.title === "string" ? { title: card.pr.title } : {}),
+      ...(typeof changes.body === "string" ? { body: card.pr.body } : {}),
+    };
 
     const applyPr = (pr: NonNullable<PrCardState["pr"]>) => {
       set((state) => {
@@ -746,13 +710,13 @@ export const usePrStore = create<PrState>((set, get) => ({
         const data = await res.json().catch(() => ({})) as { error?: string };
 
         const current = get().cardBySession[sessionId];
-        if (current?.pr) applyPr({ ...current.pr, title: prev.title, body: prev.body });
+        if (current?.pr) applyPr({ ...current.pr, ...prev });
         return data.error || "Failed to update pull request";
       }
       return null;
     } catch (err) {
       const current = get().cardBySession[sessionId];
-      if (current?.pr) applyPr({ ...current.pr, title: prev.title, body: prev.body });
+      if (current?.pr) applyPr({ ...current.pr, ...prev });
       return err instanceof Error ? err.message : "Failed to update pull request";
     }
   },
@@ -1053,6 +1017,15 @@ export const usePrStore = create<PrState>((set, get) => ({
  * the poller's own last word. Either saying "terminal" is enough — an arming
  * that outlives its PR must not be rendered because one channel lagged.
  */
+function updateThread(sessionId: string, threadId: string, update: (thread: PrReviewThread) => PrReviewThread): void {
+  usePrStore.setState((state) => {
+    const existing = state.cardBySession[sessionId];
+    if (!existing?.reviewThreads) return state;
+    const reviewThreads = existing.reviewThreads.map((t) => (t.id === threadId ? update(t) : t));
+    return { cardBySession: { ...state.cardBySession, [sessionId]: { ...existing, reviewThreads } } };
+  });
+}
+
 function isPrTerminal(state: PrState, sessionId: string): boolean {
   const phase = state.cardBySession[sessionId]?.phase;
   if (phase === "merged" || phase === "closed") return true;

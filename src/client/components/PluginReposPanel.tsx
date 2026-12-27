@@ -609,7 +609,7 @@ function HostGrantOutcomeRow({
       onDismiss();
     } catch (err) {
       const message = err instanceof ApiError ? err.message : String(err);
-      useUiStore.getState().setToast({ message: `Failed to restart container: ${message}` });
+      useUiStore.getState().setToast({ message: `Failed to restart container: ${message}`, variant: "error" });
       console.error("[plugin-hosts] restart-to-apply failed:", err);
     } finally {
       setRestarting(false);

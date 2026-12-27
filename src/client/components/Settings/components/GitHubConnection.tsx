@@ -46,7 +46,7 @@ export function GitHubConnection({ settingKey }: { settingKey: SettingKey }) {
     setConfirmingLogout(false);
     void useSettingsStore.getState().gitHubLogout()
       .catch((err: unknown) => {
-        useUiStore.getState().setToast({ message: "Failed to disconnect GitHub" });
+        useUiStore.getState().setToast({ message: "Failed to disconnect GitHub", variant: "error" });
         console.error("[settings] disconnecting GitHub failed:", err);
       })
       .finally(() => { setDisconnecting(false); });

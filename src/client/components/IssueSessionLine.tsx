@@ -14,7 +14,7 @@ export function IssueSessionLine({ link, onOpenSession }: { link: IssueSessionLi
     try {
       await releaseIssueLink(link);
     } catch (err) {
-      useUiStore.getState().setToast({ message: err instanceof Error ? err.message : "Failed to detach the session" });
+      useUiStore.getState().setToast({ message: err instanceof Error ? err.message : "Failed to detach the session", variant: "error" });
     } finally {
       setBusy(false);
     }

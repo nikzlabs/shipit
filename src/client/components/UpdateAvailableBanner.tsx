@@ -37,7 +37,7 @@ export function UpdateAvailableBanner({ compact = false }: { compact?: boolean }
         // came from that record, so reverting it would be the stale write.
         if (useUiStore.getState().updateNotice === optimistic) {
           useUiStore.getState().setUpdateNotice(notice);
-          useUiStore.getState().setToast({ message: "Failed to dismiss the update notice" });
+          useUiStore.getState().setToast({ message: "Failed to dismiss the update notice", variant: "error" });
         }
         console.error("[updates] dismiss failed:", err);
       }

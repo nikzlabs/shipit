@@ -310,7 +310,8 @@ export function DiffPanel({ diff, onClose, commitMessage, onSendComments }: Diff
             return `${marker} ${lineNum} \u2502 ${l}`;
           })
           .join("\n");
-        prompt += `**${filePath}:${comment.line}**\n\`\`\`\n${snippet}\n\`\`\`\nComment: ${comment.text}\n\n`;
+        const code = fileContents.has(filePath) ? `\n\`\`\`\n${snippet}\n\`\`\`` : " (not in the open diff)";
+        prompt += `**${filePath}:${comment.line}**${code}\nComment: ${comment.text}\n\n`;
       }
     }
     prompt += "Please address each comment.";

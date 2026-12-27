@@ -1928,13 +1928,7 @@ export default function App() {
         )}
         {settingsOpen && (
           <Settings
-            onFullReset={async () => {
-              try {
-                await apiPost("/api/reset", {});
-              } catch (err) {
-                console.error("[settings] Full reset failed:", err);
-              }
-            }}
+            onFullReset={async () => { await apiPost("/api/reset", {}); }}
             onClose={() => {
               useUiStore.getState().setSettingsOpen(false);
               useUiStore.getState().setSettingsTab(undefined);
@@ -2195,12 +2189,13 @@ export default function App() {
                     .getState()
                     .setToast({
                       message: res.message || "Failed to create repository",
+                      variant: "error",
                     });
                 }
               } catch {
                 useUiStore
                   .getState()
-                  .setToast({ message: "Failed to create repository" });
+                  .setToast({ message: "Failed to create repository", variant: "error" });
               } finally {
                 useSessionStore.getState().setCreatingRepo(false);
               }
@@ -2225,7 +2220,7 @@ export default function App() {
               } else {
                 useUiStore
                   .getState()
-                  .setToast({ message: "Failed to create sandbox session" });
+                  .setToast({ message: "Failed to create sandbox session", variant: "error" });
               }
             } finally {
               setCreatingSandbox(false);

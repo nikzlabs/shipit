@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { IssueDetail } from "./IssueDetail.js";
+import { useUiStore } from "../stores/ui-store.js";
 import type { IssueSelection } from "../stores/issues-store.js";
 import type { DocEntry, RepoInfo, TrackerComment, TrackerInfo, TrackerIssue } from "../../server/shared/types.js";
 
@@ -59,7 +60,10 @@ function baseProps() {
   };
 }
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  useUiStore.getState().setToast(null);
+});
 
 describe("IssueDetail (docs/189)", () => {
   it("renders the hydrated issue with title, status, priority, labels, and body", () => {
@@ -92,6 +96,12 @@ describe("IssueDetail (docs/189)", () => {
     expect(screen.getByText("Issue not found")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Try again/i }));
     expect(props.onRefresh).toHaveBeenCalled();
+  });
+
+  it("says that a refresh failed while it keeps showing the issue", () => {
+    render(<IssueDetail {...baseProps()} error="Linear unreachable" />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Linear unreachable");
+    expect(screen.getByText("Redesign the auth flow")).toBeInTheDocument();
   });
 
   it("fires onBack and onStartSession from the controls", () => {
@@ -161,6 +171,14 @@ describe("IssueDetail label editing", () => {
     render(<IssueDetail {...props} />);
     fireEvent.click(screen.getByRole("button", { name: "Remove security" }));
     expect(props.onSetLabels).toHaveBeenCalledWith(["bug"]);
+  });
+
+  it("says why a label could not be removed", async () => {
+    render(<IssueDetail {...baseProps()} onSetLabels={async () => "Linear API error (502)"} />);
+    fireEvent.click(screen.getByRole("button", { name: "Remove security" }));
+    await waitFor(() => expect(useUiStore.getState().toast).toMatchObject({
+      message: "Could not remove security: Linear API error (502)", variant: "error",
+    }));
   });
 
   it("opens the editor (lazily fetching the set) and adds an existing label", async () => {

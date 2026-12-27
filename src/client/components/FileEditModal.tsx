@@ -187,7 +187,7 @@ export function FileEditModal({
             <div className="h-full flex items-center justify-center text-sm text-(--color-text-secondary)">
               Loading...
             </div>
-          ) : error && !content ? (
+          ) : error && !content && !originalContent ? (
             <div className="h-full flex items-center justify-center text-sm text-(--color-text-secondary)">
               Unable to edit this file.
             </div>

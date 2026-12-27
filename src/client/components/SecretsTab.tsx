@@ -210,7 +210,7 @@ function SecretsPanel({ repoUrl }: { repoUrl: string | null }) {
   }
 
   function refuseSave(reason: string): void {
-    useUiStore.getState().setToast({ message: `Nothing was saved. ${reason}` });
+    useUiStore.getState().setToast({ message: `Nothing was saved. ${reason}`, variant: "error" });
   }
 
   async function save() {
@@ -307,6 +307,7 @@ function SecretsPanel({ repoUrl }: { repoUrl: string | null }) {
       }
       useUiStore.getState().setToast({
         message: `Failed to save secrets for ${parseRepoLabel(repoUrl)}${reason}`,
+        variant: "error",
       });
     } finally {
       setSaving(false);

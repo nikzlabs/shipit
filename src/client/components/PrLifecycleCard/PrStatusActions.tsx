@@ -53,7 +53,7 @@ function PendingReviewButton({ sessionId, count }: { sessionId: string; count: n
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({})) as { error?: string };
-        setToast({ message: data.error || "Failed to send review" });
+        setToast({ message: data.error || "Failed to send review", variant: "error" });
         return;
       }
       clearComments(sessionId);
@@ -61,6 +61,7 @@ function PendingReviewButton({ sessionId, count }: { sessionId: string; count: n
     } catch (err) {
       setToast({
         message: err instanceof Error ? err.message : "Failed to send review",
+        variant: "error",
       });
     } finally {
       setSubmitting(false);

@@ -17,6 +17,7 @@ import { Button } from "./ui/button.js";
 import { StartSessionButton } from "./StartSessionButton.js";
 import { IssueSessionLine } from "./IssueSessionLine.js";
 import { useIssueClaimStore } from "../stores/issue-claim-store.js";
+import { useUiStore } from "../stores/ui-store.js";
 import { MarkdownContent } from "./message-markdown.js";
 import { labelDotColor } from "./issue-label-color.js";
 import { IssueLabelsEditor } from "./IssueLabelsEditor.js";
@@ -142,6 +143,11 @@ export function IssueDetail({
   const showSkeleton = loading && !detail;
   const checkingStart = useIssueClaimStore((s) => s.checkingIssueId !== null && s.checkingIssueId === detail?.id);
 
+  const removeLabel = async (name: string) => {
+    const err = await onSetLabels((detail?.labels ?? []).map((l) => l.name).filter((n) => n !== name));
+    if (err) useUiStore.getState().setToast({ message: `Could not remove ${name}: ${err}`, variant: "error" });
+  };
+
   return (
     <div className="flex flex-col h-full animate-in fade-in-0 duration-200">
       <div className="flex items-center gap-2 px-3 h-11 shrink-0 border-b border-(--color-border-secondary) bg-(--color-bg-secondary)">
@@ -188,6 +194,12 @@ export function IssueDetail({
           </a>
         )}
       </div>
+
+      {error && detail && (
+        <Banner variant="error" role="alert" className="shrink-0">
+          Could not load the latest version of this issue: {error}
+        </Banner>
+      )}
 
       <div className="flex-1 overflow-y-auto">
         {error && !detail ? (
@@ -266,13 +278,7 @@ export function IssueDetail({
                               variant="ghost"
                               size="icon"
                               aria-label={`Remove ${label.name}`}
-                              onClick={() =>
-                                void onSetLabels(
-                                  (detail.labels ?? [])
-                                    .map((l) => l.name)
-                                    .filter((n) => n !== label.name),
-                                )
-                              }
+                              onClick={() => void removeLabel(label.name)}
                               className="ml-0.5 p-0 size-3.5 rounded-full hover:bg-(--color-bg-active) cursor-pointer"
                             >
                               <XIcon size={10} weight="bold" />

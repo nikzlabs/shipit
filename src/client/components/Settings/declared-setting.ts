@@ -115,7 +115,7 @@ export async function saveSetting(key: SettingKey, value: unknown): Promise<bool
     if (state.seq === mine) apply(state.confirmed);
     // The declaration's own label, so the toast names the control the user just
     // used rather than a second phrasing of it written beside the fetch.
-    useUiStore.getState().setToast({ message: `Failed to update ${declaration.label}` });
+    useUiStore.getState().setToast({ message: `Failed to update ${declaration.label}`, variant: "error" });
     console.error(`[settings] saving ${key} failed:`, err);
     return false;
   } finally {
@@ -199,8 +199,9 @@ function fieldOf(declaration: AnySettingDeclaration): string {
   return declaration.wire ?? (declaration.store as OwnRouteStore).bodyField;
 }
 
-/** Monotonic per commit destination; only the newest response may move the record. */
-const COMMITS = new Map<string, number>();
+/** The newest commit of each setting; only its response may move that setting's record. */
+const COMMITS = new Map<SettingKey, number>();
+let commitSeq = 0;
 
 /**
  * Store several settings in one write; resolves to whether it landed. Every entry must share
@@ -229,8 +230,8 @@ export async function commitSettings(
     );
   }
 
-  const mine = (COMMITS.get(path) ?? 0) + 1;
-  COMMITS.set(path, mine);
+  const mine = ++commitSeq;
+  for (const { key } of pending) COMMITS.set(key, mine);
   try {
     const res = await fetch(path, {
       method,
@@ -241,16 +242,17 @@ export async function commitSettings(
     const stored = await res.json() as Record<string, unknown>;
     // An older write's answer describes a state nobody is in any more: the newer
     // one is what the server holds, and the drafts belong to whatever is newest.
-    if (COMMITS.get(path) !== mine) return true;
+    const newest = pending.filter(({ key }) => COMMITS.get(key) === mine);
     const { setSettingValue, settleSettingDrafts } = useSettingsStore.getState();
-    for (const { key, field } of pending) {
+    for (const { key, field } of newest) {
       if (stored[field] !== undefined) setSettingValue(key, stored[field]);
     }
-    settleSettingDrafts(pending.map(({ key, value }) => ({ key, value })));
+    settleSettingDrafts(newest.map(({ key, value }) => ({ key, value })));
     return true;
   } catch (err) {
     useUiStore.getState().setToast({
       message: `Failed to save ${pending.map((p) => p.declaration.label).join(" and ")}`,
+      variant: "error",
     });
     console.error(`[settings] committing ${entries.map(([key]) => key).join(", ")} failed:`, err);
     return false;
