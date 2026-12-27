@@ -515,6 +515,21 @@ describe("turning auto-merge off reaches a merge that GitHub holds", () => {
     expect(s.disableAutoMerge).toHaveBeenCalledWith("o", "r", 42);
   });
 
+  it("on the pull request that it was turned on for, when a poll never read GitHub and the card shows another one", async () => {
+    const s = setup({ status: summary({ prNumber: 43 }) });
+    s.manager.restore("s1", { prNumber: 42, mergeMethod: "squash" }, { evicted: false });
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", false);
+    expect(s.disableAutoMerge).toHaveBeenCalledWith("o", "r", 42);
+  });
+
+  it("but not the pull request before it, which GitHub can still show", async () => {
+    const s = setup({ status: summary() });
+    s.manager.restore("s1", { prNumber: 42, mergeMethod: "squash" }, { evicted: false });
+    s.manager.syncNative("s1", { mergeMethod: "squash", pr: { owner: "o", repo: "r", number: 41 } });
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", false);
+    expect(s.disableAutoMerge).not.toHaveBeenCalled();
+  });
+
   it("but not a pull request that refused it", async () => {
     const s = setup({ status: summary() });
     s.manager.syncNative("s1", undefined);
@@ -682,5 +697,36 @@ describe("updateMergeMethod — does not hand a managed PR to GitHub", () => {
 
     expect(githubAuth.disableAutoMerge).toHaveBeenCalledTimes(1);
     expect(githubAuth.enableAutoMerge).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a click on a card that the browser or the server does not have yet", () => {
+  function click(status: PrStatusSummary, shownPr: number | undefined) {
+    const manager = new AutoMergeManager({} as unknown as GitHubAuthManager, vi.fn());
+    const poller = {
+      getStatus: () => status,
+      getAutoMergeState: (id: string) => manager.get(id),
+      setAutoMergeEnabled: (id: string, enabled: boolean) => manager.setEnabled(id, enabled),
+      hasLiveRunner: () => true,
+    } as unknown as PrStatusPoller;
+    return { manager, result: toggleAutoMerge({ authenticated: true } as GitHubAuthManager, poller, "s1", true, shownPr) };
+  }
+
+  it.each([
+    ["a finished pull request that the browser shows as open", summary({ prState: "merged" }), 42],
+    ["a pull request that another one replaced", summary({ prNumber: 43 }), 42],
+  ])("is refused for %s", async (_what, status, shownPr) => {
+    const { manager, result } = click(status, shownPr);
+    await expect(result).rejects.toThrow("#42 is no longer this session's open pull request");
+    expect(manager.get("s1")).toBeUndefined();
+  });
+
+  it.each([
+    ["the card of a finished pull request", undefined],
+    ["a new pull request that no poll has read", 43],
+  ])("is for the next pull request on %s", async (_what, shownPr) => {
+    const { manager, result } = click(summary({ prState: "merged" }), shownPr);
+    await expect(result).resolves.toMatchObject({ enabled: true });
+    expect(manager.isPending("s1")).toBe(true);
   });
 });

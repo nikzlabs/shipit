@@ -35,12 +35,13 @@ type HoldKind = "unverified" | "checks" | "conflict" | "review" | "refused" | "o
 interface HoldReason { kind: HoldKind; text: string }
 
 /**
- * What a restart keeps of a managed merge. Not `error`, which the next poll finds again, and not `completed`,
+ * What a restart keeps of a merge that waits for ShipIt. Not `error`, which the next poll finds again, and not `completed`,
  * which would stop the merge for ever if the pull request is still open.
  */
 export interface StoredAutoMerge
-  extends Pick<AutoMergeState, "mergeMethod" | "managedReason" | "settingsUrl" | "reason" | "nativePr"> {
-  prNumber: number;
+  extends Pick<AutoMergeState, "mergeMethod" | "managedReason" | "settingsUrl" | "reason" | "nativePr" | "afterPr"> {
+  /** Absent for a merge that the user turned on before ShipIt knew the pull request. */
+  prNumber?: number;
   /** The problems that the user knows, so that a restart does not repeat them. */
   told?: HoldKind[];
   /** The message that no browser got yet. */
@@ -96,14 +97,15 @@ export class AutoMergeManager {
   private save(sessionId: string): void {
     if (!this.store) return;
     const state = this.states.get(sessionId);
-    if (!state?.enabled || !state.managed || state.prNumber === undefined) {
+    const managed = state?.enabled && state.managed && state.prNumber !== undefined;
+    if (!state || (!managed && !this.isPending(sessionId))) {
       this.store(sessionId, null);
       return;
     }
-    const { prNumber, mergeMethod, managedReason, settingsUrl, reason, nativePr } = state;
+    const { prNumber, mergeMethod, managedReason, settingsUrl, reason, nativePr, afterPr } = state;
     const hold = this.holds.get(sessionId);
     this.store(sessionId, {
-      prNumber, mergeMethod, managedReason, settingsUrl, reason, nativePr,
+      prNumber, mergeMethod, managedReason, settingsUrl, reason, nativePr, afterPr,
       ...(hold?.told.size ? { told: [...hold.told] } : {}),
       ...(hold?.undelivered === undefined ? {} : { undelivered: hold.undelivered }),
       ...(hold?.kind === "unverified" ? { unverified: true } : {}),
@@ -114,9 +116,10 @@ export class AutoMergeManager {
     const { told = [], undelivered, unverified: wasUnverified, ...arming } = stored;
     // GitHub can have changed the branch during the restart. If the session is opened before a poll compared it
     // with the saved commit, the new clone hides that, so this hold then turns auto-merge off.
-    const unverified = opts.evicted || wasUnverified === true;
+    const managed = arming.prNumber !== undefined;
+    const unverified = managed && (opts.evicted || wasUnverified === true);
     this.states.set(sessionId, {
-      ...arming, enabled: true, managed: true, unseenWork: !unverified, unreadGitHub: true,
+      ...arming, enabled: true, managed, unseenWork: !unverified, unreadGitHub: true,
     });
     const kind = unverified ? "unverified" : told.at(-1);
     if (!kind) return;
@@ -126,7 +129,7 @@ export class AutoMergeManager {
     this.save(sessionId);
   }
 
-  setEnabled(sessionId: string, enabled: boolean): AutoMergeState {
+  setEnabled(sessionId: string, enabled: boolean, finishedPr?: number): AutoMergeState {
     let state = this.states.get(sessionId);
     if (!state) {
       state = { enabled, mergeMethod: "squash" };
@@ -149,6 +152,7 @@ export class AutoMergeManager {
         delete state.reason;
       }
     }
+    state.afterPr = enabled ? finishedPr : undefined;
 
     this.save(sessionId);
     this.onChange(sessionId);
@@ -167,7 +171,11 @@ export class AutoMergeManager {
     if (state && !state.followsGitHub && !replaced) {
       delete state.unreadGitHub;
       // The user can turn it on here before the first poll; turning it off must still reach GitHub.
-      if (armed && state.enabled && state.nativePr?.number !== armed.pr.number) {
+      if (
+        armed && state.enabled && state.nativePr?.number !== armed.pr.number
+        // GitHub can still show the previous pull request.
+        && armed.pr.number >= (state.prNumber ?? 0) && !this.waitsForLaterThan(sessionId, armed.pr.number)
+      ) {
         state.nativePr = armed.pr;
         this.save(sessionId);
       }
@@ -215,6 +223,7 @@ export class AutoMergeManager {
     } else {
       state.managed = managed;
       delete state.followsGitHub;
+      delete state.afterPr;
       state.prNumber = prNumber;
       state.managedReason = managedReason;
       state.settingsUrl = opts.settingsUrl;
@@ -249,6 +258,25 @@ export class AutoMergeManager {
     this.save(sessionId);
 
     this.onChange(sessionId);
+  }
+
+  /** Turned on when ShipIt knew no open pull request, so it is for the next one. */
+  isPending(sessionId: string): boolean {
+    const state = this.states.get(sessionId);
+    return state?.enabled === true && !state.managed && !state.followsGitHub
+      && state.prNumber === undefined && state.nativePr === undefined;
+  }
+
+  /** A poll found that pull request. GitHub could not see a turn that still runs, so ShipIt merges it. */
+  bindPending(sessionId: string, prNumber: number): boolean {
+    if (!this.isPending(sessionId) || this.waitsForLaterThan(sessionId, prNumber)) return false;
+    this.setManaged(sessionId, true, { prNumber, managedReason: "session-live" });
+    return true;
+  }
+
+  /** GitHub can still show a finished pull request as open, and one that closed can open again. */
+  waitsForLaterThan(sessionId: string, prNumber: number): boolean {
+    return this.isPending(sessionId) && prNumber <= (this.states.get(sessionId)?.afterPr ?? 0);
   }
 
   private isForOther(state: AutoMergeState | undefined, prNumber: number): boolean {
@@ -369,7 +397,8 @@ export class AutoMergeManager {
       const left = await this.leftAtRestart?.(sessionId);
       if (this.states.get(sessionId) !== mergeState || !mergeState.enabled || !mergeState.managed) return;
       if (left === "working") {
-        this.endHold(sessionId);
+        const kind = this.holds.get(sessionId)?.kind;
+        if (kind === "unknown" || kind === "uncommitted") this.endHold(sessionId);
         this.logBusy(sessionId, summary.prNumber, owner, repo);
         return;
       }

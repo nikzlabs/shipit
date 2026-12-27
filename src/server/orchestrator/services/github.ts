@@ -1584,7 +1584,7 @@ async function applyPendingAutoMerge(
   if (prStatusPoller.turnOffAutoMergeForOtherPr(sessionId, prNumber)) return;
 
   // Only the managed loop can wait for work that GitHub cannot see.
-  if (prStatusPoller.hasLiveRunner(sessionId)) {
+  if (prStatusPoller.hasLiveRunner(sessionId) || autoMergeState.unseenWork) {
     prStatusPoller.setAutoMergeManaged(sessionId, true, { prNumber, managedReason: "session-live" });
     return;
   }
@@ -1632,7 +1632,7 @@ function nativeAutoMergePr(prStatusPoller: PrStatusPoller, sessionId: string): N
   if (state?.nativePr) return state.nativePr;
   const prStatus = state?.managed && !state.unreadGitHub ? undefined : prStatusPoller.getStatus(sessionId);
   const resolved = prStatus && parseRepoFromPrUrl(prStatus.prUrl);
-  return resolved ? { ...resolved, number: prStatus.prNumber } : undefined;
+  return resolved ? { ...resolved, number: state?.prNumber ?? prStatus.prNumber } : undefined;
 }
 
 /** A method change needs confirmation before re-arming. An explicit Off stays off either way. */
@@ -1657,6 +1657,8 @@ async function applyAutoMergeToggle(
   prStatusPoller: PrStatusPoller,
   sessionId: string,
   enabled: boolean,
+  /** The open pull request on the card that the user clicked. */
+  shownPr?: number,
 ): Promise<{
   enabled: boolean;
   mergeMethod: "squash" | "merge" | "rebase";
@@ -1671,7 +1673,13 @@ async function applyAutoMergeToggle(
 
   if (enabled) {
     if (!githubAuth.authenticated) throw new ServiceError(401, "Not authenticated with GitHub");
-    if (!prStatus) {
+    // The card in the browser can be out of date, and the user did not mean another pull request than the one on it.
+    if (prStatus && shownPr !== undefined
+      && (prStatus.prState === "open" ? shownPr !== prStatus.prNumber : shownPr <= prStatus.prNumber)) {
+      throw new ServiceError(409, `Auto-merge is not on: #${shownPr} is no longer this session's open pull request.`);
+    }
+    // Turned on from the card of a finished pull request, it is for the next one.
+    if (prStatus?.prState !== "open") {
       const state = prStatusPoller.setAutoMergeEnabled(sessionId, true);
       return {
         enabled: state.enabled,
@@ -1688,8 +1696,7 @@ async function applyAutoMergeToggle(
     const pr = { owner, repo, number: prStatus.prNumber };
     // Without a state no poll has read GitHub yet, so it can still hold an auto-merge from before a restart.
     const unreadPr = autoMergeState ? undefined : pr;
-    // Turned on from the card of a finished pull request, it is for the next one.
-    const prNumber = prStatus.prState === "open" ? prStatus.prNumber : undefined;
+    const { prNumber } = prStatus;
     const takeOver = () => {
       const state = prStatusPoller.setAutoMergeEnabled(sessionId, true);
       state.nativePr ??= unreadPr;
@@ -1728,8 +1735,7 @@ async function applyAutoMergeToggle(
       };
     }
 
-    // It can still be ShipIt's own, for the pull request before this one.
-    if (state.managed) prStatusPoller.setAutoMergeManaged(sessionId, false);
+    prStatusPoller.setAutoMergeManaged(sessionId, false);
     return { enabled: true, mergeMethod };
   }
 
@@ -1793,6 +1799,8 @@ async function applyMergeMethod(
   if (!result.success) {
     const settingsUrl = `https://github.com/${pr.owner}/${pr.repo}/settings`;
     prStatusPoller.setAutoMergeManaged(sessionId, true, { prNumber: pr.number, settingsUrl, reason: result.message });
+  } else {
+    prStatusPoller.setAutoMergeManaged(sessionId, false);
   }
   return { mergeMethod: method };
 }

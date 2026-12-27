@@ -1,4 +1,4 @@
-import type { WsServerMessage } from "../../shared/types.js";
+import type { PrStatusSummary, WsServerMessage } from "../../shared/types.js";
 import type { GitManager } from "../../shared/git.js";
 import type { GitHubAuthManager } from "../github-auth.js";
 import type { ChatHistoryManager } from "../chat-history.js";
@@ -19,6 +19,13 @@ export interface PrLifecycleDeps {
   chatHistoryManager: ChatHistoryManager;
   generateText: GenerateText;
   createGitManager: (dir: string) => GitManager;
+}
+
+export function autoMergeForCard(prStatusPoller: PrStatusPoller, sessionId: string): PrStatusSummary["autoMerge"] {
+  const state = prStatusPoller.getAutoMergeState(sessionId);
+  if (!state) return undefined;
+  const { enabled, mergeMethod, managed, managedReason, settingsUrl, reason, error } = state;
+  return { enabled, mergeMethod, managed, managedReason, settingsUrl, reason, error };
 }
 
 export async function emitPrLifecycleAfterCommit(args: {
@@ -115,7 +122,6 @@ export async function emitPrLifecycleAfterCommit(args: {
             result.number,
           );
         }
-        const autoMerge = deps.prStatusPoller.getAutoMergeState(sessionId);
         const notableFiles = await notableFilesForBranch(git, result.baseBranch);
         emit({
           type: "pr_lifecycle_update",
@@ -133,17 +139,7 @@ export async function emitPrLifecycleAfterCommit(args: {
             insertions: result.insertions,
             deletions: result.deletions,
           },
-          autoMerge: autoMerge
-            ? {
-                enabled: autoMerge.enabled,
-                mergeMethod: autoMerge.mergeMethod,
-                managed: autoMerge.managed,
-                managedReason: autoMerge.managedReason,
-                settingsUrl: autoMerge.settingsUrl,
-                reason: autoMerge.reason,
-                error: autoMerge.error,
-              }
-            : undefined,
+          autoMerge: autoMergeForCard(deps.prStatusPoller, sessionId),
           ...(previousMergedPr ? { previousMergedPr } : {}),
         });
       } catch (err) {
@@ -164,7 +160,6 @@ export async function emitPrLifecycleAfterCommit(args: {
     const readyBase = previousMergedPr?.baseBranch ?? await git.getDefaultBranch();
     const { insertions: totalInsertions, deletions: totalDeletions } = await git.diffStatVsBranch(readyBase);
     const notableFiles = await notableFilesForBranch(git, readyBase);
-    const autoMerge = deps.prStatusPoller.getAutoMergeState(sessionId);
     emit({
       type: "pr_lifecycle_update",
       sessionId,
@@ -174,17 +169,7 @@ export async function emitPrLifecycleAfterCommit(args: {
       totalInsertions,
       totalDeletions,
       ...(notableFiles.length > 0 ? { notableFiles } : {}),
-      autoMerge: autoMerge
-        ? {
-            enabled: autoMerge.enabled,
-            mergeMethod: autoMerge.mergeMethod,
-            managed: autoMerge.managed,
-            managedReason: autoMerge.managedReason,
-            settingsUrl: autoMerge.settingsUrl,
-            reason: autoMerge.reason,
-            error: autoMerge.error,
-          }
-        : undefined,
+      autoMerge: autoMergeForCard(deps.prStatusPoller, sessionId),
       ...(previousMergedPr ? { previousMergedPr } : {}),
     });
   } catch (err) {

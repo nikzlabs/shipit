@@ -6,6 +6,7 @@ import { holdsActiveReservation } from "./sessions.js";
 import type { AgentId, WorkerAgentStatus } from "../shared/types.js";
 import type { WorkerResidentSpawn } from "../shared/types/agent-types.js";
 import { workerGet, workerPost } from "./worker-http.js";
+import { BACKGROUND_TASK_TTL_MS } from "./background-task-tracker.js";
 import { getErrorMessage } from "./validation.js";
 import { getContainerFreshness } from "./container-freshness.js";
 import { sleep } from "./disk-utils.js";
@@ -111,7 +112,11 @@ export async function workAfterRestart(
     if (status.turnActive === true || status.otherWork === true) return "working";
     // An older worker cannot say everything.
     if (status.otherWork === undefined) return "unknown";
-    return staleIdleHoldReason({ ...status, terminalActive: false }) === null ? "idle" : "working";
+    // The worker keeps a task that never ends, and only a runner would let it expire.
+    const tasksExpired = process.uptime() * 1000 >= BACKGROUND_TASK_TTL_MS;
+    return staleIdleHoldReason({
+      ...status, terminalActive: false, ...(tasksExpired ? { backgroundTaskCount: 0 } : {}),
+    }) === null ? "idle" : "working";
   } catch {
     return "unknown";
   }

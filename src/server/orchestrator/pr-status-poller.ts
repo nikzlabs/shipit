@@ -240,7 +240,8 @@ export class PrStatusPoller {
 
     this.graceTracker.ensureWorkflowsLoaded(repoKey, repoUrl).catch(() => {});
 
-    if (this.gate.isOpen()) {
+    // The pull request that such an auto-merge waits for can already be open, with no browser to start the polls.
+    if (this.gate.isOpen() || this.autoMerge.isPending(sessionId)) {
       this.supervisor.ensure();
       this.pollRepo(repoKey, parsed.owner, parsed.repo, { force: true }).catch((err: unknown) => {
         console.error(`[pr-poller] Error on initial poll ${repoKey}:`, err);
@@ -563,7 +564,12 @@ export class PrStatusPoller {
   }
 
   setAutoMergeEnabled(sessionId: string, enabled: boolean): AutoMergeState {
-    return this.autoMerge.setEnabled(sessionId, enabled);
+    const known = this.tracker.lastKnown.get(sessionId);
+    const finishedPr = Math.max(
+      this.sessionManager.get(sessionId)?.previousMergedPr?.number ?? 0,
+      known?.prState === "merged" || known?.prState === "closed" ? known.prNumber : 0,
+    );
+    return this.autoMerge.setEnabled(sessionId, enabled, finishedPr || undefined);
   }
 
   setAutoMergeManaged(
@@ -626,8 +632,10 @@ export class PrStatusPoller {
       };
     }
     const mergeState = this.autoMerge.get(summary.sessionId);
-    if (mergeState && summary.prState !== "merged" && summary.prState !== "closed") {
-      const otherPr = mergeState.prNumber !== undefined && mergeState.prNumber !== summary.prNumber;
+    const finished = summary.prState === "merged" || summary.prState === "closed";
+    if (mergeState && (!finished || this.autoMerge.isPending(summary.sessionId))) {
+      const otherPr = (mergeState.prNumber !== undefined && mergeState.prNumber !== summary.prNumber)
+        || (!finished && this.autoMerge.waitsForLaterThan(summary.sessionId, summary.prNumber));
       result = {
         ...result,
         autoMerge: {
@@ -744,7 +752,7 @@ export class PrStatusPoller {
     for (const sessionId of this.tracker.sessionRepos.keys()) {
       if (this.tracker.sessionRepos.get(sessionId) !== repoKey) continue;
       const armed = this.autoMerge.get(sessionId);
-      if (!armed?.enabled || !armed.managed) continue;
+      if (!armed?.enabled || (!armed.managed && !this.autoMerge.isPending(sessionId))) continue;
       if (sessions.some((s) => s.id === sessionId)) continue;
       const archived = this.sessionManager.get(sessionId);
       if (archived) sessions.push(archived);
@@ -846,6 +854,8 @@ export class PrStatusPoller {
             console.error(`[pr-poller] Auto-fix handleTransition error for ${session.id}:`, err);
           });
 
+        if (this.autoMerge.bindPending(session.id, summary.prNumber)) this.supervisor.ensure();
+
         // An archive in progress can still commit and push.
         if (!this.remediationArbiter.isClaimed(session.id) && !this.sessionManager.isArchiving(session.id)) {
           const archived = isArchived(this.sessionManager, session.id);
@@ -937,6 +947,7 @@ export class PrStatusPoller {
     }
 
     if (prState === "open") {
+      if (this.autoMerge.bindPending(sessionId, pr.number)) this.supervisor.ensure();
       const prev = this.tracker.lastKnown.get(sessionId);
       // Retain the richer GraphQL snapshot when one exists.
       if (prev?.prState === "open" && prev.prNumber === pr.number) return "open";
@@ -1005,9 +1016,12 @@ export class PrStatusPoller {
     const isMerged = pr.merged_at !== null;
     const prState = isMerged ? "merged" as const : pr.state === "closed" ? "closed" as const : "open" as const;
     const endedAt = pr.merged_at ?? pr.closed_at;
-    const prevState = this.tracker.lastKnown.get(sessionId)?.prState;
+    const prev = this.tracker.lastKnown.get(sessionId);
+    const prevState = prev?.prState;
+    // Turned on from the card of this finished pull request, it is for the next one.
+    const armedForNext = this.autoMerge.waitsForLaterThan(sessionId, pr.number);
     // Capture native arming before the terminal snapshot overwrites it.
-    const nativeArmedOnGitHub = this.tracker.lastKnown.get(sessionId)?.autoMergeEnabled === true;
+    const nativeArmedOnGitHub = prev?.autoMergeEnabled === true;
     // Persisted state prevents replay on re-track; force repairs interrupted effects.
     const alreadyTerminal = force
       ? false
@@ -1050,7 +1064,7 @@ export class PrStatusPoller {
     this.remediationArbiter.delete(sessionId);
     // Record then clear arming: it must not carry into the session's next PR.
     const armedAtTerminal = this.autoMerge.get(sessionId);
-    if (!alreadyTerminal && (armedAtTerminal?.enabled || nativeArmedOnGitHub)) {
+    if (!alreadyTerminal && !armedForNext && (armedAtTerminal?.enabled || nativeArmedOnGitHub)) {
       const mode = armedAtTerminal?.enabled && armedAtTerminal.managed
         ? `managed (${armedAtTerminal.managedReason ?? "native-unavailable"})`
         : "native";
@@ -1058,8 +1072,8 @@ export class PrStatusPoller {
         `[auto-merge] PR #${pr.number} for ${sessionId} reached ${prState} with auto-merge armed: ${mode}`,
       );
     }
-    this.autoMerge.delete(sessionId);
-    this.sseBroadcast("pr_status", { updates: [summary] });
+    if (!armedForNext) this.autoMerge.delete(sessionId);
+    this.sseBroadcast("pr_status", { updates: [this.attachAutomationState(summary)] });
 
     if (!alreadyTerminal && this.onPrTerminalState) {
       this.onPrTerminalState({

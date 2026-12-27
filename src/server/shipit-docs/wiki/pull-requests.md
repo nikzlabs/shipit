@@ -277,8 +277,9 @@ merge the pull request.
 Auto-merge stays on when ShipIt restarts, for example for an update. It belongs to the pull
 request it was turned on for. ShipIt turns it off, and says so in the session's transcript, when
 the branch has another pull request, when the restart left changes in the session that are not
-committed, or when it cannot tell: check the pull request, then turn it on again. Auto-merge
-that was turned on before the pull request existed is off after a restart. When ShipIt cannot
+committed, or when it cannot tell: check the pull request, then turn it on again. When it is
+turned on before a pull request exists, or from the card of a merged or closed one, it is for the
+session's next pull request, also after a restart. When ShipIt cannot
 compare the session's files with the branch on GitHub, auto-merge stays on, but nothing merges,
 and a message says so.
 **After the session is archived**, a pull request with ShipIt-managed auto-merge

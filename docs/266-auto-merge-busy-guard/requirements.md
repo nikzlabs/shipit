@@ -61,6 +61,9 @@ stranded on a branch with no open PR.
 14. After a restart, ShipIt does not merge a pull request that merged or closed meanwhile,
     another pull request on the same branch, or one whose auto-merge the user turned off.
     In doubt it does not merge, and tells the user.
+15. Auto-merge that the user turns on before ShipIt knows an open pull request is for the
+    session's next one. That holds after a restart of ShipIt too, and when the pull request
+    opened just before the click. The switch shows it after a restart and after a reload.
 
 ## Resolved questions
 
@@ -83,6 +86,10 @@ stranded on a branch with no open PR.
 
 - **2026-12-26 — May a restart forget the auto-merge?** No. The user approved the work of
   planning#398 with reqs 13 and 14.
+
+- **2026-12-27 — What of auto-merge that is turned on before the pull request exists?** The user
+  approved the follow-up: keep it through a restart, for the next pull request only, and until a
+  restore from the archive; and fix the click just after a pull request opens (req 15).
 
 ## Open questions
 

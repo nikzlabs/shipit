@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import {
@@ -11,6 +11,7 @@ import {
   workAfterRestart,
   workerHasLiveWork,
 } from "./restart-turn-reattach.js";
+import { BACKGROUND_TASK_TTL_MS } from "./background-task-tracker.js";
 import type { SessionContainerManager } from "./session-container.js";
 import type { SessionRunnerRegistry, SessionRunnerInterface } from "./session-runner.js";
 import type { SessionManager } from "./sessions.js";
@@ -275,6 +276,12 @@ describe("stopWorkerAgent", () => {
     const idle = await workerWithResident({ turnActive: false, otherWork: false });
     expect(await workAfterRestart(idle.containerManager, "s1")).toBe("idle");
     expect(await workAfterRestart(null, "s1")).toBe("idle");
+
+    // Without a runner nothing ends a background task that never ends, and auto-merge would wait for ever.
+    const endless = await workerWithResident({ turnActive: false, otherWork: false, backgroundTaskCount: 1 });
+    const uptime = vi.spyOn(process, "uptime").mockReturnValue(BACKGROUND_TASK_TTL_MS / 1000);
+    expect(await workAfterRestart(endless.containerManager, "s1")).toBe("idle");
+    uptime.mockRestore();
 
     const untracked = (listContainers: () => Promise<unknown[]>) =>
       ({ get: () => undefined, dockerClient: { listContainers } }) as unknown as SessionContainerManager;

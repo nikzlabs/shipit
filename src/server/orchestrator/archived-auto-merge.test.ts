@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { execSync } from "node:child_process";
 import { archiveSession } from "./services/session.js";
-import { toggleAutoMerge } from "./services/github.js";
+import { activatePendingAutoMergeForPr, toggleAutoMerge, updateMergeMethod } from "./services/github.js";
 import { ChatHistoryManager } from "./chat-history.js";
 import type { GitHubAuthManager } from "./github-auth.js";
 import { GitManager } from "../shared/git.js";
@@ -421,6 +421,19 @@ describe("managed auto-merge after ShipIt restarted", () => {
     expect(notices()).toBe(known);
   });
 
+  it("keeps such a message while the session's worker works", async () => {
+    const head = pushed("work.txt");
+    await armBefore(head);
+    git("remote set-url origin /nowhere");
+    await pollPastSettle(restart({ node: { headRefOid: head }, browser: false }).poller);
+
+    const { poller: p } = restart({ node: { headRefOid: head }, browser: false, workAfterRestart: async () => "working" });
+    await p.forceRefreshSession("s1");
+    await settle();
+
+    expect(p.takeUndeliveredHolds()).toHaveLength(1);
+  });
+
   it("turns it off when such a session is opened, also when another pull request showed first", async () => {
     const head = pushed("work.txt");
     await armBefore(head);
@@ -726,6 +739,162 @@ describe("managed auto-merge after ShipIt restarted", () => {
 
     expect(p.getAutoMergeState("s1")?.enabled).not.toBe(true);
     expect(sessionManager.publishedBranch("s1")).toBeUndefined();
+  });
+
+  describe("turned on when ShipIt knew no open pull request", () => {
+    const auth = (over: Record<string, unknown> = {}) => ({ authenticated: true, ...over }) as unknown as GitHubAuthManager;
+    const finished = (number: number) => ({
+      number, url: `${REPO_URL}/pull/${number}`, title: "t", body: "", base: "main", state: "closed" as const,
+      merged_at: "2026-12-26T10:00:00Z", merge_commit_sha: null, head_sha: null, additions: 1, deletions: 0,
+    });
+
+    async function armWithout(found?: unknown): Promise<PrStatusPoller> {
+      const { poller: p } = restart({ found });
+      if (found) await p.forceVerifySessionPrState("s1");
+      await toggleAutoMerge(auth(), p, "s1", true);
+      return p;
+    }
+
+    it("merges the pull request that opens after the restart", async () => {
+      const head = pushed("work.txt");
+      await armWithout();
+
+      const { poller: p, merge } = restart({ node: { headRefOid: head } });
+
+      expect(p.getAutoMergeState("s1")?.enabled).toBe(true);
+      await vi.waitFor(() => { expect(merge).toHaveBeenCalled(); });
+      expect(shown(p)).toMatchObject({ enabled: true, managed: true });
+      expect(sessionManager.listManagedAutoMerges()[0]?.stored.prNumber).toBe(42);
+    });
+
+    it("finds the pull request with no browser open, also when only the request by branch shows it", async () => {
+      await armWithout();
+      const { poller: p } = restart({ browser: false, found: { ...finished(42), state: "open", merged_at: null } });
+
+      await vi.waitFor(() => { expect(p.getAutoMergeState("s1")).toMatchObject({ managed: true, prNumber: 42 }); });
+    });
+
+    it("merges a pull request that opened just before the click", async () => {
+      const head = pushed("work.txt");
+      const { poller: p, merge } = restart({ node: { headRefOid: head } });
+      expect(p.getStatus("s1")).toBeUndefined();
+      await toggleAutoMerge(auth(), p, "s1", true);
+
+      await p.forceRefreshSession("s1");
+
+      await vi.waitFor(() => { expect(merge).toHaveBeenCalled(); });
+    });
+
+    it("stays off when the user turned it off before the restart", async () => {
+      const head = pushed("work.txt");
+      await toggleAutoMerge(auth(), await armWithout(), "s1", false);
+
+      const { poller: p, merge } = restart({ node: { headRefOid: head } });
+      await p.forceRefreshSession("s1");
+      await settle();
+
+      expect(merge).not.toHaveBeenCalled();
+      expect(shown(p)?.enabled).not.toBe(true);
+    });
+
+    it("waits for the session's worker after the restart, and leaves the merge to ShipIt", async () => {
+      const head = pushed("work.txt");
+      await armWithout();
+      let working = true;
+      const { poller: p, merge } = restart({
+        node: { headRefOid: head }, workAfterRestart: async () => (working ? "working" : "idle"),
+      });
+      const enableAutoMerge = vi.fn(async () => ({ success: true, message: "" }));
+      await activatePendingAutoMergeForPr(auth({ enableAutoMerge }), p, "s1", `${REPO_URL}/pull/42`, 42);
+      await p.forceRefreshSession("s1");
+      await settle();
+      // GitHub cannot see that the turn still runs.
+      expect(enableAutoMerge).not.toHaveBeenCalled();
+      expect(merge).not.toHaveBeenCalled();
+
+      working = false;
+      await p.forceRefreshSession("s1");
+      await vi.waitFor(() => { expect(merge).toHaveBeenCalled(); });
+    });
+
+    it("turned on from the card of a merged pull request, it is for the next one", async () => {
+      await armWithout(finished(41));
+
+      const again = restart({ found: finished(41) });
+      await again.poller.forceVerifySessionPrState("s1");
+      expect(shown(again.poller)?.enabled).toBe(true);
+
+      const head = pushed("work.txt");
+      const { poller: p, merge } = restart({ node: { headRefOid: head } });
+      await vi.waitFor(() => { expect(merge).toHaveBeenCalled(); });
+      expect(shown(p)?.enabled).toBe(true);
+    });
+
+    it("ends with a pull request that opened and merged while ShipIt was down", async () => {
+      await armWithout(finished(41));
+
+      const { poller: p } = restart({ found: finished(42) });
+      await vi.waitFor(() => { expect(p.getStatus("s1")?.prNumber).toBe(42); });
+
+      expect(p.getAutoMergeState("s1")).toBeUndefined();
+      expect(sessionManager.listManagedAutoMerges()).toEqual([]);
+    });
+
+    it("does not go to the merged pull request while GitHub still shows it as open", async () => {
+      const head = pushed("work.txt");
+      const { poller: before } = restart({ found: finished(42) });
+      await before.forceVerifySessionPrState("s1");
+      sessionManager.clearMerged("s1", { number: 42, url: "", title: "t", baseBranch: "main" });
+      before.reArm("s1", 42);
+      await toggleAutoMerge(auth(), before, "s1", true);
+
+      const { poller: p, merge } = restart({ node: { headRefOid: head } });
+      await p.forceRefreshSession("s1");
+      await settle();
+
+      expect(merge).not.toHaveBeenCalled();
+      expect(sessionManager.listManagedAutoMerges()[0]?.stored.prNumber).toBeUndefined();
+    });
+
+    it("does not go to the finished pull request that polls show as open again, and its card says so", async () => {
+      const head = pushed("work.txt");
+      await armWithout(finished(42));
+
+      const { poller: p, merge } = restart({ node: {
+        headRefOid: head, autoMergeRequest: { enabledAt: "2026-12-26T10:00:00Z", mergeMethod: "SQUASH" },
+      } });
+      for (let i = 0; i < 2; i++) await p.forceRefreshSession("s1");
+      await settle();
+
+      expect(p.getStatus("s1")?.prState).toBe("open");
+      expect(shown(p)?.enabled).toBe(false);
+      expect(merge).not.toHaveBeenCalled();
+      expect(sessionManager.listManagedAutoMerges()[0]?.stored).toMatchObject({ afterPr: 42 });
+    });
+
+    it("is not kept as such once GitHub holds it", async () => {
+      const head = pushed("work.txt");
+      const { poller: p } = restart({ node: { headRefOid: head, mergeable: "UNKNOWN" } });
+      await p.forceRefreshSession("s1");
+      const enableAutoMerge = vi.fn(async () => ({ success: true, message: "" }));
+      const github = auth({ enableAutoMerge, disableAutoMerge: enableAutoMerge });
+
+      await toggleAutoMerge(github, p, "s1", true);
+      expect(enableAutoMerge).toHaveBeenCalled();
+      expect(sessionManager.listManagedAutoMerges()).toEqual([]);
+
+      await updateMergeMethod(github, p, "s1", "rebase");
+      expect(sessionManager.listManagedAutoMerges()).toEqual([]);
+    });
+
+    it("ends with a restore from the archive", async () => {
+      const before = await armWithout();
+      before.dropAutoMerge("s1");
+
+      const { poller: p } = restart({});
+
+      expect(p.getAutoMergeState("s1")).toBeUndefined();
+    });
   });
 
   it("does not keep that a merge was sent, so an open pull request is merged again", async () => {

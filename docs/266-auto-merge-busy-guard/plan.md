@@ -224,8 +224,40 @@ fetch fails, the user gets a message, and auto-merge stays on. This holds withou
 down, and a new clone hides that. Until a poll has compared the branch with the saved commit,
 opening the session turns auto-merge off, with a message.
 
-**Not kept: auto-merge that is turned on before its pull request exists.** It is not a managed
-merge yet. After a restart the switch is off, and the new pull request shows it as off.
+**Background work that never ends.** The worker keeps a task in its list until the agent process
+ends, and only a runner lets it expire. So `workAfterRestart` ignores background tasks once ShipIt
+has run for `BACKGROUND_TASK_TTL_MS`; the runner still counts the ones it knows.
+
+**A container with an older worker** cannot say everything (`otherWork`), so it counts as "no
+answer", and auto-merge goes off with a message. The first update to a version with this check
+therefore keeps auto-merge only for sessions with no running container.
+
+## Turned on before ShipIt knows the pull request (req 15)
+
+The state is then enabled, not managed, and has no pull request (`AutoMergeManager.isPending`).
+There are three ways to get there: no pull request exists yet; one opened, but no poll has read it;
+or the user clicked on the card of a finished pull request. It is saved in the same column as a
+managed arming, without a number.
+
+- **It goes to one pull request.** When ShipIt opens it, `activatePendingAutoMergeForPr` arms it.
+  Otherwise the first poll that finds an open one makes it a managed merge (`bindPending`). The
+  finished pull request that ShipIt knew at the click (`afterPr`) does not count, also while GitHub
+  still lists it as open or when somebody opens it again: its card then shows the switch as off.
+- **After a restart it is always managed.** GitHub cannot see that the turn that opened the pull
+  request still runs, so the checks of "Work that ended unseen" apply first.
+- **It ends** when its pull request merged or closed before a poll saw it open, and on a restore
+  from the archive. `promoteTerminal` runs again for a pull request that ShipIt already knew as
+  finished, for example after a restart; that leaves it on.
+- **A click on a card that is out of date is refused**, with a message. The browser sends the number
+  of the open pull request that it shows, and the user did not mean another one.
+- **The switch shows it** on the ready card of a new connection and on the card of a finished pull
+  request, whose summary carries `autoMerge` only in this case. A session whose branch has no name
+  yet has no card, so after a reload in the first moments of its first turn the switch shows off.
+- **A change of the merge method** passes through the same state while GitHub is asked to switch, so a
+  poll can take the pull request over. That is the one that the user turned it on for.
+- **With no browser open,** tracking the session after a restart polls once. After that, polls wait
+  for a browser, as for every session with no managed merge. So when GitHub does not answer that
+  poll, or a pull request opens later outside ShipIt, it is found when somebody opens ShipIt.
 
 ## Residual exposure, stated rather than fixed
 

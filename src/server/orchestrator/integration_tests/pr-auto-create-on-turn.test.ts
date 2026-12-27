@@ -287,6 +287,19 @@ describe("auto-create PR after meaningful turn", () => {
     },
   );
 
+  it("shows auto-merge that waits for the pull request on the ready card of a new connection", async () => {
+    const { sessionId } = await setupPrimedSession();
+    app.prStatusPoller!.setAutoMergeEnabled(sessionId, true);
+    const { port } = app.server.address() as { port: number };
+    const second = await TestClient.connect(port, sessionId);
+    try {
+      const card = await second.receiveType("pr_lifecycle_update");
+      expect(card).toMatchObject({ phase: "ready", autoMerge: { enabled: true } });
+    } finally {
+      second.close();
+    }
+  });
+
   it(
     "does not auto-create when GitHub is not authenticated",
     { timeout: 15_000 },

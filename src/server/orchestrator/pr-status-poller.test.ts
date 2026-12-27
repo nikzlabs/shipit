@@ -2294,6 +2294,7 @@ describe("PrStatusPoller", () => {
         poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
         poller.loadPersisted();
         poller.setAutoMergeEnabled("s1", true);
+        poller.setAutoMergeManaged("s1", true, { prNumber: 7 });
 
         expect(poller.getAutoMergeState("s1")?.enabled).toBe(true);
         expect(poller.getStatusesFor(["s1"])[0].autoMerge).toBeUndefined();

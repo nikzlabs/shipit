@@ -19,6 +19,7 @@ import { getErrorMessage } from "./validation.js";
 import { getGitIdentity } from "./git-config.js";
 import { globalSystemPromptForTurn, type SystemPromptScope } from "./global-system-prompt.js";
 import { notableFilesForBranch } from "./services/notable-files.js";
+import { autoMergeForCard } from "./services/pr-lifecycle.js";
 import { emitResetEligible } from "./services/pre-turn-reset.js";
 import { refreshWorkspaceBlockOnActivation } from "./services/workspace-block.js";
 import { AgentTurnAdmissionError, type SessionRunnerInterface } from "./session-runner.js";
@@ -1186,6 +1187,7 @@ export async function registerRoutes(
                   headBranch,
                   totalInsertions: insertions,
                   totalDeletions: deletions,
+                  autoMerge: autoMergeForCard(prStatusPoller, sessionId),
                   ...(previousMergedPr ? { previousMergedPr } : {}),
                 });
               } catch (err) {

@@ -688,6 +688,15 @@ describe("pr-store", () => {
       expect(selectActiveAutoMerge(usePrStore.getState(), "s1")).toBeUndefined();
     });
 
+    it("shows the pre-arm that a merged summary carries, and hands it to the next PR", () => {
+      usePrStore.getState().applyPrStatusUpdates([makePrStatus({ prState: "merged", autoMerge: armed })]);
+      expect(selectActiveAutoMerge(usePrStore.getState(), "s1")).toMatchObject(armed);
+      expect(usePrStore.getState().autoMergeBySession.s1?.armedForPrNumber).toBeUndefined();
+
+      usePrStore.getState().applyPrStatusUpdates([makePrStatus({ prState: "merged" })]);
+      expect(selectActiveAutoMerge(usePrStore.getState(), "s1")).toBeUndefined();
+    });
+
     it("keeps a fresh pre-arm made from a merged card", () => {
       usePrStore.getState().applyPrStatusUpdates([makePrStatus({ prState: "merged" })]);
       usePrStore.setState({ autoMergeBySession: { s1: armed } });
@@ -746,6 +755,8 @@ describe("pr-store", () => {
         enabled: true,
         armedForPrNumber: 7,
       });
+      const [, init] = vi.mocked(globalThis.fetch).mock.calls[0];
+      expect(JSON.parse(init!.body as string)).toEqual({ enabled: true, prNumber: 7 });
     });
 
     it("leaves a merged-card pre-arm unstamped so it survives for the next PR", async () => {

@@ -48,3 +48,12 @@
 - [x] A restored arming waits for the session's worker, and does not merge past uncommitted changes
 - [x] Archived sessions with a saved arming are tracked after a restart
 - [x] Wiki
+
+## Turned on before the pull request is known (req 15, 2026-12-27)
+
+- [x] Both gaps reproduced in failing tests first (`archived-auto-merge.test.ts`)
+- [x] It is saved, goes to the next pull request only, and ends on a restore from the archive
+- [x] A poll that finds the pull request takes it over
+- [x] The switch shows it after a reload, also on the card of a finished pull request
+- [x] A click on a card that is out of date does not reach the next pull request
+- [x] Wiki

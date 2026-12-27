@@ -1538,7 +1538,7 @@ export async function registerGitHubRoutes(
     },
   );
 
-  app.post<{ Params: { id: string }; Body: { enabled: boolean } }>(
+  app.post<{ Params: { id: string }; Body: { enabled: boolean; prNumber?: number } }>(
     "/api/sessions/:id/pr/auto-merge",
     async (request, reply) => {
       try {
@@ -1556,6 +1556,7 @@ export async function registerGitHubRoutes(
           deps.prStatusPoller,
           request.params.id,
           request.body.enabled,
+          request.body.prNumber,
         );
       } catch (err) {
         if (err instanceof ServiceError) {
