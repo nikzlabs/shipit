@@ -21,6 +21,7 @@ import { useSettingsStore } from "../../stores/settings-store.js";
 import { usePrStore } from "../../stores/pr-store.js";
 import { ChatQuoteReply } from "../ChatQuoteReply.js";
 import { SessionStatusCard } from "../SessionStatusCard.js";
+import { withQuestionAnswers } from "../../utils/question-answers.js";
 import { startsTurn } from "../../utils/subagent-runs.js";
 import { extractTurnProse, hasSpeakableProse } from "../../voice/extract-turn-prose.js";
 
@@ -160,7 +161,7 @@ export function MessageList({
       [messagesProp, liveSessionId],
     ),
   );
-  const messages = deferred.messages;
+  const messages = useMemo(() => withQuestionAnswers(deferred.messages), [deferred.messages]);
 
   const prMerged = usePrStore((s) => {
     const phase = deferred.sessionId ? s.cardBySession[deferred.sessionId]?.phase : undefined;

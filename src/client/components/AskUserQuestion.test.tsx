@@ -425,6 +425,21 @@ describe("AskUserQuestion", () => {
       expect(screen.getByText("Postgres, with citus")).toBeInTheDocument();
     });
 
+    it("keeps every line of a free-text answer", () => {
+      renderAsk(twoQuestions, { resolvedAnswer: "- Pick a cache?: Redis\nWith persistence\n- Pick a DB?: Postgres" });
+      expect(screen.getByText(/With persistence/)).toHaveTextContent("Redis With persistence");
+      expect(screen.getByTestId("option-Postgres").className).toContain("color-accent-subtle");
+    });
+
+    it("keeps an answer to a question of two lines, and to a question asked twice", () => {
+      const [cache, db] = twoQuestions;
+      const questions = [{ ...cache, question: "Pick a cache.\nFor sessions?" }, { ...db, question: "Pick?" }, { ...db, question: "Pick?" }];
+      renderAsk(questions, { resolvedAnswer: "- Pick a cache.\nFor sessions?: Redis\n- Pick?: one\n- Pick?: two" });
+      expect(screen.getByTestId("option-Redis").className).toContain("color-accent-subtle");
+      expect(screen.getByText("one")).toBeInTheDocument();
+      expect(screen.getByText("two")).toBeInTheDocument();
+    });
+
     it("ignores resolvedAnswer once the user submits via the UI (local state wins)", () => {
       const { onAnswer, rerender } = renderAsk(singleQuestion);
       fireEvent.click(screen.getByTestId("option-In-memory"));

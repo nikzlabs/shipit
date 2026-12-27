@@ -22,6 +22,7 @@ import {
 import { DatabaseManager } from "../../shared/database.js";
 import { ProviderAccountManager } from "../provider-account-manager.js";
 import type { CredentialStore } from "../credential-store.js";
+import type { PersistedMessage } from "../chat-history.js";
 import { buildAccountFailoverNote } from "../account-failover-note.js";
 
 // The turn asks, so the answer that follows is the answer to it. Its process outlives the
@@ -148,6 +149,29 @@ describe("Integration: AskUserQuestion / answer_question flow", () => {
     expect(lastClaude.lastPrompt).toBe("PostgreSQL");
     expect(lastClaude.lastSessionId).toBe("existing-sess");
 
+    client.close();
+  });
+
+  it("keeps the question in saved history when the answer comes before the turn that asked has ended", async () => {
+    const { sessionId } = await createTestSession(sessionManager, tmpDir, "Answer-history");
+    const client = await TestClient.connect(port, sessionId);
+    await client.receive();
+
+    client.send({ type: "send_message", text: "Ask me something", sessionId });
+    const firstClaude = await waitForClaude(() => lastClaude);
+    await askQuestion(firstClaude, "tool-saved");
+    client.send({ type: "answer_question", toolUseId: "tool-saved", answers: { "0": "Redis" }, text: "Redis", requestId: "answer:tool-saved:1" });
+    const second = await waitForClaude(() => lastClaude, firstClaude);
+    second.finish(sessionId);
+    await new Promise((r) => setTimeout(r, 200));
+
+    const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/history` });
+    const { messages } = res.json() as { messages: PersistedMessage[] };
+    const question = messages.findIndex((m) => m.toolUse?.some((t) => t.id === "tool-saved"));
+    const answer = messages.findIndex((m) => m.clientRequestId === "answer:tool-saved:1");
+    expect(question).toBeGreaterThan(-1);
+    expect(answer).toBeGreaterThan(question);
+    expect(messages.filter((m) => m.toolUse?.length)).toHaveLength(1);
     client.close();
   });
 

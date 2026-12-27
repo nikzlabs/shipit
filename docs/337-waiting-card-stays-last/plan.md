@@ -48,8 +48,19 @@ at once, and docs/303 req 32 keeps the row pending until each has an answer. The
 the transcript order and the tool results, so it holds after a reload with no
 saved state.
 
+## The answer after a reload
+
+ShipIt suppresses the CLI's own result for a question, because the CLI answers it by
+itself, so the question's saved row holds no answer. The answer is the user's next
+message, and its `clientRequestId` names the question (`answer:<toolUseId>:<id>`).
+That id already goes with the message through the queue, a steer, the echo and the
+saved row. `withQuestionAnswers` (`src/client/utils/question-answers.ts`) reads it and
+gives the card the answer as its result, on every device. An answer taken back from the
+queue, or left out by a rewind or fork, has no row, so the question waits again.
+
 ## Key files
 
+- `src/client/utils/question-answers.ts` — matches an answer to its question
 - `src/server/orchestrator/dispatched-turn.ts`, `turn-executor.ts` — the marker on the row and the echo
 - `src/server/orchestrator/chat-history.ts`, `src/server/shared/database.ts` — the saved field
 - `src/client/components/MessageList/pending-answer.ts` — the pin scan

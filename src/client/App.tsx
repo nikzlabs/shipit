@@ -52,6 +52,7 @@ import { useApi } from "./hooks/useApi.js";
 import { formatErrorForMessage, PREVIEW_SETUP_PROMPT } from "./components/PreviewFrame.js";
 import { MessageInput, type SendPayload } from "./components/MessageInput.js";
 import { sendUserTurn } from "./utils/send-user-turn.js";
+import { answerRequestId } from "./utils/question-answers.js";
 import { openInPresent } from "./utils/open-in-present.js";
 import {
   consumeMergeContinueIntent,
@@ -715,6 +716,7 @@ export default function App() {
       const sent = sendUserMessage({
         bubble: { role: "user", text },
         activity: "Thinking...",
+        requestId: answerRequestId(toolUseId),
         dispatch: (requestId) =>
           send({
             type: "answer_question",

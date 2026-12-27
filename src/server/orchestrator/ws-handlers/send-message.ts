@@ -12,7 +12,7 @@ import { pinIssueSeededSession } from "../services/issue-seeded-session.js";
 import { markIssueStartedFromSeed } from "../issue-lifecycle.js";
 import { attachSeededIssue } from "../services/issue-sessions.js";
 import { recordSteeredMessage, persistTurnInProgress } from "./agent-listeners.js";
-import { persistCardTransition } from "../chat-card-persistence.js";
+import { finalizeTurnRows, persistCardTransition } from "../chat-card-persistence.js";
 import type { SessionRunnerInterface } from "../session-runner.js";
 import { decideCompactBeforeTurn, runCompactionAhead, runAgentWithMessage } from "./agent-execution.js";
 import { resolveRunner } from "./resolve-runner.js";
@@ -662,6 +662,10 @@ export async function handleAnswerQuestion(ctx: FullCtx, msg: WsAnswerQuestion):
       (runnerEarly?.isStreamingActive ?? false);
     if (!persistentStreaming) {
       staleAgent.kill();
+      if (runnerEarly?.running && answeredSessionId) {
+        // The answer's turn resets the accumulators, and with them an unsaved question.
+        finalizeTurnRows(ctx.chatHistoryManager, runnerEarly, answeredSessionId, { skipEmpty: true });
+      }
       if (runnerEarly?.getAgent() === staleAgent) {
         runnerEarly.setAgent(null);
         runnerEarly.isStreamingActive = false;
