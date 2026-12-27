@@ -516,7 +516,7 @@ describe("dispatched-turn settlement (docs/240 Fix B)", () => {
       getRunner: () => runner,
       broadcastLog: () => {},
       chatHistory: { append: () => {} },
-      sessionManager: { appendPendingAgentNotice: () => {} },
+      sessionManager: { get: () => undefined, appendPendingAgentNotice: () => {} },
     });
     scheduler.schedule({} as never, "s1");
     expect(scheduler.pending("s1")).toBe(true);

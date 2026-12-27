@@ -154,6 +154,7 @@ describe("POST /api/sessions/:id/pr/quick", () => {
       return new Proxy(realGit, {
         get(target, prop) {
           if (prop === "push") return async () => {};
+          if (prop === "remoteBranchMadeElsewhere") return async () => false;
           if (prop === "listRemoteBranches") return async () => ["main"];
           return (target as never)[prop as never];
         },

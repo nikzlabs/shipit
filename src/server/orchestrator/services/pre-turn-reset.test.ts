@@ -1066,7 +1066,7 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
 
   it("pushes again on a retry after an earlier reset's push failed", async () => {
     // HEAD is the base already; the remote branch still names the merged commit.
-    const refs: Record<string, string> = { "origin/main": BASE_TIP, "origin/shipit/fix-login": MERGED_SHA };
+    const refs: Record<string, string> = { "origin/main": BASE_TIP, "refs/heads/shipit/fix-login": BASE_TIP, "origin/shipit/fix-login": MERGED_SHA };
     const git = makeGit({
       getHeadHash: vi.fn().mockResolvedValue(BASE_TIP),
       getRefHash: vi.fn((ref: string) => Promise.resolve(refs[ref] ?? null)),
@@ -1080,7 +1080,7 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
   });
 
   it("does not push over a remote branch that holds commits that never shipped", async () => {
-    const refs: Record<string, string> = { "origin/main": BASE_TIP, "origin/shipit/fix-login": "c0ffee" };
+    const refs: Record<string, string> = { "origin/main": BASE_TIP, "refs/heads/shipit/fix-login": BASE_TIP, "origin/shipit/fix-login": "c0ffee" };
     const git = makeGit({
       getHeadHash: vi.fn().mockResolvedValue(BASE_TIP),
       getRefHash: vi.fn((ref: string) => Promise.resolve(refs[ref] ?? null)),

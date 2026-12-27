@@ -18,6 +18,7 @@ import {
   formatPathList,
   isNonFastForwardError,
   isUntrackedFilesRefusal,
+  isWorkflowScopeRefusal,
   summarizeGitError,
   untrackedDirectoryPaths,
   untrackedOverwritePaths,
@@ -868,12 +869,12 @@ export async function runRebaseFlow(
       } else if (pushProhibited) {
         pendingPush.arm = null;
         if (savedCommit) {
+          const branch = await deps.git.currentBranchOrNull() ?? "HEAD";
           persistSyncNotice(
             deps,
             `Your uncommitted changes were saved as a local commit (${savedCommit.slice(0, 7)}), but it was `
-            + `NOT pushed: this session is checked out on \`${baseBranch}\` itself, and pushing from a sync `
-            + "would put the commit straight on that branch without a pull request. Push it deliberately "
-            + "when you mean to.",
+            + `NOT pushed: this session is checked out on \`${branch}\`, and a sync never pushes that branch, `
+            + "because that could put commits on it without a pull request. Publish the commit deliberately when you mean to.",
           );
         }
       } else {
@@ -977,7 +978,7 @@ async function tryForcePush(
     } else {
       const text = failure === "lfs"
         ? "Force push rejected: the remote refused it because its Git LFS objects were not uploaded (GH008). Run `git lfs push origin HEAD` in the terminal, then push again."
-        : errMsg.includes("workflow")
+        : isWorkflowScopeRefusal(err)
           ? "Force push failed: your GitHub token needs the `workflow` scope to push GitHub Actions workflow files. Update your token at https://github.com/settings/tokens."
           : `Force push failed (${failure}): ${errMsg}`;
       runner.emitMessage({ type: "github_push_result", success: false, message: text });

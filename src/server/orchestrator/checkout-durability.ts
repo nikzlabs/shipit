@@ -2,7 +2,7 @@ import { lstat } from "node:fs/promises";
 import type { GitManager, UnreadableWorkspace, WorkingTreeState } from "../shared/git.js";
 import type { SecretFinding } from "../shared/secret-scan.js";
 import type { EvictBlockReason } from "./services/evict-blocked-notice.js";
-import { findSharedBranchRefusal } from "./services/push-target-guard.js";
+import { findUnownedPushRefusal } from "./services/push-target-guard.js";
 
 /** The branch a checkout was on, and the commit on GitHub that was seen to hold all of its commits. */
 export interface PublishedBranch {
@@ -90,7 +90,10 @@ export async function pathState(p: string): Promise<"present" | "absent" | "unkn
   }
 }
 
-async function ensureBranchTipOnOrigin(git: GitManager): Promise<CheckoutDurability> {
+async function ensureBranchTipOnOrigin(
+  git: GitManager,
+  sessionBranch: string | undefined,
+): Promise<CheckoutDurability> {
   // Check the actual branch, even on a clean tree: an earlier push may have failed.
   const branch = await git.currentBranchOrNull();
   if (!branch) return { state: "blocked-by-push", cause: "detached-head" };
@@ -101,10 +104,10 @@ async function ensureBranchTipOnOrigin(git: GitManager): Promise<CheckoutDurabil
   let sha = await originTipWith(git, branch, head);
   if (!sha) {
     // Refusing keeps the checkout, so the commits survive locally instead of going onto a shared
-    // branch (docs/312-base-branch-push-protection req 7).
-    const refusal = await findSharedBranchRefusal(git, branch, undefined, { requireVerifiedDefault: true });
-    if (refusal) return { state: "blocked-by-push", cause: "shared-branch", message: refusal.message };
+    // branch (docs/312-base-branch-push-protection reqs 7 and 10).
     try {
+      const refusal = await findUnownedPushRefusal(git, branch, sessionBranch);
+      if (refusal) return { state: "blocked-by-push", cause: "shared-branch", message: refusal };
       await git.push("origin", branch);
     } catch (pushErr) {
       return {
@@ -114,6 +117,15 @@ async function ensureBranchTipOnOrigin(git: GitManager): Promise<CheckoutDurabil
       };
     }
     sha = await originTipWith(git, branch, head);
+  }
+  // A refused push leaves commits on a branch that need not be checked out any more.
+  const other = (await git.publishedBranchesWithLocalCommits()).find((name) => name !== branch);
+  if (other) {
+    return {
+      state: "blocked-by-push",
+      cause: "shared-branch",
+      message: `the local branch \`${other}\` has commits that are not on the remote`,
+    };
   }
   return { state: "durable", ...(sha ? { published: { branch, sha } } : {}) };
 }
@@ -127,6 +139,8 @@ async function ensureBranchTipOnOrigin(git: GitManager): Promise<CheckoutDurabil
 export async function ensureCheckoutDurable(
   git: GitManager,
   commitMessage: string,
+  /** The branch recorded for the session. */
+  sessionBranch?: string,
 ): Promise<CheckoutDurability> {
   // A null commit can mean refusal. Recheck work, including paths git cannot read.
   const before = await git.inspectWorkingTree();
@@ -156,5 +170,5 @@ export async function ensureCheckoutDurable(
   const residual = await classifyInspectedTree(git, tree);
   if (residual) return { state: "blocked-by-dirty", reason: residual };
 
-  return await ensureBranchTipOnOrigin(git);
+  return await ensureBranchTipOnOrigin(git, sessionBranch);
 }

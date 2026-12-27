@@ -165,8 +165,8 @@ Each force-push site applies it in the way that costs least:
   `tryForcePush` asks again at the push, because a terminal can check out another
   branch in between.
 - **Opening a pull request past a merged one** (`quickCreatePr`,
-  `agentCreatePr`) pushes such a branch *without* force. An ordinary push there
-  was always allowed, and git refuses it when it would discard anything.
+  `agentCreatePr`) refuses such a branch when it has new commits (Layer 4), and
+  otherwise opens the pull request without a push.
 - **The reset onto the base** already refused a branch other than the recorded
   one; `checkResetPreconditions` now also refuses one with no record.
 - **`release-prepare.ts`** has its own check, unchanged: it force-pushes only the
@@ -245,6 +245,20 @@ sites:
   place — it refuses the same branch for the same reason, so nothing reaches the
   branch by the other route.
 
+**Any other branch that is not the session's own** (req 10). The three sites
+above, and the pushes that open a pull request, ask `findUnownedPushRefusal`: the
+default-branch check, then the same `isForeignBranch` rule as the force-pushes. A
+branch with nothing new on it, checked after a fetch, passes, so `gh pr create` still opens a pull request
+from a branch that is already published. When the remote cannot be read, the check
+fails as the push itself would. The auto-push posts a persisted chat notice, once
+until a push lands or the refusal changes. Two pushes stay allowed, because
+somebody asked for that branch by name or the branch is recorded: `gitPush`, and
+`mergeSession`'s push of the source session's recorded branch.
+
+A refused commit is only in the checkout, also after the session goes back to its
+own branch. So `ensureCheckoutDurable` also keeps a checkout in which any local
+branch that origin has holds commits that origin does not.
+
 **The fork is the only way to start a session on a shared branch**, and it is
 refused as well (req 8). `forkSession` takes its branch name
 from the caller; the fork's clone carries no local
@@ -296,9 +310,13 @@ test — and it moved to a `shipit/*` branch. The rest are untouched.
 
 ## Known gaps, deliberately not closed here
 
-- **An ordinary push to a shared branch that is not the default is allowed.** A
-  session checked out on `stable` still auto-pushes its commits there. Git
-  refuses such a push when it would discard anything.
+- **Cleanup knows a branch of origin only by its tracking ref.** The refusal fetches
+  that ref. When the remote could not be reached at that moment and the branch was
+  never fetched, commits on it are not seen after the session leaves the branch.
+- **`shipit release prepare --bootstrap` trusts the fetched branch list** when it
+  decides that the release branch does not exist yet, and then pushes it.
+- **A remote with a separate `pushurl` is asked at its fetch address.** A branch
+  that only the push address has then counts as new.
 - **A fork or a headless start can record a name that the remote already uses.**
   The recorded name then counts as the session's own. `replaceableRemoteHead`
   still refuses a sync over commits that the session never had.
@@ -311,15 +329,6 @@ test — and it moved to a `shipit/*` branch. The rest are untouched.
   push that opens a pull request past a merged one does not check that.
 - **A release branch pushed by someone else while `shipit release prepare` runs**
   can be overwritten: its check and its push are not one step.
-
-- **A non-default PR base is not refused at the ordinary-push sites.** On a repo
-  whose pull requests target `stable` while the default is `main`,
-  `findSharedBranchRefusal`'s `baseBranch` argument would catch it — but
-  `pushToOrigin`, `ensureBranchTipOnOrigin` and `guardMergeSync` have no session
-  context to read it from, and the session row stores `pr_number` /
-  `pr_repo_id` but not the base. The force-push sites do pass it, because the
-  pull-request flow has the record in hand. Closing this means either a new
-  column or threading session state into these helpers.
 
 - **The hook is Claude-only.** It is a Claude Code `PreToolUse` hook, armed in
   `session/agents/claude/process.ts`. Codex, opencode and grok sessions get no

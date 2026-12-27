@@ -9,7 +9,7 @@ import {
   withPreemptiveAuthFallback,
 } from "../shared/git-remote-credential.js";
 import type { GitManager } from "../shared/git.js";
-import { findSharedBranchRefusal } from "./services/push-target-guard.js";
+import { findUnownedPushRefusal } from "./services/push-target-guard.js";
 
 export function generateBranchSlug(): string {
   return crypto.randomBytes(6).toString("base64url").toLowerCase().slice(0, 6);
@@ -115,6 +115,8 @@ export interface PushSkip {
 
 export async function pushToOrigin(
   git: GitManager,
+  /** The branch recorded for the session. */
+  sessionBranch: string | undefined,
   onSkip?: (skip: PushSkip) => void,
 ): Promise<string | null> {
   const remotes = await git.getRemotes();
@@ -140,11 +142,11 @@ export async function pushToOrigin(
   }
   // The target is whatever is checked out, which CAN be a shared branch. Such a
   // push cannot rewind — git declines a non-fast-forward — but it would put this
-  // turn's commit on the base under no pull request, so it is refused too
-  // (docs/312-base-branch-push-protection req 7).
-  const refusal = await findSharedBranchRefusal(git, branch, undefined, { requireVerifiedDefault: true });
+  // turn's commit on that branch under no pull request, so it is refused too
+  // (docs/312-base-branch-push-protection reqs 7 and 10).
+  const refusal = await findUnownedPushRefusal(git, branch, sessionBranch);
   if (refusal) {
-    onSkip?.({ reason: "shared-branch", message: refusal.message });
+    onSkip?.({ reason: "shared-branch", message: refusal });
     return null;
   }
   await git.push("origin", branch);

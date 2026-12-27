@@ -62,6 +62,7 @@ beforeEach(async () => {
       const real = new GitManager(dir);
       return new Proxy(real, {
         get(target, prop) {
+          if (prop === "remoteBranchMadeElsewhere") return async () => false;
           if (prop === "push") return async (...args: string[]) => { pushCalls.push(args.join(" ")); };
           if (prop === "forcePush") return async () => {};
           if (prop === "listRemoteBranches") return async () => ["main"];
@@ -529,6 +530,26 @@ describe("agent-driven PR creation", () => {
         label: "documentation",
       });
       expect(result.labelWarning).toBeUndefined();
+    },
+  );
+
+  it(
+    "PATCH /pr/:number with labels only returns the edited PR's URL, not the current branch's",
+    { timeout: 15_000 },
+    async () => {
+      await githubAuth.setToken("test-token");
+      const { sessionId } = await setupPrimedSession();
+      vi.spyOn(githubAuth, "findPullRequest").mockResolvedValue({
+        url: "https://github.com/test-owner/test-repo/pull/9", number: 9, base: "main", title: "Mine", body: "",
+      });
+
+      const res = await app.inject({
+        method: "PATCH",
+        url: `/api/sessions/${sessionId}/pr/7`,
+        payload: { addLabels: ["bug"] },
+      });
+
+      expect(res.json()).toMatchObject({ number: 7, url: expect.stringMatching(/\/pull\/7$/) });
     },
   );
 

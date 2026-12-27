@@ -140,6 +140,18 @@ describe("branch-sync against a real repository", () => {
     expect(run("git rev-parse refs/heads/main", bareDir).trim()).toBe(before);
   });
 
+  it("holds without pushing when the branch ahead of origin is not the session's own", async () => {
+    run("git branch stable main", bareDir);
+    run("git fetch origin", workDir);
+    run("git checkout stable", workDir);
+    commit(workDir, "on-stable", "1\n");
+
+    const verdict = await guardMergeSync(new GitManager(workDir), "feature");
+
+    expect(verdict).toMatchObject({ action: "hold", pushed: false, message: expect.stringContaining("`stable`") });
+    expect(run("git rev-parse stable", bareDir)).toBe(run("git rev-parse main", bareDir));
+  });
+
   it("declines to answer, and lets the merge proceed, when there is no tracking ref", async () => {
     run("git checkout -b never-pushed", workDir);
     commit(workDir, "f", "1\n");
