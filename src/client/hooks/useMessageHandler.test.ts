@@ -25,6 +25,18 @@ describe("useMessageHandler", () => {
     useSettingsStore.setState({ permissionMode: "auto", permissionModeBySession: {} });
   });
 
+  /** Mounts the hook with `event` already waiting in the socket's queue. */
+  function mountWithQueued(event: WsServerMessage) {
+    const queued = [messageEvent(event)];
+    renderHook(() =>
+      useMessageHandler({
+        lastMessage: messageEvent(event),
+        drainMessages: () => queued.splice(0),
+        terminalRef: { current: null },
+      })
+    );
+  }
+
   /** Delivers each message as the socket would, while the history load is still in flight. */
   function renderDuringHistoryLoad() {
     const queued: MessageEvent[] = [];
@@ -55,14 +67,7 @@ describe("useMessageHandler", () => {
 
   it("applies a starting turn's model_info after the history load seeds the dial", async () => {
     const event: WsServerMessage = { type: "model_info", sessionId: "session-1", model: "gpt-6.3-astra", contextWindowTokens: 272_000 };
-    const queued = [messageEvent(event)];
-    renderHook(() =>
-      useMessageHandler({
-        lastMessage: messageEvent(event),
-        drainMessages: vi.fn(() => queued.splice(0)),
-        terminalRef: { current: null },
-      })
-    );
+    mountWithQueued(event);
 
     expect(useUiStore.getState().modelInfo).toBeNull();
     act(() => {
@@ -85,7 +90,7 @@ describe("useMessageHandler", () => {
       },
     };
 
-    renderDuringHistoryLoad()(event);
+    mountWithQueued(event);
 
     expect(useSessionStore.getState().messages).toEqual([]);
 
@@ -112,7 +117,7 @@ describe("useMessageHandler", () => {
       subAgentId: "codex",
     };
 
-    renderDuringHistoryLoad()(event);
+    mountWithQueued(event);
 
     expect(useSessionStore.getState().subAgentSpawns).toEqual({});
 
@@ -135,7 +140,7 @@ describe("useMessageHandler", () => {
       clientRequestId: "req-phone",
     };
 
-    renderDuringHistoryLoad()(event);
+    mountWithQueued(event);
 
     expect(useSessionStore.getState().messages).toEqual([]);
 
@@ -159,7 +164,7 @@ describe("useMessageHandler", () => {
       type: "message_steered", sessionId: "session-1", clientRequestId: "r1", text: "look", images,
     };
 
-    renderDuringHistoryLoad()(event);
+    mountWithQueued(event);
 
     act(() => {
       useSessionStore.getState().setMessages([{ role: "user", text: "earlier turn" }]);
@@ -183,7 +188,7 @@ describe("useMessageHandler", () => {
       clientRequestId: "req-phone",
     };
 
-    renderDuringHistoryLoad()(event);
+    mountWithQueued(event);
 
     act(() => {
       useSessionStore.getState().setMessages([

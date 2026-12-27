@@ -32,10 +32,10 @@ function stubEgressServer({ storeOnPut = false } = {}) {
   type Override = EgressSessionSettings["override"];
   const ok = (override: Override) =>
     ({ ok: true, status: 200, json: async () => settings({ override }) }) as Response;
-  const server = {
-    stored: null as Override,
-    puts: [] as { override: Override; respond: (answer: Override | 500) => void }[],
-  };
+  const server: {
+    stored: Override;
+    puts: { override: Override; respond: (answer: Override | 500) => void }[];
+  } = { stored: null, puts: [] };
   vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
     if (init?.method !== "PUT") return ok(server.stored);
     const { override } = JSON.parse(init.body as string) as { override: Override };

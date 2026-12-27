@@ -1,4 +1,4 @@
-/** Test-only `EventSource`: `last` is the newest one opened, `created` counts them; both are reset by the test file. */
+/** Test-only `EventSource`: `last` is the newest one opened, `created` counts them. A test file resets the ones it reads. */
 export class FakeEventSource {
   static CONNECTING = 0;
   static OPEN = 1;
