@@ -13,7 +13,9 @@ export interface ArmedItem {
   armedAt: string;
   dueAt?: string;
   note?: string;
-  pr?: { number: number; title?: string };
+  pr?: { number: number; title?: string; url?: string };
+  /** The child session whose pull request is watched. */
+  session?: { id: string; title: string };
 }
 
 export type TimerEnd = "fired" | "disarmed" | "cancelled";

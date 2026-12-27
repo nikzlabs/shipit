@@ -47,6 +47,12 @@ export interface PrTerminalStateInfo {
   endedAt?: string;
 }
 
+interface MergeHeldEvent {
+  sessionId: string;
+  message: string;
+  prUrl?: string;
+}
+
 export class PrStatusPoller {
   private githubAuth: GitHubAuthManager;
   private sessionManager: SessionManager;
@@ -506,9 +512,14 @@ export class PrStatusPoller {
     return this.autoMerge.get(sessionId);
   }
 
-  private mergeHeldEvent(sessionId: string, message: string): { sessionId: string; message: string } {
+  private mergeHeldEvent(sessionId: string, message: string): MergeHeldEvent {
     const kind = isArchived(this.sessionManager, sessionId) ? "Archived session" : "Session";
-    return { sessionId, message: `${kind} “${this.sessionManager.get(sessionId)?.title ?? sessionId}”: ${message}` };
+    const prUrl = this.sessionManager.getPrStatus(sessionId)?.prUrl;
+    return {
+      sessionId,
+      message: `${kind} “${this.sessionManager.get(sessionId)?.title ?? sessionId}”: ${message}`,
+      ...(prUrl ? { prUrl } : {}),
+    };
   }
 
   /** Returns false when no browser got it. */
@@ -519,7 +530,7 @@ export class PrStatusPoller {
     return true;
   }
 
-  takeUndeliveredHolds(): { sessionId: string; message: string }[] {
+  takeUndeliveredHolds(): MergeHeldEvent[] {
     return this.autoMerge.takeUndeliveredHolds()
       .map(({ sessionId, message }) => this.mergeHeldEvent(sessionId, message));
   }

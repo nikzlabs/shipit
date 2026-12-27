@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { CheckCircleIcon, WarningCircleIcon } from "@phosphor-icons/react";
 import { Button } from "./ui/button.js";
+import { TextWithPrLinks } from "./PrLink.js";
 import { markToastDismissed, useUiStore } from "../stores/ui-store.js";
 
 export interface ToastData {
@@ -13,6 +14,8 @@ export interface ToastData {
   key?: string;
 
   variant?: "success" | "error";
+  /** An address in the repository of the pull requests that the message names: they become links. */
+  prRepoUrl?: string;
 }
 
 interface ToastProps {
@@ -64,7 +67,7 @@ export function Toast({ toast }: ToastProps) {
       }`}
     >
       <Icon size={16} className={`${iconColor} shrink-0`} />
-      <span>{toast.message}</span>
+      <span>{toast.prRepoUrl ? <TextWithPrLinks text={toast.message} repoUrl={toast.prRepoUrl} /> : toast.message}</span>
       {toast.action && (
         <Button
           variant="primary"

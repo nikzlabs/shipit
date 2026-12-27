@@ -6,6 +6,7 @@ import { emitNoticeInTurn, persistNoticeUnattached } from "../chat-card-persiste
 import { forgetMergeRequest } from "./agent-merge-executor.js";
 import { cancelSelfMergeWatch, type SelfMergeWatchDeps } from "./self-merge-watch.js";
 import { disarmSessionTimer, timerTitle, type SessionTimersDeps } from "./session-timers.js";
+import { parseGitHubRemote } from "../git-utils.js";
 import { ServiceError } from "./types.js";
 
 export interface ArmedItemsDeps extends SessionTimersDeps {
@@ -59,6 +60,7 @@ export class ArmedItems {
         title: `PR of “${childTitle}”`,
         detail: "child session · merged or closed",
         armedAt: watch.registeredAt,
+        session: { id: childId, title: childTitle },
         ...(pr?.prState === "open" && pr.prNumber ? { pr: this.prOf(childId, pr.prNumber) } : {}),
       });
     }
@@ -170,8 +172,12 @@ export class ArmedItems {
   }
 
   private prOf(sessionId: string, number: number): NonNullable<ArmedItem["pr"]> {
-    const status = this.deps.sessionManager.getPrStatus(sessionId);
-    if (status?.prNumber !== number) return { number };
-    return { number, ...(status.prTitle ? { title: status.prTitle } : {}) };
+    const { sessionManager } = this.deps;
+    const status = sessionManager.getPrStatus(sessionId);
+    if (status?.prNumber === number) {
+      return { number, url: status.prUrl, ...(status.prTitle ? { title: status.prTitle } : {}) };
+    }
+    const repo = parseGitHubRemote(sessionManager.get(sessionId)?.remoteUrl ?? "");
+    return { number, ...(repo ? { url: `https://github.com/${repo.owner}/${repo.repo}/pull/${number}` } : {}) };
   }
 }

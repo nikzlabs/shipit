@@ -4,6 +4,8 @@ import { ICON_SIZE } from "../design-tokens.js";
 import { Button } from "./ui/button.js";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog.js";
 import { WithTooltip } from "./ui/tooltip.js";
+import { PrLink } from "./PrLink.js";
+import { SessionLink } from "./SessionLink.js";
 import { useDisarm } from "../hooks/useDisarm.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { formatCountdown, formatTimerTime } from "../utils/timer-time.js";
@@ -20,7 +22,11 @@ const KIND_ICON: Record<ArmedItemKind, typeof TimerIcon> = {
  * docs/354-session-timers req 6 — one thing that the agent armed: icon, name, grey detail, time,
  * Disarm. "Disarm" is a word and not an ✕, which would read as "hide this line".
  */
-export function ArmedLine({ item, now }: { item: ArmedItem; now: number }) {
+export function ArmedLine({ item, now, onOpenSession }: {
+  item: ArmedItem;
+  now: number;
+  onOpenSession?: (sessionId: string) => void;
+}) {
   const sessionId = useSessionStore((s) => s.sessionId);
   const disarm = useDisarm();
   const [open, setOpen] = useState(false);
@@ -87,6 +93,7 @@ export function ArmedLine({ item, now }: { item: ArmedItem; now: number }) {
           busy={busy}
           error={error}
           onDisarm={() => void handleDisarm()}
+          onOpenSession={onOpenSession}
           onClose={() => setOpen(false)}
         />
       )}
@@ -94,16 +101,18 @@ export function ArmedLine({ item, now }: { item: ArmedItem; now: number }) {
   );
 }
 
-function ArmedItemDialog({ item, detail, now, busy, error, onDisarm, onClose }: {
+function ArmedItemDialog({ item, detail, now, busy, error, onDisarm, onOpenSession, onClose }: {
   item: ArmedItem;
   detail: string;
   now: number;
   busy: boolean;
   error: string | null;
   onDisarm: () => void;
+  onOpenSession: ((sessionId: string) => void) | undefined;
   onClose: () => void;
 }) {
-  const { pr } = item;
+  const { pr, session } = item;
+  const prText = pr && `#${pr.number}${pr.title ? ` ${pr.title}` : ""}`;
   // Without a timer in the list nothing ticks, and `now` can be days old.
   const [openedAt] = useState(() => Date.now());
   const at = Math.max(now, openedAt);
@@ -116,7 +125,22 @@ function ArmedItemDialog({ item, detail, now, busy, error, onDisarm, onClose }: 
             ? <Row name="Wakes at">{formatTimerTime(item.dueAt, at)}, {formatCountdown(item.dueAt, at)}</Row>
             : <Row name="What">{detail}</Row>}
           <Row name="Set at">{formatTimerTime(item.armedAt, at)}</Row>
-          {pr && <Row name="Pull request">#{pr.number}{pr.title ? ` ${pr.title}` : ""}</Row>}
+          {session && (
+            <Row name="Session">
+              <SessionLink
+                sessionId={session.id}
+                title={session.title}
+                onOpen={onOpenSession && ((id) => { onClose(); onOpenSession(id); })}
+              />
+            </Row>
+          )}
+          {pr && (
+            <Row name="Pull request">
+              {pr.url
+                ? <PrLink url={pr.url} onOpened={onClose} className="text-(--color-text-link) hover:underline">{prText}</PrLink>
+                : prText}
+            </Row>
+          )}
         </dl>
         {item.note && (
           <div className="max-h-[50vh] overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-(--color-border-primary) bg-(--color-bg-secondary) px-3 py-2.5 text-(--color-text-secondary)">

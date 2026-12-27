@@ -193,6 +193,23 @@ describe("SubagentLines — what the agent armed (docs/354-session-timers)", () 
     fireEvent.click(screen.getByText("PR #41 merges"));
     expect(screen.getByTestId("armed-dialog")).toHaveTextContent("#41 Step one");
   });
+
+  it("links the pull request and the child session in the details (req 21)", () => {
+    const url = "https://github.com/acme/app/pull/7";
+    const onOpenSession = vi.fn();
+    arm({
+      id: "w2", kind: "child-merge", title: "PR of “Parser slice”", detail: "child session · merged or closed",
+      armedAt: new Date().toISOString(), pr: { number: 7, title: "Parser", url }, session: { id: "c1", title: "Parser slice" },
+    });
+    useSessionStore.setState({ sessionId: "session-1", sessions: [{ id: "c1", title: "Parser slice" }] as never });
+    render(<SubagentLines onOpenSession={onOpenSession} />);
+    fireEvent.click(screen.getByText("PR of “Parser slice”"));
+    const dialog = screen.getByTestId("armed-dialog");
+    expect(within(dialog).getByRole("link", { name: "#7 Parser" })).toHaveAttribute("href", url);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Parser slice" }));
+    expect(onOpenSession).toHaveBeenCalledWith("c1");
+    expect(screen.queryByTestId("armed-dialog")).toBeNull();
+  });
 });
 
 describe("SubagentLines — Agent-tool dialog (req 9)", () => {

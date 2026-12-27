@@ -915,6 +915,7 @@ export const usePrStore = create<PrState>((set, get) => ({
       });
     };
 
+    const prRepoUrl = get().cardBySession[sessionId]?.pr?.url ?? get().statusBySession[sessionId]?.prUrl;
     const failed = (message = "Failed to change auto-merge") => {
       // The status stream can confirm Off while the HTTP request is still waiting for GitHub.
       const current = get().autoMergeBySession[sessionId];
@@ -924,7 +925,7 @@ export const usePrStore = create<PrState>((set, get) => ({
         && current?.armedForPrNumber === armedForPrNumber && !current.enabled) {
         message = `Auto-merge is off in ShipIt. GitHub may still merge PR #${armedForPrNumber}.`;
       }
-      useUiStore.getState().setToast({ message, variant: "error" });
+      useUiStore.getState().setToast({ message, variant: "error", ...(prRepoUrl ? { prRepoUrl } : {}) });
     };
 
     try {
@@ -950,7 +951,9 @@ export const usePrStore = create<PrState>((set, get) => ({
         reason?: string;
         warning?: string;
       };
-      if (data.warning) useUiStore.getState().setToast({ message: data.warning, variant: "error" });
+      if (data.warning) {
+        useUiStore.getState().setToast({ message: data.warning, variant: "error", ...(prRepoUrl ? { prRepoUrl } : {}) });
+      }
       set((state) => {
         const existing = state.cardBySession[sessionId];
 

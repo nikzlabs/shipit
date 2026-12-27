@@ -1,5 +1,6 @@
 import { GitBranchIcon } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../design-tokens.js";
+import { PrLink } from "./PrLink.js";
 import type { BranchAutoResetCard as BranchAutoResetCardData } from "../../server/shared/types.js";
 
 export interface BranchUpdatedCardProps {
@@ -11,6 +12,9 @@ function short(sha: string): string {
 }
 
 export function BranchUpdatedCard({ card }: BranchUpdatedCardProps) {
+  const pr = card.prUrl
+    ? <PrLink url={card.prUrl} className="text-(--color-text-link) hover:underline">PR #{card.prNumber}</PrLink>
+    : <>PR #{card.prNumber}</>;
   return (
     <div
       data-testid="branch-updated-card"
@@ -30,14 +34,14 @@ export function BranchUpdatedCard({ card }: BranchUpdatedCardProps) {
               This branch was reset to the latest{" "}
               <code className="px-1.5 py-0.5 rounded bg-(--color-bg-tertiary)">{card.base}</code> with{" "}
               <span className="font-medium text-(--color-text-primary)">--force</span>, overriding the check that the
-              branch carries nothing beyond merged PR #{card.prNumber}.
+              branch carries nothing beyond merged {pr}.
               {card.forceReason ? (
                 <span className="block mt-1 italic">Reason given: {card.forceReason}</span>
               ) : null}
             </div>
           ) : (
             <div className="mt-1 text-(--color-text-secondary)">
-              Your previous PR #{card.prNumber} merged, so this branch was automatically reset to the latest{" "}
+              Your previous {pr} merged, so this branch was automatically reset to the latest{" "}
               <code className="px-1.5 py-0.5 rounded bg-(--color-bg-tertiary)">{card.base}</code> before continuing.
             </div>
           )}

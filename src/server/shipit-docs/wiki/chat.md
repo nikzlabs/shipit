@@ -237,7 +237,8 @@ its time and a countdown, a **watch on a pull request's merge** (the session's
 own, or a child session's), and a **merge you asked for** with `gh pr merge
 --auto`. Each line has **Disarm**. No turn starts when the user clicks it; you are
 told with your next ordinary prompt. A click on the line itself opens the details, such as the
-timer's full note.
+timer's full note, and links to the pull request and to a watched child session.
+Notices in the chat link the pull requests they name.
 
 - A timer that is due reads **due** until you have read its note.
 - A timer also has a card in the chat. The card stays, and says how the timer ended:

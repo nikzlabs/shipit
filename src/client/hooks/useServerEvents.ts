@@ -659,8 +659,10 @@ export function useServerEvents(): void {
     });
 
     es.addEventListener("merge_held", (e: MessageEvent) => {
-      const { sessionId, message } = JSON.parse(e.data as string) as { sessionId: string; message: string };
-      useUiStore.getState().setToast({ message, variant: "error", duration: Infinity, key: `merge-held:${sessionId}` });
+      const { sessionId, message, prUrl } = JSON.parse(e.data as string) as { sessionId: string; message: string; prUrl?: string };
+      useUiStore.getState().setToast({
+        message, variant: "error", duration: Infinity, key: `merge-held:${sessionId}`, ...(prUrl ? { prRepoUrl: prUrl } : {}),
+      });
     });
 
     es.addEventListener("gh_rate_limited", (e: MessageEvent) => {

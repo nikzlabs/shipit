@@ -235,7 +235,8 @@ describe("Integration: /api/events initial snapshot is authoritative", () => {
     }
 
     sse = await SseTestClient.connect(port);
-    const { message } = await sse.waitFor("merge_held");
+    const { message, prUrl } = await sse.waitFor("merge_held");
+    expect(prUrl).toMatch(/\/pull\/42$/);
     expect(message).toContain("Fix login");
     expect(message).toContain("#42");
     expect(message).toContain("conflicts with main");

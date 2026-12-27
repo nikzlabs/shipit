@@ -15,7 +15,7 @@ import { WithTooltip } from "./ui/tooltip.js";
  * (req 9). Between the two, what the agent armed (docs/354-session-timers
  * reqs 3 to 6). Draws nothing while there is neither.
  */
-export function SubagentLines() {
+export function SubagentLines({ onOpenSession }: { onOpenSession?: (sessionId: string) => void }) {
   const messages = useSessionStore((s) => s.messages);
   // "A turn is in flight" — `isLoading` is also true for background work alone.
   const turnRunning = useSessionStore((s) => !!s.sessionId && s.activeRunnerSessions.has(s.sessionId));
@@ -48,7 +48,7 @@ export function SubagentLines() {
         // Seven lines and a half, so that the cut one shows there is more to scroll to.
         <div data-testid="armed-list" className="flex max-h-[165px] flex-col overflow-y-auto">
           {armed.map((item) => (
-            <ArmedLine key={`${item.kind}:${item.id}`} item={item} now={now} />
+            <ArmedLine key={`${item.kind}:${item.id}`} item={item} now={now} onOpenSession={onOpenSession} />
           ))}
         </div>
       )}
