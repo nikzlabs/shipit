@@ -753,14 +753,15 @@ export async function runRebaseFlow(
         );
       }
 
+      // Reconcile git and worktree ownership before the worker edits conflict files. Before the
+      // message: the user can abort on it, and the turn below must have started by then.
+      await handWorkspaceBackToWorker(runner.sessionDir);
+
       runner.emitMessage({
         type: "rebase_conflicts",
         sessionId: runner.sessionId,
         conflicts: result.conflicts.map((c) => ({ path: c.path })),
       });
-
-      // Reconcile git and worktree ownership before the worker edits conflict files.
-      await handWorkspaceBackToWorker(runner.sessionDir);
 
       const prompt = buildRebaseConflictPrompt(baseBranch, result.conflicts, armedMergeAt(deps, headBefore));
       try {
