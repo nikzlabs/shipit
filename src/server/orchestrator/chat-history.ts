@@ -758,6 +758,26 @@ export class ChatHistoryManager {
     })();
   }
 
+  /** Every session's release cards, each with the time of its last change. */
+  listReleaseCards(): ReleaseStatusSummary[] {
+    const rows = this.db.prepare(
+      "SELECT session_id, release_card, created_at FROM messages WHERE release_card IS NOT NULL ORDER BY session_id, id",
+    ).all() as { session_id: string; release_card: string; created_at: string }[];
+    const out: ReleaseStatusSummary[] = [];
+    for (const row of rows) {
+      try {
+        const card = JSON.parse(row.release_card) as ReleaseStatusSummary;
+        // A fork's copied history keeps the cards of its source session.
+        if (card.sessionId !== row.session_id) continue;
+        // A card saved before `changedAt` existed has only the time of its row.
+        out.push({ ...card, changedAt: card.changedAt ?? Date.parse(`${row.created_at.replace(" ", "T")}Z`) });
+      } catch {
+        // Skip corrupt cards.
+      }
+    }
+    return out;
+  }
+
   updateEgressPromptCard(
     sessionId: string,
     cardId: string,

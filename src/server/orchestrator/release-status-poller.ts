@@ -5,6 +5,9 @@ import { parseGitHubRemote } from "./git-utils.js";
 
 export const RELEASE_POLL_INTERVAL_MS = 15_000;
 const VIEWER_DETACH_GRACE_MS = 60_000;
+// A release that never publishes stays active, so an old one must not use up the GitHub request limit.
+const STALE_AFTER_MS = 24 * 60 * 60_000;
+export const STALE_POLL_INTERVAL_MS = 5 * 60_000;
 
 const ACTIVE_PHASES: ReadonlySet<ReleasePhase> = new Set(["pr_open", "pr_merged", "gating", "deploying"]);
 const TERMINAL_PHASES: ReadonlySet<ReleasePhase> = new Set(["released", "failed", "cancelled"]);
@@ -106,6 +109,24 @@ export class ReleaseStatusPoller {
       return true;
     }
     return false;
+  }
+
+  /**
+   * Takes up the saved cards after an orchestrator restart. As before the restart, a session tracks only
+   * the release whose card changed last.
+   */
+  restore(saved: ReleaseStatusSummary[], repoUrlOf: (sessionId: string) => string | undefined): void {
+    const latest = new Map<string, ReleaseStatusSummary>();
+    for (const card of saved) {
+      const other = latest.get(card.sessionId);
+      if (!other || (card.changedAt ?? 0) >= (other.changedAt ?? 0)) latest.set(card.sessionId, card);
+    }
+    for (const card of latest.values()) {
+      if (TERMINAL_PHASES.has(card.phase)) continue;
+      const repo = this.resolveRepo(card.sessionId, repoUrlOf(card.sessionId));
+      if (repo || !ACTIVE_PHASES.has(card.phase)) this.cards.set(card.sessionId, card);
+    }
+    this.ensureSupervisor();
   }
 
   /** The supervisor can have stopped while the session's card was not polled. */
@@ -282,10 +303,11 @@ export class ReleaseStatusPoller {
 
   private setCard(card: ReleaseStatusSummary): void {
     const prev = this.cards.get(card.sessionId);
-    if (prev && JSON.stringify(prev) === JSON.stringify(card)) return;
-    this.cards.set(card.sessionId, card);
+    if (prev && JSON.stringify({ ...prev, changedAt: undefined }) === JSON.stringify({ ...card, changedAt: undefined })) return;
+    const next: ReleaseStatusSummary = { ...card, changedAt: Date.now() };
+    this.cards.set(card.sessionId, next);
     if (TERMINAL_PHASES.has(card.phase)) this.lastPolledAt.delete(card.sessionId);
-    this.onCard(card);
+    this.onCard(next);
   }
 
   private ensureSupervisor(): void {
@@ -310,7 +332,8 @@ export class ReleaseStatusPoller {
     for (const [sessionId, card] of this.cards) {
       if (!this.needsPolling(card)) continue;
       const last = this.lastPolledAt.get(sessionId) ?? 0;
-      if (now - last < RELEASE_POLL_INTERVAL_MS) continue;
+      const stale = now - (card.changedAt ?? now) > STALE_AFTER_MS;
+      if (now - last < (stale ? STALE_POLL_INTERVAL_MS : RELEASE_POLL_INTERVAL_MS)) continue;
       void this.pollSession(sessionId).catch((err: unknown) => {
         console.error(`[release-poller] poll error for ${sessionId}:`, err);
       });

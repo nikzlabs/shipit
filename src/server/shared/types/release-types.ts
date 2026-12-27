@@ -53,6 +53,8 @@ export interface ReleaseStatusSummary {
   prNumber?: number;
   prUrl?: string;
   releaseBranch?: string;
+  /** When the card last changed, in epoch milliseconds. */
+  changedAt?: number;
   /** Absent defaults to tag-triggered. */
   mechanism?: ReleaseMechanism;
 }
