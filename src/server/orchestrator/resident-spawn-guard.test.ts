@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { describe, it, expect, afterEach, vi } from "vitest";
 import {
   releaseResidentOnPendingRewind,
@@ -6,6 +7,7 @@ import {
   releaseResidentOnSpawnChange,
   releaseResidentOnStatusCardChange,
   releaseResidentsOnStatusCardToggle,
+  releaseResidentThatEndsWithTurn,
 } from "./resident-spawn-guard.js";
 import { forgetMcpSignInSpawn, recordMcpSignInSpawn } from "./mcp-sign-in-spawn-record.js";
 import { forgetServiceMcpSpawn, recordServiceMcpSpawn } from "./service-mcp.js";
@@ -15,8 +17,9 @@ import {
 } from "./session-status-spawn-record.js";
 import type { SessionRunnerInterface } from "./session-runner.js";
 
-function makeAgent(order: string[] = []) {
+function makeAgent(order: string[] = [], agentId = "claude") {
   return {
+    agentId,
     emit: vi.fn((event: string) => { order.push(`emit:${event}`); }),
     kill: vi.fn(() => { order.push("kill"); }),
     removeAllListeners: vi.fn(() => { order.push("removeAllListeners"); }),
@@ -44,6 +47,37 @@ function makeRunner(opts: {
 
 const asRunner = (r: ReturnType<typeof makeRunner>): SessionRunnerInterface =>
   r as unknown as SessionRunnerInterface;
+
+describe("releaseResidentThatEndsWithTurn", () => {
+  it.each(["codex", "opencode2"])("frees the slot of a finished %s process without giving up its post-turn work", (agentId) => {
+    const agent = Object.assign(new EventEmitter(), { agentId, kill: vi.fn() });
+    // The executor settles at `reused`; at `superseded` it also lets go of the lease and the push.
+    const heard: string[] = [];
+    agent.on("reused", () => heard.push("reused"));
+    agent.on("superseded", () => heard.push("superseded"));
+    const runner = makeRunner({ agent: agent as unknown as ReturnType<typeof makeAgent> });
+
+    expect(releaseResidentThatEndsWithTurn(asRunner(runner))).toBe(true);
+
+    expect(heard).toEqual(["reused"]);
+    expect(agent.kill).toHaveBeenCalledOnce();
+    expect(runner.getAgent()).toBeNull();
+    expect(runner.isStreamingActive).toBe(false);
+  });
+
+  it("keeps a Claude process, which waits for the next turn", () => {
+    const runner = makeRunner({});
+    expect(releaseResidentThatEndsWithTurn(asRunner(runner))).toBe(false);
+    expect(runner.getAgent()?.kill).not.toHaveBeenCalled();
+  });
+
+  it("leaves a process started without steering, whose exit still runs its post-turn work", () => {
+    const runner = makeRunner({ agent: makeAgent([], "codex") });
+    runner.isStreamingActive = false;
+    expect(releaseResidentThatEndsWithTurn(asRunner(runner))).toBe(false);
+    expect(runner.getAgent()?.kill).not.toHaveBeenCalled();
+  });
+});
 
 describe("releaseResidentOnSpawnChange", () => {
   it("kills the resident process when the selected model no longer matches the spawn-time one", () => {

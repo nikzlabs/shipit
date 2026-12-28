@@ -112,6 +112,8 @@ export const HARNESSES = [
       supportsSteering: true,
       // Late assistant events after turn/completed belong to the finished turn.
       startsOwnTurns: false,
+      // structural — the adapter stops the app-server at turn/completed.
+      processEndsWithTurn: true,
       supportsCompaction: true,
       supportsGoals: true,
       skillsDirName: ".codex",
@@ -161,6 +163,7 @@ export const HARNESSES = [
       supportsSteering: true,
       // structural — the server lives for one turn.
       startsOwnTurns: false,
+      processEndsWithTurn: true,
       // probed on 2.1.1 — POST /api/session/{id}/compact on the turn's server.
       supportsCompaction: true,
       skillsDirName: ".opencode",

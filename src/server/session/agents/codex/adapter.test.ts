@@ -4,6 +4,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { CodexAdapter, CODEX_SANDBOX_ARGS } from "./adapter.js";
+import { noteThreadExiting, THREAD_EXIT_WAIT_MS, waitForThreadExit } from "./exiting-threads.js";
+import type { ChildProcess } from "node:child_process";
 import type { AgentEvent } from "../agent-process.js";
 import { CODEX_TOOL_NAMES } from "../../../shared/agent-registry.js";
 import { replaceHeldCredentials } from "../../../shared/held-credentials.js";
@@ -30,8 +32,12 @@ class FakeChildProcess extends EventEmitter {
   // Without a PID, killChild treats this as a failed spawn.
   pid: number | undefined = 4242;
 
+  /** Set to keep the process alive after a kill, until the test emits `exit`. */
+  exitsSlowly = false;
+
   kill(_signal?: string): boolean {
     this.killed = true;
+    if (!this.exitsSlowly) queueMicrotask(() => { this.emit("exit", 0, null); });
     return true;
   }
 
@@ -1034,6 +1040,110 @@ describe("CodexAdapter", () => {
     expect((req!.params as any).turnId).toBe("turn-001");
     expect(req!.id).toBeDefined();
     expect(fakeProc.killed).toBe(false);
+  });
+
+  // codex 0.177.4 exits about 2 s after SIGTERM when it has MCP servers, and refuses a
+  // resume in another process until then: "thread <id> already has an active writer".
+  describe("a thread whose previous process is still exiting", () => {
+    let stopResumed = (): void => {};
+    let compactResumed = (): void => {};
+    let resumedLogs: string[] = [];
+    const requested = (proc: FakeChildProcess, method: string) =>
+      proc.getRequests().some((r) => r.method === method);
+
+    async function resume(threadId: string): Promise<FakeChildProcess> {
+      const next = new CodexAdapter(() => false);
+      stopResumed = () => { next.kill(); };
+      compactResumed = () => { next.compact(); };
+      resumedLogs = [];
+      next.on("log", (_source, text) => { resumedLogs.push(text); });
+      next.on("error", () => { /* the test ends it */ });
+      next.run({ prompt: "Blue", sessionId: threadId, cwd: "/workspace" });
+      await respondTo("initialize", { serverInfo: { name: "codex-app-server" } });
+      await vi.waitFor(() => { expect(requested(fakeProc, "initialized")).toBe(true); });
+      await new Promise((r) => setImmediate(r));
+      return fakeProc;
+    }
+
+    it.each([
+      ["its turn completed", () => { fakeProc.sendNotification("turn/completed", { turn: { status: "interrupted" } }); }],
+      ["it was killed", () => { adapter.kill(); }],
+    ])("asks for the thread only after that process exited, when %s", async (_name, end) => {
+      await createAndInit("Ask me");
+      const first = fakeProc;
+      first.exitsSlowly = true;
+      end();
+      expect(first.killed).toBe(true);
+
+      const second = await resume("thread-abc-123");
+      expect(requested(second, "thread/goal/get")).toBe(false);
+      expect(requested(second, "thread/resume")).toBe(false);
+
+      first.emit("exit", 0, null);
+      await respondTo("thread/goal/get", { goal: null });
+      await vi.waitFor(() => { expect(requested(second, "thread/resume")).toBe(true); });
+    });
+
+    it("asks for nothing when it was stopped during the wait", async () => {
+      await createAndInit("Ask me");
+      const first = fakeProc;
+      first.exitsSlowly = true;
+      adapter.kill();
+
+      const second = await resume("thread-abc-123");
+      second.exitsSlowly = true;
+      stopResumed();
+      first.emit("exit", 0, null);
+      await new Promise((r) => setImmediate(r));
+      // A startup that went on would report its refused goal read here.
+      expect(resumedLogs.filter((line) => line.includes("thread/goal/get"))).toEqual([]);
+      second.emit("exit", 0, null);
+    });
+
+    it("keeps a compaction asked for during the wait until the turn has started", async () => {
+      await createAndInit("Ask me");
+      const first = fakeProc;
+      first.exitsSlowly = true;
+      adapter.kill();
+
+      const second = await resume("thread-abc-123");
+      compactResumed();
+      expect(requested(second, "thread/compact/start")).toBe(false);
+
+      first.emit("exit", 0, null);
+      await respondTo("thread/goal/get", { goal: null });
+      await respondTo("thread/resume", { threadId: "thread-abc-123" });
+      await respondTo("turn/start", { turnId: "turn-002" });
+      await vi.waitFor(() => { expect(requested(second, "thread/compact/start")).toBe(true); });
+    });
+
+    it("lets Codex answer when the exit cannot be seen", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const proc = new FakeChildProcess();
+        noteThreadExiting("stuck-thread", proc as unknown as ChildProcess);
+        let settled = false;
+        void (async () => { await waitForThreadExit("stuck-thread"); settled = true; })();
+        await vi.advanceTimersByTimeAsync(THREAD_EXIT_WAIT_MS - 1);
+        expect(settled).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(settled).toBe(true);
+        proc.emit("exit", 0, null);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("does not wait for a process of another thread", async () => {
+      await createAndInit("Ask me");
+      const first = fakeProc;
+      first.exitsSlowly = true;
+      adapter.kill();
+
+      const second = await resume("another-thread");
+      await vi.waitFor(() => { expect(requested(second, "thread/goal/get")).toBe(true); });
+      first.emit("exit", 0, null);
+    });
   });
 
   it("falls back to kill() when turn/interrupt is rejected (older app-server)", async () => {

@@ -176,6 +176,8 @@ export interface AgentCapabilities {
   supportsSteering: boolean;
   /** Absent is false; late output alone is not a new turn. */
   startsOwnTurns?: boolean;
+  /** With steering on, the process still serves one turn: it exits after its result. Absent is false. */
+  processEndsWithTurn?: boolean;
   /**
    * The CLI echoes every prompt back when it reads it (`agent_user_replay`).
    * Absent is false.
