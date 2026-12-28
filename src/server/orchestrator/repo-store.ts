@@ -192,6 +192,7 @@ export class RepoStore {
   private setGrant(column: GrantColumn, granted: boolean, matches: (rowUrl: string) => boolean): number {
     const rows = this.db.prepare("SELECT url FROM repos").all() as Pick<RepoRow, "url">[];
     const matching = rows.filter((r) => matches(r.url));
+    if (matching.length === 0) return 0;
     const update = this.db.prepare(`UPDATE repos SET ${column} = ? WHERE url = ?`);
     this.db.transaction(() => {
       for (const r of matching) update.run(granted ? 1 : 0, r.url);

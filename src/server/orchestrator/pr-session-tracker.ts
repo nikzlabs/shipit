@@ -46,7 +46,8 @@ export class PrSessionTracker {
   }
 
   private knownPrNumbers(sessionIds: string[]): number[] {
-    return sessionIds.flatMap((id) => this.lastKnown.get(id)?.prNumber ?? []);
+    // The status can come from a stored row, whose shape nothing checked.
+    return sessionIds.map((id) => this.lastKnown.get(id)?.prNumber).filter((n) => typeof n === "number");
   }
 
   repoHasTrackedSessions(repoKey: string): boolean {
