@@ -37,8 +37,9 @@ export function GitHubTokenForm({
         // user edited it meanwhile.
         setToken((current) => (current === sent ? "" : current));
       }
-    } catch {
-      setError("Failed to connect. Please try again.");
+    } catch (err) {
+      // `fetch` rejects with a TypeError, whose text says nothing to a user.
+      setError(err instanceof Error && !(err instanceof TypeError) ? err.message : "Failed to connect. Please try again.");
     }
     setLoading(false);
   };

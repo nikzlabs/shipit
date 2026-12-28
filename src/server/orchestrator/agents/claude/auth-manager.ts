@@ -142,11 +142,7 @@ function ensureOnboardingComplete(userConfig: string, configDir: string): void {
   }
 }
 
-export interface ClaudeAuthManagerEvents extends AgentAuthManagerEvents {
-  auth_complete: [];
-}
-
-export class AuthManager extends EventEmitter<ClaudeAuthManagerEvents> implements AgentAuthManager {
+export class AuthManager extends EventEmitter<AgentAuthManagerEvents> implements AgentAuthManager {
   readonly loginId: LoginIntegrationId = "anthropic-oauth";
 
   private proc: IPty | null = null;
@@ -501,7 +497,6 @@ export class AuthManager extends EventEmitter<ClaudeAuthManagerEvents> implement
         this.emitDiagnosticLog("info", "shipit", "Fresh Claude credentials were written.");
         if (!this.activeCredentialDir) this._authenticated = true;
         this.lastPendingDetails = null;
-        this.emit("auth_complete");
         this.emit("complete");
       } else {
         console.log("[auth] Authentication may have failed (no credentials found)");
@@ -598,7 +593,6 @@ export class AuthManager extends EventEmitter<ClaudeAuthManagerEvents> implement
         if (!this.activeCredentialDir) this._authenticated = true;
         this.lastPendingDetails = null;
         this.kill();
-        this.emit("auth_complete");
         this.emit("complete");
         this.clearActiveScope();
       } else if (attempts >= 60) {

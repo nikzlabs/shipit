@@ -1,6 +1,7 @@
 import type { LoginIntegrationId } from "../shared/catalogue/types.js";
 import { REFUSAL_REPROBE_MS, refusalBlockedUntil } from "../shared/types/domain-types/credential-route.js";
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { ANTIGRAVITY_TOKEN_REL } from "../shared/antigravity-home.js";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
@@ -48,6 +49,7 @@ describe("ProviderAccountManager", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     fs.rmSync(root, { recursive: true, force: true });
     delete process.env.ANTHROPIC_API_KEY;
     delete process.env.ANTHROPIC_AUTH_TOKEN;
@@ -647,6 +649,99 @@ describe("ProviderAccountManager", () => {
       mgr.signOutProvider("claude");
 
       expect(claude.getActiveAccountId()).toBeNull();
+    });
+
+    describe("when the store refuses the write", () => {
+      const NOT_SAVED = /could not write its credential store/;
+      const failWrites = () => vi.spyOn(fs, "renameSync").mockImplementation(() => { throw new Error("ENOSPC"); });
+
+      it("creates no account and leaves no folder behind", () => {
+        const { mgr, account } = setup();
+        failWrites();
+        expect(() => mgr.create("anthropic", "Second")).toThrow(NOT_SAVED);
+        expect(mgr.list("anthropic").map((a) => a.id)).toEqual([account.id]);
+        expect(fs.readdirSync(path.dirname(mgr.resolveCredentialRoot("claude", account.id)))).toEqual([account.id]);
+      });
+
+      it.each(["delete", "signOutProvider"] as const)("%s keeps every account with its credentials and its sign-in", (action) => {
+        const { mgr, claude, account } = setup();
+        const second = mgr.create("anthropic", "Second");
+        mgr.startAccountAuth("anthropic", account.id);
+        failWrites();
+        expect(() => { if (action === "delete") mgr.delete("anthropic", account.id); else mgr.signOutProvider("claude"); }).toThrow(NOT_SAVED);
+        expect(mgr.list("anthropic").map((a) => a.id)).toEqual([account.id, second.id]);
+        expect(fs.existsSync(mgr.resolveCredentialRoot("claude", account.id))).toBe(true);
+        expect(claude.getActiveAccountId()).toBe(account.id);
+        expect(claude.signOutCalls).toEqual([]);
+      });
+
+      it("starts no sign-in, and lets a sign-in run on when it could not record the cancel", () => {
+        const { mgr, claude, account } = setup();
+        const failing = failWrites();
+        expect(() => mgr.startAccountAuth("anthropic", account.id)).toThrow(NOT_SAVED);
+        expect(claude.startCalls).toEqual([]);
+        failing.mockRestore();
+        mgr.startAccountAuth("anthropic", account.id);
+        failWrites();
+        expect(() => mgr.cancelAccountAuth("anthropic", account.id)).toThrow(NOT_SAVED);
+        expect(claude.getActiveAccountId()).toBe(account.id);
+      });
+    });
+
+    it("signs out of every account in one write, so that none is left half signed out", () => {
+      const { mgr } = setup();
+      mgr.create("anthropic", "Second");
+      const writes = vi.spyOn(fs, "renameSync");
+      mgr.signOutProvider("claude");
+      expect(writes).toHaveBeenCalledTimes(1);
+      expect(mgr.list("anthropic")).toEqual([]);
+    });
+
+    it("creates no account when its folder cannot be made", () => {
+      const { mgr, account } = setup();
+      vi.spyOn(fs, "mkdirSync").mockImplementation(() => { throw new Error("EACCES"); });
+      expect(() => mgr.create("anthropic", "Second")).toThrow("EACCES");
+      expect(mgr.list("anthropic").map((a) => a.id)).toEqual([account.id]);
+    });
+
+    it("keeps the row of an account whose credentials could not be removed, so that it can be disconnected again", () => {
+      const { mgr, account } = setup();
+      const failing = vi.spyOn(fs, "rmSync").mockImplementation(() => { throw new Error("EBUSY"); });
+      expect(() => mgr.delete("anthropic", account.id)).toThrow("EBUSY");
+      failing.mockRestore();
+      expect(mgr.get("anthropic", account.id)?.label).toBe("Work");
+    });
+
+    it("a cancel without a sign-in does not turn a rejected account back into a ready one", () => {
+      const { mgr, claude, account } = setup();
+      claude.configured = true;
+      mgr.setAccountStatus("anthropic", account.id, "auth_failed");
+      expect(mgr.cancelAccountAuth("anthropic", account.id).status).toBe("auth_failed");
+    });
+
+    it("does not keep saying that a sign-in runs which the refused disconnect has ended", () => {
+      const { mgr, account } = setup();
+      mgr.startAccountAuth("anthropic", account.id);
+      const failing = vi.spyOn(fs, "rmSync").mockImplementation(() => { throw new Error("EBUSY"); });
+      expect(() => mgr.delete("anthropic", account.id)).toThrow("EBUSY");
+      failing.mockRestore();
+      expect(mgr.get("anthropic", account.id)?.status).not.toBe("authenticating");
+    });
+
+    it("removes only the token when it could not save who signed in to Antigravity", () => {
+      const { mgr } = setup();
+      const account = mgr.create("google", "Work");
+      const dir = mgr.resolveCredentialRoot("antigravity", account.id);
+      const token = path.join(dir, ANTIGRAVITY_TOKEN_REL);
+      const conversation = path.join(path.dirname(token), "conversations", "one.json");
+      for (const file of [token, conversation]) {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, "{}");
+      }
+      vi.spyOn(fs, "renameSync").mockImplementation(() => { throw new Error("ENOSPC"); });
+      expect(() => mgr.recordAccountIdentity("google", account.id, { externalId: "new" })).toThrow(/could not write/);
+      expect(fs.existsSync(token)).toBe(false);
+      expect(fs.existsSync(conversation)).toBe(true);
     });
 
     it("scoped-auth methods throw a clear error when no auth managers are wired", () => {

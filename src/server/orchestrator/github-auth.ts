@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import type { CredentialStore } from "./credential-store.js";
 import { getErrorMessage } from "../shared/utils.js";
+import { requireSaved } from "./services/require-saved.js";
 import { setGitIdentity, setGlobalCredentialHelper, clearGlobalCredentialHelper, CONTAINER_CREDENTIAL_HELPER } from "./git-config.js";
 import { GitHubAppTokenMinter, type AppTokenMintResult } from "./github-app-token.js";
 import { GITHUB_READ_TIMEOUT_MS } from "./github-api.js";
@@ -175,12 +176,11 @@ export class GitHubAuthManager extends EventEmitter {
       return false;
     }
 
+    requireSaved(this.credentialStore.transact(() => this.credentialStore.setGithubToken(trimmed)).outcome);
     this._token = trimmed;
     this._username = check.user.username;
     this._avatarUrl = check.user.avatarUrl;
     this.invalidateUserRepoCache();
-
-    this.credentialStore.setGithubToken(trimmed);
 
     try { setGlobalCredentialHelper(trimmed); } catch (err) {
       console.error("[github-auth] Failed to install global credential helper:", err);
@@ -241,12 +241,23 @@ export class GitHubAuthManager extends EventEmitter {
     }
   }
 
+  /** The user's own disconnect: refused when the token would come back at the next start. */
+  logout(): void {
+    requireSaved(this.credentialStore.transact(() => this.credentialStore.clearGithubToken()).outcome);
+    this.forgetToken();
+  }
+
+  /** For a token that GitHub rejected: dropped even when the store cannot be written. */
   clearCredentials(): void {
+    this.credentialStore.clearGithubToken();
+    this.forgetToken();
+  }
+
+  private forgetToken(): void {
     this._token = null;
     this._username = null;
     this._avatarUrl = null;
     this.invalidateUserRepoCache();
-    this.credentialStore.clearGithubToken();
     try { clearGlobalCredentialHelper(); } catch (err) {
       console.error("[github-auth] Failed to clear global credential helper:", err);
     }

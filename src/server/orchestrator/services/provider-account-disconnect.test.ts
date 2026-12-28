@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -12,7 +12,7 @@ import {
   subAgentSpawnHomeDir,
   writeSessionAccountMarker,
 } from "../session-credentials.js";
-import { deleteProviderAccount } from "./settings.js";
+import { deleteProviderAccount, signOutProvider } from "./settings.js";
 import type { SessionRunnerRegistry } from "../session-runner.js";
 
 describe("deleteProviderAccount", () => {
@@ -100,6 +100,7 @@ describe("deleteProviderAccount", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     fs.rmSync(root, { recursive: true, force: true });
   });
 
@@ -115,6 +116,26 @@ describe("deleteProviderAccount", () => {
     expect(fs.existsSync(sessionTokenPath("s1"))).toBe(false);
     expect(fs.existsSync(sessionTokenPath("s2"))).toBe(false);
     expect(readSessionAccountMarker(root, "s1").claude).toBeUndefined();
+  });
+
+  it.each(["disconnect", "sign out of all"])("%s: leaves sessions as they are when the store refuses the write", (action) => {
+    const a = connect("A");
+    seedAccount(a.id, "tok-a");
+    seedSessionCopy("s1", a.id, "tok-a");
+    const settings = path.join(root, "sessions", "s1", ".claude", "settings.json");
+    fs.writeFileSync(settings, "{}");
+    const runner = addRunner("s1", { residentRoute: { kind: "account", id: a.id } });
+    const failing = vi.spyOn(fs, "renameSync").mockImplementation(() => { throw new Error("ENOSPC"); });
+    expect(() => {
+      if (action === "disconnect") disconnect(a.id);
+      else signOutProvider(accounts, sessions, registry(), "claude", { credentialsDir: root });
+    }).toThrow(/could not write its credential store/);
+    failing.mockRestore();
+
+    expect(fs.existsSync(settings)).toBe(true);
+    expect(fs.existsSync(sessionTokenPath("s1"))).toBe(true);
+    expect(runner.killed).toBe(false);
+    expect(accounts.get("anthropic", a.id)?.status).toBe("ready");
   });
 
   it("leaves other accounts' session copies alone", () => {

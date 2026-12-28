@@ -779,16 +779,16 @@ export function signOutProvider(
     );
   }
 
-  retireResidentProcessesOnAccounts(runnerRegistry, provider, signedOut, opts.credentialsDir);
-  revokeRecordedAccountCopies(
-    sessionManager,
-    provider,
-    signedOut,
-    opts.credentialsDir,
-    `signed-out ${provider} accounts`,
-  );
-
-  providerAccountManager.signOutProvider(provider);
+  providerAccountManager.signOutProvider(provider, () => {
+    retireResidentProcessesOnAccounts(runnerRegistry, provider, signedOut, opts.credentialsDir);
+    revokeRecordedAccountCopies(
+      sessionManager,
+      provider,
+      signedOut,
+      opts.credentialsDir,
+      `signed-out ${provider} accounts`,
+    );
+  });
 }
 
 export function deleteProviderAccount(
@@ -818,17 +818,17 @@ export function deleteProviderAccount(
     );
   }
 
-  retireResidentProcessesOnAccounts(runnerRegistry, provider, accountIds, credentialsDir);
-  revokeRecordedAccountCopies(
-    sessionManager,
-    provider,
-    accountIds,
-    credentialsDir,
-    `disconnected ${provider} account ${accountId}`,
-  );
-
   try {
-    providerAccountManager.delete(serviceId, accountId);
+    providerAccountManager.delete(serviceId, accountId, () => {
+      retireResidentProcessesOnAccounts(runnerRegistry, provider, accountIds, credentialsDir);
+      revokeRecordedAccountCopies(
+        sessionManager,
+        provider,
+        accountIds,
+        credentialsDir,
+        `disconnected ${provider} account ${accountId}`,
+      );
+    });
     return { accounts: providerAccountManager.list() };
   } catch (err) {
     throw providerAccountServiceError(err);

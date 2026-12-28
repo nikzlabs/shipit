@@ -440,11 +440,16 @@ export class CredentialStore {
   }
 
   deleteCredentialRoute(routeId: string): void {
-    this.data.credentialRoutes = (this.data.credentialRoutes ?? []).filter((r) => r.id !== routeId);
-    const secrets = { ...(this.data.credentialSecrets ?? {}) };
-    if (routeId in secrets) {
-      const { [routeId]: _removed, ...rest } = secrets;
-      this.data.credentialSecrets = rest;
+    this.deleteCredentialRoutes([routeId]);
+  }
+
+  // One write, so a failed one removes none of them.
+  deleteCredentialRoutes(routeIds: readonly string[]): void {
+    this.data.credentialRoutes = (this.data.credentialRoutes ?? []).filter((r) => !routeIds.includes(r.id));
+    if (this.data.credentialSecrets) {
+      this.data.credentialSecrets = Object.fromEntries(
+        Object.entries(this.data.credentialSecrets).filter(([id]) => !routeIds.includes(id)),
+      );
     }
     this.save();
   }

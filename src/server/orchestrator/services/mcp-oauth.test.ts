@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, beforeEach } from "vitest";
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -551,6 +551,14 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
       disconnectMcpOAuth(store, "notion_oauth");
       expect(store.getMcpOAuthTokens("notion_oauth")).toBeUndefined();
       expect(store.getMcpOAuthClient("notion_oauth")?.clientId).toBe("cid");
+    });
+
+    it("disconnect reports tokens that it could not remove", () => {
+      store.setMcpOAuthTokens("notion_oauth", { accessToken: "x" });
+      const failing = vi.spyOn(fs, "renameSync").mockImplementation(() => { throw new Error("ENOSPC"); });
+      expect(() => disconnectMcpOAuth(store, "notion_oauth")).toThrow(/could not write its credential store/);
+      failing.mockRestore();
+      expect(store.getMcpOAuthTokens("notion_oauth")).toBeDefined();
     });
 
     it("disconnect throws 404 for unknown providers", () => {

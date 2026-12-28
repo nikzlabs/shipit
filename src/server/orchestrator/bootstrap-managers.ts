@@ -1064,7 +1064,9 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
         credentialStore,
       });
     });
-    authManager.on("auth_complete", () => {
+    // After `wireEventHandlers`' own listener, which can refuse the sign-in and remove its credentials:
+    // a refresh before that could copy them into sessions.
+    authManager.on("complete", () => {
       refresher.refreshNow().catch((err: unknown) => {
         console.error("[claude-oauth-refresh] post-auth refresh failed:", err);
       });

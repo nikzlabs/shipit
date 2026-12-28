@@ -8,6 +8,7 @@ import type { AgentOption } from "../../agent-types.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { useUiStore } from "../../stores/ui-store.js";
 import { ServicesPanel } from "./ServicesPanel.js";
+import { abandonAccount } from "./ProviderAccountRows.js";
 import { queryServiceMark } from "../service-mark.testing.js";
 
 const route = (over: Partial<CredentialRoute> & Pick<CredentialRoute, "id" | "serviceId" | "billingMode" | "via">): CredentialRoute => ({
@@ -709,6 +710,33 @@ describe("ServicesPanel", () => {
     await waitFor(() => expect(screen.queryByTestId("service-card-openai:sub")).not.toBeInTheDocument());
   });
 
+  it("says so when the server could not cancel the sign-in, although the dialog is closed", async () => {
+    const created = signInAccount({ id: "acct-openai-1", serviceId: "openai", label: "OpenAI account 1", status: "authenticating" });
+    stubFetch((url, method) => method === "DELETE" || url.endsWith("/cancel")
+      ? { status: 500, body: { error: "nothing was saved" } }
+      : { body: { account: created, accounts: [created] } });
+
+    renderPanel([codexAgent]);
+    await openStep3("openai", "sub");
+    await waitFor(() => expect(fetchCalls.some((c) => c.url === "/api/provider-accounts")).toBe(true));
+    await userEvent.click(within(screen.getByTestId("add-service-dialog")).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(useUiStore.getState().toast?.message).toBe("Could not cancel the sign-in: nothing was saved"));
+  });
+
+  it("keeps the challenge of a sign-in that the server could not end", async () => {
+    const account = signInAccount({ id: "acct-openai-1", serviceId: "openai", label: "OpenAI account 1", status: "authenticating" });
+    stubFetch(() => ({ status: 500, body: { error: "nothing was saved" } }));
+    useSettingsStore.getState().setProviderAccounts([account]);
+    useSettingsStore.getState().setProviderAccountAuth("openai-chatgpt", account.id, { loginId: "openai-chatgpt", accountId: account.id, verificationUri: "https://example.com" });
+    const before = useSettingsStore.getState().providerAccountAuths;
+
+    await abandonAccount("codex", account.id);
+
+    expect(Object.keys(before)).toHaveLength(1);
+    expect(useSettingsStore.getState().providerAccountAuths).toEqual(before);
+  });
+
   it("closing the dialog mid-challenge abandons the attempt too (req 17)", async () => {
 
     const created = signInAccount({ id: "acct-openai-1", serviceId: "openai", label: "OpenAI account 1", status: "authenticating" });
@@ -1390,6 +1418,38 @@ describe("reconnect goes through the one dialog (docs/252 req 19)", () => {
       "provider-account-row-acct_2",
     ]);
     expect(fetchCalls.filter((c) => c.method === "DELETE")).toEqual([]);
+  });
+
+  it.each(["ready", "authenticating"] as const)("starts no sign-in over one that it could not cancel, and says why, also after the dialog closes (row %s)", async (status) => {
+    seedConnected();
+    const accounts = useSettingsStore.getState().providerAccounts;
+    stubFetch((url) => url.endsWith("/cancel") ? { status: 500, body: { error: "nothing was saved" } } : { body: {} });
+    renderPanel([claudeAgent]);
+    await openRowMenu("Work");
+    await userEvent.click(screen.getByTestId("provider-account-connect-acct_1"));
+
+    act(() => {
+      useSettingsStore.getState().setProviderAccounts(accounts.map((a) => (a.id === "acct_1" ? { ...a, status } : a)));
+    });
+
+    await waitFor(() => expect(screen.getByTestId("add-service-dialog")).toHaveTextContent("nothing was saved"));
+    expect(screen.getByTestId("add-service-sign-in")).toHaveTextContent("Try again");
+    expect(fetchCalls.some((c) => c.url.endsWith("/login"))).toBe(false);
+
+    await userEvent.click(within(screen.getByTestId("add-service-dialog")).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(useUiStore.getState().toast?.message).toBe("Could not cancel the sign-in: nothing was saved"));
+  });
+
+  it("says why beside a challenge that is still on screen when it could not cancel that sign-in", async () => {
+    seedConnected();
+    useSettingsStore.getState().setProviderAccountAuth("anthropic-oauth", "acct_1", { loginId: "anthropic-oauth", accountId: "acct_1", verificationUri: "https://example.com" });
+    stubFetch((url) => url.endsWith("/cancel") ? { status: 500, body: { error: "nothing was saved" } } : { body: {} });
+    renderPanel([claudeAgent]);
+    await openRowMenu("Work");
+    await userEvent.click(screen.getByTestId("provider-account-connect-acct_1"));
+
+    await waitFor(() => expect(screen.getByTestId("add-service-dialog")).toHaveTextContent("nothing was saved"));
+    expect(fetchCalls.some((c) => c.url.endsWith("/login"))).toBe(false);
   });
 });
 

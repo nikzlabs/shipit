@@ -1220,29 +1220,28 @@ export function wireEventHandlers(eventDeps: EventWiringDeps): void {
     mgr.on("complete", () => {
       const accountId = mgr.getActiveAccountId() ?? undefined;
       if (accountId) {
-        // Reject duplicates before routing can select the account.
-        const refusal = credentialHarness
-          ? refuseIfAlreadyConnected(credentialHarness, accountId, providerAccountManager)
-          : null;
-        if (refusal) {
+        const reportNotConnected = (reason: "duplicate" | "error", message: string): void => {
           agentRegistry.refreshAuthForLogin(loginId);
-          sseBroadcast("agent_auth_failed", {
-            loginId,
-            accountId,
-            reason: "duplicate",
-            message: refusal,
-          });
+          sseBroadcast("agent_auth_failed", { loginId, accountId, reason, message });
           sseBroadcast("agent_list", seedAndBuildAgentListPayload(agentRegistry, credentialStore, providerAccountManager));
           sseBroadcast("provider_accounts", { accounts: providerAccountManager.list() });
-          return;
-        }
-        // Clear old exhaustion state before the account becomes selectable.
+        };
         try {
+          // Reject duplicates before routing can select the account.
+          const refusal = credentialHarness
+            ? refuseIfAlreadyConnected(credentialHarness, accountId, providerAccountManager)
+            : null;
+          if (refusal) {
+            reportNotConnected("duplicate", refusal);
+            return;
+          }
+          // Clear old exhaustion state before the account becomes selectable.
           providerAccountManager.clearAccountExhaustion(serviceId!, accountId);
           if (credentialHarness) eventDeps.onCredentialReplaced?.(credentialHarness, accountId);
-          providerAccountManager.setAccountStatus(serviceId!, accountId, "ready");
+          providerAccountManager.saveAccountStatus(serviceId!, accountId, "ready");
         } catch (err) {
           console.error(`[auth] failed to mark account ${accountId} ready:`, err);
+          reportNotConnected("error", getErrorMessage(err));
           return;
         }
       } else {
@@ -1258,11 +1257,13 @@ export function wireEventHandlers(eventDeps: EventWiringDeps): void {
     mgr.on("failed", (payload?: AgentAuthFailedPayload) => {
       const accountId = mgr.getActiveAccountId() ?? undefined;
       console.log(`[${loginId}] flow failed:`, payload?.reason ?? "", payload?.message ?? "");
+      let message = payload?.message;
       if (accountId) {
         try {
-          providerAccountManager.setAccountStatus(serviceId!, accountId, "auth_failed");
+          providerAccountManager.saveAccountStatus(serviceId!, accountId, "auth_failed");
         } catch (err) {
           console.error(`[auth] failed to mark account ${accountId} auth_failed:`, err);
+          message = [message, getErrorMessage(err)].filter(Boolean).join(" ");
         }
         sseBroadcast("provider_accounts", { accounts: providerAccountManager.list() });
       }
@@ -1270,7 +1271,7 @@ export function wireEventHandlers(eventDeps: EventWiringDeps): void {
         loginId,
         ...(accountId ? { accountId } : {}),
         ...(payload?.reason ? { reason: payload.reason } : {}),
-        ...(payload?.message ? { message: payload.message } : {}),
+        ...(message ? { message } : {}),
       });
       agentRegistry.refreshAuthForLogin(loginId);
       sseBroadcast("agent_list", seedAndBuildAgentListPayload(agentRegistry, credentialStore, providerAccountManager));

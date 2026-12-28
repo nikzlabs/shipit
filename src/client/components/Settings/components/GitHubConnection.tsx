@@ -10,6 +10,7 @@ import { GithubLogoIcon } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../../../design-tokens.js";
 import { useSettingsStore } from "../../../stores/settings-store.js";
 import { useUiStore } from "../../../stores/ui-store.js";
+import { errorText } from "../../../utils/response-error.js";
 import { usePrStore } from "../../../stores/pr-store.js";
 import { GitHubTokenForm } from "../../GitHubTokenForm.js";
 import { ConnectedServiceCard, ConnectionStatus } from "./ConnectedServiceCard.js";
@@ -46,7 +47,7 @@ export function GitHubConnection({ settingKey }: { settingKey: SettingKey }) {
     setConfirmingLogout(false);
     void useSettingsStore.getState().gitHubLogout()
       .catch((err: unknown) => {
-        useUiStore.getState().setToast({ message: "Failed to disconnect GitHub", variant: "error" });
+        useUiStore.getState().setToast({ message: `Failed to disconnect GitHub: ${errorText(err)}`, variant: "error" });
         console.error("[settings] disconnecting GitHub failed:", err);
       })
       .finally(() => { setDisconnecting(false); });

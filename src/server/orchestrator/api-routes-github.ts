@@ -1625,10 +1625,18 @@ export async function registerGitHubRoutes(
 
   app.post(
     "/api/github/logout",
-    async () => {
-      const result = gitHubLogout(deps.githubAuthManager);
-      deps.sseBroadcast("github_status", result.status);
-      return result;
+    async (_request, reply) => {
+      try {
+        const result = gitHubLogout(deps.githubAuthManager);
+        deps.sseBroadcast("github_status", result.status);
+        return result;
+      } catch (err) {
+        if (err instanceof ServiceError) {
+          reply.code(err.statusCode).send({ error: err.message });
+          return;
+        }
+        reply.code(500).send({ error: `Failed to disconnect GitHub: ${getErrorMessage(err)}` });
+      }
     },
   );
 

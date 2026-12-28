@@ -185,14 +185,14 @@ describe("the GitHub credential row", () => {
   it("says so when the disconnect is refused, and stays connected", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     useSettingsStore.getState().setGithubStatus({ authenticated: true, username: "octocat" });
-    fetchMock.mockResolvedValue({ ok: false, status: 500, json: () => Promise.resolve({}) });
+    fetchMock.mockResolvedValue({ ok: false, status: 500, json: () => Promise.resolve({ error: "nothing was saved" }) });
     render(<GitHubConnection settingKey={KEY} />);
 
     await userEvent.click(screen.getByTestId("settings-disconnect"));
     await userEvent.click(screen.getByTestId("settings-disconnect"));
 
     await waitFor(() =>
-      expect(useUiStore.getState().toast?.message).toBe("Failed to disconnect GitHub"));
+      expect(useUiStore.getState().toast?.message).toBe("Failed to disconnect GitHub: nothing was saved"));
     expect(screen.getByTestId("settings-github-status")).toHaveTextContent("Connected as octocat");
   });
 
