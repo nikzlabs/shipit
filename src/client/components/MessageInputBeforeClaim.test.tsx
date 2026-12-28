@@ -112,24 +112,28 @@ describe("the composer's settings before a session exists", () => {
 });
 
 describe("leaving a role with no session bound", () => {
-  it("clears the saved role, not just the displayed one", async () => {
+  async function pickAnotherModel() {
     const user = userEvent.setup();
-    saveRoleName("deep dive");
-    renderComposer({ disabled: true });
-    expect(screen.getByTestId("role-selector-trigger")).toHaveTextContent("deep dive");
-
     await user.click(screen.getByTestId("role-selector-trigger"));
     await user.click(await screen.findByTestId("role-adjust-parameters"));
     await user.click(screen.getByTestId("model-trigger"));
     await user.click(await screen.findByTestId("model-option-claude-opus-5"));
+  }
+
+  it("clears the saved role, not just the displayed one", async () => {
+    saveRoleName("deep dive");
+    renderComposer({ disabled: true });
+    expect(screen.getByTestId("role-selector-trigger")).toHaveTextContent("deep dive");
+
+    await pickAnotherModel();
 
     expect(getSavedRoleName()).toBeUndefined();
   });
 
-  it("leaves a BOUND session's saved role to the server's answer", () => {
-
+  it("leaves a BOUND session's saved role to the server's answer", async () => {
     saveRoleName("deep dive");
     renderComposer({ disabled: false, sessionId: SESSION_ID });
+    await pickAnotherModel();
     expect(getSavedRoleName()).toBe("deep dive");
   });
 });

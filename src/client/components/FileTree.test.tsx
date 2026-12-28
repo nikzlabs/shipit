@@ -72,10 +72,12 @@ describe("FileTree", () => {
   });
 
   it("renders SVG icons for files and directories", () => {
-    const { container } = render(<FileTree tree={sampleTree} onRefresh={() => {}} />);
+    render(<FileTree tree={sampleTree} onRefresh={() => {}} />);
     fireEvent.click(screen.getByText("src"));
-    const svgs = container.querySelectorAll("svg");
-    expect(svgs.length).toBeGreaterThanOrEqual(5);
+    // A directory has a caret and a folder icon.
+    for (const [name, icons] of [["src", 2], ["components", 2], ["index.ts", 1], ["package.json", 1]] as const) {
+      expect(screen.getByText(name).closest("button")!.querySelectorAll("svg"), name).toHaveLength(icons);
+    }
   });
 
   it("renders a single file correctly", () => {

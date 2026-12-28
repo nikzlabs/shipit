@@ -80,7 +80,7 @@ describe("Settings", () => {
     const onClose = vi.fn();
     render(<Settings {...defaultProps} onClose={onClose} />);
 
-    await userEvent.keyboard("{Escape}");
+    await userEvent.click(screen.getByRole("dialog").previousElementSibling!);
     expect(onClose).toHaveBeenCalled();
   });
 

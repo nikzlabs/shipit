@@ -59,7 +59,7 @@ describe("ContextDial", () => {
         turnUsage={[makeTurn(250_000)]}
       />,
     );
-    expect(screen.getByTestId("context-dial").getAttribute("data-level")).toBe("red");
+    expect(screen.getByTestId("context-dial")).toHaveAttribute("aria-label", expect.stringContaining("100%"));
   });
 
   it("opens the popover when clicked and shows the per-turn breakdown", () => {

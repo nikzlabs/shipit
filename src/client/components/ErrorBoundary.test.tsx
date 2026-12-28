@@ -37,6 +37,7 @@ describe("ErrorBoundary", () => {
       </ErrorBoundary>
     );
     expect(screen.getByText("Something went wrong")).toBeInTheDocument();
+    expect(screen.getByText("An unexpected error occurred while rendering the application.")).toBeInTheDocument();
     expect(screen.getByText("render crash")).toBeInTheDocument();
   });
 
@@ -56,24 +57,17 @@ describe("ErrorBoundary", () => {
     expect(reloadMock).toHaveBeenCalled();
   });
 
-  it("attempts recovery when Try to Recover is clicked", () => {
+  it("renders the children again when Try to Recover is clicked", () => {
+    let broken = true;
+    const Child = () => (broken ? <ThrowingChild message="boom" /> : <GoodChild />);
     render(
       <ErrorBoundary>
-        <ThrowingChild message="boom" />
+        <Child />
       </ErrorBoundary>
     );
+    broken = false;
     fireEvent.click(screen.getByText("Try to Recover"));
-    expect(screen.getByText("Something went wrong")).toBeInTheDocument();
-  });
-
-  it("shows descriptive subheading text", () => {
-    render(
-      <ErrorBoundary>
-        <ThrowingChild message="test error" />
-      </ErrorBoundary>
-    );
-    expect(
-      screen.getByText("An unexpected error occurred while rendering the application.")
-    ).toBeInTheDocument();
+    expect(screen.getByText("All good")).toBeInTheDocument();
+    expect(screen.queryByText("Something went wrong")).not.toBeInTheDocument();
   });
 });

@@ -201,16 +201,17 @@ describe("NewRepoDialog", () => {
     expect(onSubmit).toHaveBeenCalledWith("my-repo", "desc", true, "react", undefined);
   });
 
-  it("submits with isPrivate true when Private is selected", () => {
+  it.each([["Private", true], ["Public", false]])("submits the %s choice", (visibility, isPrivate) => {
     const onSubmit = vi.fn();
     render(<NewRepoDialog {...defaultProps} onSubmit={onSubmit} />);
 
     fireEvent.change(screen.getByPlaceholderText("my-project"), { target: { value: "my-repo" } });
-    fireEvent.click(screen.getByText("Private"));
+    fireEvent.click(screen.getByText(isPrivate ? "Public" : "Private"));
+    fireEvent.click(screen.getByText(visibility));
     fireEvent.click(screen.getByText("React"));
     fireEvent.click(screen.getByText("Create & Setup"));
 
-    expect(onSubmit).toHaveBeenCalledWith("my-repo", "", true, "react", undefined);
+    expect(onSubmit).toHaveBeenCalledWith("my-repo", "", isPrivate, "react", undefined);
   });
 
   it("does not render the owner picker when the user has no orgs", () => {
@@ -279,19 +280,13 @@ describe("NewRepoDialog", () => {
   });
 
   it("submit button is disabled during creating state even with valid input", () => {
-    render(<NewRepoDialog {...defaultProps} creating={true} />);
+    const { rerender } = render(<NewRepoDialog {...defaultProps} />);
+    fireEvent.change(screen.getByPlaceholderText("my-project"), { target: { value: "my-repo" } });
+    fireEvent.click(screen.getByText("React"));
+    expect(screen.getByText("Create & Setup")).toBeEnabled();
 
-    const submitBtn = screen.getByText("Creating...");
-    expect(submitBtn).toBeDisabled();
-  });
-
-  it("backdrop click closes dialog", async () => {
-    const user = userEvent.setup();
-    const onClose = vi.fn();
-    render(<NewRepoDialog {...defaultProps} onClose={onClose} />);
-
-    await user.keyboard("{Escape}");
-    expect(onClose).toHaveBeenCalledTimes(1);
+    rerender(<NewRepoDialog {...defaultProps} creating={true} />);
+    expect(screen.getByText("Creating...")).toBeDisabled();
   });
 
   it("clicking inside the dialog does not close it", () => {

@@ -33,7 +33,7 @@ describe("useQuickCaptureHotkey", () => {
     document.body.appendChild(textarea);
     textarea.focus();
 
-    window.dispatchEvent(new KeyboardEvent("keydown", {
+    textarea.dispatchEvent(new KeyboardEvent("keydown", {
       key: "n",
       ctrlKey: true,
       altKey: true,

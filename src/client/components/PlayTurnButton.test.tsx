@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import type { VoicePlaybackApi } from "../voice/use-voice-playback.js";
 import type { PlaybackState } from "../voice/playback-store.js";
 
@@ -84,6 +84,7 @@ describe("PlayTurnButton", () => {
     render(<PlayTurnButton turnId="t1" text="hello" />);
 
     const btn = screen.getByRole("button", { name: "Play" });
+    expect(within(btn).getByTestId("spinner")).toBeInTheDocument();
     fireEvent.click(btn);
     expect(playbackApi.play).not.toHaveBeenCalled();
   });

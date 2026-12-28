@@ -264,10 +264,16 @@ describe("RenderedFrame — fragment scrolling", () => {
 
     it("measures the BODY box, never documentElement.scrollHeight", () => {
       const html = srcDoc({ kind: "html", content, reportHeight: true });
-      expect(html).toContain("content_height");
-      expect(html).toContain("document.body");
-      expect(html).toContain("getBoundingClientRect");
-      expect(html).not.toContain("document.documentElement.scrollHeight)");
+      const js = /<script>((?:(?!<\/script>).)*content_height(?:(?!<\/script>).)*)<\/script>/.exec(html)![1];
+      const doc = document.implementation.createHTMLDocument("artifact");
+      Object.defineProperty(doc.documentElement, "scrollHeight", { value: 900 });
+      doc.body.getBoundingClientRect = () => new DOMRect(0, 0, 0, 120.4);
+      const margins = () => ({ marginTop: "8px", marginBottom: "8px" });
+      const posted: unknown[] = [];
+      // eslint-disable-next-line @typescript-eslint/no-implied-eval -- runs the very script shipped into the frame, against a document this test owns
+      const run = new Function("document", "parent", "window", "getComputedStyle", js) as (...args: unknown[]) => void;
+      run(doc, { postMessage: (message: unknown) => posted.push(message) }, new EventTarget(), margins);
+      expect(posted).toEqual([{ source: "shipit-preview", type: "content_height", height: 137 }]);
     });
 
     it("drops the viewport-height SVG host, which would echo the frame back", () => {

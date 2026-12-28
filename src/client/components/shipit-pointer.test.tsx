@@ -43,8 +43,12 @@ describe("agent-authored pointers — rendering", () => {
         shipitLinks
       />,
     );
-    expect(screen.getByRole("button", { name: "REQ-7" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Open it" })).toBeTruthy();
+    // A plain pointer is an `<a>`. Only the button form is padded as a block of its own.
+    const badge = screen.getByRole("button", { name: "REQ-7" });
+    const button = screen.getByRole("button", { name: "Open it" });
+    expect([badge.tagName, button.tagName]).toEqual(["SPAN", "SPAN"]);
+    expect(badge).not.toHaveClass("py-1.5");
+    expect(button).toHaveClass("py-1.5");
   });
 
   it("keeps a pointer clickable when it cannot be opened, and says why (req 10)", async () => {

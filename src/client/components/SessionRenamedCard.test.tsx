@@ -17,11 +17,6 @@ describe("SessionRenamedCard", () => {
     expect(screen.getByTestId("session-renamed-card")).toBeTruthy();
     expect(screen.getByText("Fix the flaky test")).toBeTruthy();
     expect(screen.getByText("Harden the CI pipeline")).toBeTruthy();
-  });
-
-  it("tells the user their own rename is final", () => {
-    render(<SessionRenamedCard card={CARD} />);
-
     expect(screen.getByText(/never changed again/i)).toBeTruthy();
   });
 

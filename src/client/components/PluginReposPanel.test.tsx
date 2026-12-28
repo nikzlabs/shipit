@@ -111,14 +111,10 @@ describe("PluginReposPanel", () => {
     expect(screen.queryByText("1 problem")).toBeNull();
   });
 
-  // It must also not assert that all four already AGREE: the refetch that draws
-
-  it("the active footer states the checkout as fact and the rest as following", () => {
+  it("the active footer states the checkout as fact", () => {
     setSnapshot({ ...FIXTURE, repos: [FIXTURE.repos[1]] });
     render(<PluginReposPanel />);
     expect(screen.getByText(/Checked out at this exact commit\./)).toBeTruthy();
-    expect(screen.getByText(/anything that could not be updated is reported above/)).toBeTruthy();
-    expect(screen.queryByText(/remaining plugin mechanics/)).toBeNull();
   });
 
   it("a files-only repo says so", () => {

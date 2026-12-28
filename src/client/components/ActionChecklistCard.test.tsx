@@ -47,7 +47,7 @@ describe("ActionChecklistCard — single action", () => {
 });
 
 describe("ActionChecklistCard — multi action", () => {
-  it("pre-ticks defaultChecked actions and disables Submit only when nothing is selected", () => {
+  it("disables Submit but not Add comment when nothing is selected", () => {
     render(<ActionChecklistCard card={card({ actions: card().actions.map((a) => ({ ...a, defaultChecked: false })) })} />);
     expect(screen.getByRole("button", { name: /Submit/ })).toBeDisabled();
     expect(screen.getByRole("button", { name: /Add comment/ })).toBeEnabled();

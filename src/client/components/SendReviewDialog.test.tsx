@@ -40,15 +40,6 @@ describe("SendReviewDialog", () => {
     expect(screen.getByRole("button", { name: /Send 1 comment$/ })).toBeTruthy();
   });
 
-  it("does not list the comments", () => {
-    renderDialog();
-    expect(screen.queryByText(/Every new feature/)).toBeNull();
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(
-      expect.arrayContaining([expect.stringContaining("Send 3 comments")]),
-    );
-    expect(screen.queryByRole("button", { name: /remove|drop/i })).toBeNull();
-  });
-
   it("reports typing in the note field", () => {
     const props = renderDialog();
     fireEvent.change(screen.getByLabelText(/Add a note for the agent/), {

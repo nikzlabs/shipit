@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, cleanup, waitFor } from "@testing-library/react";
+import { act, render, screen, cleanup, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SessionSshHostGrants } from "./SessionSshHostGrants.js";
 import type { SessionSshHostsView, SshHostPublic } from "../../server/shared/types.js";
@@ -37,6 +37,12 @@ function stubFetch(view: unknown, onPut?: (granted: string[]) => void) {
   });
   vi.stubGlobal("fetch", fetchMock);
   return { puts, fetchMock };
+}
+
+/** Waits until the answer to the first read has reached the component. */
+async function settleRead(fetchMock: ReturnType<typeof stubFetch>["fetchMock"]) {
+  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 }
 
 afterEach(() => {
@@ -77,31 +83,36 @@ describe("SessionSshHostGrants (docs/305 req 6)", () => {
 
   it("reverts the toggle when the write fails", async () => {
     const view = { sessionId: "s1", hosts: [host("a", "prod")], granted: [] };
+    let refuse!: (res: Response) => void;
     vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) =>
       init?.method === "PUT"
-        ? ({ ok: false, status: 500, json: async () => ({}) } as Response)
+        ? new Promise<Response>((resolve) => { refuse = resolve; })
         : ({ ok: true, status: 200, json: async () => view } as Response)));
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     render(<SessionSshHostGrants sessionId="s1" open />);
     await waitFor(() => expect(screen.getByTestId("session-ssh-hosts")).toBeTruthy());
 
     await userEvent.click(screen.getByRole("checkbox", { name: "prod" }));
+    expect(screen.getByRole("checkbox", { name: "prod" }).getAttribute("aria-checked")).toBe("true");
+    refuse({ ok: false, status: 500, json: async () => ({}) } as Response);
     await waitFor(() =>
       expect(screen.getByRole("checkbox", { name: "prod" }).getAttribute("aria-checked")).toBe("false"));
   });
 
   it("renders nothing when the registry is empty, rather than an empty heading", async () => {
-    stubFetch({ sessionId: "s1", hosts: [], granted: [] });
+    const { fetchMock } = stubFetch({ sessionId: "s1", hosts: [], granted: [] });
     render(<SessionSshHostGrants sessionId="s1" open />);
-    await waitFor(() => expect(screen.queryByTestId("session-ssh-hosts")).toBeNull());
+    await settleRead(fetchMock);
+    expect(screen.queryByTestId("session-ssh-hosts")).toBeNull();
   });
 
   // It shares a dialog with two other sections; a throw here would take all of
   // them down with it.
   it("renders nothing, and does not throw, on a response of the wrong shape", async () => {
-    stubFetch({ unexpected: true });
+    const { fetchMock } = stubFetch({ unexpected: true });
     render(<SessionSshHostGrants sessionId="s1" open />);
-    await waitFor(() => expect(screen.queryByTestId("session-ssh-hosts")).toBeNull());
+    await settleRead(fetchMock);
+    expect(screen.queryByTestId("session-ssh-hosts")).toBeNull();
   });
 
   it("says so when the grants cannot be read", async () => {

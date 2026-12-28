@@ -274,7 +274,7 @@ describe("SubagentLines — Agent-tool dialog (req 9)", () => {
     expect(within(openLine("Count words")).getByTestId("subagent-final-report")).toHaveTextContent("backgrounded Task");
   });
 
-  it("fetches the rest of a clamped report, and says so when it cannot (docs/109 req 8)", async () => {
+  it("fetches the rest of a clamped report (docs/109 req 8)", async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ content: "Head.\nThe tail the transcript never carried." }) });
     vi.stubGlobal("fetch", fetchMock);
     show([launch(task(), [{ toolUseId: TASK_ID, content: "Head.", truncated: true, totalLines: 41 }])]);
@@ -348,6 +348,12 @@ describe("SubagentLines — shipit agent run dialog (req 9)", () => {
 
     await waitFor(() => expect(within(dialog).getByTestId("sub-agent-consult-output")).toHaveTextContent("The whole review."));
     expect(fetchMock.mock.calls[0]![0]).toBe("/api/sessions/session-1/sub-agent-consults/sac-1");
+    cleanup();
+    fetchMock.mockClear();
+
+    show([{ role: "assistant", text: "", subAgentConsult: card({ outputMarkdown: "Whole." }) }]);
+    expect(within(openLine("Codex")).getByTestId("sub-agent-consult-output")).toHaveTextContent("Whole.");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("surfaces a failed fetch rather than a silently truncated review", async () => {

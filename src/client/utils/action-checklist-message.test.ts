@@ -126,8 +126,8 @@ describe("formatOfferedActionsMessage", () => {
   });
 
   it("keeps a step with no note as the bare line it was", () => {
-    expect(formatOfferedActionsMessage([], [{ text: "Add the key.", done: true }])).toContain(
-      "I have done this manual step:\n- Add the key.",
+    expect(formatOfferedActionsMessage([], [{ text: "Add the key.", done: true }])).toBe(
+      "[Action card → Submit] I have done this manual step:\n- Add the key.",
     );
   });
 

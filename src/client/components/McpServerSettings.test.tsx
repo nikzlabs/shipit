@@ -227,9 +227,7 @@ describe("McpServerSettings (docs/088)", () => {
     await openEditor("linear");
     expect(screen.getByText('Edit "linear"')).toBeInTheDocument();
 
-    expect((screen.getByDisplayValue("LINEAR_API_KEY") as HTMLInputElement).value).toBe(
-      "LINEAR_API_KEY",
-    );
+    expect(screen.getByDisplayValue("LINEAR_API_KEY")).toBeInTheDocument();
     const valueInputs = screen.getAllByPlaceholderText("(unchanged)");
     expect(valueInputs).toHaveLength(1);
     expect((valueInputs[0] as HTMLInputElement).value).toBe("");

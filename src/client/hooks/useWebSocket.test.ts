@@ -189,7 +189,7 @@ describe("useWebSocket", () => {
     const { result } = renderHook(() => useWebSocket("ws://test"));
     act(() => latestWs().simulateOpen());
     act(() => latestWs().simulateMessage({ hello: "world" }));
-    expect(result.current.lastMessage).not.toBeNull();
+    expect(JSON.parse(result.current.lastMessage!.data)).toEqual({ hello: "world" });
   });
 
   it("drainMessages returns all queued messages and clears the queue", () => {
@@ -300,14 +300,11 @@ describe("useWebSocket", () => {
     act(() => latestWs().simulateOpen());
 
     for (let i = 0; i < 10; i++) {
+      const count = FakeWebSocket.instances.length;
       act(() => latestWs().simulateClose());
       void act(() => vi.advanceTimersByTime(30_000));
+      expect(FakeWebSocket.instances.length).toBe(count + 1);
     }
-
-    act(() => latestWs().simulateClose());
-    const count = FakeWebSocket.instances.length;
-    void act(() => vi.advanceTimersByTime(30_000));
-    expect(FakeWebSocket.instances.length).toBe(count + 1);
   });
 
   it("reconnect() resets attempt counter", () => {

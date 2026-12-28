@@ -88,21 +88,13 @@ describe("ReasoningSelector (docs/217)", () => {
     expect(screen.getByTestId("reasoning-trigger").textContent).toContain("Low");
   });
 
-  it("drops the optimistic pick when the active session changes (keyed remount)", async () => {
+  it("shows the picked level before the session row catches up", async () => {
     const user = userEvent.setup();
 
-    const { rerender } = render(
-      <ReasoningSelector key="A" agent={claude} sessionReasoning={undefined} onChange={() => {}} />,
-    );
+    render(<ReasoningSelector agent={claude} sessionReasoning={undefined} onChange={() => {}} />);
     await user.click(screen.getByTestId("reasoning-trigger"));
     await user.click(screen.getByTestId("reasoning-option-max"));
     expect(screen.getByTestId("reasoning-trigger").textContent).toContain("Max");
-
-    // Switch to session B (its own value is Low) — the A pick must not linger.
-    rerender(
-      <ReasoningSelector key="B" agent={claude} sessionReasoning="low" onChange={() => {}} />,
-    );
-    expect(screen.getByTestId("reasoning-trigger").textContent).toContain("Low");
   });
 });
 

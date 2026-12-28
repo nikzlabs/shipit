@@ -16,9 +16,10 @@ describe("FileAttachmentChips", () => {
       { path: "src/utils/format.ts" },
       { path: "package.json" },
     ];
-    render(<FileAttachmentChips files={files} onRemove={() => {}} />);
+    const { container } = render(<FileAttachmentChips files={files} onRemove={() => {}} />);
     const chips = screen.getAllByTestId("file-chip-name");
     expect(chips).toHaveLength(2);
+    expect(container.querySelectorAll("svg")).toHaveLength(2);
     expect(chips[0]).toHaveTextContent("src/utils/format.ts");
     expect(chips[1]).toHaveTextContent("package.json");
   });
@@ -59,14 +60,6 @@ describe("FileAttachmentChips", () => {
     ];
     render(<FileAttachmentChips files={files} onRemove={() => {}} />);
     const chip = screen.getByTestId("file-chip-name");
-    expect(chip.textContent.startsWith("...")).toBe(true);
-  });
-
-  it("renders the file icon SVG", () => {
-    const files: FileChipItem[] = [
-      { path: "test.ts" },
-    ];
-    const { container } = render(<FileAttachmentChips files={files} onRemove={() => {}} />);
-    expect(container.querySelector("svg")).toBeTruthy();
+    expect(chip).toHaveTextContent("...ly/nested/directory/structure/file.ts");
   });
 });

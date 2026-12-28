@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { ReleaseLifecycleCard } from "./ReleaseLifecycleCard.js";
 import { useFileStore } from "../stores/file-store.js";
 import { useSessionStore } from "../stores/session-store.js";
@@ -110,7 +111,8 @@ describe("ReleaseLifecycleCard — collapsed", () => {
     expect(screen.queryByRole("button", { name: /Confirm & publish/ })).not.toBeInTheDocument();
   });
 
-  it("collapses to a released row with the published-release link", () => {
+  it("collapses to a released row with the published-release link", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
     render(
       <ReleaseLifecycleCard
         card={card({
@@ -128,6 +130,11 @@ describe("ReleaseLifecycleCard — collapsed", () => {
     );
     expect(screen.getByText("Released")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Confirm & publish/ })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByLabelText("Release actions"));
+    await userEvent.click(screen.getByText("View release on GitHub"));
+    expect(open).toHaveBeenCalledExactlyOnceWith("https://github.com/o/r/releases/tag/v0.3.0", "_blank", "noopener,noreferrer");
+    open.mockRestore();
   });
 
   it("shows the error message on a failed release", () => {

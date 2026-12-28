@@ -55,7 +55,7 @@ describe("handleAgentInterfaceRequest", () => {
     expect(postMessage).not.toHaveBeenCalled();
   });
 
-  it("returns a sanitized correlated failure", async () => {
+  it("replies with the dispatch error message for the same request", async () => {
     const { iframe, event, postMessage } = setup();
     const dispatch = vi.fn().mockRejectedValue(new Error("Trust this repository"));
     await handleAgentInterfaceRequest({
@@ -66,6 +66,7 @@ describe("handleAgentInterfaceRequest", () => {
       dispatch,
     });
     expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      requestId: "request-1",
       ok: false,
       error: "Trust this repository",
     }), "https://preview.example");

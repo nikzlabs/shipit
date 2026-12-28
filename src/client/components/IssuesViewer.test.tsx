@@ -137,16 +137,15 @@ describe("IssuesViewer", () => {
     expect(screen.getByRole("button", { name: "Linear" })).toBeInTheDocument();
   });
 
-  it("renders the priority-sorted issue list passed in", () => {
+  it("renders the issues in the order of the sections passed in", () => {
     const props = defaultProps({
       issues: [
-        makeIssue({ id: "i1", identifier: "SHI-1", title: "Urgent thing" }),
         makeIssue({ id: "i2", identifier: "SHI-2", title: "Low thing", priority: { level: "low", sortOrder: 3, label: "Low" } }),
+        makeIssue({ id: "i1", identifier: "SHI-1", title: "Urgent thing" }),
       ],
     });
     render(<IssuesViewer {...props} />);
-    expect(screen.getByText("Urgent thing")).toBeInTheDocument();
-    expect(screen.getByText("Low thing")).toBeInTheDocument();
+    expect(screen.getAllByText(/thing$/).map((el) => el.textContent)).toEqual(["Urgent thing", "Low thing"]);
     expect(screen.getByText("SHI-1")).toBeInTheDocument();
     expect(screen.getByText("Urgent")).toBeInTheDocument();
   });
@@ -384,12 +383,12 @@ describe("IssuesViewer", () => {
     expect(screen.queryByText(/No open issues/i)).not.toBeInTheDocument();
   });
 
-  it("renders the filter bar with the three facets once issues are loaded", () => {
-    const props = defaultProps({ issues: [makeIssue()] });
+  it("renders the filter bar with its facets once issues are loaded", () => {
+    const props = defaultProps({ issues: [makeIssue({ labels: [{ name: "bug" }] })] });
     render(<IssuesViewer {...props} />);
-    expect(screen.getAllByText("Priority").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Status").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Assignee").length).toBeGreaterThan(0);
+    for (const facet of ["Priority", "Status", "Assignee", "Labels"]) {
+      expect(screen.getAllByRole("button", { name: facet }), facet).not.toHaveLength(0);
+    }
     expect(screen.getAllByPlaceholderText("Search issues…").length).toBeGreaterThan(0);
   });
 

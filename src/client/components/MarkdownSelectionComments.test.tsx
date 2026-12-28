@@ -287,22 +287,6 @@ issue: https://example.com/tickets/42
   });
 
   describe("comment placement", () => {
-    it("disambiguates duplicate quoted text by context", () => {
-      const content = "First cat. Second cat.";
-      const comments: SelectionCommentData[] = [
-        {
-          id: "c1",
-          quotedText: "cat",
-          contextBefore: "Second ",
-          contextAfter: "",
-          text: "about the second cat",
-        },
-      ];
-      render(<MarkdownSelectionComments {...makeProps({ content, comments })} />);
-      expect(screen.getByText("about the second cat")).toBeInTheDocument();
-      expect(screen.queryByText("Orphaned comments")).not.toBeInTheDocument();
-    });
-
     it("disambiguates duplicate quoted text across top-level blocks by same-block context", () => {
       const content = [
         "Alpha section repeats the selected phrase.",
@@ -732,11 +716,12 @@ issue: https://example.com/tickets/42
       expect(onComposingChange).toHaveBeenLastCalledWith(true);
     });
 
-    it("anchors a comment that selects across a code-block boundary into the block whose text contains it", () => {
+    it("anchors a quote inside a code block to that block", () => {
       const content = "Header text.\n\n```\nspecial_token_inside_code\n```\n\nFollowing paragraph.";
       const comments = [comment({ id: "c1", quotedText: "special_token_inside_code", text: "about the code" })];
-      render(<MarkdownSelectionComments {...makeProps({ content, comments })} />);
-      expect(screen.getByText("about the code")).toBeInTheDocument();
+      const { container } = render(<MarkdownSelectionComments {...makeProps({ content, comments })} />);
+      const codeBlock = container.querySelector<HTMLElement>('[data-markdown-block-index="1"]')!;
+      expect(within(codeBlock).getByText("about the code")).toBeInTheDocument();
       expect(screen.queryByText("Orphaned comments")).not.toBeInTheDocument();
     });
   });

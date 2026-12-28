@@ -120,9 +120,10 @@ describe("MobileTabBar", () => {
     expect(screen.getByLabelText("Mobile navigation")).toBeInTheDocument();
   });
 
-  it("renders SVG icons inside buttons", () => {
-    const { container } = renderMobileTabBar();
-    const svgs = container.querySelectorAll("svg");
-    expect(svgs.length).toBe(7);
+  it("gives every button an icon", () => {
+    renderMobileTabBar();
+    for (const button of screen.getAllByRole("button")) {
+      expect(button.querySelector("svg"), button.textContent).not.toBeNull();
+    }
   });
 });

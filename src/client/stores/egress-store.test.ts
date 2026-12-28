@@ -41,6 +41,18 @@ function stubFetch(initial: { entries: EgressAllowlistEntry[]; globalEnabled?: b
   return { calls };
 }
 
+/** Holds every write until the returned function is called. */
+function holdWrites(): () => void {
+  const answer = globalThis.fetch;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (init?.method) await gate;
+    return answer(url, init);
+  });
+  return release;
+}
+
 const builtin = (host: string): EgressAllowlistEntry => ({ host, source: "builtin", removable: false });
 const user = (host: string): EgressAllowlistEntry => ({ host, source: "user-global", removable: true });
 
@@ -64,8 +76,12 @@ describe("egress-store", () => {
   it("addHost() optimistically shows the host then reconciles", async () => {
     const { calls } = stubFetch({ entries: [] });
     await useEgressStore.getState().load();
-    await useEgressStore.getState().addHost("api.example.com");
-    expect(useEgressStore.getState().entries.map((e) => e.host)).toContain("api.example.com");
+    const release = holdWrites();
+    const adding = useEgressStore.getState().addHost("api.example.com");
+    expect(useEgressStore.getState().entries.map((e) => e.host)).toEqual(["api.example.com"]);
+    release();
+    await adding;
+    expect(useEgressStore.getState().entries.map((e) => e.host)).toEqual(["api.example.com"]);
     const post = calls.find((c) => c.method === "POST");
     expect(post?.body).toEqual({ host: "api.example.com", scope: "global" });
   });
@@ -80,8 +96,12 @@ describe("egress-store", () => {
   it("removeHost() optimistically removes and DELETEs at the right scope", async () => {
     const { calls } = stubFetch({ entries: [user("a.com")] });
     await useEgressStore.getState().load();
-    await useEgressStore.getState().removeHost("a.com");
-    expect(useEgressStore.getState().entries.some((e) => e.host === "a.com")).toBe(false);
+    const release = holdWrites();
+    const removing = useEgressStore.getState().removeHost("a.com");
+    expect(useEgressStore.getState().entries).toEqual([]);
+    release();
+    await removing;
+    expect(useEgressStore.getState().entries).toEqual([]);
     expect(calls.find((c) => c.method === "DELETE")?.body).toEqual({ host: "a.com", scope: "global" });
   });
 

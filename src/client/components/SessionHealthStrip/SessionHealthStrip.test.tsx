@@ -263,12 +263,14 @@ describe("SessionHealthStrip", () => {
       const restartButton = screen.getByRole("button", { name: "Restart agent container" });
       fireEvent.click(restartButton);
 
-      await waitFor(() => {
-        const rs = useSessionStore.getState().rescueState;
-        expect(rs).not.toBeNull();
-        expect(rs?.startedAt).toBeTypeOf("number");
-        expect(rs!.startedAt!).toBeGreaterThan(0);
-      });
+      await waitFor(() => expect(useSessionStore.getState().rescueState).toMatchObject({
+        phase: "restarting_agent",
+        startedAt: expect.any(Number),
+      }));
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/sessions/sess-1/agent/container/restart",
+        expect.objectContaining({ method: "POST" }),
+      );
     });
   });
 

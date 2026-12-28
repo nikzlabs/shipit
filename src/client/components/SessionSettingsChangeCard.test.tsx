@@ -23,10 +23,8 @@ describe("SessionSettingsChangeCard (docs/279)", () => {
       ],
     })} />);
     expect(screen.getByText("Sandbox capabilities changed")).toBeInTheDocument();
-    expect(screen.getByText("GitHub access")).toBeInTheDocument();
-    expect(screen.getByText("Network access")).toBeInTheDocument();
-    expect(screen.getAllByText("on")).not.toHaveLength(0);
-    expect(screen.getAllByText("off")).not.toHaveLength(0);
+    expect(screen.getByText("GitHub access").closest("li")).toHaveTextContent("GitHub accessoff→on");
+    expect(screen.getByText("Network access").closest("li")).toHaveTextContent("Network accesson→off");
   });
 
   it("titles a regular session's network-mode change differently", () => {
