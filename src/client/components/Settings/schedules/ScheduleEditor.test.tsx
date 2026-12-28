@@ -195,6 +195,20 @@ describe("ScheduleEditor — editing one parameter", () => {
     expect(await savedParams()).toEqual({ ...params, permissionMode: "plan" });
   });
 
+  it("shows an SSH destination's port only when it is not 22", async () => {
+    const answer = globalThis.fetch as unknown as (url: string, init?: RequestInit) => Promise<Response>;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => url === "/api/ssh-hosts"
+      ? Promise.resolve(Response.json({ hosts: [
+          { id: "host-1", label: "Prod", user: "deploy", address: "prod.example", port: 22 },
+          { id: "host-2", label: "Staging", user: "deploy", address: "prod.example", port: 2222 },
+        ] }))
+      : answer(url, init)));
+    render(<ScheduleEditor schedule={schedule()} onClose={vi.fn()} />);
+
+    expect(await screen.findByText("deploy@prod.example")).toBeInTheDocument();
+    expect(screen.getByText("deploy@prod.example:2222")).toBeInTheDocument();
+  });
+
   it("does not call a saved SSH destination removed when the list cannot be loaded", async () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const answer = globalThis.fetch as unknown as (url: string, init?: RequestInit) => Promise<Response>;
