@@ -1552,13 +1552,16 @@ export async function executeAgentTurn(
     });
   };
 
-  // The successor owns teardown. Release this turn's hold and arm any already-made commit.
+  // The successor owns teardown. Release this turn's hold and arm any already-made commit, unless
+  // the streaming sequence still runs: it does both itself, after its pull request and release steps.
   agent.on("superseded", () => {
     if (automaticRecoveryInProgress || endedByAuthFailure || quotaRetryInProgress) return;
     wasSuperseded = true;
     finishTurn();
-    releasePostTurn();
-    armPendingPush();
+    if (!streamingSequenceRuns) {
+      releasePostTurn();
+      armPendingPush();
+    }
     // The runner drops a displaced process's `done`, so the report cannot wait for it. This
     // turn's work can be uncommitted here, so the report must not start a turn.
     forgetJobsIfStopped();
@@ -1566,7 +1569,7 @@ export async function executeAgentTurn(
   });
 
   // The next turn removes these listeners, so a turn that has not settled can only settle
-  // here. Its post-turn work goes on: only `superseded` gives that up.
+  // here. Its post-turn work goes on.
   agent.on("reused", () => {
     takenByNextTurn = true;
     finishTurn();
@@ -1819,6 +1822,7 @@ export async function executeAgentTurn(
 
   let streamingPostTurnFired = false;
   let streamingPostTurn: Promise<void> | null = null;
+  let streamingSequenceRuns = false;
 
   // Keep receivedResult/turnCompleteFired: adoption must not retry or settle the original prompt.
   const rearmForCliStartedTurn = async (reason: string): Promise<void> => {
@@ -2137,6 +2141,7 @@ export async function executeAgentTurn(
     if (useStreaming) {
       if (streamingPostTurnFired) return;
       streamingPostTurnFired = true;
+      streamingSequenceRuns = true;
       holdPostTurn();
       streamingPostTurn = (async () => {
         try {
@@ -2151,6 +2156,7 @@ export async function executeAgentTurn(
           // Last of all: the continuation is a new turn, so this one must be fully settled.
           await postTurnStep("continuation", runContinuation);
             } finally {
+          streamingSequenceRuns = false;
           releasePostTurn();
         }
       })();
