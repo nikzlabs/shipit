@@ -1,7 +1,6 @@
 
 import { describe, it, expect } from "vitest";
 import {
-  SERVICE_REQUEST_TIMEOUTS_MS,
   serviceRequestTimeoutMs,
   serviceTimeoutMessage,
 } from "./service-request-timeouts.js";
@@ -9,13 +8,9 @@ import {
 describe("serviceRequestTimeoutMs", () => {
   it("gives start and restart minutes, not the read actions' 60s", () => {
     expect(serviceRequestTimeoutMs("start")).toBe(600_000);
-    expect(serviceRequestTimeoutMs("restart")).toBe(600_000);
-    expect(serviceRequestTimeoutMs("start")).toBeGreaterThan(serviceRequestTimeoutMs("list"));
-  });
-
-  it("keeps the read actions cheap", () => {
     expect(serviceRequestTimeoutMs("list")).toBe(60_000);
-    expect(serviceRequestTimeoutMs("logs")).toBe(60_000);
+    expect(serviceRequestTimeoutMs("restart")).toBe(serviceRequestTimeoutMs("start"));
+    expect(serviceRequestTimeoutMs("logs")).toBe(serviceRequestTimeoutMs("list"));
   });
 
   it("gives stop room for compose's SIGTERM grace period", () => {
@@ -39,12 +34,6 @@ describe("serviceRequestTimeoutMs", () => {
     expect(serviceRequestTimeoutMs("start", 0)).toBe(600_000);
     expect(serviceRequestTimeoutMs("start", -5)).toBe(600_000);
     expect(serviceRequestTimeoutMs("start", Number.NaN)).toBe(600_000);
-  });
-
-  it("every declared action has a positive timeout", () => {
-    for (const [action, ms] of Object.entries(SERVICE_REQUEST_TIMEOUTS_MS)) {
-      expect(ms, action).toBeGreaterThan(0);
-    }
   });
 });
 

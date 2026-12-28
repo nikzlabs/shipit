@@ -19,9 +19,8 @@ describe("Opencode2ToolStarts", () => {
     const starts: Opencode2ToolStart[] = [];
     const subject = new Opencode2ToolStarts((s) => starts.push(s), streamOf([started.slice(0, 30), started.slice(30) + called.slice(0, 50), called.slice(50)]), () => {});
     await subject.open(SERVER);
-    await new Promise((resolve) => setTimeout(resolve, 10));
     subject.setSession("s");
-    expect(starts).toEqual([{ id: "c1", tool: "shell", input: { command: "ls" } }]);
+    await vi.waitFor(() => expect(starts).toEqual([{ id: "c1", tool: "shell", input: { command: "ls" } }]));
   });
 
   it("reports a refused stream and goes on without starts", async () => {

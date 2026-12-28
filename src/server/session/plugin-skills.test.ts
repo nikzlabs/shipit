@@ -1,5 +1,5 @@
 
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -254,11 +254,20 @@ describe("materializePluginSkills", () => {
     const live = path.join(roots()[0]!, NAMES.probe);
     expect(fs.readFileSync(path.join(live, "SKILL.md"), "utf-8")).toContain("does probe");
 
-    fs.rmSync(path.join(src, "SKILL.md"));
-    fs.writeFileSync(path.join(src, "other.txt"), "x");
-    const result = materialize([{ alias: "tools", skillsDir: path.join(checkoutDir, "skills") }]);
+    const partial = vi.spyOn(fs, "cpSync").mockImplementation((_from, to) => {
+      fs.writeFileSync(path.join(String(to), "other.txt"), "x");
+      throw new Error("no space left on device");
+    });
+    let result: ReturnType<typeof materialize>;
+    try {
+      result = materialize([{ alias: "tools", skillsDir: path.join(checkoutDir, "skills") }]);
+    } finally {
+      partial.mockRestore();
+    }
 
     expect(result.materialized).toEqual([]);
+    expect(JSON.stringify(result.failed)).toContain("no space left on device");
+    expect(fs.readFileSync(path.join(live, "SKILL.md"), "utf-8")).toContain("does probe");
     const leftovers = fs.readdirSync(roots()[0]!).filter((n) => n.includes(".staging-"));
     expect(leftovers).toEqual([]);
   });

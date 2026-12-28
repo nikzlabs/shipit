@@ -491,7 +491,10 @@ describe("resolveShipitConfig", () => {
       "preview:\n  command: npm run dev\nresources:\n  agent:\n    memory: 2048\n",
     );
     const config = resolveShipitConfig(dir);
-    expect(config.warnings.length).toBeGreaterThanOrEqual(2);
+    expect(config.warnings).toEqual([
+      expect.stringContaining("`preview` block has been removed"),
+      expect.stringContaining("`resources` block has been removed"),
+    ]);
   });
 });
 
@@ -749,12 +752,16 @@ describe("mcp (docs/327-service-mcp-servers)", () => {
     ["no service", "  dev:\n    port: 8787\n", "`service` must"],
     ["a path without a leading slash", "  dev:\n    service: api\n    port: 8787\n    path: mcp\n", "`mcp.dev.path`"],
     ["a path with a placeholder", "  dev:\n    service: api\n    port: 8787\n    path: /$secret:X\n", "`mcp.dev.path`"],
-    ["a name that differs from another only in case", "  dev:\n    service: api\n    port: 1\n  Dev:\n    service: api\n    port: 2\n", "already has that name"],
   ])("skips an entry with %s, with a warning", (_what, body, warning) => {
     const config = mcp(body);
-    expect(config.mcp.length).toBeLessThanOrEqual(1);
-    expect(config.mcp.find((m) => m.name === "dev.api" || m.name === "shipit" || m.name === "Dev")).toBeUndefined();
+    expect(config.mcp).toEqual([]);
     expect(config.warnings.join("\n")).toContain(warning);
+  });
+
+  it("keeps the first of two names that differ only in case, with a warning", () => {
+    const config = mcp("  dev:\n    service: api\n    port: 1\n  Dev:\n    service: api\n    port: 2\n");
+    expect(config.mcp).toEqual([{ name: "dev", service: "api", port: 1, path: "/mcp" }]);
+    expect(config.warnings.join("\n")).toContain("already has that name");
   });
 
   it("keeps the valid entries beside an invalid one", () => {

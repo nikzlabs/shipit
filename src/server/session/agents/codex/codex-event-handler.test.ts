@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { CodexEventHandler, formatCodexConfigWarning } from "./codex-event-handler.js";
 import { CodexRateLimits } from "./codex-rate-limits.js";
+import { BUBBLEWRAP_NOTICE } from "./sandbox-diagnostics.js";
 import type { CodexTransport } from "./codex-event-handler.js";
 import type { AgentEvent } from "../agent-process.js";
 
@@ -256,13 +257,12 @@ describe("sandbox diagnostics", () => {
     handler.handleNotification(shellResult("c1", BWRAP));
 
     const text = assistantText(events);
-    expect(text).toContain("Codex's sandbox could not start in this container");
-    expect(text).toContain("CAP_SYS_ADMIN");
+    expect(text).toContain(BUBBLEWRAP_NOTICE);
     // Names the knobs, so the reader can tell an overridden setting from an
     // unset one without going to read ShipIt's source.
     expect(text).toContain("use_legacy_landlock");
     expect(text).toContain("requirements.toml");
-    expect(logs.some((l) => l.source === "server" && l.text.includes("CAP_SYS_ADMIN"))).toBe(true);
+    expect(logs).toContainEqual({ source: "server", text: BUBBLEWRAP_NOTICE });
   });
 
   it("marks the notice as its own text, so it does not count as the model's answer (docs/007)", () => {
@@ -289,7 +289,7 @@ describe("sandbox diagnostics", () => {
     handler.handleNotification(shellResult("c2", BWRAP));
     handler.handleNotification(shellResult("c3", BWRAP));
 
-    const occurrences = assistantText(events).split("Codex's sandbox could not start").length - 1;
+    const occurrences = assistantText(events).split(BUBBLEWRAP_NOTICE).length - 1;
     expect(occurrences).toBe(1);
   });
 
@@ -321,7 +321,6 @@ describe("sandbox diagnostics", () => {
     });
 
     const text = assistantText(events);
-    expect(text).toContain("Codex refused a ShipIt sandbox setting");
     // The warning's own wording carries through — it names the vetoed key,
     // which is the part that says which policy line to go and change.
     expect(text).toContain("`sandbox_mode` is disallowed by requirements");
@@ -365,7 +364,7 @@ describe("sandbox diagnostics", () => {
       },
     });
 
-    expect(assistantText(events)).toContain("Codex refused a ShipIt sandbox setting");
+    expect(assistantText(events)).toContain("because requirements do not allow `sandbox_mode");
   });
 
   it("keeps a non-veto warning as a log line only", () => {

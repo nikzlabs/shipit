@@ -1,9 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import { installHarness, makeWorkspace } from "./install-controller-test-helpers.js";
 import {
   formatEmptyDepDirsFailureMessage,
   formatInstallFailureMessage,
   formatStaleDepDirsFailureMessage,
-  INSTALL_STDERR_TAIL_BYTES,
 } from "./install-failure.js";
 
 describe("formatInstallFailureMessage", () => {
@@ -81,9 +81,26 @@ describe("formatInstallFailureMessage", () => {
     expect(msg).toContain("dep dir out of date");
     expect(msg).not.toContain("more");
   });
+});
 
-  it("bounds the retained tail to a sane size", () => {
-    expect(INSTALL_STDERR_TAIL_BYTES).toBeGreaterThan(0);
-    expect(INSTALL_STDERR_TAIL_BYTES).toBeLessThanOrEqual(64 * 1024);
+describe("the stderr of a failed install", () => {
+  it("is cut to its end in the failure message, also when it is one long line", async () => {
+    const command = "head -c 200000 /dev/zero | tr '\\0' x >&2; echo THE-END >&2; exit 3";
+    const harness = installHarness();
+    try {
+      const { workspaceDir, stateDir } = makeWorkspace(`  install:\n    - ${JSON.stringify(command)}\n`);
+      harness.register(workspaceDir, stateDir);
+      await harness.app.inject({ method: "POST", url: "/install", payload: { commands: [command] } });
+      const failure = await vi.waitFor(() => {
+        const event = harness.events.find((e) => e.type === "install_error");
+        expect(event).toBeDefined();
+        return event!;
+      }, { timeout: 10_000 });
+      const { message } = failure.data as { message: string };
+      expect(message).toMatch(/exited with code 3\nx+THE-END$/);
+      expect(message.length).toBeLessThan(65 * 1024);
+    } finally {
+      await harness.close();
+    }
   });
 });

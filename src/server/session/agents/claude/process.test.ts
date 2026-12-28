@@ -15,12 +15,6 @@ vi.mock("node:child_process", async () => {
   };
 });
 
-vi.mock("../../../shared/strip-ansi.js", () => {
-  return {
-    stripAnsi: (text: string) => text,
-  };
-});
-
 vi.mock("../../../shared/kill-child.js", async (importOriginal) => {
   // eslint-disable-next-line no-restricted-syntax -- the mock factory's signature requires the inline import type
   const real = await importOriginal<typeof import("../../../shared/kill-child.js")>();
@@ -1439,31 +1433,6 @@ describe("StreamingClaudeProcess", () => {
   });
 
   describe("control-message round-trip", () => {
-    it("correlates a control_response to its control_request by request_id", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as never);
-
-      const streaming = new StreamingClaudeProcess();
-      const events: { type: string; request_id?: string }[] = [];
-      streaming.on("event", (e) => events.push(e));
-
-      streaming.run({ prompt: "first" });
-      mockProc.stdinWrites.length = 0;
-
-      streaming.setPermissionMode("plan");
-      const request = JSON.parse(mockProc.stdinWrites[0]) as { request_id: string };
-      expect(request.request_id).toMatch(/^set-mode-/);
-
-      const response = {
-        type: "control_response",
-        response: { subtype: "success", request_id: request.request_id },
-      };
-      mockProc.stdout.emit("data", Buffer.from(`${JSON.stringify(response)}\n`));
-
-      const surfaced = events.find((e) => e.type === "control_response");
-      expect(surfaced).toEqual(response);
-    });
-
     it("stamps each control_request with a distinct request_id", () => {
       const mockProc = createMockChildProcess();
       mockChildSpawn.mockReturnValue(mockProc as never);
@@ -1626,6 +1595,17 @@ describe("StreamingClaudeProcess", () => {
 
       answer({ subtype: "success", response: { added: ["verseshot"], removed: [], errors: {} } });
       expect(await confirmed).toBe(true);
+    });
+
+    it("does not take the answer to another request for its own", async () => {
+      const { streaming, answer } = started();
+      const events: unknown[] = [];
+      streaming.on("event", (e) => events.push(e));
+      const confirmed = streaming.setMcpServers(servers);
+      answer({ request_id: "set-mode-1", subtype: "success" });
+      expect(events).toEqual([{ type: "control_response", response: { request_id: "set-mode-1", subtype: "success" } }]);
+      answer({ subtype: "error", error: "no such server" });
+      expect(await confirmed).toBe(false);
     });
 
     it("does not confirm a server the CLI could not connect", async () => {

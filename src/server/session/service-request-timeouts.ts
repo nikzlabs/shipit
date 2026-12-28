@@ -1,7 +1,7 @@
 export type ServiceAction = "list" | "start" | "stop" | "restart" | "logs";
 
 // Starts include image pulls/builds; stops include container shutdown grace periods.
-export const SERVICE_REQUEST_TIMEOUTS_MS: Record<ServiceAction, number> = {
+const SERVICE_REQUEST_TIMEOUTS_MS: Record<ServiceAction, number> = {
   list: 60_000,
   logs: 60_000,
   stop: 120_000,

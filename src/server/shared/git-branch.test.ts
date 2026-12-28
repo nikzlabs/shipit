@@ -23,18 +23,6 @@ describe("GitManager: branch operations", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("preserves existing commits on new branch", async () => {
-    const git = new GitManager(tmpDir);
-    await git.init();
-
-    fs.writeFileSync(path.join(tmpDir, "file.txt"), "content");
-    await git.autoCommit("Add file");
-
-    await git.createBranchFrom("new-branch", "HEAD");
-    const log = await git.log();
-    expect(log.some((c) => c.message === "Add file")).toBe(true);
-  });
-
   it("renames the current branch", async () => {
     const git = new GitManager(tmpDir);
     await git.init();

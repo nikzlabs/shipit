@@ -153,7 +153,9 @@ describe("OpencodeAdapter", () => {
       }
     }
     const toolResult = events.find((e) => e.type === "agent_tool_result");
-    expect(toolResult).toBeDefined();
+    expect(toolResult).toMatchObject({
+      content: [{ tool_use_id: "call_00_ztuU", content: "Wrote file successfully." }],
+    });
 
     const result = events.at(-1);
     expect(result?.type).toBe("agent_result");
@@ -268,8 +270,6 @@ describe("OpencodeAdapter", () => {
       expect(result.status).toBe("error");
       expect(result.error).toBe("bad key");
     }
-    const done = vi.fn();
-    adapter.on("done", done);
   });
 
   it("kills a CLI that survives its own final step_finish, and the turn still succeeds", () => {

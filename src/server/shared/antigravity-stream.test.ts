@@ -78,13 +78,10 @@ describe("the CLI's NDJSON stream, replayed from the vendored 1.x captures", () 
 
   it("reports context occupancy as the last step's uncached input plus its cache reads", () => {
     const acc = sumTurn("compact-b.ndjson");
-    const steps = capture("compact-b.ndjson")
-      .filter((e) => e?.event === "step_update")
-      .map((e) => (e?.event === "step_update" ? e.step_update?.usage : undefined))
-      .filter((u) => u !== undefined && (u.input_tokens ?? 0) + (u.cache_read_tokens ?? 0) > 0);
-    const last = steps.at(-1)!;
-    expect(acc.contextTokens).toBe((last.input_tokens ?? 0) + (last.cache_read_tokens ?? 0));
-    expect(acc.contextTokens).toBeGreaterThan(last.input_tokens ?? 0);
+    expect(acc.contextTokens).toBe(2_567 + 8_099); // the capture's one usage step
+
+    acc.observe({ step_index: 99, state: "DONE", usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, cache_read_tokens: 100 } });
+    expect(acc.contextTokens).toBe(110);
   });
 
   it("counts a step reported twice (ACTIVE then DONE) once", () => {

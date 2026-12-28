@@ -46,14 +46,11 @@ describe("RepoGit: clone-based operations", () => {
     const sessionDir = path.join(tmpDir, "session-1");
     await cacheGit.cloneFromCache(sessionDir);
 
-    expect(fs.existsSync(sessionDir)).toBe(true);
-    expect(fs.existsSync(path.join(sessionDir, "file.txt"))).toBe(true);
-
-    expect(fs.existsSync(path.join(sessionDir, ".git"))).toBe(true);
-
-    const sessionGit = new GitManager(sessionDir);
-    const branch = await sessionGit.getCurrentBranch();
-    expect(branch).toBeTruthy();
+    expect(fs.readFileSync(path.join(sessionDir, "file.txt"), "utf-8")).toBe("hello");
+    const objects = path.join(sessionDir, ".git", "objects");
+    const files = fs.readdirSync(objects, { recursive: true, withFileTypes: true }).filter((e) => e.isFile());
+    expect(files.length).toBeGreaterThan(0);
+    for (const f of files) expect(fs.statSync(path.join(f.parentPath, f.name)).nlink, f.name).toBeGreaterThan(1);
   });
 
   it("fetches bare cache with TTL-based deduplication", async () => {
@@ -107,8 +104,8 @@ describe("RepoGit: clone-based operations", () => {
     expect(result.conflicts).toBeDefined();
     expect(result.conflicts).toContain("shared.txt");
 
-    const branch = await cloneGit.getCurrentBranch();
-    expect(branch).toBeTruthy();
+    expect(await cloneGit.getCurrentBranch()).toBe("main");
+    expect(await cloneGit.isClean()).toBe(true);
   });
 
   it("init leaves a commit, so HEAD resolves", async () => {

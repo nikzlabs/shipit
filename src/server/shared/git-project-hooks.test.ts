@@ -4,7 +4,7 @@
  * does to a child process, which no fake can be wrong about in the same way.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -123,8 +123,7 @@ describe("a hook cannot cost the turn its work (req 10)", () => {
 
     // The hook's own child outlives a pid-only kill; killProcessTree is why it does not.
     const childPid = Number(fs.readFileSync(pidFile, "utf-8").trim());
-    await new Promise((r) => setTimeout(r, 200));
-    expect(() => process.kill(childPid, 0)).toThrow();
+    await vi.waitFor(() => expect(() => process.kill(childPid, 0)).toThrow());
   });
 
   // Measured against git 2.39.5: git ignores post-commit's exit status, so there
@@ -141,9 +140,8 @@ describe("a hook cannot cost the turn its work (req 10)", () => {
     expect(git("status", "--porcelain").trim()).toBe("");
   });
 
-  it("says the commit kept its hooks when only a hanging post-commit was stopped", async () => {
-    const pidFile = path.join(scratch, "child.pid");
-    writeHook("post-commit", `sleep 120 & echo $! > ${pidFile}\nwait`);
+  it("reports the timeout but does not commit again when a hanging post-commit already committed", async () => {
+    writeHook("post-commit", "sleep 120");
     fs.writeFileSync(path.join(repo, "tracked.txt"), "agent edit\n");
 
     const result = await new GitManager(repo, { commitHookTimeoutMs: 700 })

@@ -58,14 +58,13 @@ describe("pushLfsObjects", () => {
     );
     run("git add -A && git commit -m attrs", workDir);
 
-    // No LFS endpoint: assert the upload attempt, not its success.
     const bare = path.join(root, "bare.git");
     fs.mkdirSync(bare);
     run("git init --bare -b main", bare);
     run(`git remote add origin ${bare}`, workDir);
 
     const outcome = await pushLfsObjects(workDir, null, "origin", "main");
-    expect(outcome.status).not.toBe("not-an-lfs-repo");
+    expect(outcome).toEqual({ status: "pushed" });
   });
 
   it("asks about the branch being published, not about HEAD", async () => {

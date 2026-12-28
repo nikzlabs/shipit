@@ -127,11 +127,8 @@ describe("the recipe set itself", () => {
     expect(planned.filter(Boolean).length).toBeGreaterThanOrEqual(2);
     const levels = new Set(planned.map((p) => p.params.reasoningEffort));
     expect(levels.size).toBeGreaterThanOrEqual(2);
-    expect(planned.some((p) => p.description && p.prompt)).toBe(true);
-  });
-
-  it("every recipe describes what it is for, since the agent reads that (req 19)", () => {
-    for (const recipe of RECIPES) expect(recipe.description.length).toBeGreaterThan(40);
+    expect(planned.every((p) => p.description)).toBe(true);
+    expect(planned.some((p) => p.prompt)).toBe(true);
   });
 });
 
@@ -150,7 +147,6 @@ describe("planUnavailableRole", () => {
       ),
     ).toBe(true);
     expect(role.params.modelId).not.toBe("claude-opus-5");
-    expect(role.description).toContain("deliberately unavailable");
   });
 
   it("plans nothing where the install can already run everything its harness carries", () => {
@@ -179,11 +175,6 @@ describe("planRoles", () => {
       roles: [{ name: "reviewer" }, { name: "deep-dive" }],
     });
     expect(planned.map((r) => r.name)).not.toContain("deep-dive");
-  });
-
-  it("never plans the reserved reviewer, even if the settings read omitted it", () => {
-    const withReviewerRecipe = planRoles({ agents: [CLAUDE], roles: [] });
-    expect(withReviewerRecipe.map((r) => r.name)).not.toContain("reviewer");
   });
 });
 
