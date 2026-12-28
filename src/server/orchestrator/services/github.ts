@@ -2,7 +2,7 @@ import path from "node:path";
 import { SecretPushRefusedError, type GitManager } from "../../shared/git.js";
 import type { GitHubAuthManager } from "../github-auth.js";
 import type { WorkflowRunSummary, WorkflowJobSummary, WorkflowSummary } from "../github-auth-actions.js";
-import type { PrLookupOptions, PullRequestDetail, PrConversation, PrListState, ListedPullRequest } from "../github-auth-prs.js";
+import type { PullRequestDetail, PrConversation, PrListState, ListedPullRequest } from "../github-auth-prs.js";
 import type { ChatHistoryManager, PersistedMessage } from "../chat-history.js";
 import type { AutoMergeManagedReason, AutoMergeState, PrAutoMergeError } from "../../shared/types/github-types.js";
 import type { PrStatusPoller } from "../pr-status-poller.js";
@@ -67,21 +67,23 @@ async function requireGitHubRemote(
   return resolved;
 }
 
-/** Include terminal PRs so a merged branch does not appear PR-less and cause duplicates. */
+/**
+ * Include terminal PRs so a merged branch does not appear PR-less and cause duplicates. For the same
+ * reason, a lookup that GitHub refuses throws.
+ */
 async function findBranchPr(
   githubAuthManager: GitHubAuthManager,
   owner: string,
   repo: string,
   head: string,
-  opts?: PrLookupOptions,
 ): Promise<{
   number: number; url: string; base: string; title: string; body: string;
   state: "open" | "closed"; merged: boolean; headSha: string | null;
 } | null> {
-  const open = await githubAuthManager.findPullRequest(owner, repo, head);
+  const open = await githubAuthManager.findPullRequest(owner, repo, head, { throwOnRefusal: true });
   if (open) return { ...open, state: "open", merged: false, headSha: null };
 
-  const any = await githubAuthManager.findPullRequestAnyState(owner, repo, head, opts);
+  const any = await githubAuthManager.findPullRequestAnyState(owner, repo, head, { throwOnRefusal: true });
   if (!any) return null;
   return {
     number: any.number,
@@ -102,7 +104,7 @@ export async function findBranchPullRequest(
   head: string,
   remoteUrl?: string,
 ): Promise<{ number: number; base: string; state: "open" | "closed"; merged: boolean } | null> {
-  if (!githubAuthManager.authenticated) return null;
+  if (!githubAuthManager.authenticated) throw new ServiceError(401, "Not authenticated with GitHub");
   const resolved = await resolveGitHubRemote(git, remoteUrl);
   if ("error" in resolved) return null;
   const pr = await findBranchPr(githubAuthManager, resolved.owner, resolved.repo, head);
@@ -172,7 +174,7 @@ export async function getPrStatus(
   if ("error" in resolved) return null;
 
   const head = await git.getCurrentBranch();
-  const pr = await findBranchPr(githubAuthManager, resolved.owner, resolved.repo, head, { throwOnRefusal: true });
+  const pr = await findBranchPr(githubAuthManager, resolved.owner, resolved.repo, head);
   if (!pr) return null;
 
   const stats = await git.diffStatVsBranch(pr.base);
@@ -331,7 +333,12 @@ export async function mergePullRequest(
   if ("error" in resolved) return { success: false, message: resolved.error };
 
   const head = await git.getCurrentBranch();
-  const pr = await githubAuthManager.findPullRequest(resolved.owner, resolved.repo, head);
+  let pr;
+  try {
+    pr = await githubAuthManager.findPullRequest(resolved.owner, resolved.repo, head, { throwOnRefusal: true });
+  } catch (err) {
+    return { success: false, message: getErrorMessage(err) };
+  }
   if (!pr) return { success: false, message: "No active PR for current branch" };
 
   const mergeMethod = (method || "merge") as "merge" | "squash" | "rebase";

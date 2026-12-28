@@ -401,9 +401,13 @@ export class GitHubAuthManager extends EventEmitter {
     owner: string,
     repo: string,
     head: string,
+    opts?: PrLookupOptions,
   ): Promise<{ url: string; number: number; base: string; title: string; body: string } | null> {
-    if (!this._token) return null;
-    return findPullRequestImpl(this._token, owner, repo, head);
+    if (!this._token) {
+      if (opts?.throwOnRefusal) throw new Error("Not authenticated with GitHub");
+      return null;
+    }
+    return findPullRequestImpl(this._token, owner, repo, head, opts);
   }
 
   async findPullRequestAnyState(

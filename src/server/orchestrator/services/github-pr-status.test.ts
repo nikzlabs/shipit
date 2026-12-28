@@ -3,7 +3,7 @@ import type { GitManager } from "../../shared/git.js";
 import type { CredentialStore } from "../credential-store.js";
 import { GitHubAuthManager } from "../github-auth.js";
 import { mockGitHubPulls } from "../github-pulls-test-helpers.js";
-import { getPrStatus } from "./github.js";
+import { agentCreatePr, findBranchPullRequest, getPrStatus, mergePullRequest, viewPullRequest } from "./github.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -73,5 +73,63 @@ describe("getPrStatus — no pull request and a lookup that failed are different
     const local = { getRemotes: async () => [] } as unknown as GitManager;
     expect(await getPrStatus(connected, local)).toBeNull();
     expect(await getPrStatus(disconnected, local)).toBeNull();
+  });
+});
+
+describe("the other lookups of the branch's pull request", () => {
+  const REFUSED = "Resource not accessible";
+
+  it("viewPullRequest gives GitHub's reason, and answers null when there is none", async () => {
+    mockAnswer({ message: REFUSED }, 403);
+    await expect(viewPullRequest(git, connected, { remoteUrl: REMOTE })).rejects.toThrow(REFUSED);
+
+    vi.restoreAllMocks();
+    mockAnswer([], 200);
+    expect(await viewPullRequest(git, connected, { remoteUrl: REMOTE })).toBeNull();
+  });
+
+  it("does not answer null when only the lookup of open pull requests is refused", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => (input as string).includes("state=open")
+      ? new Response(JSON.stringify({ message: REFUSED }), { status: 403 })
+      : new Response("[]", { status: 200 }));
+    await expect(viewPullRequest(git, connected, { remoteUrl: REMOTE })).rejects.toThrow(REFUSED);
+  });
+
+  it("the merge button gives GitHub's reason, and still says when there is no pull request", async () => {
+    const merge = () => mergePullRequest(git, connected, "squash", REMOTE, { sessionId: "s1" });
+    mockAnswer({ message: REFUSED }, 403);
+    expect(await merge()).toEqual({ success: false, message: REFUSED });
+
+    vi.restoreAllMocks();
+    mockAnswer([], 200);
+    expect(await merge()).toEqual({ success: false, message: "No active PR for current branch" });
+  });
+
+  it("the release preflight does not pass on a refused lookup", async () => {
+    mockAnswer({ message: REFUSED }, 403);
+    await expect(findBranchPullRequest(git, connected, "release/1.0.0", REMOTE)).rejects.toThrow(REFUSED);
+
+    vi.restoreAllMocks();
+    mockAnswer([], 200);
+    expect(await findBranchPullRequest(git, connected, "release/1.0.0", REMOTE)).toBeNull();
+  });
+
+  it("agentCreatePr pushes and creates nothing after a refused lookup", async () => {
+    const push = vi.fn();
+    const own = {
+      getRemotes: async () => [{ name: "origin", url: REMOTE }],
+      getCurrentBranch: async () => "shipit/work",
+      push,
+      autoCommit: async () => ({ commitHash: null, secretFindings: [], conflictedFiles: [], rebaseInProgress: false }),
+      getHeadHash: async () => "h1",
+      getDefaultBranch: async () => "main",
+      remoteBranchMadeElsewhere: async () => false,
+    } as unknown as GitManager;
+    mockAnswer({ message: REFUSED }, 403);
+
+    await expect(agentCreatePr(own, connected, { title: "T", base: "main", remoteUrl: REMOTE })).rejects.toThrow(REFUSED);
+
+    expect(push).not.toHaveBeenCalled();
+    expect(vi.mocked(fetch).mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
   });
 });

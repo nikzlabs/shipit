@@ -169,9 +169,10 @@ Each force-push site applies it in the way that costs least:
   otherwise opens the pull request without a push.
 - **The reset onto the base** already refused a branch other than the recorded
   one; `checkResetPreconditions` now also refuses one with no record.
-- **`release-prepare.ts`** has its own check, unchanged: it force-pushes only the
-  `release/<version>` head it has just built, after it has verified that the
-  remote tip, if this clone fetched it, is a version bump of the release flow.
+- **`release-prepare.ts`** has its own check: it force-pushes only the
+  `release/<version>` head it has just built, after it has fetched the branch from
+  the live remote and verified that its tip is a version bump of the release flow.
+  A remote that cannot be read stops the release before it changes anything.
 
 **Layer 3 — the agent-side hook** (`docker/agent-hooks/block-branch-ops.mjs`).
 `git checkout <branch>` now reads the same as `git switch <branch>`. Only the
@@ -340,8 +341,6 @@ test — and it moved to a `shipit/*` branch. The rest are untouched.
   clone's first push of that name, or deletes and recreates it after this clone
   published it. Sync still refuses over commits that the session never had; the
   push that opens a pull request past a merged one does not check that.
-- **`shipit release prepare` looks for an existing `release/<version>` branch in the
-  fetched list**, so a single-branch clone skips the check for commits made by hand.
 - **A release branch pushed by someone else while `shipit release prepare` runs**
   can be overwritten: its check and its push are not one step.
 
