@@ -164,6 +164,7 @@ export function steerToQueuedMessage(s: SteeredMessage): QueuedMessage {
 export function requeueUndeliveredSteers(
   runner: SessionRunnerInterface,
   emit: (msg: WsServerMessage) => void,
+  opts: { pastLimit?: boolean } = {},
 ): number {
   // A disposed runner has no queue to run them from, so they stay rows of the turn.
   if (runner.disposed) return 0;
@@ -176,9 +177,12 @@ export function requeueUndeliveredSteers(
   // Its row goes either way: the transcript keeps no message that the agent did not get.
   runner.steeredMessages = steers.filter((s) => !isUndelivered(s));
   const requeued = undelivered.filter((s) => !s.bestEffort);
+  const queue = opts.pastLimit
+    ? { messageQueue: runner.messageQueue, enqueue: (m: QueuedMessage) => runner.messageQueue.push(m) }
+    : runner;
   for (const s of requeued) {
     const entry = steerToQueuedMessage(s);
-    const position = requeueInSendOrder(runner, entry);
+    const position = requeueInSendOrder(queue, entry);
     emit({ type: "message_queued", sessionId: runner.sessionId, id: queueEntryId(entry), text: s.text, position });
     console.log(
       `[steer-requeue] runner=${runner.sessionId} un-acked steer re-queued at pos=${position} text=${JSON.stringify(s.text.slice(0, 60))}`,

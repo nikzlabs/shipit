@@ -116,6 +116,37 @@ describe("queue drain vs. post-turn commit ordering (planning#264)", () => {
     runner.dispose({ force: true });
   });
 
+  it("does not drain a second time when an exit without a result started the next turn", async () => {
+    let releasePrFlow = (): void => {};
+    const prFlow = new Promise<void>((resolve) => { releasePrFlow = resolve; });
+    const postTurnPrFlow = vi.fn(() => prFlow);
+    const preTurnReset = vi.fn(async () => ({ agentPrefix: "" }));
+    const { runner, agents } = setup({
+      commitTurn: async () => "hash",
+      postTurnPrFlow,
+      preTurnReset,
+    } as Partial<SystemTurnDeps>);
+
+    runner.dispatch(testDispatch({ text: "first" }));
+    await waitFor(() => agents[0]?.run.mock.calls.length === 1, "turn 1 started");
+    runner.dispatch(testDispatch({ text: "second" }), { whenBusy: "queue" });
+    runner.wasInterrupted = true;
+    agents[0]!.emit("done", 0);
+    await waitFor(() => agents[1]?.run.mock.calls.length === 1 && postTurnPrFlow.mock.calls.length === 1, "turn 2 started");
+
+    runner.dispatch(testDispatch({ text: "third" }), { whenBusy: "queue" });
+    const prepared = preTurnReset.mock.calls.length;
+    releasePrFlow();
+    await waitFor(() => !runner.postTurnWorkInFlight, "turn 1's post-turn work ended");
+    await flush();
+    expect(preTurnReset).toHaveBeenCalledTimes(prepared);
+    expect(runner.queueLength).toBe(1);
+    expect(runner.running).toBe(true);
+
+    runner.clearQueue();
+    runner.dispose({ force: true });
+  });
+
   it("does not put a GitHub round-trip between two ordinary queued messages", async () => {
     const order: string[] = [];
     let releasePrFlow: (() => void) | undefined;

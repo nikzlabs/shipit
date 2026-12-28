@@ -27,7 +27,7 @@ describe("release flow across a drained successor turn", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  function setup() {
+  function setup(over: Partial<SystemTurnDeps> = {}) {
     const runner = new SessionRunner({ sessionId: "s1", sessionDir: dir, defaultAgentId: "claude" as AgentId });
     const agents: FakeAgent[] = [];
     const releaseTexts: string[] = [];
@@ -45,6 +45,7 @@ describe("release flow across a drained successor turn", () => {
       }),
       listenerDeps: makeListenerDeps(),
       buildRunParams: vi.fn().mockResolvedValue({ prompt: "p", cwd: dir }),
+      ...over,
     } as SystemTurnDeps);
     return { runner, agents, releaseTexts };
   }
@@ -71,7 +72,10 @@ describe("release flow across a drained successor turn", () => {
   });
 
   it("does not let the finished turn's older markers overwrite a successor that already ran", async () => {
-    const { runner, agents, releaseTexts } = setup();
+    let releasePrFlowA = (): void => {};
+    const prFlowA = new Promise<void>((resolve) => { releasePrFlowA = resolve; });
+    const postTurnPrFlow = vi.fn(async () => {}).mockImplementationOnce(() => prFlowA);
+    const { runner, agents, releaseTexts } = setup({ commitTurn: vi.fn(async () => "hash"), postTurnPrFlow });
     runner.dispatch(testDispatch({ text: "cut a release" }));
     await waitFor(() => agents[0]?.run.mock.calls.length === 1, "turn A started");
     runner.dispatch(testDispatch({ text: "make it 0.5.2" }));
@@ -79,12 +83,14 @@ describe("release flow across a drained successor turn", () => {
     say(agents[0]!, "MARKER-A");
     result(agents[0]!);
     await waitFor(() => agents[1]?.run.mock.calls.length === 1, "queued turn B started");
+    await waitFor(() => postTurnPrFlow.mock.calls.length === 1, "turn A waits in its PR flow");
 
     say(agents[1]!, "MARKER-B");
     result(agents[1]!);
     agents[1]!.emit("done", 0);
     await waitFor(() => releaseTexts.length === 1, "turn B release flow ran");
 
+    releasePrFlowA();
     agents[0]!.emit("done", 0);
     await new Promise((r) => setTimeout(r, 50));
     expect(releaseTexts).toEqual(["MARKER-B"]);

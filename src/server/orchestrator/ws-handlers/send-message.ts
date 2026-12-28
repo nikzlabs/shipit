@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import type { WsClientMessage, ImageAttachment, FileAttachment, FileContextRef, UploadRef } from "../../shared/types.js";
+import type { AgentProcess, WsClientMessage, ImageAttachment, FileAttachment, FileContextRef, UploadRef } from "../../shared/types.js";
 import type { ConnectionCtx, RunnerCtx, AppCtx } from "./types.js";
 import { validateImages, imageAttachmentRefusal, resolveFileAttachments, resolveUploadRefs } from "../validation.js";
 import { parseCompactCommand } from "../../shared/compact-command.js";
@@ -11,9 +11,9 @@ import { graduateSession } from "../services/graduate-session.js";
 import { pinIssueSeededSession } from "../services/issue-seeded-session.js";
 import { markIssueStartedFromSeed } from "../issue-lifecycle.js";
 import { attachSeededIssue } from "../services/issue-sessions.js";
-import { recordSteeredMessage, persistTurnInProgress } from "./agent-listeners.js";
-import { finalizeTurnRows, persistCardTransition } from "../chat-card-persistence.js";
-import type { SessionRunnerInterface } from "../session-runner.js";
+import { recordSteeredMessage, persistTurnInProgress, requeueUndeliveredSteers } from "./agent-listeners.js";
+import { persistCardTransition } from "../chat-card-persistence.js";
+import type { QueuedMessage, SessionRunnerInterface } from "../session-runner.js";
 import { decideCompactBeforeTurn, runCompactionAhead, runAgentWithMessage } from "./agent-execution.js";
 import { resolveRunner } from "./resolve-runner.js";
 import { isArchived } from "../archived-session.js";
@@ -28,7 +28,7 @@ import { agentAdmissionError } from "../services/agent-auth-gate.js";
 import { imageHash, imageUrl } from "../transcript-projection.js";
 import { acquireTurnClaimGate } from "./turn-claim-gate.js";
 import { takeOfferedActions } from "../services/session-status.js";
-import { nextSendOrder } from "../queue-identity.js";
+import { nextSendOrder, queueEntryId } from "../queue-identity.js";
 import { returnLateEntry, sentBeforeStop } from "../queue-return.js";
 
 type FullCtx = ConnectionCtx & RunnerCtx & AppCtx;
@@ -590,6 +590,37 @@ function refuseArchived(ctx: FullCtx, sessionId: string): boolean {
   return true;
 }
 
+/** Ahead of what already waits, and past the queue's limit: the answer is for the turn that ends now. */
+function queueAnswerFirst(runner: SessionRunnerInterface, entry: QueuedMessage): void {
+  runner.messageQueue.unshift(entry);
+  runner.emitMessage({
+    type: "message_queued",
+    sessionId: runner.sessionId,
+    id: queueEntryId(entry),
+    text: entry.text,
+    position: 1,
+  });
+}
+
+/**
+ * The process can outlive the question's interrupt, and a container runner drops the exit of
+ * one that left its slot. So it is killed, and the turn gets its exit here, which runs its
+ * terminal sequence (post-turn invariant 2).
+ */
+function endAskingTurn(runner: SessionRunnerInterface, agent: AgentProcess): void {
+  // A question that ended the turn without an interrupt is no crash either.
+  runner.wasInterrupted = true;
+  // It asked, so it read its prompt: a runner that goes away meanwhile must not report it dropped.
+  runner.emit("turn_result", { compact: false });
+  agent.emit("done", 0);
+  // The real exit, or a late result, must not reach the turn a second time.
+  agent.removeAllListeners();
+  agent.on("error", (err) => {
+    console.warn(`[answer] the replaced process of ${runner.sessionId} reported an error: ${err.message}`);
+  });
+  agent.kill();
+}
+
 export async function handleAnswerQuestion(ctx: FullCtx, msg: WsAnswerQuestion): Promise<void> {
   const sendOrder = nextSendOrder();
   const answerText = msg.text?.trim()
@@ -637,7 +668,9 @@ export async function handleAnswerQuestion(ctx: FullCtx, msg: WsAnswerQuestion):
   // around it, so a wait here would let a turn start in between. The turn that asked is ending,
   // so the answer waits for it: under a hold that turn's process is not ended below.
   const held = runnerEarly?.mergeHold || runnerEarly?.turnCommitPending || runnerEarly?.sessionHold;
-  const otherTurnRuns = runnerEarly?.running === true && !runnerEarly.awaitingUserAnswer;
+  // A queued turn can have the claim while the ended one's question and process are still there.
+  const otherTurnRuns = runnerEarly?.running === true
+    && (!runnerEarly.awaitingUserAnswer || turnInSetup(runnerEarly));
   if (runnerEarly && (held || otherTurnRuns)) {
     runnerEarly.dispatch(
       answerDispatch(runnerEarly),
@@ -658,11 +691,16 @@ export async function handleAnswerQuestion(ctx: FullCtx, msg: WsAnswerQuestion):
       ctx.credentialStore.getLiveSteering() &&
       (runnerEarly?.isStreamingActive ?? false);
     if (!persistentStreaming) {
-      staleAgent.kill();
-      if (runnerEarly?.running && answeredSessionId) {
-        // The answer's turn resets the accumulators, and with them an unsaved question.
-        finalizeTurnRows(ctx.chatHistoryManager, runnerEarly, answeredSessionId, { skipEmpty: true });
+      if (runnerEarly?.running) {
+        // Accepted once, so a full queue takes them too.
+        requeueUndeliveredSteers(runnerEarly, (m) => runnerEarly.emitMessage(m), { pastLimit: true });
+        if (ensureActiveAgentAuthenticated(ctx)) {
+          queueAnswerFirst(runnerEarly, toQueuedMessage(answerDispatch(runnerEarly)));
+        }
+        endAskingTurn(runnerEarly, staleAgent);
+        return;
       }
+      staleAgent.kill();
       if (runnerEarly?.getAgent() === staleAgent) {
         runnerEarly.setAgent(null);
         runnerEarly.isStreamingActive = false;
