@@ -47,6 +47,7 @@ import {
   releaseResidentOnStatusCardChange,
   releaseResidentOnMcpSignInChange,
   releaseResidentOnServiceMcpChange,
+  releaseResidentThatEndsWithTurn,
 } from "../resident-spawn-guard.js";
 import { mcpSignInKey } from "../mcp-sign-in-spawn-record.js";
 import { desiredSpawnIdentity, residentRouteNeedsRelease } from "../service-routing.js";
@@ -430,6 +431,7 @@ async function composeAndRunAgentTurn(
     return;
   }
 
+  releaseResidentThatEndsWithTurn(runner);
   // Release stale credentials before the executor captures a process to write into.
   const failoverSession = capturedSessionId ? ctx.sessionManager.get(capturedSessionId) : undefined;
   if (
@@ -478,7 +480,8 @@ async function composeAndRunAgentTurn(
     releaseResidentOnServiceMcpChange(runner, runner?.serviceMcp?.()?.servers ?? null);
     releaseResidentOnMcpSignInChange(runner, mcpSignInKey(ctx.credentialStore));
   }
-  const existingAgent = useStreaming ? (runner?.getAgent() ?? null) : null;
+  // Steering can be on now and off when the process started; that one takes no second prompt.
+  const existingAgent = useStreaming && runner?.isStreamingActive ? runner.getAgent() : null;
   const currentAgent = existingAgent ?? ctx.agentFactory(agentId);
   if (!existingAgent && runner) runner.setAgent(currentAgent);
   if (existingAgent) {

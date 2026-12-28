@@ -568,11 +568,12 @@ request answers after 6 s:
 - **The result goes out right before `done`**, after the server is gone and
   the subscription-limits reading has finished (up to 2 s on the ChatGPT
   route). With steering on, the orchestrator ends the turn at its result and
-  drains the queue then, and a turn it drains takes the session's process as
-  resident until `done`. A gap between the two would hand that turn's prompt
-  to a process that is shutting down. Codex has the same window, which
-  docs/329-user-steers-every-turn lists as a known limit; this keeps OpenCode
-  2's as small.
+  drains the queue then, and a turn it drained used to take the session's
+  process as resident until `done`, so a gap between the two handed that
+  turn's prompt to a process that was shutting down. Since then
+  `processEndsWithTurn` keeps the next turn off a finished process, for
+  OpenCode 2 and Codex (docs/329-user-steers-every-turn, "Known limits of
+  Part 1").
 
 Known limit: a post the server admitted but did not answer within the request
 timeout counts as refused, so that steer can run twice (now and at the next

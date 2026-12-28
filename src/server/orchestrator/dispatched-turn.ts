@@ -6,6 +6,7 @@ import {
   releaseResidentOnServiceMcpChange,
   releaseResidentOnSpawnChange,
   releaseResidentOnStatusCardChange,
+  releaseResidentThatEndsWithTurn,
 } from "./resident-spawn-guard.js";
 import { desiredSpawnIdentity } from "./service-routing.js";
 import { withCodeMode } from "./code-mode.js";
@@ -421,6 +422,7 @@ async function runDispatchedTurnInner(
   // One user row for every attempt; a retry's echo of the prompt stamps it (docs/007 req 5).
   const persistGuard: { done: boolean; rowId?: number } = { done: false };
   const runOnce = async (attempt: number): Promise<void> => {
+    releaseResidentThatEndsWithTurn(runner);
     // Retire before capture: env prep must not kill the incoming agent during account failover.
     if (deps.needsAccountFailover?.(runner.sessionId, agentId)) {
       const outgoing = runner.getAgent();

@@ -28,6 +28,7 @@ import {
   sandboxVetoNotice,
 } from "./sandbox-diagnostics.js";
 import { executeGoalCommand, normalizeCodexGoal } from "./codex-goal.js";
+import { waitForThreadExit } from "./exiting-threads.js";
 import type { AgentGoal } from "../../../shared/types/agent-types.js";
 import { getErrorMessage } from "../../../shared/utils.js";
 
@@ -82,6 +83,7 @@ export interface CodexTransport {
   sendErrorResponse(id: number, code: number, message: string): void;
   sendNotification(method: string, params?: Record<string, unknown>): void;
   kill(): void;
+  isRunning(): boolean;
   /** The parent turn has an id now, so a steer can name it. */
   turnStarted?(): void;
   /** Like sendRequest, but rejects at once when the process is gone. */
@@ -648,6 +650,9 @@ export class CodexEventHandler {
     let threadResult: unknown;
     let heldGoal = false;
     if (params.sessionId) {
+      await waitForThreadExit(params.sessionId);
+      // Stopped during the wait: the exit of this process ends the run.
+      if (!this.ctx.isRunning()) return;
       heldGoal = await this.holdActiveGoal(params.sessionId);
       // Never fall back to a new thread on resume failure: that would discard the conversation.
       try {

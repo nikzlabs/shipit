@@ -2,6 +2,7 @@ import type { ServiceMcpServer } from "../shared/types/mcp-types.js";
 import type { SessionRunnerInterface } from "./session-runner.js";
 import { forgetStatusCardSpawn, statusCardSpawnValue } from "./session-status-spawn-record.js";
 import { forgetMcpSignInSpawn, mcpSignInSpawnKey } from "./mcp-sign-in-spawn-record.js";
+import { getAgentCapabilities } from "../shared/agent-registry.js";
 import { differOnlyByRelayed, forgetServiceMcpSpawn, serviceMcpSetKey, serviceMcpSpawnKey } from "./service-mcp.js";
 
 /** For a flow whose next turn needs a process of its own. False when there was none. */
@@ -27,6 +28,22 @@ export function retireResident(runner: SessionRunnerInterface): boolean {
   // The exiting CLI reaps its tasks; stale counts would prevent idle reclamation.
   runner.clearBackgroundTasks();
   return true;
+}
+
+/**
+ * A process that ends with its turn stays in the slot until it has exited, seconds after the
+ * result, and drops a prompt sent to it. The next turn starts a process of its own.
+ */
+export function releaseResidentThatEndsWithTurn(
+  runner: SessionRunnerInterface | null | undefined,
+): boolean {
+  const resident = runner?.getAgent();
+  if (!runner?.isStreamingActive || !resident) return false;
+  if (!getAgentCapabilities(resident.agentId)?.processEndsWithTurn) return false;
+  // `reused` and not `superseded`: the finished turn's commit, pull request and push go on.
+  resident.emit("reused");
+  resident.removeAllListeners();
+  return retireResident(runner);
 }
 
 /**

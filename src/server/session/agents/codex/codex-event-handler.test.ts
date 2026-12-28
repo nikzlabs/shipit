@@ -20,6 +20,7 @@ function makeHandler(): {
     sendResponse: vi.fn(),
     sendErrorResponse: vi.fn(),
     sendNotification: vi.fn(),
+    isRunning: () => true,
     kill: vi.fn(),
     goalRequest: vi.fn(async () => ({})),
     restoreGoalOutOfProcess: vi.fn(async () => ({ goal: null })),
@@ -101,6 +102,7 @@ describe("goal across a resume (docs/154)", () => {
       sendResponse: vi.fn(),
       sendErrorResponse: vi.fn(),
       sendNotification: vi.fn(),
+      isRunning: () => true,
       kill: vi.fn(),
       goalRequest: vi.fn(async (method: string, params: Record<string, unknown>) => {
         const status = typeof params.status === "string" ? params.status : undefined;
