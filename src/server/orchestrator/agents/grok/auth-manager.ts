@@ -1,5 +1,4 @@
 import { EventEmitter } from "node:events";
-import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import type { ChildProcess } from "node:child_process";
@@ -7,16 +6,14 @@ import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { stripAnsi } from "../../../shared/strip-ansi.js";
 import { killProcessTree } from "../../../shared/kill-child.js";
 import { scrubHarnessEnvCredentials } from "../../../shared/spawn-routing.js";
-import { ensureConfigDir, firstEpochMs, probeNestedString } from "../agent-auth-base.js";
+import { decodeJwtPayload, ensureConfigDir, firstEpochMs, probeNestedString } from "../agent-auth-base.js";
 import {
+  AuthAttemptReporter,
   createCliLineRelay,
+  type AgentAuthLogSource,
   type CliLineRelay,
   credentialParseFailure,
   sanitizeAuthDiagnostic,
-  type AgentAuthLogLevel,
-  type AgentAuthLogPayload,
-  type AgentAuthLogSource,
-  type AgentAuthProgressPayload,
 } from "../auth-diagnostics.js";
 import type {
   AgentAuthManager,
@@ -25,10 +22,7 @@ import type {
   AgentAuthScopeOptions,
 } from "../../agent-auth-manager.js";
 import type { LoginIntegrationId } from "../../../shared/catalogue/types.js";
-import type {
-  AgentAuthPendingDetails,
-  AgentAuthPhase,
-} from "../../../shared/types/ws-server-messages.js";
+import type { AgentAuthPendingDetails } from "../../../shared/types/ws-server-messages.js";
 
 export type XaiAuthFailureReason = "timeout" | "denied" | "error";
 
@@ -127,17 +121,8 @@ export function readXaiTokenFreshness(obj: Record<string, unknown>): number | nu
 }
 
 function jwtExpiryMs(jwt: string | null): number | null {
-  if (!jwt) return null;
-  const parts = jwt.split(".");
-  if (parts.length < 2) return null;
-  try {
-    const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf-8")) as Record<string, unknown>;
-    return typeof payload.exp === "number" && Number.isFinite(payload.exp) && payload.exp > 0
-      ? payload.exp * 1000
-      : null;
-  } catch {
-    return null;
-  }
+  const exp = decodeJwtPayload(jwt)?.exp;
+  return typeof exp === "number" && Number.isFinite(exp) && exp > 0 ? exp * 1000 : null;
 }
 
 // The credential's numeric tier has no known mapping to a plan name.
@@ -195,8 +180,7 @@ export class XaiAuthManager extends EventEmitter<AgentAuthManagerEvents> impleme
   private timeoutMs: number;
   private activeCredentialDir: string | null = null;
   private activeFlowAccountId: string | null = null;
-  private activeAttemptId: string | null = null;
-  private activeAttemptStartedAt = 0;
+  private readonly attempt = new AuthAttemptReporter(this, (text) => this.redacted(text));
 
   constructor(opts: XaiAuthManagerOptions = {}) {
     super();
@@ -215,25 +199,6 @@ export class XaiAuthManager extends EventEmitter<AgentAuthManagerEvents> impleme
     return this.activeFlowAccountId;
   }
 
-  private authEventBase(): { loginId: LoginIntegrationId; accountId?: string; attemptId: string } {
-    return {
-      loginId: this.loginId,
-      ...(this.activeFlowAccountId ? { accountId: this.activeFlowAccountId } : {}),
-      attemptId: this.activeAttemptId ?? "unknown",
-    };
-  }
-
-  private emitProgress(phase: AgentAuthPhase, message: string): void {
-    const elapsedMs = this.activeAttemptStartedAt ? Date.now() - this.activeAttemptStartedAt : undefined;
-    const payload: AgentAuthProgressPayload = {
-      ...this.authEventBase(),
-      phase,
-      message: sanitizeAuthDiagnostic(message),
-      ...(elapsedMs !== undefined ? { elapsedMs } : {}),
-    };
-    this.emit("progress", payload);
-  }
-
   /**
    * The order matters: strip escapes first, because one can hide the `\b` the code
    * pattern needs; remove the code while it is intact; then run the generic rules,
@@ -243,25 +208,6 @@ export class XaiAuthManager extends EventEmitter<AgentAuthManagerEvents> impleme
     return sanitizeAuthDiagnostic(
       stripAnsi(text).replace(USER_CODE_EVERY_OCCURRENCE, CODE_MARKER),
     );
-  }
-
-  /** Returns what the panel was given, so a caller can log the same text. */
-  private emitDiagnosticLog(
-    level: AgentAuthLogLevel,
-    source: AgentAuthLogSource,
-    message: string,
-  ): string | null {
-    const sanitized = this.redacted(message);
-    if (!sanitized) return null;
-    const payload: AgentAuthLogPayload = {
-      ...this.authEventBase(),
-      timestamp: new Date().toISOString(),
-      level,
-      source,
-      message: sanitized,
-    };
-    this.emit("log", payload);
-    return sanitized;
   }
 
   start(opts?: AgentAuthStartOptions): void {
@@ -292,9 +238,8 @@ export class XaiAuthManager extends EventEmitter<AgentAuthManagerEvents> impleme
     this.lastPendingEvent = null;
     this.activeCredentialDir = opts?.credentialDir ?? null;
     this.activeFlowAccountId = opts?.accountId ?? null;
-    this.activeAttemptId = randomUUID();
-    this.activeAttemptStartedAt = Date.now();
-    this.emitProgress("starting", "Starting the Grok CLI sign-in.");
+    this.attempt.begin();
+    this.attempt.progress("starting", "Starting the Grok CLI sign-in.");
     const home = this.activeCredentialDir ?? XAI_DEFAULT_HOME;
     const configDir = grokConfigDirFor(this.activeCredentialDir);
 
@@ -322,7 +267,7 @@ export class XaiAuthManager extends EventEmitter<AgentAuthManagerEvents> impleme
       // A spawn error can quote what it was given, so redact it before any use.
       const msg = this.redacted(err instanceof Error ? err.message : String(err));
       console.warn("[xai-auth] Failed to spawn grok login:", msg);
-      this.emitDiagnosticLog("error", "shipit", `Could not spawn the Grok CLI: ${msg}`);
+      this.attempt.log("error", "shipit", `Could not spawn the Grok CLI: ${msg}`);
       this.emit("failed", { reason: "error", message: msg });
       this.clearActiveScope();
       return;
@@ -330,7 +275,7 @@ export class XaiAuthManager extends EventEmitter<AgentAuthManagerEvents> impleme
 
     this.proc = proc;
     console.log("[xai-auth] Spawned grok login --device-auth (pid %d)", proc.pid);
-    this.emitProgress("waiting_for_url", "Waiting for the Grok CLI to print a device code.");
+    this.attempt.progress("waiting_for_url", "Waiting for the Grok CLI to print a device code.");
 
     // Grok 1.0.1 prints the CHALLENGE on stderr, so stderr is an ordinary
     // channel here: levelling it `error` would paint a healthy sign-in red.
@@ -339,7 +284,7 @@ export class XaiAuthManager extends EventEmitter<AgentAuthManagerEvents> impleme
     // `console.log` has no relay behind it to put the halves back together.
     const relay = createCliLineRelay((source, line) => {
       if (!line.trim()) return;
-      const shown = this.emitDiagnosticLog("info", source, line.trim());
+      const shown = this.attempt.log("info", source, line.trim());
       if (shown) console.log("[xai-auth output]", shown);
     });
     this.relay = relay;
@@ -367,7 +312,7 @@ export class XaiAuthManager extends EventEmitter<AgentAuthManagerEvents> impleme
       if (this.proc !== proc) return;
       const message = this.redacted(err.message);
       console.warn("[xai-auth] Process error:", message);
-      this.emitDiagnosticLog("error", "shipit", `The Grok CLI could not be run: ${message}`);
+      this.attempt.log("error", "shipit", `The Grok CLI could not be run: ${message}`);
       this.failOnce("error", message);
       failureReported = true;
     });
@@ -384,7 +329,7 @@ export class XaiAuthManager extends EventEmitter<AgentAuthManagerEvents> impleme
       const hasCredentials = this.checkCredentials();
       const ending = `sign-in ended exit=${String(code)} credentials=${hasCredentials ? "written" : "absent"}`;
       console.log(`[xai-auth] ${ending}`);
-      this.emitDiagnosticLog("info", "shipit", ending);
+      this.attempt.log("info", "shipit", ending);
 
       if (code === 0 && hasCredentials) {
         console.log("[xai-auth] Authentication successful");
@@ -417,7 +362,7 @@ export class XaiAuthManager extends EventEmitter<AgentAuthManagerEvents> impleme
         // tail — and a CLI that hung part-way through its last sentence is
         // exactly the failure whose explanation has no newline after it.
         relay.flush();
-        this.emitDiagnosticLog("warn", "shipit", "The device code expired before the sign-in finished.");
+        this.attempt.log("warn", "shipit", "The device code expired before the sign-in finished.");
         this.failOnce("timeout", "Device code expired");
         this.killProc();
       }
@@ -485,8 +430,8 @@ export class XaiAuthManager extends EventEmitter<AgentAuthManagerEvents> impleme
     // Neither the link nor the code: the sanitizer strips an OAuth URL down to
     // its origin anyway, and both reach the user unredacted on the challenge
     // card. This says only that they arrived.
-    this.emitDiagnosticLog("info", "shipit", "Device code received; waiting for you to approve it in the browser.");
-    this.emitProgress("waiting_for_code", "Waiting for the device code to be approved.");
+    this.attempt.log("info", "shipit", "Device code received; waiting for you to approve it in the browser.");
+    this.attempt.progress("waiting_for_code", "Waiting for the device code to be approved.");
     this.emit("pending", { kind: "device-code", verificationUri, userCode, expiresInSec });
   }
 
@@ -511,8 +456,7 @@ export class XaiAuthManager extends EventEmitter<AgentAuthManagerEvents> impleme
   private clearActiveScope(): void {
     this.activeCredentialDir = null;
     this.activeFlowAccountId = null;
-    this.activeAttemptId = null;
-    this.activeAttemptStartedAt = 0;
+    this.attempt.clear();
   }
 
   private clearTimeoutHandle(): void {

@@ -1,6 +1,5 @@
 import { EventEmitter } from "node:events";
 import { stripAnsi } from "../../../shared/strip-ansi.js";
-import { randomUUID } from "node:crypto";
 import * as pty from "node-pty";
 import { readFileSync, statSync } from "node:fs";
 import { scrubHarnessEnvCredentials } from "../../../shared/spawn-routing.js";
@@ -11,16 +10,13 @@ import {
   syncAntigravityModelProvider,
 } from "../../../shared/antigravity-home.js";
 import { antigravityStderrErrorText } from "../../../shared/antigravity-stream.js";
-import { ensureConfigDir } from "../agent-auth-base.js";
+import { decodeJwtPayload, ensureConfigDir, firstEpochMs } from "../agent-auth-base.js";
 import {
+  AuthAttemptReporter,
   createCliLineRelay,
   withoutSubmittedCodes,
   sanitizeAuthDiagnostic,
   type CliLineRelay,
-  type AgentAuthLogLevel,
-  type AgentAuthLogPayload,
-  type AgentAuthLogSource,
-  type AgentAuthProgressPayload,
 } from "../auth-diagnostics.js";
 import type {
   AgentAuthManager,
@@ -29,10 +25,7 @@ import type {
   AgentAuthScopeOptions,
 } from "../../agent-auth-manager.js";
 import type { LoginIntegrationId } from "../../../shared/catalogue/types.js";
-import type {
-  AgentAuthPendingDetails,
-  AgentAuthPhase,
-} from "../../../shared/types/ws-server-messages.js";
+import type { AgentAuthPendingDetails } from "../../../shared/types/ws-server-messages.js";
 
 const DEFAULT_HOME = "/root";
 
@@ -98,18 +91,6 @@ function wasSignalled(signal?: number): boolean {
   return typeof signal === "number" && signal !== 0;
 }
 
-function jwtPayload(jwt: unknown): Record<string, unknown> | null {
-  if (typeof jwt !== "string") return null;
-  const parts = jwt.split(".");
-  if (parts.length < 2) return null;
-  try {
-    const parsed: unknown = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf-8"));
-    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * A real sign-in writes `{auth_method, token: {…}}` — the credential fields sit
  * one level down, under `token` (captured 2026-09-14 from a `consumer`
@@ -130,11 +111,10 @@ export function readAntigravityTokenFreshness(raw: Record<string, unknown>): num
     const at = Date.parse(iso);
     if (Number.isFinite(at) && at > 0) return at;
   }
-  if (typeof iso === "number" && Number.isFinite(iso) && iso > 0) {
-    return iso < 10_000_000_000 ? iso * 1000 : iso;
-  }
+  const numeric = firstEpochMs([iso]);
+  if (numeric !== null) return numeric;
   for (const key of ["id_token", "access_token"]) {
-    const exp = jwtPayload(obj[key])?.exp;
+    const exp = decodeJwtPayload(obj[key])?.exp;
     if (typeof exp === "number" && Number.isFinite(exp) && exp > 0) return exp * 1000;
   }
   return null;
@@ -158,7 +138,7 @@ export function extractAntigravityIdentity(
   raw: Record<string, unknown>,
 ): { externalId: string; email?: string } | null {
   const obj = credentialFields(raw);
-  const payload = jwtPayload(obj.id_token);
+  const payload = decodeJwtPayload(obj.id_token);
   const sub = payload?.sub;
   if (typeof sub !== "string" || sub.length === 0) return null;
   const email = payload?.email;
@@ -196,14 +176,12 @@ export class AntigravityAuthManager
 
   private proc: SignInProcess | null = null;
   private timeoutHandle: ReturnType<typeof setTimeout> | null = null;
-  private stderrBuffer = "";
-  /** The pty's combined output: the link arrives in arbitrary chunking. */
+  /** The pty's combined output: the link arrives in arbitrary chunking, and the refusal text after it. */
   private outputBuffer = "";
   private lastPendingDetails: AgentAuthPendingDetails | null = null;
   private activeCredentialDir: string | null = null;
   private activeFlowAccountId: string | null = null;
-  private activeAttemptId: string | null = null;
-  private activeAttemptStartedAt = 0;
+  private readonly attempt = new AuthAttemptReporter(this, (text) => this.redacted(text));
   private submittedCodes: string[] = [];
   private relay: CliLineRelay | null = null;
   private terminalEmitted = false;
@@ -232,61 +210,19 @@ export class AntigravityAuthManager
     return this.lastPendingDetails;
   }
 
-  private authEventBase(): { loginId: LoginIntegrationId; accountId?: string; attemptId: string } {
-    return {
-      loginId: this.loginId,
-      ...(this.activeFlowAccountId ? { accountId: this.activeFlowAccountId } : {}),
-      attemptId: this.activeAttemptId ?? "unknown",
-    };
-  }
-
-  private emitProgress(phase: AgentAuthPhase, message: string): void {
-    const elapsedMs = this.activeAttemptStartedAt ? Date.now() - this.activeAttemptStartedAt : undefined;
-    const payload: AgentAuthProgressPayload = {
-      ...this.authEventBase(),
-      phase,
-      message: sanitizeAuthDiagnostic(message),
-      ...(elapsedMs !== undefined ? { elapsedMs } : {}),
-    };
-    this.emit("progress", payload);
-  }
-
-  /**
-   * What the panel in Settings shows. The sanitizer drops a URL's query string, so the usable
-   * sign-in link is in the `pending` challenge and not here.
-   */
-  private emitDiagnosticLog(
-    level: AgentAuthLogLevel,
-    source: AgentAuthLogSource,
-    message: string,
-  ): void {
-    const sanitized = this.redacted(message);
-    if (!sanitized) return;
-    const payload: AgentAuthLogPayload = {
-      ...this.authEventBase(),
-      timestamp: new Date().toISOString(),
-      level,
-      source,
-      message: sanitized,
-    };
-    this.emit("log", payload);
-  }
-
   start(opts?: AgentAuthStartOptions): void {
     if (this.proc) {
       if (this.lastPendingDetails) this.emit("pending", this.lastPendingDetails);
       return;
     }
-    this.stderrBuffer = "";
     this.outputBuffer = "";
     this.lastPendingDetails = null;
     this.terminalEmitted = false;
     this.submittedCodes = [];
     this.activeCredentialDir = opts?.credentialDir ?? null;
     this.activeFlowAccountId = opts?.accountId ?? null;
-    this.activeAttemptId = randomUUID();
-    this.activeAttemptStartedAt = Date.now();
-    this.emitProgress("starting", "Starting the Antigravity CLI sign-in.");
+    this.attempt.begin();
+    this.attempt.progress("starting", "Starting the Antigravity CLI sign-in.");
     const home = this.homeFor();
     // Read BEFORE the run: what makes a sign-in a sign-in is a token this flow wrote.
     const baseline = tokenStamp(home);
@@ -313,20 +249,20 @@ export class AntigravityAuthManager
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       console.warn("[antigravity-auth] could not spawn the sign-in run:", this.redacted(message));
-      this.emitDiagnosticLog("error", "shipit", `Could not spawn the Antigravity CLI: ${message}`);
+      this.attempt.log("error", "shipit", `Could not spawn the Antigravity CLI: ${message}`);
       // The failure card shows this message, so it is redacted too.
       this.fail("error", this.redacted(message));
       return;
     }
 
     this.proc = proc;
-    this.emitProgress("waiting_for_url", "Waiting for the Antigravity CLI to print a sign-in link.");
+    this.attempt.progress("waiting_for_url", "Waiting for the Antigravity CLI to print a sign-in link.");
     // A pty merges the two streams, so this buffer is also what req 4's error
     // sentence is read from.
     // Whole lines, from the shared relay: the reason is in `createCliLineRelay`.
     const relay = createCliLineRelay(
       (source, line) => {
-        if (line.trim()) this.emitDiagnosticLog("info", source, line.trim());
+        if (line.trim()) this.attempt.log("info", source, line.trim());
       },
       { wrapWidth: SIGN_IN_COLS },
     );
@@ -337,9 +273,9 @@ export class AntigravityAuthManager
       // flow's process — so an unguarded callback labels old output with a new
       // account's scope, or replays an expired link as that account's challenge.
       if (this.proc !== proc) return;
-      this.stderrBuffer += chunk;
+      this.outputBuffer += chunk;
       relay.push("cli_stdout", chunk);
-      this.handleOutput(chunk);
+      this.handleOutput();
     });
 
     proc.onExit(({ exitCode, signal }) => {
@@ -354,7 +290,7 @@ export class AntigravityAuthManager
       const wrote = now !== null && (now.mtimeMs !== baseline?.mtimeMs || now.size !== baseline?.size);
       // req 4 — Google's own sentence, not ShipIt's generic copy. The
       // eligibility refusal is the case this exists for.
-      const refusal = antigravityStderrErrorText(this.stderrBuffer);
+      const refusal = antigravityStderrErrorText(this.outputBuffer);
       // The one line that says which branch below was taken, on the terminal
       // AND in the panel — a user reading a failure is looking at the panel.
       const ending =
@@ -362,7 +298,7 @@ export class AntigravityAuthManager
         + ` link=${String(hadPending)} token=${now === null ? "absent" : wrote ? "written" : "unchanged"}`
         + ` refusal=${String(refusal !== undefined)}`;
       console.log(`[antigravity-auth] ${ending}`);
-      this.emitDiagnosticLog("info", "shipit", ending);
+      this.attempt.log("info", "shipit", ending);
       // The refusal wins over the token, and a new token wins over the exit code.
       // The eligibility check runs after the token is written, so a refused account can have a
       // good token (req 4).
@@ -406,14 +342,13 @@ export class AntigravityAuthManager
    * Match the accumulated output, and only a terminated URL: a chunk can end inside the link, and a
    * truncated link wastes the CLI's 60-second window.
    */
-  private handleOutput(text: string): void {
+  private handleOutput(): void {
     if (this.lastPendingDetails) return;
-    this.outputBuffer += text;
     const match = TERMINATED_AUTH_URL_PATTERN.exec(this.outputBuffer);
     if (!match) return;
     const details: AgentAuthPendingDetails = { kind: "code-paste-url", verificationUri: match[1] };
     this.lastPendingDetails = details;
-    this.emitDiagnosticLog("info", "shipit", "Sign-in link received; waiting for the authorization code.");
+    this.attempt.log("info", "shipit", "Sign-in link received; waiting for the authorization code.");
     this.emit("pending", details);
   }
 
@@ -443,7 +378,7 @@ export class AntigravityAuthManager
   submitCode(code: string): void {
     if (!this.proc) {
       console.warn("[antigravity-auth] submitCode with no sign-in process; the code was dropped");
-      this.emitDiagnosticLog(
+      this.attempt.log(
         "warn",
         "shipit",
         "An authorization code arrived after the sign-in run had ended; it was dropped.",
@@ -460,14 +395,14 @@ export class AntigravityAuthManager
       this.submittedCodes.push(submitted);
       this.proc.write(`${submitted}\r`);
       // Never the code itself: it is a credential, and the panel is copyable.
-      this.emitDiagnosticLog("info", "shipit", "Authorization code delivered to the CLI.");
-      this.emitProgress("checking_credentials", "Code submitted — completing sign-in…");
+      this.attempt.log("info", "shipit", "Authorization code delivered to the CLI.");
+      this.attempt.progress("checking_credentials", "Code submitted — completing sign-in…");
     } catch (err) {
       // The write that threw carried the code, so the error may quote it back.
       console.warn(
         `[antigravity-auth] could not deliver the authorization code: ${this.redacted(String(err))}`,
       );
-      this.emitDiagnosticLog(
+      this.attempt.log(
         "error",
         "shipit",
         `Could not deliver the authorization code: ${String(err)}`,
@@ -517,7 +452,6 @@ export class AntigravityAuthManager
   private clearActiveScope(): void {
     this.activeCredentialDir = null;
     this.activeFlowAccountId = null;
-    this.activeAttemptId = null;
-    this.activeAttemptStartedAt = 0;
+    this.attempt.clear();
   }
 }
