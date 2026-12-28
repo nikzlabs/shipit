@@ -230,7 +230,7 @@ async function runInstallOnce(
       resetPluginNpmCache(deps, job);
       // Overlay permissions come from the lower directory. Hand over the worktree
       // without changing ownership of hardlinked objects in the shared bare cache.
-      handPluginCheckoutToWorker(job.stagingDir);
+      await handPluginCheckoutToWorker(job.stagingDir);
       await createPluginOverlay(deps.docker, spec, stackLabel(deps.stackName));
     } catch (err) {
       const reason = `could not prepare the plugin's writable layer: ${message(err)}`;

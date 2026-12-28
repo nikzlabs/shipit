@@ -152,15 +152,15 @@ describe("deleteProviderAccount", () => {
   });
 
   // A consult's home sets no session marker: its provenance is what names the account.
-  it("removes the spawn homes provisioned from the account, and leaves another account's", () => {
+  it("removes the spawn homes provisioned from the account, and leaves another account's", async () => {
     const a = connect("A");
     const b = connect("B");
     seedAccount(a.id, "tok-a");
     seedAccount(b.id, "tok-b");
     sessions.track("other-harness", "other-harness");
     sessions.setAgentId("other-harness", "codex");
-    provisionSubAgentSpawnHome(root, "other-harness", "run-a", "claude", a.id);
-    provisionSubAgentSpawnHome(root, "other-harness", "run-b", "claude", b.id);
+    await provisionSubAgentSpawnHome(root, "other-harness", "run-a", "claude", a.id);
+    await provisionSubAgentSpawnHome(root, "other-harness", "run-b", "claude", b.id);
 
     disconnect(a.id);
 
@@ -171,6 +171,18 @@ describe("deleteProviderAccount", () => {
         "utf-8",
       ),
     ).toBe("tok-b");
+  });
+
+  // Dictation cleanup runs under an id that no session row has.
+  it("stops a copy of the account that is in progress for a run without a session", async () => {
+    const a = connect("A");
+    seedAccount(a.id, "tok-a");
+    const copy = provisionSubAgentSpawnHome(root, "no-session-row", "run", "claude", a.id);
+
+    disconnect(a.id);
+
+    await expect(copy).rejects.toThrow(/credentials were removed/);
+    expect(fs.existsSync(subAgentSpawnHomeDir(root, "no-session-row", "run"))).toBe(false);
   });
 
   it("refuses while a process on the account is running a turn, naming the session", () => {

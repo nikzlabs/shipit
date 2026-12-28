@@ -330,7 +330,7 @@ async function runSubAgentInSlot(
   // Completion may happen during a different turn.
   const originatingTurnEpoch = runner.turnEpoch ?? 0;
 
-  const provisionAttempt = async (): Promise<void> => {
+  const provisionAttempt = async (signal?: AbortSignal): Promise<void> => {
     // docs/340 — OpenCode on a Claude account gets Claude's files, copied like a Claude run's.
     const credentialAgentId = accountId ? accountCredentialHarness(subAgentId, deps.credentialStore.getCredentialRoute(accountId)?.serviceId) : subAgentId;
     if (credentialAgentId === subAgentId && isOpenCodeHarness(subAgentId) && accountId && deps.ensureAgentTokenFresh && !await deps.ensureAgentTokenFresh("codex", accountId)) throw new ServiceError(401, "ChatGPT account renewal failed.");
@@ -339,7 +339,7 @@ async function runSubAgentInSlot(
       `[sub-agent] provision-spawn-home session=${sessionId} spawn=${spawnId} agent=${subAgentId} `
       + `account=${accountId ?? "flat"}`,
     );
-    provisionSubAgentSpawnHome(credentialsDir, sessionId, homeId, credentialAgentId, accountId);
+    await provisionSubAgentSpawnHome(credentialsDir, sessionId, homeId, credentialAgentId, accountId, signal);
   };
   const startedAtMs = Date.now();
   runner.emitMessage({ type: "sub_agent_spawn", sessionId, spawnId, subAgentId });
@@ -422,8 +422,6 @@ async function runSubAgentInSlot(
   };
 
   try {
-    // Provision inside the try so a partial home is released on failure.
-    await provisionAttempt();
     const spawn = () => {
       // Rebuild per attempt: failover can change the credential's environment variable.
       const subServiceRouting = serviceRoutingForSelection(
@@ -437,6 +435,8 @@ async function runSubAgentInSlot(
         prompt,
         spawnId,
         depth,
+        // Inside the spawn, so the runner is not reclaimed, and a torn-down session stops the copy.
+        prepareHome: provisionAttempt,
         ...(provisioned
           ? { homeDir: runner instanceof ContainerSessionRunner ? subAgentSpawnHomeContainerDir(homeId) : subAgentSpawnHomeDir(credentialsDir!, sessionId, homeId) }
           : {}),
@@ -501,7 +501,6 @@ async function runSubAgentInSlot(
       accountId = route.kind === "account" ? route.id : undefined;
       attemptedRouteIds.add(route.id);
       homeId = `${spawnId}-${attemptedRouteIds.size}`;
-      await provisionAttempt();
       result = await spawn();
       exhausted = detectExhaustion(result);
     }

@@ -137,7 +137,7 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
       console.warn(`[claim-session] ${message}`),
     );
     setLfsNotice(deps.chatHistoryManager, sessionId, lfs);
-    handWorkspaceBackToWorker(sessionDir);
+    await handWorkspaceBackToWorker(sessionDir);
     // Keep the install marker: the worker re-checks it against the new HEAD and dependency hash, and
     // deleting it forced a reinstall that stopped a warm session's pre-started services (docs/288).
     return { fetched, noAccess, fetchDurationMs };
@@ -176,6 +176,14 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
       console.error(`[claim-session] Failed to refresh clone to latest main:`, getErrorMessage(err));
       setStaleCodeNotice(deps.chatHistoryManager, sessionId, { repoUrl: url, noAccess: false });
       return 0;
+    }
+  }
+
+  /** Removing a repository deletes its drafts, also one that a claim is refreshing. */
+  function assertStillThere(url: string, sessionId: string): void {
+    if (!deps.repoStore.get(url)) throw new ServiceError(404, "Repository not found");
+    if (!deps.sessionManager.get(sessionId)) {
+      throw new ServiceError(409, "The session was removed while its files were prepared. Start a new one.");
     }
   }
 
@@ -257,6 +265,7 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
             return { sessionId: reusable.id, workspaceDir: reusable.workspaceDir, fetchDurationMs: 0 };
           }
           const fetchDurationMs = await refreshClaimedSession(url, reusable.id, reusable.workspaceDir, forceFetch);
+          assertStillThere(url, reusable.id);
           return { sessionId: reusable.id, workspaceDir: reusable.workspaceDir, fetchDurationMs };
         }
 
@@ -268,6 +277,7 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
             const sessionId = currentRepo.warmSessionId;
             deps.repoStore.setWarmSessionId(url, undefined);
             const fetchDurationMs = await refreshClaimedSession(url, sessionId, warmSession.workspaceDir, forceFetch);
+            assertStillThere(url, sessionId);
             rewarmPool(url);
             return { sessionId, workspaceDir: warmSession.workspaceDir, fetchDurationMs };
           }
@@ -325,10 +335,9 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
           const lfs = await materializeLfsWithWarning(workspaceDir, url, (message) =>
             console.warn(`[claim-session] ${message}`),
           );
-          handWorkspaceBackToWorker(workspaceDir);
+          await handWorkspaceBackToWorker(workspaceDir);
 
-          // Removed during the clone: its removal did not see this session.
-          if (!deps.repoStore.get(url)) throw new ServiceError(404, "Repository not found");
+          assertStillThere(url, appSessionId);
 
           deps.sessionManager.setBranch(appSessionId, branchPrefix);
           // Last, because the catch below removes the session but not its chat rows.

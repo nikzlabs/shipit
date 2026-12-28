@@ -3149,6 +3149,12 @@ describe("rebase-driver: planning#556 leases that a neighbour can invalidate", (
     const busyAtIdle: boolean[] = [];
     runner.on("idle", () => busyAtIdle.push(runner.agentBusy));
 
+    const busyAfterHandback: boolean[] = [];
+    vi.mocked(handWorkspaceBackToWorker).mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      busyAfterHandback.push(runner.postTurnWorkInFlight);
+    });
+
     const busyAtAbort: boolean[] = [];
     const origAbort = git.rebaseAbort.bind(git);
     git.rebaseAbort = async () => {
@@ -3176,6 +3182,8 @@ describe("rebase-driver: planning#556 leases that a neighbour can invalidate", (
     expect(busyAtIdle[0]).toBe(true);
     expect(busyAtAbort.length).toBeGreaterThan(0);
     for (const busy of busyAtAbort) expect(busy).toBe(true);
+    // The last handback is the attempt's own, after the flow and the deadline ended their leases.
+    expect(busyAfterHandback.at(-1)).toBe(true);
     // Taken, not leaked: a teardown lease that is never released would keep the
     // session unreclaimable until the deadline expires it.
     expect(runner.postTurnWorkInFlight).toBe(false);
@@ -3213,7 +3221,7 @@ describe("rebase-driver: planning#556 leases that a neighbour can invalidate", (
     // run its own begin/end over the same counter — which zeroes an expired depth and
     // then drops it, so the teardown needs a lease of its own.
     const busyAtHandback: boolean[] = [];
-    vi.mocked(handWorkspaceBackToWorker).mockImplementation(() => {
+    vi.mocked(handWorkspaceBackToWorker).mockImplementation(async () => {
       busyAtHandback.push(runner.agentBusy);
     });
 

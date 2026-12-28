@@ -87,11 +87,14 @@ export async function withSpawnHome<T>(
   sessionId: string,
   harnessId: AgentId,
   accountId: string | undefined,
+  signal: AbortSignal | undefined,
   body: (spawnId: string, hostHomeDir: string) => Promise<T>,
 ): Promise<T> {
   const spawnId = randomUUID();
-  provisionSubAgentSpawnHome(credentialsDir, sessionId, spawnId, harnessId, accountId);
+  await provisionSubAgentSpawnHome(credentialsDir, sessionId, spawnId, harnessId, accountId, signal);
   try {
+    // An abort event is not replayed: one that fired during the copy never reaches the body's listener.
+    signal?.throwIfAborted();
     return await body(spawnId, subAgentSpawnHomeDir(credentialsDir, sessionId, spawnId));
   } finally {
     releaseSubAgentSpawnHome(credentialsDir, sessionId, spawnId);
@@ -133,6 +136,7 @@ export class LocalBackgroundHarnessRunner implements BackgroundHarnessRunner {
         this.deps.sessionId,
         req.harnessId,
         req.accountId,
+        req.signal,
         async (_spawnId, hostHomeDir) => this.runWithHome(req, hostHomeDir, startedAt),
       );
     } catch (err) {

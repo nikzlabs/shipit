@@ -543,7 +543,7 @@ async function defaultBranch(bareCacheDir: string): Promise<string> {
 async function checkoutCommit(bareCacheDir: string, targetDir: string, commit: string): Promise<void> {
   await safeSimpleGit().raw(["clone", "--local", "--no-checkout", bareCacheDir, targetDir]);
   // Subsequent git calls use the session UID. Preserve shared hardlinked object ownership.
-  handWorkspaceBackToWorker(targetDir);
+  await handWorkspaceBackToWorker(targetDir);
   const git = safeSimpleGit(targetDir);
   await git.raw(["config", "gc.auto", "0"]);
   await git.raw(["checkout", "--detach", commit]);

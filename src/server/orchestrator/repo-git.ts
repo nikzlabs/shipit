@@ -239,7 +239,7 @@ export class RepoGit {
     linkLfsObjectsIntoClone(this.repoDir, sessionDir);
     ensureWorkspaceGitExcluded(sessionDir);
     // Hand back before dropped-uid config writes. Never chown hardlinked object files.
-    handWorkspaceBackToWorker(sessionDir);
+    await handWorkspaceBackToWorker(sessionDir);
     // Auto-gc would break shared object hardlinks.
     const sessionGit = safeSimpleGit(sessionDir);
     await sessionGit.raw(["config", "gc.auto", "0"]);

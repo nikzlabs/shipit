@@ -112,6 +112,16 @@ describe("LocalBackgroundHarnessRunner", () => {
     expect(fs.readdirSync(homes)).toEqual([]);
   });
 
+  it("starts no CLI when the caller abandons the run while its home is prepared", async () => {
+    const controller = new AbortController();
+    const run = makeRunner().run({
+      harnessId: "claude", prompt: "clean this up", model: "haiku", signal: controller.signal,
+    });
+    controller.abort();
+    expect((await run).status).toBe("error");
+    expect(agents).toEqual([]);
+  });
+
   it("cancels the CLI when the caller abandons the run", async () => {
     const runner = makeRunner();
     const controller = new AbortController();

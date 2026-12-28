@@ -47,6 +47,11 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
       + "walk is load-bearing here for the opposite reason: it must reach the legacy-alias "
       + "symlinks, which it lchowns in place without following.",
   },
+  "orchestrator/session-agent-credentials.ts": {
+    count: 1,
+    why: "An OpenCode spawn home in the per-session credentials subtree: a few small files the "
+      + "orchestrator wrote moments earlier. No git tree, no clone, no shared cache.",
+  },
   "orchestrator/cleanup-container.ts": {
     count: 1,
     why: "The cleanup container's directory, just created and holding nothing (docs/299). "

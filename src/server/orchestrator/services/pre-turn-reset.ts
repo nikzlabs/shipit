@@ -465,7 +465,7 @@ export async function autoResetMergedBranchOnContinue(
     return NOT_MOVED;
   } finally {
     // Reconcile git/worktree owners after any write, including a failed fetch or reset.
-    if (mutatedWorkspace) handWorkspaceBackToWorker(sessionDir);
+    if (mutatedWorkspace) await handWorkspaceBackToWorker(sessionDir);
   }
 }
 
@@ -862,6 +862,6 @@ export async function resetBranchToBaseExplicit(
     // A throw after the hard reset still leaves a rewritten tree.
     return moved ? { ...refused, movedLocally: true, ...moved } : refused;
   } finally {
-    handWorkspaceBackToWorker(sessionDir);
+    await handWorkspaceBackToWorker(sessionDir);
   }
 }

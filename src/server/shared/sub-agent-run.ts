@@ -121,6 +121,11 @@ export interface SubAgentSpawnRequest {
   /** The parent is a sandbox session, so its branch-block exemption applies to the spawn too (docs/211). */
   sandbox?: boolean;
   autoMemory?: boolean;
+  /**
+   * Awaited before the CLI starts. The run already counts as in flight, so the runner is not
+   * reclaimed under it; the signal aborts when the run is cancelled.
+   */
+  prepareHome?: (signal?: AbortSignal) => Promise<void>;
 }
 
 export interface SubAgentRunHandle {

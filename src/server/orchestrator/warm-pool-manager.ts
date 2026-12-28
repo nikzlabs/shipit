@@ -290,7 +290,7 @@ export function createWarmPool(
         const lfs = await materializeLfsWithWarning(workspaceDir, repoUrl, (message) =>
           console.warn(`[warm] ${message}`),
         );
-        handWorkspaceBackToWorker(workspaceDir);
+        await handWorkspaceBackToWorker(workspaceDir);
 
         // Removing the repository during the clone leaves nothing that would stop a standby.
         if (!repoStore.get(repoUrl) || !sessionManager.get(appSessionId)) {

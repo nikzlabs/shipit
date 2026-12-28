@@ -75,7 +75,7 @@ async function materializeLfsAndChown(workspaceDir: string, repoUrl: string | un
     console.warn(`[session] ${message}`),
   );
   // Use the object-aware handback: cache-linked objects must retain their owner.
-  if (result.status === "materialized") handWorkspaceBackToWorker(workspaceDir);
+  if (result.status === "materialized") await handWorkspaceBackToWorker(workspaceDir);
 }
 
 function clearPriorPrState(
@@ -425,7 +425,7 @@ async function restoreSessionWorkspaceImpl(
         + `recreated off ${startPoint ?? "HEAD"}; unpushed commits (if any) were lost`,
       );
     }
-    handWorkspaceBackToWorker(session.workspaceDir);
+    await handWorkspaceBackToWorker(session.workspaceDir);
   }
 
   if (githubAuthManager.authenticated) {

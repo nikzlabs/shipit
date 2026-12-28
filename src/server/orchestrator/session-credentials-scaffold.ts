@@ -57,7 +57,8 @@ export function perSessionCredentialsRoot(credentialsRoot: string): string {
 // Every orchestrator-side credential writer must hand new files back to the worker.
 export function chownSessionCredentialsTree(credentialsRoot: string, sessionId: string): void {
   const dir = perSessionCredentialsDir(credentialsRoot, sessionId);
-  chownTreeToSessionWorker(dir);
+  // A spawn home can hold thousands of files, and its own provision gives it to the worker.
+  chownTreeToSessionWorker(dir, undefined, path.join(dir, SUB_AGENT_HOME_SUBDIR));
   sealDirMode(dir);
 }
 
@@ -156,17 +157,14 @@ export function copyCredentialPath(
   destRoot: string,
   rel: string,
   exclude: readonly string[] = [],
-  /** Where the credentials go below `destRoot`, which must be a directory the session cannot replace. */
-  destPrefix = "",
 ): void {
   const src = path.join(srcRoot, rel);
   if (!fs.existsSync(src)) return;
-  const destRel = path.join(destPrefix, rel);
-  clearNonDirectories(destRoot, path.dirname(destRel));
-  materializeCredentialDestination(path.join(destRoot, destRel));
+  clearNonDirectories(destRoot, path.dirname(rel));
+  materializeCredentialDestination(path.join(destRoot, rel));
   const excluded = new Set(exclude.map((sub) => path.join(src, sub)));
   // Absolute source links would resolve to different files inside the session's subpath mount.
-  copyIntoTree(src, destRoot, destRel, (source) => !excluded.has(source));
+  copyIntoTree(src, destRoot, rel, (source) => !excluded.has(source));
 }
 
 export function ensureSessionCredentialsScaffold(credentialsRoot: string, sessionId: string): void {

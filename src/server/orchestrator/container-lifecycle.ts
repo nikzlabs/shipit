@@ -609,16 +609,16 @@ export function ensureDepDirMountParents(
   }
 }
 
-export function selfHealWorkspaceOwnership(
+export async function selfHealWorkspaceOwnership(
   config: Pick<ContainerConfig, "workspaceDir" | "overlaySpecs">,
   workspaceVolume: string | undefined,
-  handBack: (workspaceDir: string) => void = handWorkspaceBackToWorker,
+  handBack: (workspaceDir: string) => Promise<void> = handWorkspaceBackToWorker,
   reconcileDepDir: (depDirPath: string) => void = reconcileDepDirCacheOwnership,
-): void {
+): Promise<void> {
   // Dev/dogfood bind mount — never chown the host source tree.
   if (!workspaceVolume) return;
   const workspaceDir = config.workspaceDir;
-  handBack(workspaceDir);
+  await handBack(workspaceDir);
 
   // The worktree handback excludes dep dirs; repair their caches separately.
   const overlaySpecs = config.overlaySpecs;
@@ -772,9 +772,13 @@ export async function createContainer(
   let signalEgressFirewallReady: () => void = () => {};
   // A GPU attempt's container until it starts or is removed; the cleanup below reads only `sc.id`.
   let unpublishedId: string | undefined;
+  let madeDockerResources = false;
 
   try {
-    selfHealWorkspaceOwnership(config, deps.workspaceVolume);
+    await selfHealWorkspaceOwnership(config, deps.workspaceVolume);
+    // A teardown during the walk can have let a replacement start, and the steps below remove by shared names.
+    abortIfTornDown("after the workspace handback");
+    madeDockerResources = true;
 
     if (config.overlaySpecs) {
       prepareOverlayDirs(config.overlaySpecs, {
@@ -1042,6 +1046,9 @@ export async function createContainer(
     // A replacement may already own the session's resources and reused IP. Remove only our container in that case.
     const existing = deps.containers.get(config.sessionId);
     const supersededByNewer = existing !== undefined && existing !== sc;
+    // A teardown that found this create's record chose what to keep: an agent-only restart keeps the Compose stack.
+    const teardownOwnsCleanup = err instanceof ContainerCreateCancelledError
+      && !madeDockerResources && sc.status !== "starting";
     const endRelease = deps.releaseAgentAddresses?.(sc);
     if (existing === sc) {
       deps.containers.delete(config.sessionId);
@@ -1056,7 +1063,7 @@ export async function createContainer(
         // Container reference invalid
       }
     }
-    if (!supersededByNewer) {
+    if (!supersededByNewer && !teardownOwnsCleanup) {
       try {
         await cleanupSessionDockerResources(deps.docker, config.sessionId);
       } catch {
@@ -1076,7 +1083,7 @@ export async function createContainer(
       try { await deps.docker.getContainer(unpublishedId).remove({ force: true }); } catch { /* may already be gone */ }
     }
     // Remove all requested volume names after the container, including plain volumes Docker substituted.
-    if (sc.overlayVolumeNames && !supersededByNewer) {
+    if (sc.overlayVolumeNames && !supersededByNewer && !teardownOwnsCleanup) {
       for (const name of sc.overlayVolumeNames) {
         await removeOverlayVolume(deps.docker, name);
       }
