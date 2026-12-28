@@ -139,11 +139,24 @@ export interface PluginReposSnapshot {
 
 const PLUGIN_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
+const KNOWN_PLUGINS_KEYS = new Set(["repos", "use"]);
 const KNOWN_REPO_KEYS = new Set(["repo", "name", "branch", "pin"]);
 const KNOWN_USE_KEYS = new Set(["plugin", "from", "alias", "overrides"]);
 const KNOWN_OVERRIDE_KEYS = new Set(["services", "commands", "settings"]);
 const KNOWN_SERVICE_OVERRIDE_KEYS = new Set(["autostart", "as", "port"]);
 const KNOWN_COMMAND_OVERRIDE_KEYS = new Set(["as", "memory"]);
+
+/** `path` starts with `plugins` or `exports`: the repository card finds its warnings by it. */
+function warnUnknownKeys(
+  value: Record<string, unknown>,
+  known: ReadonlySet<string>,
+  path: string,
+  warnings: string[],
+): void {
+  for (const key of Object.keys(value)) {
+    if (!known.has(key)) warnings.push(`Unknown key \`${path}.${key}\` in shipit.yaml.`);
+  }
+}
 
 const MEMORY_UNITS: Readonly<Record<string, number>> = { k: 1024, m: 1024 ** 2, g: 1024 ** 3 };
 const MEMORY_SIZE_RE = /^(\d+(?:\.\d+)?)\s*([kmg])(?:i?b)?$/i;
@@ -187,11 +200,7 @@ export function parsePluginRepos(
     return { declared: true, repos: [], uses: [] };
   }
 
-  for (const key of Object.keys(raw)) {
-    if (key !== "repos" && key !== "use") {
-      warnings.push(`Unknown key \`plugins.${key}\` in shipit.yaml.`);
-    }
-  }
+  warnUnknownKeys(raw, KNOWN_PLUGINS_KEYS, "plugins", warnings);
 
   const repos = parseRepoList(raw.repos, trackers, warnings);
   const uses = parseUseList(raw.use, repos, warnings);
@@ -282,11 +291,7 @@ function parseRepoEntry(entry: unknown, index: number, warnings: string[]): Decl
 
   if (!isMapping(entry)) return drop("each entry must be a mapping with `repo:` and `name:`");
 
-  for (const key of Object.keys(entry)) {
-    if (!KNOWN_REPO_KEYS.has(key)) {
-      warnings.push(`Unknown key \`plugins.repos[${index}].${key}\` in shipit.yaml.`);
-    }
-  }
+  warnUnknownKeys(entry, KNOWN_REPO_KEYS, `plugins.repos[${index}]`, warnings);
 
   const rawRepo = entry.repo;
   if (typeof rawRepo !== "string" || !rawRepo.trim()) {
@@ -430,11 +435,7 @@ function parseOverrides(
 
   if (!isMapping(raw)) return fail("overrides", "must be a mapping");
 
-  for (const key of Object.keys(raw)) {
-    if (!KNOWN_OVERRIDE_KEYS.has(key)) {
-      warnings.push(`Unknown key \`plugins.use[${useIndex}].overrides.${key}\` in shipit.yaml.`);
-    }
-  }
+  warnUnknownKeys(raw, KNOWN_OVERRIDE_KEYS, `plugins.use[${useIndex}].overrides`, warnings);
 
   const services: Record<string, PluginServiceOverride> = {};
   if (raw.services !== undefined && raw.services !== null) {
@@ -442,11 +443,7 @@ function parseOverrides(
     for (const [svc, val] of Object.entries(raw.services)) {
       const field = `overrides.services.${svc}`;
       if (!isMapping(val)) return fail(field, "must be a mapping");
-      for (const key of Object.keys(val)) {
-        if (!KNOWN_SERVICE_OVERRIDE_KEYS.has(key)) {
-          warnings.push(`Unknown key \`plugins.use[${useIndex}].${field}.${key}\` in shipit.yaml.`);
-        }
-      }
+      warnUnknownKeys(val, KNOWN_SERVICE_OVERRIDE_KEYS, `plugins.use[${useIndex}].${field}`, warnings);
       const out: PluginServiceOverride = {};
       if (val.autostart !== undefined && val.autostart !== null) {
         if (typeof val.autostart !== "boolean") return fail(`${field}.autostart`, "must be true or false");
@@ -473,11 +470,7 @@ function parseOverrides(
     for (const [cmd, val] of Object.entries(raw.commands)) {
       const field = `overrides.commands.${cmd}`;
       if (!isMapping(val)) return fail(field, "must be a mapping");
-      for (const key of Object.keys(val)) {
-        if (!KNOWN_COMMAND_OVERRIDE_KEYS.has(key)) {
-          warnings.push(`Unknown key \`plugins.use[${useIndex}].${field}.${key}\` in shipit.yaml.`);
-        }
-      }
+      warnUnknownKeys(val, KNOWN_COMMAND_OVERRIDE_KEYS, `plugins.use[${useIndex}].${field}`, warnings);
       const out: PluginCommandOverride = {};
       if (val.as !== undefined && val.as !== null) {
         const as = parseAlias(val.as);
@@ -525,6 +518,8 @@ const KNOWN_EXPORT_KEYS = new Set([
   "mcp",
 ]);
 
+const KNOWN_EXPORTS_KEYS = new Set(["plugins"]);
+const KNOWN_SETTING_KEYS = new Set(["description", "default"]);
 const KNOWN_MCP_KEYS = new Set(["service", "path"]);
 
 const KNOWN_CLI_KEYS = new Set(["entry", "memory"]);
@@ -556,13 +551,7 @@ function parseRequirementList(
     let value: unknown = entry;
     let optional = false;
     if (isMapping(entry)) {
-      for (const key of Object.keys(entry)) {
-        if (!KNOWN_REQUIREMENT_KEYS.has(key)) {
-          warnings.push(
-            `Unknown key \`exports.plugins.${exportName}.${field}[].${key}\` in shipit.yaml.`,
-          );
-        }
-      }
+      warnUnknownKeys(entry, KNOWN_REQUIREMENT_KEYS, `exports.plugins.${exportName}.${field}[]`, warnings);
       if (entry.name === undefined || entry.name === null) {
         return { error: `each \`${field}\` entry needs a \`name:\`` };
       }
@@ -603,11 +592,7 @@ export function parsePluginExports(raw: unknown, warnings: string[]): PluginExpo
     warnings.push("`exports` must be a mapping (object); ignoring it.");
     return [];
   }
-  for (const key of Object.keys(raw)) {
-    if (key !== "plugins") {
-      warnings.push(`Unknown key \`exports.${key}\` in shipit.yaml.`);
-    }
-  }
+  warnUnknownKeys(raw, KNOWN_EXPORTS_KEYS, "exports", warnings);
   const rawPlugins = raw.plugins;
   if (rawPlugins === undefined || rawPlugins === null) return [];
   if (!isMapping(rawPlugins)) {
@@ -635,11 +620,7 @@ function parseExportEntry(name: string, entry: unknown, warnings: string[]): Plu
   }
   if (!isMapping(entry)) return drop("each plugin must be a mapping");
 
-  for (const key of Object.keys(entry)) {
-    if (!KNOWN_EXPORT_KEYS.has(key)) {
-      warnings.push(`Unknown key \`exports.plugins.${name}.${key}\` in shipit.yaml.`);
-    }
-  }
+  warnUnknownKeys(entry, KNOWN_EXPORT_KEYS, `exports.plugins.${name}`, warnings);
 
   const compose = optionalRelPath(entry.compose, `exports.plugins.${name}.compose`);
   const skills = optionalRelPath(entry.skills, `exports.plugins.${name}.skills`);
@@ -663,11 +644,7 @@ function parseExportEntry(name: string, entry: unknown, warnings: string[]): Plu
       let p: unknown = val;
       let pathLabel = `exports.plugins.${name}.cli.${cmd}`;
       if (isMapping(val)) {
-        for (const key of Object.keys(val)) {
-          if (!KNOWN_CLI_KEYS.has(key)) {
-            warnings.push(`Unknown key \`exports.plugins.${name}.cli.${cmd}.${key}\` in shipit.yaml.`);
-          }
-        }
+        warnUnknownKeys(val, KNOWN_CLI_KEYS, `exports.plugins.${name}.cli.${cmd}`, warnings);
         p = val.entry;
         pathLabel = `${pathLabel}.entry`;
         if (val.memory !== undefined && val.memory !== null) {
@@ -731,11 +708,7 @@ function parseExportEntry(name: string, entry: unknown, warnings: string[]): Plu
         continue;
       }
       if (!isMapping(sVal)) return drop(`\`settings.${sName}\` must be a mapping (description/default)`);
-      for (const key of Object.keys(sVal)) {
-        if (key !== "description" && key !== "default") {
-          warnings.push(`Unknown key \`exports.plugins.${name}.settings.${sName}.${key}\` in shipit.yaml.`);
-        }
-      }
+      warnUnknownKeys(sVal, KNOWN_SETTING_KEYS, `exports.plugins.${name}.settings.${sName}`, warnings);
       const out: { description?: string; default?: string | number | boolean } = {};
       if (sVal.description !== undefined) {
         if (typeof sVal.description !== "string") return drop(`\`settings.${sName}.description\` must be a string`);
@@ -776,11 +749,7 @@ function parseExportMcp(
 ): PluginMcpDeclaration | { error: string } | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (!isMapping(raw)) return { error: "`mcp` must be a mapping with `service:` and an optional `path:`" };
-  for (const key of Object.keys(raw)) {
-    if (!KNOWN_MCP_KEYS.has(key)) {
-      warnings.push(`Unknown key \`exports.plugins.${name}.mcp.${key}\` in shipit.yaml.`);
-    }
-  }
+  warnUnknownKeys(raw, KNOWN_MCP_KEYS, `exports.plugins.${name}.mcp`, warnings);
   const service = typeof raw.service === "string" ? raw.service.trim() : "";
   if (!service) return { error: "`mcp.service` must name the service the MCP server runs on" };
   if (!hasCompose) return { error: "`mcp` names a service, so the plugin needs a `compose` fragment" };

@@ -128,10 +128,8 @@ const APP_CASES = !appUrl ? {} : {
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "spinner-cost-"));
 const rows = [];
-for (const [name, html] of Object.entries(CASES)) {
-  const file = path.join(dir, `${name}.html`);
-  fs.writeFileSync(file, html);
-  const out = execFileSync("node", [path.join(here, "trace-idle-frames.mjs"), `file://${file}`, String(seconds)],
+function measure(name, args) {
+  const out = execFileSync("node", [path.join(here, "trace-idle-frames.mjs"), ...args],
     { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   const r = JSON.parse(out);
   rows.push({
@@ -147,23 +145,15 @@ for (const [name, html] of Object.entries(CASES)) {
       : 0,
   });
 }
+for (const [name, html] of Object.entries(CASES)) {
+  const file = path.join(dir, `${name}.html`);
+  fs.writeFileSync(file, html);
+  measure(name, [`file://${file}`, String(seconds)]);
+}
 for (const [name, injector] of Object.entries(APP_CASES)) {
   const file = path.join(dir, `${name.replace(/\W+/g, "-")}.js`);
   fs.writeFileSync(file, injector);
-  const out = execFileSync("node", [path.join(here, "trace-idle-frames.mjs"), appUrl, String(seconds),
-    "--settle=5000", `--eval=${file}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-  const r = JSON.parse(out);
-  rows.push({
-    case: name,
-    drawFps: r.drawFramesPerSecond,
-    mainFps: r.beginMainThreadFramesPerSecond,
-    busyMsPerS: r.mainThreadBusyPerSecondMs,
-    visibleLayers: r.visibleLayers,
-    recalcsPerMainFrame: r.beginMainThreadFramesPerSecond
-      ? +((r.events?.UpdateLayoutTree?.calls ?? 0)
-        / (r.beginMainThreadFramesPerSecond * r.windowSeconds)).toFixed(2)
-      : 0,
-  });
+  measure(name, [appUrl, String(seconds), "--settle=5000", `--eval=${file}`]);
 }
 
 console.table(rows);

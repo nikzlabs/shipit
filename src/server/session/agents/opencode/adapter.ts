@@ -1,5 +1,4 @@
 import { EventEmitter } from "node:events";
-import fs from "node:fs";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
@@ -24,7 +23,7 @@ import {
   hideHarnessCredentialsFromShell,
   scrubHarnessEnvCredentials,
 } from "../../../shared/spawn-routing.js";
-import { resolveMcpServer } from "../../mcp-resolve.js";
+import { resolveMcpServers } from "../../mcp-resolve.js";
 import { PLAYWRIGHT_MCP_ARGS, PLAYWRIGHT_MCP_COMMAND } from "../playwright-mcp.js";
 import { disableOpenCodeSnapshots, opencodeModelArg, opencodeProviderConfig, isOpenCodeAccountRouting, opencodeAccountConfig, prepareOpenCodeAccountEnv } from "../../../shared/opencode-spawn-shaping.js";
 import { parseOpencodeLine, OpencodeTurnAccumulator, type OpencodeEvent, type OpencodeToolPart } from "../../../shared/opencode-stream.js";
@@ -38,6 +37,7 @@ import { ensureManagedOpenCodeData, readOpenCodeAccount, removeOpenCodeAccount }
 import { OpenCodeSubscriptionLimits } from "./subscription-limits.js";
 import { shipitToolSpec } from "../../mcp-tool-spec.js";
 import { exitCodeOf } from "../exit-code.js";
+import { newestLogMtime } from "./log-heartbeat.js";
 
 const ERROR_EXIT_GRACE_MS = 2_000;
 
@@ -439,7 +439,7 @@ export class OpencodeAdapter
     const proc = this.proc;
     if (!proc) return;
 
-    const lastSign = Math.max(this.lastActivityAt, this.readLogHeartbeat() ?? 0);
+    const lastSign = Math.max(this.lastActivityAt, newestLogMtime(this.logDir) ?? 0);
     const idleFor = Date.now() - lastSign;
     if (idleFor < STALL_DEADLINE_MS) {
       this.scheduleStallCheck(STALL_DEADLINE_MS - idleFor);
@@ -455,20 +455,6 @@ export class OpencodeAdapter
     console.warn(`[opencode] stall deadline (${minutes}m) reached — ending the turn`);
     this.emit("log", "server", this.stallReason);
     killProcessTree(proc, "SIGTERM", { label: "opencode-stall" });
-  }
-
-  private readLogHeartbeat(): number | null {
-    if (!this.logDir) return null;
-    try {
-      let newest = 0;
-      for (const entry of fs.readdirSync(this.logDir)) {
-        const { mtimeMs } = fs.statSync(path.join(this.logDir, entry));
-        if (mtimeMs > newest) newest = mtimeMs;
-      }
-      return newest > 0 ? newest : null;
-    } catch {
-      return null;
-    }
   }
 
   private sawAnyEvent(): boolean {
@@ -810,28 +796,20 @@ export class OpencodeAdapter
       };
     }
 
-    for (const server of ctx.servers) {
-      const { resolved, missing } = resolveMcpServer(server);
-      if (resolved) {
-        const r = resolved as { command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string> };
-        servers[server.name] = r.url
-          ? {
-              type: "remote",
-              url: r.url,
-              enabled: true,
-              ...(r.headers ? { headers: r.headers } : {}),
-            }
-          : {
-              type: "local",
-              command: [r.command ?? "", ...(r.args ?? [])],
-              enabled: true,
-              ...(r.env ? { environment: r.env } : {}),
-            };
-      } else {
-        const reason = `missing secret: ${missing.join(", ")}`;
-        console.warn(`[mcp] dropping server "${server.name}": ${reason}`);
-        ctx.onServerFailed(server.name, reason);
-      }
+    for (const { server, resolved } of resolveMcpServers(ctx)) {
+      servers[server.name] = resolved.url
+        ? {
+            type: "remote",
+            url: resolved.url,
+            enabled: true,
+            ...(resolved.headers ? { headers: resolved.headers } : {}),
+          }
+        : {
+            type: "local",
+            command: [resolved.command ?? "", ...(resolved.args ?? [])],
+            enabled: true,
+            ...(resolved.env ? { environment: resolved.env } : {}),
+          };
     }
 
     this.pendingMcpServers = servers;

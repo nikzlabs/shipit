@@ -17,7 +17,7 @@ import type {
   AgentRunParams,
   PermissionRequester,
 } from "../agent-process.js";
-import { resolveMcpServer } from "../../mcp-resolve.js";
+import { resolveMcpServers } from "../../mcp-resolve.js";
 import { exitCodeOf } from "../exit-code.js";
 import { getErrorMessage } from "../../../shared/utils.js";
 import {
@@ -501,15 +501,7 @@ export class CodexAdapter
       );
     }
 
-    for (const server of ctx.servers) {
-      const { resolved, missing } = resolveMcpServer(server);
-      if (!resolved) {
-        const reason = `missing secret: ${missing.join(", ")}`;
-        console.warn(`[mcp] dropping server "${server.name}": ${reason}`);
-        ctx.onServerFailed(server.name, reason);
-        continue;
-      }
-
+    for (const { server, resolved } of resolveMcpServers(ctx)) {
       lines.push("", `[mcp_servers.${server.name}]`);
       if (server.type === "stdio") {
         const renamed: { from: string; to: string }[] = [];

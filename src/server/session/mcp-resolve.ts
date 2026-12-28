@@ -1,11 +1,20 @@
 
-import type { McpServerConfig } from "./agents/agent-process.js";
+import type { AgentMcpWriteContext, McpServerConfig } from "./agents/agent-process.js";
 import { credentialLookupEnv } from "../shared/held-credentials.js";
 import { substituteMcpPlaceholders } from "../shared/mcp-placeholders.js";
 
+export interface ResolvedMcpServer {
+  type?: "http";
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  url?: string;
+  headers?: Record<string, string>;
+}
+
 export interface McpResolveResult {
   /** Null means a credential is missing; omit this server from the turn. */
-  resolved: Record<string, unknown> | null;
+  resolved: ResolvedMcpServer | null;
   missing: string[];
 }
 
@@ -24,7 +33,7 @@ export function resolveMcpServer(
     return out;
   };
 
-  let resolved: Record<string, unknown>;
+  let resolved: ResolvedMcpServer;
   if (server.type === "stdio") {
     resolved = {
       command: server.command,
@@ -43,4 +52,18 @@ export function resolveMcpServer(
     return { resolved: null, missing: [...new Set(missing)] };
   }
   return { resolved, missing: [] };
+}
+
+/** Leaves out a server whose secret is missing, and reports it. */
+export function resolveMcpServers(
+  ctx: Pick<AgentMcpWriteContext, "servers" | "onServerFailed">,
+): { server: McpServerConfig; resolved: ResolvedMcpServer }[] {
+  return ctx.servers.flatMap((server) => {
+    const { resolved, missing } = resolveMcpServer(server);
+    if (resolved) return [{ server, resolved }];
+    const reason = `missing secret: ${missing.join(", ")}`;
+    console.warn(`[mcp] dropping server "${server.name}": ${reason}`);
+    ctx.onServerFailed(server.name, reason);
+    return [];
+  });
 }

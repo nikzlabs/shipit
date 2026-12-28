@@ -1,3 +1,5 @@
+import { escapeAttribute } from "../preview-embed/bootstrap.js";
+
 /**
  * Tells WebRTC in a previewed page about ShipIt's relay (docs/352-preview-webrtc), so the app and
  * its media server need no setting for it. The app's own servers stay in the list.
@@ -59,6 +61,6 @@ export interface WebrtcRelayForPage {
 
 /** The values ride as an attribute, so the body and its CSP hash stay constant (`buildEmbedResolverScript`). */
 export function buildWebrtcRelayScript(relay: WebrtcRelayForPage): string {
-  const attribute = JSON.stringify(relay).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+  const attribute = escapeAttribute(JSON.stringify(relay));
   return `<script ${WEBRTC_RELAY_MARKER}="${attribute}">${WEBRTC_RELAY_SOURCE}</script>`;
 }

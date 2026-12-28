@@ -108,50 +108,28 @@ function parseComparator(token: string): Comparator[] | null {
   const { major, minor, patch } = partial;
   const lower: NodeVersion = { major, minor: minor ?? 0, patch: patch ?? 0 };
 
+  const nextMajor: NodeVersion = { major: major + 1, minor: 0, patch: 0 };
+  // The first version after everything the partial covers.
+  const upper: NodeVersion = minor === null ? nextMajor : { major, minor: minor + 1, patch: 0 };
+
   switch (op) {
     case ">=":
       return [{ op: ">=", version: lower }];
     case ">":
-      if (minor === null) return [{ op: ">=", version: { major: major + 1, minor: 0, patch: 0 } }];
-      if (patch === null) return [{ op: ">=", version: { major, minor: minor + 1, patch: 0 } }];
-      return [{ op: ">", version: lower }];
+      return [patch === null ? { op: ">=", version: upper } : { op: ">", version: lower }];
     case "<=":
-      if (minor === null) return [{ op: "<", version: { major: major + 1, minor: 0, patch: 0 } }];
-      if (patch === null) return [{ op: "<", version: { major, minor: minor + 1, patch: 0 } }];
-      return [{ op: "<=", version: lower }];
+      return [patch === null ? { op: "<", version: upper } : { op: "<=", version: lower }];
     case "<":
       return [{ op: "<", version: lower }];
     case "^":
       // The ^0.x special case is not implemented.
-      return [
-        { op: ">=", version: lower },
-        { op: "<", version: { major: major + 1, minor: 0, patch: 0 } },
-      ];
-    case "~": {
-      const upper: NodeVersion =
-        minor === null
-          ? { major: major + 1, minor: 0, patch: 0 }
-          : { major, minor: minor + 1, patch: 0 };
-      return [
-        { op: ">=", version: lower },
-        { op: "<", version: upper },
-      ];
-    }
-    default: {
-      if (minor === null) {
-        return [
-          { op: ">=", version: lower },
-          { op: "<", version: { major: major + 1, minor: 0, patch: 0 } },
-        ];
-      }
-      if (patch === null) {
-        return [
-          { op: ">=", version: lower },
-          { op: "<", version: { major, minor: minor + 1, patch: 0 } },
-        ];
-      }
-      return [{ op: "=", version: lower }];
-    }
+      return [{ op: ">=", version: lower }, { op: "<", version: nextMajor }];
+    case "~":
+      return [{ op: ">=", version: lower }, { op: "<", version: upper }];
+    default:
+      return patch === null
+        ? [{ op: ">=", version: lower }, { op: "<", version: upper }]
+        : [{ op: "=", version: lower }];
   }
 }
 

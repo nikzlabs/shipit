@@ -1,3 +1,5 @@
+import type { ChecksSummary } from "./github-types.js";
+
 export type ReleaseBumpType = "major" | "minor" | "patch" | "prerelease";
 
 // release-branch delegates tagging to CI after the bump PR merges.
@@ -15,13 +17,7 @@ export type ReleasePhase =
   | "failed"
   | "cancelled";
 
-export interface ReleaseChecksSummary {
-  state: "pending" | "success" | "failure" | "none";
-  total: number;
-  passed: number;
-  failed: number;
-  pending: number;
-}
+export type ReleaseChecksSummary = ChecksSummary;
 
 export interface PublishedReleaseInfo {
   name: string;

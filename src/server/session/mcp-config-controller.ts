@@ -6,8 +6,7 @@ import type {
   McpServerConfig,
 } from "./agents/agent-process.js";
 import { resolveBridge } from "./mcp-bridge-paths.js";
-import { credentialLookupEnv } from "../shared/held-credentials.js";
-import { substituteMcpPlaceholders } from "../shared/mcp-placeholders.js";
+import { resolveMcpServer } from "./mcp-resolve.js";
 import type { McpHttpServerConfig, ServiceMcpServer } from "../shared/types/mcp-types.js";
 import { bridgeHeaderEnvPrefix } from "../shared/mcp-bridge-headers.js";
 import type { WorkerSSEEvent } from "./sse-broadcaster.js";
@@ -134,33 +133,8 @@ export class McpConfigController {
   resolveMcpServerConfig(
     server: McpServerConfig,
   ): { ok: true; config: McpServerConfig } | { ok: false; error: string } {
-    const missing: string[] = [];
-    const lookup = credentialLookupEnv();
-    const subst = (value: string): string =>
-      substituteMcpPlaceholders(value, lookup, missing);
-    const substRecord = (rec?: Record<string, string>): Record<string, string> | undefined => {
-      if (!rec) return undefined;
-      const out: Record<string, string> = {};
-      for (const [k, v] of Object.entries(rec)) out[k] = subst(v);
-      return out;
-    };
-
-    let config: McpServerConfig;
-    if (server.type === "stdio") {
-      config = {
-        ...server,
-        ...(server.args ? { args: server.args.map(subst) } : {}),
-        ...(server.env ? { env: substRecord(server.env) } : {}),
-      };
-    } else {
-      config = {
-        ...server,
-        ...(server.headers ? { headers: substRecord(server.headers) } : {}),
-      };
-    }
-    if (missing.length > 0) {
-      return { ok: false, error: `missing secret: ${[...new Set(missing)].join(", ")}` };
-    }
-    return { ok: true, config };
+    const { resolved, missing } = resolveMcpServer(server);
+    if (!resolved) return { ok: false, error: `missing secret: ${missing.join(", ")}` };
+    return { ok: true, config: { ...server, ...resolved } as McpServerConfig };
   }
 }

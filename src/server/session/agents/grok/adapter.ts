@@ -41,7 +41,7 @@ import {
   hideHarnessCredentialsFromShell,
   scrubHarnessEnvCredentials,
 } from "../../../shared/spawn-routing.js";
-import { resolveMcpServer } from "../../mcp-resolve.js";
+import { resolveMcpServers } from "../../mcp-resolve.js";
 import { PLAYWRIGHT_MCP_ARGS, PLAYWRIGHT_MCP_COMMAND } from "../playwright-mcp.js";
 import { grokResultErrorText, parseGrokLine, type GrokEvent, type GrokMessage, type GrokUsage } from "./stream.js";
 import { normalizeGrokToolCall, normalizeGrokToolResult } from "./grok-tool-normalizer.js";
@@ -49,6 +49,7 @@ import { renderGrokConfigToml, type GrokMcpServer } from "./config-toml.js";
 import { isGoalControlInFlight, runGrokGoalControl } from "./grok-goal.js";
 import { shipitToolSpec } from "../../mcp-tool-spec.js";
 import { exitCodeOf } from "../exit-code.js";
+import { getErrorMessage } from "../../../shared/utils.js";
 
 const NPM_BIN_DIR = /(^|[\\/])node_modules[\\/]\.bin[\\/]?$/;
 
@@ -663,7 +664,7 @@ export class GrokAdapter
         // A read that lands after its deadline belongs to a turn the orchestrator has finished.
         if (turn === this.goalReadToken) this.emit("event", { type: "agent_goal_updated", goal });
       } catch (err) {
-        console.warn(`[grok] could not read the goal after a /goal turn: ${err instanceof Error ? err.message : String(err)}`);
+        console.warn(`[grok] could not read the goal after a /goal turn: ${getErrorMessage(err)}`);
       }
     })();
     // The turn's result waits on this, so it is bounded whatever the read does.
@@ -816,7 +817,7 @@ export class GrokAdapter
       return "done";
     } catch (err) {
       console.warn(
-        `[grok] failed to publish rotated auth.json back to ${dest}: ${err instanceof Error ? err.message : String(err)}`
+        `[grok] failed to publish rotated auth.json back to ${dest}: ${getErrorMessage(err)}`
           + " — quarantining the rotation so cleanup cannot delete it",
       );
       return "strand";
@@ -835,7 +836,7 @@ export class GrokAdapter
       console.warn(`[grok] quarantined unpublishable auth.json at ${quarantined}`);
     } catch (err) {
       console.warn(
-        `[grok] failed to quarantine ${spawnAuth} to ${quarantined}: ${err instanceof Error ? err.message : String(err)}`,
+        `[grok] failed to quarantine ${spawnAuth} to ${quarantined}: ${getErrorMessage(err)}`,
       );
     }
   }
@@ -883,34 +884,20 @@ export class GrokAdapter
       };
     }
 
-    for (const server of ctx.servers) {
-      const { resolved, missing } = resolveMcpServer(server);
-      if (resolved) {
-        const r = resolved as {
-          command?: string;
-          args?: string[];
-          env?: Record<string, string>;
-          url?: string;
-          headers?: Record<string, string>;
-        };
-        servers[server.name] = r.url
-          ? {
-              transport: "http",
-              url: r.url,
-              enabled: true,
-              ...(r.headers ? { headers: r.headers } : {}),
-            }
-          : {
-              command: r.command ?? "",
-              args: r.args ?? [],
-              enabled: true,
-              ...(r.env ? { env: r.env } : {}),
-            };
-      } else {
-        const reason = `missing secret: ${missing.join(", ")}`;
-        console.warn(`[mcp] dropping server "${server.name}": ${reason}`);
-        ctx.onServerFailed(server.name, reason);
-      }
+    for (const { server, resolved } of resolveMcpServers(ctx)) {
+      servers[server.name] = resolved.url
+        ? {
+            transport: "http",
+            url: resolved.url,
+            enabled: true,
+            ...(resolved.headers ? { headers: resolved.headers } : {}),
+          }
+        : {
+            command: resolved.command ?? "",
+            args: resolved.args ?? [],
+            enabled: true,
+            ...(resolved.env ? { env: resolved.env } : {}),
+          };
     }
 
     this.pendingMcpServers = servers;
