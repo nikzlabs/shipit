@@ -273,6 +273,16 @@ services:
     expect(snapshot).not.toContain("a$$$$b");
   });
 
+  // Compose does not decode `$$` in a key (checked on 5.5.1), so an escaped key would stay doubled.
+  it("keeps a $ in a key as the project file has it", async () => {
+    const dir = setup("services:\n  web:\n    image: node:22\n    x-shipit-preview: auto\n    environment:\n      A$B: one\n      C$$D: two\n");
+    const { mgr } = harness(dir);
+    await mgr.start();
+
+    const snapshot = parseYaml(recordedSnapshot(dir, "web")) as Model;
+    expect(snapshot.services.web.environment).toEqual({ A$B: "one", C$$D: "two" });
+  });
+
   // Only the resolved model shows a value that comes from an `env_file`.
   it("gives a session UID's service a HOME unless the project sets one", async () => {
     const dir = setup(
