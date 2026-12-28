@@ -238,58 +238,7 @@ export async function getDiffVsBranch(
   const headHash = await git.getHeadHash();
   if (!headHash) throw new ServiceError(400, "No commits in repository");
 
-  const changedFiles = await git.diffNameStatus(mergeBaseHash, "HEAD");
-  const diffSummary = await git.diffSummary(`${mergeBaseHash}...HEAD`);
-
-  const statsMap = new Map<string, { insertions: number; deletions: number; binary: boolean }>();
-  for (const f of diffSummary) {
-    statsMap.set(f.file, { insertions: f.insertions, deletions: f.deletions, binary: f.binary });
-  }
-
-  const files: FileDiff[] = [];
-  let totalInsertions = 0;
-  let totalDeletions = 0;
-  const resolveLfs = createLfsBlobResolver(git.dir, { resolveRemoteCredential });
-
-  for (const entry of changedFiles) {
-    const stats = statsMap.get(entry.path) ?? { insertions: 0, deletions: 0, binary: false };
-    const isBinary = stats.binary;
-
-    let status: FileDiff["status"];
-    switch (entry.status) {
-      case "A": status = "added"; break;
-      case "D": status = "deleted"; break;
-      case "R": status = "renamed"; break;
-      default: status = "modified"; break;
-    }
-
-    const { oldContent, newContent, image, lfs } = await buildFileDiffContent(
-      git, mergeBaseHash, headHash, entry, status, isBinary, resolveLfs,
-    );
-
-    totalInsertions += stats.insertions;
-    totalDeletions += stats.deletions;
-
-    files.push({
-      path: entry.path,
-      oldPath: entry.oldPath,
-      status,
-      insertions: stats.insertions,
-      deletions: stats.deletions,
-      binary: isBinary,
-      image,
-      lfs,
-      oldContent,
-      newContent,
-    });
-  }
-
-  return {
-    fromCommit: mergeBaseHash,
-    toCommit: headHash,
-    files,
-    stats: { totalInsertions, totalDeletions, filesChanged: files.length },
-  };
+  return getTurnDiff(git, mergeBaseHash, headHash, resolveRemoteCredential);
 }
 
 export async function gitRollback(

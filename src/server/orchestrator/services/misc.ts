@@ -15,14 +15,12 @@ import type { BootstrapData, GlobalSettings } from "./types.js";
 import type { RuntimeMode, SessionInfo } from "../../shared/types.js";
 import { modelListField } from "../../shared/catalogue/index.js";
 import { resolveHarnessOnboarding, listAgents, getGlobalSettings } from "./settings.js";
+import { declaredDefaults } from "./settings-derivation.js";
 import { getGitHubStatus } from "./github.js";
 import { listRepos } from "./repos.js";
 import { sessionCredentialsRoot } from "../session-credentials.js";
 import { stopRetainedManager } from "../retained-stack.js";
 import type { ServiceManager } from "../service-manager.js";
-import { DEFAULT_AGENT_COMMENT_PREFIX } from "../../shared/agent-comment-prefix.js";
-import { DEFAULT_COMPACTION_MIN_CONTEXT_TOKENS } from "../../shared/compaction-threshold.js";
-import { DEFAULT_ISSUE_CHECK_MINUTES } from "../../shared/issue-check.js";
 
 export function getUsageStats(usageManager: UsageManager) {
   return usageManager.getStats();
@@ -71,37 +69,12 @@ export async function getBootstrapData(deps: {
       return {
         // Settings failure must not disable a runnable agent or repeat onboarding.
         ...resolveHarnessOnboarding(deps.agentRegistry, deps.credentialStore),
-        gitIdentity: { name: "", email: "" },
-        systemPrompt: "",
-        systemPromptOps: "",
+        ...declaredDefaults(),
         agents: listAgents(deps.agentRegistry),
         failoverCutoffs: {},
         accountSelectionMode: {},
         memoryBudgetMb: deps.credentialStore?.getMemoryBudgetMb() ?? null,
-        agentSystemInstructionsEnabled: true,
         agentSystemInstructions: "",
-        autoCreatePr: false,
-        liveSteering: true,
-        claudeMemory: true,
-        codeModeOpencode2: true,
-        codeModeClaude: false,
-        codeModeCodex: false,
-        codeModeOpencode: false,
-        autoResolveConflicts: false,
-        autoFixCi: false,
-        assignIssueOnStart: true,
-        autoResetMergedBranch: true,
-        enableSubAgents: true,
-        agentCompaction: false,
-        idleCompaction: false,
-        compactionMinContextTokens: DEFAULT_COMPACTION_MIN_CONTEXT_TOKENS,
-        issueCheckMinutes: DEFAULT_ISSUE_CHECK_MINUTES,
-        claudeAutoCompactWindow: null,
-        agentCommentPrefix: DEFAULT_AGENT_COMMENT_PREFIX,
-        retryTransientProviderErrors: false,
-        sessionStatusCard: false,
-        sessionGpu: false,
-        voiceDeliveryMode: "native",
         voiceWebhookConfigured: false,
         providerAccounts: [],
         credentialRoutes: [],

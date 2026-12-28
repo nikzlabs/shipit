@@ -61,6 +61,13 @@ export async function startStartupMonitors(
 
   let previewRelay: PreviewRelay | undefined;
 
+  const intervals: ReturnType<typeof setInterval>[] = [];
+  const every = (ms: number, run: () => void): void => {
+    const timer = setInterval(run, ms);
+    timer.unref?.();
+    intervals.push(timer);
+  };
+
   // docs/324-scheduled-sessions — a pass now, which also finishes what a restart cut off,
   // then every 30 seconds. Tests drive their passes themselves.
   scheduleRunner.start({ interval: !isTestMode });
@@ -108,9 +115,7 @@ export async function startStartupMonitors(
   };
   // Seed pressure data before the first timer tick without blocking boot on Docker.
   if (dockerForStats) void pollMemory().catch(() => {});
-  const memoryStatsInterval = dockerForStats
-    ? setInterval(() => { void pollMemory().catch(() => {}); }, 10_000)
-    : null;
+  if (dockerForStats) every(10_000, () => { void pollMemory().catch(() => {}); });
 
   // Enforcement is independent of WebSocket activity.
   const reconcileMissingContainers = containerManager
@@ -124,23 +129,22 @@ export async function startStartupMonitors(
     : null;
   // Concurrent reconciliation could race disposal against adoption of the same runner.
   let reconcileInFlight = false;
-  const idleEnforcementInterval = containerManager ? setInterval(() => {
-    try {
-      enforceIdleContainerLimit();
-    } catch (err) {
-      console.error("[idle-cleanup] periodic enforcement failed:", err);
-    }
-    if (reconcileMissingContainers && !reconcileInFlight) {
-      reconcileInFlight = true;
-      void reconcileMissingContainers()
-        .catch((err: unknown) => {
-          console.error("[orphan-runner] periodic reconciliation failed:", err);
-        })
-        .finally(() => { reconcileInFlight = false; });
-    }
-  }, 30_000) : null;
-  if (idleEnforcementInterval && typeof idleEnforcementInterval.unref === "function") {
-    idleEnforcementInterval.unref();
+  if (containerManager) {
+    every(30_000, () => {
+      try {
+        enforceIdleContainerLimit();
+      } catch (err) {
+        console.error("[idle-cleanup] periodic enforcement failed:", err);
+      }
+      if (reconcileMissingContainers && !reconcileInFlight) {
+        reconcileInFlight = true;
+        void reconcileMissingContainers()
+          .catch((err: unknown) => {
+            console.error("[orphan-runner] periodic reconciliation failed:", err);
+          })
+          .finally(() => { reconcileInFlight = false; });
+      }
+    });
   }
 
   // Standbys have no runner, so missing-container reconciliation cannot repair them.
@@ -314,12 +318,7 @@ export async function startStartupMonitors(
   // Reclaim must still run when a full disk prevents new session activations.
   const diskEscalationIntervalMs = parseFloat(process.env.DISK_ESCALATION_INTERVAL_MS ?? "")
     || 3_600_000;
-  const diskEscalationInterval = (!isTestMode && containerManager)
-    ? setInterval(() => { kickDiskEscalation(); }, diskEscalationIntervalMs)
-    : null;
-  if (diskEscalationInterval && typeof diskEscalationInterval.unref === "function") {
-    diskEscalationInterval.unref();
-  }
+  if (!isTestMode && containerManager) every(diskEscalationIntervalMs, () => { kickDiskEscalation(); });
 
   // docs/304. The tick only asks whether a check is due; `lastCheckedAt` is
   // persisted, so restarting does not earn an extra check.
@@ -328,18 +327,13 @@ export async function startStartupMonitors(
     anchor: versionAnchor(version),
     broadcast: (notice: UpdateNotice | null) => sseBroadcast("update_notice", notice),
   };
-  const updateCheckInterval = isTestMode
-    ? null
-    : setInterval(() => { void runUpdateCheckIfDue(updateNoticeDeps); }, UPDATE_CHECK_TICK_MS);
-  if (updateCheckInterval?.unref) updateCheckInterval.unref();
-  if (!isTestMode) void runUpdateCheckIfDue(updateNoticeDeps);
-
-  const httpsNoticeInterval = isTestMode
-    ? null
-    : setInterval(() => {
-        void (async () => sseBroadcast("https_notice", await readHttpsNotice()))();
-      }, HTTPS_NOTICE_TICK_MS);
-  if (httpsNoticeInterval?.unref) httpsNoticeInterval.unref();
+  if (!isTestMode) {
+    every(UPDATE_CHECK_TICK_MS, () => { void runUpdateCheckIfDue(updateNoticeDeps); });
+    void runUpdateCheckIfDue(updateNoticeDeps);
+    every(HTTPS_NOTICE_TICK_MS, () => {
+      void (async () => sseBroadcast("https_notice", await readHttpsNotice()))();
+    });
+  }
 
   // docs/318 — the published model list: at startup and hourly.
   const modelListDeps = {
@@ -349,11 +343,10 @@ export async function startStartupMonitors(
       sseBroadcast("agent_list", seedAndBuildAgentListPayload(agentRegistry, credentialStore, providerAccountManager));
     },
   };
-  const modelListInterval = isTestMode
-    ? null
-    : setInterval(() => { void refreshPublishedModelList(modelListDeps); }, MODEL_LIST_REFRESH_MS);
-  if (modelListInterval?.unref) modelListInterval.unref();
-  if (!isTestMode) void refreshPublishedModelList(modelListDeps);
+  if (!isTestMode) {
+    every(MODEL_LIST_REFRESH_MS, () => { void refreshPublishedModelList(modelListDeps); });
+    void refreshPublishedModelList(modelListDeps);
+  }
 
   const stopEventLoopLagMonitor = isTestMode ? null : startEventLoopLagMonitor({
     profileDir: path.join(stateDir, "cpu-profiles"),
@@ -361,16 +354,15 @@ export async function startStartupMonitors(
   const stopSchedulingHeartbeat = isTestMode ? null : startSchedulingHeartbeat();
 
   // Not gated on Docker: the machine has a CPU load in local mode too.
-  const sampleHostCpu = isTestMode ? null : createHostCpuSampler();
-  const hostCpuInterval = sampleHostCpu
-    ? setInterval(() => {
-        const stats = sampleHostCpu();
-        if (!stats) return;
-        latestHostCpu.value = stats;
-        sseBroadcast("host_cpu", stats);
-      }, HOST_CPU_SAMPLE_MS)
-    : null;
-  if (hostCpuInterval?.unref) hostCpuInterval.unref();
+  if (!isTestMode) {
+    const sampleHostCpu = createHostCpuSampler();
+    every(HOST_CPU_SAMPLE_MS, () => {
+      const stats = sampleHostCpu();
+      if (!stats) return;
+      latestHostCpu.value = stats;
+      sseBroadcast("host_cpu", stats);
+    });
+  }
 
   if (containerManager) {
     const keepPreviewSupervisor = createKeepPreviewRestartSupervisor({
@@ -460,14 +452,8 @@ export async function startStartupMonitors(
     agentMergeExecutor.stop();
     scheduleRunner.stop();
     issueWatcher.stop();
-    if (memoryStatsInterval) clearInterval(memoryStatsInterval);
-    if (idleEnforcementInterval) clearInterval(idleEnforcementInterval);
-    if (diskEscalationInterval) clearInterval(diskEscalationInterval);
+    for (const timer of intervals) clearInterval(timer);
     if (warmSweepInterval) clearInterval(warmSweepInterval);
-    if (updateCheckInterval) clearInterval(updateCheckInterval);
-    if (httpsNoticeInterval) clearInterval(httpsNoticeInterval);
-    if (modelListInterval) clearInterval(modelListInterval);
-    if (hostCpuInterval) clearInterval(hostCpuInterval);
     stopEventLoopLagMonitor?.();
     stopSchedulingHeartbeat?.();
     if (repoPrefetcher) repoPrefetcher.stop();

@@ -89,6 +89,7 @@ import {
 } from "./compose-container-listing.js";
 import { ServiceRetryManager } from "./service-retry-manager.js";
 import { serializeStackOp } from "./stack-op-queue.js";
+import { withTimeout } from "./promise-timeout.js";
 import { markStackUp, forgetStackUp } from "./preview-timing.js";
 import { removeSessionServiceEnvDir, removeSessionSecretsDir } from "./secret-resolver.js";
 import {
@@ -218,18 +219,6 @@ export const UP_STALLED_MESSAGE =
   "and has not returned — Docker may be unresponsive. The command has not been cancelled, so a build that is " +
   "merely slow will still finish and the service will recover on its own; check `shipit service logs <name>` " +
   "for build output, or restart the service to retry.";
-
-/** Rejects on timeout without cancelling the underlying work. */
-function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), ms);
-    timer.unref?.();
-  });
-  return Promise.race([promise, timeout]).finally(() => {
-    if (timer) clearTimeout(timer);
-  });
-}
 
 export interface ServiceManagerOptions {
   sessionId: string;
@@ -1198,13 +1187,11 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       const autoNames = startNow.map(s => s.name);
       let upRan = false;
       if (autoNames.length > 0) {
-        upRan = await this.withUpInFlight(autoNames, async (start, names) => {
-          await this.prepareContainedStartFn?.(names);
-          this.armLogFollowerSince(names);
-          await this.buildAndUp(start, names);
-          markStackUp(this.sessionId, startNow.filter((svc) => names.includes(svc.name)));
-          await this.containServicesFn?.([...this.services.keys()]);
-        }, { removeOrphans: !opts.reconcile, stops });
+        upRan = await this.withUpInFlight(autoNames, {
+          removeOrphans: !opts.reconcile,
+          stops,
+          afterUp: (names) => markStackUp(this.sessionId, startNow.filter((svc) => names.includes(svc.name))),
+        });
       }
       // Also for a start that runs no `up`: every service at the install gate, or none automatic.
       if (stops !== this._stops) {
@@ -1254,35 +1241,14 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   }
 
   async startService(name: string): Promise<void> {
-    const svc = this.services.get(name);
-    if (!svc) throw unknownServiceError(name, this._projectComposeFailure);
-    this.refusePluginPortStart(name);
-
-    this.retry.resetOomBudget(name);
-    this.stoppedByUser.delete(name);
-    this.passGate(name);
-    this.updateServiceStatus(name, "starting");
-    const stops = this._stops;
-    try {
-      await this.withUpInFlight([name], async (start, names) => {
-        await this.prepareContainedStartFn?.(names);
-        this.armLogFollowerSince(names);
-        await this.buildAndUp(start, names);
-        await this.containServicesFn?.([...this.services.keys()]);
-      }, { stops });
-      // A later Stop owns the result of this start.
-      if (stops !== this._stops || this.stoppedByUser.has(name)) return;
-      this.attachStartFollower(name);
-      this.reportGpuRemovals([name]);
-      await this.joinSessionNetwork();
-      await this.poller.pollOnce();
-    } catch (err) {
-      this.updateServiceStatus(name, "error", (err as Error).message);
-      throw err;
-    }
+    await this.startNamed(name);
   }
 
   async restartService(name: string): Promise<void> {
+    await this.startNamed(name, () => this.stopContainer(name));
+  }
+
+  private async startNamed(name: string, stopFirst?: () => Promise<void>): Promise<void> {
     const svc = this.services.get(name);
     if (!svc) throw unknownServiceError(name, this._projectComposeFailure);
     this.refusePluginPortStart(name);
@@ -1293,15 +1259,13 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     this.updateServiceStatus(name, "starting");
     const stops = this._stops;
     try {
-      await this.stopContainer(name);
-      // A Stop during the shutdown wait has no in-flight up to chase; check before starting one.
-      if (this.stoppedByUser.has(name)) return;
-      await this.withUpInFlight([name], async (start, names) => {
-        await this.prepareContainedStartFn?.(names);
-        this.armLogFollowerSince(names);
-        await this.buildAndUp(start, names);
-        await this.containServicesFn?.([...this.services.keys()]);
-      }, { stops });
+      if (stopFirst) {
+        await stopFirst();
+        // A Stop during the shutdown wait has no in-flight up to chase; check before starting one.
+        if (this.stoppedByUser.has(name)) return;
+      }
+      await this.withUpInFlight([name], { stops });
+      // A later Stop owns the result of this start.
       if (stops !== this._stops || this.stoppedByUser.has(name)) return;
       this.attachStartFollower(name);
       this.reportGpuRemovals([name]);
@@ -1569,26 +1533,26 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
 
   /** Refresh declarations and values without restarting containers. */
   async refreshSecretsStatus(): Promise<void> {
+    await this.resyncSecrets();
+  }
+
+  /** False when the project's Compose file cannot be read. */
+  private async resyncSecrets(): Promise<boolean> {
     let parsedServices: ComposeService[];
     try {
       parsedServices = this.noProjectCompose ? [] : await this.readProjectCompose();
     } catch {
       // An empty sync would delete env files belonging to services still running.
-      return;
+      return false;
     }
     await this.syncSecrets(parsedServices, this.pluginServices);
+    return true;
   }
 
   async refreshSecrets(): Promise<void> {
     const stops = this._stops;
-    let parsedServices: ComposeService[];
-    try {
-      parsedServices = this.noProjectCompose ? [] : await this.readProjectCompose();
-    } catch {
-      return;
-    }
     // Each start writes its own override from the resolver's values.
-    await this.syncSecrets(parsedServices, this.pluginServices);
+    if (!(await this.resyncSecrets())) return;
 
     if (!this._started) return;
     // Manual services retain their old values until explicitly restarted. The install gate starts what it holds.
@@ -1597,12 +1561,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       .map(s => s.name);
     if (autoNames.length === 0) return;
     try {
-      await this.withUpInFlight(autoNames, async (start, names) => {
-        await this.prepareContainedStartFn?.(names);
-        this.armLogFollowerSince(names);
-        await this.buildAndUp(start, names);
-        await this.containServicesFn?.([...this.services.keys()]);
-      }, { removeOrphans: true, stops });
+      await this.withUpInFlight(autoNames, { removeOrphans: true, stops });
       if (stops !== this._stops) return;
       await this.poller.pollOnce();
       for (const name of autoNames) this.ensureLogFollower(name);
@@ -2153,8 +2112,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
    */
   private async withUpInFlight(
     names: string[],
-    fn: (start: PreparedStart, names: string[]) => Promise<void>,
-    opts: { stops: number; removeOrphans?: boolean },
+    opts: { stops: number; removeOrphans?: boolean; afterUp?: (live: string[]) => void },
   ): Promise<boolean> {
     let settle!: () => void;
     const settled = new Promise<void>((resolve) => { settle = resolve; });
@@ -2193,7 +2151,11 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       if (opts.removeOrphans && start.projectServiceNames) {
         await this.removeOrphans([...start.projectServiceNames, ...this._overrideAdmittedPlugins.map((svc) => svc.name)]);
       }
-      await fn(start, live);
+      await this.prepareContainedStartFn?.(live);
+      this.armLogFollowerSince(live);
+      await this.buildAndUp(start, live);
+      opts.afterUp?.(live);
+      await this.containServicesFn?.([...this.services.keys()]);
       return true;
     } catch (err) {
       if (!(err instanceof StartOvertakenByStop)) {
@@ -2326,12 +2288,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     } catch (err) {
       if (!this.containmentSettledFn || !(err as Error).message.includes(PAUSED_CONTAINER_START)) throw err;
       console.log(`[compose:${this.sessionId}] ${names.join(", ")}: a container was paused for egress setup — retrying up after it`);
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([
-        this.containmentSettledFn(),
-        new Promise<void>((resolve) => { timer = setTimeout(resolve, CONTAINMENT_SETTLE_TIMEOUT_MS); }),
-      ]);
-      clearTimeout(timer);
+      await settleOrTimeout(this.containmentSettledFn(), CONTAINMENT_SETTLE_TIMEOUT_MS);
       if (start.stops !== this._stops) throw new StartOvertakenByStop();
       await this.compose.up(names, start, sink);
     }
@@ -2444,12 +2401,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     if (this.stoppedByUser.has(name)) return;
     const stops = this._stops;
     try {
-      const upRan = await this.withUpInFlight([name], async (start, names) => {
-        await this.prepareContainedStartFn?.(names);
-        this.armLogFollowerSince(names);
-        await this.buildAndUp(start, names);
-        await this.containServicesFn?.([...this.services.keys()]);
-      }, { stops });
+      const upRan = await this.withUpInFlight([name], { stops });
       if (stops !== this._stops) return;
       await this.joinSessionNetwork({ networkExpected: upRan });
       await this.poller.pollOnce();
@@ -2583,13 +2535,11 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     if (names.length === 0) return;
     const stops = this._stops;
     try {
-      const upRan = await this.withUpInFlight(names, async (start, live) => {
-        await this.prepareContainedStartFn?.(live);
-        this.armLogFollowerSince(live);
-        await this.buildAndUp(start, live);
-        markStackUp(this.sessionId, live.flatMap(n => this.services.get(n) ?? []));
-        await this.containServicesFn?.([...this.services.keys()]);
-      }, { removeOrphans: true, stops });
+      const upRan = await this.withUpInFlight(names, {
+        removeOrphans: true,
+        stops,
+        afterUp: (live) => markStackUp(this.sessionId, live.flatMap(n => this.services.get(n) ?? [])),
+      });
       if (stops !== this._stops) return;
       await this.joinSessionNetwork({ networkExpected: upRan });
       await this.poller.pollOnce();

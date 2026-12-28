@@ -46,10 +46,13 @@ export type ResetSkipClause =
   | "head-moved"
   | "reset-failed";
 
-export type ResetPreconditionClause = Extract<
-  ResetSkipClause,
-  "dirty-tree" | "detached-head" | "wrong-branch" | "rebase-in-progress" | "sequencer-in-progress"
->;
+const PRECONDITION_CLAUSES = [
+  "dirty-tree",
+  "detached-head",
+  "wrong-branch",
+  "rebase-in-progress",
+  "sequencer-in-progress",
+] as const satisfies readonly ResetSkipClause[];
 
 export interface ResetSkip {
   clause: ResetSkipClause;
@@ -621,7 +624,7 @@ export async function checkResetPreconditions(
   session: SessionInfo,
   git: GitManager,
   checkedOut?: string,
-): Promise<(ResetSkip & { clause: ResetPreconditionClause }) | null> {
+): Promise<(ResetSkip & { clause: (typeof PRECONDITION_CLAUSES)[number] }) | null> {
   const branch = checkedOut ?? await git.currentBranchOrNull();
   if (!branch) {
     return { clause: "detached-head", detail: "HEAD is detached, so a reset would not move the session branch" };
@@ -675,16 +678,8 @@ function refuse(sessionId: string, clause: string, reason: string): ExplicitRese
   return { outcome: "refused", reason };
 }
 
-const PRECONDITION_CLAUSES: ReadonlySet<ResetSkipClause> = new Set<ResetSkipClause>([
-  "dirty-tree",
-  "detached-head",
-  "wrong-branch",
-  "rebase-in-progress",
-  "sequencer-in-progress",
-]);
-
 function buildExplicitRefusal(skip: ResetSkip): string {
-  if (PRECONDITION_CLAUSES.has(skip.clause)) {
+  if (PRECONDITION_CLAUSES.some((clause) => clause === skip.clause)) {
     return (
       `This branch was not reset because ${skip.detail}. `
       + "`--force` does not bypass this check — it is not a question of trust, the operation is "

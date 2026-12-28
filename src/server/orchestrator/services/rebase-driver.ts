@@ -717,27 +717,6 @@ export async function runRebaseFlow(
       );
     });
 
-    if (result.status === "clean") {
-      rebaseConcluded = true;
-      // Nothing refreshed the lease since the flow started; fetch and rebase alone can
-      // outrun POST_TURN_HOLD_MAX_MS on a large repo.
-      hold.take();
-      reevaluateSessionAfterRewrite(runner);
-      const armed = armedMergeAt(deps, headBefore);
-      const pushOutcome = await tryForcePush(deps, baseBranch, armed?.sha ?? remoteHead);
-      const forcePushed = pushOutcome === "pushed";
-      published = forcePushed;
-      pushProhibited = pushOutcome === "refused";
-      const headAfter = await git.getHeadHash();
-      if (armed && forcePushed) followArmedMerge(deps, armed, headAfter);
-      emitSyncCard(deps, { baseBranch, headFrom: headBefore, headTo: headAfter, baseMove, forcePushed });
-      if (recordSync) {
-        recordAgentNotice(deps, { baseBranch, headFrom: headBefore, headTo: headAfter, forcePushed, resolvedConflicts: false });
-      }
-      runner.emitMessage({ type: "rebase_complete", sessionId: runner.sessionId, forcePushed });
-      return { status: "rebased", forcePushed, headSha: headAfter, baseSha };
-    }
-
     let iter = 0;
     while (result.status === "conflicts") {
       iter++;
@@ -810,20 +789,23 @@ export async function runRebaseFlow(
     }
 
     rebaseConcluded = true;
+    // Nothing may have refreshed the lease since the flow started; fetch and rebase alone can
+    // outrun POST_TURN_HOLD_MAX_MS on a large repo.
     hold.take();
     reevaluateSessionAfterRewrite(runner);
     const armed = armedMergeAt(deps, headBefore);
-    const resolvedPushOutcome = await tryForcePush(deps, baseBranch, armed?.sha ?? remoteHead);
-    const forcePushed = resolvedPushOutcome === "pushed";
+    const pushOutcome = await tryForcePush(deps, baseBranch, armed?.sha ?? remoteHead);
+    const forcePushed = pushOutcome === "pushed";
     published = forcePushed;
-    pushProhibited = resolvedPushOutcome === "refused";
-    const headAfterResolve = await git.getHeadHash();
-    if (armed && forcePushed) followArmedMerge(deps, armed, headAfterResolve);
-    emitSyncCard(deps, { baseBranch, headFrom: headBefore, headTo: headAfterResolve, baseMove, forcePushed });
+    pushProhibited = pushOutcome === "refused";
+    const headAfter = await git.getHeadHash();
+    if (armed && forcePushed) followArmedMerge(deps, armed, headAfter);
+    emitSyncCard(deps, { baseBranch, headFrom: headBefore, headTo: headAfter, baseMove, forcePushed });
     if (recordSync) {
-      recordAgentNotice(deps, { baseBranch, headFrom: headBefore, headTo: headAfterResolve, forcePushed, resolvedConflicts: true });
+      recordAgentNotice(deps, { baseBranch, headFrom: headBefore, headTo: headAfter, forcePushed, resolvedConflicts: iter > 0 });
     }
     runner.emitMessage({ type: "rebase_complete", sessionId: runner.sessionId, forcePushed });
+    if (iter === 0) return { status: "rebased", forcePushed, headSha: headAfter, baseSha };
     // Capture at the return point: the success paths return from inside the `try`.
     const notes = followupAttempt.id
       ? closeFollowupWindow(runner.sessionId, followupAttempt.id)
@@ -833,7 +815,7 @@ export async function runRebaseFlow(
       status: "conflicts_resolved",
       iterations: iter,
       forcePushed,
-      headSha: headAfterResolve,
+      headSha: headAfter,
       baseSha,
       ...(notes.length > 0
         ? {
@@ -841,7 +823,7 @@ export async function runRebaseFlow(
             notes,
             baseBranch,
             headFrom: headBefore,
-            headTo: headAfterResolve,
+            headTo: headAfter,
             forcePushed,
           },
         }

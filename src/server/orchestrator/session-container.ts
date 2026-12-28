@@ -4,6 +4,7 @@ import { EventEmitter } from "node:events";
 import {
   createContainer,
   destroyContainer,
+  agentFirewallPolicy,
   buildContainerConfig,
   cleanupSessionDockerResources,
   sshTargetKeys,
@@ -20,6 +21,7 @@ import {
   containerAddresses,
   type DiscoveryDeps,
 } from "./container-discovery.js";
+import { ipv4ToInt, parseCidr } from "./api-container-guard.js";
 import { AgentAddressReleases } from "./agent-address-release.js";
 import { reapSessionEgressSidecars } from "./egress-orphan-reaper.js";
 import {
@@ -270,21 +272,29 @@ interface StaleSidecarDecision {
   stale?: { resolver: boolean; proxy: boolean };
 }
 
-function toIpv4(value: string): number | null {
-  const parts = value.split(".").map(Number);
-  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return null;
-  return parts.reduce((result, part) => (result * 256) + part, 0) >>> 0;
+function ipInSubnet(ip: string, subnet: string): boolean {
+  const target = ipv4ToInt(ip);
+  const range = parseCidr(subnet);
+  if (target === null || range === null) return false;
+  return (target & range.mask) === (range.base & range.mask);
 }
 
-function ipInSubnet(ip: string, subnet: string): boolean {
-  const target = toIpv4(ip);
-  const [baseText, prefixText] = subnet.split("/");
-  const base = baseText ? toIpv4(baseText) : null;
-  const prefix = Number(prefixText);
-  if (target === null || base === null || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) return false;
-  const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
-  return (target & mask) === (base & mask);
+/** Runs one at a time per session, in call order. */
+async function queueRun<T>(runs: Map<string, Promise<unknown>>, sessionId: string, work: () => Promise<T>): Promise<T> {
+  const prior = runs.get(sessionId) ?? Promise.resolve();
+  const run = (async () => {
+    try { await prior; } catch { /* a failed predecessor must not poison the queue */ }
+    return work();
+  })();
+  runs.set(sessionId, run);
+  try {
+    return await run;
+  } finally {
+    if (runs.get(sessionId) === run) runs.delete(sessionId);
+  }
 }
+
+type ContainerConfigOpts = Omit<Parameters<typeof buildContainerConfig>[1], "uploadsDir" | "scratchDir">;
 
 type SessionInfoResolver = Parameters<typeof rediscoverContainers>[2];
 
@@ -294,7 +304,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
   private readOwnContainerId: () => Promise<string> = async () =>
     (await (await import("node:fs/promises")).readFile("/etc/hostname", "utf-8")).trim();
   private containers = new Map<string, SessionContainer>();
-  private composeEgressRuns = new Map<string, Promise<void>>();
+  private composeEgressRuns = new Map<string, Promise<unknown>>();
   private composeNamespaceRuns = new Map<string, Promise<unknown>>();
   /** The namespaces of starts whose `up` has not settled. */
   private composeNamespaceLeases = new Map<string, Set<ReadonlyMap<string, string>>>();
@@ -454,6 +464,14 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     return this.resolveEgressConfig?.(sessionId);
   }
 
+  private egressConfig(sessionId: string): ResolvedEgressConfig {
+    return this.resolveEgressConfig?.(sessionId) ?? { contained: true, extraHosts: [] };
+  }
+
+  private firewallPolicyFor(contained: boolean): EgressPolicy | null {
+    return agentFirewallPolicy({ egressEnforce: egressEnforceEnabled(), localBlock: localBlockActive() }, { contained });
+  }
+
   pluginEgressPolicy(sessionId: string): PluginEgressPolicy {
     const contained = this.isEgressContained(sessionId);
     const config = this.resolveEgressConfig?.(sessionId);
@@ -529,9 +547,9 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
       // A kept resolver can still answer with a previous ShipIt's address. The saved mode does not say
       // whether there is one: a change of mode waits for the container's restart.
       await retry(`[${sc.sessionId}] resolver cache`, () => forgetResolvedNames(this.docker, sc.sessionId));
-      const cfg = this.resolveEgressConfig?.(sc.sessionId) ?? { contained: true, extraHosts: [] };
+      const cfg = this.egressConfig(sc.sessionId);
       const contained = egressEnforceEnabled() && cfg.contained;
-      const policy: EgressPolicy | null = contained ? "contained" : localBlockActive() ? "open" : null;
+      const policy: EgressPolicy | null = this.firewallPolicyFor(contained);
       if (!policy) continue;
       await retry(`[${sc.sessionId}] agent firewall`, async () => {
         const localTcp = await this.orchestratorTcp();
@@ -586,7 +604,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
   /** SSH grants are applied live, so an adopted firewall admits the ones saved at adoption. */
   private recordAdoptedSshGrants(sc: SessionContainer): void {
     if (sc.appliedSshCidrs) return;
-    const cfg = this.resolveEgressConfig?.(sc.sessionId) ?? { contained: true, extraHosts: [] };
+    const cfg = this.egressConfig(sc.sessionId);
     const contained = egressEnforceEnabled() && cfg.contained;
     sc.appliedSshCidrs = contained ? [...(cfg.extraCidrs ?? [])] : [];
     sc.appliedSshTargets = sshTargetKeys(cfg.sshTargets);
@@ -604,7 +622,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     sidecarImage: string,
     decided: StaleSidecarDecision,
   ): Promise<void> {
-    const current = this.resolveEgressConfig?.(sc.sessionId) ?? { contained: true, extraHosts: [] };
+    const current = this.egressConfig(sc.sessionId);
     decided.stale ??= await staleEgressSidecars(this.docker, {
       sessionId: sc.sessionId,
       agentContainerId: sc.id,
@@ -619,7 +637,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     const stale = decided.stale;
     if (!stale.resolver && !stale.proxy) return;
     // Read after the inspection, so an allowlist change made meanwhile is not undone.
-    const cfg = this.resolveEgressConfig?.(sc.sessionId) ?? { contained: true, extraHosts: [] };
+    const cfg = this.egressConfig(sc.sessionId);
     await reloadEgressSidecars({
       docker: this.docker,
       agentContainerId: sc.id,
@@ -699,7 +717,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     // Learn subnets before services can send requests to the API guard.
     await this.recordSessionNetworkRanges(sessionId);
     // Queued: another start can run one of these again, and its pass must come after this.
-    await this.queueComposeEgressRun(sessionId, () => detachStoppedServices(this.docker, sessionId));
+    await queueRun(this.composeEgressRuns, sessionId, () => detachStoppedServices(this.docker, sessionId));
   }
 
   /** So that an `up` already in progress cannot start the container again with a route and no firewall. */
@@ -707,7 +725,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     if (!containerId || !this.isNetworkIsolated(sessionId)) return;
     try {
       // Queued: a pass that contains a new run of this container must come after this.
-      await this.queueComposeEgressRun(sessionId, () => detachStoppedServices(this.docker, sessionId, containerId));
+      await queueRun(this.composeEgressRuns, sessionId, () => detachStoppedServices(this.docker, sessionId, containerId));
     } catch (err) {
       console.warn(`[egress:${sessionId}] could not take the route from the ended service ${containerId.slice(0, 12)}:`, err);
     }
@@ -723,7 +741,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     specs: readonly ServiceNamespaceSpec[],
     serviceNames: string[],
   ): Promise<ServiceNamespaceLease> {
-    return this.queueNamespaceRun(sessionId, async () => {
+    return queueRun(this.composeNamespaceRuns, sessionId, async () => {
       const sidecarImage = process.env.SESSION_EGRESS_SIDECAR_IMAGE;
       if (!sidecarImage) {
         throw new Error("Compose egress containment is on but SESSION_EGRESS_SIDECAR_IMAGE is not set");
@@ -746,7 +764,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
         await this.recordSessionNetworkRanges(sessionId);
         leases.add(holders);
         const settled = new AbortController();
-        const retire = (id: string) => this.queueNamespaceRun(sessionId, async () => {
+        const retire = (id: string) => queueRun(this.composeNamespaceRuns, sessionId, async () => {
           if (!this.leasedNamespaces(sessionId).has(id)) await retireHolder(this.docker, sessionId, id);
         });
         void retireNetnsHolders(this.docker, sessionId, replaced, settled.signal, retire)
@@ -757,7 +775,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
           holders,
           settle: () => {
             settled.abort();
-            return this.queueNamespaceRun(sessionId, async () => {
+            return queueRun(this.composeNamespaceRuns, sessionId, async () => {
               leases.delete(holders);
               await this.pruneServiceNamespaces(sessionId);
             });
@@ -776,7 +794,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
 
   async releaseServiceNamespaces(sessionId: string): Promise<void> {
     // A stop that outlasts its wait must not take the namespaces of the start that followed it.
-    await this.queueNamespaceRun(sessionId, () =>
+    await queueRun(this.composeNamespaceRuns, sessionId, () =>
       releaseNetnsHolders(this.docker, sessionId, this.leasedNamespaces(sessionId)));
   }
 
@@ -788,20 +806,6 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     const leases = this.composeNamespaceLeases.get(sessionId);
     if (leases?.size === 0) this.composeNamespaceLeases.delete(sessionId);
     await pruneNetnsHolders(this.docker, sessionId, this.leasedNamespaces(sessionId));
-  }
-
-  private async queueNamespaceRun<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
-    const prior = this.composeNamespaceRuns.get(sessionId) ?? Promise.resolve();
-    const run = (async () => {
-      try { await prior; } catch { /* a failed predecessor must not poison the queue */ }
-      return work();
-    })();
-    this.composeNamespaceRuns.set(sessionId, run);
-    try {
-      return await run;
-    } finally {
-      if (this.composeNamespaceRuns.get(sessionId) === run) this.composeNamespaceRuns.delete(sessionId);
-    }
   }
 
   async containComposeServices(sessionId: string, serviceNames: string[], refresh = false): Promise<void> {
@@ -821,9 +825,9 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
   ): Promise<void> {
     const sidecarImage = process.env.SESSION_EGRESS_SIDECAR_IMAGE;
     const sc = this.containers.get(sessionId);
-    const config = this.resolveEgressConfig?.(sessionId) ?? { contained: true, extraHosts: [] };
+    const config = this.egressConfig(sessionId);
     const contained = egressEnforceEnabled() && (sc?.egressContainedAtStart ?? config.contained);
-    const policy: EgressPolicy | null = contained ? "contained" : localBlockActive() ? "open" : null;
+    const policy: EgressPolicy | null = this.firewallPolicyFor(contained);
     if (!policy) return;
     if (serviceNames.length > 0) this.composeServiceNames.set(sessionId, [...serviceNames]);
     if (!sidecarImage) {
@@ -831,7 +835,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
         "Compose egress containment is on but SESSION_EGRESS_SIDECAR_IMAGE is not set",
       );
     }
-    await this.queueComposeEgressRun(sessionId, async () => {
+    await queueRun(this.composeEgressRuns, sessionId, async () => {
       await applyComposeServiceEgress({
         docker: this.docker,
         sessionId,
@@ -850,23 +854,9 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     });
   }
 
-  private async queueComposeEgressRun(sessionId: string, work: () => Promise<void>): Promise<void> {
-    const prior = this.composeEgressRuns.get(sessionId) ?? Promise.resolve();
-    const run = (async () => {
-      try { await prior; } catch { /* a failed predecessor must not poison the queue */ }
-      await work();
-    })();
-    this.composeEgressRuns.set(sessionId, run);
-    try {
-      await run;
-    } finally {
-      if (this.composeEgressRuns.get(sessionId) === run) this.composeEgressRuns.delete(sessionId);
-    }
-  }
-
   /** Resolves once no Compose containment pass of this session is queued or running. */
   async composeEgressSettled(sessionId: string): Promise<void> {
-    let seen: Promise<void> | undefined;
+    let seen: Promise<unknown> | undefined;
     for (let run = this.composeEgressRuns.get(sessionId); run && run !== seen; run = this.composeEgressRuns.get(sessionId)) {
       seen = run;
       try { await run; } catch { /* the pass reports its own failure */ }
@@ -886,10 +876,10 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     const sidecarImage = process.env.SESSION_EGRESS_SIDECAR_IMAGE;
     if (!sidecarImage) return false;
     const sc = this.containers.get(sessionId);
-    const cfg = this.resolveEgressConfig?.(sessionId) ?? { contained: true, extraHosts: [] };
+    const cfg = this.egressConfig(sessionId);
     const agentRunning = sc?.status === "running" && Boolean(sc.id);
     const containedNow = egressEnforceEnabled() && cfg.contained;
-    const policy: EgressPolicy | null = sc?.firewallPolicy ?? (containedNow ? "contained" : localBlockActive() ? "open" : null);
+    const policy: EgressPolicy | null = sc?.firewallPolicy ?? this.firewallPolicyFor(containedNow);
     if (!policy) return false;
 
     // docs/305, docs/319 req 5 — SSH destinations live in the firewall itself,
@@ -1710,23 +1700,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     stopHealthMonitor(this.healthMonitorState);
   }
 
-  buildConfig(opts: {
-    sessionId: string;
-    sessionDir: string;
-    workspaceDir: string;
-    credentialsDir: string;
-    depCacheDir?: string;
-    pnpmStoreDir?: string;
-    env?: Record<string, string>;
-    memoryLimit?: number;
-    cpuQuota?: number;
-    pidsLimit?: number;
-    dockerAccess?: boolean;
-    opsSession?: boolean;
-    hostMounts?: HostMount[];
-    overlaySpecs?: DepDirOverlaySpec[];
-    scheduleNotesDir?: string;
-  }): ContainerConfig {
+  buildConfig(opts: ContainerConfigOpts): ContainerConfig {
     return buildContainerConfig({
       imageName: this.imageName,
       defaultMemoryLimit: this.defaultMemoryLimit,
@@ -1735,38 +1709,17 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     }, opts);
   }
 
-  buildConfigForWorkspace(opts: {
-    sessionId: string;
-    sessionDir: string;
-    workspaceDir: string;
-    credentialsDir: string;
-    depCacheDir?: string;
-    pnpmStoreDir?: string;
-    env?: Record<string, string>;
-    opsSession?: boolean;
-    dockerAccess?: boolean;
-    overlaySpecs?: DepDirOverlaySpec[];
-    scheduleNotesDir?: string;
-  }): ContainerConfig {
-    const cfg = readAgentConfig(opts.workspaceDir);
+  buildConfigForWorkspace(
+    opts: Omit<ContainerConfigOpts, "memoryLimit" | "cpuQuota" | "pidsLimit" | "hostMounts">,
+  ): ContainerConfig {
+    const { hostMounts } = readAgentConfig(opts.workspaceDir);
     const limits = resolveAgentDockerLimits(opts.workspaceDir);
     return this.buildConfig({
-      sessionId: opts.sessionId,
-      sessionDir: opts.sessionDir,
-      workspaceDir: opts.workspaceDir,
-      credentialsDir: opts.credentialsDir,
-      depCacheDir: opts.depCacheDir,
-      pnpmStoreDir: opts.pnpmStoreDir,
-      env: opts.env,
-      memoryLimit: limits.memoryLimit,
-      cpuQuota: limits.cpuQuota,
-      pidsLimit: limits.pidsLimit,
+      ...opts,
+      ...limits,
       // Sandboxes use explicit capability grants because their workspace has no root config.
       dockerAccess: opts.dockerAccess ?? limits.dockerAccess,
-      opsSession: opts.opsSession,
-      hostMounts: opts.opsSession ? cfg.hostMounts : undefined,
-      overlaySpecs: opts.overlaySpecs,
-      ...(opts.scheduleNotesDir ? { scheduleNotesDir: opts.scheduleNotesDir } : {}),
+      hostMounts,
     });
   }
 

@@ -219,6 +219,15 @@ function needsCredentialStore(ctx: StoreReadContext): StoredRead | null {
   return ctx.deps.credentialStore ? null : unreadable(NO_CREDENTIAL_STORE);
 }
 
+/** `list` is a function, so that nothing is read when there is no store. */
+function credentialItems<T>(
+  ctx: StoreReadContext,
+  list: () => readonly T[],
+  item: (entry: T) => StoredItem,
+): StoredRead {
+  return needsCredentialStore(ctx) ?? items(list().map(item));
+}
+
 function roleNote(role: RoleView): Rendered[] {
   if (role.params.kind === "auto") {
     return [
@@ -250,19 +259,12 @@ function roleItems(
   cache: StoreReadCache,
   field: (role: RoleView) => unknown,
 ): StoredRead {
-  const missing = needsCredentialStore(ctx);
-  if (missing) return missing;
-  return items(
-    cache.roles().map((role) => {
-      const notes = roleNote(role);
-      return {
-        // Named through the `roles` declaration, which emits these same names.
-        name: { kind: "stored" as const, item: role },
-        raw: field(role),
-        ...(notes.length > 0 ? { notes } : {}),
-      };
-    }),
-  );
+  return credentialItems(ctx, () => cache.roles(), (role) => ({
+    // Named through the `roles` declaration, which emits these same names.
+    name: { kind: "stored" as const, item: role },
+    raw: field(role),
+    notes: roleNote(role),
+  }));
 }
 
 /** A pinned role's model tuple; the reserved reviewer pins none. */
@@ -297,19 +299,12 @@ function reviewerItems(
 ): StoredRead {
   // Without a store there are no pins to read, and `buildReviewerSettings`
   // answers with two automatic slots — a plausible value nobody stored.
-  const missing = needsCredentialStore(ctx);
-  if (missing) return missing;
-  return items(
-    cache.reviewerSlots().map((slot) => {
-      const notes = reviewerNote(slot);
-      return {
-        // "first" / "second" are ShipIt's own names for the two slots.
-        name: { kind: "shipit" as const, address: slot.slot },
-        raw: field(slot),
-        ...(notes.length > 0 ? { notes } : {}),
-      };
-    }),
-  );
+  return credentialItems(ctx, () => cache.reviewerSlots(), (slot) => ({
+    // "first" / "second" are ShipIt's own names for the two slots.
+    name: { kind: "shipit" as const, address: slot.slot },
+    raw: field(slot),
+    notes: reviewerNote(slot),
+  }));
 }
 
 function modeItems(
@@ -317,15 +312,11 @@ function modeItems(
   cache: StoreReadCache,
   field: (pair: { serviceId: string; billingMode: CredentialBillingMode }) => unknown,
 ): StoredRead {
-  const missing = needsCredentialStore(ctx);
-  if (missing) return missing;
-  return items(
-    cache.modePairs().map((pair) => ({
-      // The catalogue's own ids, in the form the panel keys these settings by.
-      name: { kind: "shipit" as const, address: `${pair.serviceId}:${pair.billingMode}` },
-      raw: field(pair),
-    })),
-  );
+  return credentialItems(ctx, () => cache.modePairs(), (pair) => ({
+    // The catalogue's own ids, in the form the panel keys these settings by.
+    name: { kind: "shipit" as const, address: `${pair.serviceId}:${pair.billingMode}` },
+    raw: field(pair),
+  }));
 }
 
 /** `status` is cast from stored data without validation, so it goes through `renderValue` (planning#577). */
@@ -339,19 +330,12 @@ function routeItems(
   cache: StoreReadCache,
   field: (route: CredentialRoute) => unknown,
 ): StoredRead {
-  const missing = needsCredentialStore(ctx);
-  if (missing) return missing;
-  return items(
-    cache.stringRoutes().map((route) => {
-      const notes = routeStatusNote(route);
-      return {
-        // Named through `services.credentials`, which emits these same ids.
-        name: { kind: "stored" as const, item: route },
-        raw: field(route),
-        ...(notes.length > 0 ? { notes } : {}),
-      };
-    }),
-  );
+  return credentialItems(ctx, () => cache.stringRoutes(), (route) => ({
+    // Named through `services.credentials`, which emits these same ids.
+    name: { kind: "stored" as const, item: route },
+    raw: field(route),
+    notes: routeStatusNote(route),
+  }));
 }
 
 function accountItems(
@@ -381,15 +365,11 @@ function mcpItems(
   cache: StoreReadCache,
   field: (server: McpServerConfig) => unknown,
 ): StoredRead {
-  const missing = needsCredentialStore(ctx);
-  if (missing) return missing;
-  return items(
-    cache.mcpServers().map((server) => ({
-      // Named through `mcp.servers`, which emits these same names.
-      name: { kind: "stored" as const, item: server },
-      raw: field(server),
-    })),
-  );
+  return credentialItems(ctx, () => cache.mcpServers(), (server) => ({
+    // Named through `mcp.servers`, which emits these same names.
+    name: { kind: "stored" as const, item: server },
+    raw: field(server),
+  }));
 }
 
 function stdioField(
@@ -484,18 +464,14 @@ function mcpReferringItems(
   cache: StoreReadCache,
   pick: (server: McpServerConfig) => McpReferringField | null,
 ): StoredRead {
-  const missing = needsCredentialStore(ctx);
-  if (missing) return missing;
-  return items(
-    cache.mcpServers().map((server) => {
-      const read = mcpReferences(ctx, pick(server));
-      return {
-        name: { kind: "stored" as const, item: server },
-        raw: read.raw,
-        ...(read.notes.length > 0 ? { notes: read.notes } : {}),
-      };
-    }),
-  );
+  return credentialItems(ctx, () => cache.mcpServers(), (server) => {
+    const read = mcpReferences(ctx, pick(server));
+    return {
+      name: { kind: "stored" as const, item: server },
+      raw: read.raw,
+      ...(read.notes.length > 0 ? { notes: read.notes } : {}),
+    };
+  });
 }
 
 /**
@@ -520,17 +496,13 @@ function sshItems(
   ctx: StoreReadContext,
   field: (host: SshHostPublic) => unknown,
 ): StoredRead {
-  const missing = needsCredentialStore(ctx);
-  if (missing) return missing;
-  return items(
-    sessionSshHosts(ctx).map((host) => ({
-      // Named through `integrations.sshHosts`, which emits these same labels —
-      // so a destination whose label is not shaped like one has no item here
-      // either, for the reason that collection's projection gives.
-      name: { kind: "stored" as const, item: host },
-      raw: field(host),
-    })),
-  );
+  return credentialItems(ctx, () => sessionSshHosts(ctx), (host) => ({
+    // Named through `integrations.sshHosts`, which emits these same labels —
+    // so a destination whose label is not shaped like one has no item here
+    // either, for the reason that collection's projection gives.
+    name: { kind: "stored" as const, item: host },
+    raw: field(host),
+  }));
 }
 
 /**

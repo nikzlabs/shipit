@@ -3,6 +3,7 @@ import type { ActionChecklistItem, OfferedAction, SessionStatus } from "../../sh
 import type { ValidatedSessionStatus } from "../../shared/session-status-validation.js";
 import type { SessionManager } from "../sessions.js";
 import { loadPrompt } from "../load-prompt.js";
+import { createKeyedQueue } from "./keyed-queue.js";
 
 const RECONCILE = loadPrompt(import.meta.url, "../prompts/status-card-reconcile.md").trim();
 const MISSED = loadPrompt(import.meta.url, "../prompts/status-card-missed.md").trim();
@@ -19,27 +20,8 @@ export interface SessionStatusWrite extends ValidatedSessionStatus {
   headSha?: string;
 }
 
-const statusChains = new Map<string, Promise<unknown>>();
-
-/**
- * One status operation per session at a time, so a stale mark and an agent write
- * cannot interleave. Copied from `runGoalExclusive` (`agent-goal.ts`), whose
- * chain never rejects, so awaiting the tail cannot fail.
- */
-export function runStatusExclusive<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
-  const previous = statusChains.get(sessionId) ?? Promise.resolve();
-  const next = (async () => {
-    await previous;
-    return fn();
-  })();
-  const tail = next.catch(() => undefined);
-  statusChains.set(sessionId, tail);
-  void (async () => {
-    await tail;
-    if (statusChains.get(sessionId) === tail) statusChains.delete(sessionId);
-  })();
-  return next;
-}
+/** One status operation per session at a time, so a stale mark and an agent write cannot interleave. */
+export const runStatusExclusive = createKeyedQueue();
 
 function sameOffer(stored: OfferedAction, item: ActionChecklistItem): boolean {
   return stored.id === item.id && stored.label === item.label && stored.payload === item.payload;

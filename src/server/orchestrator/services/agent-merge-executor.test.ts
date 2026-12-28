@@ -468,16 +468,20 @@ describe("runOneRequest — a required check GitHub still expects (req 1)", () =
   });
 
   it("counts again for a request armed again at the same commit", async () => {
-    const d = deps({ githubAuthManager: notYet() });
-    armed();
-    for (let i = 0; i < 20; i++) await runOneRequest(d, claims.get(SESSION)!);
-    claims.cancelPendingForRepo(REPO_ID);
-    // A new row has a new creation time.
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    armed();
-    for (let i = 0; i < 20; i++) await runOneRequest(d, claims.get(SESSION)!);
+    // Both rows get the same creation time.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const d = deps({ githubAuthManager: notYet() });
+      armed();
+      for (let i = 0; i < 20; i++) await runOneRequest(d, claims.get(SESSION)!);
+      claims.cancelPendingForRepo(REPO_ID);
+      armed();
+      for (let i = 0; i < 20; i++) await runOneRequest(d, claims.get(SESSION)!);
 
-    expect(notices().filter((t) => t.includes("still refuses"))).toHaveLength(2);
+      expect(notices().filter((t) => t.includes("still refuses"))).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -653,11 +657,9 @@ describe("runOneRequest — the permission (req 4)", () => {
 });
 
 describe("runOneRequest — a request held by a session that is not idle says so (req 8)", () => {
-  // The executor keeps what a request already said by its creation time, so each test needs its own.
-  let clock = Date.UTC(2026, 9, 10, 9, 41);
+  const clock = Date.UTC(2026, 9, 10, 9, 41);
 
   beforeEach(() => {
-    clock += 3_600_000;
     vi.useFakeTimers({ toFake: ["Date"], now: clock });
   });
 

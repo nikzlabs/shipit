@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { sendServiceError } from "./api-route-errors.js";
 import type { ApiDeps } from "./api-routes.js";
 import {
   ServiceError,
@@ -9,7 +10,6 @@ import {
   type HostSessionLogQuery,
   type HostSessionTranscriptQuery,
 } from "./services/index.js";
-import { getErrorMessage } from "./validation.js";
 import type { SessionManager } from "./sessions.js";
 
 function requireOpsSession(
@@ -75,13 +75,7 @@ export async function registerHostSessionRoutes(
         if (q.offset) query.offset = Number(q.offset);
         return queryHostSessions(sessionManager, query);
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply
-          .code(500)
-          .send({ error: `Failed to read host sessions: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to read host sessions");
       }
     },
   );
@@ -108,13 +102,7 @@ export async function registerHostSessionRoutes(
         if (q.lines) query.lines = Number(q.lines);
         return queryHostSessionLogs(sessionManager, logStore, q.target ?? "", query);
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply
-          .code(500)
-          .send({ error: `Failed to read session logs: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to read session logs");
       }
     },
   );

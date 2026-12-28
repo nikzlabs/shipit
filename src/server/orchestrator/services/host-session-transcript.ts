@@ -2,9 +2,8 @@
 import type { PersistedMessage } from "../chat-history.js";
 import type { SessionManager } from "../sessions.js";
 import type { ToolResultEntry } from "../session-runner.js";
-import { parseTimeBound, resolveHostSessionTarget } from "./host-session-logs.js";
+import { normalizeCount, parseTimeWindow, resolveHostSessionTarget } from "./host-session-logs.js";
 import { redactCredentials } from "./redaction.js";
-import { ServiceError } from "./types.js";
 
 export const DEFAULT_TRANSCRIPT_MESSAGES = 40;
 export const MAX_TRANSCRIPT_MESSAGES = 400;
@@ -82,14 +81,6 @@ interface Tally {
 
 function newTally(): Tally {
   return { cutBodies: 0, redactions: 0, scannedChars: 0, outputChars: 0 };
-}
-
-function normalizeCount(value: number | undefined, flag: string): number | undefined {
-  if (value === undefined) return undefined;
-  if (!Number.isFinite(value) || !Number.isInteger(value) || value <= 0) {
-    throw new ServiceError(400, `Invalid ${flag} value: must be a positive integer, got ${value}.`);
-  }
-  return value;
 }
 
 // SQLite's datetime('now') is UTC without a zone designator.
@@ -248,12 +239,7 @@ export function queryHostSessionTranscript(
   query: HostSessionTranscriptQuery = {},
 ): HostSessionTranscriptResult {
   const session = resolveHostSessionTarget(sessionManager, target);
-  const nowMs = query.nowMs ?? Date.now();
-  const sinceMs = query.since !== undefined ? parseTimeBound(query.since, "--since", nowMs) : undefined;
-  const untilMs = query.until !== undefined ? parseTimeBound(query.until, "--until", nowMs) : undefined;
-  if (sinceMs !== undefined && untilMs !== undefined && sinceMs > untilMs) {
-    throw new ServiceError(400, "--since is after --until: the window is empty.");
-  }
+  const { sinceMs, untilMs } = parseTimeWindow(query);
   const last = Math.min(normalizeCount(query.last, "--last") ?? DEFAULT_TRANSCRIPT_MESSAGES, MAX_TRANSCRIPT_MESSAGES);
   const before = normalizeCount(query.before, "--before");
   const bodyChars = query.full ? TRANSCRIPT_FULL_BODY_CHARS : TRANSCRIPT_BODY_CHARS;

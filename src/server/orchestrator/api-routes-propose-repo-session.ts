@@ -45,21 +45,6 @@ export async function registerProposeRepoSessionRoutes(
   app: FastifyInstance,
   deps: ApiDeps,
 ): Promise<void> {
-  const graduationDeps = {
-    sessionManager: deps.sessionManager,
-    runnerRegistry: deps.runnerRegistry,
-    repoStore: deps.repoStore,
-    createGitManager: deps.createGitManager,
-    ...(deps.prStatusPoller ? { prStatusPoller: deps.prStatusPoller } : {}),
-    sseBroadcast: deps.sseBroadcast,
-    ...(deps.ensureAgentTokenFresh ? { ensureAgentTokenFresh: deps.ensureAgentTokenFresh } : {}),
-    providerAccountManager: deps.providerAccountManager,
-    ...(deps.credentialsDir ? { credentialsDir: deps.credentialsDir } : {}),
-    credentialStore: deps.credentialStore,
-    chatHistoryManager: deps.chatHistoryManager,
-    usageManager: deps.usageManager,
-  };
-
   app.post<{
     Params: { sessionId: string };
     Body: { repo?: unknown; title?: unknown; prompt?: unknown };
@@ -293,7 +278,7 @@ export async function registerProposeRepoSessionRoutes(
           deps.credentialsDir,
           deps.credentialStore,
           deps.providerAccountManager,
-          graduationDeps,
+          deps,
           (childId) => discardSpawnedChild(deps, childId),
         );
 

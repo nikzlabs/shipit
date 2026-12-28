@@ -1,7 +1,7 @@
 import { ContainerSessionRunner, type InstallCompletion } from "./container-session-runner.js";
 import type { SessionRunnerInterface } from "./session-runner.js";
 import type { SessionContainerManager } from "./session-container.js";
-import { ServiceManager } from "./service-manager.js";
+import { ServiceManager, type ServiceManagerOptions } from "./service-manager.js";
 import type { SessionManager } from "./sessions.js";
 import type { RepoStore } from "./repo-store.js";
 import type { SecretStore } from "./secret-store.js";
@@ -559,6 +559,28 @@ export function dockerSocketGrantFor(
   return repoStore.allowsDockerSocket(session.remoteUrl) ? "granted" : "not_granted";
 }
 
+/** A new manager and an adopted one take the same values: a difference stops the running stack. */
+function containmentOptions(
+  containerManager: SessionContainerManager | null | undefined,
+  sessionId: string,
+): Pick<
+  ServiceManagerOptions,
+  "containServicesFn" | "prepareContainedStartFn" | "firewallPolicy" | "containServiceDns" | "containServiceProxy"
+> {
+  const isolated = containerManager?.isNetworkIsolated(sessionId);
+  return {
+    containServicesFn: isolated
+      ? async (serviceNames) => containerManager?.containComposeServices(sessionId, serviceNames)
+      : undefined,
+    prepareContainedStartFn: isolated
+      ? async () => containerManager?.prepareComposeServiceStart(sessionId)
+      : undefined,
+    firewallPolicy: containerManager?.isEgressContained(sessionId) ? "contained" : "open",
+    containServiceDns: containerManager?.isEgressDnsContained(sessionId) ?? false,
+    containServiceProxy: containerManager?.isEgressProxyContained(sessionId) ?? false,
+  };
+}
+
 export function buildServiceManager(args: {
   sessionId: string;
   workspaceDir: string;
@@ -623,20 +645,10 @@ export function buildServiceManager(args: {
           await containerManager.ensureConnectedToSessionNetwork(sessionId, networkName);
         }
       : undefined,
-    containServicesFn: containerManager?.isNetworkIsolated(sessionId)
-      ? async (serviceNames: string[]) => {
-          await containerManager.containComposeServices(sessionId, serviceNames);
-        }
-      : undefined,
+    ...containmentOptions(containerManager, sessionId),
     ...(containerManager ? { containmentSettledFn: () => containerManager.composeEgressSettled(sessionId) } : {}),
-    firewallPolicy: containerManager?.isEgressContained(sessionId) ? "contained" : "open",
-    containServiceDns: containerManager?.isEgressDnsContained(sessionId) ?? false,
-    containServiceProxy: containerManager?.isEgressProxyContained(sessionId) ?? false,
     ensureSessionNetworkModeFn: containerManager
       ? async (internal: boolean) => containerManager.ensureSessionNetworkMode(sessionId, internal)
-      : undefined,
-    prepareContainedStartFn: containerManager?.isNetworkIsolated(sessionId)
-      ? async () => containerManager.prepareComposeServiceStart(sessionId)
       : undefined,
     ...(containerManager
       ? {
@@ -937,9 +949,6 @@ export function setupServiceManager(
 
   const existing = serviceManagers.get(runner.sessionId);
   if (existing) {
-    const containServicesFn = containerManager?.isNetworkIsolated(runner.sessionId)
-      ? async (serviceNames: string[]) => containerManager.containComposeServices(runner.sessionId, serviceNames)
-      : undefined;
     adoptExistingServiceManager(runner, existing, {
       serviceManagers,
       composeStopPromises,
@@ -948,15 +957,9 @@ export function setupServiceManager(
       installPromise,
       onInstallDecision,
       secretsLoader: createSecretsLoader(runner.sessionId, deps),
-      containServicesFn,
-      firewallPolicy: containerManager?.isEgressContained(runner.sessionId) ? "contained" : "open",
-      containServiceDns: containerManager?.isEgressDnsContained(runner.sessionId) ?? false,
-      containServiceProxy: containerManager?.isEgressProxyContained(runner.sessionId) ?? false,
+      ...containmentOptions(containerManager, runner.sessionId),
       resetSessionNetwork: containerManager
         ? async () => containerManager.resetSessionNetwork(runner.sessionId)
-        : undefined,
-      prepareContainedStartFn: containerManager?.isNetworkIsolated(runner.sessionId)
-        ? async () => containerManager.prepareComposeServiceStart(runner.sessionId)
         : undefined,
       session,
       workspaceDir,

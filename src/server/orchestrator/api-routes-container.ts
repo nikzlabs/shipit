@@ -1,6 +1,7 @@
 // Recovery must remain available when the session WebSocket or worker fails.
 
 import type { FastifyInstance } from "fastify";
+import { sendServiceError } from "./api-route-errors.js";
 import type { ApiDeps } from "./api-routes.js";
 import type { ServiceManager } from "./service-manager.js";
 
@@ -10,11 +11,9 @@ import {
   killAgent,
   restartAgent,
   restartContainer,
-  ServiceError,
 } from "./services/index.js";
 import { postInterruptCommitDepsFrom } from "./services/post-interrupt-commit.js";
 import { cancelUserRestart, deferRestartToTurnEnd } from "./services/agent-restart-request.js";
-import { getErrorMessage } from "./validation.js";
 import { accountServiceForHarness } from "./provider-account-manager.js";
 
 export async function registerContainerRoutes(
@@ -40,11 +39,7 @@ export async function registerContainerRoutes(
           request.params.id,
         );
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to read container health: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to read container health");
       }
     },
   );
@@ -75,11 +70,7 @@ export async function registerContainerRoutes(
           request.params.id,
         );
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to read diagnostics: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to read diagnostics");
       }
     },
   );
@@ -101,11 +92,7 @@ export async function registerContainerRoutes(
         );
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to kill agent: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to kill agent");
       }
     },
   );
@@ -129,11 +116,7 @@ export async function registerContainerRoutes(
         );
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to restart container: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to restart container");
       }
     },
   );
@@ -165,11 +148,7 @@ export async function registerContainerRoutes(
         );
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to restart agent: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to restart agent");
       }
     },
   );
@@ -180,11 +159,7 @@ export async function registerContainerRoutes(
       try {
         return cancelUserRestart({ sessionManager }, request.params.id);
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to cancel the scheduled restart: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to cancel the scheduled restart");
       }
     },
   );

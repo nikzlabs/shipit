@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import type { ApiDeps } from "./api-routes.js";
-import type { SessionManager } from "./sessions.js";
+import { areDeclarationsPending } from "./api-routes-issues.js";
 import { resolveShipitConfig, type ShipitConfig } from "../shared/shipit-config.js";
 import type { DeclaredPluginRepo } from "../shared/plugin-repos.js";
 import {
@@ -423,14 +423,4 @@ async function collectPluginFragmentIssues(
 
 function emptySnapshot(consumerRepoUrl: string | null): PluginReposSnapshot {
   return buildPluginReposSnapshot({ ...EMPTY_PLUGIN_REPOS }, [], consumerRepoUrl, []);
-}
-
-// A clone creates its directory before checkout finishes; diskTier tracks readiness.
-function areDeclarationsPending(
-  sessionManager: SessionManager,
-  sessionId: string | undefined,
-): boolean {
-  const session = sessionId ? sessionManager.get(sessionId) : undefined;
-  if (!session?.workspaceDir) return false;
-  return session.diskTier === "evicted" || !fs.existsSync(session.workspaceDir);
 }

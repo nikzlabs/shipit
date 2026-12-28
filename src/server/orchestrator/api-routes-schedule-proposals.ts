@@ -1,4 +1,5 @@
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance } from "fastify";
+import { sendServiceError } from "./api-route-errors.js";
 import {
   cancelScheduleProposal,
   confirmScheduleProposal,
@@ -6,8 +7,6 @@ import {
   proposeSchedule,
   type ScheduleProposalDeps,
 } from "./services/schedule-proposal.js";
-import { ServiceError } from "./services/types.js";
-import { getErrorMessage } from "./validation.js";
 
 /**
  * docs/324-scheduled-sessions reqs 8, 9. The agent's two routes are session-scoped, so a container
@@ -16,14 +15,6 @@ import { getErrorMessage } from "./validation.js";
  * confirm its own proposal.
  */
 export function registerScheduleProposalRoutes(app: FastifyInstance, deps: ScheduleProposalDeps): void {
-  const fail = (reply: FastifyReply, err: unknown, what: string): void => {
-    if (err instanceof ServiceError) {
-      reply.code(err.statusCode).send({ error: err.message });
-      return;
-    }
-    reply.code(500).send({ error: `Failed to ${what}: ${getErrorMessage(err)}` });
-  };
-
   app.get<{ Params: { id: string } }>(
     "/api/sessions/:id/schedules",
     { config: { containerAccessible: true } },
@@ -52,7 +43,7 @@ export function registerScheduleProposalRoutes(app: FastifyInstance, deps: Sched
       try {
         return { card: proposeSchedule(deps, request.params.id, { id: id?.trim(), text }) };
       } catch (err) {
-        fail(reply, err, "propose the schedule");
+        sendServiceError(reply, err, "Failed to propose the schedule");
       }
     },
   );
@@ -69,7 +60,7 @@ export function registerScheduleProposalRoutes(app: FastifyInstance, deps: Sched
         );
         return result;
       } catch (err) {
-        fail(reply, err, "confirm the schedule");
+        sendServiceError(reply, err, "Failed to confirm the schedule");
       }
     },
   );
@@ -80,7 +71,7 @@ export function registerScheduleProposalRoutes(app: FastifyInstance, deps: Sched
       try {
         return cancelScheduleProposal(deps, request.params.id, request.params.cardId);
       } catch (err) {
-        fail(reply, err, "cancel the schedule proposal");
+        sendServiceError(reply, err, "Failed to cancel the schedule proposal");
       }
     },
   );
