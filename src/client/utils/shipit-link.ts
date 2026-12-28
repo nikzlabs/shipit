@@ -1,13 +1,14 @@
 /**
- * Agent-authored links into the Preview and the Present tab (docs/258).
+ * Agent-authored links into the Preview, the Present tab and other sessions (docs/258).
  *
- * The agent writes an ordinary markdown link whose address is one of two ShipIt
- * schemes, and clicking it opens a place in the user's own app or in a presented
- * artifact:
+ * The agent writes an ordinary markdown link whose address is one of three ShipIt
+ * schemes, and clicking it opens a place in the user's own app, in a presented
+ * artifact, or another session:
  *
  * ```markdown
  * [requirement 7](shipit-preview://web/requirements/7?highlight=7)
  * [REQ-7](shipit-present:/persist/requirements.html#req-7)
+ * [the API port](shipit-session:3f0c9a52-7d1e-4b8a-9c55-0e6d2f1b7a43)
  * ```
  *
  * **This parser is a gate, not a formatter.** The href is agent-authored and
@@ -37,6 +38,8 @@ const PREVIEW_LINK_SCHEME = "shipit-preview:";
 
 const PRESENT_LINK_SCHEME = "shipit-present:";
 
+const SESSION_LINK_SCHEME = "shipit-session:";
+
 const RENDER_PARAM = "shipit-render";
 
 export type ShipitLinkRender = "link" | "badge" | "button";
@@ -62,6 +65,8 @@ const MAX_FRAGMENT_LENGTH = 256;
  * not a port to honour.
  */
 const SERVICE_NAME_RE = /^[A-Za-z0-9._-]+$/;
+
+const SESSION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
 const UNSAFE_URL_CHARS_RE = /[\\\t\n\r]/;
 
@@ -96,7 +101,14 @@ export interface PresentShipitLink {
   render: ShipitLinkRender;
 }
 
-export type ShipitLink = PreviewShipitLink | PresentShipitLink | InvalidShipitLink;
+export interface SessionShipitLink {
+  kind: "session";
+
+  sessionId: string;
+  render: ShipitLinkRender;
+}
+
+export type ShipitLink = PreviewShipitLink | PresentShipitLink | SessionShipitLink | InvalidShipitLink;
 
 /**
  * Whether an href uses one of the ShipIt link schemes — the cheap test used by
@@ -110,7 +122,9 @@ export type ShipitLink = PreviewShipitLink | PresentShipitLink | InvalidShipitLi
 export function isShipitLinkHref(href: string | undefined): boolean {
   if (!href) return false;
   const lower = href.toLowerCase();
-  return lower.startsWith(PREVIEW_LINK_SCHEME) || lower.startsWith(PRESENT_LINK_SCHEME);
+  return lower.startsWith(PREVIEW_LINK_SCHEME)
+    || lower.startsWith(PRESENT_LINK_SCHEME)
+    || lower.startsWith(SESSION_LINK_SCHEME);
 }
 
 function decodeOnce(raw: string): string | null {
@@ -220,8 +234,8 @@ function invalid(reason: string, render: ShipitLinkRender = "link"): InvalidShip
 }
 
 /**
- * Parse an agent-authored ShipIt link. Returns `null` when the href uses neither
- * scheme, so callers can fall through to their other link branches.
+ * Parse an agent-authored ShipIt link. Returns `null` when the href uses none of
+ * the schemes, so callers can fall through to their other link branches.
  *
  * The **service authority is read from the raw href, never `URL.hostname`** —
  * that lowercases and canonicalises, which would quietly conflict with "exact
@@ -234,6 +248,7 @@ export function parseShipitLink(href: string | undefined): ShipitLink | null {
   if (UNSAFE_URL_CHARS_RE.test(href)) return invalid("the address is not valid");
 
   const lower = href.toLowerCase();
+  if (lower.startsWith(SESSION_LINK_SCHEME)) return parseSession(href.slice(SESSION_LINK_SCHEME.length));
   return lower.startsWith(PREVIEW_LINK_SCHEME)
     ? parsePreview(href.slice(PREVIEW_LINK_SCHEME.length))
     : parsePresent(href.slice(PRESENT_LINK_SCHEME.length));
@@ -296,6 +311,22 @@ function parsePresent(rest: string): ShipitLink {
   if (decodedFragment === null) return invalid("the fragment is not valid", render);
 
   return { kind: "present", filePath, fragment: decodedFragment, render };
+}
+
+function parseSession(rest: string): ShipitLink {
+  // Both spellings, because the preview scheme has the slashes and the present scheme does not.
+  const { path, query, fragment } = splitParts(rest.startsWith("//") ? rest.slice(2) : rest);
+
+  const split = resolveRender(query, fragment);
+  if ("error" in split) return invalid(split.error);
+  const { render } = split;
+
+  if (path === "") return invalid("the address names no session", render);
+  if (!SESSION_ID_RE.test(path)) return invalid("the session id is not valid", render);
+  if (split.query !== "" || split.fragment !== "") {
+    return invalid("a session address is only the session id", render);
+  }
+  return { kind: "session", sessionId: path, render };
 }
 
 export function slugifyHeading(text: string): string {

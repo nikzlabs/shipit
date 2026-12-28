@@ -663,6 +663,33 @@ This is the one finding of the review that is a genuine security hole rather
 than a gap, and it was invisible from the requirements: "the agent can write a
 link" says nothing about who else renders markdown through the same component.
 
+## Links to another session (req 17)
+
+`shipit-session:<session id>` is a third scheme through the same parser, the
+same three rendered forms and the same opt-in. The id is the one that
+`shipit session create`, `list` and `whoami` print, so the agent needs no new
+command. `shipit-session://<id>` is accepted too, because the other two schemes
+differ on the slashes. Anything after the id except `shipit-render` is malformed.
+
+- **Any session of this install opens, not only a child or the parent.** A
+  `--detached` session has no recorded link to the session that started it, so a
+  check on the relation would refuse a session the agent did start. The click is
+  the user's, and it only moves them between their own sessions.
+- **The sidebar's list is not the list of sessions.** It leaves out archived
+  sessions and, past a cap, finished ones (`sessions.ts:filterVisibleInSidebar`).
+  A child whose pull request merged is such a session, so an id that is not in
+  the list is looked up in `GET /api/sessions/all` before the link is called dead.
+- **An archived session gets a toast** that names it and points at All sessions.
+  Restoring it is the user's decision, not a side effect of a link.
+- **The click goes through `ui-store.sessionLinkTarget`**, which
+  `useSessionLinkTarget` in `App` consumes. `openShipitLink` is a plain function
+  that the transcript, the status card and the Present tab share, so none of
+  them has to pass a navigate callback down. Only the latest click counts when a
+  lookup is still running.
+- **A frame cannot open a session.** `openShipitLinkHref` ignores this scheme,
+  because a script in a presented page can report a click that nobody made. In a
+  presented **markdown** file the link works, since ShipIt renders it itself.
+
 ## Parsing and the origin contract
 
 The href is agent-authored and becomes both an iframe navigation and data
@@ -754,6 +781,7 @@ status bar on hover and hand it to the OS protocol handler on middle-click or
 |---|---|
 | `src/client/utils/shipit-link.ts` | Scheme constants + `parseShipitLink` |
 | `src/client/utils/open-shipit-link.ts` | The click action: resolve, reveal, record the intent / focus, toast |
+| `src/client/hooks/useSessionLinkTarget.ts` | Opens the session that a clicked link names (req 17) |
 | `src/client/hooks/usePreviewLinkIntent.ts` | Starts a stopped service and selects its port (req 12) |
 | `src/client/utils/reveal-workspace-tab.ts` | Select the tab + flip the mobile panel + close the mobile sidebar |
 | `src/client/components/message-markdown.tsx` | The opt-in renderer capability: scheme-enabled components + `urlTransform`, the `MarkdownLink` branch, its three forms |

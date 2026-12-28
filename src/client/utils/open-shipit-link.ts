@@ -43,11 +43,15 @@ export function openShipitLink(link: ShipitLink, owningSession?: string | null):
   // A transcript's pointer acts only while its own session is active.
   if (owningSession && owningSession !== useSessionStore.getState().sessionId) return;
 
+  // Every click, also one that fails, replaces a session lookup that is still running.
+  const clickId = nextShipitLinkClickId();
+
   if (link.kind === "invalid") {
     reportUnopenable(`That link can't be opened — ${link.reason}.`);
     return;
   }
-  if (link.kind === "present") openPresentLink(link);
+  if (link.kind === "session") void openSessionLink(link.sessionId, clickId);
+  else if (link.kind === "present") openPresentLink(link);
   else openPreviewLink(link);
 }
 
@@ -59,12 +63,51 @@ export function openShipitLink(link: ShipitLink, owningSession?: string | null):
  * artifact's own `<a href="https://…">` and `#anchor` links are its business,
  * and the interceptor only forwards the schemes. A scheme that matches and then
  * fails the parser still gets the req 10 toast, exactly as it does in chat.
+ *
+ * A session link is ignored too: a frame's script can report a click that nobody made, and
+ * that must not take the user to another session.
  */
 export function openShipitLinkHref(href: unknown, owningSession?: string | null): void {
   if (typeof href !== "string") return;
   const link = parseShipitLink(href);
-  if (!link) return;
+  if (!link || link.kind === "session") return;
   openShipitLink(link, owningSession);
+}
+
+/**
+ * The sidebar's list is capped and leaves out finished sessions, so a session that is not in it
+ * is looked up in the full list before the link is called dead.
+ */
+async function openSessionLink(targetId: string, clickId: number): Promise<void> {
+  const { sessions, sessionId: from } = useSessionStore.getState();
+  let row = sessions.find((s) => s.id === targetId);
+  if (!row) {
+    // Watched rather than compared afterwards, so leaving and coming back also drops the click.
+    let left = false;
+    const unwatch = useSessionStore.subscribe((s) => { if (s.sessionId !== from) left = true; });
+    const superseded = () => left || clickId !== clickCounter;
+    try {
+      row = (await useSessionStore.getState().fetchAllSessions()).find((s) => s.id === targetId);
+    } catch (err) {
+      console.error("[session-link] loading all sessions failed:", err);
+      if (superseded()) return;
+      reportUnopenable("That session can't be opened — ShipIt could not load the session list. Try again.");
+      return;
+    } finally {
+      unwatch();
+    }
+    if (superseded()) return;
+  }
+
+  if (!row) {
+    reportUnopenable("That link can't be opened — ShipIt has no session with that id.");
+    return;
+  }
+  if (row.archived || row.userArchived) {
+    reportUnopenable(`"${row.title}" is archived. Restore it from All sessions to open it.`);
+    return;
+  }
+  useUiStore.getState().setSessionLinkTarget(targetId);
 }
 
 function openPresentLink(link: Extract<ShipitLink, { kind: "present" }>): void {

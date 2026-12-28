@@ -448,6 +448,9 @@ Four things users ask about children:
   unmerged work. Work it must build on has to be merged first, or carried in
   the prompt.
 
+You can link to a child or to your parent in chat: a click opens that session.
+See `/shipit-docs/chat-links.md`.
+
 ### A message to a session nobody can address
 
 Those commands reach a session's **own children**, and reporting reaches its

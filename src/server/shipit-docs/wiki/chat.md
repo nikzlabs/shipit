@@ -502,6 +502,7 @@ You can also make a place in the running app or in a presented artifact
 clickable — from chat, and from inside an artifact itself, so a row in a table
 you presented can open the page that produced it. Workspace-relative and
 absolute `/workspace/` links open the same artifact in the current session.
+A link can also open another session: one you started, or your parent.
 See `/shipit-docs/chat-links.md` for path rules and examples.
 
 **Proposed actions.** When you would end a turn by suggesting optional

@@ -99,6 +99,8 @@ interface UiState {
 
   sidebarView: SidebarView;
   mobileSidebarOpen: boolean;
+  /** A session that a chat link asks to open; the app, which holds the router, consumes it. */
+  sessionLinkTarget: string | null;
   toast: ToastData | null;
   /** Toasts that stay until dismissed, put aside while another one shows; they return when that one clears. */
   stashedToasts: ToastData[];
@@ -146,6 +148,7 @@ interface UiState {
 
   toggleSidebarView: () => void;
   setMobileSidebarOpen: (open: boolean) => void;
+  setSessionLinkTarget: (sessionId: string | null) => void;
   setToast: (toast: ToastData | null) => void;
   setDockerMemory: (stats: DockerMemoryStats | null) => void;
   setHostCpu: (stats: HostCpuStats | null) => void;
@@ -189,6 +192,7 @@ const initialState = {
   sidebarCollapsed: getSavedSidebarCollapsed(),
   sidebarView: getSavedSidebarView(),
   mobileSidebarOpen: false,
+  sessionLinkTarget: null as string | null,
   toast: null as ToastData | null,
   stashedToasts: [] as ToastData[],
   bootstrapLoaded: false,
@@ -270,6 +274,8 @@ export const useUiStore = create<UiState>((set) => ({
     }),
 
   setMobileSidebarOpen: (mobileSidebarOpen) => set({ mobileSidebarOpen }),
+
+  setSessionLinkTarget: (sessionLinkTarget) => set({ sessionLinkTarget }),
 
   setToast: (toast) =>
     set((s) => {

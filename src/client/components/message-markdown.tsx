@@ -194,7 +194,7 @@ function ShipitPointer({ link, title, children }: {
  * Renders a markdown link. Branches, in priority order:
  *
  *  0. **Agent-authored ShipIt pointers** (`shipit-preview://`,
- *     `shipit-present:`), and **only when the surface enabled them** — see
+ *     `shipit-present:`, `shipit-session:`), and **only when the surface enabled them** — see
  *     `MarkdownContent`'s `shipitLinks` prop. Ordered ahead of everything else
  *     because `shipit-present:/persist/x.html` has no `://`, so
  *     `parseRepoFileLink` would happily read it as a repo path and open a file
