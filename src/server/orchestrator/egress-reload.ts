@@ -5,7 +5,7 @@ import {
   launchEgressResolver,
   EGRESS_RESOLVER_LABEL,
 } from "./egress-dns-install.js";
-import { statusCodeOf } from "./compose-service-egress.js";
+import { dockerStatusCode } from "./docker-status-code.js";
 import { avoidsClientPorts, DOCKER_EMBEDDED_DNS, publicDnsDomains } from "./egress-dns.js";
 
 export interface ReloadEgressOpts {
@@ -45,7 +45,7 @@ async function removeByLabel(docker: Docker, label: string, parentId: string): P
       await docker.getContainer(c.Id).remove({ force: true });
     } catch (error) {
       // One that stays would keep its port, and with it the old allowlist.
-      if (![404, 409].includes(statusCodeOf(error))) throw error;
+      if (![404, 409].includes(dockerStatusCode(error))) throw error;
     }
   }
 }

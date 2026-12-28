@@ -2,61 +2,6 @@ import type { CredentialStore } from "./credential-store.js";
 import type { EgressAllowlistEntry, EgressAllowlistSource, SessionInfo } from "../shared/types.js";
 import { getMcpOAuthProvider } from "./mcp-oauth-providers.js";
 
-export const EGRESS_DEFAULT_ALLOWLIST: readonly string[] = [
-  ".anthropic.com",
-  ".claude.ai",
-  "platform.claude.com",
-  ".openai.com",
-  ".chatgpt.com",
-  "api.deepseek.com",
-  "api.z.ai",
-  "openrouter.ai",
-  "ai-gateway.vercel.sh",
-  "opencode.ai",
-  "api.x.ai",
-  "auth.x.ai",
-  "cli-chat-proxy.grok.com",
-  "generativelanguage.googleapis.com",
-  // Antigravity's Google sign-in, its token exchange, and the backend its
-  // account mode calls. A real account turn (2026-09-14, 1.1.27) sent BOTH
-  // `loadCodeAssist` and `streamGenerateContent` to the `daily-` host, and the
-  // bare one appeared nowhere; the bare one is kept because it is in the pinned
-  // binary's compiled hosts and another account or version may reach it.
-  "accounts.google.com",
-  "oauth2.googleapis.com",
-  // The eligibility check the CLI runs AFTER the token exchange
-  // (`/oauth2/v2/userinfo`). Missing, every sign-in wrote a good token and then
-  // failed on `Eligibility check failed: … lookup www.googleapis.com …:
-  // server misbehaving` — a refusal outranks the token, correctly, so the
-  // account never connected (observed in the dogfood, 2026-09-16).
-  "www.googleapis.com",
-  // The same eligibility check then fetches the account's profile PICTURE, and
-  // Google serves it from a numbered shard (`lh3`…`lh6`) chosen per account, so
-  // this is the domain and not one host. Missing, a signed-in account failed
-  // every TURN with `Eligibility check failed: failed to get profile picture:
-  // … lookup lh3.googleusercontent.com … server misbehaving` (observed in the
-  // dogfood, 2026-09-16, after www.googleapis.com was allowed).
-  ".googleusercontent.com",
-  "daily-cloudcode-pa.googleapis.com",
-  "cloudcode-pa.googleapis.com",
-  ".github.com",
-  ".githubusercontent.com",
-  ".githubassets.com",
-  "github-cloud.s3.amazonaws.com", // Git LFS; keep this bucket exact.
-  ".npmjs.org",
-  ".npmjs.com",
-  ".yarnpkg.com",
-  ".pypi.org",
-  ".pythonhosted.org",
-  ".nodejs.org",
-  ".gradle.org",
-  "dl.google.com",
-  "maven.google.com",
-  ".maven.apache.org",
-  ".maven.org",
-  ".sonatype.org",
-];
-
 // Network-off sessions still need inference and token refresh.
 export const EGRESS_LIFELINE_ALLOWLIST: readonly string[] = [
   ".anthropic.com",
@@ -91,7 +36,24 @@ export const EGRESS_GITHUB_LIFELINE_HOSTS: readonly string[] = [
   ".github.com",
   ".githubusercontent.com",
   ".githubassets.com",
-  "github-cloud.s3.amazonaws.com",
+  "github-cloud.s3.amazonaws.com", // Git LFS; keep this bucket exact.
+];
+
+export const EGRESS_DEFAULT_ALLOWLIST: readonly string[] = [
+  ...EGRESS_LIFELINE_ALLOWLIST,
+  ...EGRESS_GITHUB_LIFELINE_HOSTS,
+  ".npmjs.org",
+  ".npmjs.com",
+  ".yarnpkg.com",
+  ".pypi.org",
+  ".pythonhosted.org",
+  ".nodejs.org",
+  ".gradle.org",
+  "dl.google.com",
+  "maven.google.com",
+  ".maven.apache.org",
+  ".maven.org",
+  ".sonatype.org",
 ];
 
 export function sandboxLifelineBase(opts: { git: boolean }): string[] {

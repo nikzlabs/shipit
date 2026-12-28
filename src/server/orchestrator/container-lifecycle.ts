@@ -29,7 +29,6 @@ import {
 } from "./session-state-dir.js";
 import { agentHome } from "../shared/agent-home.js";
 import type { HostMount } from "../shared/shipit-config.js";
-import { DEFAULT_DEP_DIRS, resolveShipitConfig } from "../shared/shipit-config.js";
 import {
   ensureSessionCredentialsScaffold,
   perSessionCredentialsDir,
@@ -45,6 +44,7 @@ import {
   sortOverlayDepDirs,
   supersededSessionOverlayLayers,
   type DepDirOverlaySpec,
+  depDirsForSession,
 } from "./overlay-session.js";
 import { seedOverlayBinTargetsOnce } from "./overlay-bin-seed.js";
 import {
@@ -64,6 +64,7 @@ import {
   type LocalTcpAccept,
 } from "./egress-firewall-install.js";
 import { sessionContainerRefusal } from "./local-block.js";
+import { dockerStatusCode } from "./docker-status-code.js";
 import { NO_HOST_ADDRESS_OPTION } from "./egress-firewall.js";
 import { SSH_AGENT_SOCKET_PATH } from "./ssh-provision.js";
 import {
@@ -213,17 +214,21 @@ export function buildMounts(
   const workspaceDir = CONTAINER_WORKSPACE_DIR;
   const hostWorkspaceDir = config.workspaceDir;
 
-  if (workspaceVolume) {
-    const relPath = hostWorkspaceDir.replace(/^\/workspace\//, "");
-    mounts.push({
-      Type: "volume",
-      Source: workspaceVolume,
-      Target: CONTAINER_WORKSPACE_DIR,
-      VolumeOptions: { Subpath: relPath },
-    });
-  } else {
-    binds.push(`${hostWorkspaceDir}:${CONTAINER_WORKSPACE_DIR}:rw`);
-  }
+  const mountStateDir = (hostPath: string, target: string, readOnly = false): void => {
+    if (workspaceVolume) {
+      mounts.push({
+        Type: "volume",
+        Source: workspaceVolume,
+        Target: target,
+        ReadOnly: readOnly,
+        VolumeOptions: { Subpath: hostPath.replace(/^\/workspace\//, "") },
+      });
+    } else {
+      binds.push(`${hostPath}:${target}:${readOnly ? "ro" : "rw"}`);
+    }
+  };
+
+  mountStateDir(hostWorkspaceDir, CONTAINER_WORKSPACE_DIR);
 
   // Mount only this session's credential subtree; the shared root contains other agents' credentials.
   if (credentialsVolume) {
@@ -237,35 +242,9 @@ export function buildMounts(
     binds.push(`${perSessionCredentialsDir(config.credentialsDir, config.sessionId)}:/credentials:rw`);
   }
 
-  if (config.uploadsDir) {
-    if (workspaceVolume) {
-      const uploadsRelPath = config.uploadsDir.replace(/^\/workspace\//, "");
-      mounts.push({
-        Type: "volume",
-        Source: workspaceVolume,
-        Target: "/uploads",
-        ReadOnly: true,
-        VolumeOptions: { Subpath: uploadsRelPath },
-      });
-    } else {
-      binds.push(`${config.uploadsDir}:/uploads:ro`);
-    }
-  }
+  if (config.uploadsDir) mountStateDir(config.uploadsDir, "/uploads", true);
 
-  if (config.scratchDir) {
-    if (workspaceVolume) {
-      const scratchRelPath = config.scratchDir.replace(/^\/workspace\//, "");
-      mounts.push({
-        Type: "volume",
-        Source: workspaceVolume,
-        Target: CONTAINER_PERSIST_DIR,
-        ReadOnly: false,
-        VolumeOptions: { Subpath: scratchRelPath },
-      });
-    } else {
-      binds.push(`${config.scratchDir}:${CONTAINER_PERSIST_DIR}:rw`);
-    }
-  }
+  if (config.scratchDir) mountStateDir(config.scratchDir, CONTAINER_PERSIST_DIR);
 
   // Only this run's folder: earlier runs' notes are read through `shipit schedule notes`.
   if (config.scheduleNotesDir) {
@@ -280,60 +259,14 @@ export function buildMounts(
       : { Type: "bind", Source: config.scheduleNotesDir, Target: RUN_NOTES_CONTAINER_DIR });
   }
 
-  if (workspaceVolume) {
-    const stateRelPath = sessionSharedStateDir(config.sessionStateDir).replace(/^\/workspace\//, "");
-    mounts.push({
-      Type: "volume",
-      Source: workspaceVolume,
-      Target: CONTAINER_SESSION_STATE_DIR,
-      ReadOnly: false,
-      VolumeOptions: { Subpath: stateRelPath },
-    });
-  } else {
-    binds.push(`${sessionSharedStateDir(config.sessionStateDir)}:${CONTAINER_SESSION_STATE_DIR}:rw`);
-  }
+  mountStateDir(sessionSharedStateDir(config.sessionStateDir), CONTAINER_SESSION_STATE_DIR);
 
   // Mount the root so generation symlinks resolve on each access; direct binds would pin a generation.
-  const hostPluginsRoot = pluginsRoot(config.sessionStateDir);
-  if (workspaceVolume) {
-    mounts.push({
-      Type: "volume",
-      Source: workspaceVolume,
-      Target: CONTAINER_PLUGIN_STORE_DIR,
-      ReadOnly: true,
-      VolumeOptions: { Subpath: hostPluginsRoot.replace(/^\/workspace\//, "") },
-    });
-  } else {
-    binds.push(`${hostPluginsRoot}:${CONTAINER_PLUGIN_STORE_DIR}:ro`);
-  }
+  mountStateDir(pluginsRoot(config.sessionStateDir), CONTAINER_PLUGIN_STORE_DIR, true);
 
-  if (config.depCacheDir) {
-    if (workspaceVolume) {
-      const cacheRelPath = config.depCacheDir.replace(/^\/workspace\//, "");
-      mounts.push({
-        Type: "volume",
-        Source: workspaceVolume,
-        Target: DEP_CACHE_CONTAINER_PATH,
-        VolumeOptions: { Subpath: cacheRelPath },
-      });
-    } else {
-      binds.push(`${config.depCacheDir}:${DEP_CACHE_CONTAINER_PATH}:rw`);
-    }
-  }
+  if (config.depCacheDir) mountStateDir(config.depCacheDir, DEP_CACHE_CONTAINER_PATH);
 
-  if (config.pnpmStoreDir) {
-    if (workspaceVolume) {
-      const storeRelPath = config.pnpmStoreDir.replace(/^\/workspace\//, "");
-      mounts.push({
-        Type: "volume",
-        Source: workspaceVolume,
-        Target: PNPM_STORE_CONTAINER_PATH,
-        VolumeOptions: { Subpath: storeRelPath },
-      });
-    } else {
-      binds.push(`${config.pnpmStoreDir}:${PNPM_STORE_CONTAINER_PATH}:rw`);
-    }
-  }
+  if (config.pnpmStoreDir) mountStateDir(config.pnpmStoreDir, PNPM_STORE_CONTAINER_PATH);
 
   if (config.opsSession && config.hostMounts) {
     for (const m of config.hostMounts) {
@@ -397,12 +330,7 @@ export function buildEnv(
     env.push(`SHIPIT_SESSION_WORKER_UID=${uid}`);
     env.push(`SHIPIT_SESSION_WORKER_GID=${gid}`);
     // Let the entrypoint exclude dep dirs from chown: even an unchanged UID causes overlay copy-up.
-    let depDirs: string[];
-    try {
-      depDirs = resolveShipitConfig(config.workspaceDir).agent.depDirs;
-    } catch {
-      depDirs = [...DEFAULT_DEP_DIRS];
-    }
+    const depDirs = depDirsForSession({ workspaceDir: config.workspaceDir });
     if (depDirs.length > 0) {
       env.push(`SHIPIT_DEP_DIRS=${depDirs.join(":")}`);
     }
@@ -627,12 +555,7 @@ export async function selfHealWorkspaceOwnership(
       if (spec.orchDirs) reconcileDepDir(spec.orchDirs.upperdir);
     }
   } else {
-    let depDirs: string[];
-    try {
-      depDirs = resolveShipitConfig(workspaceDir).agent.depDirs;
-    } catch {
-      depDirs = [...DEFAULT_DEP_DIRS];
-    }
+    const depDirs = depDirsForSession({ workspaceDir });
     for (const depDir of depDirs) {
       reconcileDepDir(path.join(workspaceDir, depDir));
     }
@@ -1190,7 +1113,7 @@ export async function cleanupSessionDockerResources(
         }
         await container.remove({ force: true });
       } catch (err) {
-        const code = err && typeof err === "object" && "statusCode" in err ? (err as { statusCode: number }).statusCode : 0;
+        const code = dockerStatusCode(err);
         if (code !== 409 && code !== 404) {
           console.warn(`[containers] Failed to clean up child container ${ci.Id.slice(0, 12)} for session ${sessionId}:`, err);
         }

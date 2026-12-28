@@ -96,19 +96,11 @@ export class EgressAllowlistStore {
   }
 
   getGlobalEnabled(): boolean {
-    const row = this.db
-      .prepare("SELECT enabled FROM egress_settings WHERE scope = ?")
-      .get(EGRESS_GLOBAL_SCOPE) as SettingRow | undefined;
-    return row ? row.enabled === 1 : true;
+    return this.getSessionOverride(EGRESS_GLOBAL_SCOPE) ?? true;
   }
 
   setGlobalEnabled(enabled: boolean): void {
-    this.db
-      .prepare(
-        "INSERT INTO egress_settings (scope, enabled) VALUES (?, ?) " +
-          "ON CONFLICT(scope) DO UPDATE SET enabled = excluded.enabled",
-      )
-      .run(EGRESS_GLOBAL_SCOPE, enabled ? 1 : 0);
+    this.setSessionOverride(EGRESS_GLOBAL_SCOPE, enabled);
   }
 
   /** true: contained; false: open; null: inherit global. */

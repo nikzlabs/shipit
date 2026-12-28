@@ -1,7 +1,7 @@
 import type { ProviderRouteKind } from "../shared/types/domain-types/provider.js";
 import { EventEmitter } from "node:events";
 import type { AgentProcess, AgentId, AgentEvent, AgentRunParams, WorkerAgentStartBody, WorkerAgentStatus } from "../shared/types.js";
-import type { WsServerMessage, WsQueueRow, ClaudeContentBlockToolUse, SkillInfo, PermissionMode, PermissionDecision } from "../shared/types.js";
+import type { WsServerMessage, WsInstallStatus, WsQueueRow, ClaudeContentBlockToolUse, SkillInfo, PermissionMode, PermissionDecision } from "../shared/types.js";
 import path from "node:path";
 import { CONTAINER_WORKSPACE_DIR } from "../shared/fs-constants.js";
 import type { PresentStateEntry } from "../shared/types/ws-server-messages.js";
@@ -47,6 +47,7 @@ import {
   serviceMcpSpawnKey,
   type SessionServiceMcp,
 } from "./service-mcp.js";
+import { getErrorMessage } from "../shared/utils.js";
 import type { WorkerServiceMcpBody, WorkerServiceMcpResult } from "../shared/types/agent-types.js";
 import {
   dependencyGapNotice,
@@ -1533,24 +1534,14 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     try {
       this.assertWorkerReachable("/install");
     } catch (err) {
-      this.emitMessage({
-        type: "install_status",
-        sessionId: this.sessionId,
-        status: "error",
-        message: err instanceof Error ? err.message : String(err),
-      });
+      this.emitInstallStatus("error", { message: getErrorMessage(err) });
       this.signalInstallComplete(false);
       return { ok: false };
     }
 
     void this.ensureWorkerResourcesStarted();
 
-    this.emitMessage({
-      type: "install_status",
-      sessionId: this.sessionId,
-      status: "running",
-      command: commands[0],
-    });
+    this.emitInstallStatus("running", { command: commands[0] });
 
     try {
       const result = await workerInstall(this.workerUrl, commands, {
@@ -1568,11 +1559,7 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
       }
       if (result.skipped) {
         this.clearDependencyGap();
-        this.emitMessage({
-          type: "install_status",
-          sessionId: this.sessionId,
-          status: "skipped",
-        });
+        this.emitInstallStatus("skipped");
         this.signalInstallComplete();
         return { ok: true };
       }
@@ -1585,12 +1572,7 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
       }
       return outcome;
     } catch (err) {
-      this.emitMessage({
-        type: "install_status",
-        sessionId: this.sessionId,
-        status: "error",
-        message: err instanceof Error ? err.message : String(err),
-      });
+      this.emitInstallStatus("error", { message: getErrorMessage(err) });
       this.signalInstallComplete(false);
       return { ok: false };
     }
@@ -1798,28 +1780,14 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     if (status.running) return;
     const last = status.lastResult;
     if (!last) {
-      this.emitMessage({
-        type: "install_status",
-        sessionId: this.sessionId,
-        status: "complete",
-      });
+      this.emitInstallStatus("complete");
       this.signalInstallComplete(true, { unverified: true });
       return;
     }
     if (last.ok) {
-      this.emitMessage({
-        type: "install_status",
-        sessionId: this.sessionId,
-        status: "complete",
-      });
+      this.emitInstallStatus("complete");
     } else {
-      this.emitMessage({
-        type: "install_status",
-        sessionId: this.sessionId,
-        status: "error",
-        command: last.command,
-        message: last.message ?? "Install failed",
-      });
+      this.emitInstallStatus("error", { command: last.command, message: last.message ?? "Install failed" });
     }
     this.signalInstallComplete(last.ok);
   }
@@ -1846,6 +1814,13 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
 
   private connectEventStream(): Promise<void> {
     return this.sse.connect();
+  }
+
+  private emitInstallStatus(
+    status: WsInstallStatus["status"],
+    detail: Pick<WsInstallStatus, "command" | "message"> = {},
+  ): void {
+    this.emitMessage({ type: "install_status", sessionId: this.sessionId, status, ...detail });
   }
 
   private onSseOpen(isReconnect: boolean): void {
@@ -2080,11 +2055,7 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
           break;
 
         case "install_done":
-          this.emitMessage({
-            type: "install_status",
-            sessionId: this.sessionId,
-            status: "complete",
-          });
+          this.emitInstallStatus("complete");
           this.signalInstallComplete();
           break;
 
@@ -2094,13 +2065,7 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
           console.error(
             `[install:${this.sessionId}] failed: ${message}`,
           );
-          this.emitMessage({
-            type: "install_status",
-            sessionId: this.sessionId,
-            status: "error",
-            command: data.command as string | undefined,
-            message,
-          });
+          this.emitInstallStatus("error", { command: data.command as string | undefined, message });
           this.signalInstallComplete(false);
           break;
         }
@@ -2146,25 +2111,15 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
             let inlineCardIsNew = false;
             if (this._presentStore && typeof evt.resolvedPath === "string") {
               ({ inlineCardIsNew } = this._presentStore.record({
-                presentId: entry.presentId,
+                ...entry,
                 sessionId: this.sessionId,
-                filePath: entry.filePath,
                 resolvedPath: evt.resolvedPath,
-                mimeType: entry.mimeType,
-                createdAt: entry.createdAt,
-                ...(entry.title !== undefined ? { title: entry.title } : {}),
-                ...(entry.inline ? { inline: true } : {}),
               }));
             }
             this.emitMessage({
               type: "present_content",
               sessionId: this.sessionId,
-              presentId: entry.presentId,
-              mimeType: entry.mimeType,
-              ...(entry.title !== undefined ? { title: entry.title } : {}),
-              filePath: entry.filePath,
-              createdAt: entry.createdAt,
-              ...(entry.inline ? { inline: true } : {}),
+              ...entry,
             });
             // Re-presenting updates the artifact; emit its transcript card only once.
             if (

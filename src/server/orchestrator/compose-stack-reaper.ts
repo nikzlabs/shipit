@@ -2,16 +2,18 @@ import type Docker from "dockerode";
 import type { SessionManager } from "./sessions.js";
 import type { SessionRunnerRegistry } from "./session-runner.js";
 import { holdsActiveReservation } from "./sessions.js";
+import { dockerStatusCode } from "./docker-status-code.js";
 import { getMessage, sleep } from "./disk-utils.js";
 import { serializeStackOp } from "./stack-op-queue.js";
 import { stackLabelFilters } from "./stack-label.js";
+import { PARENT_SESSION_LABEL } from "./docker-proxy-helpers.js";
 import { reapParentlessEgressSidecars } from "./egress-orphan-reaper.js";
 import { releaseSessionNetwork } from "./session-network-release.js";
 
+export { PARENT_SESSION_LABEL };
 export const COMPOSE_PROJECT_LABEL = "com.docker.compose.project";
 export const COMPOSE_SERVICE_LABEL = "com.docker.compose.service";
 export const COMPOSE_ONEOFF_LABEL = "com.docker.compose.oneoff";
-export const PARENT_SESSION_LABEL = "shipit-parent-session";
 /** "true" on a service container that Docker restarts by the policy ShipIt gave it. */
 export const DOCKER_RESTARTS_LABEL = "shipit-docker-restarts";
 
@@ -48,9 +50,7 @@ export async function downComposeStackByProject(
       await container.remove({ force: true });
       removed += 1;
     } catch (err) {
-      const code = err && typeof err === "object" && "statusCode" in err
-        ? (err as { statusCode: number }).statusCode
-        : 0;
+      const code = dockerStatusCode(err);
       if (code !== 404 && code !== 409) {
         throw new Error(
           `compose teardown of ${project} could not remove ${ci.Id.slice(0, 12)}: ${getMessage(err)}`,

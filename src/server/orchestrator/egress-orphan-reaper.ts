@@ -1,6 +1,7 @@
 // Reap by parent container ID and liveness: session IDs are reused, and OOM can spare PID 1.
 // Uncertain state keeps the sidecar. Agent parents have no restart policy.
 import type Docker from "dockerode";
+import { dockerStatusCode } from "./docker-status-code.js";
 import { EGRESS_RESOLVER_LABEL } from "./egress-dns-install.js";
 import { EGRESS_PROXY_LABEL } from "./egress-proxy-install.js";
 
@@ -11,10 +12,6 @@ const NETNS_PREFIX = "container:";
 export function netnsParentId(networkMode: string | null | undefined): string | null {
   if (!networkMode?.startsWith(NETNS_PREFIX)) return null;
   return networkMode.slice(NETNS_PREFIX.length).trim() || null;
-}
-
-function statusCode(err: unknown): number {
-  return err && typeof err === "object" && "statusCode" in err ? Number(err.statusCode) : 0;
 }
 
 async function listEgressSidecars(docker: Docker, sessionId?: string): Promise<string[]> {
@@ -33,7 +30,7 @@ async function removeContainer(docker: Docker, id: string): Promise<boolean> {
     await docker.getContainer(id).remove({ force: true });
     return true;
   } catch (err) {
-    const code = statusCode(err);
+    const code = dockerStatusCode(err);
     // 404 confirms removal; 409 only means another removal is in progress.
     if (code === 404) return true;
     if (code !== 409) console.warn(`[egress-reaper] failed to remove sidecar ${id.slice(0, 12)}:`, err);
@@ -53,7 +50,7 @@ async function isParentDead(docker: Docker, parentId: string): Promise<boolean> 
     if (typeof running !== "boolean") return false;
     return !running;
   } catch (err) {
-    if (statusCode(err) === 404) return true;
+    if (dockerStatusCode(err) === 404) return true;
     throw err;
   }
 }
@@ -183,7 +180,7 @@ export async function reapParentlessEgressSidecars(
       await docker.getContainer(parentId).inspect();
       continue;
     } catch (err) {
-      if (statusCode(err) !== 404) continue;
+      if (dockerStatusCode(err) !== 404) continue;
     }
     for (const id of sidecarIds) {
       // The label alone is not proof: only a container joined to the missing netns is a sidecar.

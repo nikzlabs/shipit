@@ -354,13 +354,9 @@ export function parseComposeContent(content: string | Buffer, opts: ComposeParse
     }
 
     const rawDepends = svc["x-shipit-depends-on-install"];
-    let dependsOnInstall: boolean;
-    if (typeof rawDepends === "boolean") {
-      dependsOnInstall = rawDepends;
-    } else {
-      const effectivePreview = shipitPreview ?? (ports && ports.length > 0 ? "auto" : "manual");
-      dependsOnInstall = effectivePreview === "auto";
-    }
+    const dependsOnInstall = typeof rawDepends === "boolean"
+      ? rawDepends
+      : resolvePreviewMode({ shipitPreview, ports }) === "auto";
 
     const webrtc = svc["x-shipit-webrtc"];
     if (webrtc !== undefined && typeof webrtc !== "boolean") {
@@ -687,8 +683,8 @@ function isComposeAssignedName(value: unknown, key: string, project: string | un
 }
 
 function validateTopLevelVolumes(block: unknown, project?: string): void {
-  if (!block || typeof block !== "object" || Array.isArray(block)) return;
-  for (const [name, entry] of Object.entries(block as Record<string, unknown>)) {
+  if (!isMapping(block)) return;
+  for (const [name, entry] of Object.entries(block)) {
     if (RESERVED_VOLUME_NAMES.includes(name)) {
       throw new ComposeValidationError(
         `Volume \`${name}\`: the name is reserved for ShipIt's own workspace mounts. Rename the volume.`,
@@ -730,8 +726,8 @@ function validateTopLevelVolumes(block: unknown, project?: string): void {
 }
 
 function validateTopLevelNetworks(block: unknown, project?: string): void {
-  if (!block || typeof block !== "object" || Array.isArray(block)) return;
-  for (const [name, entry] of Object.entries(block as Record<string, unknown>)) {
+  if (!isMapping(block)) return;
+  for (const [name, entry] of Object.entries(block)) {
     if (name === "shipit-session") {
       throw new ComposeValidationError(
         "The reserved `shipit-session` network cannot be declared by a project's compose file.",
@@ -840,8 +836,8 @@ function validateServiceEnvFile(name: string, envFile: unknown): void {
 
 /** Restricts declarations, not build egress or filesystem access through contexts, SSH, and caches. */
 function validateBuildSecurity(name: string, build: unknown): void {
-  if (!build || typeof build !== "object" || Array.isArray(build)) return;
-  const cfg = build as Record<string, unknown>;
+  if (!isMapping(build)) return;
+  const cfg = build;
 
   const network = cfg.network;
   if (network !== undefined && network !== null) {
@@ -872,8 +868,8 @@ function validateBuildSecurity(name: string, build: unknown): void {
 }
 
 function buildTags(build: unknown): unknown[] {
-  if (!build || typeof build !== "object" || Array.isArray(build)) return [];
-  const tags = (build as Record<string, unknown>).tags;
+  if (!isMapping(build)) return [];
+  const { tags } = build;
   return Array.isArray(tags) ? tags : [];
 }
 
@@ -1561,7 +1557,7 @@ function validateServiceSettings(
   }
 }
 
-function resolvePreviewMode(svc: ComposeService): "auto" | "manual" {
+function resolvePreviewMode(svc: Pick<ComposeService, "shipitPreview" | "ports">): "auto" | "manual" {
   if (svc.shipitPreview) return svc.shipitPreview;
   return svc.ports && svc.ports.length > 0 ? "auto" : "manual";
 }
@@ -2048,31 +2044,12 @@ function overlayMountsForService(
  * it must not read the project's dep dirs. A one-shot command run has no such ordering and does
  * mount them — see `plugin-cli-run.ts`.
  */
-function overlayMountsForPluginService(
-  rawVolumes: unknown[],
-  overlayDepDirs: OverlayDepDirVolume[],
-  workspaceSubpath: string,
-  referenced: Set<string>,
-): Record<string, unknown>[] {
-  const mounts: Record<string, unknown>[] = [];
-  const seenTargets = new Set<string>();
-  for (const vol of rawVolumes) {
-    if (!vol || typeof vol !== "object") continue;
-    const obj = vol as Record<string, unknown>;
-    if (typeof obj.target !== "string") continue;
-    const mountSubdir = workspaceSubdirOfMount(workspaceSubpath, obj);
-    if (mountSubdir === null) continue;
-    for (const { depDir, volumeName } of overlayDepDirs) {
-      const rel = depDirWithinMount(mountSubdir, depDir);
-      if (rel === null) continue;
-      const mountTarget = rel ? path.posix.join(obj.target, rel) : obj.target;
-      if (seenTargets.has(mountTarget)) continue;
-      seenTargets.add(mountTarget);
-      referenced.add(volumeName);
-      mounts.push({ type: "volume", source: volumeName, target: mountTarget });
-    }
-  }
-  return mounts;
+function pluginWorkspaceMounts(rawVolumes: unknown[], workspaceSubpath: string): WorkspaceMountRecord[] {
+  return rawVolumes.flatMap((vol) => {
+    if (!isMapping(vol) || typeof vol.target !== "string") return [];
+    const relPath = workspaceSubdirOfMount(workspaceSubpath, vol);
+    return relPath === null ? [] : [{ relPath, target: vol.target }];
+  });
 }
 
 function workspaceSubdirOfMount(workspaceSubpath: string, entry: Record<string, unknown>): string | null {
@@ -2104,9 +2081,7 @@ function mergePluginCredentialEnv(
   existing: unknown,
   delivered: Record<string, string>,
 ): Record<string, unknown> {
-  const base = (existing && typeof existing === "object" && !Array.isArray(existing)
-    ? { ...(existing as Record<string, unknown>) }
-    : {});
+  const base = (isMapping(existing) ? { ...existing } : {});
   for (const [name, value] of Object.entries(delivered)) {
     if (PLUGIN_CONTRACT_ENV_NAMES.has(name)) continue;
     base[name] = escapeDollars(value);
@@ -2229,10 +2204,9 @@ export function generateComposeOverride(
     if (depDirs.length > 0 && opts.workspaceVolume) {
       const isPlugin = svc.origin?.kind === "plugin";
       const overlayMounts = isPlugin
-        ? (!svc.origin?.self || opts.workspaceSubpath === undefined ? [] : overlayMountsForPluginService(
-          (entry.volumes as unknown[] | undefined) ?? [],
+        ? (!svc.origin?.self || opts.workspaceSubpath === undefined ? [] : overlayMountsForService(
+          pluginWorkspaceMounts((entry.volumes as unknown[] | undefined) ?? [], opts.workspaceSubpath),
           depDirs,
-          opts.workspaceSubpath,
           referencedOverlayVolumes,
         ))
         : overlayMountsForService(svc.workspaceMounts ?? [], depDirs, referencedOverlayVolumes);

@@ -2,25 +2,32 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import { forwardToDocker, PARENT_SESSION_LABEL } from "./docker-proxy-helpers.js";
+import { isIsolatedNetwork } from "./egress-firewall.js";
 
 export const RESERVED_EGRESS_LABEL_PREFIX = "shipit-egress-";
+
+/** Undefined for anything but a readable object, so each caller refuses. */
+async function inspectJson(socketPath: string, apiPath: string): Promise<Record<string, unknown> | undefined> {
+  try {
+    const result = await forwardToDocker(socketPath, "GET", apiPath, {});
+    if (result.statusCode !== 200) return undefined;
+    return (JSON.parse(result.body.toString()) as Record<string, unknown> | null) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export async function containerBelongsToSession(
   socketPath: string,
   containerId: string,
   sessionId: string,
 ): Promise<boolean> {
-  try {
-    const result = await forwardToDocker(socketPath, "GET", `/containers/${containerId}/json`, {});
-    if (result.statusCode !== 200) return false;
-    const info = JSON.parse(result.body.toString()) as Record<string, unknown>;
-    const labels = (info.Config as Record<string, unknown> | undefined)?.Labels as Record<string, string> | undefined;
-    if (labels?.[PARENT_SESSION_LABEL] !== sessionId) return false;
-    // ShipIt's firewall sidecars carry the session label and hold NET_ADMIN in its namespace (docs/319).
-    return !Object.keys(labels).some((key) => key.startsWith(RESERVED_EGRESS_LABEL_PREFIX));
-  } catch {
-    return false;
-  }
+  const info = await inspectJson(socketPath, `/containers/${containerId}/json`);
+  if (!info) return false;
+  const labels = (info.Config as Record<string, unknown> | undefined)?.Labels as Record<string, string> | undefined;
+  if (labels?.[PARENT_SESSION_LABEL] !== sessionId) return false;
+  // ShipIt's firewall sidecars carry the session label and hold NET_ADMIN in its namespace (docs/319).
+  return !Object.keys(labels).some((key) => key.startsWith(RESERVED_EGRESS_LABEL_PREFIX));
 }
 
 /**
@@ -32,18 +39,10 @@ export async function sessionOwnedNetwork(
   networkId: string,
   sessionId: string,
 ): Promise<{ name?: string; isolated?: boolean } | undefined> {
-  try {
-    const result = await forwardToDocker(socketPath, "GET", `/networks/${networkId}`, {});
-    if (result.statusCode !== 200) return undefined;
-    const info = JSON.parse(result.body.toString()) as Record<string, unknown>;
-    if ((info.Labels as Record<string, string> | undefined)?.[PARENT_SESSION_LABEL] !== sessionId) return undefined;
-    const options = info.Options as Record<string, string> | undefined;
-    // Internal with no host address: nothing on it reaches the host, firewall or not (docs/319).
-    const isolated = info.Internal === true && options?.["com.docker.network.bridge.inhibit_ipv4"] === "true";
-    return { ...(typeof info.Name === "string" ? { name: info.Name } : {}), isolated };
-  } catch {
-    return undefined;
-  }
+  const info = await inspectJson(socketPath, `/networks/${networkId}`);
+  if (!info) return undefined;
+  if ((info.Labels as Record<string, string> | undefined)?.[PARENT_SESSION_LABEL] !== sessionId) return undefined;
+  return { ...(typeof info.Name === "string" ? { name: info.Name } : {}), isolated: isIsolatedNetwork(info) };
 }
 
 export async function networkBelongsToSession(
@@ -59,28 +58,18 @@ export async function volumeBelongsToSession(
   volumeName: string,
   sessionId: string,
 ): Promise<boolean> {
-  try {
-    const result = await forwardToDocker(socketPath, "GET", `/volumes/${volumeName}`, {});
-    if (result.statusCode !== 200) return false;
-    const info = JSON.parse(result.body.toString()) as Record<string, unknown>;
-    return (info.Labels as Record<string, string> | undefined)?.[PARENT_SESSION_LABEL] === sessionId;
-  } catch {
-    return false;
-  }
+  const info = await inspectJson(socketPath, `/volumes/${volumeName}`);
+  if (!info) return false;
+  return (info.Labels as Record<string, string> | undefined)?.[PARENT_SESSION_LABEL] === sessionId;
 }
 
 export async function getExecParentContainerId(
   socketPath: string,
   execId: string,
 ): Promise<string | undefined> {
-  try {
-    const result = await forwardToDocker(socketPath, "GET", `/exec/${execId}/json`, {});
-    if (result.statusCode !== 200) return undefined;
-    const info = JSON.parse(result.body.toString()) as Record<string, unknown>;
-    return info.ContainerID as string | undefined;
-  } catch {
-    return undefined;
-  }
+  const info = await inspectJson(socketPath, `/exec/${execId}/json`);
+  if (!info) return undefined;
+  return info.ContainerID as string | undefined;
 }
 
 /**

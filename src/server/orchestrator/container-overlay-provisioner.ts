@@ -14,6 +14,7 @@ import {
   isPnpmRepo,
   usesVerifiedBaseCompatiblePnpm,
 } from "../shared/pnpm-repo.js";
+import { getErrorMessage } from "../shared/utils.js";
 import {
   overlayBaseGenDir,
   overlayScopeHash,
@@ -30,47 +31,34 @@ export interface OverlayProvisionerDeps {
   stateDir?: string;
 }
 
-export async function resolveWorkerImageId(docker: Docker, imageName: string): Promise<string> {
+async function inspectWorkerImage(
+  docker: Docker,
+  imageName: string,
+  purpose: string,
+): Promise<Docker.ImageInspectInfo | null> {
   try {
-    const info = await docker.getImage(imageName).inspect();
-    return info.Id ?? "";
+    return await docker.getImage(imageName).inspect();
   } catch (err) {
-    console.warn(
-      `[overlay] could not inspect worker image ${imageName} for the runtime scope:`,
-      err instanceof Error ? err.message : String(err),
-    );
-    return "";
+    console.warn(`[overlay] could not inspect worker image ${imageName} for ${purpose}:`, getErrorMessage(err));
+    return null;
   }
+}
+
+async function workerImageEnv(docker: Docker, imageName: string, name: string, purpose: string): Promise<string> {
+  const info = await inspectWorkerImage(docker, imageName, purpose);
+  return info?.Config?.Env?.find((e) => e.startsWith(`${name}=`))?.slice(name.length + 1) ?? "";
+}
+
+export async function resolveWorkerImageId(docker: Docker, imageName: string): Promise<string> {
+  return (await inspectWorkerImage(docker, imageName, "the runtime scope"))?.Id ?? "";
 }
 
 export async function resolveWorkerBaseDigest(docker: Docker, imageName: string): Promise<string> {
-  try {
-    const info = await docker.getImage(imageName).inspect();
-    const env = info.Config?.Env ?? [];
-    const entry = env.find((e) => e.startsWith("BASE_IMAGE_DIGEST="));
-    return entry ? entry.slice("BASE_IMAGE_DIGEST=".length) : "";
-  } catch (err) {
-    console.warn(
-      `[overlay] could not inspect worker image ${imageName} for the base digest:`,
-      err instanceof Error ? err.message : String(err),
-    );
-    return "";
-  }
+  return workerImageEnv(docker, imageName, "BASE_IMAGE_DIGEST", "the base digest");
 }
 
 export async function resolveWorkerNodeVersion(docker: Docker, imageName: string): Promise<string> {
-  try {
-    const info = await docker.getImage(imageName).inspect();
-    const env = info.Config?.Env ?? [];
-    const entry = env.find((e) => e.startsWith("NODE_VERSION="));
-    return entry ? entry.slice("NODE_VERSION=".length) : "";
-  } catch (err) {
-    console.warn(
-      `[overlay] could not inspect worker image ${imageName} for its Node version:`,
-      err instanceof Error ? err.message : String(err),
-    );
-    return "";
-  }
+  return workerImageEnv(docker, imageName, "NODE_VERSION", "its Node version");
 }
 
 export async function prepareOverlaySpecs(

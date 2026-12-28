@@ -5,6 +5,7 @@ import {
   CONTAINER_SESSION_ID_LABEL,
   CONTAINER_STANDBY_LABEL,
 } from "./session-container.js";
+import { PARENT_SESSION_LABEL } from "./docker-proxy-helpers.js";
 import { stackLabelFilters } from "./stack-label.js";
 import { cleanupSessionDockerResources, OPS_DOCKER_HOST } from "./container-lifecycle.js";
 import { getContainerFreshness } from "./container-freshness.js";
@@ -110,6 +111,54 @@ function logAdoptedWorkerBuild(
   );
 }
 
+/** False when the container is not on ShipIt's network, or its workspace is unknown. */
+async function recordAdoptedContainer(
+  deps: DiscoveryDeps,
+  ci: Docker.ContainerInfo,
+  sessionId: string,
+  sessionInfoResolver: SessionInfoResolver | undefined,
+): Promise<boolean> {
+  const container = deps.docker.getContainer(ci.Id);
+  const info = await container.inspect();
+  const networkInfo = info.NetworkSettings?.Networks?.[deps.networkName];
+  if (!networkInfo?.IPAddress) return false;
+  const resolved = sessionInfoResolver?.(sessionId);
+  // Bind mount validation needs a resolved workspace.
+  if (!resolved?.workspaceDir) return false;
+  const dockerAccess = resolved.dockerAccess;
+  // The previous process stored the worker token only in the container environment.
+  const workerUrl = `http://${networkInfo.IPAddress}:${deps.workerPort}`;
+  const workerToken = workerTokenFromContainerEnv(info.Config?.Env);
+  setWorkerAuthToken(workerUrl, workerToken);
+  const cpuQuota = resolved.resourceLimits?.cpuQuota ?? deriveSessionCpuSizing().cpuQuota;
+  const bootedLimits = await reconcileAdoptedCpuPolicy(
+    sessionId, container, info.HostConfig, cpuQuota,
+  );
+  deps.containers.set(sessionId, {
+    id: ci.Id,
+    sessionId,
+    containerIp: networkInfo.IPAddress,
+    workerUrl,
+    workerToken,
+    status: "running",
+    workerBuildId: ci.Labels?.[CONTAINER_BUILD_ID_LABEL] || undefined,
+    hostWorkspaceDir: resolved.workspaceDir,
+    dockerAccess,
+    opsSession: isOpsContainer(info.Config?.Env),
+    sessionNetworkName: dockerAccess ? `shipit-session-${sessionId.slice(0, 12)}` : undefined,
+    resourceLimits: dockerAccess ? resolved.resourceLimits : undefined,
+    bootedLimits,
+    // Use actual mounts; workspace configuration may have changed since creation.
+    overlayDepDirs: overlayDepDirsFromMounts(sessionId, info.Mounts),
+    otherAddresses: containerAddresses(info.NetworkSettings?.Networks, networkInfo.IPAddress),
+    joinedSessionNetworks: sessionNetworksOf(info.NetworkSettings?.Networks),
+    gpu: gpuFromContainer(info.HostConfig, info.Config?.Env),
+  });
+  // Do not restore standby status: the immutable label survives a claim.
+  logAdoptedWorkerBuild(sessionId, ci.Id, ci.Labels);
+  return true;
+}
+
 export async function rediscoverContainers(
   deps: DiscoveryDeps,
   activeSessionIds: Set<string>,
@@ -127,45 +176,7 @@ export async function rediscoverContainers(
       if (deps.containers.has(sessionId)) continue;
       if (ci.State !== "running") continue;
       try {
-        const container = deps.docker.getContainer(ci.Id);
-        const info = await container.inspect();
-        const networkInfo = info.NetworkSettings?.Networks?.[deps.networkName];
-        if (!networkInfo?.IPAddress) continue;
-        const resolved = sessionInfoResolver?.(sessionId);
-        // Bind mount validation needs a resolved workspace.
-        if (!resolved?.workspaceDir) continue;
-        const dockerAccess = resolved.dockerAccess;
-        // The previous process stored the worker token only in the container environment.
-        const workerUrl = `http://${networkInfo.IPAddress}:${deps.workerPort}`;
-        const workerToken = workerTokenFromContainerEnv(info.Config?.Env);
-        setWorkerAuthToken(workerUrl, workerToken);
-        const cpuQuota = resolved.resourceLimits?.cpuQuota ?? deriveSessionCpuSizing().cpuQuota;
-        const bootedLimits = await reconcileAdoptedCpuPolicy(
-          sessionId, container, info.HostConfig, cpuQuota,
-        );
-        deps.containers.set(sessionId, {
-          id: ci.Id,
-          sessionId,
-          containerIp: networkInfo.IPAddress,
-          workerUrl,
-          workerToken,
-          status: "running",
-          workerBuildId: ci.Labels?.[CONTAINER_BUILD_ID_LABEL] || undefined,
-          hostWorkspaceDir: resolved.workspaceDir,
-          dockerAccess,
-          opsSession: isOpsContainer(info.Config?.Env),
-          sessionNetworkName: dockerAccess ? `shipit-session-${sessionId.slice(0, 12)}` : undefined,
-          resourceLimits: dockerAccess ? resolved.resourceLimits : undefined,
-          bootedLimits,
-          // Use actual mounts; workspace configuration may have changed since creation.
-          overlayDepDirs: overlayDepDirsFromMounts(sessionId, info.Mounts),
-          otherAddresses: containerAddresses(info.NetworkSettings?.Networks, networkInfo.IPAddress),
-          joinedSessionNetworks: sessionNetworksOf(info.NetworkSettings?.Networks),
-          gpu: gpuFromContainer(info.HostConfig, info.Config?.Env),
-        });
-        // Do not restore standby status: the immutable label survives a claim.
-        logAdoptedWorkerBuild(sessionId, ci.Id, ci.Labels);
-        count++;
+        if (await recordAdoptedContainer(deps, ci, sessionId, sessionInfoResolver)) count++;
       } catch {
         // Container may have exited between list and inspect
       }
@@ -191,41 +202,7 @@ export async function adoptRunningContainer(
     for (const ci of containers) {
       if (ci.State !== "running") continue;
       try {
-        const container = deps.docker.getContainer(ci.Id);
-        const info = await container.inspect();
-        const networkInfo = info.NetworkSettings?.Networks?.[deps.networkName];
-        if (!networkInfo?.IPAddress) continue;
-        const resolved = sessionInfoResolver?.(sessionId);
-        if (!resolved?.workspaceDir) return false;
-        const dockerAccess = resolved.dockerAccess;
-        const workerUrl = `http://${networkInfo.IPAddress}:${deps.workerPort}`;
-        const workerToken = workerTokenFromContainerEnv(info.Config?.Env);
-        setWorkerAuthToken(workerUrl, workerToken);
-        const cpuQuota = resolved.resourceLimits?.cpuQuota ?? deriveSessionCpuSizing().cpuQuota;
-        const bootedLimits = await reconcileAdoptedCpuPolicy(
-          sessionId, container, info.HostConfig, cpuQuota,
-        );
-        deps.containers.set(sessionId, {
-          id: ci.Id,
-          sessionId,
-          containerIp: networkInfo.IPAddress,
-          workerUrl,
-          workerToken,
-          status: "running",
-          workerBuildId: ci.Labels?.[CONTAINER_BUILD_ID_LABEL] || undefined,
-          hostWorkspaceDir: resolved.workspaceDir,
-          dockerAccess,
-          opsSession: isOpsContainer(info.Config?.Env),
-          sessionNetworkName: dockerAccess ? `shipit-session-${sessionId.slice(0, 12)}` : undefined,
-          resourceLimits: dockerAccess ? resolved.resourceLimits : undefined,
-          bootedLimits,
-          overlayDepDirs: overlayDepDirsFromMounts(sessionId, info.Mounts),
-          otherAddresses: containerAddresses(info.NetworkSettings?.Networks, networkInfo.IPAddress),
-          joinedSessionNetworks: sessionNetworksOf(info.NetworkSettings?.Networks),
-          gpu: gpuFromContainer(info.HostConfig, info.Config?.Env),
-        });
-        logAdoptedWorkerBuild(sessionId, ci.Id, ci.Labels);
-        return true;
+        if (await recordAdoptedContainer(deps, ci, sessionId, sessionInfoResolver)) return true;
       } catch (err) {
         console.error(
           `[adopt] inspect failed for container ${ci.Id.slice(0, 12)} (session ${sessionId}): ${getErrorMessage(err)}`,
@@ -349,8 +326,6 @@ export async function cleanupOrphanContainers(
   }
   return removed;
 }
-
-const PARENT_SESSION_LABEL = "shipit-parent-session";
 
 /** Stack-scoped for the reason on `stackLabelFilters`. */
 export async function cleanupOrphanComposeResources(

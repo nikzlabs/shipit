@@ -570,6 +570,35 @@ export function buildRunnerFactory(
     // The factory receives the workspace path as sessionDir.
     const parentSessionDir = path.dirname(o.sessionDir);
     const acquireStart = Date.now();
+    const makeRunner = (workerUrl: string) => new ContainerSessionRunner({
+      sessionId: o.sessionId,
+      sessionDir: o.sessionDir,
+      defaultAgentId: o.defaultAgentId,
+      workerUrl,
+      ...(presentStore ? { presentStore } : {}),
+      ...(chatHistoryManager ? { chatHistoryManager } : {}),
+    });
+    // The fallback calls this after a wait, so the session is read here and not once above.
+    const createFor = (
+      runner: ContainerSessionRunner,
+      opts: { destroyExisting: boolean; failureContext?: string },
+    ) => {
+      const session = sessionManager?.get(o.sessionId);
+      return createContainerForRunner({
+        mgr, runner,
+        sessionId: o.sessionId,
+        sessionDir: parentSessionDir,
+        workspaceDir: o.sessionDir,
+        credentialsDir,
+        depCacheDir: o.depCacheDir,
+        opsSession: session?.kind === "ops",
+        session,
+        runNotesDir,
+        broadcastLog,
+        oomBreaker,
+        ...opts,
+      });
+    };
 
     const existing = mgr.get(o.sessionId);
     // Made before the GPU switch moved, so a new session must not inherit it (docs/325-session-gpu-access req 5).
@@ -583,26 +612,12 @@ export function buildRunnerFactory(
           `path=${standby ? "standby-hit" : "reconnect"} took=${Date.now() - acquireStart}ms`,
       );
       console.log(`[container] Reconnecting to existing container for ${o.sessionId} at ${existing.workerUrl}`);
-      return new ContainerSessionRunner({
-        sessionId: o.sessionId,
-        sessionDir: o.sessionDir,
-        defaultAgentId: o.defaultAgentId,
-        workerUrl: existing.workerUrl,
-        ...(presentStore ? { presentStore } : {}),
-      ...(chatHistoryManager ? { chatHistoryManager } : {}),
-      });
+      return makeRunner(existing.workerUrl);
     }
 
     if (existing?.status === "starting") {
       console.log(`[container] Waiting for in-progress container creation for ${o.sessionId}...`);
-      const runner = new ContainerSessionRunner({
-        sessionId: o.sessionId,
-        sessionDir: o.sessionDir,
-        defaultAgentId: o.defaultAgentId,
-        workerUrl: "http://0.0.0.0:0",
-        ...(presentStore ? { presentStore } : {}),
-      ...(chatHistoryManager ? { chatHistoryManager } : {}),
-      });
+      const runner = makeRunner("http://0.0.0.0:0");
 
       void (async () => {
         const deadline = Date.now() + 30_000;
@@ -632,53 +647,19 @@ export function buildRunnerFactory(
             `took=${Date.now() - acquireStart}ms (a cold create follows, timed separately)`,
         );
         console.log(`[container] Standby not ready, creating fresh container for ${o.sessionId}...`);
-        await createContainerForRunner({
-          mgr, runner,
-          sessionId: o.sessionId,
-          sessionDir: parentSessionDir,
-          workspaceDir: o.sessionDir,
-          credentialsDir,
-          depCacheDir: o.depCacheDir,
-          destroyExisting: stale,
-          opsSession: sessionManager?.get(o.sessionId)?.kind === "ops",
-          session: sessionManager?.get(o.sessionId),
-          runNotesDir,
-          failureContext: "from standby fallback",
-          broadcastLog,
-          oomBreaker,
-        });
+        await createFor(runner, { destroyExisting: stale, failureContext: "from standby fallback" });
       })();
 
       return runner;
     }
 
-    const runner = new ContainerSessionRunner({
-      sessionId: o.sessionId,
-      sessionDir: o.sessionDir,
-      defaultAgentId: o.defaultAgentId,
-      workerUrl: "http://0.0.0.0:0",
-      ...(presentStore ? { presentStore } : {}),
-      ...(chatHistoryManager ? { chatHistoryManager } : {}),
-    });
+    const runner = makeRunner("http://0.0.0.0:0");
     console.log(`[container] ${existing ? "Replacing stale" : "Creating"} container for session ${o.sessionId}...`);
     console.log(
       `[timing] container.acquire for ${o.sessionId} path=cold took=${Date.now() - acquireStart}ms ` +
         `(the create it starts is timed separately)`,
     );
-    void createContainerForRunner({
-      mgr, runner,
-      sessionId: o.sessionId,
-      sessionDir: parentSessionDir,
-      workspaceDir: o.sessionDir,
-      credentialsDir,
-      depCacheDir: o.depCacheDir,
-      destroyExisting: !!existing,
-      opsSession: sessionManager?.get(o.sessionId)?.kind === "ops",
-      session: sessionManager?.get(o.sessionId),
-      runNotesDir,
-      broadcastLog,
-      oomBreaker,
-    });
+    void createFor(runner, { destroyExisting: !!existing });
 
     return runner;
   }) : undefined;

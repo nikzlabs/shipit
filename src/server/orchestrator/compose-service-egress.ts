@@ -16,6 +16,7 @@ import {
   EGRESS_RESOLVER_LABEL,
 } from "./egress-dns-install.js";
 import { avoidsClientPorts, EGRESS_RESOLVER_LISTEN, EGRESS_RESOLVER_UID } from "./egress-dns.js";
+import { dockerStatusCode } from "./docker-status-code.js";
 import { EGRESS_DECISION_PATH } from "./egress-decision-auth.js";
 import { netnsParentId } from "./egress-orphan-reaper.js";
 import { COMPOSE_NETNS_HOLDER_LABEL, waitForHolderListeners } from "./compose-netns-holder.js";
@@ -57,7 +58,7 @@ export async function detachStoppedServices(docker: Docker, sessionId: string, c
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       // One that is being removed does not start again.
-      if (statusCodeOf(error) !== 404
+      if (dockerStatusCode(error) !== 404
         && !/not connected|no such network|marked for removal/i.test(message)) throw error;
     }
   }
@@ -95,7 +96,7 @@ export async function hasComposeResolverOnClientPorts(docker: Docker, sessionId:
   return false;
 }
 
-function egressNetworkName(sessionId: string): string {
+export function egressNetworkName(sessionId: string): string {
   return `${COMPOSE_EGRESS_NETWORK_PREFIX}${sessionId}`;
 }
 
@@ -124,7 +125,7 @@ export async function ensureEgressNetwork(
       Labels: { ...labels, "shipit-parent-session": sessionId },
     });
   } catch (error) {
-    if (statusCodeOf(error) !== 409) throw error;
+    if (dockerStatusCode(error) !== 409) throw error;
   }
   return docker.getNetwork(name);
 }
@@ -145,16 +146,14 @@ async function containerWasSuperseded(
   }
 }
 
-export function statusCodeOf(error: unknown): number {
-  return error && typeof error === "object" && "statusCode" in error ? Number(error.statusCode) : 0;
-}
+export { dockerStatusCode as statusCodeOf };
 
 /** Null when the container is gone; throws when Docker cannot say. */
 async function stateOf(container: Docker.Container): Promise<Partial<Docker.ContainerInspectInfo["State"]> | null> {
   try {
     return (await container.inspect()).State;
   } catch (error) {
-    if (statusCodeOf(error) === 404) return null;
+    if (dockerStatusCode(error) === 404) return null;
     throw error;
   }
 }
@@ -389,7 +388,7 @@ async function containRunningServices(opts: ContainComposeServicesOptions): Prom
           await opts.docker.getContainer(sidecar.Id).remove({ force: true });
         } catch (error) {
           // One that stays would keep its port, and with it the old allowlist.
-          if (![404, 409].includes(statusCodeOf(error))) throw error;
+          if (![404, 409].includes(dockerStatusCode(error))) throw error;
         }
       }
       try {
@@ -477,7 +476,7 @@ async function containRunningServices(opts: ContainComposeServicesOptions): Prom
         routeDetached = true;
       } catch (disconnectError) {
         const message = disconnectError instanceof Error ? disconnectError.message : String(disconnectError);
-        routeDetached = statusCodeOf(disconnectError) === 404 || /not connected|no such network|not found/i.test(message);
+        routeDetached = dockerStatusCode(disconnectError) === 404 || /not connected|no such network|not found/i.test(message);
       }
       if (finished && await isOffEgressNetwork(container, opts.sessionId)) {
         // The service ended after the listing. Without a route it is safe until the pass of its next start.

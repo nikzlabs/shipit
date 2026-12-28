@@ -456,14 +456,8 @@ export class CredentialStore {
 
   // Persist route and secret together so a crash cannot leave a ready route without its secret.
   upsertCredentialRouteWithSecret(route: CredentialRoute, secret: string): void {
-    const routes = [...(this.data.credentialRoutes ?? [])];
-    const idx = routes.findIndex((r) => r.id === route.id);
-    const next = { ...route, updatedAt: Date.now() };
-    if (idx >= 0) routes[idx] = next;
-    else routes.push(next);
-    this.data.credentialRoutes = routes;
     this.data.credentialSecrets = { ...(this.data.credentialSecrets ?? {}), [route.id]: secret };
-    this.save();
+    this.upsertCredentialRoute(route);
   }
 
   getCredentialSecret(routeId: string): string | undefined {
@@ -998,16 +992,10 @@ export class CredentialStore {
   }
 
   getRoles(): AgentRole[] {
-    const stored = this.data.roles ?? {};
     const out: AgentRole[] = [];
-    for (const [name, role] of Object.entries(stored)) {
-      if (name === RESERVED_ROLE_NAME || !role.params) continue;
-      out.push({
-        name,
-        ...(role.description ? { description: role.description } : {}),
-        ...(role.prompt ? { prompt: role.prompt } : {}),
-        params: { ...role.params },
-      });
+    for (const name of Object.keys(this.data.roles ?? {})) {
+      const role = name === RESERVED_ROLE_NAME ? undefined : this.getRole(name);
+      if (role) out.push(role);
     }
     out.push(this.reviewerRole());
     return out.sort((a, b) => a.name.localeCompare(b.name));
