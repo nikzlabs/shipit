@@ -1,7 +1,7 @@
 import type { WsPresentContentMessage } from "../../../server/shared/types.js";
 import { usePresentStore } from "../../stores/present-store.js";
-import { useSessionStore } from "../../stores/session-store.js";
 import { useUiStore } from "../../stores/ui-store.js";
+import { isForeignSession } from "./session-scope.js";
 import type { Handler } from "./types.js";
 
 /**
@@ -9,10 +9,7 @@ import type { Handler } from "./types.js";
  * grows the list and must not move the user.
  */
 export const handlePresentContent: Handler<WsPresentContentMessage> = (_ctx, data) => {
-  const currentSessionId = useSessionStore.getState().sessionId;
-  if (data.sessionId && currentSessionId && data.sessionId !== currentSessionId) {
-    return;
-  }
+  if (isForeignSession(data.sessionId)) return;
   const before = usePresentStore.getState().presentations.length;
   usePresentStore.getState().addOrReplace({
     presentId: data.presentId,

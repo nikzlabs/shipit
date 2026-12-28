@@ -676,7 +676,11 @@ function SshHostsField({ selected, onChange }: { selected: string[]; onChange: (
   const unknown = hosts ? selected.filter((id) => !hosts.some((host) => host.id === id)) : [];
   if (!hosts || hosts.length + unknown.length === 0) return null;
   const rows = [
-    ...hosts.map((host) => ({ id: host.id, label: host.label, detail: `${host.user}@${host.address}` })),
+    ...hosts.map((host) => ({
+      id: host.id,
+      label: host.label,
+      detail: `${host.user}@${host.address}${host.port === 22 ? "" : `:${host.port}`}`,
+    })),
     ...unknown.map((id) => ({ id, label: id, detail: "No longer in Settings → Integrations" })),
   ];
   const toggle = (id: string) =>
