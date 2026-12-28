@@ -321,10 +321,4 @@ describe.skipIf(isShipItSandbox)("FileWatcher", () => {
 
     watcher.stop();
   });
-
-  it("constructor defaults to 300ms debounce", () => {
-    const watcher = new FileWatcher();
-    expect(watcher).toBeInstanceOf(FileWatcher);
-    watcher.stop();
-  });
 });

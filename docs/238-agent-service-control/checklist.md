@@ -18,7 +18,7 @@
 - [x] System prompt — "Compose services" section + `live-preview.md` pointer
 - [x] `shipit-docs/compose.md` "Controlling services", `preview.md`, `README.md`
 - [x] `manual` rows no longer say "User clicks Start in UI"
-- [x] Tests: shim (31), timeouts (11), queue (7), runner bridge (14), worker
+- [x] Tests: shim (31), timeouts (9), queue (7), runner bridge (14), worker
       integration (+3)
 - [x] `npm run typecheck`, `npm run lint:dev`, affected suites green
 

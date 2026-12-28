@@ -4274,7 +4274,6 @@ describe("shipit agent result --wait (docs/248)", () => {
     const out = await runResultWait(["agent", "result", "--wait", "--timeout", "5"], [
       { status: 200, body: {} },
     ]);
-    expect(out.exitCode).not.toBe(0);
     expect(out.exitCode).toBe(1);
     expect(out.stderr).toContain("not a consult card");
   });
@@ -4327,12 +4326,12 @@ describe("shipit agent result --wait (docs/248)", () => {
     expect(out.paths.length).toBeLessThanOrEqual(11);
   });
 
-  it("keeps the per-request budget within the caller's stated timeout", async () => {
+  it("limits a request to the caller's timeout plus two seconds of grace", async () => {
     const out = await runResultWait(
       ["agent", "result", "run-77", "--wait", "--timeout", "5"],
       [pendingSegment],
     );
-    expect(out.timeouts[0]).toBeLessThanOrEqual(5_000 + 2_000);
+    expect(out.timeouts[0]).toBe(5_000 + 2_000);
   });
 
   it("surfaces the outcome, transport damage and resume hint in --json too", async () => {

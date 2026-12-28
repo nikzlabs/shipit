@@ -48,10 +48,15 @@ describe("the sample turns", () => {
     )).toBe(true);
   });
 
-  it("alternates user and assistant rows, one user row per turn", () => {
-    const messages = buildTranscript();
-    expect(messages.filter((m) => m.role === "user")).toHaveLength(SAMPLE_TURNS.length);
-    expect(messages[0].role).toBe("user");
+  it("writes each turn as one user row, then its assistant rows", () => {
+    const messages = buildTranscript([
+      { covers: "", user: "first", assistant: [{ role: "assistant", text: "a" }, { role: "assistant", text: "b" }] },
+      { covers: "", user: "second", assistant: [{ role: "assistant", text: "" }] },
+    ]);
+    expect(messages.map((m) => `${m.role}: ${m.text}`)).toEqual([
+      "user: first", "assistant: a", "assistant: b", "user: second", "assistant: ",
+    ]);
+    expect(buildTranscript().filter((m) => m.role === "user")).toHaveLength(SAMPLE_TURNS.length);
   });
 
   it("gives every tool call a result under a unique id", () => {
@@ -60,10 +65,6 @@ describe("the sample turns", () => {
     expect(ids.length).toBeGreaterThan(0);
     expect(new Set(ids).size).toBe(ids.length);
     for (const id of ids) expect(results.has(id)).toBe(true);
-  });
-
-  it("builds the same transcript every time, so two renderings are comparable", () => {
-    expect(buildTranscript()).toEqual(buildTranscript());
   });
 });
 

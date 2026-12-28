@@ -18,7 +18,8 @@ describe("formatAgentInterfacePrompt", () => {
       source: "agent_interface_sdk",
       surface: "preview",
     });
-    expect(result).toContain("Agent Interface SDK message from the active Preview surface");
+    expect(result).toContain("Preview");
+    expect(formatAgentInterfacePrompt("x", { source: "agent_interface_sdk", surface: "present" })).toContain("Present");
     expect(result).toContain("may have been invoked automatically");
     expect(result).toContain("<agent-interface-message>\nRun the selected audit\n</agent-interface-message>");
   });

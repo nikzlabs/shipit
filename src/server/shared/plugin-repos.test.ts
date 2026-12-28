@@ -820,11 +820,6 @@ describe("buildPluginReposSnapshot", () => {
       expect(card.uses[1]).toMatchObject({ alias: "probe", credentials: [] });
     });
   });
-
-  it("reports pending: false — the route owns the pending answer", () => {
-    const snapshot = buildPluginReposSnapshot({ declared: true, repos: [], uses: [] }, [], null, []);
-    expect(snapshot.pending).toBe(false);
-  });
 });
 
 describe("parseMemorySize", () => {

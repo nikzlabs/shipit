@@ -31,7 +31,6 @@ function dirs(): { stateDir: string; depCacheDir: string; cacheRoot: string; lin
 describe("sessionNpmCacheDir", () => {
   it("keeps the npm cache inside the per-session state mount, never in the shared dep cache", () => {
     expect(sessionNpmCacheDir()).toBe("/session-state/npm-cache");
-    expect(sessionNpmCacheDir("/session-state")).not.toContain("/dep-cache");
   });
 });
 

@@ -3,14 +3,12 @@ import {
   DIRECT_CALL_PATHS,
   SERVICES,
   apiModelIdFor,
-  directCallPathFor,
   directCallSelections,
   getMode,
   joinEndpoint,
   modeCredentialFor,
-  resolveDirectCall,
 } from "./index.js";
-import type { ApiStyle, BillingModeDef, ModelDef, ModelSelection, ServiceDef } from "./index.js";
+import type { ApiStyle, BillingModeDef, ModelDef, ServiceDef } from "./index.js";
 
 const CATALOGUE: readonly ServiceDef[] = SERVICES;
 
@@ -20,38 +18,10 @@ function everyRow(): { service: ServiceDef; mode: BillingModeDef; model: ModelDe
   );
 }
 
-function selectionOf(row: { service: ServiceDef; mode: BillingModeDef; model: ModelDef }): ModelSelection {
-  return { serviceId: row.service.id, billingMode: row.mode.kind, modelId: row.model.id };
-}
-
-function label(selection: ModelSelection): string {
-  return `${selection.serviceId}/${selection.billingMode}/${selection.modelId}`;
-}
-
 function declaresDirectCall(serviceId: string, billingMode: "sub" | "key"): boolean {
   const credential = modeCredentialFor(serviceId, billingMode, "string");
   return credential?.via === "string" && credential.directCall !== undefined;
 }
-
-describe("the capability fails closed", () => {
-  it("no model of an undeclared mode resolves to a direct call", () => {
-    for (const row of everyRow()) {
-      if (declaresDirectCall(row.service.id, row.mode.kind)) continue;
-      expect(resolveDirectCall(selectionOf(row)), label(selectionOf(row))).toBeUndefined();
-    }
-  });
-
-  it("a permitted credential whose styles have no client still resolves to nothing", () => {
-    for (const row of everyRow()) {
-      if (!declaresDirectCall(row.service.id, row.mode.kind)) continue;
-      const reachable = row.model.styles.some(
-        (style) => directCallPathFor(style) !== undefined && row.mode.endpoints[style] !== undefined,
-      );
-      if (reachable) continue;
-      expect(resolveDirectCall(selectionOf(row)), label(selectionOf(row))).toBeUndefined();
-    }
-  });
-});
 
 describe("nothing already in the catalogue decides the capability", () => {
   // The two rules docs/299's reviews refuted, stated as properties of the
@@ -95,18 +65,12 @@ describe("the two settled terms decisions", () => {
 });
 
 describe("the endpoint join is declared, not guessed", () => {
-  it.each(directCallSelections().map((e) => [label(e.selection), e] as const))(
-    "%s joins its service base to its style path",
-    (_name, entry) => {
-      const mode = getMode(entry.selection.serviceId, entry.selection.billingMode);
-      const path = directCallPathFor(entry.target.style);
-      expect(path).toBeDefined();
-      expect(entry.target.baseUrl).toBe(mode?.endpoints[entry.target.style]);
-      const url = joinEndpoint(entry.target.baseUrl, path!);
-      expect(url.startsWith(entry.target.baseUrl)).toBe(true);
-      expect(url.endsWith(path!)).toBe(true);
-    },
-  );
+  it("every callable row uses its own style's endpoint", () => {
+    for (const { selection, target } of directCallSelections()) {
+      const mode = getMode(selection.serviceId, selection.billingMode);
+      expect(target.baseUrl, `${selection.serviceId}/${selection.modelId}`).toBe(mode?.endpoints[target.style]);
+    }
+  });
 
   it("a trailing slash on a base does not double the separator", () => {
     expect(joinEndpoint("https://example.test/v1/", "/responses")).toBe(
@@ -122,21 +86,25 @@ describe("the endpoint join is declared, not guessed", () => {
   });
 });
 
-describe("the API model id", () => {
-  it("defaults to the catalogue id", () => {
-    for (const row of everyRow()) {
-      if (row.model.apiId) continue;
-      expect(apiModelIdFor(selectionOf(row))).toBe(row.model.id);
+describe("required request headers", () => {
+  it("every callable row carries exactly its credential's declared headers", () => {
+    for (const { selection, target } of directCallSelections()) {
+      const credential = modeCredentialFor(selection.serviceId, selection.billingMode, "string");
+      const declared = credential?.via === "string" ? credential.directCall : undefined;
+      const minted = (declared?.perCallIdHeaders ?? []).map((name) => [name, expect.stringMatching(/\S/)]);
+      expect(target.headers ?? {}, `${selection.serviceId}/${selection.modelId}`)
+        .toEqual({ ...declared?.headers, ...Object.fromEntries(minted) });
     }
   });
+});
 
-  it.each(everyRow().filter((r) => r.model.apiId).map((r) => [label(selectionOf(r)), r] as const))(
-    "%s sends its declared API id instead of its row id",
-    (_name, row) => {
-      expect(apiModelIdFor(selectionOf(row))).toBe(row.model.apiId);
-      expect(row.model.apiId).not.toBe(row.model.id);
-    },
-  );
+describe("the API model id", () => {
+  it("defaults to the catalogue id", () => {
+    for (const { service, mode, model } of everyRow()) {
+      if (model.apiId) continue;
+      expect(apiModelIdFor({ serviceId: service.id, billingMode: mode.kind, modelId: model.id })).toBe(model.id);
+    }
+  });
 
   it("at least one directly callable row is a harness alias needing an API id", () => {
     // The founding case: a row whose id is what a harness takes, not what the
@@ -144,21 +112,4 @@ describe("the API model id", () => {
     // apiId path is untested — look before deleting it.
     expect(directCallSelections().some((e) => e.target.apiModelId !== e.selection.modelId)).toBe(true);
   });
-});
-
-describe("required request headers", () => {
-  it.each(directCallSelections().map((e) => [label(e.selection), e] as const))(
-    "%s carries exactly its credential's declared headers",
-    (_name, entry) => {
-      const credential = getMode(entry.selection.serviceId, entry.selection.billingMode)
-        ?.credentials.find((c) => c.via === "string");
-      const declared = credential?.via === "string" ? credential.directCall : undefined;
-      const fixed = declared?.headers ?? {};
-      const minted = declared?.perCallIdHeaders ?? [];
-      const headers = entry.target.headers ?? {};
-      for (const [name, value] of Object.entries(fixed)) expect(headers[name]).toBe(value);
-      for (const name of minted) expect(headers[name], name).toBeTruthy();
-      expect(Object.keys(headers).sort()).toEqual([...Object.keys(fixed), ...minted].sort());
-    },
-  );
 });

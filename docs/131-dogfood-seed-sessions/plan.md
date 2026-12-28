@@ -560,7 +560,7 @@ instead of looking like success.
 |---|---|
 | `scripts/seed-inner.ts` | New. The single entry point compose runs: credentials → roles → transcript → repos, sequential, each step's unexpected throw logged without cancelling the rest. Owns the order and the reason for it. |
 | `scripts/seed-inner-transcript.ts` | New (req 13). The sample transcript: a labelled list of turns, written to the inner database as rows. `--list` prints what each turn covers, `--force` rewrites an existing one, `DOGFOOD_SEED_TRANSCRIPT=0` disables it alone. |
-| `scripts/seed-inner-transcript.test.ts` | New. The fixture's invariants (both shapes req 13 names, one user row per turn, every tool call answered, a stable build) and the seeding contract (write, leave-alone, force, disabled, no database). |
+| `scripts/seed-inner-transcript.test.ts` | New. The fixture's invariants (both shapes req 13 names, one user row per turn, every tool call answered) and the seeding contract (write, leave-alone, force, disabled, no database). |
 | `scripts/seed-inner.test.ts` | New. Step order, continue-after-throw, and the guard that `docker-compose.yml`'s `dev` command actually runs the entry point under `tsx`. |
 | `scripts/seed-inner-roles.ts` | New. Resolves a committed set of role *recipes* against `settings.agents` and writes each with one `PUT /api/settings`. Never writes `reviewer`; derives one deliberately-`disconnected` role from the catalogue. `DOGFOOD_SEED_ROLES=0` disables it alone. TypeScript, run under `npx tsx` — it imports the catalogue. |
 | `scripts/seed-inner-roles.test.ts` | New. Unit tests for the recipe resolution, the derived unavailable role, idempotency and the failure contract. |

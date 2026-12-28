@@ -14,6 +14,7 @@ import { ANTIGRAVITY_TOKEN_REL } from "../shared/antigravity-home.js";
 import { readXaiTokenFreshnessFile } from "./agents/grok/auth-manager.js";
 import {
   AGENT_CREDENTIAL_PATHS,
+  chownSessionCredentialEntries,
   chownSessionCredentialsTree,
   perSessionCredentialsDir,
   requireSessionAccountMarker,
@@ -259,13 +260,13 @@ function syncAgentTokenInFromRoot(
   if (!files) return;
   const freshness = TOKEN_FRESHNESS[agentId] ?? (() => null);
   const sessionDir = perSessionCredentialsDir(credentialsRoot, sessionId);
-  if (opts?.repairLeakedSubtrees ?? true) {
-    materializeLeakedSubtreeSymlinks(credentialsRoot, sessionDir, agentId, sourceRoot);
-  }
-  for (const rel of files) {
+  const repaired = (opts?.repairLeakedSubtrees ?? true)
+    && materializeLeakedSubtreeSymlinks(credentialsRoot, sessionDir, agentId, sourceRoot);
+  const delivered = files.map((rel) => containerVisibleCredentialPath(credentialsRoot, sessionDir, rel));
+  for (const [i, rel] of files.entries()) {
     const src = path.join(sourceRoot, rel);
     if (!fs.existsSync(src)) continue;
-    const dstRel = containerVisibleCredentialPath(credentialsRoot, sessionDir, rel);
+    const dstRel = delivered[i];
     const dst = path.join(sessionDir, dstRel);
     const dstReading = classifySessionToken(agentId, freshness, sessionDir, dstRel);
     if (dstReading.kind === "unorderable") {
@@ -290,7 +291,9 @@ function syncAgentTokenInFromRoot(
     }
     copyFileIntoTree(src, sessionDir, dstRel);
   }
-  chownSessionCredentialsTree(credentialsRoot, sessionId);
+  // This runs at every turn, and Codex keeps thousands of files beside its token.
+  if (repaired) chownSessionCredentialsTree(credentialsRoot, sessionId);
+  else chownSessionCredentialEntries(credentialsRoot, sessionId, delivered);
 }
 
 // Re-auth bypasses expiry checks: a dead token can have a later expiry than its replacement.
@@ -330,21 +333,21 @@ function repushAgentTokenFromRoot(
   if (!files) return false;
   const sessionDir = perSessionCredentialsDir(credentialsRoot, sessionId);
 
-  if (opts?.repairLeakedSubtrees ?? true) {
-    materializeLeakedSubtreeSymlinks(credentialsRoot, sessionDir, agentId, sourceRoot);
-  }
+  const repaired = (opts?.repairLeakedSubtrees ?? true)
+    && materializeLeakedSubtreeSymlinks(credentialsRoot, sessionDir, agentId, sourceRoot);
 
-  let wrote = false;
+  const delivered: string[] = [];
   for (const rel of files) {
     const src = path.join(sourceRoot, rel);
     if (!fs.existsSync(src)) continue;
     const dstRel = containerVisibleCredentialPath(credentialsRoot, sessionDir, rel);
     if (withTreeFile(sessionDir, dstRel, () => true) === null) continue; // don't seed creds into a non-holder
     copyFileIntoTree(src, sessionDir, dstRel);
-    wrote = true;
+    delivered.push(dstRel);
   }
-  if (wrote) chownSessionCredentialsTree(credentialsRoot, sessionId);
-  return wrote;
+  if (repaired) chownSessionCredentialsTree(credentialsRoot, sessionId);
+  else if (delivered.length > 0) chownSessionCredentialEntries(credentialsRoot, sessionId, delivered);
+  return delivered.length > 0;
 }
 
 const CLAUDE_SESSION_STATE_SUBPATHS: readonly string[] = [
@@ -501,13 +504,13 @@ function mergeOrphans(
   return combined;
 }
 
-// Layout only: never reads a conversation file and never decides the session's resume id.
+// Layout only: never reads a conversation file and never decides the session's resume id. True when it wrote something.
 function materializeLeakedSubtreeSymlinks(
   credentialsRoot: string,
   sessionDir: string,
   agentId: AgentId,
   sourceRoot: string,
-): void {
+): boolean {
   let aCaseFired = false;
   const orphanRootsToRemove = new Set<string>();
   // For all of them: a link that is not followed can lead into any account's orphan.
@@ -517,7 +520,7 @@ function materializeLeakedSubtreeSymlinks(
   // lacks, because the cleanup below takes an account's whole orphan.
   const holdsAny = AGENT_CREDENTIAL_PATHS[agentId].some((rel) =>
     fs.lstatSync(path.join(sessionDir, rel), { throwIfNoEntry: false }));
-  if (!holdsAny) return;
+  if (!holdsAny) return false;
 
   const orphanBases = discoverOrphanBases(credentialsRoot, sessionDir, agentId, sourceRoot);
 
@@ -613,6 +616,7 @@ function materializeLeakedSubtreeSymlinks(
       }
     }
   }
+  return aCaseFired;
 }
 
 interface OrphanMergeResult {
@@ -869,7 +873,6 @@ function syncAgentTokenBackToRoot(
     atomicCopyFile(opened, sourceFile);
   };
   for (const rel of files) withTreeFile(sessionDir, rel, (opened) => { publish(rel, opened); });
-  chownSessionCredentialsTree(credentialsRoot, sessionId);
 }
 
 // Keep quarantined tokens outside provisioned subtrees so new sessions do not inherit them.

@@ -144,10 +144,14 @@ describe("CodexAdapter", () => {
     });
   }
 
-  it("has agentId 'codex'", () => {
-    adapter = new CodexAdapter(() => false);
-    expect(adapter.agentId).toBe("codex");
-  });
+  /** A later event proves that the notifications before it produced nothing else. */
+  async function eventsBeforeSentinel(): Promise<AgentEvent[]> {
+    fakeProc.sendNotification("item/agentMessage/delta", { itemId: "sentinel", delta: "sentinel" });
+    return await vi.waitFor(() => {
+      expect(JSON.stringify(events.at(-1))).toContain("sentinel");
+      return events.slice(0, -1);
+    });
+  }
 
   describe("reasoning effort (docs/217)", () => {
     it("passes -c model_reasoning_effort= when reasoningEffort is set", () => {
@@ -977,8 +981,7 @@ describe("CodexAdapter", () => {
       rateLimits: { limitId: "codex", limitName: null },
     });
 
-    await new Promise((r) => setTimeout(r, 10));
-    expect(events.some((e) => e.type === "agent_rate_limits")).toBe(false);
+    expect(await eventsBeforeSentinel()).toEqual([]);
   });
 
   it("maps turn/completed with non-completed status to error", async () => {
@@ -1116,10 +1119,6 @@ describe("CodexAdapter", () => {
     await createAndInit("Hello");
 
     fakeProc.sendNotification("turn/started", { turn: { id: "turn-042" } });
-    await vi.waitFor(() => {
-      expect(true).toBe(true);
-    });
-
     adapter.writeStdin("steer me\n");
     const steer = fakeProc.getRequests().find((r) => r.method === "turn/steer");
     expect((steer!.params as any).expectedTurnId).toBe("turn-042");
@@ -1148,7 +1147,7 @@ describe("CodexAdapter", () => {
 
     // The notification names the same turn again: the kept steer is sent one time.
     fakeProc.sendNotification("turn/started", { turn: { id: "turn-001" } });
-    await new Promise((r) => setTimeout(r, 20));
+    await eventsBeforeSentinel();
     expect(fakeProc.getRequests().filter((r) => r.method === "turn/steer")).toHaveLength(1);
   });
 
@@ -1172,7 +1171,7 @@ describe("CodexAdapter", () => {
     });
 
     fakeProc.sendNotification("turn/started", { turn: { id: "turn-099" } });
-    await new Promise((r) => setTimeout(r, 20));
+    await eventsBeforeSentinel();
     expect(fakeProc.getRequests().some((r) => r.method === "turn/steer")).toBe(false);
   });
 
@@ -1467,8 +1466,7 @@ describe("CodexAdapter", () => {
       },
     });
 
-    await new Promise((r) => setTimeout(r, 50));
-    expect(events).toHaveLength(0);
+    expect(await eventsBeforeSentinel()).toEqual([]);
   });
 
   it("does not emit a tool_result for a completed AskUserQuestion call (card stays interactive)", async () => {
@@ -1484,8 +1482,7 @@ describe("CodexAdapter", () => {
       },
     });
 
-    await new Promise((r) => setTimeout(r, 50));
-    expect(events).toHaveLength(0);
+    expect(await eventsBeforeSentinel()).toEqual([]);
   });
 
   it("normalizes split Codex MCP identity to ShipIt's canonical tool name", async () => {
@@ -1846,8 +1843,7 @@ describe("CodexAdapter", () => {
 
     fakeProc.sendNotification("item/agentMessage/delta", { itemId: "msg-1", delta: "" });
 
-    await new Promise((r) => setTimeout(r, 50));
-    expect(events).toHaveLength(0);
+    expect(await eventsBeforeSentinel()).toEqual([]);
   });
 
   it("ignores items with no ShipIt mapping (userMessage, reasoning, plan)", async () => {
@@ -1860,8 +1856,7 @@ describe("CodexAdapter", () => {
     fakeProc.sendNotification("item/completed", { item: { type: "reasoning", id: "r-1" } });
     fakeProc.sendNotification("item/completed", { item: { type: "plan", id: "p-1", text: "a plan" } });
 
-    await new Promise((r) => setTimeout(r, 50));
-    expect(events).toHaveLength(0);
+    expect(await eventsBeforeSentinel()).toEqual([]);
   });
 
   /** Sends a request from the app-server to the adapter, and returns the adapter's reply. */
@@ -1992,22 +1987,19 @@ describe("CodexAdapter", () => {
     expect(reply.error?.code).toBe(-32601);
   });
 
-  it("does not treat a server request as a response to a pending call", async () => {
-    await createAndInit("Hello");
-    events.length = 0;
+  it("does not take a server request for the response to a pending call with the same id", async () => {
+    adapter = new CodexAdapter(() => false);
+    adapter.on("event", (e) => events.push(e));
+    adapter.run({ prompt: "Hello", cwd: "/workspace" });
+    await vi.waitFor(() => expect(fakeProc.getLastRequest()?.method).toBe("initialize"));
+    const pendingId = fakeProc.getLastRequest()!.id!;
 
-    const reqLine = `${JSON.stringify({
-      id: 9005,
-      method: "item/commandExecution/requestApproval",
-      params: {},
-    })}\n`;
-    fakeProc.stdout.emit("data", Buffer.from(reqLine));
+    const reply = await serverRequest(pendingId, "item/commandExecution/requestApproval", {});
+    expect(reply.result).toEqual({ decision: "accept" });
 
-    fakeProc.sendNotification("turn/completed", { turn: { id: "t", status: "completed" } });
-    await vi.waitFor(() => {
-      expect(events.some((e) => e.type === "agent_result")).toBe(true);
-    });
-    expect(events.find((e) => e.type === "agent_result")).toMatchObject({ status: "success" });
+    const failed = new Promise<Error>((resolve) => adapter.on("error", resolve));
+    fakeProc.sendErrorResponse(pendingId, -32000, "the real answer");
+    expect((await failed).message).toContain("the real answer");
   });
 
   it("sends turn/start with approvalPolicy:never and dangerFullAccess sandbox", async () => {

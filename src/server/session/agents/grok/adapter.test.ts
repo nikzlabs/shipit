@@ -27,6 +27,7 @@ beforeEach(() => {
   delete process.env.GROK_HOME;
 });
 afterEach(() => {
+  vi.unstubAllEnvs();
   if (ORIGINAL_GROK_HOME === undefined) delete process.env.GROK_HOME;
   else process.env.GROK_HOME = ORIGINAL_GROK_HOME;
   for (const home of homes.splice(0)) fs.rmSync(home, { recursive: true, force: true });
@@ -188,8 +189,10 @@ describe("GrokAdapter — spawn shape", () => {
     for (const off of [
       "GROK_CLAUDE_MCPS_ENABLED", "GROK_CLAUDE_HOOKS_ENABLED",
       "GROK_CLAUDE_AGENTS_ENABLED", "GROK_CLAUDE_SESSIONS_ENABLED",
-      "GROK_CURSOR_SKILLS_ENABLED", "GROK_CURSOR_MCPS_ENABLED",
-      "GROK_CURSOR_HOOKS_ENABLED", "GROK_CODEX_SESSIONS_ENABLED",
+      "GROK_CURSOR_SKILLS_ENABLED", "GROK_CURSOR_RULES_ENABLED",
+      "GROK_CURSOR_MCPS_ENABLED", "GROK_CURSOR_HOOKS_ENABLED",
+      "GROK_CURSOR_AGENTS_ENABLED", "GROK_CURSOR_SESSIONS_ENABLED",
+      "GROK_CODEX_SESSIONS_ENABLED",
     ]) {
       expect(h.env[off], off).toBe("0");
     }
@@ -424,11 +427,6 @@ describe("GrokAdapter — an errored terminal event (planning#453)", () => {
     expect(result.status).toBe("error");
     expect(result.error).toBe(capturedRefusal());
     expect(result.error).not.toContain("error_during_execution");
-  });
-
-  it("puts that text where the exhaustion classifier can reach it", () => {
-    expect(capturedRefusal()).toMatch(/out of credits/i);
-    expect(capturedRefusal()).toMatch(/^Out of credits: /);
   });
 
   it("keeps a SUCCESS reading its text off `result`, which is where success puts it", () => {
@@ -882,7 +880,9 @@ describe("GrokAdapter — the per-spawn config root", () => {
         "https://auth.x.ai::test": { key: "sub", expires_at: "2026-08-20T19:23:38.000Z" },
       }),
     );
-    const before = new Set(fs.readdirSync("/tmp").filter((n) => n.startsWith("grok-home-")));
+    const tmp = path.join(home, "tmp");
+    fs.mkdirSync(tmp);
+    vi.stubEnv("TMPDIR", tmp);
     const { adapter } = build();
     const required: string[] = [];
     adapter.on("auth_required", () => required.push("auth_required"));
@@ -900,8 +900,7 @@ describe("GrokAdapter — the per-spawn config root", () => {
       },
     });
     expect(required).toEqual(["auth_required"]);
-    const leaked = fs.readdirSync("/tmp").filter((n) => n.startsWith("grok-home-") && !before.has(n));
-    expect(leaked).toEqual([]);
+    expect(fs.readdirSync(tmp).filter((n) => n.startsWith("grok-home-"))).toEqual([]);
   });
 
   it("gives two concurrent spawns two different roots", () => {

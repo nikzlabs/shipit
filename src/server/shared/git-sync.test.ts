@@ -38,8 +38,9 @@ describe("GitManager: push and pull", () => {
     await git.autoCommit("Push test");
 
     const branch = await git.getCurrentBranch();
-    const result = await git.push("origin", branch);
-    expect(result).toContain("Pushed to origin/");
+    await git.push("origin", branch);
+    const pushed = execSync(`git rev-parse ${branch}`, { cwd: bareDir, encoding: "utf8" }).trim();
+    expect(pushed).toBe(await git.getHeadHash());
   });
 
   it("pull fetches commits from a bare remote", async () => {

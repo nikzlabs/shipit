@@ -68,17 +68,23 @@ describe("session-credentials", () => {
       else process.env.SHIPIT_SESSION_WORKER_UID = prev;
     });
 
-    it("scaffold + provision chown the subtree to the worker UID when set", () => {
+    it("scaffold + provision chown the subtree to the worker UID when set", async () => {
       process.env.SHIPIT_SESSION_WORKER_UID = "1234";
-      const lchown = vi.spyOn(fs, "lchownSync").mockImplementation(() => {});
+      // A path can go through a descriptor, which is only valid during the call.
+      const chowned: unknown[][] = [];
+      vi.spyOn(fs, "lchownSync").mockImplementation((target, uid, gid) => {
+        const at = String(target);
+        chowned.push([path.join(fs.realpathSync(path.dirname(at)), path.basename(at)), uid, gid]);
+      });
       const dir = perSessionCredentialsDir(root, sid);
 
       ensureSessionCredentialsScaffold(root, sid);
-      expect(lchown).toHaveBeenCalledWith(dir, 1234, 1234);
-      expect(lchown).toHaveBeenCalledWith(path.join(dir, ".gitconfig"), 1234, 1234);
-      lchown.mockClear();
-      provisionAgentCredentials(root, sid, "claude");
-      expect(lchown).toHaveBeenCalledWith(path.join(dir, ".claude.json"), 1234, 1234);
+      const real = fs.realpathSync(dir);
+      expect(chowned).toContainEqual([real, 1234, 1234]);
+      expect(chowned).toContainEqual([path.join(real, ".gitconfig"), 1234, 1234]);
+      chowned.length = 0;
+      await provisionAgentCredentials(root, sid, "claude");
+      expect(chowned).toContainEqual([path.join(real, ".claude.json"), 1234, 1234]);
     });
 
     it("chownSessionCredentialsTree is a no-op (no throw) when unset", () => {
@@ -126,8 +132,8 @@ describe("session-credentials", () => {
     expect(fs.existsSync(path.join(dir, ".claude.json"))).toBe(false);
   });
 
-  it("provisioning Claude copies .claude + .claude.json but NOT .codex", () => {
-    provisionAgentCredentials(root, sid, "claude");
+  it("provisioning Claude copies .claude + .claude.json but NOT .codex", async () => {
+    await provisionAgentCredentials(root, sid, "claude");
     const dir = perSessionCredentialsDir(root, sid);
     expect(fs.readFileSync(path.join(dir, ".claude", ".credentials.json"), "utf-8")).toContain("claude-tok");
     expect(fs.existsSync(path.join(dir, ".claude.json"))).toBe(true);
@@ -142,19 +148,19 @@ describe("session-credentials", () => {
       return JSON.parse(raw) as Record<string, unknown>;
     }
 
-    it("provisioning pre-trusts /workspace and completes onboarding", () => {
-      provisionAgentCredentials(root, sid, "claude");
+    it("provisioning pre-trusts /workspace and completes onboarding", async () => {
+      await provisionAgentCredentials(root, sid, "claude");
       const config = readSessionConfig();
       expect(config.hasCompletedOnboarding).toBe(true);
       expect(config.projects).toMatchObject({ "/workspace": { hasTrustDialogAccepted: true } });
     });
 
-    it("merges into the copied source config without clobbering unrelated keys", () => {
+    it("merges into the copied source config without clobbering unrelated keys", async () => {
       fs.writeFileSync(
         path.join(root, ".claude.json"),
         JSON.stringify({ oauthAccount: { emailAddress: "a@b.c" }, projects: { "/workspace": { history: ["x"] } } }),
       );
-      provisionAgentCredentials(root, sid, "claude");
+      await provisionAgentCredentials(root, sid, "claude");
       const config = readSessionConfig();
       expect(config.oauthAccount).toEqual({ emailAddress: "a@b.c" });
       expect(config.projects).toEqual({
@@ -163,14 +169,14 @@ describe("session-credentials", () => {
       });
     });
 
-    it("writes the config even when the source root has no .claude.json at all", () => {
+    it("writes the config even when the source root has no .claude.json at all", async () => {
       fs.rmSync(path.join(root, ".claude.json"), { force: true });
-      provisionAgentCredentials(root, sid, "claude");
+      await provisionAgentCredentials(root, sid, "claude");
       expect(readSessionConfig().projects).toMatchObject({ "/workspace": { hasTrustDialogAccepted: true } });
     });
 
-    it("ensureSessionAgentUserConfig heals an already-provisioned session and is idempotent", () => {
-      provisionAgentCredentials(root, sid, "claude");
+    it("ensureSessionAgentUserConfig heals an already-provisioned session and is idempotent", async () => {
+      await provisionAgentCredentials(root, sid, "claude");
       const configPath = path.join(perSessionCredentialsDir(root, sid), ".claude.json");
       fs.writeFileSync(configPath, JSON.stringify({ oauthAccount: { emailAddress: "a@b.c" } }));
 
@@ -183,24 +189,24 @@ describe("session-credentials", () => {
       expect(fs.readFileSync(configPath, "utf-8")).toBe(after);
     });
 
-    it("is a no-op for a Codex session", () => {
-      provisionAgentCredentials(root, sid, "codex");
+    it("is a no-op for a Codex session", async () => {
+      await provisionAgentCredentials(root, sid, "codex");
       ensureSessionAgentUserConfig(root, sid, "codex");
       expect(fs.existsSync(path.join(perSessionCredentialsDir(root, sid), ".claude.json"))).toBe(false);
     });
 
-    it("applies to a provider-account provisioned session too", () => {
+    it("applies to a provider-account provisioned session too", async () => {
       const accountRoot = path.join(root, "provider-accounts", "claude", "acct-1");
       fs.mkdirSync(path.join(accountRoot, ".claude"), { recursive: true });
       fs.writeFileSync(path.join(accountRoot, ".claude", ".credentials.json"), '{"claudeAiOauth":{"accessToken":"a1"}}');
       fs.writeFileSync(path.join(accountRoot, ".claude.json"), '{"projects":{}}');
-      provisionProviderAccountCredentials(root, sid, "claude", "acct-1");
+      await provisionProviderAccountCredentials(root, sid, "claude", "acct-1");
       expect(readSessionConfig().projects).toMatchObject({ "/workspace": { hasTrustDialogAccepted: true } });
     });
   });
 
-  it("provisioning Codex copies .codex but NOT .claude / .claude.json", () => {
-    provisionAgentCredentials(root, sid, "codex");
+  it("provisioning Codex copies .codex but NOT .claude / .claude.json", async () => {
+    await provisionAgentCredentials(root, sid, "codex");
     const dir = perSessionCredentialsDir(root, sid);
     expect(fs.readFileSync(path.join(dir, ".codex", "auth.json"), "utf-8")).toContain("codex-tok");
     expect(fs.existsSync(path.join(dir, ".gitconfig"))).toBe(true);
@@ -208,9 +214,9 @@ describe("session-credentials", () => {
     expect(fs.existsSync(path.join(dir, ".claude.json"))).toBe(false);
   });
 
-  it("provisioning tolerates a missing agent subtree, and still creates the DIR (planning#444)", () => {
+  it("provisioning tolerates a missing agent subtree, and still creates the DIR (planning#444)", async () => {
     fs.rmSync(path.join(root, ".codex"), { recursive: true, force: true });
-    expect(() => provisionAgentCredentials(root, sid, "codex")).not.toThrow();
+    await provisionAgentCredentials(root, sid, "codex");
     const dir = perSessionCredentialsDir(root, sid);
     expect(fs.statSync(path.join(dir, ".codex")).isDirectory()).toBe(true);
     expect(fs.readdirSync(path.join(dir, ".codex"))).toEqual([]);
@@ -229,26 +235,26 @@ describe("session-credentials", () => {
   const readTail = (file: string) =>
     (JSON.parse(fs.readFileSync(file, "utf-8")).claudeAiOauth.accessToken as string).replace("tok-", "");
 
-  it("provisionProviderAccountCredentials copies only the selected account subtree", () => {
+  it("provisionProviderAccountCredentials copies only the selected account subtree", async () => {
     const accountA = path.join(root, "provider-accounts", "claude", "acct-a");
     const accountB = path.join(root, "provider-accounts", "claude", "acct-b");
     writeClaudeToken(accountA, "A", 3_000);
     writeClaudeToken(accountB, "B", 4_000);
 
-    provisionProviderAccountCredentials(root, sid, "claude", "acct-b");
+    await provisionProviderAccountCredentials(root, sid, "claude", "acct-b");
 
     const sessionFile = path.join(perSessionCredentialsDir(root, sid), ".claude", ".credentials.json");
     expect(readTail(sessionFile)).toBe("B");
     expect(fs.existsSync(path.join(perSessionCredentialsDir(root, sid), ".codex"))).toBe(false);
   });
 
-  it("reprovisioning from another account preserves conversation state but replaces credentials", () => {
+  it("reprovisioning from another account preserves conversation state but replaces credentials", async () => {
     const accountA = path.join(root, "provider-accounts", "claude", "acct-a");
     const accountB = path.join(root, "provider-accounts", "claude", "acct-b");
     writeClaudeToken(accountA, "A", 3_000);
     writeClaudeToken(accountB, "B", 4_000);
 
-    provisionProviderAccountCredentials(root, sid, "claude", "acct-a");
+    await provisionProviderAccountCredentials(root, sid, "claude", "acct-a");
 
     const sessionDir = perSessionCredentialsDir(root, sid);
     const transcript = path.join(sessionDir, ".claude", "projects", "-workspace", "conv-1.jsonl");
@@ -256,7 +262,7 @@ describe("session-credentials", () => {
     fs.writeFileSync(transcript, '{"type":"user"}\n');
     fs.writeFileSync(path.join(sessionDir, ".claude", "settings.json"), '{"onlyUnderA":true}');
 
-    provisionProviderAccountCredentials(root, sid, "claude", "acct-b");
+    await provisionProviderAccountCredentials(root, sid, "claude", "acct-b");
 
     expect(fs.existsSync(transcript)).toBe(true);
     expect(fs.readFileSync(transcript, "utf-8")).toBe('{"type":"user"}\n');
@@ -264,7 +270,7 @@ describe("session-credentials", () => {
     expect(fs.existsSync(path.join(sessionDir, ".claude", "settings.json"))).toBe(false);
   });
 
-  it("reprovisioning preserves a Codex rollout across an account switch", () => {
+  it("reprovisioning preserves a Codex rollout across an account switch", async () => {
     const accountA = path.join(root, "provider-accounts", "codex", "acct-a");
     const accountB = path.join(root, "provider-accounts", "codex", "acct-b");
     for (const [dir, tok] of [[accountA, "A"], [accountB, "B"]] as const) {
@@ -272,7 +278,7 @@ describe("session-credentials", () => {
       fs.writeFileSync(path.join(dir, ".codex", "auth.json"), `{"tokens":{"access_token":"${tok}"}}`);
     }
 
-    provisionProviderAccountCredentials(root, sid, "codex", "acct-a");
+    await provisionProviderAccountCredentials(root, sid, "codex", "acct-a");
 
     const sessionDir = perSessionCredentialsDir(root, sid);
     const rollout = path.join(sessionDir, ".codex", "sessions", "2026", "08", "01", "rollout-1-t.jsonl");
@@ -280,16 +286,16 @@ describe("session-credentials", () => {
     fs.writeFileSync(rollout, "{}\n");
     fs.writeFileSync(path.join(sessionDir, ".codex", "config.toml"), "model = 'a'\n");
 
-    provisionProviderAccountCredentials(root, sid, "codex", "acct-b");
+    await provisionProviderAccountCredentials(root, sid, "codex", "acct-b");
 
     expect(fs.existsSync(rollout)).toBe(true);
     expect(fs.readFileSync(path.join(sessionDir, ".codex", "auth.json"), "utf-8")).toContain('"B"');
     expect(fs.existsSync(path.join(sessionDir, ".codex", "config.toml"))).toBe(false);
   });
 
-  it("syncAgentTokenIn copies the freshest source token into the session dir", () => {
+  it("syncAgentTokenIn copies the freshest source token into the session dir", async () => {
     writeClaudeToken(root, "SOURCE", 2_000);
-    provisionAgentCredentials(root, sid, "claude");
+    await provisionAgentCredentials(root, sid, "claude");
     writeClaudeToken(root, "FRESH", 9_000);
 
     syncAgentTokenIn(root, sid, "claude");
@@ -318,9 +324,9 @@ describe("session-credentials", () => {
     expect(readTail(sessionFile)).toBe("SEED");
   });
 
-  it("syncAgentTokenBack writes a newer session token back to the source", () => {
+  it("syncAgentTokenBack writes a newer session token back to the source", async () => {
     writeClaudeToken(root, "OLD", 1_000);
-    provisionAgentCredentials(root, sid, "claude");
+    await provisionAgentCredentials(root, sid, "claude");
     writeClaudeToken(perSessionCredentialsDir(root, sid), "ROTATED", 5_000);
 
     syncAgentTokenBack(root, sid, "claude");
@@ -328,12 +334,12 @@ describe("session-credentials", () => {
     expect(readTail(path.join(root, ".claude", ".credentials.json"))).toBe("ROTATED");
   });
 
-  it("provider account token sync-in/back compares against the same account source", () => {
+  it("provider account token sync-in/back compares against the same account source", async () => {
     const accountA = path.join(root, "provider-accounts", "claude", "acct-a");
     const accountB = path.join(root, "provider-accounts", "claude", "acct-b");
     writeClaudeToken(accountA, "A-OLD", 1_000);
     writeClaudeToken(accountB, "B-NEW", 9_000);
-    provisionProviderAccountCredentials(root, sid, "claude", "acct-a");
+    await provisionProviderAccountCredentials(root, sid, "claude", "acct-a");
 
     writeSessionAccountMarker(root, sid, "claude", "acct-b");
     syncProviderAccountTokenIn(root, sid, "claude", "acct-b");
@@ -346,10 +352,10 @@ describe("session-credentials", () => {
     expect(readTail(path.join(accountA, ".claude", ".credentials.json"))).toBe("A-OLD");
   });
 
-  it("does not publish an account's token into the flat root", () => {
+  it("does not publish an account's token into the flat root", async () => {
     writeClaudeToken(root, "FLAT", 1_000);
     writeClaudeToken(path.join(root, "provider-accounts", "claude", "acct-a"), "A-FRESH", 12_000);
-    provisionProviderAccountCredentials(root, sid, "claude", "acct-a");
+    await provisionProviderAccountCredentials(root, sid, "claude", "acct-a");
 
     syncAgentTokenBack(root, sid, "claude");
 
@@ -362,7 +368,7 @@ describe("session-credentials", () => {
     it("provisions into the per-spawn home and leaves the session subtree byte-identical", async () => {
       writeClaudeToken(path.join(root, "provider-accounts", "claude", "acct-a"), "A", 12_000);
       writeClaudeToken(path.join(root, "provider-accounts", "claude", "acct-b"), "B", 5_000);
-      provisionProviderAccountCredentials(root, sid, "claude", "acct-b");
+      await provisionProviderAccountCredentials(root, sid, "claude", "acct-b");
       const sessionFile = path.join(perSessionCredentialsDir(root, sid), ".claude", ".credentials.json");
       const before = fs.readFileSync(sessionFile, "utf-8");
 
@@ -547,7 +553,7 @@ describe("session-credentials", () => {
         releaseSubAgentSpawnHome(root, sid, spawnId);
         expect(strandedFiles(accountRoot)).toHaveLength(1);
 
-        provisionProviderAccountCredentials(root, sid, "claude", "acct-a");
+        await provisionProviderAccountCredentials(root, sid, "claude", "acct-a");
         await provisionSubAgentSpawnHome(root, sid, "spawn-next", "claude", "acct-a");
 
         for (const dir of [perSessionCredentialsDir(root, sid), subAgentSpawnHomeDir(root, sid, "spawn-next")]) {
@@ -626,9 +632,9 @@ describe("session-credentials", () => {
     });
   });
 
-  it("never exposes an empty account marker mid-write", () => {
+  it("never exposes an empty account marker mid-write", async () => {
     writeClaudeToken(path.join(root, "provider-accounts", "claude", "acct-b"), "B", 5_000);
-    provisionProviderAccountCredentials(root, sid, "claude", "acct-b");
+    await provisionProviderAccountCredentials(root, sid, "claude", "acct-b");
 
     const observed: (string | undefined)[] = [];
     const realRename = fs.renameSync;
@@ -652,9 +658,9 @@ describe("session-credentials", () => {
     const rotateInSession = () => writeClaudeToken(perSessionCredentialsDir(root, sid), "ROTATED", 15_000);
     const accountA = () => path.join(root, "provider-accounts", "claude", "acct-a");
 
-    it("repairs a lost marker for the session's own turn route and publishes the rotation", () => {
+    it("repairs a lost marker for the session's own turn route and publishes the rotation", async () => {
       writeClaudeToken(accountA(), "A", 12_000);
-      provisionProviderAccountCredentials(root, sid, "claude", "acct-a");
+      await provisionProviderAccountCredentials(root, sid, "claude", "acct-a");
       writeSessionAccountMarker(root, sid, "claude", null);
       rotateInSession();
 
@@ -664,7 +670,7 @@ describe("session-credentials", () => {
       expect(readSessionAccountMarker(root, sid).claude).toBe("acct-a");
     });
 
-    it("logs each outcome as a countable record, keeping the greppable prose", () => {
+    it("logs each outcome as a countable record, keeping the greppable prose", async () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       const lastWriteBackLine = (): string =>
         warn.mock.calls
@@ -673,7 +679,7 @@ describe("session-credentials", () => {
           .at(-1) ?? "";
       try {
         writeClaudeToken(accountA(), "A", 12_000);
-        provisionProviderAccountCredentials(root, sid, "claude", "acct-a");
+        await provisionProviderAccountCredentials(root, sid, "claude", "acct-a");
         writeSessionAccountMarker(root, sid, "claude", null);
         rotateInSession();
         syncProviderAccountTokenBack(root, sid, "claude", "acct-a", { sessionOwnRoute: true });
@@ -697,9 +703,9 @@ describe("session-credentials", () => {
       }
     });
 
-    it("does not repair a lost marker for a caller that is not on the session's own route", () => {
+    it("does not repair a lost marker for a caller that is not on the session's own route", async () => {
       writeClaudeToken(accountA(), "A", 12_000);
-      provisionProviderAccountCredentials(root, sid, "claude", "acct-a");
+      await provisionProviderAccountCredentials(root, sid, "claude", "acct-a");
       writeSessionAccountMarker(root, sid, "claude", null);
       rotateInSession();
 
@@ -709,10 +715,10 @@ describe("session-credentials", () => {
       expect(readSessionAccountMarker(root, sid).claude).toBeUndefined();
     });
 
-    it("still refuses when the marker names a different account", () => {
+    it("still refuses when the marker names a different account", async () => {
       writeClaudeToken(accountA(), "A", 1_000);
       writeClaudeToken(path.join(root, "provider-accounts", "claude", "acct-b"), "B", 5_000);
-      provisionProviderAccountCredentials(root, sid, "claude", "acct-b");
+      await provisionProviderAccountCredentials(root, sid, "claude", "acct-b");
       rotateInSession();
 
       syncProviderAccountTokenBack(root, sid, "claude", "acct-a", { sessionOwnRoute: true });
@@ -745,9 +751,9 @@ describe("session-credentials", () => {
   };
   const sessionCodexFile = () => path.join(perSessionCredentialsDir(root, sid), ".codex", "auth.json");
 
-  it("syncAgentTokenIn copies a fresher source Codex token (by JWT exp) into the session", () => {
+  it("syncAgentTokenIn copies a fresher source Codex token (by JWT exp) into the session", async () => {
     writeCodexToken(root, 2_000);
-    provisionAgentCredentials(root, sid, "codex");
+    await provisionAgentCredentials(root, sid, "codex");
     writeCodexToken(root, 9_000);
 
     syncAgentTokenIn(root, sid, "codex");
@@ -764,9 +770,9 @@ describe("session-credentials", () => {
     expect(readCodexExp(sessionCodexFile())).toBe(5_000);
   });
 
-  it("syncAgentTokenBack writes a newer session Codex token back to the source", () => {
+  it("syncAgentTokenBack writes a newer session Codex token back to the source", async () => {
     writeCodexToken(root, 1_000);
-    provisionAgentCredentials(root, sid, "codex");
+    await provisionAgentCredentials(root, sid, "codex");
     writeCodexToken(perSessionCredentialsDir(root, sid), 5_000);
 
     syncAgentTokenBack(root, sid, "codex");
@@ -774,9 +780,9 @@ describe("session-credentials", () => {
     expect(readCodexExp(path.join(root, ".codex", "auth.json"))).toBe(5_000);
   });
 
-  it("repushAgentToken forces the source token in even when the session token has a LATER expiry", () => {
+  it("repushAgentToken forces the source token in even when the session token has a LATER expiry", async () => {
     writeClaudeToken(root, "FRESH", 1_000);
-    provisionAgentCredentials(root, sid, "claude");
+    await provisionAgentCredentials(root, sid, "claude");
     writeClaudeToken(perSessionCredentialsDir(root, sid), "DEAD", 9_000);
 
     const wrote = repushAgentToken(root, sid, "claude");
@@ -786,9 +792,9 @@ describe("session-credentials", () => {
     expect(readTail(sessionFile)).toBe("FRESH");
   });
 
-  it("repushAgentToken does NOT seed a token into a session that never held one (no cross-agent leak)", () => {
+  it("repushAgentToken does NOT seed a token into a session that never held one (no cross-agent leak)", async () => {
     writeClaudeToken(root, "SRC", 5_000);
-    provisionAgentCredentials(root, sid, "codex");
+    await provisionAgentCredentials(root, sid, "codex");
 
     const wrote = repushAgentToken(root, sid, "claude");
 
@@ -796,12 +802,12 @@ describe("session-credentials", () => {
     expect(fs.existsSync(path.join(perSessionCredentialsDir(root, sid), ".claude"))).toBe(false);
   });
 
-  it("repushProviderAccountToken writes only from the matching account source", () => {
+  it("repushProviderAccountToken writes only from the matching account source", async () => {
     const accountA = path.join(root, "provider-accounts", "claude", "acct-a");
     const accountB = path.join(root, "provider-accounts", "claude", "acct-b");
     writeClaudeToken(accountA, "A", 1_000);
     writeClaudeToken(accountB, "B", 2_000);
-    provisionProviderAccountCredentials(root, sid, "claude", "acct-a");
+    await provisionProviderAccountCredentials(root, sid, "claude", "acct-a");
 
     const wrote = repushProviderAccountToken(root, sid, "claude", "acct-b");
 
@@ -809,13 +815,13 @@ describe("session-credentials", () => {
     expect(readTail(path.join(perSessionCredentialsDir(root, sid), ".claude", ".credentials.json"))).toBe("B");
   });
 
-  it("provisioning from a credentialsRoot whose .claude is a legacy-alias symlink materializes real files", () => {
+  it("provisioning from a credentialsRoot whose .claude is a legacy-alias symlink materializes real files", async () => {
     const account = path.join(root, "provider-accounts", "claude", "claude-default");
     fs.rmSync(path.join(root, ".claude"), { recursive: true, force: true });
     writeClaudeToken(account, "acct", 9_000);
     fs.symlinkSync(path.join(account, ".claude"), path.join(root, ".claude"));
 
-    provisionAgentCredentials(root, sid, "claude");
+    await provisionAgentCredentials(root, sid, "claude");
 
     const sessionClaude = path.join(perSessionCredentialsDir(root, sid), ".claude");
     expect(fs.lstatSync(sessionClaude).isSymbolicLink()).toBe(false);
@@ -823,7 +829,7 @@ describe("session-credentials", () => {
     expect(readTail(path.join(sessionClaude, ".credentials.json"))).toBe("acct");
   });
 
-  it("provisioning does NOT write through a resolvable symlink at the destination", () => {
+  it("provisioning does NOT write through a resolvable symlink at the destination", async () => {
     const account = path.join(root, "provider-accounts", "claude", "claude-default");
     writeClaudeToken(account, "ACCT", 9_000);
     const sessionDir = perSessionCredentialsDir(root, sid);
@@ -831,7 +837,7 @@ describe("session-credentials", () => {
     fs.mkdirSync(nested, { recursive: true });
     fs.symlinkSync(nested, path.join(sessionDir, ".claude"));
 
-    provisionProviderAccountCredentials(root, sid, "claude", "claude-default");
+    await provisionProviderAccountCredentials(root, sid, "claude", "claude-default");
 
     const sessionClaude = path.join(sessionDir, ".claude");
     expect(fs.lstatSync(sessionClaude).isSymbolicLink()).toBe(false);
@@ -840,7 +846,7 @@ describe("session-credentials", () => {
     expect(fs.existsSync(path.join(nested, ".credentials.json"))).toBe(false);
   });
 
-  it("provisioning survives a DANGLING symlink at the destination (was EEXIST)", () => {
+  it("provisioning survives a DANGLING symlink at the destination (was EEXIST)", async () => {
     const account = path.join(root, "provider-accounts", "claude", "claude-default");
     writeClaudeToken(account, "ACCT", 9_000);
     const sessionDir = perSessionCredentialsDir(root, sid);
@@ -850,16 +856,14 @@ describe("session-credentials", () => {
       path.join(sessionDir, ".claude"),
     );
 
-    expect(() =>
-      provisionProviderAccountCredentials(root, sid, "claude", "claude-default"),
-    ).not.toThrow();
+    await provisionProviderAccountCredentials(root, sid, "claude", "claude-default");
 
     const sessionClaude = path.join(sessionDir, ".claude");
     expect(fs.lstatSync(sessionClaude).isSymbolicLink()).toBe(false);
     expect(readTail(path.join(sessionClaude, ".credentials.json"))).toBe("ACCT");
   });
 
-  it("provisioning materializes a symlinked FILE destination too (.claude.json)", () => {
+  it("provisioning materializes a symlinked FILE destination too (.claude.json)", async () => {
     const sessionDir = perSessionCredentialsDir(root, sid);
     fs.mkdirSync(sessionDir, { recursive: true });
     const nested = path.join(sessionDir, "provider-accounts", "claude", "claude-default");
@@ -867,7 +871,7 @@ describe("session-credentials", () => {
     fs.writeFileSync(path.join(nested, ".claude.json"), '{"projects":{"leaked":{}}}');
     fs.symlinkSync(path.join(nested, ".claude.json"), path.join(sessionDir, ".claude.json"));
 
-    provisionAgentCredentials(root, sid, "claude");
+    await provisionAgentCredentials(root, sid, "claude");
 
     const dest = path.join(sessionDir, ".claude.json");
     expect(fs.lstatSync(dest).isSymbolicLink()).toBe(false);
@@ -880,7 +884,7 @@ describe("session-credentials", () => {
       .toBe('{"projects":{"leaked":{}}}');
   });
 
-  it("provisioning leaves the orphan tree for the per-turn repair to recover", () => {
+  it("provisioning leaves the orphan tree for the per-turn repair to recover", async () => {
     const account = path.join(root, "provider-accounts", "claude", "claude-default");
     writeClaudeToken(account, "ACCT", 9_000);
     const sessionDir = perSessionCredentialsDir(root, sid);
@@ -893,7 +897,7 @@ describe("session-credentials", () => {
     );
     fs.symlinkSync(nested, path.join(sessionDir, ".claude"));
 
-    provisionProviderAccountCredentials(root, sid, "claude", "claude-default");
+    await provisionProviderAccountCredentials(root, sid, "claude", "claude-default");
     expect(fs.existsSync(
       path.join(nested, "projects", "-workspace", `${agentSessionId}.jsonl`),
     )).toBe(true);
@@ -934,10 +938,21 @@ describe("session-credentials", () => {
     fs.mkdirSync(containerVisible, { recursive: true });
     fs.writeFileSync(path.join(containerVisible, ".credentials.json"), claudeCreds("STALE", 1_000));
 
-    syncProviderAccountTokenIn(
-      root, sid, "claude", "claude-default", { repairLeakedSubtrees: false },
-    );
+    process.env.SHIPIT_SESSION_WORKER_UID = String((process.getuid?.() ?? 0) + 1);
+    const chowned: string[] = [];
+    const chown = vi.spyOn(fs, "lchownSync").mockImplementation((target) => {
+      chowned.push(path.join(fs.realpathSync(path.dirname(String(target))), path.basename(String(target))));
+    });
+    try {
+      syncProviderAccountTokenIn(
+        root, sid, "claude", "claude-default", { repairLeakedSubtrees: false },
+      );
+    } finally {
+      chown.mockRestore();
+      delete process.env.SHIPIT_SESSION_WORKER_UID;
+    }
 
+    expect(chowned).toContain(path.join(fs.realpathSync(containerVisible), ".credentials.json"));
     expect(fs.lstatSync(path.join(sessionDir, ".claude")).isSymbolicLink()).toBe(true);
     expect(readTail(path.join(containerVisible, ".credentials.json"))).toBe("ROTATED");
   });
@@ -1478,8 +1493,8 @@ describe("session-credentials", () => {
 
   });
 
-  it("removeSessionCredentials drops the subtree and is idempotent", () => {
-    provisionAgentCredentials(root, sid, "claude");
+  it("removeSessionCredentials drops the subtree and is idempotent", async () => {
+    await provisionAgentCredentials(root, sid, "claude");
     expect(fs.existsSync(perSessionCredentialsDir(root, sid))).toBe(true);
     removeSessionCredentials(root, sid);
     expect(fs.existsSync(perSessionCredentialsDir(root, sid))).toBe(false);
@@ -1488,9 +1503,9 @@ describe("session-credentials", () => {
   });
 
   describe("sub-agent credentials (docs/144)", () => {
-    it("removes cross-provider auth and config, leaving the pinned agent intact", () => {
-      provisionAgentCredentials(root, sid, "claude");
-      provisionAgentCredentials(root, sid, "codex");
+    it("removes cross-provider auth and config, leaving the pinned agent intact", async () => {
+      await provisionAgentCredentials(root, sid, "claude");
+      await provisionAgentCredentials(root, sid, "codex");
       const dir = perSessionCredentialsDir(root, sid);
       expect(fs.existsSync(path.join(dir, ".codex", "auth.json"))).toBe(true);
 
@@ -1500,9 +1515,9 @@ describe("session-credentials", () => {
       expect(fs.existsSync(path.join(dir, ".claude.json"))).toBe(true);
     });
 
-    it("clears the account marker with the subtree", () => {
+    it("clears the account marker with the subtree", async () => {
       writeClaudeToken(path.join(root, "provider-accounts", "claude", "acct-a"), "A", 12_000);
-      provisionProviderAccountCredentials(root, sid, "claude", "acct-a");
+      await provisionProviderAccountCredentials(root, sid, "claude", "acct-a");
       expect(readSessionAccountMarker(root, sid).claude).toBe("acct-a");
 
       removeSubAgentCredentials(root, sid, "claude");
@@ -1510,8 +1525,8 @@ describe("session-credentials", () => {
       expect(readSessionAccountMarker(root, sid).claude).toBeUndefined();
     });
 
-    it("preserves a Codex parent's rollout across same-harness reviewer cleanup", () => {
-      provisionAgentCredentials(root, sid, "codex");
+    it("preserves a Codex parent's rollout across same-harness reviewer cleanup", async () => {
+      await provisionAgentCredentials(root, sid, "codex");
       const dir = perSessionCredentialsDir(root, sid);
       const rollout = path.join(dir, ".codex", "sessions", "2026", "08", "14", "rollout-parent.jsonl");
       fs.mkdirSync(path.dirname(rollout), { recursive: true });
@@ -1525,8 +1540,8 @@ describe("session-credentials", () => {
       expect(fs.existsSync(path.join(dir, ".codex", "config.toml"))).toBe(false);
     });
 
-    it("preserves Claude resume state and removes temporary credentials", () => {
-      provisionAgentCredentials(root, sid, "claude");
+    it("preserves Claude resume state and removes temporary credentials", async () => {
+      await provisionAgentCredentials(root, sid, "claude");
       const dir = perSessionCredentialsDir(root, sid);
       const conversation = path.join(dir, ".claude", "projects", "-workspace", "parent.jsonl");
       fs.mkdirSync(path.dirname(conversation), { recursive: true });
@@ -1541,8 +1556,8 @@ describe("session-credentials", () => {
       expect(fs.existsSync(path.join(dir, ".claude.json"))).toBe(false);
     });
 
-    it("removeSubAgentCredentials is best-effort on a missing subtree", () => {
-      provisionAgentCredentials(root, sid, "claude");
+    it("removeSubAgentCredentials is best-effort on a missing subtree", async () => {
+      await provisionAgentCredentials(root, sid, "claude");
       expect(() => removeSubAgentCredentials(root, sid, "codex")).not.toThrow();
     });
   });

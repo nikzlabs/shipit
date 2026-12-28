@@ -4,7 +4,7 @@ import { execFileSync, spawn } from "node:child_process";
  * Makes a FIFO at `target` and measures how long `run` takes. A process opens and closes both ends
  * after two seconds, so code that waits on the FIFO fails the test instead of hanging the test worker.
  */
-export function msWithFifoAt(target: string, run: () => void): number {
+export async function msWithFifoAt(target: string, run: () => unknown): Promise<number> {
   execFileSync("mkfifo", [target]);
   const release = spawn(
     "sh",
@@ -13,7 +13,7 @@ export function msWithFifoAt(target: string, run: () => void): number {
   );
   const start = Date.now();
   try {
-    run();
+    await run();
     return Date.now() - start;
   } finally {
     if (release.pid !== undefined) {

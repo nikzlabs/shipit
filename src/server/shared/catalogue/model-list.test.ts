@@ -88,6 +88,18 @@ describe("applyModelList", () => {
     expect(activeModelList()).toBeUndefined();
   });
 
+  it("applies a row's context window to its harness only, and reads an empty effort list as no level", () => {
+    applyModelList(parsed(withAnthropicSubRows([{
+      ...NEW_MODEL,
+      contextWindow: { default: 1_000_000, byHarness: { opencode2: 400_000 } },
+      reasoningEfforts: [],
+    }])));
+
+    expect(contextWindowFor(OPUS6, "opencode2")).toBe(400_000);
+    expect(contextWindowFor(OPUS6, "claude")).toBe(1_000_000);
+    expect(reasoningOptionsFor("claude", OPUS6)).toEqual([]);
+  });
+
   it("keeps the embedded vision verdicts the document does not name", () => {
     applyModelList(parsed(withAnthropicSubRows([], { vision: {} })));
     expect(visionSupportFor({ serviceId: "zai", billingMode: "key", modelId: "glm-5.2" })).toBe("no");
