@@ -125,6 +125,16 @@ export interface TrackerLinks {
   remove(linkId: string): Promise<void>;
 }
 
+/** An issue with everything `shipit issue view` shows. */
+export interface TrackerIssueView {
+  issue: TrackerIssue;
+  relations: TrackerRelation[];
+  links: TrackerLink[];
+  comments?: TrackerComment[];
+  /** Set when the relations or links could not be read; both lists are then empty. */
+  linksError?: string;
+}
+
 export interface Tracker {
   readonly id: TrackerId;
   readonly label: string;
@@ -151,6 +161,9 @@ export interface Tracker {
   listIssues(options?: ListIssuesOptions): Promise<IssueListing>;
 
   getIssue(id: string): Promise<TrackerIssue | null>;
+
+  // For a tracker that can answer a whole view in one request. `comments` can be absent although asked for.
+  viewIssue?(id: string, want: { comments: boolean }): Promise<TrackerIssueView | null>;
 
   listStatuses(): Promise<{ name: string; type?: string; color?: string }[]>;
 

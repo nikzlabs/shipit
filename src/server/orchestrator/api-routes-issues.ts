@@ -416,7 +416,7 @@ export async function registerIssueRoutes(
     },
   );
 
-  app.get<{ Params: { id: string }; Querystring: { tracker?: string; id?: string } }>(
+  app.get<{ Params: { id: string }; Querystring: { tracker?: string; id?: string; comments?: string } }>(
     "/api/sessions/:id/issue/view",
     { config: { containerAccessible: true } },
     async (request, reply) => {
@@ -433,7 +433,7 @@ export async function registerIssueRoutes(
           request.query.id ?? "",
           trackerFetchImpl,
           github,
-          { withLinks: true },
+          { withLinks: true, comments: request.query.comments === "true" },
         );
         emitIssueReadCard(request.params.id, trackerId, result.issue);
         return { ...result, ...(await docsForIssue(request.params.id, result.issue, github)) };

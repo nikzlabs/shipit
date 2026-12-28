@@ -15,6 +15,8 @@ import {
   releaseUploadBytes,
   markUploadActive,
   markUploadSettled,
+  dropParkedUpload,
+  rehydrateIfOwed,
   isUploadActive,
   noteUploadsChanged,
 } from "../stores/file-store.js";
@@ -63,7 +65,7 @@ export function useFileUpload(sessionId: string | undefined) {
     for (const file of files) {
       formData.append("file", file);
     }
-    for (const item of items) markUploadActive(item.id);
+    for (const item of items) markUploadActive(item.id, sid);
     try {
       const res = await fetch(`/api/sessions/${sid}/files/uploads`, {
         method: "POST",
@@ -93,7 +95,7 @@ export function useFileUpload(sessionId: string | undefined) {
             continue;
           }
           if (!st.sessionUploads.some((u) => u.id === items[i].id)) {
-
+            dropParkedUpload(sid, items[i].id);
             releaseUploadBytes(items[i].id);
             clearUploadTombstone(sid, uploaded.path);
             addDraftUpload(sid, uploaded.path);
@@ -123,6 +125,7 @@ export function useFileUpload(sessionId: string | undefined) {
       for (const item of items) markUploadSettled(item.id);
 
       noteUploadsChanged(sid);
+      rehydrateIfOwed(sid);
     }
   }, []);
 

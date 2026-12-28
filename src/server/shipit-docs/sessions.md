@@ -42,7 +42,8 @@ Six things to know:
   The call is refused — to you, in the same turn — if the name is not a GitHub
   repository, if it is the repository you are already in, or if the user's
   connected GitHub account cannot see it. (Read-only access is accepted; the
-  card warns that the session will not be able to open a pull request.) So a
+  card and the tool's answer say that the session will not be able to open a pull
+  request. ShipIt's own repository is the exception: it needs write access.) So a
   name you got wrong is yours to correct, not the user's to discover on the
   click.
 - **The prompt must stand alone.** The session that receives it has a different
@@ -68,6 +69,9 @@ Six things to know:
   click gives the consent and starts the session. You cannot give that consent
   and you do not need to ask for it; do not send the user to the other
   repository to trust it first.
+
+For a fault or a limit of **ShipIt itself**, offer a bug report instead
+([bug-filing.md](bug-filing.md) → *When to use it*).
 
 If the repository is one ShipIt has never seen, that is fine — the card says so,
 and starting it registers the repository. Nothing is added until the user clicks.

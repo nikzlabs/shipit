@@ -65,6 +65,8 @@ interface FileState {
   updateSessionUpload: (id: string, patch: Partial<UploadItem>) => void;
   markUploadsSent: () => void;
   hydrateUploads: (sessionId: string, attempt?: number) => Promise<void>;
+  /** Shows a session's unsent attachments at once, before any request (docs/294-upload-hydration-races req 8). */
+  restoreUploads: (sessionId: string) => void;
 
   openPreview: (sessionId: string, filePath: string, opts?: { actions?: FilePreviewAction[]; line?: number }) => Promise<void>;
   openPreviewWithContent: (filePath: string, content: string, type: FilePreviewType, actions?: FilePreviewAction[]) => void;
@@ -125,28 +127,31 @@ const initialState = {
  * upload-item id. Kept here, not in `useFileUpload`: the hook remounts at the mobile breakpoint
  * and the chips do not.
  */
-const uploadBytes = new Map<string, File>();
+const uploadBytes = new Map<string, { file: File; sessionId?: string }>();
 
 export function retainUploadBytes(id: string, file: File): void {
-  uploadBytes.set(id, file);
+  uploadBytes.set(id, { file });
 }
 
 export function getUploadBytes(id: string): File | undefined {
-  return uploadBytes.get(id);
+  return uploadBytes.get(id)?.file;
 }
 
 export function pendingUploadBytes(): { id: string; file: File }[] {
-  return [...uploadBytes].map(([id, file]) => ({ id, file }));
+  return [...uploadBytes].map(([id, { file }]) => ({ id, file }));
 }
 
 export function releaseUploadBytes(id: string): void {
   uploadBytes.delete(id);
 }
 
-const activeUploads = new Set<string>();
+/** Upload id to session, because an upload of a session the user left keeps running. */
+const activeUploads = new Map<string, string>();
 
-export function markUploadActive(id: string): void {
-  activeUploads.add(id);
+export function markUploadActive(id: string, sessionId: string): void {
+  activeUploads.set(id, sessionId);
+  const bytes = uploadBytes.get(id);
+  if (bytes) bytes.sessionId = sessionId;
 }
 
 export function markUploadSettled(id: string): void {
@@ -157,8 +162,31 @@ export function isUploadActive(id: string): boolean {
   return activeUploads.has(id);
 }
 
-export function hasActiveUploads(): boolean {
-  return activeUploads.size > 0;
+function hasActiveUploads(sessionId: string): boolean {
+  return [...activeUploads.values()].includes(sessionId);
+}
+
+/** Uploading and failed chips of the sessions that are not on screen, by session. */
+const parkedUploads = new Map<string, UploadItem[]>();
+
+/** Keeps the unfinished chips for their session's return, and frees the bytes of all others. */
+function parkUnfinishedUploads(items: UploadItem[]): void {
+  for (const item of items) {
+    const sessionId = uploadBytes.get(item.id)?.sessionId;
+    if (!sessionId || !item.pending || item.status === "ready") continue;
+    parkedUploads.set(sessionId, [...(parkedUploads.get(sessionId) ?? []), item]);
+  }
+  const parked = new Set([...parkedUploads.values()].flat().map((u) => u.id));
+  for (const id of uploadBytes.keys()) {
+    if (!parked.has(id)) uploadBytes.delete(id);
+  }
+}
+
+/** The file is saved and in the draft list, which is what brings its chip back from now on. */
+export function dropParkedUpload(sessionId: string, id: string): void {
+  const left = (parkedUploads.get(sessionId) ?? []).filter((u) => u.id !== id);
+  if (left.length > 0) parkedUploads.set(sessionId, left);
+  else parkedUploads.delete(sessionId);
 }
 
 /**
@@ -190,17 +218,39 @@ let hydrateSeq = 0;
 
 const MAX_HYDRATE_REFETCHES = 3;
 
+/** Sessions whose hydration gave up because uploads were still running. */
+const hydrationsOwed = new Set<string>();
+
+export function rehydrateIfOwed(sessionId: string): void {
+  // Hydrating a session that is off screen would supersede the listing of the one that is on it.
+  if (useSessionStore.getState().sessionId !== sessionId) return;
+  if (hydrationsOwed.delete(sessionId)) void useFileStore.getState().hydrateUploads(sessionId);
+}
+
 export function noteUploadsChanged(sessionId: string): void {
   uploadsChangeSeq.set(sessionId, (uploadsChangeSeq.get(sessionId) ?? 0) + 1);
 }
 
-/**
- * For a session switch: the chips are gone, so their bytes and upload records could never be
- * used again.
- */
+/** For a full reset: no session is left to return to. */
 export function forgetPendingUploads(): void {
   uploadBytes.clear();
   activeUploads.clear();
+  parkedUploads.clear();
+  hydrationsOwed.clear();
+}
+
+const IMAGE_EXTS = /\.(png|jpe?g|gif|webp|svg)$/i;
+
+function savedUploadItem(sessionId: string, path: string): UploadItem {
+  const name = path.replace(/^\/uploads\//, "");
+  return {
+    id: `hydrated-${++uploadIdCounter}`,
+    name,
+    status: "ready",
+    path,
+    progress: 100,
+    previewUrl: IMAGE_EXTS.test(name) ? `/api/sessions/${sessionId}/files/${sessionFileUrlPath(path)}?raw=true` : undefined,
+  };
 }
 
 function errorMessageFromResponse(status: number, fallback: string, body: unknown): string {
@@ -216,7 +266,9 @@ export const useFileStore = create<FileState>((set, get) => ({
   setTree: (tree, persistTree) => set(persistTree ? { tree, persistTree } : { tree }),
 
   reset: () => {
-    forgetPendingUploads();
+    parkUnfinishedUploads(get().sessionUploads);
+    // A listing asked for before the switch must not judge the drafts restored after it.
+    hydrateSeq += 1;
     set(initialState);
   },
 
@@ -236,10 +288,21 @@ export const useFileStore = create<FileState>((set, get) => ({
     set((state) => ({ sessionUploads: state.sessionUploads.filter((u) => u.id !== id) }));
   },
 
-  updateSessionUpload: (id, patch) =>
-    set((state) => ({
-      sessionUploads: state.sessionUploads.map((u) => (u.id === id ? { ...u, ...patch } : u)),
-    })),
+  updateSessionUpload: (id, patch) => {
+    const apply = (items: UploadItem[]) => items.map((u) => (u.id === id ? { ...u, ...patch } : u));
+    for (const [sessionId, items] of parkedUploads) parkedUploads.set(sessionId, apply(items));
+    set((state) => ({ sessionUploads: apply(state.sessionUploads) }));
+  },
+
+  restoreUploads: (sessionId) => {
+    const unfinished = parkedUploads.get(sessionId) ?? [];
+    parkedUploads.delete(sessionId);
+    const shown = new Set(get().sessionUploads.map((u) => u.path));
+    const drafts = getSavedDraftUploads(sessionId)
+      .filter((path) => !shown.has(path))
+      .map((path) => ({ ...savedUploadItem(sessionId, path), pending: true, restored: true }));
+    if (drafts.length + unfinished.length > 0) get().addSessionUploads([...drafts, ...unfinished]);
+  },
 
   markUploadsSent: () => {
 
@@ -257,7 +320,7 @@ export const useFileStore = create<FileState>((set, get) => ({
     const changeAtStart = uploadsChangeSeq.get(sessionId) ?? 0;
     // docs/294-upload-hydration-races req 1: an upload still in flight has not bumped the
     // counter yet.
-    const mutatingAtStart = hasActiveUploads();
+    const mutatingAtStart = hasActiveUploads(sessionId);
     try {
       const res = await fetch(`/api/sessions/${sessionId}/files/uploads`);
       if (!res.ok) return;
@@ -272,14 +335,17 @@ export const useFileStore = create<FileState>((set, get) => ({
       if (
         (uploadsChangeSeq.get(sessionId) ?? 0) !== changeAtStart
         || mutatingAtStart
-        || hasActiveUploads()
+        || hasActiveUploads(sessionId)
       ) {
-        if (attempt < MAX_HYDRATE_REFETCHES) {
+        const uploadJustEnded = mutatingAtStart && !hasActiveUploads(sessionId);
+        if (attempt < MAX_HYDRATE_REFETCHES || uploadJustEnded) {
           void get().hydrateUploads(sessionId, attempt + 1);
+        } else if (hasActiveUploads(sessionId)) {
+          hydrationsOwed.add(sessionId);
         }
         return;
       }
-      const IMAGE_EXTS = /\.(png|jpe?g|gif|webp|svg)$/i;
+      hydrationsOwed.delete(sessionId);
       const deletedPaths = getDeletedUploads(sessionId);
 
       const serverPaths = new Set(data.files.map((f) => f.path));
@@ -300,34 +366,30 @@ export const useFileStore = create<FileState>((set, get) => ({
       }
       const draftSet = new Set(getSavedDraftUploads(sessionId));
       let draftChanged = false;
+      // A restored chip was saved before this listing, so a file it lacks is gone for good.
+      const goneDrafts = new Set(
+        get().sessionUploads.filter((u) => u.restored && u.path && !serverPaths.has(u.path)).map((u) => u.path),
+      );
       for (const p of [...draftSet]) {
-        if (sentPaths.has(p)) { draftSet.delete(p); draftChanged = true; }
+        if (sentPaths.has(p) || goneDrafts.has(p)) { draftSet.delete(p); draftChanged = true; }
       }
       if (draftChanged) saveDraftUploads(sessionId, [...draftSet]);
 
       set((state) => {
         // A pending upload may not be on disk yet, so keep it; the rest is rebuilt from the
-        // listing.
-        const pendingInMemory = state.sessionUploads.filter((u) => u.pending);
+        // listing. A restored chip is rebuilt too: its file can be sent or gone by now.
+        const pendingInMemory = state.sessionUploads.filter((u) => u.pending && !u.restored);
         const pendingPaths = new Set(
           pendingInMemory.map((u) => u.path).filter((p): p is string => Boolean(p)),
         );
         const hydrated = data.files
           .filter((f) => !deletedPaths.has(f.path) && !pendingPaths.has(f.path))
-          .map((f) => {
-
-            const isImage = IMAGE_EXTS.test(f.name);
-            return {
-              id: `hydrated-${++uploadIdCounter}`,
-              name: f.name,
-              status: "ready" as const,
-              size: f.size,
-              path: f.path,
-              progress: 100,
-              pending: draftSet.has(f.path),
-              previewUrl: isImage ? `/api/sessions/${sessionId}/files/${sessionFileUrlPath(f.path)}?raw=true` : undefined,
-            };
-          });
+          .map((f) => ({
+            ...savedUploadItem(sessionId, f.path),
+            name: f.name,
+            size: f.size,
+            pending: draftSet.has(f.path),
+          }));
         return { sessionUploads: [...pendingInMemory, ...hydrated] };
       });
     } catch {

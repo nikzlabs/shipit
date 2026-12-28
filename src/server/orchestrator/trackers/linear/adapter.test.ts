@@ -211,6 +211,12 @@ describe("LinearTracker", () => {
     expect(message).not.toMatch(/Re-connect Linear/);
   });
 
+  it("does not repeat Linear's one-hour Retry-After, because the limit refills all the time", async () => {
+    const fetchImpl = vi.fn(async () => new Response("{}", { status: 429, headers: { "Retry-After": "3600" } }));
+    const tracker = new LinearTracker({ token: "t", teamKey: "SHI", fetchImpl });
+    await expect(tracker.listIssues()).rejects.toThrow(/wait 2 minutes and retry/);
+  });
+
   it("surfaces GraphQL errors", async () => {
     const fetchImpl = vi.fn(async () => jsonResponse({ errors: [{ message: "boom" }] }));
     const tracker = new LinearTracker({ token: "t", teamKey: "SHI", fetchImpl });

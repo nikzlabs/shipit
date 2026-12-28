@@ -34,6 +34,9 @@ share is that nothing tells the user: an attachment is simply not there any more
 
 7. Leaving a session does not delete an attachment. An upload that lands after
    the user has switched away is kept, and is still there on return.
+8. On return to a session, its unsent uploads are visible at once: the ready
+   ones, the ones still uploading, and the failed ones. Send never silently goes
+   out without them. A removed or already sent attachment does not come back.
 
 ## Non-requirements
 
@@ -61,6 +64,10 @@ coherent: an attachment cannot both stay in the composer and be sent.
 - None.
 
 ## Resolved questions
+
+- **2026-12-28 — A user attached a file, switched sessions and back, and the
+  message went out without it** (nikzlabs/shipit#3688). The report states the
+  expected behaviour, which is req 8.
 
 - **2026-09-07 — What should happen to an upload listing that comes back out of
   date?** Answer: **drop it and fetch a fresh one**, so the panel ends up correct

@@ -2797,6 +2797,17 @@ describe("shipit issue", () => {
     expect(out.stdout).toContain("second note");
   });
 
+  it("view --comments makes one call when the view already carries the thread", async () => {
+    const { run } = makeRunner();
+    const out = await run(["issue", "view", "octocat/hello#42", "--comments"], {
+      "GET /agent-ops/issue/view": { status: 200, body: { ...issuePayload, comments: [{ id: "1", body: "in the view" }] } },
+    });
+    expect(out.exitCode).toBe(0);
+    expect(out.stdout).toContain("in the view");
+    expect(out.calls.find((c) => c.path.startsWith("/agent-ops/issue/view"))?.path).toContain("comments=true");
+    expect(out.calls.some((c) => c.path.startsWith("/agent-ops/issue/comments"))).toBe(false);
+  });
+
   it("view --comments renders (none) for an empty thread", async () => {
     const { run } = makeRunner();
     const out = await run(["issue", "view", "octocat/hello#42", "--comments"], {

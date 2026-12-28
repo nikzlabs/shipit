@@ -190,6 +190,32 @@ describe("file-store upload tombstones", () => {
       expect(uploads[0].pending).toBe(false);
     });
 
+    it("forgets a restored attachment whose file is gone", async () => {
+      saveDraftUploads(SESSION_ID, ["/uploads/gone.png"]);
+      useFileStore.getState().restoreUploads(SESSION_ID);
+      expect(useFileStore.getState().sessionUploads).toHaveLength(1);
+      stubUploadsFetch([]);
+
+      await useFileStore.getState().hydrateUploads(SESSION_ID);
+
+      expect(useFileStore.getState().sessionUploads).toEqual([]);
+      expect(getSavedDraftUploads(SESSION_ID)).toEqual([]);
+    });
+
+    it("ignores a listing from before a switch away and back", async () => {
+      let answer: ((r: Response) => void) | undefined;
+      globalThis.fetch = vi.fn(() => new Promise<Response>((r) => { answer = r; })) as unknown as typeof fetch;
+      const old = useFileStore.getState().hydrateUploads(SESSION_ID);
+      useFileStore.getState().reset();
+      saveDraftUploads(SESSION_ID, ["/uploads/other-tab.png"]);
+      useFileStore.getState().restoreUploads(SESSION_ID);
+      answer?.(new Response(JSON.stringify({ files: [] })));
+      await old;
+
+      expect(getSavedDraftUploads(SESSION_ID)).toEqual(["/uploads/other-tab.png"]);
+      expect(useFileStore.getState().sessionUploads).toHaveLength(1);
+    });
+
     it("does not erase a draft path another tab saved while this listing was in flight", async () => {
 
       saveDraftUploads(SESSION_ID, ["/uploads/theirs.png"]);

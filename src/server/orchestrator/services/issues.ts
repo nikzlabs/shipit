@@ -8,6 +8,7 @@ import type {
   TrackerId,
   TrackerInfo,
   TrackerIssue,
+  TrackerComment,
   IssueLabel,
   IssueWriteUndo,
   IssueWriteVerb,
@@ -44,6 +45,7 @@ import {
   fromTracker,
   hasLinkRequests,
   planLinkChanges,
+  presentLinks,
   readLinks,
   undoLinkChanges,
   type LinkRequests,
@@ -206,14 +208,15 @@ function resolveConfiguredTrackerIn(registry: TrackerRegistry, trackerId: string
   return tracker;
 }
 
+/** `comments` is in the answer only when the tracker sends them with the issue; otherwise read them on their own. */
 export async function getIssueForTracker(
   credentialStore: CredentialStore,
   trackerId: string,
   id: string,
   fetchImpl?: FetchImpl,
   github?: GitHubTrackerContext,
-  opts: { withLinks?: boolean } = {},
-): Promise<{ tracker: TrackerInfo; issue: TrackerIssue }> {
+  opts: { withLinks?: boolean; comments?: boolean } = {},
+): Promise<{ tracker: TrackerInfo; issue: TrackerIssue; comments?: TrackerComment[] }> {
   if (!id.trim()) {
     throw new ServiceError(400, "An issue id is required");
   }
@@ -221,6 +224,18 @@ export async function getIssueForTracker(
   const tracker = trackerOr404(registry, trackerId);
   if (!tracker.isConfigured()) {
     throw new ServiceError(400, `${tracker.label} is not configured`);
+  }
+  if (opts.withLinks && tracker.viewIssue) {
+    const view = await fromTracker(() => tracker.viewIssue!(id, { comments: opts.comments ?? false }));
+    if (!view) throw new ServiceError(404, `Issue not found: ${id}`);
+    const links = view.linksError !== undefined
+      ? { relationsError: view.linksError }
+      : presentLinks(registry, tracker, view.relations, view.links);
+    return {
+      tracker: tracker.info(),
+      issue: { ...view.issue, ...links },
+      ...(view.comments ? { comments: view.comments } : {}),
+    };
   }
   let issue = await loadIssueOr404(tracker, id);
   if (opts.withLinks) issue = { ...issue, ...(await readLinks(registry, tracker, id)) };

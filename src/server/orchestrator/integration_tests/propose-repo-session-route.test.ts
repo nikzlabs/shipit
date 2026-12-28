@@ -169,6 +169,17 @@ describe("Integration: propose-repo-session route", () => {
       (res.json() as { cardId: string }).cardId,
     );
     expect(card).toMatchObject({ readOnly: true });
+    expect(res.json()).toMatchObject({ readOnly: true });
+  });
+
+  it("refuses ShipIt's own repository without write access, and names the bug report", async () => {
+    writeAccess = { canWrite: false, reachable: true };
+    const res = await propose({ ...validProposal, repo: "NikZLabs/ShipIt" });
+    expect(res.statusCode).toBe(403);
+    expect((res.json() as { error: string }).error).toContain("report_shipit_bug");
+
+    writeAccess = { canWrite: true, reachable: true };
+    expect((await propose({ ...validProposal, repo: "nikzlabs/shipit" })).statusCode).toBe(200);
   });
 
   it("builds the clone URL from the repository identity, never from the text given", async () => {

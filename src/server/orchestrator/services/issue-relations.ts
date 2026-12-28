@@ -355,16 +355,25 @@ export async function readLinks(
       tracker.listRelations(source),
       tracker.links?.list(issueId),
     ]);
-    const kind = tracker.info().kind;
-    return {
-      relations: relations.flatMap((r) =>
-        isWritable(r.type) ? [present(registry.destinations(), kind, r, r.type)] : [],
-      ),
-      ...(links ? { links: links.map(({ url, title }) => ({ url, title })) } : {}),
-    };
+    return presentLinks(registry, tracker, relations, links);
   } catch (err) {
     return { relationsError: getErrorMessage(err) };
   }
+}
+
+export function presentLinks(
+  registry: TrackerRegistry,
+  tracker: Tracker,
+  relations: TrackerRelation[],
+  links: TrackerLink[] | undefined,
+): { relations: IssueRelation[]; links?: IssueWebLink[] } {
+  const kind = tracker.info().kind;
+  return {
+    relations: relations.flatMap((r) =>
+      isWritable(r.type) ? [present(registry.destinations(), kind, r, r.type)] : [],
+    ),
+    ...(links ? { links: links.map(({ url, title }) => ({ url, title })) } : {}),
+  };
 }
 
 function present(

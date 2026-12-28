@@ -51,4 +51,6 @@ export interface UploadItem {
   dataUrl?: string;
   mimeType?: string;
   pending?: boolean;
+  /** Shown from the saved draft; the next upload listing confirms or drops it. */
+  restored?: boolean;
 }

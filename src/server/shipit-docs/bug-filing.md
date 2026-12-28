@@ -9,12 +9,19 @@ normal work: fix it directly, don't file it upstream.
 
 Offer it when the user describes a problem with ShipIt and wants it reported —
 e.g. "the preview won't reload", "ShipIt keeps killing my container", "this
-button is broken, file it". You compile the report; the user confirms it.
+button is broken, file it". Offer it also when **you** find a fault or a limit of
+ShipIt while you work, without waiting to be asked. You compile the report; the
+user confirms it.
 
-When the work belongs in another repository the user can reach — ShipIt's own
-included — propose a session there with `propose_repo_session`
-([sessions.md](sessions.md)), not a bug report, unless the user asked for a
-report.
+**A session in ShipIt's own repository is the exception.** Propose one with
+`propose_repo_session` ([sessions.md](sessions.md)) only when the user works on
+ShipIt — they said so, or asked for the change to be made there — and has write
+access to its repository. The repository is public, so every user can *see* it; that
+is not write access. Without write access the tool refuses the proposal and posts no
+card: use `report_shipit_bug`. When you cannot tell, offer the report.
+
+Work that belongs in any **other** repository is a `propose_repo_session` card,
+not a bug report.
 
 ## The contract
 
