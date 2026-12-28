@@ -17,7 +17,7 @@ repeatedly had to open ShipIt for it, not before.
 
 | | Owns |
 |---|---|
-| **The app** | Issues, requirements and decisions as the user sees them; the chats as the user reads them |
+| **The app** | Issues, decisions and other planning data; the chats as the user reads them |
 | **ShipIt** | Sessions, code, containers, previews, pull requests, merging |
 | **The harness** | All judgment. A coordinator is an ordinary ShipIt session whose instructions make it one (req 9) |
 
@@ -61,39 +61,75 @@ page in that browser, embedded previews included. Without this rule such a page 
 
 ## 3. Decisions
 
-**The app shows the questions that agents already ask.** When an agent needs the user, it asks with a question card:
-the question, its context and the options. ShipIt marks the session as waiting (`awaitingAnswer` in the session list)
-and keeps the question in the chat's record. The app collects these questions from all the sessions it follows into
-one list. The user picks an option or types, and presses Send. The app sends that to the session as the user's
-answer, and the discussion goes on in the chat.
+### What the two reference apps show
 
-So decisions need no store of their own, and no way for an agent to reach the app.
+The user made two planning apps for earlier projects: an older one that keeps its items as files in the repository, and a
+newer one that shows items from Linear. Both were read and run on 2026-12-28. They agree on this:
 
-- **Double sends.** The app's server handles one answer per question at a time, and reads the record and the
-  session's queue of waiting messages again before it sends. The answer carries the question's id, as on ShipIt's page (`src/client/utils/question-answers.ts`), so the record
-  shows that it arrived. ShipIt itself does not refuse a repeat.
-- **An answer in the record is not proof that the agent acted on it.** The agent's turn can still fail to start. The app
-  keeps the decision visible until that turn has ended, and shows a failure on it.
-- **When the user writes something else,** ShipIt stops waiting, but the question has no answer in the record. The app
-  keeps showing it until the user answers or dismisses it. Once the session asks something newer, the old question can
-  no longer be answered, as in ShipIt.
-- **Limit: a session waits on one question card at a time,** which can hold several questions. While it waits, ShipIt also
-  holds back automatic work in that session, except the short turn that tells it about messages from other sessions. A coordinator that must keep working should leave a question to the
-  session it came from. If that is too tight in use, decisions need a store of their own.
+- **A decision is a record of its own, not a question in a chat.** It holds the facts, options with what each costs, a
+  recommendation where a choice is asked, and links to the work it holds up. The older one tells agents not to ask with
+  a question card.
+- **Many are open at once, and the user answers several in one go,** later, with a last look before sending.
+- **A decision does not have to stop the work.** For a choice that is easy to change, the agent builds its
+  recommendation, says so on the decision, and goes on. A different answer later becomes new work. Choices that are
+  hard to undo wait for the user, in different ways in the two apps.
+- **What waits for the user comes first on the screen.** Beside it stands the whole project: what is being built, what
+  comes after what, and what is done.
+- **Unsent answers are kept.** The newer one also holds an answer back when the question has changed since, and has a
+  way to put a decision off.
+- **Free text matters as much as the options.**
+- **Every decision has a link** that agents put in the chat, and that opens exactly there.
 
-## 4. Issues and planning data
+ShipIt's question cards cannot do this: a session waits on one card at a time and holds back its automatic work meanwhile.
+
+### How it works here
+
+An agent adds a decision with one of the app's tools (§4). The app accepts it only from a coordinator or a session under
+one (req 14). The user starts coordinators in the app or marks a session as one, and the app keeps that list; ShipIt's
+session list says which sessions were started under them. It refuses one that asks for a choice without a recommendation.
+
+1. **The user answers a version.** When the question or its options change before Send, the app holds the answer back
+   until the user has looked again. The message to the agent marks the user's own words apart from the quoted text of the question.
+2. **Send stores the answers first,** in the app's database. Only the user's page can write an answer, an approval or
+   "Build it". An agent's tools cannot.
+3. **Then the app sends one message to each session that asked,** as the user's message, with the session's permission
+   mode. The discussion goes on there.
+4. **The agent takes the answer before it acts on it.** Only one turn can take a version of an answer, so a message that
+   arrives twice leads to work once. When it is done, the agent marks the decision as handled. An answer that nobody took,
+   or that was taken and not finished when the session stopped working, is shown under "Needs repair" with a button to send it again. The new message says that work may have begun, so the agent looks at what exists first.
+5. **When the session is archived,** ShipIt accepts no message for it. The app says so and lets the user choose: bring the
+   session back, or give the answer to another one. It never redirects an answer by itself.
+
+A question card that an agent still uses is shown and answered in its chat, over the session's WebSocket (§2). Any message
+from the user ends the wait of such a card, so when one is open in that session, the app shows it before it sends an answer to
+something else.
+
+**Answering a question is not the word to build.** The two are separate acts in the app, as in the older reference app.
+
+### What becomes simpler than in the reference apps
+
+The newer app only reads Linear, so agents follow a long set of written rules: marks at the start of comments, comments
+that claim an item, and copying the user's answers. With its own database the app does these itself. Taking an item is one
+step that only one session can win. The rules that remain are short and come with the tools, so a new repository needs only
+a few lines that say to use them (req 5).
+
+What the newer app's design says against an own database holds here too: it needs its own backups. The app
+writes a daily copy that can be read without the app. Where that copy is kept is decided when the app is set up.
+
+## 4. The planning data, and how agents reach it
+
+Decisions and issues are kinds of the same record: a title, a text, a state, links to other records, a history, and the
+sessions that work on it. Another kind, such as a requirement, can be added without a new store.
 
 The data is in the app's own database, on the user's private network (req 4). Agents must read and write it too, and **a
 session cannot reach private networks or the tailnet** (`docker/egress-sidecar/init-firewall.sh`). So ShipIt has to
 pass the calls on.
 
-| Way | Covers | Cost in ShipIt |
-|---|---|---|
-| **A. ShipIt passes tool calls on to one registered app** (proposed) | Issues now, any other planning data later, without another change in ShipIt | A relay and one setting |
-| **B. The app becomes a third kind of issue tracker, beside GitHub and Linear** | Issues only; keeps `shipit issue` and the Issues panel working | Code in every place that knows the tracker kinds, about a dozen files, and again for each new kind of data |
-| **C. The app connects to ShipIt and waits there for calls** | The same as A | The relay of A, plus a lasting connection to manage. ShipIt never has to call a private address |
+Proposed: **a relay.** ShipIt passes tool calls on to one registered app. It covers every kind of planning data with one
+change in ShipIt. The alternative, making the app a third issue tracker beside GitHub and Linear, would keep `shipit issue`
+and the Issues panel working, but covers issues only, and each further kind of data needs new code in ShipIt again.
 
-### The relay (A)
+### The relay
 
 The app offers its tools as an MCP server, the common way to give tools to an agent. ShipIt gives every session a small
 stand-in for it. A call goes from the stand-in to ShipIt, and ShipIt calls the app. Two parts exist to build on: the
@@ -113,7 +149,9 @@ What each boundary must stop:
 - **Not stopped: a session that was led astray can read and change the planning data of every project.** The first version
   accepts this. Because ShipIt names the session and repository on each call, the app can limit it later. The app keeps the history of each item, so a change can be seen and undone.
 
-The relay is a feature of ShipIt with its own design and pull request.
+The relay is a feature of ShipIt with its own design and pull request. While it is being built, the app's tools can be tried
+in the app's own repository: ShipIt already gives a project's sessions the tools of one of its own services (`mcp` in
+`shipit.yaml`).
 
 ### What moves with the issues
 
@@ -124,10 +162,11 @@ only. The app takes over what matters:
 - It closes the issue when the pull request that finishes it merges. The agent names that pull request on the issue, so an
   intermediate one closes nothing. ShipIt's events can be missed while the app is down, so the app also asks for the state
   of the pull requests it waits for when it starts.
-- When the user comments on an issue, it sends the comment to the session that works on it.
+- When the user comments on a record, it sends the comment to the session that works on it.
 
-Requirements stay as files in each repository in the first version, and the app does not show them. Moving them is a
-later decision, because agents read them next to the code.
+Whether requirements are in the app from the start is an open question. Proposed: yes. The first project is new, so there are
+no files to move, and the user named rebuilding "requirements management" for each repository as one of the two problems.
+The first version would hold their text, the user's approval and the work that serves them, not yet the evidence of how far each is met.
 
 ## 5. Previews
 
@@ -163,11 +202,16 @@ records.
 |---|---|
 | 1. One page that embeds one preview, for the untested points in §5 | Nothing new |
 | 2. One chat, read and write | Nothing new |
-| 3. Decisions from all sessions under coordinators | Nothing new |
-| 4. Issues that the user edits | Nothing new |
-| 5. Issues that agents read and write | The relay (§4) |
+| 3. Decisions and issues: agents add them, the user answers and edits | The relay (§4), for every repository except the app's own |
+| 4. The project at a glance: what waits for the user, what is being built and by which session, what comes after what, what is done | Nothing new |
 
-Each step can be used on its own. The relay can be built beside steps 1–4.
+The relay is needed for step 3, so it is built beside steps 1 and 2. The first real use is one new project. Existing issues in
+GitHub and Linear stay where they are.
+
+**When agents may build** is an open question, because the reference apps differ. In the older one, a new item is built only
+after the user switches on "Build it" or asks for that change in a message; fixes and follow-ups start by themselves. In the newer one, what the user asked for
+is agreed work; an agent's own proposals and choices that are hard to undo need a yes. Proposed: the rule of the older one, because it is the
+user's latest word on it (2026-12-27). It costs time when the user is away and nothing is marked.
 
 **Passing on what the user said (reqs 12, 13)** uses what sessions have today, driven by their instructions: a separate
 chat reports to its coordinator what reaches beyond its own work (`shipit session report`), and the coordinator messages
@@ -181,7 +225,7 @@ Not in the first version:
 - **Coordinators across repositories (req 10).** ShipIt lets a session start and message its own child sessions only in
   its own repository. Showing other sessions under a coordinator in the app would change what the user sees, not what
   the coordinator can reach.
-- **Requirements in the app (part of reqs 1 and 5), and merging.** The user still opens ShipIt to merge, so req 2 is not fully met.
+- **Merging.** The user still opens ShipIt to merge, so req 2 is not fully met.
 
 ## 7. Where the code lives
 

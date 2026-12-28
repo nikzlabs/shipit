@@ -26,7 +26,8 @@ which puts coordinators inside ShipIt. The user keeps both on purpose; neither r
 
 ## Open questions
 
-- What happens to the issues that are in GitHub and Linear today: do they move into the app, or do they stay and only new ones start there?
+- Are requirements part of the first version, or do they stay as files in the repository at first?
+- When may agents start to build: only after the user marks an item "Build it", or at once for what the user asked for? The user's two earlier planning apps have different rules.
 
 ## Resolved questions
 
@@ -41,3 +42,5 @@ which puts coordinators inside ShipIt. The user keeps both on purpose; neither r
 - 2026-12-28 — **Where does the code live?** "Its own repository".
 - 2026-12-28 — **What does the first version contain?** Chats, decisions, previews and issues: "The same plus issues", chosen over leaving issues out (recommended).
 - 2026-12-28 — **Do coordinators behave as described for the other design?** "Yes, the same", with the part that spans repositories after the first version. Reqs 10–14 repeat `docs/280-fleet-coordination reqs 9, 39–42` for this app.
+- 2026-12-28 — **What happens to the issues that are in GitHub and Linear today?** Not decided, and not needed for the first version, which is used in a new project: "well I'll probably first try the new system in a new project".
+- 2026-12-28 — **What should the app be modelled on?** The user named two planning apps that they made for earlier projects as the reference, an older and a newer one. What they have in common is in [plan.md](./plan.md) §3.
