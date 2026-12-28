@@ -1,15 +1,7 @@
 /** Metadata only; fetch bytes from /api/sessions/:id/present/:presentId/content. */
-export interface WsPresentContentMessage {
+export interface WsPresentContentMessage extends PresentStateEntry {
   type: "present_content";
   sessionId: string;
-  /** Derived from the path; re-presenting updates the same entry. */
-  presentId: string;
-  mimeType: string;
-  title?: string;
-  filePath: string;
-  createdAt: string;
-  /** The transcript card is persisted separately. */
-  inline?: boolean;
 }
 
 export interface WsPresentClearedMessage {
@@ -20,11 +12,13 @@ export interface WsPresentClearedMessage {
 }
 
 export interface PresentStateEntry {
+  /** Derived from the path; re-presenting updates the same entry. */
   presentId: string;
   mimeType: string;
   title?: string;
   filePath: string;
   createdAt: string;
+  /** The transcript card is persisted separately. */
   inline?: boolean;
 }
 

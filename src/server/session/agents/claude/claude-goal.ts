@@ -9,6 +9,7 @@ import { CLAUDE_CODE_MODE_INLINE_SETTINGS } from "../../../shared/claude-code-mo
 import { killProcessTree } from "../../../shared/kill-child.js";
 import { stripAnsi } from "../../../shared/strip-ansi.js";
 import type { ClaudeEvent } from "../../../shared/types.js";
+import { frameUserMessage } from "./process.js";
 import { closesTaskNoticeWithoutTurn } from "./task-notice.js";
 
 /** The CLI prints its goal answers through this wrapper; the model cannot produce one. */
@@ -192,10 +193,7 @@ export async function runClaudeGoalControl(
         finish(() => { reject(new Error("Claude Code did not answer the goal command in time")); });
       }, opts.timeoutMs ?? GOAL_CONTROL_TIMEOUT_MS);
 
-      proc.stdin?.write(`${JSON.stringify({
-        type: "user",
-        message: { role: "user", content: [{ type: "text", text }] },
-      })}\n`);
+      proc.stdin?.write(frameUserMessage(text));
       proc.stdin?.end();
     });
   } finally {

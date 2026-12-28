@@ -84,10 +84,6 @@ export function distArch(arch: string = process.arch): string | null {
   }
 }
 
-function tarballName(version: NodeVersion, arch: string): string {
-  return `node-v${formatVersion(version)}-linux-${arch}.tar.gz`;
-}
-
 export function installDirName(version: NodeVersion, arch: string): string {
   return `node-v${formatVersion(version)}-linux-${arch}`;
 }
@@ -275,7 +271,7 @@ async function installVersion(version: NodeVersion, cacheDir: string): Promise<s
   if (fs.existsSync(path.join(finalDir, "bin", "node"))) return finalDir;
 
   await fsp.mkdir(cacheDir, { recursive: true });
-  const fileName = tarballName(version, arch);
+  const fileName = `${dirName}.tar.gz`;
   const scratch = await fsp.mkdtemp(path.join(cacheDir, ".provision-"));
   const tarPath = path.join(scratch, fileName);
 
@@ -394,17 +390,7 @@ async function resolveAndActivate(opts: ProvisionOptions): Promise<NodeRuntimeSt
   const deps: ProvisionDeps = { ...DEFAULT_DEPS, ...opts.deps };
   const imageVersionRaw = deps.currentVersion();
   const imageVersion = imageVersionRaw.replace(/^v/, "");
-  const base: NodeRuntimeStatus = {
-    state: "no-pin",
-    pinSource: null,
-    pinRaw: null,
-    resolvedVersion: null,
-    activeVersion: imageVersion,
-    imageVersion,
-    reason: null,
-    mismatch: false,
-    composeNodeConflicts: [],
-  };
+  const base: NodeRuntimeStatus = { ...unstartedStatus(), activeVersion: imageVersion, imageVersion };
 
   // Clear the previous container's handoff even when the new pin cannot be activated.
   writePathHandoff(opts.stateDir, null);
@@ -562,18 +548,7 @@ export function startNodeRuntimeProvisioning(opts: ProvisionOptions): void {
     try {
       status = await provisionNodeRuntime(opts);
     } catch (err: unknown) {
-      const v = process.version.replace(/^v/, "");
-      status = {
-        state: "failed",
-        pinSource: null,
-        pinRaw: null,
-        resolvedVersion: null,
-        activeVersion: v,
-        imageVersion: v,
-        reason: getErrorMessage(err),
-        mismatch: true,
-        composeNodeConflicts: [],
-      };
+      status = { ...unstartedStatus(), state: "failed", reason: getErrorMessage(err), mismatch: true };
     }
     current = status;
     return status;

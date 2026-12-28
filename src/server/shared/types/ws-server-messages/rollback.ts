@@ -1,4 +1,5 @@
 import type { WsChatHistoryMessage } from "../domain-types.js";
+import type { RewindAtGapAction } from "../ws-client-messages.js";
 
 export interface WsCommitLinked {
   type: "commit_linked";
@@ -38,21 +39,21 @@ export type WsRewindComplete =
 export interface WsRewindSnapshotAvailable {
   type: "rewind_snapshot_available";
   sessionId: string;
-  action: "chat" | "code" | "both" | "fork";
+  action: RewindAtGapAction;
   expiresAt: number;
 }
 
 export interface WsRewindRestored {
   type: "rewind_restored";
   sessionId: string;
-  action: "chat" | "code" | "both" | "fork";
+  action: RewindAtGapAction;
   archivedSessionId?: string;
 }
 
 export interface WsRewindPreview {
   type: "rewind_preview";
   gapPosition: number;
-  action: "chat" | "code" | "both" | "fork";
+  action: RewindAtGapAction;
   discardedTurnGroupCount?: number;
   keptTurnGroupCount?: number;
   fileCount?: number;

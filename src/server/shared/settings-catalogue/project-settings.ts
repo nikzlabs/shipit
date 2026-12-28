@@ -144,6 +144,8 @@ export const PROJECT_SETTINGS = {
     propose: { kind: "no", reason: "secret" },
   }),
 
+  // The three preview permissions are browser-only like agent merging: the code in the preview
+  // may ask, and only the user can grant them (docs/351-preview-browser-permissions req 2).
   "project.previewCamera": defineSetting({
     key: "project.previewCamera",
     tab: "project-preview",
@@ -156,8 +158,6 @@ export const PROJECT_SETTINGS = {
       "An app from this repository can use the camera in the preview pane, in every session. Your browser "
       + "may not ask you again. Changing this reloads this repository's open previews.",
     type: bool({ default: false }),
-    // Browser-only like agent merging: the code in the preview may ask, and only
-    // the user can grant it (docs/351-preview-browser-permissions req 2).
     store: { kind: "bespoke", ownedBy: "the repositories store (PATCH /api/repos/:url `allowPreviewCamera`)" },
     emits: plain(),
     propose: { kind: "yes" },
@@ -176,8 +176,6 @@ export const PROJECT_SETTINGS = {
       + "you have used voice input in ShipIt, your browser may not ask you again. Changing this reloads "
       + "this repository's open previews.",
     type: bool({ default: false }),
-    // Browser-only like agent merging: the code in the preview may ask, and only
-    // the user can grant it (docs/351-preview-browser-permissions req 2).
     store: { kind: "bespoke", ownedBy: "the repositories store (PATCH /api/repos/:url `allowPreviewMicrophone`)" },
     emits: plain(),
     propose: { kind: "yes" },
@@ -196,8 +194,6 @@ export const PROJECT_SETTINGS = {
       + "Your browser lets you pick what is shared each time. Changing this reloads this repository's "
       + "open previews.",
     type: bool({ default: false }),
-    // Browser-only like agent merging: the code in the preview may ask, and only
-    // the user can grant it (docs/351-preview-browser-permissions req 2).
     store: { kind: "bespoke", ownedBy: "the repositories store (PATCH /api/repos/:url `allowPreviewScreenCapture`)" },
     emits: plain(),
     propose: { kind: "yes" },

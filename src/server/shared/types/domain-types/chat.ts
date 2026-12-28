@@ -363,41 +363,38 @@ export interface SessionMessageProposalCard {
 /** The card states the proposing agent is told about on its next turn. */
 export type SessionMessageProposalOutcomeState = "delivered" | "failed" | "declined";
 
+export interface WsChatToolUse {
+  type: "tool_use";
+  id: string;
+  name: string;
+  input: Record<string, unknown>;
+  /** ISO time the orchestrator first saw the call; absent on older rows. */
+  startedAt?: string;
+}
+
+export interface WsChatToolResult {
+  toolUseId: string;
+  content: string;
+  isError?: boolean;
+}
+
 export type WsSubagentEvent =
   | {
       kind: "assistant";
       parentToolUseId: string;
       text: string;
-      toolUse: {
-        type: "tool_use";
-        id: string;
-        name: string;
-        input: Record<string, unknown>;
-        /** ISO time the orchestrator first saw the call; absent on older rows. */
-        startedAt?: string;
-      }[];
+      toolUse: WsChatToolUse[];
     }
   | {
       kind: "tool_result";
       parentToolUseId: string;
-      toolResults: {
-        toolUseId: string;
-        content: string;
-        isError?: boolean;
-      }[];
+      toolResults: WsChatToolResult[];
     };
 
 export interface WsChatHistoryMessage {
   role: "user" | "assistant";
   text: string;
-  toolUse?: {
-    type: "tool_use";
-    id: string;
-    name: string;
-    input: Record<string, unknown>;
-    /** ISO time the orchestrator first saw the call; absent on older rows. */
-    startedAt?: string;
-  }[];
+  toolUse?: WsChatToolUse[];
   images?: {
     /** Stored base64 is replaced by src on the serve path. */
     data?: string;
@@ -411,11 +408,7 @@ export interface WsChatHistoryMessage {
     endLine?: number;
   }[];
   isError?: boolean;
-  toolResults?: {
-    toolUseId: string;
-    content: string;
-    isError?: boolean;
-  }[];
+  toolResults?: WsChatToolResult[];
   inProgress?: boolean;
   commitHash?: string;
   parentCommitHash?: string;

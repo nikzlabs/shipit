@@ -1014,22 +1014,21 @@ async function handleWorkflowView(args: string[], deps: RunDeps): Promise<void> 
   success(deps.io, lines.join("\n"));
 }
 
-const RUN_HANDLERS: Record<string, (args: string[], deps: RunDeps) => Promise<void>> = {
+type Handler = (args: string[], deps: RunDeps) => Promise<void>;
+
+const RUN_HANDLERS: Record<string, Handler> = {
   list: handleRunList,
   view: handleRunView,
   rerun: handleRunRerun,
 };
 
-const WORKFLOW_HANDLERS: Record<string, (args: string[], deps: RunDeps) => Promise<void>> = {
+const WORKFLOW_HANDLERS: Record<string, Handler> = {
   list: handleWorkflowList,
   view: handleWorkflowView,
 };
 
 
-const PR_HANDLERS: Record<
-  string,
-  (args: string[], deps: RunDeps) => Promise<void>
-> = {
+const PR_HANDLERS: Record<string, Handler> = {
   create: handlePrCreate,
   edit: handlePrEdit,
   view: handlePrView,
@@ -1042,10 +1041,7 @@ const PR_HANDLERS: Record<
   merge: handlePrMerge,
 };
 
-const COMMAND_GROUPS: Record<
-  string,
-  Record<string, (args: string[], deps: RunDeps) => Promise<void>>
-> = {
+const COMMAND_GROUPS: Record<string, Record<string, Handler>> = {
   pr: PR_HANDLERS,
   run: RUN_HANDLERS,
   workflow: WORKFLOW_HANDLERS,

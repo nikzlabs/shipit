@@ -14,6 +14,10 @@ export function charLength(s: string): number {
   return /[\uD800-\uDBFF]/.test(s) ? Array.from(s).length : s.length;
 }
 
+export function trimmedString(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
 interface RawAction {
   id?: unknown;
   label?: unknown;

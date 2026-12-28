@@ -5,6 +5,7 @@ import type { ScheduleTiming, SessionCapabilities, SessionStartTarget } from "./
 const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 const pad = (n: number) => String(n).padStart(2, "0");
+const clock = (time: { hour: number; minute: number }) => `${pad(time.hour)}:${pad(time.minute)}`;
 
 /** "Every day at 09:00"; the time is the schedule's wall-clock time. */
 export function describeTiming(timing: ScheduleTiming): string {
@@ -12,13 +13,13 @@ export function describeTiming(timing: ScheduleTiming): string {
     case "hourly":
       return `Every hour at :${pad(timing.minute)}`;
     case "daily":
-      return `Every day at ${pad(timing.hour)}:${pad(timing.minute)}`;
+      return `Every day at ${clock(timing)}`;
     case "weekdays":
-      return `Weekdays at ${pad(timing.hour)}:${pad(timing.minute)}`;
+      return `Weekdays at ${clock(timing)}`;
     case "weekly":
-      return `Every ${WEEKDAY_NAMES[timing.weekday] ?? `day ${timing.weekday}`} at ${pad(timing.hour)}:${pad(timing.minute)}`;
+      return `Every ${WEEKDAY_NAMES[timing.weekday] ?? `day ${timing.weekday}`} at ${clock(timing)}`;
     case "once":
-      return `Once, on ${timing.date} at ${pad(timing.hour)}:${pad(timing.minute)}`;
+      return `Once, on ${timing.date} at ${clock(timing)}`;
     case "cron":
       return `Cron ${timing.expression.trim()}`;
   }
@@ -31,11 +32,11 @@ export function formatWhen(timing: ScheduleTiming): string {
       return `hourly :${pad(timing.minute)}`;
     case "daily":
     case "weekdays":
-      return `${timing.kind} ${pad(timing.hour)}:${pad(timing.minute)}`;
+      return `${timing.kind} ${clock(timing)}`;
     case "weekly":
-      return `weekly ${(WEEKDAY_NAMES[timing.weekday] ?? String(timing.weekday)).toLowerCase()} ${pad(timing.hour)}:${pad(timing.minute)}`;
+      return `weekly ${(WEEKDAY_NAMES[timing.weekday] ?? String(timing.weekday)).toLowerCase()} ${clock(timing)}`;
     case "once":
-      return `once ${timing.date} ${pad(timing.hour)}:${pad(timing.minute)}`;
+      return `once ${timing.date} ${clock(timing)}`;
     case "cron":
       return `{ cron: ${JSON.stringify(timing.expression.trim())} }`;
   }

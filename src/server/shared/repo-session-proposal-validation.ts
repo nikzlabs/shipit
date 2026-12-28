@@ -5,6 +5,8 @@
  * lengths are checked here.
  */
 
+import { charLength, trimmedString } from "./propose-actions-validation.js";
+
 export const MAX_REPO_LEN = 200;
 export const MAX_SESSION_TITLE_LEN = 60;
 export const MAX_PROMPT_LEN = 4000;
@@ -15,24 +17,12 @@ export interface ValidatedRepoSessionProposal {
   prompt: string;
 }
 
-// JSON Schema maxLength counts code points, not UTF-16 units.
-function charLength(s: string): number {
-  return /[\uD800-\uDBFF]/.test(s) ? Array.from(s).length : s.length;
-}
-
-function field(body: Record<string, unknown>, name: string): string {
-  const v = body[name];
-  return typeof v === "string" ? v.trim() : "";
-}
-
 export function validateRepoSessionProposal(body: {
   repo?: unknown;
   title?: unknown;
   prompt?: unknown;
 }): ValidatedRepoSessionProposal | { error: string } {
-  const raw = body as Record<string, unknown>;
-
-  const repo = field(raw, "repo");
+  const repo = trimmedString(body.repo);
   if (!repo) {
     return { error: "`repo` is required — the target repository, as `owner/repo` or a clone URL." };
   }
@@ -40,7 +30,7 @@ export function validateRepoSessionProposal(body: {
     return { error: `\`repo\` is ${charLength(repo)} characters; the cap is ${MAX_REPO_LEN}.` };
   }
 
-  const title = field(raw, "title");
+  const title = trimmedString(body.title);
   if (!title) {
     return { error: "`title` is required — the name the new session carries in the sidebar." };
   }
@@ -52,7 +42,7 @@ export function validateRepoSessionProposal(body: {
     };
   }
 
-  const prompt = field(raw, "prompt");
+  const prompt = trimmedString(body.prompt);
   if (!prompt) {
     return { error: "`prompt` is required — the first message the new session receives." };
   }

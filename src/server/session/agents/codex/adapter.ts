@@ -32,7 +32,11 @@ import { harnessSpawnEnv, hideHarnessCredentialsFromShell } from "../../../share
 import type { AgentHomeResolver } from "../../../shared/agent-home.js";
 import { codexHome, resolveAgentHome } from "../../../shared/agent-home.js";
 import { CodexRateLimits } from "./codex-rate-limits.js";
-import { CodexEventHandler } from "./codex-event-handler.js";
+import {
+  CodexEventHandler,
+  type JsonRpcServerNotification,
+  type JsonRpcServerRequest,
+} from "./codex-event-handler.js";
 import { ensureCodexProjectTrusted } from "./project-trust.js";
 import { executeGoalCommand, runCodexGoalControl } from "./codex-goal.js";
 import { shipitToolSpec } from "../../mcp-tool-spec.js";
@@ -75,17 +79,6 @@ interface JsonRpcResponse {
   id: number;
   result?: unknown;
   error?: { code: number; message: string; data?: unknown };
-}
-
-interface JsonRpcServerNotification {
-  method: string;
-  params?: Record<string, unknown>;
-}
-
-interface JsonRpcServerRequest {
-  id: number;
-  method: string;
-  params?: Record<string, unknown>;
 }
 
 interface JsonRpcOutboundResponse {
@@ -359,7 +352,7 @@ export class CodexAdapter
           // Acknowledge acceptance so the orchestrator does not queue the steer again.
           this.emit("event", { type: "agent_user_replay", text: steerText });
         } catch (err: unknown) {
-          const reason = err instanceof Error ? err.message : String(err);
+          const reason = getErrorMessage(err);
           this.emit("log", "codex", `turn/steer rejected: ${reason}`);
           this.emit("event", { type: "agent_steer_rejected", text: steerText });
         }
@@ -402,7 +395,7 @@ export class CodexAdapter
     if (this.proc && threadId) {
       this.eventHandler.markCompactionRequested();
       this.sendRequest("thread/compact/start", { threadId }).catch((err: unknown) => {
-        const reason = err instanceof Error ? err.message : String(err);
+        const reason = getErrorMessage(err);
         this.emit("log", "codex", `thread/compact/start rejected: ${reason}`);
       });
       return;
@@ -453,7 +446,7 @@ export class CodexAdapter
         threadId,
         turnId: currentTurnId,
       }).catch((err: unknown) => {
-        const reason = err instanceof Error ? err.message : String(err);
+        const reason = getErrorMessage(err);
         this.emit("log", "codex", `turn/interrupt rejected, killing: ${reason}`);
         this.kill();
       });

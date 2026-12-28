@@ -1,5 +1,21 @@
 import type { ArmedItem, ChildMergedCard, SelfMergeWatchCard, SessionReportCard, TimerCard } from "../domain-types.js";
 
+export interface ShipitFixMeta {
+  sourceRef: string;
+  /** True only for the exact deployed build commit. */
+  sourceExact: boolean;
+  refSource?: "build-id" | "checkout-head";
+  targetRepo?: string;
+  diagnosis?: string;
+}
+
+export type SpawnFailureReason =
+  | "quota_per_turn"
+  | "quota_per_parent"
+  | "invalid_request"
+  | "parent_missing"
+  | "error";
+
 export interface WsSessionSpawned {
   type: "session_spawned";
   sessionId: string;
@@ -7,14 +23,7 @@ export interface WsSessionSpawned {
   title: string;
   branch?: string;
   spawnedAt: string;
-  shipitFix?: {
-    sourceRef: string;
-    /** True only for the exact deployed build commit. */
-    sourceExact: boolean;
-    refSource?: "build-id" | "checkout-head";
-    targetRepo?: string;
-    diagnosis?: string;
-  };
+  shipitFix?: ShipitFixMeta;
 }
 
 export interface WsSessionSpawnFailed {
@@ -24,12 +33,7 @@ export interface WsSessionSpawnFailed {
   id: string;
   message: string;
   statusCode: number;
-  reason:
-    | "quota_per_turn"
-    | "quota_per_parent"
-    | "invalid_request"
-    | "parent_missing"
-    | "error";
+  reason: SpawnFailureReason;
   title?: string;
   promptPreview?: string;
   shipitSource?: boolean;

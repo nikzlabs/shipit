@@ -150,7 +150,7 @@ export class InstallController {
       const { stream, done } = createDepSnapshotTar(this.workspaceDir, rel);
       // The producer withholds EOF until tar exits and destroys the stream on failure.
       done.catch((err: unknown) => {
-        console.warn(`[dep-snapshot] tar failed for ${rel}:`, err instanceof Error ? err.message : String(err));
+        console.warn(`[dep-snapshot] tar failed for ${rel}:`, getErrorMessage(err));
       });
       reply.header("content-type", "application/x-tar");
       return reply.send(stream);

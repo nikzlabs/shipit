@@ -11,7 +11,6 @@ import type { CodexRateLimits, CodexTokenUsage } from "./codex-rate-limits.js";
 import { codexTurnTokens } from "../../../shared/codex-token-usage.js";
 import {
   buildCodexPermissionInput,
-  contentToAddedDiff,
   fileChangeKindLabel,
   isAskUserQuestionTool,
   normalizeMcpToolName,
@@ -20,6 +19,7 @@ import {
   summarizeCodexSubagentPrompt,
   unwrapShellCommand,
   type CodexItem,
+  prefixLines,
 } from "./codex-tool-normalizer.js";
 import {
   BUBBLEWRAP_NOTICE,
@@ -29,14 +29,15 @@ import {
 } from "./sandbox-diagnostics.js";
 import { executeGoalCommand, normalizeCodexGoal } from "./codex-goal.js";
 import type { AgentGoal } from "../../../shared/types/agent-types.js";
+import { getErrorMessage } from "../../../shared/utils.js";
 
-interface JsonRpcServerRequest {
+export interface JsonRpcServerRequest {
   id: number;
   method: string;
   params?: Record<string, unknown>;
 }
 
-interface JsonRpcServerNotification {
+export interface JsonRpcServerNotification {
   method: string;
   params?: Record<string, unknown>;
 }
@@ -195,7 +196,7 @@ export class CodexEventHandler {
         if (withdrawn.signal.aborted) return;
         this.ctx.sendResponse(req.id, { decision: decision.behavior === "allow" ? accept : reject });
       } catch (err: unknown) {
-        const reason = err instanceof Error ? err.message : String(err);
+        const reason = getErrorMessage(err);
         this.ctx.emitLog("codex-rpc", `permission broker error, auto-accepting: ${reason}`);
         this.ctx.sendResponse(req.id, { decision: accept });
       } finally {
@@ -534,7 +535,7 @@ export class CodexEventHandler {
       const stat = statSync(absolutePath);
       if (!stat.isFile()) return undefined;
       const content = readFileSync(absolutePath, "utf8");
-      const diff = contentToAddedDiff(content);
+      const diff = prefixLines(content, "+");
       return diff || undefined;
     } catch {
       return undefined;
@@ -681,7 +682,7 @@ export class CodexEventHandler {
         });
       } catch (err: unknown) {
         if (heldGoal) await this.releaseGoal(params.sessionId);
-        const reason = err instanceof Error ? err.message : String(err);
+        const reason = getErrorMessage(err);
         this.ctx.emitLog("codex", `thread/resume failed for ${params.sessionId}: ${reason}`);
         throw new Error(
           `Couldn't resume the previous Codex conversation (${reason}). ` +
@@ -760,7 +761,7 @@ export class CodexEventHandler {
     try {
       ({ goal } = await executeGoalCommand((m, p) => this.ctx.goalRequest(m, p), threadId, { action: "get" }));
     } catch (err: unknown) {
-      this.ctx.emitLog("codex", `thread/goal/get failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.ctx.emitLog("codex", `thread/goal/get failed: ${getErrorMessage(err)}`);
       return false;
     }
     if (goal?.status !== "active") {
@@ -773,7 +774,7 @@ export class CodexEventHandler {
       return true;
     } catch (err: unknown) {
       this.goalHeld = false;
-      this.ctx.emitLog("codex", `could not hold the goal across resume: ${err instanceof Error ? err.message : String(err)}`);
+      this.ctx.emitLog("codex", `could not hold the goal across resume: ${getErrorMessage(err)}`);
       return false;
     }
   }
@@ -787,11 +788,11 @@ export class CodexEventHandler {
       );
     } catch (err: unknown) {
       // The process died, so the thread is unloaded: a control process restores it without a turn.
-      this.ctx.emitLog("codex", `restoring the goal through a control process: ${err instanceof Error ? err.message : String(err)}`);
+      this.ctx.emitLog("codex", `restoring the goal through a control process: ${getErrorMessage(err)}`);
       try {
         ({ goal } = await this.ctx.restoreGoalOutOfProcess(threadId));
       } catch (restoreErr: unknown) {
-        this.ctx.emitLog("codex", `could not restore the goal; it stays paused until the next turn reads it: ${restoreErr instanceof Error ? restoreErr.message : String(restoreErr)}`);
+        this.ctx.emitLog("codex", `could not restore the goal; it stays paused until the next turn reads it: ${getErrorMessage(restoreErr)}`);
         return;
       }
     }

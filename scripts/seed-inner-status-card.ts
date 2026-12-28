@@ -18,14 +18,11 @@
  * off-switch that does survive.
  */
 import { api, waitForOrch, type FetchImpl } from "./seed-inner-credentials.js";
+import { getErrorMessage } from "../src/server/shared/utils.js";
 
 const DEFAULT_BASE_URL = "http://127.0.0.1:4000";
 
 const log = (msg: string): void => { console.log(`status-card: ${msg}`); };
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
 
 export interface SeedStatusCardDeps {
   fetchImpl?: FetchImpl;
@@ -54,7 +51,7 @@ export async function seedStatusCardSetting(
   try {
     await waitForOrch(fetchImpl, baseUrl, opts);
   } catch (err) {
-    log(errorMessage(err));
+    log(getErrorMessage(err));
     return { outcome: "skipped", reason: "orchestrator-down" };
   }
 
@@ -75,13 +72,13 @@ export async function seedStatusCardSetting(
     log("turned on");
     return { outcome: "enabled" };
   } catch (err) {
-    log(errorMessage(err));
-    return { outcome: "skipped", reason: errorMessage(err) };
+    log(getErrorMessage(err));
+    return { outcome: "skipped", reason: getErrorMessage(err) };
   }
 }
 
 if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
   void seedStatusCardSetting().catch((err: unknown) => {
-    log(`unexpected failure: ${errorMessage(err)}`);
+    log(`unexpected failure: ${getErrorMessage(err)}`);
   });
 }

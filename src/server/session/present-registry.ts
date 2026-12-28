@@ -17,14 +17,7 @@ export class PresentRegistry {
 
   put(
     presentId: string,
-    input: {
-      resolvedPath: string;
-      filePath: string;
-      mimeType: string;
-      title?: string;
-      createdAt: string;
-      inline?: boolean;
-    },
+    input: Omit<PresentMeta, "presentId">,
   ): PresentMeta {
     // Keep an existing transcript card when a later presentation omits inline.
     const inline = input.inline || this.entries.get(presentId)?.inline || false;

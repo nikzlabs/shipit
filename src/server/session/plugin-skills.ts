@@ -138,59 +138,38 @@ export function planPluginSkills(sources: readonly PluginSkillSource[]): PluginS
   const claimed = new Map<string, string>();
 
   for (const source of sources) {
+    const fail = (skill: string, reason: string): void => {
+      plan.failed.push({ repo: source.repo, skill, reason });
+    };
     if (!fs.existsSync(source.skillsDir)) {
-      plan.failed.push({
-        repo: source.repo,
-        skill: source.alias,
-        reason: "the declared skills directory does not exist in this generation",
-      });
+      fail(source.alias, "the declared skills directory does not exist in this generation");
       continue;
     }
     const skillsDir = containedRealPath(source.checkoutDir, source.skillsDir);
     if (!skillsDir) {
-      plan.failed.push({
-        repo: source.repo,
-        skill: source.alias,
-        reason: "the declared skills directory resolves outside the plugin checkout",
-      });
+      fail(source.alias, "the declared skills directory resolves outside the plugin checkout");
       continue;
     }
     const dirs = listSkillDirs(skillsDir);
     if (dirs === null) {
-      plan.failed.push({
-        repo: source.repo,
-        skill: source.alias,
-        reason: "the declared skills directory could not be read",
-      });
+      fail(source.alias, "the declared skills directory could not be read");
       continue;
     }
     if (dirs.length === 0) {
-      plan.failed.push({
-        repo: source.repo,
-        skill: source.alias,
-        reason: "the declared skills directory contains no readable skill",
-      });
+      fail(source.alias, "the declared skills directory contains no readable skill");
       continue;
     }
     for (const skillDir of dirs) {
       const label = `${source.alias}/${skillDir}`;
       const from = containedRealPath(skillsDir, path.join(skillsDir, skillDir));
       if (!from) {
-        plan.failed.push({
-          repo: source.repo,
-          skill: label,
-          reason: "the skill directory resolves outside the plugin checkout",
-        });
+        fail(label, "the skill directory resolves outside the plugin checkout");
         continue;
       }
       const name = namespacedName(source.alias, skillDir);
       const owner = claimed.get(name);
       if (owner !== undefined) {
-        plan.failed.push({
-          repo: source.repo,
-          skill: label,
-          reason: `its namespaced name collides with \`${owner}\``,
-        });
+        fail(label, `its namespaced name collides with \`${owner}\``);
         continue;
       }
       claimed.set(name, label);

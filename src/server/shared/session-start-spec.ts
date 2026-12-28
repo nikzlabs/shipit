@@ -1,5 +1,6 @@
 import { normalizeCapabilities } from "./types.js";
 import type { PermissionMode, SessionStartParams, SessionStartSpec, SessionStartTarget } from "./types.js";
+import { isRecord } from "./utils.js";
 
 /** As for Quick Capture's prompt. */
 export const MAX_START_PROMPT_CHARS = 50_000;
@@ -35,10 +36,6 @@ const PARAM_READERS: { [K in keyof SessionStartParams]-?: ParamReader<K> } = {
     Array.isArray(value) && value.every((id): id is string => typeof id === "string") ? [...new Set(value)] : undefined,
   armAutoMerge: flag,
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function readTarget(value: unknown): SessionStartTarget | string {
   if (isRecord(value)) {

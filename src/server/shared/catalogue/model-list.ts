@@ -16,6 +16,7 @@ import {
   type RetiredModel,
   type ServiceDef,
 } from "./types.js";
+import { isRecord } from "../utils.js";
 
 /**
  * docs/318 — the model list published on `main`. It carries models only: a
@@ -309,10 +310,6 @@ function parseVision(raw: unknown): Record<string, VisionSupport> {
     if (typeof value === "string" && VISION_VALUES.includes(value)) out[key] = value as VisionSupport;
   }
   return out;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isText(value: unknown): value is string {

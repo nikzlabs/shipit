@@ -7,16 +7,14 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { ChildProcess, SpawnOptions } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { killProcessTree } from "../../../shared/kill-child.js";
 import { openCode2CredentialImport, readOpenCodeAccount } from "../../../shared/opencode-account.js";
-import { OPENCODE2_BIN } from "./server.js";
+import { OPENCODE2_BIN, type SpawnFn } from "./server.js";
 
 const AUTH_COMMAND_TIMEOUT_MS = 30_000;
 const STATE_FILE = ".shipit-chatgpt-credential.json";
 const INTEGRATION = "openai";
-
-export type SpawnFn = (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;
 
 export interface Opencode2AccountTarget {
   /** The orchestrator's projection directory (`OpenCode2Roots.account`). */

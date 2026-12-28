@@ -4,6 +4,7 @@ import { seedRoles } from "./seed-inner-roles.js";
 import { seedStatusCardSetting } from "./seed-inner-status-card.js";
 import { seedTranscript } from "./seed-inner-transcript.js";
 import { seed as seedRepos } from "./seed-inner-sessions.js";
+import { getErrorMessage } from "../src/server/shared/utils.js";
 
 // Roles need stored credentials, and the transcript needs the database the
 // earlier steps waited for. The status-card setting goes before the transcript:
@@ -18,10 +19,6 @@ export const SEED_STEPS: readonly { name: string; run: () => Promise<unknown> }[
   { name: "repos", run: () => seedRepos() },
 ];
 
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
 export async function runAll(
   steps: readonly { name: string; run: () => Promise<unknown> }[] = SEED_STEPS,
   log: (msg: string) => void = (msg) => { console.log(msg); },
@@ -30,7 +27,7 @@ export async function runAll(
     try {
       await step.run();
     } catch (err) {
-      log(`${step.name}: unexpected failure: ${errorMessage(err)}`);
+      log(`${step.name}: unexpected failure: ${getErrorMessage(err)}`);
     }
   }
 }

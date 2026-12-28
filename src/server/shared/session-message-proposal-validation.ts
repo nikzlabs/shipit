@@ -5,6 +5,8 @@
  * lengths are checked here.
  */
 
+import { charLength, trimmedString } from "./propose-actions-validation.js";
+
 export const MAX_TARGET_SESSION_ID_LEN = 200;
 export const MAX_PROPOSED_MESSAGE_LEN = 4000;
 
@@ -13,23 +15,11 @@ export interface ValidatedSessionMessageProposal {
   message: string;
 }
 
-// JSON Schema maxLength counts code points, not UTF-16 units.
-function charLength(s: string): number {
-  return /[\uD800-\uDBFF]/.test(s) ? Array.from(s).length : s.length;
-}
-
-function field(body: Record<string, unknown>, name: string): string {
-  const v = body[name];
-  return typeof v === "string" ? v.trim() : "";
-}
-
 export function validateSessionMessageProposal(body: {
   sessionId?: unknown;
   message?: unknown;
 }): ValidatedSessionMessageProposal | { error: string } {
-  const raw = body as Record<string, unknown>;
-
-  const sessionId = field(raw, "sessionId");
+  const sessionId = trimmedString(body.sessionId);
   if (!sessionId) {
     return {
       error:
@@ -44,7 +34,7 @@ export function validateSessionMessageProposal(body: {
     return { error: "`sessionId` contains whitespace; pass the session id on its own." };
   }
 
-  const message = field(raw, "message");
+  const message = trimmedString(body.message);
   if (!message) {
     return { error: "`message` is required — the text the target session would receive." };
   }

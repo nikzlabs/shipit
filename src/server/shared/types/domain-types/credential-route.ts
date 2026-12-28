@@ -1,3 +1,5 @@
+import type { BillingMode } from "../../catalogue/types.js";
+
 // Delivery and billing are independent; never put secrets on these Settings wire records.
 export type CredentialVia = "account" | "string";
 
@@ -9,7 +11,7 @@ export interface CredentialCapabilities {
   refreshedAt: number;
 }
 
-export type CredentialBillingMode = "sub" | "key";
+export type CredentialBillingMode = BillingMode;
 
 export interface CredentialRoute {
   id: string;

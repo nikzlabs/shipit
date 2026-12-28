@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { killChild, killProcessTree } from "../../../shared/kill-child.js";
 import { OPENCODE2_TOOL_NAMES } from "../../../shared/agent-registry.js";
 import type {
@@ -60,6 +60,7 @@ import {
   type FetchFn,
   type Opencode2Message,
   type Opencode2Server,
+  type SpawnFn,
 } from "./server.js";
 import { Opencode2Account, type Opencode2AccountTarget } from "./account.js";
 import { Opencode2Steering } from "./steering.js";
@@ -73,6 +74,7 @@ import {
 } from "./background-subagents.js";
 import { Opencode2SubagentWork } from "./subagent-work.js";
 import { textIndicatesProviderEdgeBlock } from "../../../shared/provider-errors.js";
+import { getErrorMessage } from "../../../shared/utils.js";
 
 const ERROR_EXIT_GRACE_MS = 2_000;
 const INTERRUPT_ESCALATE_MS = 5_000;
@@ -99,9 +101,9 @@ export function isProviderEdgeBlock(error: OpencodeEvent["error"]): boolean {
   return textIndicatesProviderEdgeBlock(text, error.status ?? error.data?.statusCode);
 }
 
-function isServerErrorStatus(error: OpencodeEvent["error"]): boolean {
+function serverErrorStatus(error: OpencodeEvent["error"]): number | undefined {
   const status = error?.status ?? error?.data?.statusCode;
-  return status !== undefined && status >= 500 && status <= 599;
+  return status !== undefined && status >= 500 && status <= 599 ? status : undefined;
 }
 
 function edgeBlockMessage(claudeRoute: boolean): string {
@@ -134,7 +136,7 @@ export class Opencode2Adapter
   readonly agentId: AgentId = "opencode2";
 
   private readonly resolveHome: AgentHomeResolver | undefined;
-  private readonly spawnFn: (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;
+  private readonly spawnFn: SpawnFn;
   private readonly fetchFn: FetchFn;
   private readonly backgroundPollMs: number;
   private active = false;
@@ -177,7 +179,7 @@ export class Opencode2Adapter
 
   constructor(opts?: {
     resolveHome?: AgentHomeResolver;
-    spawnFn?: (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;
+    spawnFn?: SpawnFn;
     fetchFn?: FetchFn;
     backgroundPollMs?: number;
   }) {
@@ -418,7 +420,7 @@ export class Opencode2Adapter
       if (this.stopped) return;
       exitCode = await this.runClient(params, plan, handle);
     } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
+      const reason = getErrorMessage(err);
       console.warn(`[opencode2] turn failed: ${reason}`);
       if (!this.stopped) this.emitResult({ error: `OpenCode 2 could not run the turn: ${reason}` });
     } finally {
@@ -500,7 +502,7 @@ export class Opencode2Adapter
         const steps = await readTurnSteps(handle, sessionId, this.fetchFn, this.steering.readIds());
         if (steps.length > 0) this.accumulator.replaceSteps(steps);
       } catch (err) {
-        console.warn(`[opencode2] could not read the turn's usage: ${err instanceof Error ? err.message : String(err)}`);
+        console.warn(`[opencode2] could not read the turn's usage: ${getErrorMessage(err)}`);
       }
     }
     if (this.stdinFailure && !this.sawAnyEvent()) {
@@ -528,7 +530,7 @@ export class Opencode2Adapter
       } catch (err) {
         if (this.stopped || this.stallReason !== null) return;
         if (++failures >= BACKGROUND_POLL_FAILURES) {
-          const reason = err instanceof Error ? err.message : String(err);
+          const reason = getErrorMessage(err);
           this.emit("log", "server", `OpenCode 2 stopped following its background subagents: ${reason}`);
           this.accumulator.observe({ type: "error", error: { message: `ShipIt lost track of a background subagent, so it was stopped: ${reason}` } });
           return;
@@ -609,7 +611,7 @@ export class Opencode2Adapter
         isCancelled: () => this.stopped,
       });
     } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
+      const reason = getErrorMessage(err);
       console.warn(`[opencode2] compaction failed: ${reason}`);
       if (!this.stopped) this.emitResult({ sessionId, error: `Compaction failed: ${reason}` });
       return 1;
@@ -779,8 +781,8 @@ export class Opencode2Adapter
 
   private handleEvent(event: OpencodeEvent): void {
     this.accumulator.observe(event);
-    const shownId = (event.part as { messageID?: unknown } | undefined)?.messageID;
-    if (typeof shownId === "string") this.shownMessages.add(shownId);
+    const messageId = (event.part as { messageID?: unknown } | undefined)?.messageID;
+    if (typeof messageId === "string") this.shownMessages.add(messageId);
     if (!this.emittedInit && typeof event.sessionID === "string") {
       this.emittedInit = true;
       // The first event means `run` has submitted the turn's prompt.
@@ -796,13 +798,13 @@ export class Opencode2Adapter
     }
     for (const mapped of this.mapEvent(event)) this.emit("event", mapped);
     // After the text is posted, so a call held behind it shows below it.
-    const messageId = (event.part as { messageID?: unknown } | undefined)?.messageID;
     if (event.type === "text" && typeof messageId === "string") this.toolStarts.textPrinted(messageId);
     if (event.type === "step_finish" && typeof messageId === "string") this.toolStarts.stepPrinted(messageId);
     if (event.type === "step_start") this.steering.noteStep();
 
     if (event.type === "error") {
       this.emit("log", "server", `OpenCode 2 error: ${this.accumulator.errorMessage ?? "unknown"}`);
+      const serverError = serverErrorStatus(event.error);
       if (isProviderEdgeBlock(event.error)) {
         const notice = edgeBlockMessage(this.usingClaude);
         // The result carries the notice too, not the raw block page.
@@ -811,10 +813,9 @@ export class Opencode2Adapter
           this.emit("event", { type: "agent_assistant", content: [{ type: "text", text: `\n\n${notice}` }], synthetic: true });
         }
         this.accumulator.errorMessage = notice;
-      } else if (isServerErrorStatus(event.error)) {
+      } else if (serverError !== undefined) {
         // docs/342-transient-provider-retry — the result keeps the status, which the message can lack.
-        const status = event.error?.status ?? event.error?.data?.statusCode;
-        this.accumulator.errorMessage = `API Error: ${status} ${this.accumulator.errorMessage ?? ""}`.trimEnd();
+        this.accumulator.errorMessage = `API Error: ${serverError} ${this.accumulator.errorMessage ?? ""}`.trimEnd();
       } else if (this.usingAccount && (event.error?.status === 401 || event.error?.type === "provider.auth")) {
         this.emit("auth_required");
       }

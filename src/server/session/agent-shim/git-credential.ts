@@ -1,6 +1,7 @@
 // Broker credentials through the worker without storing tokens on disk.
 
 import { exitAfterFlush, shimWrite } from "./shim-exit.js";
+import { workerBaseUrl, type ShimEnv } from "./shim-common.js";
 
 
 export interface CredIO {
@@ -31,18 +32,6 @@ const defaultIO: CredIO = {
   exit: (code) => exitAfterFlush(code),
 };
 
-export interface CredEnv {
-  workerUrl?: string;
-}
-
-function workerBaseUrl(env: CredEnv = {}): string {
-  if (env.workerUrl) return env.workerUrl.replace(/\/$/, "");
-  const fromEnv = process.env.SHIPIT_AGENT_OPS_URL;
-  if (fromEnv) return fromEnv.replace(/\/$/, "");
-  const port = process.env.WORKER_PORT || "9100";
-  return `http://127.0.0.1:${port}`;
-}
-
 export function parseCredentialInput(input: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const rawLine of input.split("\n")) {
@@ -59,7 +48,7 @@ type CredentialAnswer = { username: string; password: string } | { warning: stri
 
 async function fetchCredential(
   attrs: Record<string, string>,
-  env: CredEnv,
+  env: ShimEnv,
   fetchImpl: typeof fetch,
 ): Promise<CredentialAnswer> {
   const url = `${workerBaseUrl(env)}/agent-ops/git/credential`;
@@ -93,7 +82,7 @@ async function fetchCredential(
 
 export interface RunCredDeps {
   io?: CredIO;
-  env?: CredEnv;
+  env?: ShimEnv;
   fetchImpl?: typeof fetch;
 }
 

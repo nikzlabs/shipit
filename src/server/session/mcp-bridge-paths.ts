@@ -2,12 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-
-export interface ResolvedBridge {
-  /** Launch command: node for bundles, tsx for source. */
-  tsxBin: string;
-  bridgePath: string;
-}
+import type { AgentMcpBridge } from "./agents/agent-process.js";
 
 const SESSION_DIR = path.dirname(fileURLToPath(import.meta.url));
 const COMPILED_DIR = path.resolve(SESSION_DIR, "../../../dist/mcp-bridges");
@@ -20,7 +15,7 @@ export interface ResolveBridgeDirs {
   tsxBin?: string;
 }
 
-export function resolveBridge(basename: string, dirs: ResolveBridgeDirs = {}): ResolvedBridge | null {
+export function resolveBridge(basename: string, dirs: ResolveBridgeDirs = {}): AgentMcpBridge | null {
   const compiledDir = dirs.compiledDir ?? COMPILED_DIR;
   const sourceDir = dirs.sourceDir ?? SESSION_DIR;
   const nodeBin = dirs.nodeBin ?? process.execPath;

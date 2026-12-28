@@ -29,7 +29,7 @@ function sliceUtf8(bytes: Uint8Array, max: number): string {
   return decoder.decode(bytes.subarray(0, end));
 }
 
-function countLines(text: string): number {
+export function countLines(text: string): number {
   let lines = 1;
   for (const ch of text) if (ch === "\n") lines++;
   return lines;

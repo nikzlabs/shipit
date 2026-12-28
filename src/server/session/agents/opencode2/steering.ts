@@ -14,6 +14,7 @@ import {
   type FetchFn,
   type Opencode2Server,
 } from "./server.js";
+import { getErrorMessage } from "../../../shared/utils.js";
 
 interface Steer {
   text: string;
@@ -85,7 +86,7 @@ export class Opencode2Steering {
       try {
         inbox = await readOpencode2Inbox(target.server, target.sessionId, this.fetchFn);
       } catch (err) {
-        this.log(`could not read the inbox at the turn's end: ${describe(err)}`);
+        this.log(`could not read the inbox at the turn's end: ${getErrorMessage(err)}`);
       }
     }
     for (const steer of unsettled) {
@@ -101,7 +102,7 @@ export class Opencode2Steering {
         await cancelOpencode2InboxItem(target.server, target.sessionId, steer.inboxId, this.fetchFn);
         this.settle(steer, false);
       } catch (err) {
-        this.log(`could not take a steer back: ${describe(err)}`);
+        this.log(`could not take a steer back: ${getErrorMessage(err)}`);
         this.settle(steer, await this.stillWaiting(target, steer.inboxId));
       }
     }
@@ -127,7 +128,7 @@ export class Opencode2Steering {
     try {
       steer.inboxId = await steerOpencode2Session(server, sessionId, steer.text, this.fetchFn);
     } catch (err) {
-      this.log(`the server refused a steer: ${describe(err)}`);
+      this.log(`the server refused a steer: ${getErrorMessage(err)}`);
       this.settle(steer, false);
     }
   }
@@ -141,7 +142,7 @@ export class Opencode2Steering {
     try {
       await this.ackRead();
     } catch (err) {
-      this.log(`could not read the inbox: ${describe(err)}`);
+      this.log(`could not read the inbox: ${getErrorMessage(err)}`);
     }
   }
 
@@ -162,8 +163,4 @@ export class Opencode2Steering {
     if (!read) steer.inboxId = undefined;
     this.emit({ type: read ? "agent_user_replay" : "agent_steer_rejected", text: steer.text });
   }
-}
-
-function describe(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
