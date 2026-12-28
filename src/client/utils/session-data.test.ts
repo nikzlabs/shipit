@@ -427,6 +427,20 @@ describe("loadSessionHistory — present messages while the request is in flight
     expect(shown()).toEqual(["b", "c"]);
   });
 
+  it("ignores what another session presented while the request was in flight", async () => {
+    await load([entry("a")], () => {
+      useSessionStore.getState().setSessionId("s2");
+      handlePresentContent({} as never, { type: "present_content", sessionId: "s2", ...entry("foreign", 1) });
+      useSessionStore.getState().setSessionId("s1");
+    });
+    expect(shown()).toEqual(["a"]);
+  });
+
+  it("lets the response correct an entry that did not come from the socket", async () => {
+    await load([entry("a")], () => usePresentStore.getState().addOrReplace(entry("removed")));
+    expect(shown()).toEqual(["a"]);
+  });
+
   it("takes a present_state that arrives after the response", async () => {
     await load([entry("old")], () => undefined);
     state(entry("a"));

@@ -20,6 +20,7 @@ import { useBugReportStore, type BugReportCardState } from "../stores/bug-report
 import { useEgressPromptStore, type EgressPromptCardState } from "../stores/egress-prompt-store.js";
 import { usePermissionStore, type PermissionCardState } from "../stores/permission-store.js";
 import { useIssueWriteStore } from "../stores/issue-write-store.js";
+import { collectPresentChanges } from "../stores/present-changes.js";
 import { usePresentStore } from "../stores/present-store.js";
 import { backgroundTaskLabel } from "../hooks/message-handlers/background-tasks.js";
 import type { IssueWriteCard } from "../../server/shared/types.js";
@@ -252,7 +253,7 @@ function seedCardStoresFromHistory(messages: HistoryResponse["messages"]): void 
 export async function loadSessionHistory(sessionId: string): Promise<void> {
   const seq = ++historyLoadSeq;
   const armedRevision = useSessionStore.getState().armedItemsRevision;
-  usePresentStore.getState().beginHistoryRequest();
+  const presentChanges = collectPresentChanges(sessionId);
 
   inFlightHistoryLoad?.controller.abort();
   const controller = new AbortController();
@@ -285,6 +286,7 @@ export async function loadSessionHistory(sessionId: string): Promise<void> {
     if (controller.signal.aborted) return;
     throw err;
   } finally {
+    presentChanges.stop();
     if (inFlightHistoryLoad?.seq === seq) inFlightHistoryLoad = null;
   }
   const isStillActiveSession = () =>
@@ -301,7 +303,7 @@ export async function loadSessionHistory(sessionId: string): Promise<void> {
 
   seedCardStoresFromHistory(data.messages);
 
-  usePresentStore.getState().hydrateFromHistory(data.presentations ?? []);
+  usePresentStore.getState().hydrate(presentChanges.applyTo(data.presentations ?? []));
 
   // A list that the socket brought meanwhile is the newer one.
   if (session.armedItemsRevision === armedRevision) useSessionStore.setState({ armedItems: data.armedItems ?? [] });
