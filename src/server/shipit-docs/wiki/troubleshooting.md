@@ -353,6 +353,14 @@ container.
 | *(exit 0): it was stopped from outside ShipIt…* | A clean stop that ShipIt did not ask for: a host reboot, a Docker restart, or a manual `docker stop`. ShipIt's own stops — idle reclaim, a restart, archiving — never show this notice. Many sessions with it at the same time point at the host; the operator can check its boot and Docker logs for that time |
 | *(exit N)* for any other N | The container's main process ended with that code. Read the session's server log before the next restart |
 
+When ShipIt itself goes down mid-turn together with the container — a host shutdown or
+reboot — no one is there to see the exit. On its next start ShipIt finds the turn that
+was cut off and leaves a notice in its transcript instead: *This turn was interrupted by
+a restart of ShipIt at …*. ShipIt does not continue that turn by itself; the next message
+does. A spawned session's parent also gets
+a notice in its inbox, so a coordinating session knows that its child did not stop on its
+own (docs/357-interrupted-turn-notice).
+
 ## "Everything's getting slow" / "my sessions keep stopping"
 
 **Docker memory: X / Y (n%)** across the top of the app, amber or red. It

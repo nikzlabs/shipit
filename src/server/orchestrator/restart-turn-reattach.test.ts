@@ -68,6 +68,10 @@ interface HarnessOpts {
   standby?: Set<string>;
   resumeResult?: boolean;
   reserved?: Set<string>;
+  /** Sessions whose container Docker lists as running though discovery did not track it. */
+  dockerRunning?: Set<string>;
+  dockerFails?: boolean;
+  parents?: Record<string, string>;
 }
 
 function makeHarness(
@@ -97,6 +101,14 @@ function makeHarness(
 
   const containerManager = {
     getAll: () => containers.map((c) => ({ ...c, status: c.status ?? "running" })),
+    get: (id: string) => containerManager.getAll().find((c) => c.sessionId === id),
+    dockerClient: {
+      listContainers: async ({ filters }: { filters: { label: string[] } }) => {
+        if (opts.dockerFails) throw new Error("docker is down");
+        const id = filters.label[0].split("=")[1];
+        return opts.dockerRunning?.has(id) ? [{ Id: `c-${id}` }] : [];
+      },
+    },
     isStandby: (id: string) => opts.standby?.has(id) ?? false,
     destroyAgentContainer: async (id: string) => { destroyed.push(id); },
   } as unknown as SessionContainerManager;
@@ -125,8 +137,10 @@ function makeHarness(
       sessions.has(id)
         ? {
           id,
+          title: `Title ${id}`,
           workspaceDir: `/ws/${id}`,
           archived: false,
+          ...(opts.parents?.[id] ? { parentSessionId: opts.parents[id] } : {}),
           ...(opts.reserved?.has(id) ? { keepPreviewRunning: true } : {}),
         }
         : undefined,
@@ -172,9 +186,6 @@ describe("followReportedTurn", () => {
     const w = await startFakeWorker(status);
     workers.push(w);
     const h = makeHarness([{ sessionId: "s1", workerUrl: w.url }], opts);
-    h.deps.containerManager = Object.assign(h.deps.containerManager!, {
-      get: (id: string) => h.deps.containerManager!.getAll().find((c) => c.sessionId === id),
-    });
     return h;
   }
 
@@ -549,16 +560,42 @@ describe("reattachInFlightTurns", () => {
   });
 
   describe("unfinished turn rows", () => {
+    // A stateful stand-in: closing or finalizing a session's rows takes them out of the list.
     function history(sessionsWithRows: string[]) {
+      const open = new Set(sessionsWithRows);
       const finalized: string[] = [];
+      const notices: { sessionId: string; text: string }[] = [];
       return {
         finalized,
+        notices,
         chatHistoryManager: {
-          sessionsWithInProgressRows: () => sessionsWithRows,
-          finalizeInheritedInProgress: (id: string) => { finalized.push(id); },
+          sessionsWithInProgressRows: () => [...open],
+          finalizeInheritedInProgress: (id: string) => { if (open.delete(id)) finalized.push(id); },
+          closeInterruptedTurn: (id: string, text: string, alongside?: () => void) => {
+            if (!open.has(id)) return false;
+            alongside?.();
+            open.delete(id);
+            notices.push({ sessionId: id, text });
+            return true;
+          },
         },
       };
     }
+
+    function inbox(opts: { fails?: boolean } = {}) {
+      const added: { sessionId: string; body: string }[] = [];
+      return {
+        added,
+        sessionInbox: {
+          add: (sessionId: string, m: { body: string }) => {
+            if (opts.fails) throw new Error("inbox is broken");
+            added.push({ sessionId, body: m.body });
+          },
+        },
+      };
+    }
+
+    const BOOT = () => new Date("2026-12-28T09:43:15Z");
 
     it("finalizes the rows of a turn its worker reports as ended", async () => {
       const idle = await worker({ running: true, turnActive: false });
@@ -569,27 +606,92 @@ describe("reattachInFlightTurns", () => {
         { sessionId: "legacy-stopped", workerUrl: legacyStopped, workerBuildId: "current-build" },
         { sessionId: "reclaimed", workerUrl: stale, workerBuildId: "old-build" },
       ]);
-      const { finalized, chatHistoryManager } = history(["ended", "legacy-stopped", "reclaimed"]);
+      const { finalized, notices, chatHistoryManager } = history(["ended", "legacy-stopped", "reclaimed"]);
 
       await reattachInFlightTurns({ ...h.deps, chatHistoryManager });
 
       expect(h.destroyed).toEqual(["reclaimed"]);
       expect(finalized.sort()).toEqual(["ended", "legacy-stopped", "reclaimed"]);
+      expect(notices).toEqual([]);
+    });
+
+    // docs/357-interrupted-turn-notice — the 2026-12-28 incident: the host shut down mid-turn.
+    it("closes with a notice the turn of a session whose container stopped with the restart", async () => {
+      const h = makeHarness(
+        [{ sessionId: "exited", workerUrl: "http://127.0.0.1:1", status: "exited" }],
+        { sessions: new Set(["exited", "child", "parent"]), parents: { child: "parent" } },
+      );
+      const { finalized, notices, chatHistoryManager } = history(["exited", "child"]);
+      const { added, sessionInbox } = inbox();
+
+      await reattachInFlightTurns({ ...h.deps, chatHistoryManager, sessionInbox, now: BOOT });
+
+      expect(finalized).toEqual([]);
+      expect(notices.map((n) => n.sessionId).sort()).toEqual(["child", "exited"]);
+      expect(notices[0].text).toContain("interrupted by a restart of ShipIt at 2026-12-28 09:43 UTC");
+      expect(added).toEqual([{ sessionId: "parent", body: expect.stringContaining("Child session stopped mid-turn: Title child (child)") }]);
+      expect(h.created).toEqual([]);
     });
 
     // Discovery can miss a live container; the runner that later gets a new container finalizes.
-    it("leaves the rows of a session whose worker it did not reach", async () => {
-      const idle = await worker({ running: true, turnActive: false });
-      const h = makeHarness(
-        [{ sessionId: "exited", workerUrl: idle, status: "exited" }],
-        { sessions: new Set(["exited", "no-container"]) },
-      );
-      const { finalized, chatHistoryManager } = history(["exited", "no-container"]);
+    it("leaves the rows when Docker lists a container discovery missed, or does not answer", async () => {
+      const missed = makeHarness([], { sessions: new Set(["missed"]), dockerRunning: new Set(["missed"]) });
+      const missedRows = history(["missed"]);
+      await reattachInFlightTurns({ ...missed.deps, chatHistoryManager: missedRows.chatHistoryManager, now: BOOT });
 
-      await reattachInFlightTurns({ ...h.deps, chatHistoryManager });
+      const down = makeHarness([], { sessions: new Set(["unknown"]), dockerFails: true });
+      const downRows = history(["unknown"]);
+      await reattachInFlightTurns({ ...down.deps, chatHistoryManager: downRows.chatHistoryManager, now: BOOT });
 
-      expect(finalized).toEqual([]);
+      expect([...missedRows.notices, ...downRows.notices]).toEqual([]);
+      expect([...missedRows.finalized, ...downRows.finalized]).toEqual([]);
     });
+
+    it("closes nothing when it cannot list the unfinished turns", async () => {
+      const h = makeHarness([], { sessions: new Set(["s1"]) });
+      const { finalized, notices, chatHistoryManager } = history(["s1"]);
+      let calls = 0;
+      const flaky = {
+        ...chatHistoryManager,
+        sessionsWithInProgressRows: () => {
+          if (calls++ === 0) throw new Error("database is busy");
+          return chatHistoryManager.sessionsWithInProgressRows();
+        },
+      };
+
+      await reattachInFlightTurns({ ...h.deps, containerManager: null, chatHistoryManager: flaky, now: BOOT });
+
+      expect([...notices, ...finalized]).toEqual([]);
+    });
+
+    it("tells no parent that is archived or gone", async () => {
+      const h = makeHarness([], { sessions: new Set(["child"]), parents: { child: "gone" } });
+      const { notices, chatHistoryManager } = history(["child"]);
+      const { added, sessionInbox } = inbox();
+
+      await reattachInFlightTurns({ ...h.deps, chatHistoryManager, sessionInbox, now: BOOT });
+
+      expect(notices.map((n) => n.sessionId)).toEqual(["child"]);
+      expect(added).toEqual([]);
+    });
+
+    // The parent's notice has no other retry: the open rows are what the next boot finds.
+    it.each([["with containers", false], ["in local mode", true]])(
+      "leaves the turn open when its parent's inbox cannot be written (%s)",
+      async (_mode, local) => {
+        const h = makeHarness([], { sessions: new Set(["child", "parent"]), parents: { child: "parent" } });
+        const { notices, finalized, chatHistoryManager } = history(["child"]);
+        const { sessionInbox } = inbox({ fails: true });
+
+        await reattachInFlightTurns({
+          ...h.deps, ...(local ? { containerManager: null } : {}), chatHistoryManager, sessionInbox, now: BOOT,
+        });
+
+        expect(notices).toEqual([]);
+        expect(finalized).toEqual([]);
+        expect(chatHistoryManager.sessionsWithInProgressRows()).toEqual(["child"]);
+      },
+    );
 
     it("leaves the rows of a turn that is, or may be, still in flight", async () => {
       const live = await worker({ running: true, turnActive: true });
@@ -601,20 +703,22 @@ describe("reattachInFlightTurns", () => {
         { sessionId: "unreachable", workerUrl: "http://127.0.0.1:1" },
         { sessionId: "started-between-probes", workerUrl: started, workerBuildId: "old-build" },
       ]);
-      const { finalized, chatHistoryManager } = history(["live", "legacy-running", "unreachable", "started-between-probes"]);
+      const { finalized, notices, chatHistoryManager } = history(["live", "legacy-running", "unreachable", "started-between-probes"]);
 
       await reattachInFlightTurns({ ...h.deps, chatHistoryManager });
 
       expect(finalized).toEqual([]);
+      expect(notices).toEqual([]);
     });
 
-    it("finalizes every session's rows without a container manager, where no agent outlives a restart", async () => {
-      const h = makeHarness([]);
-      const { finalized, chatHistoryManager } = history(["s1", "s2"]);
+    it("closes every session's rows with a notice without a container manager, where no agent outlives a restart", async () => {
+      const h = makeHarness([], { sessions: new Set(["s1"]) });
+      const { finalized, notices, chatHistoryManager } = history(["s1", "unknown-session"]);
 
-      await reattachInFlightTurns({ ...h.deps, containerManager: null, chatHistoryManager });
+      await reattachInFlightTurns({ ...h.deps, containerManager: null, chatHistoryManager, now: BOOT });
 
-      expect(finalized).toEqual(["s1", "s2"]);
+      expect(notices.map((n) => n.sessionId)).toEqual(["s1"]);
+      expect(finalized).toEqual(["unknown-session"]);
     });
   });
 });

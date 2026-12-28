@@ -968,6 +968,33 @@ describe("ChatHistoryManager", () => {
       expect(mgr.load("s1").map((m) => m.text)).toEqual(["earlier turn", "new turn"]);
     });
 
+    it("keeps a cut-off turn's rows and puts the interrupted-turn notice after them, once", () => {
+      new ChatHistoryManager(dbManager).replaceInProgress("s1", [
+        { role: "assistant", text: "running a build", inProgress: true },
+      ]);
+      const mgr = new ChatHistoryManager(dbManager);
+
+      expect(mgr.closeInterruptedTurn("s1", "cut off")).toBe(true);
+      expect(mgr.closeInterruptedTurn("s1", "second notice")).toBe(false);
+      mgr.replaceInProgress("s1", [{ role: "assistant", text: "next turn", inProgress: true }]);
+
+      const rows = mgr.load("s1");
+      expect(rows.map((m) => m.text)).toEqual(["running a build", "cut off", "next turn"]);
+      expect(rows[1]).toMatchObject({ notice: true, noticeLevel: "warn" });
+      expect(rows[1].inProgress).toBeUndefined();
+    });
+
+    it("leaves a cut-off turn open when the write alongside its notice fails", () => {
+      new ChatHistoryManager(dbManager).replaceInProgress("s1", [
+        { role: "assistant", text: "running a build", inProgress: true },
+      ]);
+      const mgr = new ChatHistoryManager(dbManager);
+
+      expect(() => mgr.closeInterruptedTurn("s1", "cut off", () => { throw new Error("inbox"); })).toThrow("inbox");
+
+      expect(mgr.load("s1").map((m) => [m.text, m.inProgress])).toEqual([["running a build", true]]);
+    });
+
     it("lists each session that has in-progress rows once", () => {
       const mgr = new ChatHistoryManager(dbManager);
       mgr.replaceInProgress("sess-1", [{ role: "assistant", text: "a", inProgress: true }, { role: "assistant", text: "b", inProgress: true }]);
