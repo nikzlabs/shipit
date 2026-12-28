@@ -107,7 +107,9 @@ describe("the settings outcome notice (docs/299-agent-settings-access req 8)", (
       const { headline, guidance } = PROPOSAL_PHASE_GUIDANCE[phase];
       expect(lines[i]).toContain(`— ${headline}.`);
       expect(lines[i]).toContain(guidance);
+      expect(guidance === "", phase).toBe(phase === "applied");
     });
+    expect(notice).toContain("never claim it worked");
   });
 
   it("carries no text the agent or the user supplied, whatever the card holds", () => {

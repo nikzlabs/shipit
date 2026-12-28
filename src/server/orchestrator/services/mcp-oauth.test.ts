@@ -73,7 +73,7 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
           credentialStore: store,
           env: {},
         }),
-      ).rejects.toMatchObject({ statusCode: 404 });
+      ).rejects.toMatchObject({ name: "ServiceError", statusCode: 404 });
     });
   });
 

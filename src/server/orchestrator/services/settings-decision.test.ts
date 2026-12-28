@@ -366,6 +366,7 @@ describe("resolveSettingsProposal — refused", () => {
     const { card: resolved } = await decide(card.cardId);
 
     expect(resolved.phase).toBe("stale");
+    expect(fx.credentialStore.getMcpServer("notion")).toBeFalsy();
     expect(settingsBroadcasts()).toHaveLength(0);
   });
 });

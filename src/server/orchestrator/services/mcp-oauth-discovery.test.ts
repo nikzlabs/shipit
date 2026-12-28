@@ -97,7 +97,7 @@ describe("services/mcp-oauth-discovery (docs/139)", () => {
       const fetchImpl: typeof fetch = async () => new Response("nope", { status: 404 });
       await expect(
         discoverOAuthMetadata({ mcpUrl: NOTION_MCP, fetchImpl }),
-      ).rejects.toMatchObject({ statusCode: 502 });
+      ).rejects.toMatchObject({ name: "ServiceError", statusCode: 502 });
     });
   });
 

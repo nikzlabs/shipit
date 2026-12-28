@@ -210,13 +210,17 @@ describe("deleteProviderAccount", () => {
     expect(runners.get("consulting")?.killed).toBe(false);
   });
 
-  it("kills an IDLE resident process on the account before deleting", () => {
+  it("kills an IDLE resident process on the account before deleting the session's copy", () => {
     const a = connect("A");
     seedSessionCopy("idle", a.id, "tok-a");
     const idle = addRunner("idle", { residentRoute: { kind: "account", id: a.id } });
 
+    sessions.track("no-marker", "no-marker");
+    const noMarker = addRunner("no-marker", { residentRoute: { kind: "account", id: a.id } });
+
     disconnect(a.id);
 
+    expect(noMarker).toMatchObject({ killed: true, cleared: true });
     expect(idle).toMatchObject({ killed: true, cleared: true, hadTokenAtKill: true });
     expect(fs.existsSync(sessionTokenPath("idle"))).toBe(false);
   });

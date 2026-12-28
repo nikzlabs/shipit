@@ -438,7 +438,6 @@ describe("lifetime and selectors", () => {
 });
 
 describe("epoch ownership of the in-flight counter", () => {
-  /** Deps of a round that cannot finish before `release`. */
   function heldRound() {
     let release = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });

@@ -634,9 +634,9 @@ function ghFetch(over: Partial<{ issue: Record<string, unknown> }> = {}) {
     }
     if (method === "DELETE" && u.endsWith("/issues/comments/9001")) return jsonResponse(null, 204);
     if (method === "PATCH" && u.endsWith("/issues/42")) {
-      const patch = JSON.parse(init?.body as string) as { assignees?: string[] };
-      const assignee = patch.assignees ? { login: patch.assignees[0] } : issue.assignee;
-      return jsonResponse({ ...issue, ...patch, assignee });
+      const { assignees, ...patch } = JSON.parse(init?.body as string) as { assignees?: string[] };
+      const users = assignees?.map((login) => ({ login }));
+      return jsonResponse({ ...issue, ...patch, ...(users ? { assignees: users, assignee: users[0] ?? null } : {}) });
     }
     throw new Error(`unexpected ${method} ${u}`);
   });

@@ -17,6 +17,12 @@ afterEach(() => {
 });
 
 describe("spawn quota defaults", () => {
+  it("uses the compile-time defaults when no env override is set", () => {
+    expect(DEFAULT_MAX_ACTIVE_SPAWNED_SESSIONS).toBe(16);
+    expect(DEFAULT_MAX_SPAWNED_SESSIONS_PER_TURN).toBe(6);
+    expect(DEFAULT_MAX_SHIPIT_FIX_SESSIONS_PER_TURN).toBe(6);
+  });
+
   it("keeps the per-parent cap as the wider bound than either per-turn cap", () => {
     expect(DEFAULT_MAX_ACTIVE_SPAWNED_SESSIONS).toBeGreaterThan(DEFAULT_MAX_SPAWNED_SESSIONS_PER_TURN);
     expect(DEFAULT_MAX_ACTIVE_SPAWNED_SESSIONS).toBeGreaterThan(DEFAULT_MAX_SHIPIT_FIX_SESSIONS_PER_TURN);

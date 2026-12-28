@@ -966,7 +966,9 @@ describe("the index", () => {
     const { settings } = await listSettingsForAgent(deps(), SESSION);
     const entry = settings.find((s) => s.key === "network.egress.hosts[].host");
     const total = (await detail("network.egress.hosts[].host")).items!.length;
-    const [, named, left] = /^\d+ items: (.*), … \(\+(\d+) more\)$/.exec(entry!.display)!;
+    expect(total).toBeGreaterThanOrEqual(hosts.length);
+    const [, shownTotal, named, left] = /^(\d+) items: (.*), … \(\+(\d+) more\)$/.exec(entry!.display)!;
+    expect(Number(shownTotal)).toBe(total);
     expect(named!.split(", ")).toHaveLength(8);
     expect(Number(left)).toBe(total - 8);
   });

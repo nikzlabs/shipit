@@ -205,7 +205,7 @@ describe("installPluginAsSession (docs/149 v1c)", () => {
     const d = deps({ authenticated: false });
     await expect(
       installPluginAsSession(d, { repoUrl, marketplaceId: "test-catalog", pluginName: PLUGIN_NAME }),
-    ).rejects.toMatchObject({ statusCode: 401 });
+    ).rejects.toMatchObject({ name: "ServiceError", statusCode: 401 });
     expect(d.claimService.claim).not.toHaveBeenCalled();
     expect(agentCreatePrMock).not.toHaveBeenCalled();
   });

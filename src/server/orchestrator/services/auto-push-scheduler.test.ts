@@ -608,6 +608,7 @@ describe("auto-push scheduler — a push that cannot happen is never silent", ()
       expect(LFS_UPLOAD_AGENT_NOTICE).toMatch(/^\[System\] /);
       expect(LFS_UPLOAD_AGENT_NOTICE).toContain('`git lfs push origin "$(git branch --show-current)"`');
       expect(LFS_UPLOAD_AGENT_NOTICE).toContain("`git push --no-verify`");
+      expect(LFS_UPLOAD_AGENT_NOTICE).toContain("If a rewind has removed these commits");
       expect(LFS_UPLOAD_AGENT_NOTICE).not.toContain("shipit/");
     });
   });

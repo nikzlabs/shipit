@@ -76,7 +76,7 @@ describe("buildSessionMessageOutcomeNotice", () => {
     post("smp-a", { state: "delivered", queued: false });
     expect(notice()).toContain("its agent was told");
     chatHistoryManager.updateSessionMessageProposalCard(SESSION, "smp-a", { queued: true });
-    expect(notice()).toContain("DELIVERED");
+    expect(notice()).toMatch(/DELIVERED.*when the session is free/);
     expect(notice()).not.toContain("its agent was told");
   });
 

@@ -3405,6 +3405,7 @@ describe("rebase-driver: buildSyncFailureNotice", () => {
     );
     expect(notice).toMatch(/^Sync with `main` failed: the rebase replaces `\.claude\/skills`/);
     expect(notice).toContain("The rebase did not change your branch.");
+    expect(notice).toContain("`git status` does not show");
     expect(notice).not.toMatch(/error:|Aborting/);
   });
 });

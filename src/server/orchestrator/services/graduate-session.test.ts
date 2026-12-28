@@ -5,6 +5,7 @@ import type { RepoStore } from "../repo-store.js";
 import type { PrStatusPoller } from "../pr-status-poller.js";
 import type { GitManager } from "../../shared/git.js";
 import type { SessionInfo, SessionTitleSource, WsServerMessage } from "../../shared/types.js";
+import type { PrStatusSummary } from "../../shared/types/github-types.js";
 import { TEST_CREDENTIALS_DIR } from "../credentials-test-helpers.js";
 
 async function flush(predicate: () => boolean, maxTicks = 50): Promise<void> {
@@ -525,7 +526,7 @@ describe("graduateSession", () => {
   });
 
   describe("the PR-ready card", () => {
-    async function graduate(tracked: object | undefined): Promise<WsServerMessage[]> {
+    async function graduate(tracked?: Partial<PrStatusSummary>): Promise<WsServerMessage[]> {
       vi.doMock("../session-namer.js", () => ({
         generateSessionName: vi.fn(async () => ({ name: { slug: "thing", title: "Thing" } })),
       }));
@@ -546,13 +547,13 @@ describe("graduateSession", () => {
     }
 
     it("is emitted with the diff stats when no PR is tracked", async () => {
-      expect(await graduate(undefined)).toContainEqual(expect.objectContaining({
+      expect(await graduate()).toContainEqual(expect.objectContaining({
         type: "pr_lifecycle_update", phase: "ready", totalInsertions: 3, totalDeletions: 1,
       }));
     });
 
     it("is skipped when a PR is already tracked", async () => {
-      const messageTypes = (await graduate({ phase: "open" })).map((m) => m.type);
+      const messageTypes = (await graduate({ prState: "open" })).map((m) => m.type);
       expect(messageTypes).toContain("session_renamed");
       expect(messageTypes).not.toContain("pr_lifecycle_update");
     });

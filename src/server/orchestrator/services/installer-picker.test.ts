@@ -295,7 +295,7 @@ describe("deployment/vps/setup.sh — checkbox prompt (docs/271)", () => {
       const run = spawnSync("bash", [SETUP_SH, "--dry-run"], {
         input: "",
         encoding: "utf8",
-        env: { ...process.env, [variable]: value },
+        env: { PATH: process.env.PATH, HOME: root, [variable]: value },
       });
       if (run.status !== 0) expect(run.stderr).toContain(`Error: ${variable} must be`);
       return run.status === 0;
