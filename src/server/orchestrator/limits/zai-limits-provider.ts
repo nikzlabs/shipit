@@ -1,4 +1,5 @@
 import type { LimitsProvider } from "../agents/types.js";
+import { getErrorMessage } from "../../shared/utils.js";
 import type {
   LimitsRefreshResult,
   SubscriptionLimits,
@@ -135,8 +136,8 @@ export class ZaiLimitsProvider implements LimitsProvider {
         },
       });
     } catch (err) {
-      console.warn(`[zai-limits] quota fetch network error: ${errMsg(err)}`);
-      return { routeId, outcome: "failed", detail: `network error: ${errMsg(err)}` };
+      console.warn(`[zai-limits] quota fetch network error: ${getErrorMessage(err)}`);
+      return { routeId, outcome: "failed", detail: `network error: ${getErrorMessage(err)}` };
     }
 
     if (response.status === 429) {
@@ -163,7 +164,7 @@ export class ZaiLimitsProvider implements LimitsProvider {
     try {
       body = await response.json();
     } catch (err) {
-      console.warn(`[zai-limits] quota fetch non-JSON body: ${errMsg(err)}`);
+      console.warn(`[zai-limits] quota fetch non-JSON body: ${getErrorMessage(err)}`);
       return { routeId, outcome: "failed", detail: "response was not JSON" };
     }
 
@@ -345,8 +346,4 @@ function retryAfterMs(response: Response): number {
     if (Number.isFinite(secs) && secs > 0) return secs * 1000;
   }
   return DEFAULT_429_LOCKOUT_MS;
-}
-
-function errMsg(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
