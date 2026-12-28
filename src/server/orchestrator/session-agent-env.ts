@@ -3,6 +3,7 @@ import { isOpenCodeHarness } from "../shared/opencode-harness.js";
 import { perSessionCredentialsDir } from "./session-credentials-scaffold.js";
 import { revokeOpenCodeAccount } from "./openai-account-delivery.js";
 import type { ProviderRouteKind } from "../shared/types/domain-types/provider.js";
+import fs from "node:fs";
 import path from "node:path";
 import type { SessionRunnerInterface, SystemTurnDeps } from "./session-runner.js";
 import type { SessionManager } from "./sessions.js";
@@ -314,6 +315,13 @@ export async function prepareSessionAgentEnvironment(
   let session = deps.sessionManager.get(sessionId);
   if (!session) return {};
   const isTurn = args.enforceAccountRouting === true;
+  const preparing = isTurn ? runner?.getAgent() ?? null : null;
+  // After an await, another turn, or another runner, can own the session's credentials and their watch.
+  const replaced = (): boolean => {
+    if (!runner) return false;
+    // Each turn has its agent in the slot before it prepares, and leaves it only when it ends.
+    return runner.disposed || (runner.getAgent() ?? null) !== preparing;
+  };
   // Persist the default so credential routing and spawn parameters read the same selection.
   if (isTurn && !modelSelectionOf(session)) {
     const derived = firstEligibleSelectionForHarness(agentId, { credentialStore: deps.credentialStore });
@@ -375,7 +383,8 @@ export async function prepareSessionAgentEnvironment(
       }
     } else if (selectedRoute?.kind === "account") {
       if (deps.ensureAgentTokenFresh && !await deps.ensureAgentTokenFresh("codex", selectedRoute.id)) throw new Error("ChatGPT account renewal failed. Reconnect the OpenAI account.");
-      ensureSessionAccountCredentials(deps.credentialsDir, sessionId, agentId, selectedRoute.id);
+      if (replaced()) return {};
+      await ensureSessionAccountCredentials(deps.credentialsDir, sessionId, agentId, selectedRoute.id);
     } else {
       revokeOpenCodeAccount(perSessionCredentialsDir(deps.credentialsDir, sessionId), undefined, agentId);
     }
@@ -407,11 +416,21 @@ export async function prepareSessionAgentEnvironment(
   );
 
   if (isTurn && runner instanceof ContainerSessionRunner) {
+    const assertStillOurs = (): void => {
+      if (replaced()) throw new Error("Another turn or runner took the session while its credentials were copied.");
+    };
     // Identity checks must throw on failure; the old files may belong to another account.
     if (selectedRoute?.kind === "account") {
-      const outcome = ensureSessionAccountCredentials(
-        deps.credentialsDir, sessionId, credentialAgentId, selectedRoute.id,
-      );
+      let outcome: Awaited<ReturnType<typeof ensureSessionAccountCredentials>>;
+      try {
+        outcome = await ensureSessionAccountCredentials(
+          deps.credentialsDir, sessionId, credentialAgentId, selectedRoute.id, assertStillOurs,
+        );
+      } catch (err) {
+        // The executor ends such a turn itself. No route: this account's files are not in the session.
+        if (replaced()) return {};
+        throw err;
+      }
       if (outcome !== "match") {
         console.log(
           `[credentials] ${sessionId} account subtree ${outcome} for ${selectedRoute.id}`,
@@ -420,13 +439,16 @@ export async function prepareSessionAgentEnvironment(
     }
     try {
       if (selectedRoute?.kind !== "account" && !session.agentPinned) {
-        provisionAgentCredentials(deps.credentialsDir, sessionId, agentId);
+        await provisionAgentCredentials(deps.credentialsDir, sessionId, agentId, assertStillOurs);
       }
       // eslint-disable-next-line no-restricted-syntax -- docs/155: Claude-only memory dir layout, see provisionRepoMemory
       if (!session.agentPinned && agentId === "claude" && session.remoteUrl) {
         provisionRepoMemory(deps.credentialsDir, sessionId, repoUrlToHash(session.remoteUrl));
       }
     } catch (err) {
+      if (replaced()) return {};
+      // Removed during the copy: the steps below would make its directory again, with a token.
+      if (!fs.existsSync(perSessionCredentialsDir(deps.credentialsDir, sessionId))) throw err;
       console.warn("[credentials] provisioning failed:", getErrorMessage(err));
     }
     // docs/305 — derive ~/.ssh from the durable grant every turn, so a recreated
@@ -527,6 +549,8 @@ export async function prepareSessionAgentEnvironment(
     );
   }
 
+  if (isTurn && runner instanceof ContainerSessionRunner && replaced()) return {};
+
   // Warm-ups have no route and must not copy the flat token over an account's subtree.
   if (isTurn && runner instanceof ContainerSessionRunner) {
     try {
@@ -613,7 +637,8 @@ export function finalizeSessionAgentEnvironment(
   // Resident processes can rotate tokens between turns; keep their watchers alive.
   const residentAgentAlive =
     runner instanceof ContainerSessionRunner && (runner.getAgent() ?? null) !== null;
-  if (!residentAgentAlive) stopTokenWriteBackWatch(args.sessionId);
+  // A disposed runner has stopped its own watch; one that is there belongs to its replacement.
+  if (!residentAgentAlive && !runner?.disposed) stopTokenWriteBackWatch(args.sessionId);
   if (!(runner instanceof ContainerSessionRunner)) return;
   const session = args.deps.sessionManager.get(args.sessionId);
   try {

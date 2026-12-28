@@ -15,6 +15,7 @@ import type {
   AgentProcessEvents,
   AgentId,
   AgentRunParams,
+  WsClientMessage,
 } from "../../shared/types.js";
 import {
   TestClient,
@@ -361,6 +362,41 @@ describe("Integration: Codex agent — validation and default agent", () => {
     const err = await client.receiveType("error");
     expect((err as { message: string }).message).toContain("locked to claude");
 
+    client.close();
+  });
+
+  it.each<WsClientMessage>([
+    { type: "set_agent", agentId: "codex" },
+    { type: "set_model", model: "gpt-6.1-sol" },
+  ])("$type to another agent is rejected while the first turn still prepares its credentials", async (change) => {
+    const client = await TestClient.connect(port);
+    await client.receive();
+    client.send({ type: "send_message", text: "Hello" });
+    await waitForClaude(() => lastClaude);
+    dbManager.db.prepare("UPDATE sessions SET agent_pinned = 0 WHERE id = ?").run(client.sessionId);
+    expect(sessionManager.get(client.sessionId)?.agentPinned).toBeFalsy();
+
+    client.send(change);
+    const err = await client.receiveType("error");
+    expect((err as { message: string }).message).toMatch(/locked to claude/i);
+    expect(sessionManager.get(client.sessionId)?.agentId ?? "claude").toBe("claude");
+
+    client.close();
+  });
+
+  it("a second connection does not change the agent while the first turn still prepares its credentials", async () => {
+    const client = await TestClient.connect(port);
+    await client.receive();
+    client.send({ type: "send_message", text: "Hello" });
+    await waitForClaude(() => lastClaude);
+    dbManager.db.prepare("UPDATE sessions SET agent_pinned = 0, model = NULL WHERE id = ?").run(client.sessionId);
+
+    const second = await TestClient.connect(port, client.sessionId, { agent: "codex", model: "gpt-6.1-sol" });
+    await second.receive();
+    expect(sessionManager.get(client.sessionId)?.agentId).toBe("claude");
+    expect(sessionManager.get(client.sessionId)?.model).not.toBe("gpt-6.1-sol");
+
+    second.close();
     client.close();
   });
 

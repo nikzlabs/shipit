@@ -33,8 +33,8 @@ describe("reads of a session's checkout", () => {
     ["package.json", () => [readNodePin(checkout), isPnpmRepo(checkout), hasInstallLifecycleScript(checkout)]],
     ["package-lock.json", () => computeDepsHash(checkout, ["package-lock.json"])],
     [".git/info/exclude", () => [ensureGitExcluded(checkout, ["x"]), ensureGitExcludedBlock(checkout, "b", ["x"])]],
-  ])("do not wait on %s when it is not a regular file", (name, read) => {
-    expect(msWithFifoAt(path.join(checkout, name), read)).toBeLessThan(FIFO_WAIT_MS);
+  ])("do not wait on %s when it is not a regular file", async (name, read) => {
+    expect(await msWithFifoAt(path.join(checkout, name), read)).toBeLessThan(FIFO_WAIT_MS);
   });
 
   it("do not wait on a skill file that is not a regular file", async () => {

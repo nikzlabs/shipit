@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import type { SessionIdentity } from "../shared/session-identity.js";
@@ -77,12 +78,24 @@ export function copyTrustedTree(src: string, dst: string, opts: CopyTreeOptions)
       throw err;
     }
     if (stat.isFile()) {
-      await fsp.copyFile(item.src, item.dst, fsp.constants.COPYFILE_EXCL);
+      try {
+        await fsp.copyFile(item.src, item.dst, fsp.constants.COPYFILE_EXCL);
+      } catch (err) {
+        // A CLI that runs on the source replaces and removes its files.
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+      }
       return [];
     }
     if (!stat.isDirectory()) return [];
     await fsp.mkdir(item.dst, { mode: stat.mode & 0o777 });
-    return (await fsp.readdir(item.src)).map((name) => ({
+    let names: string[];
+    try {
+      names = await fsp.readdir(item.src);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw err;
+    }
+    return names.map((name) => ({
       src: path.join(item.src, name),
       dst: path.join(item.dst, name),
     }));
@@ -104,4 +117,40 @@ export function chownTrustedTree(root: string, owner: SessionIdentity, signal: A
     if (!stat.isDirectory()) return [];
     return (await fsp.readdir(target)).map((name) => path.join(target, name));
   });
+}
+
+/**
+ * Deletes a tree that was moved out of a session. A process of the session can still hold one of its
+ * directories open and put a link there, so no path goes through a directory it can write to: each
+ * subdirectory is first moved beside `root`, whose parent must be out of every session's reach.
+ */
+export function removeDetachedTree(root: string): Promise<void> {
+  const parent = path.dirname(root);
+  return walkTree(root, async (target) => {
+    if (await unlinked(target)) return [];
+    const found: string[] = [];
+    for (const name of await fsp.readdir(target)) {
+      const entry = path.join(target, name);
+      if (await unlinked(entry)) continue;
+      const moved = path.join(parent, randomUUID());
+      await fsp.rename(entry, moved);
+      found.push(moved);
+    }
+    await fsp.rmdir(target);
+    return found;
+  });
+}
+
+/** False for a directory. */
+async function unlinked(target: string): Promise<boolean> {
+  try {
+    await fsp.unlink(target);
+    return true;
+  } catch (err) {
+    const { code } = err as NodeJS.ErrnoException;
+    if (code === "ENOENT") return true;
+    // macOS answers EPERM.
+    if (code === "EISDIR" || code === "EPERM") return false;
+    throw err;
+  }
 }

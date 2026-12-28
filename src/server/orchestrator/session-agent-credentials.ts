@@ -3,6 +3,7 @@ import { isOpenCodeHarness } from "../shared/opencode-harness.js";
 import fs from "node:fs";
 import path from "node:path";
 import type { AgentId } from "../shared/types/agent-types.js";
+import type { SessionIdentity } from "../shared/session-identity.js";
 import {
   ensureClaudeWorkspaceTrusted,
   ensureSessionClaudeUserConfigDefaults,
@@ -19,8 +20,8 @@ import {
   AGENT_CREDENTIAL_PATHS,
   SUB_AGENT_HOME_SUBDIR,
   agentCredentialDirs,
+  chownSessionCredentialEntries,
   chownSessionCredentialsTree,
-  copyCredentialPath,
   isAccountDirName,
   perSessionCredentialsDir,
   readSessionAccountMarker,
@@ -28,7 +29,7 @@ import {
   writeSessionAccountMarker,
   writeSessionGitConfig,
 } from "./session-credentials-scaffold.js";
-import { abortStagedSpawnHomes, discardSpawnHome, withSpawnHomeStaging } from "./spawn-home-staging.js";
+import { abortStagedCredentials, discardCredentials, withCredentialStaging } from "./credential-staging.js";
 import { chownTrustedTree, copyTrustedTree } from "./tree-walk.js";
 import { chownTreeToSessionWorker, identityForTarget } from "./session-worker-uid.js";
 import {
@@ -40,36 +41,33 @@ import {
   writeTreeFile,
 } from "../shared/session-tree.js";
 
-export function provisionAgentCredentials(
+export async function provisionAgentCredentials(
   credentialsRoot: string,
   sessionId: string,
   agentId: AgentId,
-): void {
-  provisionAgentCredentialsFromRoot(credentialsRoot, sessionId, agentId, credentialsRoot, false);
+  assertWanted?: () => void,
+): Promise<void> {
+  await provisionAgentCredentialsFromRoot(credentialsRoot, sessionId, agentId, null, assertWanted);
 }
 
-export function provisionProviderAccountCredentials(
+export async function provisionProviderAccountCredentials(
   credentialsRoot: string,
   sessionId: string,
   agentId: AgentId,
   accountId: string,
-): void {
-  // Read before the credentials are replaced: a failed read after it would leave them under the earlier account's name.
-  const record = requireSessionAccountMarker(credentialsRoot, sessionId);
+  /** Throws when nobody waits for the credentials any more. Called in the tick that delivers them. */
+  assertWanted?: () => void,
+): Promise<void> {
   // OpenCode needs an access-only ChatGPT projection in a private XDG home.
   if (isOpenCodeHarness(agentId)) {
+    // Read before the credentials are replaced: a failed read after it would leave them under the earlier account's name.
+    const record = requireSessionAccountMarker(credentialsRoot, sessionId);
     provisionOpenCodeAccount(providerAccountCredentialRoot(credentialsRoot, agentId, accountId), perSessionCredentialsDir(credentialsRoot, sessionId), accountId, undefined, agentId);
     chownSessionCredentialsTree(credentialsRoot, sessionId);
-  } else {
-    provisionAgentCredentialsFromRoot(
-      credentialsRoot,
-      sessionId,
-      agentId,
-      providerAccountCredentialRoot(credentialsRoot, agentId, accountId),
-      true,
-    );
+    writeSessionAccountMarker(credentialsRoot, sessionId, agentId, accountId, record);
+    return;
   }
-  writeSessionAccountMarker(credentialsRoot, sessionId, agentId, accountId, record);
+  await provisionAgentCredentialsFromRoot(credentialsRoot, sessionId, agentId, accountId, assertWanted);
 }
 
 export { readSessionAccountMarker, requireSessionAccountMarker, writeSessionAccountMarker };
@@ -122,12 +120,13 @@ export function writeSessionResidentRoute(
   writeTreeFile(dir, SESSION_RESIDENT_ROUTE, JSON.stringify(current));
 }
 
-export function ensureSessionAccountCredentials(
+export async function ensureSessionAccountCredentials(
   credentialsRoot: string,
   sessionId: string,
   agentId: AgentId,
   accountId: string,
-): "match" | "provisioned" | "adopted" | "replaced" {
+  assertWanted?: () => void,
+): Promise<"match" | "provisioned" | "adopted" | "replaced"> {
   const recorded = requireSessionAccountMarker(credentialsRoot, sessionId)[agentId];
   if (recorded === accountId) {
     if (isOpenCodeHarness(agentId)) provisionOpenCodeAccount(providerAccountCredentialRoot(credentialsRoot, agentId, accountId), perSessionCredentialsDir(credentialsRoot, sessionId), accountId, undefined, agentId);
@@ -137,7 +136,7 @@ export function ensureSessionAccountCredentials(
   // A switch replaces the token of the recorded account, so only an unrecorded one is read.
   const sessionToken = recorded === undefined ? readFirstTokenFile(sessionDir, agentId) : null;
   if (recorded === undefined && sessionToken === null) {
-    provisionProviderAccountCredentials(credentialsRoot, sessionId, agentId, accountId);
+    await provisionProviderAccountCredentials(credentialsRoot, sessionId, agentId, accountId, assertWanted);
     return "provisioned";
   }
   if (recorded === undefined && sessionToken !== null) {
@@ -150,7 +149,7 @@ export function ensureSessionAccountCredentials(
       return "adopted";
     }
   }
-  provisionProviderAccountCredentials(credentialsRoot, sessionId, agentId, accountId);
+  await provisionProviderAccountCredentials(credentialsRoot, sessionId, agentId, accountId, assertWanted);
   return "replaced";
 }
 
@@ -185,14 +184,14 @@ export function revokeSessionProviderCredentials(
   const dir = perSessionCredentialsDir(credentialsRoot, sessionId);
   if (!fs.existsSync(dir)) return;
   for (const rel of AGENT_CREDENTIAL_PATHS[agentId]) {
-    removeProviderSubtreeForReplacement(dir, rel);
+    removeProviderSubtreeForReplacement(credentialsRoot, dir, rel);
   }
   // A stale marker would skip reprovisioning on the next turn.
   clearSessionAccountMarker(credentialsRoot, sessionId, agentId);
 }
 
 // Preserve conversation state when replacing credentials, including unknown agent subtrees.
-function removeProviderSubtreeForReplacement(sessionDir: string, rel: string): void {
+function removeProviderSubtreeForReplacement(credentialsRoot: string, sessionDir: string, rel: string): void {
   clearNonDirectories(sessionDir, path.dirname(rel));
   const target = path.join(sessionDir, rel);
   const stat = fs.lstatSync(target, { throwIfNoEntry: false });
@@ -207,22 +206,24 @@ function removeProviderSubtreeForReplacement(sessionDir: string, rel: string): v
   const preserved = SUBTREE_STATE_SUBPATHS[rel];
   if (!preserved) return;
 
-  prunePreserving(target, preserved.map((sub) => sub.split("/")));
+  prunePreserving(credentialsRoot, sessionDir, rel, preserved.map((sub) => sub.split("/")));
 }
 
 // A preserved entry can be a path: Antigravity keeps its token beside its conversation state in `antigravity-cli/`.
-function prunePreserving(dir: string, keep: string[][]): void {
-  for (const entry of fs.readdirSync(dir)) {
-    const matching = keep.filter((segments) => segments[0] === entry);
-    const child = path.join(dir, entry);
-    if (matching.some((segments) => segments.length === 1)) continue;
-    const deeper = matching.map((segments) => segments.slice(1)).filter((segments) => segments.length > 0);
-    if (deeper.length === 0 || !fs.lstatSync(child).isDirectory()) {
-      fs.rmSync(child, { recursive: true, force: true });
-      continue;
+function prunePreserving(credentialsRoot: string, sessionDir: string, rel: string, keep: string[][]): void {
+  withTreeDir(sessionDir, rel, (dir) => {
+    for (const entry of fs.readdirSync(dir)) {
+      const matching = keep.filter((segments) => segments[0] === entry);
+      const child = path.join(dir, entry);
+      if (matching.some((segments) => segments.length === 1)) continue;
+      const deeper = matching.map((segments) => segments.slice(1)).filter((segments) => segments.length > 0);
+      if (deeper.length === 0 || !fs.lstatSync(child).isDirectory()) {
+        discardCredentials(credentialsRoot, child);
+        continue;
+      }
+      prunePreserving(credentialsRoot, sessionDir, path.join(rel, entry), deeper);
     }
-    prunePreserving(child, deeper);
-  }
+  });
 }
 
 /** The second argument is the agent's home below the session's credentials, "" for the session's own. */
@@ -256,37 +257,97 @@ export function ensureLocalWorkspaceTrust(
 }
 
 // A source root's conversation state belongs to runs made in it, never to a session (planning#698).
-function copyProviderSubtree(sourceRoot: string, destRoot: string, rel: string): void {
-  copyCredentialPath(sourceRoot, destRoot, rel, SUBTREE_STATE_SUBPATHS[rel]);
+async function stageCredentials(sourceRoot: string, staging: string, agentId: AgentId, signal: AbortSignal): Promise<void> {
+  const exclude = new Set([
+    ...AGENT_CREDENTIAL_PATHS[agentId].flatMap((rel) => (SUBTREE_STATE_SUBPATHS[rel] ?? []).map((sub) => path.join(sourceRoot, rel, sub))),
+    // stageTokens copies them.
+    ...(AGENT_TOKEN_FILES[agentId] ?? []).map((rel) => path.join(sourceRoot, rel)),
+  ]);
+  for (const rel of AGENT_CREDENTIAL_PATHS[agentId]) {
+    const src = path.join(sourceRoot, rel);
+    fs.mkdirSync(path.dirname(path.join(staging, rel)), { recursive: true });
+    await copyTrustedTree(src, path.join(staging, rel), { exclude, signal });
+  }
+  // Create symlink targets even for key-only agents.
+  for (const rel of agentCredentialDirs(agentId)) fs.mkdirSync(path.join(staging, rel), { recursive: true });
 }
 
-function provisionAgentCredentialsFromRoot(
+/** For the tick that delivers them: a new sign-in or a sign-out can replace the tokens while the rest is copied. */
+function stageTokens(sourceRoot: string, staging: string, agentId: AgentId, owner: SessionIdentity | null): void {
+  for (const rel of AGENT_TOKEN_FILES[agentId] ?? []) {
+    const src = path.join(sourceRoot, rel);
+    const dst = path.join(staging, rel);
+    if (!fs.existsSync(src)) continue;
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.copyFileSync(src, dst);
+    if (!owner) continue;
+    for (const target of [path.dirname(dst), dst]) {
+      try {
+        fs.lchownSync(target, owner.uid, owner.gid);
+      } catch (err) {
+        console.warn(`[session-credentials] chown failed for ${target}:`, err);
+      }
+    }
+  }
+}
+
+/** Moves a staged entry to `root/rel`. A directory that is already there keeps its other entries. */
+function moveIntoSession(credentialsRoot: string, staged: string, sessionDir: string, rel: string): void {
+  const stagedStat = fs.lstatSync(staged, { throwIfNoEntry: false });
+  if (!stagedStat) return;
+  const merge = withTreeDir(sessionDir, path.dirname(rel), (dir) => {
+    const target = path.join(dir, path.basename(rel));
+    const present = fs.lstatSync(target, { throwIfNoEntry: false });
+    if (present?.isDirectory() && stagedStat.isDirectory()) return true;
+    if (present) discardCredentials(credentialsRoot, target);
+    fs.renameSync(staged, target);
+    return false;
+  }, { create: true });
+  if (merge === null) throw new Error(`${path.join(sessionDir, path.dirname(rel))} is not a real directory`);
+  if (!merge) return;
+  for (const name of fs.readdirSync(staged)) {
+    moveIntoSession(credentialsRoot, path.join(staged, name), sessionDir, path.join(rel, name));
+  }
+}
+
+/** From the account, which replaces what the session holds, or from the flat root, when `accountId` is null. */
+async function provisionAgentCredentialsFromRoot(
   credentialsRoot: string,
   sessionId: string,
   agentId: AgentId,
-  sourceRoot: string,
-  replaceExistingProviderSubtree: boolean,
-): void {
+  accountId: string | null,
+  assertWanted: (() => void) | undefined,
+): Promise<void> {
+  const sourceRoot = accountId === null
+    ? credentialsRoot
+    : providerAccountCredentialRoot(credentialsRoot, agentId, accountId);
   const dir = perSessionCredentialsDir(credentialsRoot, sessionId);
   fs.mkdirSync(dir, { recursive: true });
   // The Git identity may have changed since the warm scaffold.
   writeSessionGitConfig(credentialsRoot, sessionId);
-  for (const rel of AGENT_CREDENTIAL_PATHS[agentId]) {
-    if (replaceExistingProviderSubtree) {
-      removeProviderSubtreeForReplacement(dir, rel);
+  await withCredentialStaging(credentialsRoot, { sessionId, agentId, accountId }, undefined, async (staging, aborted) => {
+    await stageCredentials(sourceRoot, staging, agentId, aborted);
+    const owner = identityForTarget(dir);
+    if (owner) await chownTrustedTree(staging, owner, aborted);
+
+    // One tick from here on: neither the agent nor a sign-out sees credentials without their account.
+    aborted.throwIfAborted();
+    assertWanted?.();
+    if (!fs.existsSync(dir)) throw new Error("The session was removed while its credentials were copied.");
+    // Read before the credentials are replaced: a failed read after it would leave them under the earlier account's name.
+    const record = accountId === null ? null : requireSessionAccountMarker(credentialsRoot, sessionId);
+    stageTokens(sourceRoot, staging, agentId, owner);
+    for (const rel of AGENT_CREDENTIAL_PATHS[agentId]) {
+      if (record) removeProviderSubtreeForReplacement(credentialsRoot, dir, rel);
+      clearNonDirectories(dir, path.dirname(rel));
+      moveIntoSession(credentialsRoot, path.join(staging, rel), dir, rel);
     }
-    copyProviderSubtree(sourceRoot, dir, rel);
-  }
-  // Create symlink targets even for key-only agents, before handing ownership to the worker.
-  for (const rel of agentCredentialDirs(agentId)) {
-    try {
-      withTreeDir(dir, rel, () => true, { create: true, replace: true });
-    } catch (err) {
-      console.warn(`[session-credentials] could not materialize ${rel} for ${agentId}:`, err);
-    }
-  }
-  POST_PROVISION_CONFIG[agentId]?.(dir, "");
-  chownSessionCredentialsTree(credentialsRoot, sessionId);
+    POST_PROVISION_CONFIG[agentId]?.(dir, "");
+    chownSessionCredentialEntries(credentialsRoot, sessionId, AGENT_CREDENTIAL_PATHS[agentId]);
+    if (record) writeSessionAccountMarker(credentialsRoot, sessionId, agentId, accountId, record);
+    // Only empty directories are left. Not awaited: the session could be removed before the caller goes on.
+    fs.rmSync(staging, { recursive: true, force: true });
+  });
 }
 
 // Sign-out sweep: an older build could leave a consult's credentials in the session's own subtree.
@@ -298,7 +359,7 @@ export function removeSubAgentCredentials(
   const dir = perSessionCredentialsDir(credentialsRoot, sessionId);
   for (const rel of AGENT_CREDENTIAL_PATHS[subAgentId]) {
     try {
-      removeProviderSubtreeForReplacement(dir, rel);
+      removeProviderSubtreeForReplacement(credentialsRoot, dir, rel);
     } catch {
       // Retry cleanup on the next provision.
     }
@@ -413,13 +474,8 @@ export async function provisionSubAgentSpawnHome(
   }
 
   // An account's directory can hold thousands of files (Codex keeps its plugin catalogue there).
-  await withSpawnHomeStaging(credentialsRoot, { sessionId, ...provenance }, signal, async (staging, aborted) => {
-    for (const rel of AGENT_CREDENTIAL_PATHS[subAgentId]) {
-      const src = path.join(sourceRoot, rel);
-      const exclude = new Set((SUBTREE_STATE_SUBPATHS[rel] ?? []).map((sub) => path.join(src, sub)));
-      fs.mkdirSync(path.dirname(path.join(staging, rel)), { recursive: true });
-      await copyTrustedTree(src, path.join(staging, rel), { exclude, signal: aborted });
-    }
+  await withCredentialStaging(credentialsRoot, { sessionId, ...provenance }, signal, async (staging, aborted) => {
+    await stageCredentials(sourceRoot, staging, subAgentId, aborted);
     finishSpawnHome(staging, "", provenance);
     const owner = identityForTarget(sessionDir);
     if (owner) await chownTrustedTree(staging, owner, aborted);
@@ -427,6 +483,7 @@ export async function provisionSubAgentSpawnHome(
     aborted.throwIfAborted();
     // Made again here, the directory of a removed session would keep credentials that nothing revokes.
     if (!fs.existsSync(sessionDir)) throw new Error("The session was removed while its run was prepared.");
+    stageTokens(sourceRoot, staging, subAgentId, owner);
     placeSpawnHome(sessionDir, spawnId, (home) => { fs.renameSync(staging, home); });
   });
 }
@@ -434,8 +491,7 @@ export async function provisionSubAgentSpawnHome(
 function removeSpawnHome(credentialsRoot: string, sessionId: string, spawnId: string): void {
   try {
     withTreeDir(perSessionCredentialsDir(credentialsRoot, sessionId), SUB_AGENT_HOME_SUBDIR, (dir) => {
-      const home = path.join(dir, spawnId);
-      if (!discardSpawnHome(credentialsRoot, home)) fs.rmSync(home, { recursive: true, force: true });
+      discardCredentials(credentialsRoot, path.join(dir, spawnId));
     });
   } catch {
     // Retry at the next container create.
@@ -501,7 +557,7 @@ export function removeSubAgentSpawnHomesOf(
   /** Only the homes provisioned from these accounts; every home of the agent when absent. */
   accountIds?: ReadonlySet<string>,
 ): void {
-  abortStagedSpawnHomes(subAgentId, { sessionId, accountIds });
+  abortStagedCredentials(subAgentId, { sessionId, accountIds });
   for (const entry of listSpawnHomes(credentialsRoot, sessionId)) {
     const home = subAgentSpawnHomeDir(credentialsRoot, sessionId, entry);
     let provenance: SpawnHomeProvenance | null = null;
