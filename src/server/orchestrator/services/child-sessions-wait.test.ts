@@ -260,7 +260,7 @@ describe("registerMergeWatch — arming again (docs/196-session-notify-on-merge)
   it("an armed watch stays as it is", () => {
     registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD);
     const before = sessionManager.getMergeWatch(CHILD);
-    expect(registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD)).toEqual({ childId: CHILD, state: "armed", alreadyArmed: true });
+    expect(registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD)).toEqual({ childId: CHILD, state: "armed", alreadyArmed: true, noOpenPr: true, childIdle: true });
     expect(sessionManager.getMergeWatch(CHILD)).toEqual(before);
   });
 
@@ -272,7 +272,7 @@ describe("registerMergeWatch — arming again (docs/196-session-notify-on-merge)
     sessionManager.setMergeWatch(CHILD, delivering);
 
     expect(registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD)).toEqual({
-      childId: CHILD, state: "merge-observed", alreadyArmed: false, skipsPr: 12,
+      childId: CHILD, state: "merge-observed", alreadyArmed: false, skipsPr: 12, noOpenPr: true, childIdle: true,
     });
     const queued = sessionManager.getMergeWatch(CHILD)!;
     expect(queued).toMatchObject(delivering);
@@ -290,7 +290,7 @@ describe("registerMergeWatch — arming again (docs/196-session-notify-on-merge)
       sessionManager.setMergeWatch(CHILD, { parentSessionId: PARENT, state, registeredAt: "t0", reportedPr });
 
       expect(registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD)).toEqual({
-        childId: CHILD, state: "armed", alreadyArmed: false, skipsPr: 12,
+        childId: CHILD, state: "armed", alreadyArmed: false, skipsPr: 12, noOpenPr: true, childIdle: true,
       });
       expect(sessionManager.getMergeWatch(CHILD)).toMatchObject({ state: "armed", reportedPr });
     }
@@ -313,7 +313,7 @@ describe("registerMergeWatch — arming again (docs/196-session-notify-on-merge)
     sessionManager.setMergeWatch(CHILD, {
       parentSessionId: PARENT, state: "delivery-failed", registeredAt: "t0", mergedPr: MERGED_PR, unreportedPrs: [later],
     });
-    expect(registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD)).toEqual({ childId: CHILD, state: "armed", alreadyArmed: false });
+    expect(registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD)).toEqual({ childId: CHILD, state: "armed", alreadyArmed: false, noOpenPr: false, childIdle: true });
     const armed = sessionManager.getMergeWatch(CHILD);
     expect(armed?.reportedPr).toBeUndefined();
     expect(armed?.unreportedPrs).toEqual([{ outcome: "merged", ...MERGED_PR }, later]);
@@ -436,6 +436,52 @@ describe("registerMergeWatch — a resolved child (docs/196-session-notify-on-me
   it("arms on a child with an open PR", () => {
     sessionManager.setPrStatus(CHILD, prStatus("open"));
     expect(registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD).state).toBe("armed");
+  });
+});
+
+describe("registerMergeWatch — says whether the child has an open PR and is idle", () => {
+  let sessionManager: SessionManager;
+
+  function prStatus(prState: "open" | "merged"): PrStatusSummary {
+    return {
+      sessionId: CHILD, prNumber: 12, prUrl: "https://github.com/o/r/pull/12", prTitle: "Step", prBody: "",
+      prState, baseBranch: "main", headBranch: "b", insertions: 1, deletions: 0,
+      checks: { state: "none", total: 0, passed: 0, failed: 0, pending: 0 },
+      mergeable: "mergeable", reviewDecision: "none", autoMergeEnabled: false,
+    };
+  }
+  const runners = (runner: Partial<StubRunner>) => ({
+    get: () => ({ running: false, queueLength: 0, backgroundWorkDescriptions: [], ...runner }) as unknown as SessionRunnerInterface,
+  });
+
+  beforeEach(() => { sessionManager = trackParentAndChild(); });
+
+  it("arms, and flags it, on a child that merged its PR inside its last turn and went idle", () => {
+    // Merged inside the turn, so the child is not resolved and the arm is not refused.
+    sessionManager.setPrStatus(CHILD, prStatus("merged"));
+    sessionManager.setMergeWatch(CHILD, {
+      parentSessionId: PARENT, state: "delivered", registeredAt: "t0", reportedPr: { prNumber: 12, outcome: "merged" },
+    });
+    expect(registerMergeWatch(sessionManager, runners({}), PARENT, CHILD)).toMatchObject({
+      state: "armed", skipsPr: 12, noOpenPr: true, childIdle: true,
+    });
+  });
+
+  it("an ended PR that the arm reports at once is not a wait for the next PR", () => {
+    sessionManager.setPrStatus(CHILD, prStatus("merged"));
+    expect(registerMergeWatch(sessionManager, runners({}), PARENT, CHILD)).toMatchObject({ noOpenPr: false, childIdle: true });
+  });
+
+  it("a child with an open PR has one", () => {
+    sessionManager.setPrStatus(CHILD, prStatus("open"));
+    expect(registerMergeWatch(sessionManager, NO_RUNNERS, PARENT, CHILD)).toMatchObject({ noOpenPr: false });
+  });
+
+  it("a child with a running turn, background work or a queued turn is not idle", () => {
+    for (const runner of [{ running: true }, { backgroundWorkDescriptions: ["Explore"] }, { queueLength: 1 }]) {
+      sessionManager.setMergeWatch(CHILD, null);
+      expect(registerMergeWatch(sessionManager, runners(runner), PARENT, CHILD)).toMatchObject({ noOpenPr: true, childIdle: false });
+    }
   });
 });
 

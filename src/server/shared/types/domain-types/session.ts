@@ -304,6 +304,8 @@ export interface SessionMergeWatch {
   ignoresPrsEndedBefore?: string;
   /** Parent's watch: the parent armed again while this watch was `merge-observed`. A new watch follows when this one ends. */
   rearmedAt?: string;
+  /** Parent's watch: the child's transcript revision when the parent was told it went idle with no open PR. */
+  idleNoticeRevision?: number;
   /**
    * Parent's watch: the PRs that resolved while this watch could not report them (it held
    * another PR, or had reported), oldest first. The next arm inherits them and reports the first.

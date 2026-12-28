@@ -282,6 +282,23 @@ ShipIt left in delivery it says `armed for the next PR; the notice about PR #N
 is still in delivery`. A line below says where the notice arrives. The
 `[merge-watch]` log line of each arm says the same.
 
+When the child has no open PR, the output says so (req 6), from `noOpenPr` and `childIdle` in
+the route's answer (`child-sessions.ts:childNow`). Idle is what `isChildResolved` reads as "no
+agent working" (`isAgentWorking`), plus an empty queue. A working child gets the line `no PR
+yet:`; an idle one gets a `warning:` that names `shipit session message <child>`. It never
+refuses: arming ahead of the next PR is legitimate.
+
+**A watched child that goes idle with no PR** (req 7). The runner's `idle` event, which fires
+last after a turn (`runner-registry-factory.ts:onRunnerIdle`), calls
+`MergeWatchManager.onChildIdle`, and so does the end of the child's background work, which
+fires no `idle`. With an armed watch, a live parent, no open PR, and no turn,
+background work or queue in the child, it stores a notice in the parent's inbox and tells it,
+as the merge notice does. Before that it asks GitHub once more for the child's PR
+(`forceRefreshSession`, waiting for its REST check of a PR that GraphQL missed), since a PR opened in the turn can be missing from the poller's
+cache, and checks again. The watch keeps the child's transcript revision
+(`idleNoticeRevision`); while it is unchanged the child has not run, so no second notice
+follows. A new arm writes a new watch, without it.
+
 ## The wake turn — what a `--self` watch sends
 
 Everything from here to *Correctness requirements* describes the wake turn.

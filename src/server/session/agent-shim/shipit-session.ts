@@ -980,11 +980,19 @@ export async function handleSessionNotifyOnMerge(args: string[], deps: RunDeps):
   } else if (skipsPr) {
     state = `${state} for the next PR; ${skipsPr} ended before this and is not reported (again)`;
   }
+  // Arming ahead of the next PR is legitimate, so this warns and does not refuse.
+  let noPr = "";
+  if (res.body.noOpenPr === true) {
+    noPr = res.body.childIdle === true
+      ? "\nwarning:         the child has no open PR and is idle, so this watch fires only after it gets more\n"
+        + `                 work (\`shipit session message ${id}\`) and opens a PR.`
+      : "\nno PR yet:       the child has no open PR; the watch fires for the next one it opens.";
+  }
   success(
     deps.io,
     `session-id:      ${id}\nnotify-on-merge: ${state}\n`
     + "on merge/close:  the notice goes to this session's inbox, and ShipIt tells you that it waits.\n"
-    + "                 Read it with `shipit session inbox`; arm again to follow the child's next PR.",
+    + `                 Read it with \`shipit session inbox\`; arm again to follow the child's next PR.${noPr}`,
   );
 }
 

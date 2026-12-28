@@ -805,6 +805,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     getSessionInbox: () => sessionInboxRef.ref ?? undefined,
     disarmNotices,
     getTimerRunner: () => timerRunnerRef.ref ?? undefined,
+    getMergeWatchManager: () => mergeWatchManagerRef.ref ?? undefined,
     scheduledRuns: { store: scheduleStore, notes: scheduleNotes },
     logStore,
     ...(dockerSecretsConfig ? { dockerSecretsConfig } : {}),
@@ -944,6 +945,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
   prStatusPollerRef.ref = prStatusPoller;
 
   mergeWatchManager.setPrStatusLookup((id) => prStatusPoller.getStatus(id));
+  mergeWatchManager.setPrStatusRefresh((id) => prStatusPoller.forceRefreshSession(id, { waitForMissingVerify: true }));
 
   const sessionTimers: SessionTimersDeps = {
     timers: timerStore, disarmNotices, sessionManager, chatHistoryManager, runnerRegistry,

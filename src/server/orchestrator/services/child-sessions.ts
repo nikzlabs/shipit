@@ -783,6 +783,23 @@ export interface RegisterMergeWatchResult {
   alreadyArmed: boolean;
   /** The parent was already told about this PR, or its notice is on its way: the watch does not fire for it. */
   skipsPr?: number;
+  /** The child has no open PR and no ended one is owed to the parent: the watch waits for its next PR. */
+  noOpenPr: boolean;
+  /** No turn or background work runs in the child, and none is queued. */
+  childIdle: boolean;
+}
+
+function childNow(
+  sessionManager: SessionManager,
+  runnerRegistry: Pick<SessionRunnerRegistry, "get">,
+  child: SessionInfo,
+  owesPr: boolean,
+): Pick<RegisterMergeWatchResult, "noOpenPr" | "childIdle"> {
+  const runner = runnerRegistry.get(child.id);
+  return {
+    noOpenPr: !owesPr && sessionManager.getPrStatus(child.id)?.prState !== "open",
+    childIdle: !isAgentWorking(runner) && (runner?.queueLength ?? 0) === 0,
+  };
 }
 
 /** The last PR of the child that merged or closed, from the two places that keep one. */
@@ -840,6 +857,7 @@ export function registerMergeWatch(
       state: "armed",
       alreadyArmed: true,
       ...(own.reportedPr ? { skipsPr: own.reportedPr.prNumber } : {}),
+      ...childNow(sessionManager, runnerRegistry, child, hasPrToReport(sessionManager, child, own.reportedPr, unreportedPrs(own))),
     };
   }
   if (own?.state === "merge-observed") {
@@ -861,6 +879,8 @@ export function registerMergeWatch(
       state: "merge-observed",
       alreadyArmed: alreadyQueued,
       ...(deliveringPr !== undefined ? { skipsPr: deliveringPr } : {}),
+      // The PR in delivery is not the next one; only the PRs kept for this arm are owed.
+      ...childNow(sessionManager, runnerRegistry, child, unreportedPrs(own).length > 0),
     };
   }
   // A terminal watch can be armed again. It hands over the PR that its parent already knows
@@ -873,7 +893,8 @@ export function registerMergeWatch(
   if (own?.state === "delivery-failed" && own.mergedPr) {
     owed = addUnreportedPr(owed, { outcome: "merged", ...own.mergedPr }, "first");
   }
-  if (!hasPrToReport(sessionManager, child, reportedPr, owed) && isChildResolved(sessionManager, runnerRegistry, child)) {
+  const owesPr = hasPrToReport(sessionManager, child, reportedPr, owed);
+  if (!owesPr && isChildResolved(sessionManager, runnerRegistry, child)) {
     const lastPr = lastEndedPr(sessionManager, child) ?? reportedPr;
     // After a disarm, `reportedPr` can name a PR the parent was never told about.
     throw new ResolvedChildWatchError(child, lastPr, !!lastPr && samePrOutcome(own?.reportedPr, lastPr));
@@ -906,6 +927,7 @@ export function registerMergeWatch(
     state: "armed",
     alreadyArmed: false,
     ...(reportedPr ? { skipsPr: reportedPr.prNumber } : {}),
+    ...childNow(sessionManager, runnerRegistry, child, owesPr),
   };
 }
 

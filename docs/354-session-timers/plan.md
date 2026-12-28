@@ -120,6 +120,14 @@ shape: `id`, `kind`, `title`, `detail`, and `dueAt`, `note`, `pr` or `session` w
 | Timer | `session_timers` | not read, so also when it is due | delete the row; the card ends as disarmed |
 | Own pull request | `selfMergeWatch` | `armed` | `cancelSelfMergeWatch`, as the card's button |
 | Child's pull request | the child's `mergeWatch`; shown in the **parent's** box | `armed` | new state `cancelled` |
+
+**A child's line says what it waits for** (req 22). With an open pull request it reads
+`PR #N of “title”` · `merges or closes`. Without one it reads `Next PR of “title”` · `no PR
+yet` and carries `nextPr`; the browser adds `child idle` or `child working` from its lists of
+running sessions and of sessions with background work (`activeRunnerSessions`,
+`backgroundTaskSessions`), so the line follows the child without a server
+event. Idle is in the warning colour, and the tooltip and the dialog say that nothing fires
+until the child gets more work.
 | Merge when checks pass | `agent_merge_claims`, only `origin = 'auto'` | `pending` | `releasePending`, without the inbox message that its other ends send (req 20). The notice in the transcript stays (docs/343-agent-merge-cancel-notice req 4) |
 
 - **One route disarms all kinds**: `POST /api/sessions/:id/armed/:kind/:itemId/disarm`,

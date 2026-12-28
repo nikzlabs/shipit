@@ -54,14 +54,15 @@ export class ArmedItems {
     }
     for (const { childId, childTitle, watch } of sessionManager.armedChildWatches(sessionId)) {
       const pr = sessionManager.getPrStatus(childId);
+      const open = pr?.prState === "open" && pr.prNumber ? pr.prNumber : undefined;
       items.push({
         id: watchItemId(watch),
         kind: "child-merge",
-        title: `PR of “${childTitle}”`,
-        detail: "child session · merged or closed",
         armedAt: watch.registeredAt,
         session: { id: childId, title: childTitle },
-        ...(pr?.prState === "open" && pr.prNumber ? { pr: this.prOf(childId, pr.prNumber) } : {}),
+        ...(open
+          ? { title: `PR #${open} of “${childTitle}”`, detail: "merges or closes", pr: this.prOf(childId, open) }
+          : { title: `Next PR of “${childTitle}”`, detail: "no PR yet", nextPr: true }),
       });
     }
     const claim = claims.get(sessionId);
