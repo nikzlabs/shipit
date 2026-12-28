@@ -429,6 +429,22 @@ export interface RepoInfo {
   hidden?: boolean;
   defaultBranch?: string;
   colorIndex?: number;
+  /** Not dismissed; absent when there is none. */
+  notices?: RepoNotice[];
+}
+
+/** A background task that keeps failing until the user acts (docs/358-repo-attention-notice). */
+export interface RepoNotice {
+  /** The failing task. A repository has at most one notice per task. */
+  source: "lfs-cache";
+  /** Identifies the cause: a dismissal holds until this changes. */
+  problem: string;
+  title: string;
+  /** `detail` and `fix` render `backticks` as code. */
+  detail: string;
+  fix: string;
+  snippet?: string;
+  action?: "project-secrets" | "integrations";
 }
 
 export interface NonTurnFailureCard {

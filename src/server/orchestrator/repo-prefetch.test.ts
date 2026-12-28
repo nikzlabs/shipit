@@ -47,6 +47,7 @@ function fakeRepoStore(repos: RepoInfo[]): RepoStore {
   } as unknown as RepoStore;
 }
 
+const notices = { failed: vi.fn(), resolved: vi.fn() };
 const fakeAuth = { authenticated: false } as unknown as GitHubAuthManager;
 
 function prefetcherFor(cacheDir: string, status: RepoInfo["status"] = "ready") {
@@ -55,6 +56,7 @@ function prefetcherFor(cacheDir: string, status: RepoInfo["status"] = "ready") {
     getBareCacheDir: () => cacheDir,
     createRepoGit,
     githubAuthManager: fakeAuth,
+    notices,
   });
 }
 
@@ -154,6 +156,7 @@ describe("createRepoPrefetcher", () => {
       await new Promise((r) => setTimeout(r, 300));
       pf.stop();
       expect(fs.existsSync(cacheDir)).toBe(false);
+      expect(notices.resolved).toHaveBeenCalledWith(remoteUrl, "lfs-cache");
     });
 
     it("still fetches a cache that exists", async () => {
@@ -182,6 +185,7 @@ describe("createRepoPrefetcher", () => {
       getBareCacheDir: () => tmpDir,
       createRepoGit,
       githubAuthManager: fakeAuth,
+      notices,
     });
     vi.useFakeTimers();
     try {

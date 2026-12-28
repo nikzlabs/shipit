@@ -19,6 +19,7 @@ import { GitHubStatusBadge } from "./components/GitHubStatusBadge.js";
 import { MobileStatusPanel } from "./components/MobileStatusPanel.js";
 import { MemoryPressureBanner } from "./components/MemoryPressureBanner.js";
 import { GitHubRateLimitBanner } from "./components/GitHubRateLimitBanner.js";
+import { RepoNoticeBanner } from "./components/RepoNoticeBanner.js";
 import { LocalModeBanner } from "./components/LocalModeBanner.js";
 import { Logo } from "./components/Logo.js";
 import { QuickCaptureOverlay } from "./components/QuickCaptureOverlay.js";
@@ -153,6 +154,7 @@ export function AppLayout({
     <>
       <MemoryPressureBanner stats={dockerMemory} />
       <GitHubRateLimitBanner />
+      <RepoNoticeBanner />
       <LocalModeBanner />
       <header className="relative flex items-center justify-between px-3 sm:px-6 py-2 sm:py-3 border-b border-(--color-border-primary)">
         <div className="flex items-center gap-2 sm:gap-4 shrink-0">

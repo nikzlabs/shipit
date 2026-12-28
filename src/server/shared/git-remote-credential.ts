@@ -9,6 +9,7 @@ export interface GitRemoteCredential {
   lfsHost?: LfsHostCredential;
   /** Why a declared LFS host got no credential; reported by the operation that needed it. */
   lfsHostRefusal?: string;
+  lfsHostRefusalReason?: LfsHostRefusalReason;
 }
 
 export interface LfsHostCredential {
@@ -18,8 +19,13 @@ export interface LfsHostCredential {
   password: string;
 }
 
+/** Set only where the user can fix the refusal. */
+export type LfsHostRefusalReason = "secret-missing" | "secret-malformed" | "secret-other-host";
+
 /** `host` is the declared host a refusal is about, so it is reported only where that host was asked for. */
-export type LfsHostResolution = { credential: LfsHostCredential } | { refusal: string; host?: string };
+export type LfsHostResolution =
+  | { credential: LfsHostCredential }
+  | { refusal: string; host?: string; reason?: LfsHostRefusalReason };
 
 // The repository behind a tree comes from ShipIt: a provisioning caller names it, or
 // the resolver finds ShipIt's record. Never from the tree's editable `origin`.
@@ -36,6 +42,7 @@ const CREDENTIAL_ENV_USERNAME = "SHIPIT_GIT_CRED_USERNAME";
 const CREDENTIAL_ENV_PASSWORD = "SHIPIT_GIT_CRED_PASSWORD";
 const LFS_CREDENTIAL_ENV_USERNAME = "SHIPIT_LFS_CRED_USERNAME";
 const LFS_CREDENTIAL_ENV_PASSWORD = "SHIPIT_LFS_CRED_PASSWORD";
+const LFS_REFUSED_ENV = "SHIPIT_LFS_CRED_REFUSED";
 const SAFE_ORIGIN = /^https?:\/\/[A-Za-z0-9.-]+(:\d+)?$/;
 
 // Keeps only the git variables safeSimpleGit allows, so the result is valid for .env().
@@ -60,6 +67,16 @@ function envHelper(usernameVar: string, passwordVar: string): string {
   return `!f() { echo "username=$${usernameVar}"; echo "password=$${passwordVar}"; }; f`;
 }
 
+// git-lfs 3.3 asks again forever when the server answers 401 to the helper's password.
+// Its `erase` is the only sign of that, so the helper reports it and runGit stops there.
+// The text goes through the environment: a trace of the helper's command must not contain it.
+export const LFS_PASSWORD_REFUSED = "The LFS server refused the username and password in the declared secret.";
+
+function lfsEnvHelper(): string {
+  return `!f() { if test "$1" = erase; then echo "$${LFS_REFUSED_ENV}" >&2; else `
+    + `echo "username=$${LFS_CREDENTIAL_ENV_USERNAME}"; echo "password=$${LFS_CREDENTIAL_ENV_PASSWORD}"; fi; }; f`;
+}
+
 export function gitCredentialConfig(credential: GitRemoteCredential): string[] {
   const { origin, lfsHost } = credential;
   assertSafeOrigin(origin);
@@ -71,9 +88,7 @@ export function gitCredentialConfig(credential: GitRemoteCredential): string[] {
   }
   if (lfsHost) {
     assertSafeOrigin(lfsHost.origin);
-    config.push(
-      `credential.${lfsHost.origin}.helper=${envHelper(LFS_CREDENTIAL_ENV_USERNAME, LFS_CREDENTIAL_ENV_PASSWORD)}`,
-    );
+    config.push(`credential.${lfsHost.origin}.helper=${lfsEnvHelper()}`);
   }
   return config;
 }
@@ -97,6 +112,7 @@ export function gitCredentialEnv(credential: GitRemoteCredential): Record<string
     assertSafeOrigin(credential.lfsHost.origin);
     env[LFS_CREDENTIAL_ENV_USERNAME] = credential.lfsHost.username;
     env[LFS_CREDENTIAL_ENV_PASSWORD] = credential.lfsHost.password;
+    env[LFS_REFUSED_ENV] = LFS_PASSWORD_REFUSED;
     env.GIT_TRACE_REDACT = "1";
   }
   if (!credential.token) return env;
@@ -119,6 +135,15 @@ const AUTH_REJECTED = /invalid username or token|authentication failed|could not
 
 export function looksLikeAuthRejection(text: string): boolean {
   return AUTH_REJECTED.test(text);
+}
+
+// The remote's token goes to the remote's host only, so a refusal by an LFS server on
+// another host says nothing about that token.
+export function lfsRefusedRemoteToken(output: string, credential: GitRemoteCredential | null): boolean {
+  if (!credential || !looksLikeAuthRejection(output)) return false;
+  const origins = [...output.matchAll(/https?:\/\/[^\s'"]+/gi)].flatMap(([url]) =>
+    URL.canParse(url) ? [new URL(url).origin] : []);
+  return origins.length === 0 || origins.includes(credential.origin.toLowerCase());
 }
 
 // For fetch/clone/ls-remote, a public repo may still work with a refused credential.
@@ -244,7 +269,9 @@ export async function resolveTreeRemoteCredential(
   const lfs = wantsLfs ? await resolveLfsHost(dir, opts?.repoUrl) : null;
   const lfsFields = !lfs
     ? {}
-    : "credential" in lfs ? { lfsHost: lfs.credential } : { lfsHostRefusal: lfs.refusal };
+    : "credential" in lfs
+      ? { lfsHost: lfs.credential }
+      : { lfsHostRefusal: lfs.refusal, ...(lfs.reason ? { lfsHostRefusalReason: lfs.reason } : {}) };
 
   let token: { username: string; password: string } | null = null;
   if (origin && resolve) {

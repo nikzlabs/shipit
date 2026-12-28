@@ -1536,6 +1536,18 @@ export const MIGRATIONS: Migration[] = [
       UPDATE file_reviews SET file_path = substr(file_path, 3) WHERE file_path LIKE './%';
     `);
   },
+  (db) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS repo_notices (
+        repo_url  TEXT NOT NULL REFERENCES repos(url) ON UPDATE CASCADE ON DELETE CASCADE,
+        source    TEXT NOT NULL,
+        problem   TEXT NOT NULL,
+        notice    TEXT NOT NULL,
+        dismissed INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (repo_url, source)
+      );
+    `);
+  },
 ];
 
 /** Guard tests that rewind user_version and replay later migrations. */

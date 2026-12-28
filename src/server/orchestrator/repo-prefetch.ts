@@ -5,7 +5,9 @@ import type { GitHubAuthManager } from "./github-auth.js";
 import { getErrorMessage } from "./validation.js";
 import { pathExists } from "./disk-utils.js";
 import { fetchLfsIntoCache } from "./git-lfs-store.js";
+import { lfsCacheNotice } from "./lfs-cache-notice.js";
 import { gitRemoteCredentialResolver } from "./services/github.js";
+import type { RepoNoticeReporter } from "./services/repo-notices.js";
 
 export const PREFETCH_INTERVAL_MS = 3 * 60_000;
 
@@ -17,6 +19,7 @@ export interface RepoPrefetcherDeps {
   getBareCacheDir: (repoUrl: string) => string;
   createRepoGit: (dir: string) => RepoGit;
   githubAuthManager: GitHubAuthManager;
+  notices: Pick<RepoNoticeReporter, "failed" | "resolved">;
 }
 
 export interface RepoPrefetcher {
@@ -50,7 +53,7 @@ function describeOwnershipFailure(cacheDir: string, err: unknown): void {
 
 // Refresh only bare caches; live session branches must not move under an agent.
 export function createRepoPrefetcher(deps: RepoPrefetcherDeps): RepoPrefetcher {
-  const { repoStore, getBareCacheDir, createRepoGit, githubAuthManager } = deps;
+  const { repoStore, getBareCacheDir, createRepoGit, githubAuthManager, notices } = deps;
 
   const inFlight = new Set<string>();
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -61,7 +64,11 @@ export function createRepoPrefetcher(deps: RepoPrefetcherDeps): RepoPrefetcher {
     if (repo?.status !== "ready") return;
     // A cache the janitor reclaimed stays gone until something uses the repo;
     // re-cloning it here made the two fight every 3 minutes.
-    if (!recreate && !(await pathExists(getBareCacheDir(repoUrl)))) return;
+    if (!recreate && !(await pathExists(getBareCacheDir(repoUrl)))) {
+      // Nothing fills this cache any more, so a notice about it would never clear.
+      notices.resolved(repoUrl, "lfs-cache");
+      return;
+    }
     inFlight.add(repoUrl);
     try {
       // Repairs a corrupt cache, and recreates a missing one for an explicit prefetch.
@@ -76,9 +83,15 @@ export function createRepoPrefetcher(deps: RepoPrefetcherDeps): RepoPrefetcher {
       }
       await cacheGit.fetchCache();
       // Keep large LFS transfers out of fetchCache, which claims await.
-      await fetchLfsIntoCache(getBareCacheDir(repoUrl), {
+      const lfs = await fetchLfsIntoCache(getBareCacheDir(repoUrl), {
         resolveCredential: gitRemoteCredentialResolver(githubAuthManager),
       });
+      if (lfs.status === "failed") {
+        const notice = await lfsCacheNotice(getBareCacheDir(repoUrl), lfs);
+        if (notice) notices.failed(repoUrl, notice);
+      } else if (lfs.status !== "skipped") {
+        notices.resolved(repoUrl, "lfs-cache");
+      }
     } catch (err) {
       console.warn(`[prefetch] Bare-cache fetch failed for ${repoUrl} (non-fatal):`, getErrorMessage(err));
       describeOwnershipFailure(getBareCacheDir(repoUrl), err);

@@ -18,6 +18,7 @@ import {
   ClaimAbortedError,
   refreshRepoDefaultBranch,
 } from "./services/index.js";
+import { dismissRepoNotice } from "./services/repo-notices.js";
 import { hasUrlCredentials, repoId } from "./git-utils.js";
 import { ensureBareCache } from "./repo-git.js";
 import { getErrorMessage } from "./validation.js";
@@ -128,6 +129,18 @@ export async function registerSessionReposRoutes(
         return { repo: deps.repoStore.get(url!) ?? null, trusted: true };
       } catch (err) {
         sendServiceError(reply, err, "Failed to trust repo");
+      }
+    },
+  );
+
+  app.post<{ Body: { url?: unknown; source?: unknown; problem?: unknown } | undefined }>(
+    "/api/repos/notices/dismiss",
+    async (request, reply) => {
+      try {
+        dismissRepoNotice(deps, request.body);
+        return { success: true };
+      } catch (err) {
+        sendServiceError(reply, err, "Failed to dismiss the notice");
       }
     },
   );

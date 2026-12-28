@@ -1,11 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
-import { repoDeclaresLfs, isGitLfsAvailable, PROBE_TIMEOUT_MS } from "./git-lfs.js";
-import { runGit } from "../shared/run-git.js";
+import { isGitLfsAvailable, PROBE_TIMEOUT_MS } from "./git-lfs.js";
+import { lfsDeclarationGrepArgs } from "../shared/git-lfs-push.js";
+import { RUN_OUTPUT_LIMIT, runGit } from "../shared/run-git.js";
 import {
   type GitRemoteCredentialResolver,
+  type LfsHostRefusalReason,
   gitCredentialSpawnOverrides,
-  looksLikeAuthRejection,
+  lfsRefusedRemoteToken,
   resolveTreeRemoteCredential,
   sanitizeGitEnv,
   withPreemptiveAuthFallback,
@@ -54,6 +56,26 @@ export async function resolveCacheFetchRef(bareRepoDir: string): Promise<string 
   return first || null;
 }
 
+export interface LfsCacheFetchFailure {
+  status: "failed";
+  ref: string;
+  /** What git-lfs printed, without its trace. */
+  output: string;
+  /** git-lfs reports a 403 only here; its own error text can omit the status. */
+  trace: string;
+  /** Whether this attempt had a usable secret for a declared LFS host. */
+  hadSecret: boolean;
+  /** Why it had none, where the user can fix that. */
+  refusalReason?: LfsHostRefusalReason;
+}
+
+/** `not-needed`: nothing to fetch, so an earlier failure is over. `skipped`: nothing learned. */
+export type LfsCacheFetchResult =
+  | { status: "fetched" | "not-needed" | "skipped" }
+  | LfsCacheFetchFailure;
+
+const TRACE_LINE = /^\d\d:\d\d:\d\d\.\d+ /;
+
 // Run during cache refresh, not provisioning. Ordinary git fetch omits LFS objects.
 export async function fetchLfsIntoCache(
   bareRepoDir: string,
@@ -61,30 +83,40 @@ export async function fetchLfsIntoCache(
     isAvailable?: () => Promise<boolean>;
     resolveCredential?: GitRemoteCredentialResolver;
   },
-): Promise<boolean> {
-  if (!lfsSharedStoreEnabled()) return false;
+): Promise<LfsCacheFetchResult> {
+  if (!lfsSharedStoreEnabled()) return { status: "not-needed" };
   try {
     // Detection also needs the resolved ref when HEAD dangles.
     const ref = await resolveCacheFetchRef(bareRepoDir);
-    if (!ref) return false;
-    if (!(await repoDeclaresLfs(bareRepoDir, ref))) return false;
+    if (!ref) return { status: "skipped" };
+    const declares = await runGit(lfsDeclarationGrepArgs(ref), bareRepoDir, PROBE_TIMEOUT_MS);
+    // 1 is grep's "no match"; anything else, such as a timeout, answers nothing.
+    if (declares.code !== 0) return { status: declares.code === 1 ? "not-needed" : "skipped" };
     if (!(await (opts?.isAvailable ?? isGitLfsAvailable)())) {
       console.warn(`[git-lfs-store] Skipping cache fetch for ${bareRepoDir} — git-lfs binary unavailable`);
-      return false;
+      return { status: "skipped" };
     }
     const startedAt = Date.now();
     const credential = await resolveTreeRemoteCredential(
       bareRepoDir, "origin", opts?.resolveCredential, undefined, { lfsHost: true },
     );
-    const res = await withPreemptiveAuthFallback(credential, "cache LFS fetch", (cred) => {
+    const res = await withPreemptiveAuthFallback(credential, "cache LFS fetch", async (cred) => {
       const overrides = gitCredentialSpawnOverrides(cred);
-      return runGit(
+      const run = await runGit(
         [...overrides.args, "lfs", "fetch", "origin", ref],
         bareRepoDir,
         cacheFetchTimeoutMs(),
-        cred ? { ...sanitizeGitEnv(process.env), ...overrides.env } : undefined,
+        { ...(cred ? { ...sanitizeGitEnv(process.env), ...overrides.env } : process.env), GIT_TRACE: "1" },
       );
-    }, (r) => r.code !== 0 && looksLikeAuthRejection(r.stderr || r.stdout));
+      const lines = run.stderr.split("\n");
+      // The kept tail can start inside a trace line, which would then read as a message.
+      if (run.stderr.length >= RUN_OUTPUT_LIMIT) lines.shift();
+      return {
+        ...run,
+        stderr: lines.filter((line) => !TRACE_LINE.test(line)).join("\n"),
+        trace: lines.filter((line) => TRACE_LINE.test(line)).join("\n"),
+      };
+    }, (r) => r.code !== 0 && lfsRefusedRemoteToken(r.stderr || r.stdout, credential));
     const durationMs = Date.now() - startedAt;
     if (res.code !== 0) {
       const detail = (res.stderr || res.stdout).trim().split("\n").slice(-2).join(" ").slice(0, 200);
@@ -94,13 +126,20 @@ export async function fetchLfsIntoCache(
           `(${res.timedOut ? "timed out" : `exit ${res.code ?? "abnormal"}`})${detail ? `: ${detail}` : ""}${refusal}` +
           ` — sessions will download their own objects`,
       );
-      return false;
+      return {
+        status: "failed",
+        ref,
+        output: res.stderr || res.stdout,
+        trace: res.trace,
+        hadSecret: credential?.lfsHost !== undefined,
+        ...(credential?.lfsHostRefusalReason ? { refusalReason: credential.lfsHostRefusalReason } : {}),
+      };
     }
     console.log(`[git-lfs-store] Fetched LFS objects into cache ${bareRepoDir} in ${durationMs}ms`);
-    return true;
+    return { status: "fetched" };
   } catch (err) {
     console.warn(`[git-lfs-store] Cache LFS fetch threw for ${bareRepoDir}:`, String(err));
-    return false;
+    return { status: "skipped" };
   }
 }
 

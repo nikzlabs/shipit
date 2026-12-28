@@ -229,18 +229,18 @@ describe("git-lfs-store", () => {
     it("does not look for git-lfs when explicitly disabled", async () => {
       process.env.SHIPIT_GIT_LFS_SHARED_STORE = "off";
       const isAvailable = vi.fn(async () => false);
-      await expect(fetchLfsIntoCache(lfsRepo(), { isAvailable })).resolves.toBe(false);
+      await expect(fetchLfsIntoCache(lfsRepo(), { isAvailable })).resolves.toEqual({ status: "not-needed" });
       expect(isAvailable).not.toHaveBeenCalled();
     });
 
-    it("returns false for a directory that isn't a repo, without throwing", async () => {
-      await expect(fetchLfsIntoCache(cacheDir)).resolves.toBe(false);
+    it("learns nothing from a directory that isn't a repo, without throwing", async () => {
+      await expect(fetchLfsIntoCache(cacheDir)).resolves.toEqual({ status: "skipped" });
     });
 
-    it("reports false when the git-lfs binary is unavailable", async () => {
+    it("learns nothing when the git-lfs binary is unavailable", async () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       try {
-        await expect(fetchLfsIntoCache(lfsRepo(), { isAvailable: async () => false })).resolves.toBe(false);
+        await expect(fetchLfsIntoCache(lfsRepo(), { isAvailable: async () => false })).resolves.toEqual({ status: "skipped" });
         expect(warn).toHaveBeenCalledWith(expect.stringContaining("git-lfs binary unavailable"));
       } finally {
         warn.mockRestore();

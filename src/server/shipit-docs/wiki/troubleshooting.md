@@ -255,6 +255,15 @@ Two neighbouring causes that look the same:
   that host (`lfs.host` and `lfs.credential`), so an undeclared one that requires
   authentication fails this way. Details: the Git LFS section of
   `/shipit-docs/environment.md`.
+- **"ShipIt can't download some Git LFS files"**, an amber bar across the top of
+  the app that names a repository. ShipIt's background download into the LFS copy
+  that sessions share keeps failing, and the user can fix it. **How to fix** gives
+  the cause and the steps, with a button to the right settings. When the step is a
+  change to `shipit.yaml`, that part is yours: make it and get it merged into the
+  default branch. The secret's value is theirs, in **Project Settings → Secrets**.
+  The bar goes away by itself after the next download that works, normally within
+  a few minutes. Dismissing it hides that problem only; a different cause shows
+  again. A timeout or an outage never shows it.
 
 Never reach for `git rebase` or `git reset --hard` on a published branch to
 "catch up". The sanctioned moves are in `/shipit-docs/github.md`.

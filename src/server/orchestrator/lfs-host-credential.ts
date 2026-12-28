@@ -6,14 +6,19 @@ import {
   parseShipitConfigText,
   resolveShipitConfig,
 } from "../shared/shipit-config.js";
-import type { LfsHostCredentialResolver, LfsHostResolution } from "../shared/git-remote-credential.js";
+import type {
+  LfsHostCredentialResolver,
+  LfsHostRefusalReason,
+  LfsHostResolution,
+} from "../shared/git-remote-credential.js";
 import { PROBE_TIMEOUT_MS } from "./git-lfs.js";
 import { runGit } from "../shared/run-git.js";
 import { resolveCacheFetchRef } from "./git-lfs-store.js";
 
 // The host lives inside the secret, so editing shipit.yaml can never redirect it (req 4).
 export function parseLfsHostSecret(value: string, declared: LfsHostConfig): LfsHostResolution {
-  const refuse = (refusal: string): LfsHostResolution => ({ refusal, host: declared.host });
+  const refuse = (refusal: string, reason: LfsHostRefusalReason = "secret-malformed"): LfsHostResolution =>
+    ({ refusal, host: declared.host, reason });
   const name = `the secret \`${declared.credential}\``;
   const format = "https://<username>:<password>@<host>";
   // URL would silently drop a line break, so a two-line value would read as one.
@@ -27,7 +32,7 @@ export function parseLfsHostSecret(value: string, declared: LfsHostConfig): LfsH
     return refuse(`${name} is not a credential line of the form ${format}.`);
   }
   if (url.protocol !== "https:") {
-    return refuse(`${name} must be an https:// line (${format}); ShipIt does not send it over ${url.protocol}//.`);
+    return refuse(`${name} must be an https:// line (${format}); ShipIt sends it over https only.`);
   }
   if (url.pathname !== "/" || url.search || url.hash) {
     return refuse(`${name} must name only a host (${format}), with no path.`);
@@ -52,9 +57,21 @@ export function parseLfsHostSecret(value: string, declared: LfsHostConfig): LfsH
     return refuse(
       `${name} is for \`${host}\`, but shipit.yaml declares \`lfs.host: ${declared.host}\`; `
       + "ShipIt presents it only to the host inside the secret, so it presented nothing.",
+      "secret-other-host",
     );
   }
   return { credential: { origin: `https://${host}`, username, password } };
+}
+
+const SHIPIT_YAML_LIMIT = 1024 * 1024;
+
+/** `shipit.yaml` on a bare cache's ref: undefined when it has none, null when it could not be read whole. */
+export async function readCacheShipitYaml(bareRepoDir: string, ref: string): Promise<string | undefined | null> {
+  const shown = await runGit(
+    ["show", `${ref}:shipit.yaml`], bareRepoDir, PROBE_TIMEOUT_MS, undefined, SHIPIT_YAML_LIMIT,
+  );
+  if (shown.code === 0) return shown.stdout.length < SHIPIT_YAML_LIMIT ? shown.stdout : null;
+  return /does not exist in|exists on disk, but not in/.test(shown.stderr) ? undefined : null;
 }
 
 // A checkout's working tree, or the bare cache's ref that its LFS fetch uses.
@@ -63,8 +80,8 @@ async function readLfsDeclaration(dir: string): Promise<LfsHostConfig | undefine
     if (fs.existsSync(path.join(dir, ".git"))) return resolveShipitConfig(dir).lfs;
     const ref = await resolveCacheFetchRef(dir);
     if (!ref) return undefined;
-    const shown = await runGit(["show", `${ref}:shipit.yaml`], dir, PROBE_TIMEOUT_MS);
-    return shown.code === 0 ? parseShipitConfigText(shown.stdout).lfs : undefined;
+    const text = await readCacheShipitYaml(dir, ref);
+    return typeof text === "string" ? parseShipitConfigText(text).lfs : undefined;
   } catch {
     return undefined;
   }
@@ -92,6 +109,7 @@ export function createLfsHostCredentialResolver(deps: {
         refusal: `shipit.yaml declares \`lfs.host: ${declared.host}\` with the secret \`${declared.credential}\`, `
           + "but no such secret is set for this repository (Project Settings → Secrets).",
         host: declared.host,
+        reason: "secret-missing",
       };
     }
     return parseLfsHostSecret(value, declared);
