@@ -178,11 +178,29 @@ They are the parts that need the component, and moving them would be a refactor
 of a critical path with no test to catch a mistake. The extraction is scoped to
 the decision that has actually been getting things wrong.
 
+**A session's unsent chips come back without a request (req 8).** A switch resets the
+file store, and hydration runs only after the whole history load. In that gap the
+composer showed no chip and Send worked. An upload that landed after the return had
+no chip to update, so it stayed invisible until the next connect. Now
+`restoreUploads(sessionId)` runs with the switch and fills the composer from two
+sources that need no server:
+
+- the saved draft paths, for files that are on the server. These chips are marked
+  `restored`: the next listing rebuilds them, so one that was sent from another tab or
+  whose file is gone disappears;
+- `parkedUploads`, for uploading and failed chips. `reset()` puts them there, under the
+  session that their upload named, because some switch paths clear the session id
+  first. Their bytes stay, so Retry works, and a running upload updates its chip there.
+
+`activeUploads` is keyed by session, so a running upload in one session does not hold
+back another session's listing. When hydration gives up because an upload outlasts its
+refetches, the end of that upload starts it again (`rehydrateIfOwed`).
+
 ## Key files
 
 | File | Role |
 |---|---|
-| `src/client/stores/file-store.ts` | `hydrateUploads`'s three guards; `uploadsChangeSeq` / `hydrateSeq`. |
+| `src/client/stores/file-store.ts` | `hydrateUploads`'s three guards; `uploadsChangeSeq` / `hydrateSeq`; `restoreUploads` / `parkedUploads`. |
 | `src/client/hooks/useFileUpload.ts` | `noteUploadsChanged()` where this client changes the server's set. |
 | `src/client/utils/attachment-plan.ts` | `buildAttachmentPlan` — frame, bubble, and whether to clear. |
 | `src/client/App.tsx` | Both send paths carry the plan out; no longer decide it. |

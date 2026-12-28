@@ -8,6 +8,7 @@ import type { IssueWriteOutcome } from "./issues.js";
 import {
   createIssueForTracker,
   getIssueForTracker,
+  setIssueStatusForTracker,
   undoIssueWrite,
   updateIssueForTracker,
 } from "./issues.js";
@@ -43,6 +44,8 @@ class FakeLinear {
   links: { id: string; issue: string; url: string; title: string }[] = [];
   mutations: string[] = [];
   failOn: string | null = null;
+  refuseView = false;
+  requests: string[] = [];
   storedUrl = (url: string): string => url;
   private next = 1;
 
@@ -54,7 +57,7 @@ class FakeLinear {
       url: `https://linear.app/x/issue/${key}/slug`,
       priority: 0,
       state: { name: "In Progress", type: "started" },
-      team: { key: key.split("-")[0], states: { nodes: [] } },
+      team: { key: key.split("-")[0], states: { nodes: [{ id: "s", name: "Canceled", type: "canceled" }] } },
     };
   }
 
@@ -67,6 +70,7 @@ class FakeLinear {
 
   fetch = (async (_url: string, init: { body: string }) => {
     const { query, variables: v } = JSON.parse(init.body) as { query: string; variables: Record<string, any> };
+    this.requests.push(/(?:query|mutation) (\w+)/.exec(query)?.[1] ?? query);
     const key = String(v.id ?? v.issueId ?? "").replace(/^uuid-/, "");
     const mutation = /mutation (\w+)/.exec(query)?.[1];
     if (mutation) {
@@ -76,12 +80,28 @@ class FakeLinear {
     const page = (nodes: unknown[]) => ({ nodes, pageInfo: { hasNextPage: false } });
     if (query.includes("TeamByKey")) return json({ data: { teams: { nodes: [{ id: "team", key: v.key }] } } });
     if (query.includes("query Issue_relations")) {
-      const nodes = this.relations.filter((r) => r.from === key).map((r) => ({ id: r.id, type: r.type, other: this.issue(r.to) }));
+      const nodes = this.relations.filter((r) => r.from === key).slice(Number(v.after ?? 0)).map((r) => ({ id: r.id, type: r.type, other: this.issue(r.to) }));
       return json({ data: { issue: { connection: page(nodes) } } });
     }
     if (query.includes("query Issue_inverseRelations")) {
       const nodes = this.relations.filter((r) => r.to === key).map((r) => ({ id: r.id, type: r.type, other: this.issue(r.from) }));
       return json({ data: { issue: { connection: page(nodes) } } });
+    }
+    if (query.includes("query IssueView")) {
+      if (this.refuseView) return json({ errors: [{ message: "relations are off" }] });
+      const row = (r: LinearRow, other: string) => ({ id: r.id, type: r.type, other: this.issue(other) });
+      const first = (nodes: unknown[]) => ({ nodes: nodes.slice(0, 50), pageInfo: { hasNextPage: nodes.length > 50, endCursor: "50" } });
+      return json({
+        data: {
+          issue: {
+            ...this.issue(key),
+            relations: first(this.relations.filter((r) => r.from === key).map((r) => row(r, r.to))),
+            inverseRelations: first(this.relations.filter((r) => r.to === key).map((r) => row(r, r.from))),
+            attachments: first(this.links.filter((l) => l.issue === key)),
+            ...(query.includes("comments(") ? { comments: page([{ id: "c1", body: "hello" }]) } : {}),
+          },
+        },
+      });
     }
     if (query.includes("query IssueLinks")) {
       return json({ data: { issue: { ...this.issue(key), attachments: page(this.links.filter((l) => l.issue === key)) } } });
@@ -499,6 +519,51 @@ describe("shipit issue view", () => {
     const { issue } = await getIssueForTracker(store(), "linear:SHI", "SHI-1", linear.fetch, CTX, { withLinks: true });
     expect(issue.relations).toMatchObject([{ type: "blocked_by", identifier: "ops#OPS-3" }]);
     expect(issue.links).toEqual([{ url: "https://x.test/d", title: "Doc" }]);
+  });
+
+  it("reads a Linear issue, its relations, links and comments with one request", async () => {
+    const linear = new FakeLinear();
+    linear.relate("blocks", "SHI-1", "SHI-2");
+    const view = await getIssueForTracker(store(), "linear:SHI", "SHI-1", linear.fetch, CTX, { withLinks: true, comments: true });
+    expect(linear.requests).toEqual(["IssueView"]);
+    expect(view.issue.relations).toHaveLength(1);
+    expect(view.issue.links).toEqual([]);
+    expect(view.comments).toMatchObject([{ id: "c1", body: "hello" }]);
+  });
+
+  it("asks Linear again only for a list that has more than one page", async () => {
+    const linear = new FakeLinear();
+    for (let n = 2; n <= 61; n++) linear.relate("blocks", "SHI-1", `SHI-${n}`);
+    const { issue } = await getIssueForTracker(store(), "linear:SHI", "SHI-1", linear.fetch, CTX, { withLinks: true });
+    expect(linear.requests).toEqual(["IssueView", "Issue_relations"]);
+    expect(issue.relations).toHaveLength(60);
+    expect(new Set(issue.relations!.map((r) => r.identifier)).size).toBe(60);
+  });
+
+  it("still shows a Linear issue when the combined query is refused", async () => {
+    const linear = new FakeLinear();
+    linear.refuseView = true;
+    const view = await getIssueForTracker(store(), "linear:SHI", "SHI-1", linear.fetch, CTX, { withLinks: true, comments: true });
+    expect(view.issue.title).toBe("Title of SHI-1");
+    expect(view.issue.relationsError).toContain("relations are off");
+    expect(view).not.toHaveProperty("comments");
+  });
+
+  it("does not look a Linear id up twice in one write", async () => {
+    const linear = new FakeLinear();
+    await edit(linear, [], [], { title: "New" });
+    expect(linear.requests).toEqual(["Issue", "IssueUpdate"]);
+
+    linear.requests = [];
+    await edit(linear, [add("blocks", "linear:SHI", "SHI-2")]);
+    // One endpoint read for each of the two issues.
+    expect(linear.requests).toEqual([
+      "IssueEndpoint", "Issue_relations", "Issue_inverseRelations", "IssueEndpoint", "Issue", "RelationCreate",
+    ]);
+
+    linear.requests = [];
+    await setIssueStatusForTracker(store(), "linear:SHI", "SHI-1", "Canceled", linear.fetch, CTX);
+    expect(linear.requests).toEqual(["Issue", "IssueUpdate"]);
   });
 
   it("still shows the issue when its relations cannot be read", async () => {

@@ -284,11 +284,11 @@ export function registerAgentOpsRoutes(
 
   app.get("/agent-ops/issue/trackers", async (_request, reply) => relay("GET", "/issue/trackers", undefined, reply));
 
-  app.get<{ Querystring: { tracker?: string; id?: string } }>(
+  app.get<{ Querystring: { tracker?: string; id?: string; comments?: string } }>(
     "/agent-ops/issue/view",
     async (request, reply) => {
-      const { tracker, id } = request.query;
-      return relay("GET", `/issue/view${queryString({ tracker, id })}`, undefined, reply);
+      const { tracker, id, comments } = request.query;
+      return relay("GET", `/issue/view${queryString({ tracker, id, comments })}`, undefined, reply);
     },
   );
 

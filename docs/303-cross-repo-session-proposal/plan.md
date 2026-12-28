@@ -60,7 +60,9 @@ failing under the user's click. Three checks, in order:
 3. ShipIt's GitHub connection can **reach** it. Reach, not write: req 8 makes any
    repository the user's token can see a valid target, and a read-only checkout is
    still a valid session. A read-only target is accepted and the card says the
-   session will not be able to open a pull request.
+   session will not be able to open a pull request. ShipIt's own repository is the
+   exception (req 14): without write access the call is refused and names
+   `report_shipit_bug`.
 
 A repository ShipIt has never seen is a valid target and passes all three.
 

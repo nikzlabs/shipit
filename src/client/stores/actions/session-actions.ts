@@ -1,6 +1,6 @@
 import { useSessionStore } from "../session-store.js";
 import { useGitStore } from "../git-store.js";
-import { useFileStore } from "../file-store.js";
+import { forgetPendingUploads, useFileStore } from "../file-store.js";
 import { useTerminalStore } from "../terminal-store.js";
 import { useLogStore } from "../log-store.js";
 import { useUiStore } from "../ui-store.js";
@@ -130,6 +130,7 @@ export function resumeSessionInternal(sessionId: string) {
   useUiStore.getState().setShowTemplates(false);
 
   resetSessionScopedStores();
+  useFileStore.getState().restoreUploads(sessionId);
 
   scopeIssuesToSession(sessionId);
 
@@ -151,6 +152,7 @@ export function handleSessionResume(
 export function fullResetAllStores() {
   useSessionStore.getState().reset();
   resetSessionScopedStores();
+  forgetPendingUploads();
   usePreviewStore.getState().reset();
 
   usePreviewStore.getState().clearPreviewPaths();

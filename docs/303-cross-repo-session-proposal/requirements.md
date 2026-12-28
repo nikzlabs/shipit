@@ -48,12 +48,18 @@ What the feature must do, in the user's terms. Design lives in
 13. When the proposing session runs a role, the started session runs the same
     role. When that role no longer exists at the click, the session starts with
     no role.
+14. A session in ShipIt's own repository is proposed only when the user has write
+    access there. Otherwise the agent offers a bug report.
 
 ## Open questions
 
 None.
 
 ## Resolved questions
+
+- 2026-12-28 — A user reported that agents proposed sessions in ShipIt's public
+  repository, where the user has no write access, instead of a bug report
+  (nikzlabs/shipit#3680). That is req 14, a narrow exception to req 8.
 
 - 2026-09-14 — *Who names the target repository?* The user answered that the
   agent names it: the conversation is already about a specific repository, and

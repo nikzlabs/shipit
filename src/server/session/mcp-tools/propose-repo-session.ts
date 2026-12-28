@@ -23,7 +23,9 @@ const TOOL_DESCRIPTION = [
   "The user can also decline the card. Either way ShipIt tells you what they did",
   "at the start of your next turn, so do not ask them.",
   "Do NOT use it for work in the repository you are already in (that is just your",
-  "own work), and do not use it to fan out your current task.",
+  "own work), and do not use it to fan out your current task. For a fault or a",
+  "limit of ShipIt itself, offer `report_shipit_bug` instead, unless the user",
+  "works on ShipIt and has write access to its repository.",
 ].join(" ");
 
 const inputSchema = {
@@ -79,7 +81,7 @@ export const proposeRepoSessionTool: ToolDescriptor = {
       return toolError(`propose_repo_session failed: ${pre.error}`);
     }
 
-    const res = await postToWorker<{ repo?: string; registered?: boolean }>(
+    const res = await postToWorker<{ repo?: string; registered?: boolean; readOnly?: boolean }>(
       workerUrl, "/agent-ops/propose-repo-session", "propose_repo_session", pre,
     );
     if ("content" in res) return res;
@@ -88,12 +90,15 @@ export const proposeRepoSessionTool: ToolDescriptor = {
     const newRepoNote = body.registered === false
       ? ` ${repo} is not in ShipIt yet; the card says so, and starting it adds the repository.`
       : "";
+    const readOnlyNote = body.readOnly
+      ? ` The user has read-only access to ${repo}, so a session there cannot open a pull request.`
+      : "";
     return {
       content: [
         {
           type: "text",
           text:
-            `Posted a card proposing a session on ${repo}.${newRepoNote} `
+            `Posted a card proposing a session on ${repo}.${newRepoNote}${readOnlyNote} `
             + "The user starts or declines it from the card, and ShipIt tells you which at the start "
             + "of your next turn. A started session runs independently of this one — you will not "
             + "hear back from it. Do not repeat the proposal in prose.",

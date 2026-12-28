@@ -14,9 +14,12 @@ import {
   ServiceError,
   SpawnRepositoryUntrustedError,
 } from "./services/index.js";
+import { UPSTREAM_REPO } from "./services/bug-report.js";
 import { getErrorMessage } from "./validation.js";
 import { AgentTurnAdmissionError, type SessionRunnerInterface } from "./session-runner.js";
 import { runnerForContainerCall } from "./restart-turn-reattach.js";
+
+const SHIPIT_REPO_ID = repoIdFromOwnerRepo(UPSTREAM_REPO.owner, UPSTREAM_REPO.repo);
 
 /**
  * Resolve what the agent typed to a repository IDENTITY, then build every URL
@@ -102,6 +105,16 @@ export async function registerProposeRepoSessionRoutes(
         return;
       }
 
+      // The repository is public, so everybody reaches it; without write access the session cannot deliver.
+      if (target.id === SHIPIT_REPO_ID && !access.canWrite) {
+        reply.code(403).send({
+          error:
+            `The user has no write access to ${repoLabel}, so a session there could not open a pull request. `
+            + "No card was posted. Offer a bug report with `report_shipit_bug` instead.",
+        });
+        return;
+      }
+
       const runner = await runnerForContainerCall(deps, sessionId);
       if (!runner) {
         reply.code(409).send({ error: "Session is not active — open it to propose a session." });
@@ -128,7 +141,12 @@ export async function registerProposeRepoSessionRoutes(
         { chatHistoryManager: deps.chatHistoryManager, sessionId },
       );
 
-      return { ok: true, cardId: card.cardId, repo: card.repo, registered: card.registered };
+      return {
+        ok: true,
+        cardId: card.cardId,
+        repo: card.repo,
+        registered: card.registered,
+        ...(card.readOnly ? { readOnly: true } : {}),      };
     },
   );
 

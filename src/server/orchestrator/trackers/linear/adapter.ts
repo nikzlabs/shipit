@@ -26,6 +26,7 @@ import {
   type RecentComments,
   type SetAssigneeOptions,
   type Tracker,
+  type TrackerIssueView,
   type TrackerLink,
   type TrackerLinks,
   type TrackerRelation,
@@ -158,6 +159,11 @@ interface LinearRelationNode {
 
 const RELATED_ISSUE_FIELDS = "id identifier title url state { name type } team { key }";
 
+const relationFields = (other: "relatedIssue" | "issue"): string =>
+  `id type other: ${other} { ${RELATED_ISSUE_FIELDS} }`;
+
+const LINK_FIELDS = "id url title";
+
 // Linear stores "A blocks B" once, on A; B reads it back as an inverse relation.
 function toTrackerRelation(node: LinearRelationNode, inverse: boolean): TrackerRelation {
   const { other } = node;
@@ -267,10 +273,17 @@ function isLinearRateLimited(text: string): boolean {
   }
 }
 
+/** Linear answered, but refused the query itself; a smaller query can still work. */
+class LinearQueryError extends Error {}
+
+// Linear refills the limit at a constant rate, so a request works again long before the hour in Retry-After.
+const MAX_RATE_LIMIT_WAIT_SECONDS = 120;
+
 function rateLimitMessage(status: number, retryAfterSeconds: number | null): string {
   return (
     `Linear is rate-limiting requests (${status}) — not an auth or access failure, so re-connecting the ` +
-    `API key or checking the declared team will not help. Wait ${waitPhrase(retryAfterSeconds)} and retry.`
+    `API key or checking the declared team will not help. The limit refills all the time: wait ` +
+    `${waitPhrase(Math.min(retryAfterSeconds || MAX_RATE_LIMIT_WAIT_SECONDS, MAX_RATE_LIMIT_WAIT_SECONDS))} and retry.`
   );
 }
 
@@ -305,14 +318,15 @@ async function linearGraphql<T>(
     if (isLinearRateLimited(text)) {
       throw new Error(rateLimitMessage(res.status, parseRetryAfterSeconds(res)));
     }
-    throw new Error(`Linear API returned ${res.status}`);
+    const message = `Linear API returned ${res.status}`;
+    throw res.status === 400 ? new LinearQueryError(message) : new Error(message);
   }
   const body = (await res.json()) as { data?: T; errors?: LinearGraphqlError[] };
   if (body.errors && body.errors.length > 0) {
     if (body.errors.some(isRateLimitedError)) {
       throw new Error(rateLimitMessage(res.status, parseRetryAfterSeconds(res)));
     }
-    throw new Error(`Linear GraphQL error: ${body.errors.map((e) => e.message).join("; ")}`);
+    throw new LinearQueryError(`Linear GraphQL error: ${body.errors.map((e) => e.message).join("; ")}`);
   }
   if (!body.data) {
     throw new Error("Linear GraphQL response had no data");
@@ -413,6 +427,8 @@ export class LinearTracker implements Tracker {
   private refName: string | undefined;
   private fetchImpl: FetchImpl;
   private teamId: string | null = null;
+  /** Issues this instance has read and found in its own team, so one command does not look an id up twice. */
+  private ownIssues = new Map<string, { id: string; identifier: string; states?: LinearStateNode[] }>();
 
   constructor(config: LinearTrackerConfig) {
     this.token = config.token;
@@ -511,7 +527,57 @@ export class LinearTracker implements Tracker {
     );
     if (!data.issue) return null;
     this.assertOwnTeam(id, data.issue.team?.key ?? null);
+    this.ownIssues.set(id, {
+      id: data.issue.id,
+      identifier: data.issue.identifier,
+      ...(data.issue.team?.states ? { states: data.issue.team.states.nodes } : {}),
+    });
     return toTrackerIssue(data.issue, this.formatRef);
+  }
+
+  async viewIssue(id: string, want: { comments: boolean }): Promise<TrackerIssueView | null> {
+    type ViewNode = LinearIssueNode & {
+      relations: LinearConnection<LinearRelationNode>;
+      inverseRelations: LinearConnection<LinearRelationNode>;
+      attachments: LinearConnection<TrackerLink>;
+      comments?: LinearConnection<LinearCommentNode>;
+    };
+    let node: ViewNode | null;
+    try {
+      const data = await this.gql<{ issue: ViewNode | null }>(
+        // Pages of 50: Linear rejects a query above 10,000 points, and each page multiplies its fields.
+        `query IssueView($id: String!) {
+          issue(id: $id) {
+            ${ISSUE_FIELDS_WITH_STATES}
+            relations(first: 50) { nodes { ${relationFields("relatedIssue")} } ${PAGE_INFO} }
+            inverseRelations(first: 50) { nodes { ${relationFields("issue")} } ${PAGE_INFO} }
+            attachments(first: 50) { nodes { ${LINK_FIELDS} } ${PAGE_INFO} }
+            ${want.comments ? `comments(first: 50) { nodes { ${COMMENT_FIELDS} } ${PAGE_INFO} }` : ""}
+          }
+        }`,
+        { id },
+      );
+      node = data.issue;
+    } catch (err) {
+      if (!(err instanceof LinearQueryError)) throw err;
+      // The issue must stay readable when only its relations or links are refused.
+      const issue = await this.getIssue(id);
+      return issue && { issue, relations: [], links: [], linksError: err.message };
+    }
+    if (!node) return null;
+    this.assertOwnTeam(id, node.team?.key ?? null);
+    const { relations: own, inverseRelations, attachments, comments: thread } = node;
+    const issue = toTrackerIssue(node, this.formatRef);
+    const comments = thread ? { comments: await this.listComments(id, thread) } : {};
+    try {
+      const [relations, links] = await Promise.all([
+        this.readRelations(node.id, issue.identifier, { own, inverse: inverseRelations }),
+        this.listLinks(id, attachments),
+      ]);
+      return { issue, relations, links, ...comments };
+    } catch (err) {
+      return { issue, relations: [], links: [], ...comments, linksError: err instanceof Error ? err.message : String(err) };
+    }
   }
 
   async listStatuses(): Promise<{ name: string; type?: string; color?: string }[]> {
@@ -541,11 +607,12 @@ export class LinearTracker implements Tracker {
       .map((l) => ({ name: l.name, ...(l.color ? { color: l.color } : {}) }));
   }
 
-  async listComments(id: string): Promise<TrackerComment[]> {
+  async listComments(id: string, first?: LinearConnection<LinearCommentNode>): Promise<TrackerComment[]> {
     if (!this.token) {
       throw new Error("Linear is not configured (missing token)");
     }
     const read = await collectLinearPages<LinearCommentNode>(async (after) => {
+      if (first && after === null) return first;
       const data = await this.gql<{
         issue: { team?: { key?: string | null } | null; comments: LinearConnection<LinearCommentNode> } | null;
       }>(
@@ -565,41 +632,56 @@ export class LinearTracker implements Tracker {
   }
 
   async getEndpoint(id: string): Promise<IssueEndpoint | null> {
+    const known = this.ownIssues.get(id);
+    if (known && this.teamKey) return this.endpointOf(known, this.teamKey);
     const data = await this.gql<{
       issue: { id: string; identifier: string; team?: { key?: string | null } | null } | null;
     }>(`query IssueEndpoint($id: String!) { issue(id: $id) { id identifier team { key } } }`, { id });
     if (!data.issue) return null;
     const key = data.issue.team?.key ?? null;
     this.assertOwnTeam(id, key);
-    return {
-      key: key ?? "",
-      issueId: data.issue.identifier,
-      nativeId: data.issue.id,
-      identifier: this.formatRef(data.issue.identifier),
-    };
+    this.ownIssues.set(id, { id: data.issue.id, identifier: data.issue.identifier });
+    return this.endpointOf(data.issue, key ?? "");
   }
 
-  async listRelations(issue: IssueEndpoint): Promise<TrackerRelation[]> {
-    const read = async (field: "relations" | "inverseRelations", other: "relatedIssue" | "issue") => {
+  private endpointOf(issue: { id: string; identifier: string }, key: string): IssueEndpoint {
+    return { key, issueId: issue.identifier, nativeId: issue.id, identifier: this.formatRef(issue.identifier) };
+  }
+
+  listRelations(issue: IssueEndpoint): Promise<TrackerRelation[]> {
+    return this.readRelations(issue.nativeId, issue.identifier);
+  }
+
+  private async readRelations(
+    nativeId: string,
+    identifier: string,
+    first?: { own: LinearConnection<LinearRelationNode>; inverse: LinearConnection<LinearRelationNode> },
+  ): Promise<TrackerRelation[]> {
+    const read = async (
+      field: "relations" | "inverseRelations",
+      other: "relatedIssue" | "issue",
+      firstPage?: LinearConnection<LinearRelationNode>,
+    ) => {
       const pages = await collectLinearPages<LinearRelationNode>(async (after) => {
+        if (firstPage && after === null) return firstPage;
         const data = await this.gql<{ issue: { connection: LinearConnection<LinearRelationNode> } | null }>(
           `query Issue_${field}($id: String!, $after: String) {
             issue(id: $id) {
               connection: ${field}(first: 100, after: $after) {
-                nodes { id type other: ${other} { ${RELATED_ISSUE_FIELDS} } }
+                nodes { ${relationFields(other)} }
                 ${PAGE_INFO}
               }
             }
           }`,
-          { id: issue.nativeId, after },
+          { id: nativeId, after },
         );
         return data.issue?.connection ?? null;
       }, PAGED_READ_CEILING);
-      return requireWholeRead(pages, `The relation list of ${issue.identifier}`);
+      return requireWholeRead(pages, `The relation list of ${identifier}`);
     };
     const [own, inverse] = await Promise.all([
-      read("relations", "relatedIssue"),
-      read("inverseRelations", "issue"),
+      read("relations", "relatedIssue", first?.own),
+      read("inverseRelations", "issue", first?.inverse),
     ]);
     return [
       ...own.map((node) => toTrackerRelation(node, false)),
@@ -633,15 +715,16 @@ export class LinearTracker implements Tracker {
     if (!data.issueRelationDelete.success) throw new Error("Linear rejected the relation delete");
   }
 
-  private async listLinks(id: string): Promise<TrackerLink[]> {
+  private async listLinks(id: string, first?: LinearConnection<TrackerLink>): Promise<TrackerLink[]> {
     const read = await collectLinearPages<TrackerLink>(async (after) => {
+      if (first && after === null) return first;
       const data = await this.gql<{
         issue: { team?: { key?: string | null } | null; attachments: LinearConnection<TrackerLink> } | null;
       }>(
         `query IssueLinks($id: String!, $after: String) {
           issue(id: $id) {
             team { key }
-            attachments(first: 100, after: $after) { nodes { id url title } ${PAGE_INFO} }
+            attachments(first: 100, after: $after) { nodes { ${LINK_FIELDS} } ${PAGE_INFO} }
           }
         }`,
         { id, after },
@@ -837,12 +920,15 @@ export class LinearTracker implements Tracker {
 
   // Linear resolves ids across teams; enforce the declared team before mutation.
   private async resolveUuid(id: string): Promise<string> {
-    const data = await this.gql<{ issue: { id: string; team?: { key?: string | null } | null } | null }>(
-      `query IssueId($id: String!) { issue(id: $id) { id team { key } } }`,
+    const known = this.ownIssues.get(id);
+    if (known) return known.id;
+    const data = await this.gql<{ issue: { id: string; identifier: string; team?: { key?: string | null } | null } | null }>(
+      `query IssueId($id: String!) { issue(id: $id) { id identifier team { key } } }`,
       { id },
     );
     if (!data.issue) throw new Error(`Linear issue not found: ${id}`);
     this.assertOwnTeam(id, data.issue.team?.key ?? null);
+    this.ownIssues.set(id, { id: data.issue.id, identifier: data.issue.identifier });
     return data.issue.id;
   }
 
@@ -1122,6 +1208,8 @@ export class LinearTracker implements Tracker {
   }
 
   async setStatus(id: string, status: string): Promise<TrackerIssue> {
+    const known = this.ownIssues.get(id);
+    if (known?.states) return this.updateState(known.id, status, known.states);
     const issue = await this.gql<{ issue: (LinearIssueNode & { team?: { states?: { nodes: LinearStateNode[] } | null } | null }) | null }>(
       `query IssueStates($id: String!) {
         issue(id: $id) { id team { key states(first: 100) { nodes { id name type position } } } }
@@ -1130,11 +1218,12 @@ export class LinearTracker implements Tracker {
     );
     if (!issue.issue) throw new Error(`Linear issue not found: ${id}`);
     this.assertOwnTeam(id, issue.issue.team?.key ?? null);
-    const states = (issue.issue.team?.states?.nodes ?? [])
-      .slice()
-      .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
-    const stateId = resolveLinearStateId(status, states);
-    return this.runIssueUpdate(issue.issue.id, { stateId });
+    return this.updateState(issue.issue.id, status, issue.issue.team?.states?.nodes ?? []);
+  }
+
+  private updateState(issueUuid: string, status: string, states: LinearStateNode[]): Promise<TrackerIssue> {
+    const ordered = states.slice().sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+    return this.runIssueUpdate(issueUuid, { stateId: resolveLinearStateId(status, ordered) });
   }
 
   async setAssignee(id: string, assignee: string | null, opts?: SetAssigneeOptions): Promise<TrackerIssue> {

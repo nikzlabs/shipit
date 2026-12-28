@@ -293,7 +293,8 @@ export async function handleIssueView(args: string[], deps: RunDeps): Promise<vo
   const { tracker, id: issueId, identifier } = target;
 
   const qs = `?tracker=${encodeURIComponent(tracker)}&id=${encodeURIComponent(issueId)}`;
-  const res = await deps.call("GET", `/agent-ops/issue/view${qs}`, undefined, deps.env);
+  const wantsComments = parsed.booleans.has("comments");
+  const res = await deps.call("GET", `/agent-ops/issue/view${qs}${wantsComments ? "&comments=true" : ""}`, undefined, deps.env);
   if (res.status === 404) {
     fail(deps.io, formatError(res, `Issue not found: ${identifier}`), 1);
   }
@@ -305,7 +306,9 @@ export async function handleIssueView(args: string[], deps: RunDeps): Promise<vo
   }
 
   let comments: Record<string, unknown>[] | undefined;
-  if (parsed.booleans.has("comments")) {
+  if (wantsComments && Array.isArray(res.body.comments)) {
+    comments = res.body.comments as Record<string, unknown>[];
+  } else if (wantsComments) {
     const cres = await deps.call("GET", `/agent-ops/issue/comments${qs}`, undefined, deps.env);
     requireOk(cres, deps, "Failed to read issue comments");
     comments = (cres.body.comments as Record<string, unknown>[] | undefined) ?? [];

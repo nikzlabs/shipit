@@ -3,6 +3,7 @@ import { useEffect, useRef, useCallback } from "react";
 import type { NavigateFunction } from "react-router-dom";
 import type { SessionInfo } from "../../server/shared/types.js";
 import { useSessionStore } from "../stores/session-store.js";
+import { useFileStore } from "../stores/file-store.js";
 import { useUiStore } from "../stores/ui-store.js";
 import { useRepoStore } from "../stores/repo-store.js";
 import { resumeSessionInternal, resetSessionState, scopeIssuesOnLeave, scopeIssuesToSession } from "../stores/actions/session-actions.js";
@@ -49,6 +50,7 @@ export function useSessionActivation(params: {
   useEffect(() => {
     if (urlSessionId) {
       useSessionStore.getState().setSessionId(urlSessionId);
+      useFileStore.getState().restoreUploads(urlSessionId);
     }
     if (!urlSessionId && !isNewSessionRoute) {
       useUiStore.getState().setShowTemplates(true);
@@ -95,6 +97,7 @@ export function useSessionActivation(params: {
       const result = await useRepoStore.getState().claimSession(newSessionRepoUrl, ac.signal);
       if (result && !ac.signal.aborted) {
         useSessionStore.getState().setSessionId(result.sessionId);
+        useFileStore.getState().restoreUploads(result.sessionId);
         scopeIssuesToSession(result.sessionId);
       }
     })();
@@ -138,6 +141,7 @@ export function useSessionActivation(params: {
         })
       ) {
         useSessionStore.getState().setSessionId(result!.sessionId);
+        useFileStore.getState().restoreUploads(result!.sessionId);
       }
     },
     [navigate],

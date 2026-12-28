@@ -9,6 +9,7 @@ import {
 } from "../stores/file-store.js";
 import { getSavedDraftUploads } from "../utils/local-storage.js";
 import { useSessionStore } from "../stores/session-store.js";
+import { resumeSessionInternal } from "../stores/actions/session-actions.js";
 
 function gatedUploads() {
   let release: (() => void) | undefined;
@@ -225,13 +226,12 @@ describe("useFileUpload — resuming an upload nobody is driving", () => {
 });
 
 describe("useFileUpload — retained bytes do not outlive their chips", () => {
-  it("releases the bytes when the chips are cleared on a session switch", async () => {
-    stubUploads({ failFirst: 1 });
-    const { result } = renderHook(() => useFileUpload(SESSION));
+  it("releases the bytes on a reset when no session owns the chip", async () => {
+    stubUploads({ failFirst: 0 });
+    const { result } = renderHook(() => useFileUpload(undefined));
     await act(async () => {
       await result.current.uploadFiles([new File(["hi!!"], "notes.txt", { type: "text/plain" })]);
     });
-    await waitFor(() => expect(result.current.uploads[0]?.status).toBe("error"));
     const id = result.current.uploads[0].id;
     expect(getUploadBytes(id)).toBeDefined();
 
@@ -475,5 +475,135 @@ describe("useFileUpload — a listing taken across an open upload (docs/294 req 
     expect(rows).toHaveLength(1);
 
     expect(listings).toBeGreaterThan(1);
+  });
+});
+
+describe("useFileUpload — returning to a session with unsent attachments (docs/294 req 8)", () => {
+  const notes = () => new File(["hi!!"], "notes.txt", { type: "text/plain" });
+  const go = (id: string) => act(() => { resumeSessionInternal(id); });
+  const mount = () => renderHook(() => useFileUpload(useSessionStore((s) => s.sessionId)));
+
+  it("shows a running upload again, and it becomes ready there", async () => {
+    const server = gatedUploads();
+    const { result } = mount();
+    act(() => { void result.current.uploadFiles([notes()]); });
+    await waitFor(() => expect(result.current.uploads).toHaveLength(1));
+
+    go("session-2");
+    expect(result.current.uploads).toEqual([]);
+    go(SESSION);
+    expect(result.current.uploads).toMatchObject([{ name: "notes.txt", status: "uploading" }]);
+
+    await act(async () => { server.release(); await Promise.resolve(); });
+    await waitFor(() => expect(result.current.getUploadRefs()).toEqual([{ path: "/uploads/notes.txt", type: "upload" }]));
+    expect(result.current.uploads).toHaveLength(1);
+    expect(server.posts).toBe(1);
+  });
+
+  it("shows an upload that landed while the user was away, before any listing arrives", async () => {
+    const server = gatedUploads();
+    const { result } = mount();
+    act(() => { void result.current.uploadFiles([notes()]); });
+    await waitFor(() => expect(result.current.uploads).toHaveLength(1));
+
+    go("session-2");
+    await act(async () => { server.release(); await Promise.resolve(); });
+    await waitFor(() => expect(getSavedDraftUploads(SESSION)).toEqual(["/uploads/notes.txt"]));
+    expect(result.current.uploads).toEqual([]);
+
+    go(SESSION);
+    expect(result.current.getUploadRefs()).toEqual([{ path: "/uploads/notes.txt", type: "upload" }]);
+    expect(result.current.uploads).toHaveLength(1);
+  });
+
+  it("shows an upload that failed while the user was away, and Retry still has its bytes", async () => {
+    const server = stubUploads({ failFirst: 1 });
+    const { result } = mount();
+    act(() => { void result.current.uploadFiles([notes()]); });
+    go("session-2");
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+
+    go(SESSION);
+    await waitFor(() => expect(result.current.uploads).toMatchObject([{ status: "error", error: "boom" }]));
+    act(() => { result.current.retryUpload(0); });
+    await waitFor(() => expect(result.current.uploads[0]?.status).toBe("ready"));
+    expect(server.posts).toBe(2);
+  });
+
+  it("does not bring back an attachment that was sent or removed", async () => {
+    stubUploads({ failFirst: 0 });
+    const { result } = mount();
+    await act(async () => { await result.current.uploadFiles([notes()]); });
+    act(() => { result.current.clearUploads(); });
+    go("session-2");
+    go(SESSION);
+    expect(result.current.uploads).toEqual([]);
+
+    await act(async () => { await result.current.uploadFiles([notes()]); });
+    act(() => { result.current.removeUpload(0); });
+    go("session-2");
+    go(SESSION);
+    expect(result.current.uploads).toEqual([]);
+  });
+
+  it("lists the session's other files once a long upload ends", async () => {
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((r) => { release = r; });
+    const saved = (name: string) => ({ name, path: `/uploads/${name}`, size: 4, type: "upload" as const });
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== "POST") return { ok: true, json: async () => ({ files: [saved("old.txt"), saved("notes.txt")] }) };
+      await gate;
+      return { ok: true, json: async () => ({ files: [saved("notes.txt")] }) };
+    }));
+    const { result } = mount();
+    act(() => { void result.current.uploadFiles([notes()]); });
+    go("session-2");
+    go(SESSION);
+    await act(async () => {
+      await useFileStore.getState().hydrateUploads(SESSION);
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(useFileStore.getState().sessionUploads.map((u) => u.name)).toEqual(["notes.txt"]);
+
+    await act(async () => { release?.(); await new Promise((r) => setTimeout(r, 20)); });
+    expect(useFileStore.getState().sessionUploads.map((u) => u.name).sort()).toEqual(["notes.txt", "old.txt"]);
+  });
+
+  it("an upload that ends off screen does not discard the visible session's listing", async () => {
+    let endUpload: (() => void) | undefined, answerB: (() => void) | undefined;
+    const uploadGate = new Promise<void>((r) => { endUpload = r; });
+    const bGate = new Promise<void>((r) => { answerB = r; });
+    const saved = (name: string) => ({ name, path: `/uploads/${name}`, size: 4, type: "upload" as const });
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") { await uploadGate; return { ok: true, json: async () => ({ files: [saved("notes.txt")] }) }; }
+      if (!url.includes("session-2")) return { ok: true, json: async () => ({ files: [] }) };
+      await bGate;
+      return { ok: true, json: async () => ({ files: [saved("b.txt")] }) };
+    }));
+    const settle = () => new Promise((r) => setTimeout(r, 20));
+    const { result } = mount();
+    act(() => { void result.current.uploadFiles([notes()]); });
+    await act(async () => { await useFileStore.getState().hydrateUploads(SESSION); await settle(); });
+    go("session-2");
+    const listing = useFileStore.getState().hydrateUploads("session-2");
+    await act(async () => { endUpload?.(); await settle(); answerB?.(); await listing; await settle(); });
+    expect(useFileStore.getState().sessionUploads.map((u) => u.name)).toEqual(["b.txt"]);
+  });
+
+  it("lists the files when the upload ends during the last refetch", async () => {
+    let endUpload: (() => void) | undefined;
+    const uploadGate = new Promise<void>((r) => { endUpload = r; });
+    const saved = (name: string) => ({ name, path: `/uploads/${name}`, size: 4, type: "upload" as const });
+    let listings = 0;
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "POST") { await uploadGate; return { ok: true, json: async () => ({ files: [saved("notes.txt")] }) }; }
+      listings += 1;
+      if (listings === 4) { endUpload?.(); await new Promise((r) => setTimeout(r, 20)); }
+      return { ok: true, json: async () => ({ files: [saved("old.txt"), saved("notes.txt")] }) };
+    }));
+    const { result } = mount();
+    act(() => { void result.current.uploadFiles([notes()]); });
+    await act(async () => { await useFileStore.getState().hydrateUploads(SESSION); await new Promise((r) => setTimeout(r, 80)); });
+    expect(useFileStore.getState().sessionUploads.map((u) => u.name).sort()).toEqual(["notes.txt", "old.txt"]);
   });
 });
