@@ -115,6 +115,25 @@ describe("Integration: File upload", () => {
     expect(fs.readFileSync(filePath, "utf-8")).toBe("a,b,c\n1,2,3");
   });
 
+  it("does not give a new file the name of a deleted one, unless that was never sent", async () => {
+    const send = async () =>
+      ((await upload([{ name: "file", filename: "notes.txt", content: Buffer.from("x") }])).json() as { files: UploadedFile[] }).files[0].path;
+    const remove = (name: string) =>
+      app.inject({ method: "DELETE", url: `/api/sessions/${sessionId}/files/uploads/${name}` });
+
+    expect(await send()).toBe("/uploads/notes.txt");
+    await remove("notes.txt?unsent=true");
+    expect(await send()).toBe("/uploads/notes.txt");
+    await remove("notes.txt");
+    expect(await send()).toBe("/uploads/notes-1.txt");
+    await remove("notes-1.txt");
+    expect(await send()).toBe("/uploads/notes-2.txt");
+
+    expect((await remove("never-there.txt")).statusCode).toBe(404);
+    const other = await upload([{ name: "file", filename: "never-there.txt", content: Buffer.from("x") }]);
+    expect((other.json() as { files: UploadedFile[] }).files[0].path).toBe("/uploads/never-there.txt");
+  });
+
   it("uploads multiple files", async () => {
     const res = await upload([
       { name: "file", filename: "a.txt", content: Buffer.from("hello") },
@@ -211,6 +230,16 @@ describe("Integration: File upload", () => {
       });
 
       expect(res.statusCode).toBe(404);
+    });
+
+    it("deletes the file also when its name cannot be kept taken", async () => {
+      await upload([{ name: "file", filename: "full.txt", content: Buffer.from("x") }]);
+      const uploadsDir = path.join(sessionDir, "uploads");
+      fs.writeFileSync(path.join(sessionDir, "retired-upload-names"), "not a folder");
+
+      const res = await app.inject({ method: "DELETE", url: `/api/sessions/${sessionId}/files/uploads/full.txt` });
+      expect(res.statusCode).toBe(200);
+      expect(fs.existsSync(path.join(uploadsDir, "full.txt"))).toBe(false);
     });
 
     it("rejects path traversal in filename", async () => {

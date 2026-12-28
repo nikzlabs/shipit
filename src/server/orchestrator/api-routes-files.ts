@@ -20,6 +20,7 @@ import {
   getDocContent,
   saveUploadedFile,
   listUploads,
+  deleteSentUpload,
   deleteUpload,
   MAX_UPLOAD_FILES_PER_REQUEST,
   ServiceError,
@@ -341,14 +342,15 @@ export async function registerFileRoutes(
     },
   );
 
-  app.delete<{ Params: { id: string; filename: string } }>(
+  app.delete<{ Params: { id: string; filename: string }; Querystring: { unsent?: string } }>(
     "/api/sessions/:id/files/uploads/:filename",
     async (request, reply) => {
       const dir = resolveSessionDir(sessionManager, request.params.id, reply);
       if (!dir) return;
       const uploadsDir = path.join(path.dirname(dir), "uploads");
       try {
-        const deleted = await deleteUpload(uploadsDir, request.params.filename);
+        const remove = request.query.unsent === "true" ? deleteUpload : deleteSentUpload;
+        const deleted = await remove(uploadsDir, request.params.filename);
         if (!deleted) {
           reply.code(404).send({ error: "File not found" });
           return;

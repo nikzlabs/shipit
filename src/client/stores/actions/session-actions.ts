@@ -59,7 +59,7 @@ export function resetSessionState(newSessionRepoUrl?: string) {
   resetSessionScopedStores();
   usePreviewStore.getState().reset();
   // As in `resumeSessionInternal`: a file chip names a file of the session being left.
-  useSettingsStore.getState().clearPendingFiles();
+  useSettingsStore.getState().hidePendingFiles();
 
   if (newSessionRepoUrl) useIssuesStore.getState().setRepoScope(newSessionRepoUrl);
   else scopeIssuesToSession();
@@ -107,7 +107,8 @@ export function resumeSessionInternal(sessionId: string) {
   session.setActivity(undefined);
   session.setQueuedMessages([]);
   // A file chip names a file of the outgoing session's workspace, not of this one's.
-  useSettingsStore.getState().clearPendingFiles();
+  useSettingsStore.getState().hidePendingFiles();
+  useSettingsStore.getState().restorePendingFiles(sessionId);
   session.setContainerFreshness(null);
   session.setRestartScheduled(false);
 

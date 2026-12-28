@@ -196,6 +196,25 @@ sources that need no server:
 back another session's listing. When hydration gives up because an upload outlasts its
 refetches, the end of that upload starts it again (`rehydrateIfOwed`).
 
+**File chips are saved per session on every change (req 9).** `pendingFilesBySession` in
+`settings-store.ts` is written when a chip is added or removed and when a send clears
+them, not at the switch: some switch paths clear the session id first. The store also knows
+whose chips are on screen, so a late claim cannot take over another session's. A switch only
+hides the chips (`hidePendingFiles`) and shows those of the new session
+(`restorePendingFiles`). It is in memory, so a page reload still drops them.
+
+**The name of a deleted upload is not given out again (req 10).** Hydration takes a draft
+path that a message names for a sent file. That held until the user deleted the sent
+file and attached another one of the same name. A delete now keeps the name taken
+(`deleteSentUpload`, `retired-upload-names/` beside `uploads/`), so the client needs no way
+to tell the two apart, and the old message does not show the new file. The
+retention sweep retires the names of the uploads it deletes, and a fork those of the
+deleted files that its messages name. Not covered: the same session in two tabs, where one
+sends the file and the other then removes its old chip. Rejected: looking
+up the names in the chat history, which misses a queued message, a message sent while the
+upload is running, and a rewind that is undone. An attachment removed from the composer
+was never sent (`?unsent=true`), so attaching the same file again keeps its name.
+
 ## Key files
 
 | File | Role |

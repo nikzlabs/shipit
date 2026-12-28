@@ -8,6 +8,7 @@ import type { DataRetentionConfig } from "../shared/session-retention.js";
 import { SessionManager } from "./sessions.js";
 import { ChatHistoryManager, type PersistedMessage } from "./chat-history.js";
 import { sweepRetainedSessionData, type DataRetentionSweepDeps } from "./data-retention-sweep.js";
+import { saveUploadedFile } from "./services/files.js";
 
 const NOW = Date.parse("2026-10-01T00:00:00.000Z");
 const daysAgo = (n: number) => new Date(NOW - n * 86_400_000).toISOString();
@@ -136,6 +137,8 @@ describe("sweepRetainedSessionData", () => {
 
     expect(result.sessionsDeleted).toBe(1);
     expect(fs.readdirSync(dirs.persist)).toEqual([]);
+    expect((await saveUploadedFile(dirs.uploads, "photo.png", Buffer.from("x"))).name).toBe("photo-1.png");
+    fs.rmSync(path.join(dirs.uploads, "photo-1.png"));
     expect(fs.readdirSync(dirs.uploads)).toEqual([]);
     expect(fs.readFileSync(path.join(dirs.workspace, "code.txt"), "utf8")).toBe("work");
     expect(listed("a").retainedDataBytes).toBe(0);

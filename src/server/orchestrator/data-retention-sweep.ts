@@ -19,6 +19,7 @@ import {
   reclaimRegenerableSessionDirs,
   sleep,
 } from "./disk-utils.js";
+import { retireUploadName } from "./services/files.js";
 import { getErrorMessage } from "../shared/utils.js";
 import { persistNoticeUnattached } from "./chat-card-persistence.js";
 
@@ -254,6 +255,8 @@ async function deleteDueSession(
   const names = { persist: await entryNames(dirs.persist), uploads: await entryNames(dirs.uploads) };
   // The period comes from what is on disk now, not from an earlier measurement.
   deps.sessionManager.setRetainedData(id, totalBytes(sizes), iso());
+  // Before the last check: the conversation stays, and its messages name these files.
+  await Promise.all(names.uploads.map((name) => retireUploadName(dirs.uploads, name)));
   const due = stillDue();
   if (!due) return;
 

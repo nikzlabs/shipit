@@ -9,6 +9,7 @@ import {
 } from "../stores/file-store.js";
 import { getSavedDraftUploads } from "../utils/local-storage.js";
 import { useSessionStore } from "../stores/session-store.js";
+import { useSettingsStore } from "../stores/settings-store.js";
 import { resumeSessionInternal } from "../stores/actions/session-actions.js";
 
 function gatedUploads() {
@@ -270,7 +271,7 @@ describe("useFileUpload — an upload removed mid-flight stays removed", () => {
     expect(result.current.uploads).toHaveLength(0);
 
     await act(async () => { server.release(); await Promise.resolve(); });
-    await waitFor(() => expect(server.deletes.some((u) => u.includes("notes.txt"))).toBe(true));
+    await waitFor(() => expect(server.deletes.some((u) => u.includes("notes.txt?unsent=true"))).toBe(true));
 
     expect(result.current.uploads).toHaveLength(0);
     expect(getSavedDraftUploads(SESSION)).not.toContain("/uploads/notes.txt");
@@ -332,9 +333,12 @@ describe("useFileUpload — a write invalidates a listing already in flight", ()
     const deletion = deleteUploadFromServer(SESSION, "/uploads/notes.txt");
     const hydration = useFileStore.getState().hydrateUploads(SESSION);
     await vi.waitFor(() => expect(listings).toBe(1));
+    // A Stop returns the file while its delete runs.
+    useSettingsStore.getState().addPendingFile("/uploads/notes.txt");
 
     releaseDelete?.();
     await deletion;
+    expect(useSettingsStore.getState().pendingFiles).toEqual([]);
     releaseListing?.();
     await hydration;
 
@@ -544,6 +548,20 @@ describe("useFileUpload — returning to a session with unsent attachments (docs
     go("session-2");
     go(SESSION);
     expect(result.current.uploads).toEqual([]);
+  });
+
+  it("removes the file chip of a deleted upload with it", async () => {
+    stubUploads({ failFirst: 0 });
+    const { result } = mount();
+    await act(async () => { await result.current.uploadFiles([notes()]); });
+    act(() => { useSettingsStore.getState().addPendingFile("/uploads/notes.txt"); });
+    act(() => { useSettingsStore.getState().addPendingFile("README.md"); });
+
+    act(() => { result.current.removeUpload(0); });
+    expect(useSettingsStore.getState().pendingFiles).toEqual([{ path: "README.md" }]);
+    go("session-2");
+    go(SESSION);
+    expect(useSettingsStore.getState().pendingFiles).toEqual([{ path: "README.md" }]);
   });
 
   it("lists the session's other files once a long upload ends", async () => {

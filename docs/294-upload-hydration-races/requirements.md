@@ -37,6 +37,10 @@ share is that nothing tells the user: an attachment is simply not there any more
 8. On return to a session, its unsent uploads are visible at once: the ready
    ones, the ones still uploading, and the failed ones. Send never silently goes
    out without them. A removed or already sent attachment does not come back.
+9. The same holds for files added with "Add to chat" and for attachments that a Stop
+   returned to the composer: they are back on return to their session.
+10. A new attachment is never taken for an older one of the same name that was sent
+    and then deleted.
 
 ## Non-requirements
 
@@ -64,6 +68,9 @@ coherent: an attachment cannot both stay in the composer and be sent.
 - None.
 
 ## Resolved questions
+
+- **2026-12-28 — Fix the two older gaps that the review of #3690 found?** The user
+  approved the offer, as a separate pull request. Those are reqs 9 and 10.
 
 - **2026-12-28 — A user attached a file, switched sessions and back, and the
   message went out without it** (nikzlabs/shipit#3688). The report states the

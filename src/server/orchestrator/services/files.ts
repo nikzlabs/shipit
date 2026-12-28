@@ -1,6 +1,6 @@
 import path from "node:path";
 import fs from "node:fs/promises";
-import { constants, type ReadStream } from "node:fs";
+import { constants, existsSync, type ReadStream } from "node:fs";
 import { scanFileTree } from "../../shared/file-tree.js";
 import { openWithinRoot, readFileWithinRoot } from "../session-file-open.js";
 import { isRewoundUploadName } from "../rewound-uploads.js";
@@ -11,6 +11,7 @@ import type { UploadedFile } from "../../shared/types.js";
 import { chownToSessionWorker } from "../session-worker-uid.js";
 import { sessionScratchDirForWorkspace } from "../session-state-dir.js";
 import { CONTAINER_PERSIST_DIR } from "../../shared/fs-constants.js";
+import { getErrorMessage } from "../../shared/utils.js";
 
 export async function getFileTree(dir: string) {
   return scanFileTree(dir);
@@ -202,7 +203,7 @@ export async function saveUploadedFile(
   for (let attempt = 0; ; attempt++) {
     finalName = attempt === 0 ? sanitized : `${base}-${attempt}${ext}`;
     filePath = path.join(uploadsDir, finalName);
-    if (await isRewoundUploadName(uploadsDir, finalName)) continue;
+    if (await isRewoundUploadName(uploadsDir, finalName) || isRetiredUploadName(uploadsDir, finalName)) continue;
     try {
       await fs.writeFile(filePath, data, { flag: "wx" });
       // Again: a rewind can take the old file away between the first check and the create.
@@ -223,6 +224,36 @@ export async function saveUploadedFile(
     size: data.byteLength,
     type: "upload",
   };
+}
+
+/** Beside `uploads/`: one empty file for each name that must not be given out again. */
+const retiredNamePath = (uploadsDir: string, name: string): string =>
+  path.join(path.dirname(uploadsDir), "retired-upload-names", name);
+
+function isRetiredUploadName(uploadsDir: string, name: string): boolean {
+  return existsSync(retiredNamePath(uploadsDir, name));
+}
+
+/** Best effort: on a full disk the caller must still be able to delete the file. */
+export async function retireUploadName(uploadsDir: string, name: string): Promise<void> {
+  const marker = retiredNamePath(uploadsDir, name);
+  try {
+    await fs.mkdir(path.dirname(marker), { recursive: true });
+    await fs.writeFile(marker, "");
+  } catch (err) {
+    console.warn(`[uploads] could not keep the name of a deleted upload taken: ${getErrorMessage(err)}`);
+  }
+}
+
+/**
+ * Deletes an upload that a message can name: sent, queued, or in a rewind that can be undone.
+ * Its name stays taken, so that message never shows another file (docs/294-upload-hydration-races req 10).
+ */
+export async function deleteSentUpload(uploadsDir: string, filename: string): Promise<boolean> {
+  const target = path.resolve(uploadsDir, filename);
+  // Any other path is refused below.
+  if (path.dirname(target) === path.resolve(uploadsDir) && existsSync(target)) await retireUploadName(uploadsDir, path.basename(target));
+  return deleteUpload(uploadsDir, filename);
 }
 
 export async function deleteUpload(uploadsDir: string, filename: string): Promise<boolean> {
