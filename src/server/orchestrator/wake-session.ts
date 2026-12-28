@@ -82,10 +82,7 @@ export async function wakeSessionWithTurn(
   const passesHold = opts.startOrRefuse?.passesQuestionHold === true;
   const answerHeld = readAnswerHold({ answerHold: sessionManager }, session.id, { exceptQuestion: passesHold });
   if (answerHeld && opts.startOrRefuse?.automatic) {
-    const settlement = createTurnSettlement();
-    settlement.noteAdmission("refused");
-    settlement.settle(turnRefused("the agent waits for the user's answer"));
-    return settlement;
+    return refusedWake("the agent waits for the user's answer");
   }
   if (answerHeld && !opts.startOrRefuse) {
     const settlement = createTurnSettlement();
@@ -105,9 +102,9 @@ export async function wakeSessionWithTurn(
   // Asked before the boot too: a session that was archived meanwhile must get no container.
   refuseArchived(sessionManager, session.id);
   if (deps.restoreWorkspace) await deps.restoreWorkspace(session.id);
-  if (opts.stillWanted && !opts.stillWanted()) return unwantedWake();
+  if (opts.stillWanted && !opts.stillWanted()) return refusedWake("the wake is no longer wanted");
   const runner = await bootSessionRunner({ ...deps, restoreWorkspace: undefined }, session);
-  if (opts.stillWanted && !opts.stillWanted()) return unwantedWake();
+  if (opts.stillWanted && !opts.stillWanted()) return refusedWake("the wake is no longer wanted");
 
   const prepared = wakeDispatch(session.id, opts);
   if (opts.releaseHold && !opts.startOrRefuse) return queueAheadAndRelease(runner, opts.releaseHold, prepared);
@@ -124,10 +121,10 @@ function refuseArchived(sessionManager: SessionManager, sessionId: string): void
   if (isArchived(sessionManager, sessionId)) throw new Error(`session ${sessionId} is archived`);
 }
 
-function unwantedWake(): TurnHandle {
+function refusedWake(reason: string): TurnHandle {
   const settlement = createTurnSettlement();
   settlement.noteAdmission("refused");
-  settlement.settle(turnRefused("the wake is no longer wanted"));
+  settlement.settle(turnRefused(reason));
   return settlement;
 }
 

@@ -11,7 +11,8 @@ import type { WebrtcRelayForPage } from "../shared/preview-webrtc/bootstrap.js";
 import { getErrorMessage } from "../shared/utils.js";
 import { registerUntrustedContainerNetwork, unregisterUntrustedContainerNetwork } from "./api-container-guard.js";
 import { COMPOSE_NETNS_HOLDER_LABEL } from "./compose-netns-holder.js";
-import { COMPOSE_PROJECT_LABEL, composeProjectName } from "./compose-stack-reaper.js";
+import { statusCodeOf } from "./compose-service-egress.js";
+import { COMPOSE_PROJECT_LABEL, PARENT_SESSION_LABEL, composeProjectName } from "./compose-stack-reaper.js";
 import { isValidIp } from "./egress-firewall.js";
 import { netnsParentId } from "./egress-orphan-reaper.js";
 import { localBlockActive } from "./local-block.js";
@@ -44,7 +45,6 @@ const DOCKER_TIMEOUT_MS = 30_000;
 /** A relay that ran this long and then ended is not one that keeps ending. */
 const STABLE_MS = 5 * 60_000;
 
-const PARENT_SESSION_LABEL = "shipit-parent-session";
 const SERVICE_NAME_LABEL = "shipit-service-name";
 const ONE_OFF_LABEL = "com.docker.compose.oneoff";
 
@@ -398,7 +398,7 @@ export class PreviewRelay {
     try {
       info = await this.inspectNetwork(networkName);
     } catch (err) {
-      if (statusCode(err) === 404) return undefined;
+      if (statusCodeOf(err) === 404) return undefined;
       throw err;
     }
     const closed = info.Internal && !info.EnableIPv6
@@ -533,7 +533,7 @@ export class PreviewRelay {
     try {
       return relay.id in ((await this.inspectNetwork(session.networkId)).Containers ?? {});
     } catch (err) {
-      if (statusCode(err) === 404) return false;
+      if (statusCodeOf(err) === 404) return false;
       throw err;
     }
   }
@@ -746,7 +746,7 @@ export async function removePreviewRelay(docker: Docker, stackName: string | und
     try {
       await within(removal, DOCKER_TIMEOUT_MS, "removing the relay");
     } catch (err) {
-      if (statusCode(err) !== 404) throw err;
+      if (statusCodeOf(err) !== 404) throw err;
     }
   };
   const containers = await within(docker.listContainers({ all: true, filters }), DOCKER_TIMEOUT_MS, "looking for a relay");
@@ -784,8 +784,4 @@ async function within<T>(work: Promise<T>, ms: number, what: string): Promise<T>
   } finally {
     if (timer) clearTimeout(timer);
   }
-}
-
-function statusCode(err: unknown): number {
-  return err && typeof err === "object" && "statusCode" in err ? Number(err.statusCode) : 0;
 }

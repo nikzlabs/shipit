@@ -123,16 +123,18 @@ export function installStampPath(stateDir: string, repoName: string, generationI
   return path.join(pluginWorkDir(stateDir, repoName, generationId), "install-stamp.json");
 }
 
+type RecordInstall = (
+  outcome: PluginInstallOutcome,
+  detail?: string,
+  output?: string,
+  depStoreReason?: string,
+) => void;
+
 export function createPluginInstallRunner(
   deps: PluginInstallDeps,
 ): (job: PluginInstallJob) => Promise<PluginInstallResult> {
   return async (job) => {
-    const record = (
-      outcome: PluginInstallOutcome,
-      detail?: string,
-      output?: string,
-      depStoreReason?: string,
-    ): void =>
+    const record: RecordInstall = (outcome, detail, output, depStoreReason) =>
       writeInstallRecord(pluginsRoot(deps.stateDir), job.repoName, {
         commit: job.commit,
         generationId: job.generationId,
@@ -160,12 +162,7 @@ async function runInstallOnce(
   deps: PluginInstallDeps,
   job: PluginInstallJob,
   commands: readonly InstallCommand[],
-  record: (
-    outcome: PluginInstallOutcome,
-    detail?: string,
-    output?: string,
-    depStoreReason?: string,
-  ) => void,
+  record: RecordInstall,
 ): Promise<PluginInstallResult> {
 
     const stampPath = installStampPath(deps.stateDir, job.repoName, job.generationId);

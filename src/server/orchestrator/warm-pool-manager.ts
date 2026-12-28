@@ -36,11 +36,7 @@ export interface WarmPoolDeps {
   sseBroadcast: (event: string, data: unknown) => void;
   oomBreaker?: SessionOomCircuitBreaker;
   getMemoryStats?: () => DockerMemoryStats | null;
-  preStartPreview?: (opts: {
-    sessionId: string;
-    workspaceDir: string;
-    repoUrl: string;
-  }) => Promise<void>;
+  preStartPreview?: (opts: WarmPreviewTarget) => Promise<void>;
   /** Cheap: whether a pre-start would do anything, so a periodic repair asks before the worker. */
   previewWanted?: (target: WarmPreviewTarget) => boolean;
   /** `ClaimSessionService.refreshWarm`: moves the clone under the claim lock (req 13). */
@@ -49,10 +45,19 @@ export interface WarmPoolDeps {
   previewGate?: (sessionId: string) => Pick<ServiceManager, "setInstallRunning"> | undefined;
 }
 
-interface WarmPreviewTarget {
+export interface WarmPreviewTarget {
   sessionId: string;
   workspaceDir: string;
   repoUrl: string;
+}
+
+interface InstallStatus {
+  running?: boolean;
+  lastResult?: { ok: boolean; message?: string } | null;
+}
+
+function readInstallStatus(workerUrl: string): Promise<InstallStatus | null> {
+  return workerGet(workerUrl, "/install/status").catch(() => null) as Promise<InstallStatus | null>;
 }
 
 export interface EnsureStandbyOptions {
@@ -111,9 +116,7 @@ export function createWarmPool(
     if (!preStartPreview || sc?.status !== "running") return;
     if (!repoStore.isTrusted(repoUrl)) return;
     if (previewWanted && !previewWanted(opts)) return;
-    const status = await workerGet(sc.workerUrl, "/install/status").catch(() => null) as
-      | { running?: boolean; lastResult?: { ok: boolean } | null }
-      | null;
+    const status = await readInstallStatus(sc.workerUrl);
     // A running install is joined by a later pass; a failed one is not retried unattended.
     if (!status || status.running || status.lastResult?.ok === false) return;
     await installThenPreStart({ ...opts, workerUrl: sc.workerUrl });
@@ -127,9 +130,7 @@ export function createWarmPool(
     // The install that may follow runs repository code.
     if (!repoStore.isTrusted(repoUrl)) return;
     if (!isRecentlyUsedRepo(repoStore.get(repoUrl)?.lastUsedAt)) return;
-    const status = await workerGet(sc.workerUrl, "/install/status").catch(() => null) as
-      | { running?: boolean }
-      | null;
+    const status = await readInstallStatus(sc.workerUrl);
     if (!status || status.running) return;
 
     const refreshed = await refreshWarmClone(repoUrl, sessionId);
@@ -351,9 +352,7 @@ async function waitForInstallEnd(workerUrl: string, containerAlive: () => boolea
   for (;;) {
     await new Promise((r) => setTimeout(r, INSTALL_END_POLL_MS));
     if (!containerAlive()) return false;
-    const status = await workerGet(workerUrl, "/install/status").catch(() => null) as
-      | { running?: boolean; lastResult?: { ok: boolean } | null }
-      | null;
+    const status = await readInstallStatus(workerUrl);
     if (status && !status.running) return status.lastResult?.ok !== false;
   }
 }
@@ -387,9 +386,7 @@ export async function runPreInstall(
     const start = Date.now();
     while (Date.now() - start < MAX_WAIT_MS) {
       await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
-      const status = await workerGet(workerUrl, "/install/status").catch(() => null) as
-        | { running?: boolean; lastResult?: { ok: boolean; message?: string } | null }
-        | null;
+      const status = await readInstallStatus(workerUrl);
       if (!status) continue;
       if (!status.running) {
         const ok = status.lastResult?.ok !== false;

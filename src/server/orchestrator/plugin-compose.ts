@@ -40,9 +40,11 @@ import {
   WORKSPACE_VOLUME_ALIAS,
   workspaceVolumeMount,
   type ComposeService,
+  type ComposeServiceOrigin,
 } from "./compose-generator.js";
 import { chownToSessionWorker } from "./session-worker-uid.js";
 import { readTreeFile } from "../shared/session-tree.js";
+import { getErrorMessage } from "../shared/utils.js";
 
 export interface PluginFragmentService {
   name: string;
@@ -135,7 +137,7 @@ export function collectPluginFragments(
     try {
       parsed = parsePluginFragment(path.join(snapshot.root, exported.compose), opts.containEgress, snapshot.root);
     } catch (err) {
-      addIssue(repoName, `\`${use.alias}\`: ${message(err)}`);
+      addIssue(repoName, `\`${use.alias}\`: ${getErrorMessage(err)}`);
       continue;
     }
 
@@ -409,7 +411,7 @@ export function parsePluginFragment(
     // Emit resolved merge keys so Compose receives exactly what was validated.
     doc = parseYaml(content, { merge: true }) as Record<string, unknown> | null;
   } catch (err) {
-    throw new PluginFragmentError(`its compose fragment is not valid YAML: ${message(err)}`);
+    throw new PluginFragmentError(`its compose fragment is not valid YAML: ${getErrorMessage(err)}`);
   }
   if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
     throw new PluginFragmentError("its compose fragment must be a YAML mapping.");
@@ -814,7 +816,7 @@ function pluginDataMounts(
       target: CONTAINER_PLUGIN_STATE_DIR,
     }));
   } catch (err) {
-    console.warn(`[plugins] could not prepare ${stateDir}:`, message(err));
+    console.warn(`[plugins] could not prepare ${stateDir}:`, getErrorMessage(err));
   }
   const settingsPath = pluginSettingsPath(opts.sessionDir, alias);
   if (fs.existsSync(settingsPath)) {
@@ -913,19 +915,23 @@ function normalizeEnvironment(raw: unknown): Record<string, string> {
   return out;
 }
 
+export function pluginOrigin(svc: PluginComposeService): ComposeServiceOrigin {
+  return {
+    kind: "plugin",
+    repo: svc.repo,
+    alias: svc.alias,
+    plugin: svc.plugin,
+    sourceName: svc.sourceName,
+    self: svc.self,
+  };
+}
+
 export function toComposeService(svc: PluginComposeService): ComposeService {
   const declaredUser = svc.definition.user;
   return {
     ...(svc.settingsFingerprint ? { settingsFingerprint: svc.settingsFingerprint } : {}),
     name: svc.name,
-    origin: {
-      kind: "plugin",
-      repo: svc.repo,
-      alias: svc.alias,
-      plugin: svc.plugin,
-      sourceName: svc.sourceName,
-      self: svc.self,
-    },
+    origin: pluginOrigin(svc),
     pluginDefinition: svc.definition,
     externalVolumes: svc.externalVolumes,
     shipitPreview: svc.preview,
@@ -943,10 +949,6 @@ function asArray(value: unknown): unknown[] {
 
 function joinPosix(...segments: string[]): string {
   return segments.filter((s) => s.length > 0).join("/");
-}
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 function describe(value: unknown): string {

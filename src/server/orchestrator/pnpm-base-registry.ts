@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { getErrorMessage } from "../shared/utils.js";
 import type { PnpmIneligible } from "./pnpm-base-inputs.js";
 import { scanTarballForBuildTriggers } from "./pnpm-install-scripts.js";
 
@@ -199,7 +200,7 @@ export async function stageVerifiedRegistry(args: {
         return {
           ok: false,
           failedPackage: pkg.key,
-          detail: `could not resolve ${pkg.name} against ${registryUrl}: ${message(err)}`,
+          detail: `could not resolve ${pkg.name} against ${registryUrl}: ${getErrorMessage(err)}`,
         };
       }
       const raw = (body as { versions?: unknown }).versions;
@@ -259,7 +260,7 @@ export async function stageVerifiedRegistry(args: {
         REGISTRY_REQUEST_TIMEOUT_MS,
       );
     } catch (err) {
-      return { ok: false, failedPackage: pkg.key, detail: `could not download: ${message(err)}` };
+      return { ok: false, failedPackage: pkg.key, detail: `could not download: ${getErrorMessage(err)}` };
     }
 
     const actual = sha512Integrity(bytes);
@@ -329,8 +330,4 @@ export async function stageVerifiedRegistry(args: {
   fs.writeFileSync(path.join(args.destDir, "tarballs.json"), JSON.stringify(routes));
 
   return { ok: true, buildTriggers };
-}
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }

@@ -272,14 +272,7 @@ export class ReleaseStatusPoller {
       ...current,
       phase: "released",
       prerelease: release.prerelease,
-      release: {
-        name: release.name,
-        body: release.body,
-        htmlUrl: release.htmlUrl,
-        prerelease: release.prerelease,
-        publishedAt: release.publishedAt,
-        tagName: release.tagName,
-      },
+      release,
     };
     this.setCard(next);
     this.releasedByKey.set(`${repo.repoKey}#${tag}`, next);
@@ -392,14 +385,7 @@ export class ReleaseStatusPoller {
         phase: "released",
         prerelease: release.prerelease,
         ...(checks ? { checks } : {}),
-        release: {
-          name: release.name,
-          body: release.body,
-          htmlUrl: release.htmlUrl,
-          prerelease: release.prerelease,
-          publishedAt: release.publishedAt,
-          tagName: release.tagName,
-        },
+        release,
       };
       this.releasedByKey.set(`${repo.repoKey}#${current.tag}`, next);
       this.setCard(next);

@@ -192,25 +192,21 @@ export class RepoGit {
     }
   }
 
+  private fetchMarkerPath(): string {
+    return path.join(this.repoDir, ".shipit-last-fetch");
+  }
+
   lastFetchAgeMs(): number | null {
-    const markerPath = path.join(this.repoDir, ".shipit-last-fetch");
     try {
-      return Date.now() - fs.statSync(markerPath).mtimeMs;
+      return Date.now() - fs.statSync(this.fetchMarkerPath()).mtimeMs;
     } catch {
       return null;
     }
   }
 
   async fetchCache(ttlMs = 60_000): Promise<void> {
-    const markerPath = path.join(this.repoDir, ".shipit-last-fetch");
-    try {
-      const stat = fs.statSync(markerPath);
-      if (Date.now() - stat.mtimeMs < ttlMs) {
-        return;
-      }
-    } catch {
-      // Missing marker requires a fetch.
-    }
+    const ageMs = this.lastFetchAgeMs();
+    if (ageMs !== null && ageMs < ttlMs) return;
     // Repair ownership before git resolves which uid may write the shared tree.
     ensureSharedTreeOwnedByShipIt(this.repoDir, "bare-cache fetch");
     await this.ensureFetchRefspec();
@@ -218,7 +214,7 @@ export class RepoGit {
     await this.withRemote("bare-cache fetch", "origin", undefined, (git) => git.raw([
       "fetch", "--all", "--force", "--prune",
     ]));
-    fs.writeFileSync(markerPath, String(Date.now()));
+    fs.writeFileSync(this.fetchMarkerPath(), String(Date.now()));
     const headAfter = await this.readHead();
     const advanced = headBefore !== headAfter ? "advanced" : "unchanged";
     console.log(

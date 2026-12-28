@@ -9,7 +9,8 @@ import {
   MIN_VERIFIED_BASE_PNPM_MAJOR,
   type DeclaredPnpm,
 } from "../shared/pnpm-repo.js";
-import { parsePnpmLock, PnpmLockParseError, type ParsedPnpmLock } from "./pnpm-lockfile.js";
+import { getErrorMessage } from "../shared/utils.js";
+import { isRecord, parsePnpmLock, PnpmLockParseError, type ParsedPnpmLock } from "./pnpm-lockfile.js";
 
 /**
  * The immutable input snapshot the verified pnpm base is built from, and the single
@@ -176,10 +177,6 @@ function layoutViolation(key: string, value: unknown): boolean {
   return typeof value !== "string" || value.replace(/^\.\//, "").replace(/\/+$/, "") !== expected;
 }
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
 export type GitShow = (commit: string, relPath: string) => Promise<string | null>;
 export type GitListTree = (commit: string) => Promise<string[]>;
 export type GitSizeOf = (commit: string, relPath: string) => Promise<number | null>;
@@ -302,7 +299,7 @@ export async function stagePnpmInputs(args: {
       return {
         eligible: false,
         code: "unreadable-input",
-        detail: `${PNPM_WORKSPACE_YAML} is not valid YAML: ${err instanceof Error ? err.message : String(err)}`,
+        detail: `${PNPM_WORKSPACE_YAML} is not valid YAML: ${getErrorMessage(err)}`,
       };
     }
   }
@@ -351,7 +348,7 @@ export async function stagePnpmInputs(args: {
       return {
         eligible: false,
         code: "unreadable-input",
-        detail: `package.json is not valid JSON: ${err instanceof Error ? err.message : String(err)}`,
+        detail: `package.json is not valid JSON: ${getErrorMessage(err)}`,
       };
     }
     declaredPnpm = declaredPnpmFromManifest(parsed);

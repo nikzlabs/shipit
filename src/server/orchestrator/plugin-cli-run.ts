@@ -17,6 +17,7 @@ import { planPluginCommands } from "../shared/plugin-cli.js";
 import type { PluginExport } from "../shared/plugin-repos.js";
 import { destinationKey, formatMemorySize } from "../shared/plugin-repos.js";
 import { resolveShipitConfig } from "../shared/shipit-config.js";
+import { getErrorMessage } from "../shared/utils.js";
 import {
   activeLinkPath,
   generationIdFor,
@@ -137,7 +138,7 @@ async function runHeldPluginCommand(
     stateDir = sessionStateDirForWorkspace(deps.workspaceDir);
     sessionRoot = sessionRootForWorkspace(deps.workspaceDir);
   } catch (err) {
-    return refuse(`this session has no plugin state directory: ${message(err)}`);
+    return refuse(`this session has no plugin state directory: ${getErrorMessage(err)}`);
   }
 
   const config = resolveShipitConfig(deps.workspaceDir);
@@ -167,7 +168,7 @@ async function runHeldPluginCommand(
     try {
       pinned = pinGeneration(deps.sessionId, stateDir, repoName, destinationKey(repo.source));
     } catch (err) {
-      return refuse(`\`${repoName}\`'s active checkout could not be resolved: ${message(err)}`);
+      return refuse(`\`${repoName}\`'s active checkout could not be resolved: ${getErrorMessage(err)}`);
     }
     if (pinned) held.release = pinned.release;
     if (!pinned) {
@@ -212,7 +213,7 @@ async function runHeldPluginCommand(
     try {
       mounts.push(sessionPathMount(deps, hostPath, target, readOnly));
     } catch (err) {
-      mountErrors.push(message(err));
+      mountErrors.push(getErrorMessage(err));
     }
   };
   // Where the session's overlay dep dirs are nested; a self import mounts the project's tree twice.
@@ -246,7 +247,7 @@ async function runHeldPluginCommand(
       // Only install may write a tracked generation; services share this same volume.
       mounts.push({ Type: "volume", Source: volume, Target: CONTAINER_PLUGIN_DIR, ReadOnly: true });
     } catch (err) {
-      return refuse(`\`${repoName}\`'s plugin tree could not be prepared: ${message(err)}`);
+      return refuse(`\`${repoName}\`'s plugin tree could not be prepared: ${getErrorMessage(err)}`);
     }
   }
 
@@ -256,7 +257,7 @@ async function runHeldPluginCommand(
     fs.mkdirSync(hostStateDir, { recursive: true });
     chownToSessionWorker(hostStateDir);
   } catch (err) {
-    return refuse(`\`${use.alias}\`'s shared state directory could not be prepared: ${message(err)}`);
+    return refuse(`\`${use.alias}\`'s shared state directory could not be prepared: ${getErrorMessage(err)}`);
   }
 
   const hostSettings = pluginSettingsPath(sessionRoot, use.alias);
@@ -287,7 +288,7 @@ async function runHeldPluginCommand(
       `[plugins:${deps.sessionId}] could not resolve this session's overlay dep dirs for `
       + `\`${req.command}\` — a plugin that loads a dependency out of the project's tree will `
       + `fail to import it:`,
-      message(err),
+      getErrorMessage(err),
     );
   }
   if (mountErrors.length > 0) {
@@ -309,7 +310,7 @@ async function runHeldPluginCommand(
   try {
     await ensureUntrustedPluginNetwork(deps.docker, PLUGIN_CLI_NETWORK);
   } catch (err) {
-    return refuse(`the plugin network could not be prepared: ${message(err)}`);
+    return refuse(`the plugin network could not be prepared: ${getErrorMessage(err)}`);
   }
 
   const preparedAt = performance.now();
@@ -324,7 +325,7 @@ async function runHeldPluginCommand(
       labels: stackLabel(deps.stackName),
     });
   } catch (err) {
-    return refuse(`this session's network policy could not be applied to the plugin container: ${message(err)}`);
+    return refuse(`this session's network policy could not be applied to the plugin container: ${getErrorMessage(err)}`);
   }
 
   const networkMs = performance.now() - preparedAt;
@@ -350,7 +351,7 @@ async function runHeldPluginCommand(
         + `\`overrides.commands.${surfaced.declared}.memory\` (for example \`memory: 4g\`).`,
     });
   } catch (err) {
-    failure = message(err);
+    failure = getErrorMessage(err);
   }
   // A container that outlived its removal is still in the namespace.
   await netns.release({ reusable: executed?.containerRemoved ?? false });
@@ -532,7 +533,7 @@ async function execute(deps: PluginCliDeps, spec: ExecuteSpec): Promise<Executed
       console.warn(
         `[plugins:${deps.sessionId}] could not remove the companion-CLI container ${container.id} — `
         + "it is stranded until the next orchestrator restart:",
-        message(err),
+        getErrorMessage(err),
       );
     }
   }
@@ -676,8 +677,4 @@ class Capture {
     const body = Buffer.concat(this.chunks).toString("utf-8");
     return this.truncated ? `${body}\n…[output truncated by ShipIt at 8 MiB]\n` : body;
   }
-}
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }

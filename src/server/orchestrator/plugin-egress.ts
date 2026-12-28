@@ -1,4 +1,5 @@
 import type Docker from "dockerode";
+import { getErrorMessage } from "../shared/utils.js";
 import {
   normalizeHost,
   type ResolvedEgressConfig,
@@ -201,7 +202,7 @@ export async function buildPluginNetns(
     console.warn(
       `[plugins:${opts.sessionId}] could not remove the plugin netns holder ${holder.id} — `
       + "its egress sidecars keep running until the next orchestrator restart:",
-      message(lastError),
+      getErrorMessage(lastError),
     );
   };
 
@@ -312,7 +313,7 @@ async function removeNetnsSidecars(
   } catch (err) {
     console.warn(
       `[plugins:${sessionId}] could not list the netns sidecars of holder ${holderId}:`,
-      message(err),
+      getErrorMessage(err),
     );
     return;
   }
@@ -323,12 +324,8 @@ async function removeNetnsSidecars(
     } catch (err) {
       console.warn(
         `[plugins:${sessionId}] could not remove netns sidecar ${entry.Id}:`,
-        message(err),
+        getErrorMessage(err),
       );
     }
   }
-}
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }

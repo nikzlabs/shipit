@@ -1,4 +1,5 @@
 import type { DatabaseManager } from "../shared/database.js";
+import type { PresentStateEntry } from "../shared/types/ws-server-messages.js";
 
 export interface PersistedPresentation {
   presentId: string;
@@ -8,15 +9,6 @@ export interface PersistedPresentation {
   resolvedPath: string;
   mimeType: string;
   title?: string;
-  createdAt: string;
-  inline?: boolean;
-}
-
-export interface PresentMetaForClient {
-  presentId: string;
-  mimeType: string;
-  title?: string;
-  filePath: string;
   createdAt: string;
   inline?: boolean;
 }
@@ -98,7 +90,7 @@ export class PresentStore {
     return rows.map(fromRow);
   }
 
-  listForClient(sessionId: string): PresentMetaForClient[] {
+  listForClient(sessionId: string): PresentStateEntry[] {
     return this.list(sessionId).map((p) => ({
       presentId: p.presentId,
       mimeType: p.mimeType,

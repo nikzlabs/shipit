@@ -11,7 +11,7 @@ import {
 } from "../shared/types/domain-types.js";
 import { storageEnvFor } from "../shared/catalogue/index.js";
 import type { CredentialStore } from "./credential-store.js";
-import { isServerOAuthSource } from "./mcp-oauth-providers.js";
+import { isServerOAuthSource, platformSourceEnvName } from "./mcp-oauth-providers.js";
 
 export interface SecretResolution {
   perServiceEnv: Record<string, string>;
@@ -148,8 +148,8 @@ export function collectMcpAgentEnv(
     if (!tokens?.accessToken) continue;
     // A hand-added server's token reaches the session through its bridge only (docs/344).
     if (isServerOAuthSource(source)) continue;
-    // Must match platformSourceEnvName() and the worker's MCP resolver.
-    out[`MCP_PLATFORM_${source.toUpperCase()}`] = tokens.accessToken;
+    // The name must match the worker's MCP resolver.
+    out[platformSourceEnvName(source)] = tokens.accessToken;
   }
   return out;
 }
@@ -205,15 +205,10 @@ function mergeDeclared(
   req: SecretRequirement,
   serviceName: string,
 ): void {
-  const existing = acc.get(req.name);
+  let existing = acc.get(req.name);
   if (!existing) {
-    const next: DeclaredSecret = { name: req.name, services: [serviceName] };
-    if (req.description) next.description = req.description;
-    if (req.required) next.required = true;
-    if (req.agent) next.agent = true;
-    if (req.source) next.source = req.source;
-    acc.set(req.name, next);
-    return;
+    existing = { name: req.name, services: [] };
+    acc.set(req.name, existing);
   }
   if (!existing.services.includes(serviceName)) {
     existing.services.push(serviceName);

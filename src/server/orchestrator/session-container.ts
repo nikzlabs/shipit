@@ -286,6 +286,8 @@ function ipInSubnet(ip: string, subnet: string): boolean {
   return (target & mask) === (base & mask);
 }
 
+type SessionInfoResolver = Parameters<typeof rediscoverContainers>[2];
+
 export class SessionContainerManager extends EventEmitter<SessionContainerManagerEvents> {
   private docker: Docker;
   /** The orchestrator's own container id; Docker writes it as the hostname. */
@@ -1644,22 +1646,14 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
 
   async rediscover(
     activeSessionIds: Set<string>,
-    sessionInfoResolver?: (sessionId: string) => {
-      workspaceDir: string;
-      dockerAccess: boolean;
-      resourceLimits?: { memory: number; cpuQuota: number; pidsLimit: number };
-    } | undefined,
+    sessionInfoResolver?: SessionInfoResolver,
   ): Promise<number> {
     return rediscoverContainers(this.discoveryDeps(), activeSessionIds, sessionInfoResolver);
   }
 
   async adoptRunningContainer(
     sessionId: string,
-    sessionInfoResolver?: (sessionId: string) => {
-      workspaceDir: string;
-      dockerAccess: boolean;
-      resourceLimits?: { memory: number; cpuQuota: number; pidsLimit: number };
-    } | undefined,
+    sessionInfoResolver?: SessionInfoResolver,
   ): Promise<boolean> {
     const adopted = await adoptRunningContainer(this.discoveryDeps(), sessionId, sessionInfoResolver);
     const sc = this.containers.get(sessionId);

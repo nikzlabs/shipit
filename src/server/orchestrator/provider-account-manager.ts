@@ -28,6 +28,7 @@ import { subscriptionWindowIsCurrent } from "../shared/types/usage-limits-types.
 import { probeNestedString } from "./agents/agent-auth-base.js";
 import { requireSaved } from "./services/require-saved.js";
 import { ANTIGRAVITY_TOKEN_REL } from "../shared/antigravity-home.js";
+import { getErrorMessage } from "../shared/utils.js";
 
 const ACCOUNT_BILLING_MODE = "sub" as const;
 
@@ -553,9 +554,7 @@ export class ProviderAccountManager {
   hasAnyAuthForProvider(provider: AgentId): boolean {
     const serviceId = nativeServiceForHarness(provider);
     if (serviceId && this.list(serviceId).some((account) => account.status === "ready")) return true;
-    return (RESERVED_ENV_ROUTES[serviceId ?? ""] ?? []).some(
-      (candidate) => Boolean(process.env[candidate.env]?.trim()),
-    );
+    return this.reservedRouteFor(serviceId ?? "") !== null;
   }
 
   getByRouteId(routeId: string): CredentialRoute | undefined {
@@ -765,9 +764,7 @@ export class ProviderAccountManager {
           fs.cpSync(legacy, dest, { recursive: true, force: true, dereference: true });
         } catch (err) {
           console.error(
-            `[provider-accounts] ${provider} legacy migration failed copying ${legacy}: ${
-              err instanceof Error ? err.message : String(err)
-            }. Leaving credentials in place.`,
+            `[provider-accounts] ${provider} legacy migration failed copying ${legacy}: ${getErrorMessage(err)}. Leaving credentials in place.`,
           );
           return;
         }

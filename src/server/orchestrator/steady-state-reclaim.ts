@@ -610,7 +610,7 @@ async function liveMountedOverlayBaseGenerations(
     GEN_RE.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = GEN_RE.exec(line)) !== null) {
-      keys.add(`${m[1]}/g${m[2]}`);
+      keys.add(overlayBaseGenKey(m[1], Number(m[2])));
     }
   }
   return { keys, complete: mounts.complete && vols.complete };
