@@ -23,7 +23,8 @@ import {
 } from "./settings-derivation.js";
 import { ServiceError } from "./types.js";
 import { requireSaved } from "./require-saved.js";
-import type { AgentInfo, GlobalSettings, NonTurnModelResolved, NonTurnModelSelection, ReviewerPinPatch, ReviewerSlotView } from "./types.js";
+import type { ModelSelection } from "../../shared/catalogue/index.js";
+import type { AgentInfo, GlobalSettings, NonTurnModelResolved, ReviewerPinPatch, ReviewerSlotView } from "./types.js";
 import type { ReviewerPin, ReviewerSlot, RoleView } from "../../shared/types/agent-types.js";
 import {
   buildReviewerSettings,
@@ -70,7 +71,7 @@ export function nonTurnModelSeedCandidate(
   credentialStore: CredentialStore | undefined,
   agentRegistry: AgentRegistry,
   env: NodeJS.ProcessEnv = process.env,
-): NonTurnModelSelection | undefined {
+): ModelSelection | undefined {
   if (!credentialStore) return undefined;
   // A permanent seed needs a confirmed installation and completed account login.
   const installed = new Set(agentRegistry.list().filter((a) => a.installed).map((a) => a.id));
@@ -114,7 +115,7 @@ export function buildNonTurnModelSettings(
   credentialStore: CredentialStore | undefined,
   providerAccountManager: ProviderAccountManager | undefined,
 ): {
-  nonTurnModel?: NonTurnModelSelection;
+  nonTurnModel?: ModelSelection;
   nonTurnModelResolved?: NonTurnModelResolved;
   backgroundWorkModels: EligibleModel[];
 } {
@@ -189,7 +190,7 @@ export function buildAgentListPayload(
   harnessOnboardingCompletedAt?: string;
   reviewers: ReviewerSlotView[];
   roles: RoleView[];
-  nonTurnModel: NonTurnModelSelection | null;
+  nonTurnModel: ModelSelection | null;
   nonTurnModelResolved: NonTurnModelResolved | null;
   backgroundWorkModels: EligibleModel[];
   /** docs/318 — present while a published model list is in effect; viewers apply it before the agents. */
@@ -351,7 +352,7 @@ const SAVE_HOOKS: Partial<Record<GlobalSettingKey, SaveHook>> = {
   "services.nonTurnModel": {
     check: (value, ctx) => {
       if (value === null) return;
-      const selection = value as NonTurnModelSelection;
+      const selection = value as ModelSelection;
       // The background-work search, not a harness search: a model provider whose
       // credential permits a direct call needs no installed harness (docs/299
       // req 3), and asking for one here refused by hand what seeding accepts.
@@ -392,17 +393,10 @@ export function setGitIdentityService(
   return { identity: checked.value, outcome: writeGitIdentity(checked.value.name, checked.value.email) };
 }
 
-export interface SaveGlobalSettingsOptions extends GlobalSettingsPatch {
-  agentRegistry: AgentRegistry;
+export interface SaveGlobalSettingsOptions extends GlobalSettingsPatch, SaveHookContext {
   /** Orchestrator workspace containing the global system prompt. */
   appWorkspaceDir: string;
-  credentialStore: CredentialStore;
   providerAccountManager?: ProviderAccountManager;
-  onAutoResolveConflictsEnabled?: () => void;
-  onAutoFixCiEnabled?: () => void;
-  onAutoFixCiDisabled?: () => void;
-  onSessionStatusCardEnabled?: () => void;
-  onSessionStatusCardToggled?: (enabled: boolean) => void;
   // Addressed per service or per item; not derived from the catalogue yet.
   failoverCutoffs?: Record<string, Partial<FailoverCutoffs>>;
   accountSelectionMode?: Record<string, AccountSelectionMode>;
@@ -492,23 +486,11 @@ export async function saveGlobalSettings(
   } = opts;
 
   const derivationCtx = { appWorkspaceDir, credentialStore };
-  const hookCtx: SaveHookContext = {
-    agentRegistry,
-    credentialStore,
-    ...(opts.onAutoResolveConflictsEnabled
-      ? { onAutoResolveConflictsEnabled: opts.onAutoResolveConflictsEnabled } : {}),
-    ...(opts.onAutoFixCiEnabled ? { onAutoFixCiEnabled: opts.onAutoFixCiEnabled } : {}),
-    ...(opts.onAutoFixCiDisabled ? { onAutoFixCiDisabled: opts.onAutoFixCiDisabled } : {}),
-    ...(opts.onSessionStatusCardEnabled
-      ? { onSessionStatusCardEnabled: opts.onSessionStatusCardEnabled } : {}),
-    ...(opts.onSessionStatusCardToggled
-      ? { onSessionStatusCardToggled: opts.onSessionStatusCardToggled } : {}),
-  };
 
   // Everything is validated before anything is written, so a 400 leaves nothing behind.
   const declaredWrites = validateDeclaredSettings(opts);
   for (const write of declaredWrites) {
-    SAVE_HOOKS[write.declaration.key as GlobalSettingKey]?.check?.(write.value, hookCtx);
+    SAVE_HOOKS[write.declaration.key as GlobalSettingKey]?.check?.(write.value, opts);
   }
   const cutoffWrites = planFailoverCutoffs(failoverCutoffs);
   const selectionWrites = planSelectionModes(accountSelectionMode);
@@ -531,7 +513,7 @@ export async function saveGlobalSettings(
     // is verified to hold the OLD value, and every hook acts on the new one —
     // so running one there changes runtime and persisted state for a save the
     // same response reports as refused (planning#537).
-    if (outcome.status !== "failed") hook?.after?.(write.value, previous, hookCtx);
+    if (outcome.status !== "failed") hook?.after?.(write.value, previous, opts);
   }
   // Folded in only when there IS bespoke work: an empty group reports `applied`,
   // and an `applied` standing for no write would make a lone failed scalar read

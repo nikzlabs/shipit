@@ -19,6 +19,7 @@ import { resolveLiveGenerations } from "../plugin-generations.js";
 import { sessionRootForWorkspace, volumeSubpathFor } from "../plugin-state.js";
 import { sessionStateDirForWorkspace } from "../session-state-dir.js";
 import { resolveShipitConfig, type ShipitConfig } from "../../shared/shipit-config.js";
+import { getErrorMessage } from "../validation.js";
 import { recordPluginServiceFailures } from "./plugin-activation.js";
 
 export interface PluginServiceDeps {
@@ -88,7 +89,7 @@ export async function resolveSessionPluginServices(
     } catch (err: unknown) {
       console.warn(
         `[plugins:${sessionId}] could not resolve the plugin overlay roots:`,
-        err instanceof Error ? err.message : String(err),
+        getErrorMessage(err),
       );
       overlayRoots = "unresolved";
     }
@@ -168,7 +169,7 @@ export async function readProjectServices(
     raw = await access.readProjectFile(config.compose.file);
   } catch (err) {
     // A declared file that does not exist yet claims no service names.
-    if (MISSING_FILE.test(err instanceof Error ? err.message : String(err))) return { names: [], unknown: false };
+    if (MISSING_FILE.test(getErrorMessage(err))) return { names: [], unknown: false };
     return unknown(err);
   }
   try {
@@ -248,7 +249,7 @@ async function ensurePluginVolumes(
     } catch (err) {
       console.warn(
         `[plugins:${sessionId}] ${repoName}: could not prepare the plugin's runtime layer:`,
-        err instanceof Error ? err.message : String(err),
+        getErrorMessage(err),
       );
     }
   }

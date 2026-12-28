@@ -402,7 +402,7 @@ export function reviewerEffortSubstitutions(
   return out;
 }
 
-function defaultEffortFor(harnessId: AgentId, selection: ModelSelection): string | undefined {
+export function defaultEffortFor(harnessId: AgentId, selection: ModelSelection): string | undefined {
   const options = reasoningOptionsFor(harnessId, selection);
   if (options.length === 0) return undefined;
   const authored = REVIEWER_DEFAULT_EFFORT[harnessId];

@@ -4,6 +4,7 @@ import type { SubAgentConsultCard } from "../../shared/types.js";
 import type { SessionRunnerRegistry } from "../session-runner.js";
 import { informingWakeMissed, type TurnAdmission, type TurnHandle, type TurnOutcome } from "../turn-settlement.js";
 import { wakeSessionWithTurn, type WakeSessionDeps } from "../wake-session.js";
+import { getErrorMessage } from "../validation.js";
 import type { QuotaResumeRecorder } from "./quota-continuation.js";
 
 const NEXT_TURN_DETAIL = "; the result rides the session's next turn";
@@ -51,7 +52,7 @@ export async function deliverConsultResultByWake(
   try {
     return await decideAndDeliver(deps, req);
   } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
+    const detail = getErrorMessage(err);
     console.error(`[consult-delivery] wake for ${req.sessionId} threw:`, err);
     return { woken: false, reason: "wake-failed", detail };
   }
@@ -127,7 +128,7 @@ async function decideAndDeliver(
       },
     });
   } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
+    const detail = getErrorMessage(err);
     stampDelivery(deps, sessionId, card.cardId, {
       at: new Date().toISOString(),
       outcome: "failed",

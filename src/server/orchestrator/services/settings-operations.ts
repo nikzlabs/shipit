@@ -44,7 +44,7 @@ import { EGRESS_GLOBAL_SCOPE } from "../egress-allowlist-store.js";
 import type { EgressAllowlistStore } from "../egress-allowlist-store.js";
 import type { AgentMergeClaimStore } from "../agent-merge-claims.js";
 import { harnessesForSelection } from "../non-turn-model.js";
-import { resolveReviewerPinPatch } from "./reviewer-settings.js";
+import { resolveReviewerPinPatch, selectionOf } from "./reviewer-settings.js";
 import { checkRolePinnedParams } from "./roles.js";
 import type { RoleValidatorDeps } from "./roles.js";
 import type { ReviewerPinPatch } from "./types.js";
@@ -615,11 +615,7 @@ const roleModelOperation: SettingsOperation = {
 function roleHarnessParams(role: AgentRole, value: unknown): RolePinnedParams {
   const params = pinnedParams(role, { key: "roles[].harness", item: role.name });
   const harnessId = asText(value) as AgentId;
-  const selection = {
-    serviceId: params.serviceId,
-    billingMode: params.billingMode,
-    modelId: params.modelId,
-  };
+  const selection = selectionOf(params);
   return pinned(harnessId, selection, keptEffort(harnessId, selection, params.reasoningEffort));
 }
 
@@ -1101,11 +1097,7 @@ function reviewerLevelRefusal(
     throw err;
   }
   if (requested === undefined || resolved.reasoningEffort === requested) return null;
-  const selection = {
-    serviceId: resolved.serviceId,
-    billingMode: resolved.billingMode,
-    modelId: resolved.modelId,
-  };
+  const selection = selectionOf(resolved);
   const [runnable] = harnessesForSelection(selection, listConfiguredCredentials(credentialStore));
   const offered = runnable
     ? reasoningOptionsFor(runnable.harnessId, selection).map((o) => o.value)
@@ -1516,19 +1508,10 @@ const OPERATIONS: Record<string, SettingsOperation> = {
         : null;
     },
     async apply(deps, target, value) {
-      const credentialStore = requireCredentialStore(deps);
       // One field, through a write that touches one field: an update carrying
       // the stored server reconciles its secrets and deletes the ones the
       // config does not reference (`services/mcp.ts` → `setMcpServerEnabled`).
-      const { outcome } = await applyMcpServerEnabled(
-        {
-          sseBroadcast: deps.sseBroadcast,
-          credentialStore,
-          serviceManagers: deps.serviceManagers ?? new Map<string, ServiceManager>(),
-        },
-        target.item ?? "",
-        value === true,
-      );
+      const { outcome } = await applyMcpServerEnabled(mcpManagerDeps(deps), target.item ?? "", value === true);
       return outcome;
     },
     applied: (target, display) => `the ${echoSupplied(target.item ?? "")} MCP server is ${display}`,

@@ -11,6 +11,7 @@ import { isPluginFeedbackDestination, type TrackerDestination } from "../../shar
 import { describeDeclaredNames } from "../../shared/issue-ref-resolution.js";
 import { formatIssueReference } from "../../shared/issue-ref.js";
 import type { Tracker, TrackerLink, TrackerRelation, TrackerRegistry } from "../trackers/index.js";
+import { getErrorMessage } from "../validation.js";
 import { ServiceError } from "./types.js";
 
 export interface RelationRequest {
@@ -71,12 +72,12 @@ function flagFor(type: IssueRelationType): string {
   return `--remove-${type.replace("_", "-")}`;
 }
 
-async function fromTracker<T>(call: () => Promise<T>): Promise<T> {
+export async function fromTracker<T>(call: () => Promise<T>): Promise<T> {
   try {
     return await call();
   } catch (err) {
     if (err instanceof ServiceError) throw err;
-    throw new ServiceError(502, err instanceof Error ? err.message : String(err));
+    throw new ServiceError(502, getErrorMessage(err));
   }
 }
 
@@ -251,7 +252,7 @@ export async function applyLinkChanges(
       }
     } catch (err) {
       const later = plan.changes.slice(index + 1).map(describePlanned).join("; ");
-      const reason = err instanceof Error ? err.message : String(err);
+      const reason = getErrorMessage(err);
       return {
         changes,
         incomplete:
@@ -362,7 +363,7 @@ export async function readLinks(
       ...(links ? { links: links.map(({ url, title }) => ({ url, title })) } : {}),
     };
   } catch (err) {
-    return { relationsError: err instanceof Error ? err.message : String(err) };
+    return { relationsError: getErrorMessage(err) };
   }
 }
 

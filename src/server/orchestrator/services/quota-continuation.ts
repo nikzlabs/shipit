@@ -14,6 +14,7 @@ import { modelSelectionOf } from "../session-agent-env.js";
 import { wakeSessionWithTurn, type WakeSessionDeps } from "../wake-session.js";
 import { loadPrompt } from "../load-prompt.js";
 import { emitNoticePostTurn } from "../chat-card-persistence.js";
+import { isArchived } from "./session-inbox.js";
 import { MAX_QUOTA_REFUSALS, formatUtc, quotaWaitUntil } from "../quota-wait.js";
 import type { TurnOutcome } from "../turn-settlement.js";
 import type { TransientProviderErrorKind } from "../../shared/provider-errors.js";
@@ -462,8 +463,4 @@ function sameResume(a: SessionQuotaResume, b: SessionQuotaResume): boolean {
 
 function waitsForReset(resume: SessionQuotaResume): boolean {
   return resume.notBefore !== undefined && Date.now() < Date.parse(resume.notBefore);
-}
-
-function isArchived(session: SessionInfo): boolean {
-  return session.archived === true || session.userArchived === true;
 }

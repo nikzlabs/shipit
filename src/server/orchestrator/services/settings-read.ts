@@ -332,8 +332,8 @@ export const OWN_ROUTE_READERS: Record<OwnRouteSettingKey, OwnRouteReader> = {
           reason: "read_failed",
           note: renderOwn("This install has no egress allowlist store, so the containment setting cannot be read."),
         },
-  "voice.webhook.url": (deps) => voiceWebhook(deps, (webhook) => webhook?.url ?? null),
-  "voice.webhook.token": (deps) => voiceWebhook(deps, (webhook) => webhook?.token ?? null),
+  "voice.webhook.url": (deps) => storedCredential(deps, (store) => store.getVoiceWebhook()?.url),
+  "voice.webhook.token": (deps) => storedCredential(deps, (store) => store.getVoiceWebhook()?.token),
   // Their paths are `writeOnly`, which is about the browser's read, not this one.
   "integrations.github.connection": (deps) =>
     storedCredential(deps, (store) => store.getGithubToken()),
@@ -354,20 +354,6 @@ function storedCredential(
     };
   }
   return { ok: true, kind: "value", value: pick(deps.credentialStore) ?? null };
-}
-
-function voiceWebhook(
-  deps: SettingsReadDeps,
-  pick: (webhook: { url: string; token: string } | null) => string | null,
-): ReadOutcome {
-  if (!deps.credentialStore) {
-    return {
-      ok: false,
-      reason: "read_failed",
-      note: renderOwn("This install has no credential store, so ShipIt cannot read this value."),
-    };
-  }
-  return { ok: true, kind: "value", value: pick(deps.credentialStore.getVoiceWebhook() ?? null) };
 }
 
 /** The reader for a key held as a plain string; present for every own-route one. */
