@@ -7,11 +7,13 @@ import { gitSpawnOverridesForTree } from "../shared/git-tree-uid.js";
 import {
   type GitRemoteCredential,
   type GitRemoteCredentialResolver,
+  LFS_PASSWORD_REFUSED,
   gitCredentialSpawnOverrides,
   resolveTreeRemoteCredential,
   sanitizeGitEnv,
   withPreemptiveAuthFallback,
 } from "../shared/git-remote-credential.js";
+import { RUN_OUTPUT_LIMIT } from "../shared/run-git.js";
 import { readTreeFile } from "../shared/session-tree.js";
 
 // Commit blobs remain LFS pointers after checkout. Resolve them for image diffs.
@@ -72,6 +74,7 @@ function smudgeLfsObject(
   pointerText: string,
   filePath: string,
   credential: GitRemoteCredential | null,
+  onPasswordRefused: () => void,
 ): Promise<Buffer | null> {
   return new Promise((resolve) => {
     let proc;
@@ -82,7 +85,7 @@ function smudgeLfsObject(
         env: credential
           ? { ...sanitizeGitEnv(process.env), ...cred.env, GIT_TERMINAL_PROMPT: "0" }
           : { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-        stdio: ["pipe", "pipe", "ignore"],
+        stdio: ["pipe", "pipe", "pipe"],
         ...gitSpawnOverridesForTree(workspaceDir),
       });
     } catch {
@@ -94,6 +97,17 @@ function smudgeLfsObject(
     proc.stdout.on("data", (c: Buffer) => {
       chunks.push(c);
       bytes += c.length;
+    });
+    let stderrTail = "";
+    let refused = false;
+    proc.stderr.on("data", (c: Buffer) => {
+      if (refused) return;
+      const text = stderrTail + c.toString();
+      stderrTail = text.slice(-RUN_OUTPUT_LIMIT);
+      if (!text.includes(LFS_PASSWORD_REFUSED)) return;
+      refused = true;
+      onPasswordRefused();
+      killProcessTree(proc, "SIGKILL", { label: "git lfs smudge" });
     });
     // `close` waits on any descendant still holding stdout, so killing the `git` wrapper
     // alone leaves this promise waiting on the runaway `git lfs` (planning#615).
@@ -156,11 +170,13 @@ export function createLfsBlobResolver(
     const credential = await resolveTreeRemoteCredential(
       workspaceDir, "origin", opts?.resolveRemoteCredential, undefined, { lfsHost: true },
     );
+    let lfsPasswordRefused = false;
     const fetched = await withPreemptiveAuthFallback(
       credential,
       "LFS smudge",
-      (cred) => smudgeLfsObject(workspaceDir, text, filePath, cred),
-      (result) => result === null,
+      (cred) => smudgeLfsObject(workspaceDir, text, filePath, cred, () => { lfsPasswordRefused = true; }),
+      // The retry drops only the remote's token, so it would send the refused LFS password again.
+      (result) => result === null && !lfsPasswordRefused,
     );
     if (!fetched) {
       const refusal = credential?.lfsHostRefusal ? ` ${credential.lfsHostRefusal}` : "";
