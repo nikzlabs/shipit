@@ -20,6 +20,7 @@ import { FileContentView } from "./FileContentView/FileContentView.js";
 import { FileReviewFooter } from "./FileContentView/FileReviewFooter.js";
 import { FileReviewSendDialog } from "./SendReviewDialog.js";
 import { SourceToggle, type ViewMode } from "./FileContentView/SourceToggle.js";
+import { reviewPath } from "../utils/review-path.js";
 import { useFileReviewControls } from "../hooks/use-file-review-controls.js";
 import { kindFromMimeType, supportsSourceToggle } from "../utils/file-content-kind.js";
 import { Button } from "./ui/button.js";
@@ -120,8 +121,9 @@ export function PresentPane({ isActiveTab, onSendComments, onAskAgentReview, onA
     }, "*");
   }, [agentInterfaceActive, activePresentId]);
 
+  const activeReviewPath = reviewPath(active?.filePath ?? "");
   const review = useFileReviewControls({
-    filePath: active?.filePath ?? "",
+    filePath: activeReviewPath,
     kind,
     content: activeContent ?? null,
     onSendComments,
@@ -433,7 +435,7 @@ export function PresentPane({ isActiveTab, onSendComments, onAskAgentReview, onA
             ) : (
               <FileContentView
                 key={active.presentId}
-                filePath={active.filePath}
+                filePath={activeReviewPath}
                 content={active.content}
                 kind={kind}
                 sessionId={sessionId ?? ""}
@@ -460,7 +462,7 @@ export function PresentPane({ isActiveTab, onSendComments, onAskAgentReview, onA
           composing={review.composing}
           onSend={review.handleSend}
           sendDialog={
-            <FileReviewSendDialog controls={review} filePath={active?.filePath ?? ""} />
+            <FileReviewSendDialog controls={review} filePath={activeReviewPath} />
           }
         />
       )}

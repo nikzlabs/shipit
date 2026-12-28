@@ -440,6 +440,12 @@ Two things to know when you read one:
 - The same machinery covers code files, where a comment attaches to a line
   instead of a selection.
 
+Where the file is stored does not matter: a document in `/persist`, in
+`/uploads`, or presented from any other path takes comments in the Present tab
+like one in the repository. The small card that `inline: true` puts in the
+chat does not; the same document in the Present tab does. A rendered HTML or SVG
+file takes comments in its **Source** view.
+
 An **Ask agent to review** button (**Review** on a phone) also sits on the viewer, where the session's
 harness supports it, and is disabled while a turn is running. It starts a review
 turn on the open file with no comments needed.

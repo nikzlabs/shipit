@@ -4,7 +4,6 @@ import {
   kindFromMimeType,
   supportsSourceToggle,
   supportsKindReview,
-  isRepoReviewablePath,
 } from "./file-content-kind.js";
 
 describe("kindFromPreviewType", () => {
@@ -63,24 +62,5 @@ describe("supportsKindReview", () => {
     expect(supportsKindReview("svg")).toBe(true);
     expect(supportsKindReview("image")).toBe(false);
     expect(supportsKindReview("binary")).toBe(false);
-  });
-});
-
-describe("isRepoReviewablePath", () => {
-  it("accepts workspace-relative paths", () => {
-    expect(isRepoReviewablePath("docs/x.html")).toBe(true);
-    expect(isRepoReviewablePath("src/a/b.ts")).toBe(true);
-  });
-  it("rejects absolute paths (incl. /persist and /tmp)", () => {
-    expect(isRepoReviewablePath("/persist/x.html")).toBe(false);
-    expect(isRepoReviewablePath("/tmp/x.html")).toBe(false);
-    expect(isRepoReviewablePath("/anything")).toBe(false);
-  });
-  it("rejects traversal", () => {
-    expect(isRepoReviewablePath("../escape.md")).toBe(false);
-    expect(isRepoReviewablePath("docs/../../etc/passwd")).toBe(false);
-  });
-  it("rejects empty", () => {
-    expect(isRepoReviewablePath("")).toBe(false);
   });
 });

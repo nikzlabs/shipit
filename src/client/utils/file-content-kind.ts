@@ -48,11 +48,3 @@ export function supportsSourceToggle(kind: ContentKind): boolean {
 export function supportsKindReview(kind: ContentKind): boolean {
   return kind === "markdown" || kind === "code" || kind === "html" || kind === "svg";
 }
-
-export function isRepoReviewablePath(filePath: string): boolean {
-  if (!filePath) return false;
-  if (filePath.startsWith("/")) return false;                                         
-  if (/^[a-zA-Z]:[\\/]/.test(filePath)) return false;                                
-  if (filePath.split(/[\\/]/).some((seg) => seg === "..")) return false;             
-  return true;
-}

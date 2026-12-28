@@ -6,7 +6,7 @@ import type {
   ReviewComment,
   SelectionReviewComment,
 } from "../../shared/types.js";
-import { readFileWithinRoot } from "../session-file-open.js";
+import { readFileWithinRoot, resolveSessionFilePath } from "../session-file-open.js";
 import { ServiceError } from "./types.js";
 
 interface ReanchoredSplit {
@@ -68,15 +68,22 @@ export function detectFileReviewType(filePath: string): FileReviewType {
   return MARKDOWN_EXTS.has(ext) ? "markdown" : "code";
 }
 
-async function readFileSafe(workspaceDir: string, filePath: string): Promise<string | null> {
-  const fullPath = path.resolve(workspaceDir, filePath);
-  if (!fullPath.startsWith(path.resolve(workspaceDir))) {
+/** Reads a file only the session's container can reach; null when there is none. */
+export type ReadPresentedFile = (filePath: string) => Promise<string | null>;
+
+async function readReviewedFile(
+  workspaceDir: string,
+  filePath: string,
+  readPresented?: ReadPresentedFile,
+): Promise<string | null> {
+  if (!path.isAbsolute(filePath) && !path.resolve(workspaceDir, filePath).startsWith(path.resolve(workspaceDir))) {
     throw new ServiceError(400, "Invalid file path");
   }
   try {
-    return (await readFileWithinRoot(workspaceDir, filePath)).toString("utf-8");
+    const { dir, relPath } = resolveSessionFilePath(workspaceDir, filePath);
+    return (await readFileWithinRoot(dir, relPath)).toString("utf-8");
   } catch {
-    return null;
+    return await readPresented?.(filePath) ?? null;
   }
 }
 
@@ -101,12 +108,13 @@ export async function ensureDraftReview(
   sessionId: string,
   filePath: string,
   workspaceDir: string,
+  readPresented?: ReadPresentedFile,
 ): Promise<FileReview> {
   const existing = reviewStore.getDraft(sessionId, filePath);
   if (existing) return existing;
 
   const fileType = detectFileReviewType(filePath);
-  const content = await readFileSafe(workspaceDir, filePath);
+  const content = await readReviewedFile(workspaceDir, filePath, readPresented);
   if (content === null) {
     throw new ServiceError(404, "File not found");
   }
@@ -296,6 +304,7 @@ export async function sendReview(
   reviewId: string,
   workspaceDir: string,
   note?: string,
+  readPresented?: ReadPresentedFile,
 ): Promise<{ prompt: string; review: FileReview }> {
   const review = requireDraft(reviewStore, reviewId, "Review already sent");
   if (review.comments.length === 0) {
@@ -305,7 +314,7 @@ export async function sendReview(
     throw new ServiceError(400, `Note must be ${MAX_NOTE_LENGTH} characters or fewer`);
   }
 
-  const content = (await readFileSafe(workspaceDir, review.filePath)) ?? "";
+  const content = (await readReviewedFile(workspaceDir, review.filePath, readPresented)) ?? "";
   // Re-read after the await: a comment added meanwhile must be in the prompt, not only in the sent review.
   const current = reviewStore.getReview(reviewId) ?? review;
   const prompt = buildReviewPrompt(

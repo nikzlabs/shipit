@@ -71,7 +71,8 @@ function mockContentFetch(bytes: Record<string, string>, mimeType = "text/html")
 /** Holds every content request open until the test answers it, in the order they were made. */
 function mockDeferredContentFetch(): ((content: string) => void)[] {
   const replies: ((content: string) => void)[] = [];
-  vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise<Response>((resolve) => {
+  vi.spyOn(globalThis, "fetch").mockImplementation((input) => new Promise<Response>((resolve) => {
+    if (!(input as string).endsWith("/content")) return;
     replies.push((content) => resolve({
       ok: true,
       status: 200,
@@ -155,7 +156,7 @@ describe("PresentPane", () => {
     await vi.waitFor(() => {
       expect(screen.getByTitle("Rendered content").getAttribute("srcdoc")).toContain("<h1>New</h1>");
     });
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(fetchSpy.mock.calls.filter(([url]) => (url as string).endsWith("/content"))).toHaveLength(2);
     expect(usePresentStore.getState().presentations[0].content).toBe("<h1>New</h1>");
   });
 
@@ -699,6 +700,35 @@ describe("PresentPane — pointers the artifact itself carries (req 14)", () => 
     fireEvent.click(await screen.findByRole("button", { name: "run 1" }));
 
     expect(usePreviewStore.getState().previewLinkIntent?.targetPath).toBe("/runs/1");
+  });
+});
+
+describe("PresentPane — comments", () => {
+  it.each([
+    ["/persist/plan.md", "/persist/plan.md"],
+    ["/tmp/plan.md", "/tmp/plan.md"],
+    ["/workspace/docs/plan.md", "docs/plan.md"],
+    ["docs/plan.md", "docs/plan.md"],
+  ])("offers a comment on a selection in %s, kept under %s", async (filePath, key) => {
+    useSessionStore.getState().setSessionId("sess-1");
+    usePresentStore.getState().hydrate([meta({ presentId: "p1", filePath, mimeType: "text/markdown" })]);
+    const fetchMock = mockContentFetch({ p1: "Ship it on Friday." }, "text/markdown");
+    render(<PresentPane isActiveTab />);
+    const text = (await screen.findByText("Ship it on Friday.")).firstChild!;
+
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    range.getClientRects = () => [new DOMRect(0, 0, 10, 10)] as unknown as DOMRectList;
+    vi.spyOn(window, "getSelection").mockReturnValue({
+      isCollapsed: false, rangeCount: 1, getRangeAt: () => range, toString: () => "Friday",
+      removeAllRanges: () => {},
+    } as unknown as Selection);
+    fireEvent(document, new Event("selectionchange"));
+
+    expect(await screen.findByTitle("Comment on this selection")).toBeInTheDocument();
+    expect(fetchMock.mock.calls.map(([url]) => url)).toContain(
+      `/api/sessions/sess-1/file-reviews?filePath=${encodeURIComponent(key)}`,
+    );
   });
 });
 
