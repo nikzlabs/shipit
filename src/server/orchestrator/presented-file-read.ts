@@ -31,4 +31,5 @@ export async function readPresentedFile(
     const message = getErrorMessage(err);
     if (/not found|no longer on disk/i.test(message)) return null;
     throw new ServiceError(503, `Could not read ${filePath}: ${message}`);
-  }}
+  }
+}
