@@ -21,6 +21,8 @@ const NO_RUNNERS = { get: () => undefined };
 // Real queue and steering behavior is covered in integration_tests/system-turn-queue.test.ts.
 class FakeRunner {
   running = false;
+  queueLength = 0;
+  backgroundWorkDescriptions: string[] = [];
   disposed = false;
   agentId = "claude" as const;
   dispatched: AgentDispatchOptions[] = [];
@@ -342,6 +344,87 @@ describe("a parent's watch on a child (docs/196-session-notify-on-merge, docs/32
 
 // A wake turn is what a session's watch on its own PR sends (docs/239). A parent's notice has
 // no attempt to count: it is stored.
+describe("a watched child that goes idle with no open PR (docs/196-session-notify-on-merge req 7)", () => {
+  let ctx: Ctx;
+  beforeEach(() => { ctx = makeManager(); });
+  afterEach(() => { ctx.manager.stopRetryLoop(); });
+
+  const idleNotices = () => notices(ctx).filter((n) => n.includes("ended its turn with no open PR"));
+  const childRunner = () => ctx.registry.getOrCreate("child", "/ws/child", "claude") as unknown as FakeRunner;
+
+  it("tells the parent once, in its inbox, without starting a turn there", async () => {
+    arm(ctx.sessionManager);
+    ctx.sessionManager.setPrStatus("child", MERGED_STATUS);
+    await ctx.manager.onChildIdle("child");
+
+    expect(idleNotices()).toEqual([
+      'Child "Child API" (child) ended its turn with no open PR; your merge watch waits for its next PR.\n'
+        + "If it should go on, message it with `shipit session message child`.",
+    ]);
+    expect(ctx.told).toEqual(["parent"]);
+    expect(ctx.runners.get("parent")).toBeUndefined();
+    expect(ctx.sessionManager.getMergeWatch("child")?.state).toBe("armed");
+  });
+
+  it("does not repeat until the child has run again", async () => {
+    arm(ctx.sessionManager);
+    await ctx.manager.onChildIdle("child");
+    await ctx.manager.onChildIdle("child");
+    expect(idleNotices()).toHaveLength(1);
+
+    ctx.chatHistoryManager.append("child", { role: "user", text: "go on" });
+    await ctx.manager.onChildIdle("child");
+    expect(idleNotices()).toHaveLength(2);
+  });
+
+  it("says nothing for a child with an open PR, a busy child, or an archived child", async () => {
+    arm(ctx.sessionManager);
+    ctx.sessionManager.setPrStatus("child", { ...MERGED_STATUS, prState: "open" });
+    await ctx.manager.onChildIdle("child");
+    ctx.sessionManager.setPrStatus("child", MERGED_STATUS);
+
+    const runner = childRunner();
+    for (const busy of [() => { runner.running = true; }, () => { runner.queueLength = 1; }, () => { runner.backgroundWorkDescriptions = ["Explore"]; }]) {
+      busy();
+      await ctx.manager.onChildIdle("child");
+      Object.assign(runner, { running: false, queueLength: 0, backgroundWorkDescriptions: [] });
+    }
+
+    ctx.sessionManager.archive("child");
+    await ctx.manager.onChildIdle("child");
+    expect(idleNotices()).toEqual([]);
+  });
+
+  it("asks GitHub again first, and says nothing when the child's PR turns out to be open", async () => {
+    arm(ctx.sessionManager);
+    const refreshed: string[] = [];
+    ctx.manager.setPrStatusRefresh(async (id) => {
+      refreshed.push(id);
+      ctx.sessionManager.setPrStatus(id, { ...MERGED_STATUS, prNumber: 8, prState: "open" });
+    });
+    await ctx.manager.onChildIdle("child");
+    expect(refreshed).toEqual(["child"]);
+    expect(idleNotices()).toEqual([]);
+  });
+
+  it("says nothing without an armed watch", async () => {
+    await ctx.manager.onChildIdle("child");
+    for (const state of ["delivered", "cancelled"] as const) {
+      ctx.sessionManager.setMergeWatch("child", { parentSessionId: "parent", state, registeredAt: "t0" });
+      await ctx.manager.onChildIdle("child");
+    }
+    expect(idleNotices()).toEqual([]);
+  });
+
+  it("a new arm starts without the mark, and a fired watch reports its PR as before", async () => {
+    arm(ctx.sessionManager);
+    await ctx.manager.onChildIdle("child");
+    await ctx.manager.handleChildPrTerminal(MERGED);
+    expect(ctx.sessionManager.getMergeWatch("child")?.idleNoticeRevision).toBeUndefined();
+    expect(reported(ctx)).toEqual([undefined, "7"]);
+  });
+});
+
 describe("a wake turn that cannot be delivered is retried (planning#260)", () => {
   let ctx: Ctx;
   beforeEach(() => {

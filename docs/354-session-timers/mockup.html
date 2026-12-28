@@ -74,7 +74,7 @@ const box=(...l)=>'<div class="box">'+l.join('')+'</div>';
 const T1=arm('Timer','timer','Check the staging deploy','timer · 14:30','in 42 min');
 const T2=arm('Timer','timer','Rerun the nightly benchmark','timer · tomorrow 07:00','in 17 h');
 const W=arm('GitMerge','pr','PR #3501 merges','then this session continues');
-const C=arm('TreeStructure','pr','PR of “Parser slice”','child session · merged or closed');
+const C=arm('TreeStructure','pr','PR #3499 of “Parser slice”','merges or closes');
 const M=arm('GitPullRequest','pr','Merge PR #3502','when its checks pass');
 const inp='<div class="input">Message the agent…</div>';
 const set=(id,h)=>document.getElementById(id).innerHTML=h;

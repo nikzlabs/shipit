@@ -29,6 +29,17 @@ that behaviour which the rework builds on.
    requirement 3 for a resolved child: such an arm is refused, not kept for a next pull
    request.
 
+6. An arm on a child that has no open pull request still arms, and its output says that the
+   child has no open pull request. When no agent works in the child and nothing is queued
+   there, the output also says that the watch fires only after the child gets more work and
+   opens a pull request, and how to give it that work.
+
+7. When a child with an armed parent watch ends its turn with no open pull request and
+   nothing queued, the parent gets a short notice in its inbox that says so and how to
+   give the child more work. It does not block the parent. It is sent once until the
+   child runs again, and not at all when the child has an open pull request or is
+   archived, or the watch is not armed.
+
 ## Resolved questions
 
 - 2026-10-10 — Requirements 2 to 4. PR #3136 measured two faults and recorded them in
@@ -56,3 +67,12 @@ that behaviour which the rework builds on.
   operator's decision, passed on by the Ops session that diagnosed it: "Refuse the arm, do
   not just warn." An arm that still has an unreported pull request to tell about is not
   refused, because it tells the parent at once.
+- 2026-12-28 — Requirement 6. A child merged its PR inside its own turn and went idle; it
+  was not resolved, because the merge came before the end of its last turn, so requirement 5
+  did not refuse the arm. The parent armed, read "armed for the next PR", and waited two hours
+  for a PR that nothing would open. The Ops session that diagnosed it asked: "Keep it a
+  warning, not a refusal: arming ahead of the next PR is legitimate."
+- 2026-12-28 — Requirement 7. Added by the same Ops session, "approved by the user": a
+  coordinating parent avoids `shipit session wait` because it blocks its own turn, so a child
+  that stops in the middle of a plan goes unnoticed for hours. "Send it once per idle period,
+  not on every turn: no repeat until the child has run again."

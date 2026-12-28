@@ -1787,6 +1787,27 @@ describe("shipit session notify-on-merge <child> (docs/196-session-notify-on-mer
     );
   });
 
+  it("req 6: warns that an idle child with no open PR must be woken before the watch can fire", async () => {
+    const out = await armWith({
+      armed: true, state: "armed", alreadyArmed: false, skipsPr: 12, noOpenPr: true, childIdle: true,
+    });
+    expect(out.exitCode).toBe(0);
+    expect(out.stdout).toContain("notify-on-merge: armed for the next PR; PR #12 ended before this");
+    expect(out.stdout).toContain("warning:         the child has no open PR and is idle");
+    expect(out.stdout).toContain("`shipit session message ses_child`");
+  });
+
+  it("req 6: says that a working child has no open PR yet, without a warning", async () => {
+    const out = await armWith({ armed: true, state: "armed", alreadyArmed: false, noOpenPr: true, childIdle: false });
+    expect(out.stdout).toContain("no PR yet:       the child has no open PR; the watch fires for the next one it opens.");
+    expect(out.stdout).not.toContain("warning:");
+  });
+
+  it("says nothing about the PR when the child has an open one", async () => {
+    const out = await armWith({ armed: true, state: "armed", alreadyArmed: false, noOpenPr: false, childIdle: true });
+    expect(out.stdout).not.toContain("no open PR");
+  });
+
   it("req 5: a refused arm on a resolved child fails with the server's message", async () => {
     const { run } = makeRunner();
     const error = "Child is resolved; no watch was armed. Its last pull request, #12, merged after its last turn";

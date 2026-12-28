@@ -239,6 +239,9 @@ own, or a child session's), and a **merge you asked for** with `gh pr merge
 told with your next ordinary prompt. A click on the line itself opens the details, such as the
 timer's full note, and links to the pull request and to a watched child session.
 Notices in the chat link the pull requests they name.
+A watch on a child names the child's open pull request. When the child has none,
+the line reads **Next PR of "…" · no PR yet**, with **child idle** in the warning
+colour when no agent works there: nothing fires until the child gets more work.
 
 - A timer that is due reads **due** until you have read its note.
 - A timer also has a card in the chat. The card stays, and says how the timer ended:

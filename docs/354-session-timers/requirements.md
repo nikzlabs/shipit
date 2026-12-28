@@ -45,6 +45,10 @@ Design: [`plan.md`](./plan.md). Visual reference: [`mockup.html`](./mockup.html)
     turn starts for it.
 21. The details of an armed thing link to what it is about: the pull request, and
     the child session.
+22. A watch on a child's pull request says which pull request it waits for. When the
+    child has no open pull request, the line says so, and it is marked as a warning
+    while no agent works in the child, because nothing fires until the child gets more
+    work.
 
 ## Open questions
 
@@ -73,3 +77,8 @@ None.
   arming and other actions with PRs should give a link to the PR. In general there
   should be links to the context where applicable." Carried by req 21; the notices and
   the other cards that name a pull request or a session link to it too.
+- 2026-12-28 — Req 22. The line of a watch on a child read "PR of “…” · child session ·
+  merged or closed" for a child that had merged its pull request and gone idle. The user
+  read it as a pull request about to merge, and waited two hours. The Ops session that
+  diagnosed it asked that the line name an open pull request, and otherwise show that the
+  watch waits for the child's next one and flag it when the child is idle.

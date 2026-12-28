@@ -32,8 +32,17 @@ export function ArmedLine({ item, now, onOpenSession }: {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The browser's "Agent running": a turn, or background work (`isAgentWorking` on the server).
+  const childWorking = useSessionStore((s) => !!item.session
+    && (s.activeRunnerSessions.has(item.session.id) || s.backgroundTaskSessions.has(item.session.id)));
   const Icon = KIND_ICON[item.kind];
-  const detail = item.dueAt ? `timer · ${formatTimerTime(item.dueAt, now)}` : item.detail ?? "";
+  // Nothing fires until an idle child is given more work and opens a PR.
+  const idleChild = item.nextPr === true && !childWorking;
+  const detail = item.dueAt
+    ? `timer · ${formatTimerTime(item.dueAt, now)}`
+    : item.nextPr ? `${item.detail ?? "no PR yet"} · child ${childWorking ? "working" : "idle"}` : item.detail ?? "";
+  const hint = idleChild ? "Nothing fires until the child gets more work and opens a PR." : undefined;
+  const detailColor = error ? "text-(--color-error)" : idleChild ? "text-(--color-warning)" : "text-(--color-text-tertiary)";
   const countdown = item.dueAt ? formatCountdown(item.dueAt, now) : null;
 
   const handleDisarm = async (): Promise<void> => {
@@ -61,6 +70,7 @@ export function ArmedLine({ item, now, onOpenSession }: {
             <div className="max-w-[420px]">
               <div className="font-semibold">{item.title}{countdown ? ` · ${countdown}` : ""}</div>
               <div className="text-(--color-text-tertiary)">{detail}</div>
+              {hint && <div className="text-(--color-warning)">{hint}</div>}
             </div>
           }
         >
@@ -69,7 +79,7 @@ export function ArmedLine({ item, now, onOpenSession }: {
               <Icon size={ICON_SIZE.XS} />
             </span>
             <span className="min-w-10 shrink truncate text-(--color-text-primary)">{item.title}</span>
-            <span className={`min-w-0 flex-1 basis-0 truncate ${error ? "text-(--color-error)" : "text-(--color-text-tertiary)"}`}>
+            <span data-testid="armed-detail" className={`min-w-0 flex-1 basis-0 truncate ${detailColor}`}>
               {error ? `couldn't disarm: ${error}` : detail}
             </span>
             {countdown && <span className="shrink-0 text-[11px] tabular-nums text-(--color-text-tertiary)">{countdown}</span>}
@@ -89,6 +99,7 @@ export function ArmedLine({ item, now, onOpenSession }: {
         <ArmedItemDialog
           item={item}
           detail={detail}
+          hint={hint}
           now={now}
           busy={busy}
           error={error}
@@ -101,9 +112,10 @@ export function ArmedLine({ item, now, onOpenSession }: {
   );
 }
 
-function ArmedItemDialog({ item, detail, now, busy, error, onDisarm, onOpenSession, onClose }: {
+function ArmedItemDialog({ item, detail, hint, now, busy, error, onDisarm, onOpenSession, onClose }: {
   item: ArmedItem;
   detail: string;
+  hint: string | undefined;
   now: number;
   busy: boolean;
   error: string | null;
@@ -124,7 +136,7 @@ function ArmedItemDialog({ item, detail, now, busy, error, onDisarm, onOpenSessi
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
           {item.dueAt
             ? <Row name="Wakes at">{formatTimerTime(item.dueAt, at)}, {formatCountdown(item.dueAt, at)}</Row>
-            : <Row name="What">{detail}</Row>}
+            : <Row name="What">{detail}{hint && <div className="text-(--color-warning)">{hint}</div>}</Row>}
           <Row name="Set at">{formatTimerTime(item.armedAt, at)}</Row>
           {session && (
             <Row name="Session">

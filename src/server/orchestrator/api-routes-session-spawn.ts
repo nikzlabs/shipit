@@ -524,6 +524,8 @@ export async function registerSessionSpawnRoutes(
           state: result.state,
           alreadyArmed: result.alreadyArmed,
           ...(result.skipsPr !== undefined ? { skipsPr: result.skipsPr } : {}),
+          noOpenPr: result.noOpenPr,
+          childIdle: result.childIdle,
         };
       } catch (err) {
         const { parentId, childId } = request.params;

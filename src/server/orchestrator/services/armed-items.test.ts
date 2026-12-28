@@ -92,7 +92,7 @@ describe("what the agent armed (docs/354-session-timers)", () => {
       { kind: "timer", title: "Check the staging deploy", detail: undefined, dueAt: "2026-12-24T12:45:00.000Z" },
       { kind: "timer", title: "Second", detail: undefined, dueAt: "2026-12-24T14:00:00.000Z" },
       { kind: "self-merge", title: "PR #41 merges", detail: "then this session continues", dueAt: undefined },
-      { kind: "child-merge", title: "PR of “Parser slice”", detail: "child session · merged or closed", dueAt: undefined },
+      { kind: "child-merge", title: "Next PR of “Parser slice”", detail: "no PR yet", dueAt: undefined },
       { kind: "auto-merge", title: "Merge PR #41", detail: "when its checks pass", dueAt: undefined },
     ]);
     expect(armed.list(S).at(-2)?.session).toEqual({ id: CHILD, title: "Parser slice" });
@@ -172,6 +172,17 @@ describe("what the agent armed (docs/354-session-timers)", () => {
     expect(() => armed.disarm("nobody", "timer", "x")).toThrow(/not found/);
   });
 
+  it("names the open PR of a watched child, or says that it waits for the child's next one", () => {
+    registerMergeWatch(sessionManager, NO_RUNNERS, S, CHILD);
+    expect(armed.list(S)[0]).toMatchObject({ title: "Next PR of “Parser slice”", detail: "no PR yet", nextPr: true });
+    expect(armed.list(S)[0].pr).toBeUndefined();
+
+    sessionManager.setPrStatus(CHILD, status(7, "open"));
+    const open = armed.list(S)[0];
+    expect(open).toMatchObject({ title: "PR #7 of “Parser slice”", detail: "merges or closes", pr: { number: 7 } });
+    expect(open.nextPr).toBeUndefined();
+  });
+
   it("sends the whole list once for all the writes of one step", () => {
     armAll();
     armed.flush();
@@ -189,7 +200,7 @@ describe("what the agent armed (docs/354-session-timers)", () => {
 
     sessionManager.rename(CHILD, "Lexer slice");
     armed.flush();
-    expect(emitted.at(-1)).toMatchObject({ type: "armed_items", items: expect.arrayContaining([expect.objectContaining({ title: "PR of “Lexer slice”" })]) });
+    expect(emitted.at(-1)).toMatchObject({ type: "armed_items", items: expect.arrayContaining([expect.objectContaining({ title: "PR #7 of “Lexer slice”" })]) });
   });
 
   describe("a disarmed watch on a child", () => {

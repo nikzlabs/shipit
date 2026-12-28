@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, render, screen, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { SubagentLines } from "./SubagentLines.js";
 import { normalizeOpencodeToolResult } from "../../server/session/agents/opencode/opencode-tool-normalizer.js";
 import { useSessionStore } from "../stores/session-store.js";
@@ -195,17 +195,38 @@ describe("SubagentLines — what the agent armed (docs/354-session-timers)", () 
     expect(screen.getByTestId("armed-dialog")).toHaveTextContent("#41 Step one");
   });
 
+  it("flags a watch on an idle child that has no PR, and drops the flag while the child works", () => {
+    arm({
+      id: "w3", kind: "child-merge", title: "Next PR of “Parser slice”", detail: "no PR yet", nextPr: true,
+      armedAt: new Date().toISOString(), session: { id: "c1", title: "Parser slice" },
+    });
+    show([]);
+    const detail = within(screen.getByTestId("armed-line")).getByTestId("armed-detail");
+    expect(detail).toHaveTextContent("no PR yet · child idle");
+    expect(detail.className).toContain("--color-warning");
+    fireEvent.click(screen.getByText("Next PR of “Parser slice”"));
+    expect(screen.getByTestId("armed-dialog")).toHaveTextContent("Nothing fires until the child gets more work and opens a PR.");
+    fireEvent.click(within(screen.getByTestId("armed-dialog")).getByTestId("dialog-close"));
+
+    act(() => useSessionStore.setState({ activeRunnerSessions: new Set(["c1"]) }));
+    expect(detail).toHaveTextContent("no PR yet · child working");
+    expect(detail.className).not.toContain("--color-warning");
+
+    act(() => useSessionStore.setState({ activeRunnerSessions: new Set(), backgroundTaskSessions: new Map([["c1", ["Explore"]]]) }));
+    expect(detail).toHaveTextContent("no PR yet · child working");
+  });
+
   it("links the pull request and the child session in the details (req 21)", () => {
     const url = "https://github.com/acme/app/pull/7";
     const onOpenSession = vi.fn();
     arm({
-      id: "w2", kind: "child-merge", title: "PR of “Parser slice”", detail: "child session · merged or closed",
+      id: "w2", kind: "child-merge", title: "PR #7 of “Parser slice”", detail: "merges or closes",
       armedAt: new Date().toISOString(), pr: { number: 7, title: "Parser", url }, session: { id: "c1", title: "Parser slice" },
     });
     useSessionStore.setState({ sessionId: "session-1" });
     usePrStore.setState({ cardBySession: { c1: { phase: "open", pr: { url } } as never } });
     render(<SubagentLines onOpenSession={onOpenSession} />);
-    fireEvent.click(screen.getByText("PR of “Parser slice”"));
+    fireEvent.click(screen.getByText("PR #7 of “Parser slice”"));
     const dialog = screen.getByTestId("armed-dialog");
     const link = within(dialog).getByRole("link", { name: "#7 Parser" });
     expect(link).toHaveAttribute("href", url);
@@ -214,7 +235,7 @@ describe("SubagentLines — what the agent armed (docs/354-session-timers)", () 
     expect(useUiStore.getState().rightTab).toBe("pr");
     expect(screen.queryByTestId("armed-dialog")).toBeNull();
 
-    fireEvent.click(screen.getByText("PR of “Parser slice”"));
+    fireEvent.click(screen.getByText("PR #7 of “Parser slice”"));
     fireEvent.click(within(screen.getByTestId("armed-dialog")).getByRole("button", { name: "Parser slice" }));
     expect(onOpenSession).toHaveBeenCalledTimes(2);
     expect(screen.queryByTestId("armed-dialog")).toBeNull();

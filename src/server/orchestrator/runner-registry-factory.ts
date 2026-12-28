@@ -76,6 +76,7 @@ import type { SessionInbox } from "./services/session-inbox.js";
 import type { SessionInboxStore } from "./session-inbox-store.js";
 import type { DisarmNoticeStore } from "./disarm-notice.js";
 import type { TimerRunner } from "./timer-runner.js";
+import type { MergeWatchManager } from "./merge-watch.js";
 import { routeVoiceNote } from "./voice/voice-note-router.js";
 import type { VoiceNotePayload, VoiceNoteSource } from "../shared/types/voice-note-types.js";
 import { getAgentCapabilities } from "../shared/agent-registry.js";
@@ -179,6 +180,7 @@ export interface RunnerRegistryDeps {
   /** Absent in minimal setups; a turn is then not told what the user disarmed (docs/354-session-timers). */
   disarmNotices?: DisarmNoticeStore;
   getTimerRunner?: () => TimerRunner | undefined;
+  getMergeWatchManager?: () => MergeWatchManager | undefined;
   /** Absent in minimal setups; a run's first turn then carries no `<scheduled_run>` block. */
   scheduledRuns?: { store: ScheduleStore; notes: ScheduleNotes };
 }
@@ -229,6 +231,7 @@ export function createRunnerRegistry(
     getSessionInbox,
     disarmNotices,
     getTimerRunner,
+    getMergeWatchManager,
     scheduledRuns,
   } = registryDeps;
 
@@ -250,6 +253,7 @@ export function createRunnerRegistry(
       reconcileAgentMergeClaimsFor?.(sessionId);
       getSessionInbox?.()?.onRunnerIdle(sessionId);
       getTimerRunner?.()?.onRunnerIdle(sessionId);
+      void getMergeWatchManager?.()?.onChildIdle(sessionId);
     },
     // Same event restartContainer sends: it tells an open tab to reconnect.
     onViewersOrphaned: (sessionId, incarnation) => {
@@ -292,7 +296,11 @@ export function createRunnerRegistry(
         });
         // The release re-enters dispatch, preserving the entry's settlement callback, and
         // leaves it queued in order if another gate (a session hold) still holds.
-        if (runner.backgroundWorkDescriptions.length === 0) releaseQueuedTurn(runner);
+        if (runner.backgroundWorkDescriptions.length === 0) {
+          releaseQueuedTurn(runner);
+          // Background work can outlive the turn, and its end fires no `idle`.
+          void getMergeWatchManager?.()?.onChildIdle(runner.sessionId);
+        }
         onRunnerSettled?.(runner.sessionId);
       });
       if (onRunnerSettled) runner.on("work_released", () => onRunnerSettled(runner.sessionId));

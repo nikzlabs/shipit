@@ -16,6 +16,8 @@ export interface ArmedItem {
   pr?: { number: number; title?: string; url?: string };
   /** The child session whose pull request is watched. */
   session?: { id: string; title: string };
+  /** A child watch whose child has no open pull request: nothing fires until it opens one. */
+  nextPr?: true;
 }
 
 export type TimerEnd = "fired" | "disarmed" | "cancelled";

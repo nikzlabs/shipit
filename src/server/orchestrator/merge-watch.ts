@@ -11,6 +11,7 @@ import type { PrStatusSummary } from "../shared/types/github-types.js";
 import { MAX_QUOTA_REFUSALS, formatUtc, quotaWaitUntil } from "./quota-wait.js";
 import { wakeSessionWithTurn, type WakeSessionDeps } from "./wake-session.js";
 import type { SessionInbox } from "./services/session-inbox.js";
+import { isAgentWorking } from "./session-runner.js";
 import { hasHeldDelivery } from "./held-turns.js";
 import type { PrTerminalStateInfo } from "./pr-status-poller.js";
 import type { TurnOutcome } from "./turn-settlement.js";
@@ -54,6 +55,7 @@ function slotKey(sessionId: string, slot: WatchSlot): string {
 
 export class MergeWatchManager {
   private prStatusLookup?: (sessionId: string) => PrStatusSummary | undefined;
+  private prStatusRefresh?: (sessionId: string) => Promise<void>;
 
   // Covers only dispatch's await, before a runner can report ownership of the delivery.
   private readonly dispatching = new Set<string>();
@@ -63,6 +65,11 @@ export class MergeWatchManager {
 
   setPrStatusLookup(fn: (sessionId: string) => PrStatusSummary | undefined): void {
     this.prStatusLookup = fn;
+  }
+
+  /** Asks GitHub again; a PR opened in the turn can still be missing from the poller's cache. */
+  setPrStatusRefresh(fn: (sessionId: string) => Promise<void>): void {
+    this.prStatusRefresh = fn;
   }
 
   stopRetryLoop(): void {
@@ -238,6 +245,46 @@ export class MergeWatchManager {
       `[merge-watch] PR #${info.prNumber} of ${child.id} ${info.outcome === "merged" ? "merged" : "closed"}: `
       + `the notice is in the inbox of ${parent.id} (its agent is told: ${told})`,
     );
+  }
+
+  /**
+   * docs/196-session-notify-on-merge req 7 — a watched child ended its turn with no open PR. The
+   * watch keeps the child's transcript revision, so the parent hears once until the child runs again.
+   */
+  async onChildIdle(childSessionId: string): Promise<void> {
+    const { sessionManager, sessionInbox } = this.deps;
+    try {
+      if (!this.idleChildWatch(childSessionId)) return;
+      await this.prStatusRefresh?.(childSessionId);
+      // The refresh can have reported a PR, or the child can have started a turn meanwhile.
+      const found = this.idleChildWatch(childSessionId);
+      if (!found) return;
+      const { child, watch, revision } = found;
+      sessionInbox.add(watch.parentSessionId, { body: buildChildIdleNotice(child) }, () => {
+        sessionManager.setMergeWatch(childSessionId, { ...watch, idleNoticeRevision: revision });
+      });
+      const told = await sessionInbox.tell(watch.parentSessionId);
+      console.log(
+        `[merge-watch] ${childSessionId} went idle with no open PR: the notice is in the inbox of `
+        + `${watch.parentSessionId} (its agent is told: ${told})`,
+      );
+    } catch (err) {
+      console.error(`[merge-watch] telling the parent that ${childSessionId} went idle failed:`, err);
+    }
+  }
+
+  private idleChildWatch(childSessionId: string): { child: SessionInfo; watch: SessionMergeWatch; revision: number } | undefined {
+    const { sessionManager, runnerRegistry, chatHistoryManager } = this.deps;
+    const child = sessionManager.get(childSessionId);
+    const watch = child?.mergeWatch;
+    if (!child || child.archived || child.userArchived || watch?.state !== "armed") return undefined;
+    if (this.isParentGone(watch.parentSessionId)) return undefined;
+    const pr = this.prStatusLookup?.(childSessionId) ?? sessionManager.getPrStatus(childSessionId);
+    if (pr?.prState === "open") return undefined;
+    const runner = runnerRegistry.get(childSessionId);
+    if (isAgentWorking(runner) || (runner?.queueLength ?? 0) > 0) return undefined;
+    const revision = chatHistoryManager.transcriptRevision(childSessionId);
+    return watch.idleNoticeRevision === revision ? undefined : { child, watch, revision };
   }
 
   private isParentGone(parentSessionId: string): boolean {
@@ -844,6 +891,11 @@ function buildChildPrNotice(child: SessionInfo, info: PrTerminalStateInfo): stri
     );
   }
   return lines.join("\n");
+}
+
+function buildChildIdleNotice(child: SessionInfo): string {
+  return `Child "${child.title}" (${child.id}) ended its turn with no open PR; your merge watch waits for its next PR.\n`
+    + `If it should go on, message it with \`shipit session message ${child.id}\`.`;
 }
 
 function buildSelfWakeTurnPrompt(info: PrTerminalStateInfo): string {
