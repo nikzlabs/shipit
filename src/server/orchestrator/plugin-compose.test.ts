@@ -1066,9 +1066,12 @@ services:
     command: sh -c 'echo $HOME'
     environment:
       LEAK: "\${GITHUB_TOKEN}"
+      "A$B": "c"
 `);
     const { services } = collect(SELF_USE);
     const definition = build(services).services[0].definition;
+    // Compose does not interpolate keys (checked on 5.5.1), so an escaped one would stay doubled.
+    expect(definition.environment).toHaveProperty(["A$B"], "c");
     expect(definition.command).toBe("sh -c 'echo $$HOME'");
     // eslint-disable-next-line no-template-curly-in-string -- the escaped form is the assertion
     expect((definition.environment as Record<string, string>).LEAK).toBe("$${GITHUB_TOKEN}");

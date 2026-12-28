@@ -368,6 +368,18 @@ describe("ConfinedCompose.readWorkspaceFile", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it.each(["..", "../x", "../..env", "../workspace-other/x", "/etc/x"])("refuses %s", async (file) => {
+    const { run } = recorder();
+    await expect(confined(run).readWorkspaceFile(file)).rejects.toThrow(/outside it/);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it.each(["..env", "..config/app.env"])("reads %s, whose name only starts with two dots", async (file) => {
+    const { calls, run } = recorder();
+    await confined(run).readWorkspaceFile(file);
+    expect(inner(calls[0]!.args).at(-1)).toBe(`${WS}/${file}`);
+  });
+
   it("adds the fix to a file it could not read", async () => {
     const { run } = recorder({ code: 1, stderr: "head: cannot open 'x' for reading: No such file or directory" });
     await expect(confined(run).readWorkspaceFile("x")).rejects.toThrow(/must point inside the workspace/);
@@ -565,8 +577,9 @@ describe("ConfinedCompose.up", () => {
 
   it("refuses a model file outside the compose state directory", async () => {
     const { run } = recorder();
-    await expect(confined(run).up({ overrideFile: `${WS}/override.yml`, services: [] }))
-      .rejects.toThrow(/the only directory `up` sees/);
+    for (const overrideFile of [`${WS}/override.yml`, `${COMPOSE_DIR}/../override.yml`]) {
+      await expect(confined(run).up({ overrideFile, services: [] })).rejects.toThrow(/the only directory `up` sees/);
+    }
     expect(run).not.toHaveBeenCalled();
   });
 
@@ -595,6 +608,16 @@ describe("composeHelperDaemonPath", () => {
   it("names no host path for anything inside the workspace volume", async () => {
     const resolve = composeHelperDaemonPath({ workspaceVolume: "ws" });
     await expect(resolve("/workspace/sessions/s/state/compose")).rejects.toThrow(/has no Docker-host path/);
+    await expect(resolve("/srv/x")).rejects.toThrow(/does not know the Docker-host path/);
+  });
+
+  it("maps only paths inside the service-env directory to its Docker-host path", async () => {
+    const resolve = composeHelperDaemonPath({
+      workspaceVolume: "ws",
+      serviceEnvDir: "/srv/service-env",
+      serviceEnvHostDir: "/host/service-env",
+    });
+    await expect(resolve("/srv/service-env/s")).resolves.toBe("/host/service-env/s");
     await expect(resolve("/srv/x")).rejects.toThrow(/does not know the Docker-host path/);
   });
 });

@@ -872,7 +872,7 @@ function assertMountable(p: string): void {
 
 function isWithin(p: string, dir: string): boolean {
   const rel = path.posix.relative(dir, p);
-  return rel === "" || (!rel.startsWith("..") && !path.posix.isAbsolute(rel));
+  return rel !== ".." && !rel.startsWith("../") && !path.posix.isAbsolute(rel);
 }
 
 function defaultSocketGid(): number | null {

@@ -213,7 +213,9 @@ export class FileReviewStore {
 
   deleteDraft(reviewId: string): void {
     this.db.transaction(() => {
-      this.db.prepare("DELETE FROM file_review_comments WHERE review_id = ?").run(reviewId);
+      this.db.prepare(
+        "DELETE FROM file_review_comments WHERE review_id IN (SELECT id FROM file_reviews WHERE id = ? AND status = 'draft')",
+      ).run(reviewId);
       this.db.prepare("DELETE FROM file_reviews WHERE id = ? AND status = 'draft'").run(reviewId);
     })();
   }

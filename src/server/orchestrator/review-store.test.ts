@@ -167,10 +167,11 @@ describe("FileReviewStore", () => {
 
   it("does not delete a sent review via deleteDraft", () => {
     const draft = store.createDraft("s1", "plan.md", "markdown");
+    const comment = store.addSelectionComment(draft.id, "anchor", "", "", "x");
     store.markSent(draft.id);
     store.deleteDraft(draft.id);
 
-    expect(store.getReview(draft.id)).not.toBeNull();
+    expect(store.getReview(draft.id)?.comments).toEqual([comment]);
   });
 
   it("lists reviews for a (session, file) pair newest-first", () => {
