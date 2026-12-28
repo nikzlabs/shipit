@@ -8,6 +8,7 @@ import {
   StubAuthManager,
   StubGitHubAuthManager,
   FakeClaudeProcess,
+  waitFor,
   waitForClaude,
   createTestCredentialStore,
   createTestDatabaseManager,
@@ -109,10 +110,13 @@ describe("auto-push: skip conditions", () => {
     const claude2 = await waitForClaude(() => latestClaude, prevClaude);
     claude2.finish("test-session-1");
 
-    const messages = await client.drain({ quietMs: 2000, maxMs: 2000 });
-    const pushResult = messages.find((m) => m.type === "github_push_result");
-    expect(pushResult).toBeUndefined();
-    expect(tips().local).not.toBe(published);
+    // An armed push holds the runner busy until it ends, so a push would be over by then.
+    await waitFor(
+      () => tips().local !== published && !app.runnerRegistry.get(sessionId)!.agentBusy,
+      "the turn committed and its post-turn work ended",
+    );
+    const messages = await client.drain();
+    expect(messages.find((m) => m.type === "github_push_result")).toBeUndefined();
     expect(tips().remote).toBe(published);
   });
 

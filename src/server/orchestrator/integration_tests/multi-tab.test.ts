@@ -275,18 +275,20 @@ describe("Integration: multi-tab scenarios", () => {
     createSession("reset-session");
     createSession("reset-session-2");
     const tabs = await Promise.all([recordSse(port), recordSse(port)]);
+    try {
+      const res = await app.inject({ method: "POST", url: "/api/reset" });
+      expect(res.statusCode).toBe(200);
 
-    const res = await app.inject({ method: "POST", url: "/api/reset" });
-    expect(res.statusCode).toBe(200);
+      const bootstrapRes = await app.inject({ method: "GET", url: "/api/bootstrap" });
+      expect(bootstrapRes.json().sessions).toEqual([]);
 
-    const bootstrapRes = await app.inject({ method: "GET", url: "/api/bootstrap" });
-    expect(bootstrapRes.json().sessions).toEqual([]);
-
-    await waitFor(
-      () => tabs.every((tab) => tab.events.some((e) => e.event === "full_reset_complete")),
-      "both tabs told of the reset",
-    );
-    for (const tab of tabs) tab.close();
+      await waitFor(
+        () => tabs.every((tab) => tab.events.some((e) => e.event === "full_reset_complete")),
+        "both tabs told of the reset",
+      );
+    } finally {
+      for (const tab of tabs) tab.close();
+    }
   });
 
   it("the file tree route returns only its own session's files", async () => {

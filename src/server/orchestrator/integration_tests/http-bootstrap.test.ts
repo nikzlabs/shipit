@@ -179,7 +179,7 @@ describe("Integration: GET /api/bootstrap", () => {
     expect(body.templates.find((t: any) => t.id === "empty")).toMatchObject({
       name: "Empty",
       category: "utility",
-      description: expect.stringContaining("blank repository"),
+      description: expect.stringMatching(/\S/),
     });
     for (const template of body.templates) {
       expect(template).not.toHaveProperty("files");

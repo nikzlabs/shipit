@@ -14,6 +14,7 @@ import {
   TestClient,
   StubAuthManager,
   FakeClaudeProcess,
+  waitFor,
   waitForClaude,
   createTestDatabaseManager,
   createTestCredentialStore,
@@ -287,5 +288,22 @@ describe("Integration: Claude message flow — basics", () => {
     await new Promise((r) => setTimeout(r, 100));
 
     expect(claude.killed).toBe(false);
+  });
+
+  it("result event updates session lastUsedAt", async () => {
+    const client = await TestClient.connect(port);
+    await client.receive();
+
+    client.send({ type: "send_message", text: "test" });
+    await waitForClaude(() => lastClaude);
+    lastClaude.initSession("track-session");
+    await client.receiveType("session_started");
+
+    const longAgo = "2020-01-01T00:00:00.000Z";
+    dbManager.db.prepare("UPDATE sessions SET last_used_at = ? WHERE id = ?").run(longAgo, client.sessionId);
+    lastClaude.emit("event", { type: "result", subtype: "success", session_id: "track-session" });
+
+    await waitFor(() => sessionManager.get(client.sessionId)!.lastUsedAt > longAgo, "the result moved lastUsedAt");
+    client.close();
   });
 });

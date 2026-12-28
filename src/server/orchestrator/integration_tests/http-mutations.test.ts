@@ -289,29 +289,35 @@ describe("Integration: HTTP mutation endpoints", () => {
       await createSession("keep-1", "Keep me");
       const address = await app.listen({ port: 0, host: "127.0.0.1" });
       const sse = await recordSse(Number(new URL(address).port));
-      const lastListed = () => (sse.events.filter((e) => e.event === "session_list").at(-1)
-        ?.data as { sessions: { id: string; keepPreviewRunning?: boolean }[] } | undefined)
-        ?.sessions.find((s) => s.id === "keep-1");
-      const enabled = await app.inject({
-        method: "PUT",
-        url: "/api/sessions/keep-1/keep-preview-running",
-        payload: { enabled: true },
-      });
-      expect(enabled.statusCode).toBe(200);
-      expect(sessionManager.get("keep-1")?.keepPreviewRunning).toBe(true);
-      expect(app.runnerRegistry.get("keep-1")).toBeDefined();
-      await waitFor(() => lastListed()?.keepPreviewRunning === true, "session_list after enabling");
+      try {
+        const lastListed = () => (sse.events.filter((e) => e.event === "session_list").at(-1)
+          ?.data as { sessions: { id: string; keepPreviewRunning?: boolean }[] } | undefined)
+          ?.sessions.find((s) => s.id === "keep-1");
+        const enabled = await app.inject({
+          method: "PUT",
+          url: "/api/sessions/keep-1/keep-preview-running",
+          payload: { enabled: true },
+        });
+        expect(enabled.statusCode).toBe(200);
+        expect(sessionManager.get("keep-1")?.keepPreviewRunning).toBe(true);
+        expect(app.runnerRegistry.get("keep-1")).toBeDefined();
+        await waitFor(() => lastListed()?.keepPreviewRunning === true, "session_list after enabling");
 
-      const disabled = await app.inject({
-        method: "PUT",
-        url: "/api/sessions/keep-1/keep-preview-running",
-        payload: { enabled: false },
-      });
-      expect(disabled.statusCode).toBe(200);
-      expect(sessionManager.get("keep-1")?.keepPreviewRunning).toBeUndefined();
-      expect(app.runnerRegistry.get("keep-1")).toBeDefined();
-      await waitFor(() => lastListed()?.keepPreviewRunning === undefined, "session_list after disabling");
-      sse.close();
+        const disabled = await app.inject({
+          method: "PUT",
+          url: "/api/sessions/keep-1/keep-preview-running",
+          payload: { enabled: false },
+        });
+        expect(disabled.statusCode).toBe(200);
+        expect(sessionManager.get("keep-1")?.keepPreviewRunning).toBeUndefined();
+        expect(app.runnerRegistry.get("keep-1")).toBeDefined();
+        await waitFor(() => {
+          const listed = lastListed();
+          return listed !== undefined && !listed.keepPreviewRunning;
+        }, "session_list after disabling");
+      } finally {
+        sse.close();
+      }
     });
 
     it("rejects invalid bodies and missing sessions", async () => {

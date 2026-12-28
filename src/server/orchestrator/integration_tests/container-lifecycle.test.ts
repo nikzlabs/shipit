@@ -226,14 +226,17 @@ describe("container reconnect on re-activation", () => {
     const originalContainerId = sc!.id;
     const originalWorkerUrl = sc!.workerUrl;
 
+    const viewers = () => app.runnerRegistry.get(sessionId)?.viewerCount;
     client1.close();
-    await new Promise((r) => setTimeout(r, 200));
+    await waitFor(() => viewers() === 0, "first viewer detached");
 
     expect(containerManager.get(sessionId)).toBeDefined();
     expect(containerManager.get(sessionId)!.status).toBe("running");
 
     const client2 = await TestClient.connect(port, sessionId);
-    await waitForRunning(sessionId);
+    await waitFor(() => viewers() === 1, "second viewer attached");
+    // The old container still runs, so only time can show that the reconnect does not replace it.
+    await new Promise((r) => setTimeout(r, 500));
 
     const sc2 = containerManager.get(sessionId);
     expect(sc2).toBeDefined();

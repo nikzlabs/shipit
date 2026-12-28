@@ -7,6 +7,7 @@ describe("getVoiceAdapters", () => {
     const adapters = getVoiceAdapters(id);
     expect(!!adapters?.createStt).toBe(providerSupports(id, "stt"));
     expect(!!adapters?.createTts).toBe(providerSupports(id, "tts"));
+    expect(adapters?.ttsContentType).toBe(providerSupports(id, "tts") ? "audio/mpeg" : undefined);
   });
 
   it("returns undefined for an unknown provider", () => {

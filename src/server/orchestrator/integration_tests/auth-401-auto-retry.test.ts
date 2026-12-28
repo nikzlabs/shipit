@@ -86,6 +86,8 @@ function makeDeps(
   const onAgentAuthRequired = vi.fn();
   if (ensureAgentTokenFresh) deps.ensureAgentTokenFresh = ensureAgentTokenFresh;
   if (turnRoute) deps.prepareAgentEnv = async () => ({ turnRoute });
+  // Without the session's agent, a failed turn cannot name whose sign-in it needs.
+  deps.listenerDeps.sessionManager.get = vi.fn().mockReturnValue({ id: "s1", agentId: "claude" });
   deps.listenerDeps.chatHistoryManager.append = persistUserRow;
   deps.listenerDeps.onAgentAuthRequired = onAgentAuthRequired;
   return { deps, sseBroadcast, persistUserRow, onAgentAuthRequired };
@@ -469,7 +471,7 @@ describe("runtime-401 auto-retry (docs/179)", () => {
     expect(ensureAgentTokenFresh).toHaveBeenCalledWith("claude", undefined, { force: true });
     expect(agents[0]!.kill).toHaveBeenCalled();
 
-    expect(messages.some((m) => m.type === "auth_required")).toBe(false);
+    expect(messages.some((m) => m.type === "error" || m.type === "auth_required")).toBe(false);
     expect(onAgentAuthRequired).not.toHaveBeenCalled();
 
     agents[1]!.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });

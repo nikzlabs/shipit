@@ -221,6 +221,7 @@ describe("Integration: /api/mcp-servers routes (docs/088)", () => {
       },
     });
     expect(res.statusCode).toBe(200);
+    expect((res.json() as { server: { enabled: boolean } }).server.enabled).toBe(false);
     expect(credentialStore.getMcpServer("linear")?.enabled).toBe(false);
   });
 

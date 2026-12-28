@@ -188,8 +188,9 @@ describe("Integration: Claude auth (OAuth & API key)", () => {
 
     const { unauthApp, unauthPort, unauthTmpDir } = await startUnauthenticatedApp(unauthStub);
 
+    let sse: Awaited<ReturnType<typeof recordSse>> | undefined;
     try {
-      const sse = await recordSse(unauthPort);
+      const events = (sse = await recordSse(unauthPort)).events;
 
       const res = await unauthApp.inject({
         method: "POST",
@@ -199,11 +200,11 @@ describe("Integration: Claude auth (OAuth & API key)", () => {
       expect(res.statusCode).toBe(200);
 
       expect(unauthStub.authenticated).toBe(true);
-      await waitFor(() => sse.events.some((e) => e.event === "agent_auth_complete"), "agent_auth_complete");
-      expect(sse.events.find((e) => e.event === "agent_auth_complete")!.data)
+      await waitFor(() => events.some((e) => e.event === "agent_auth_complete"), "agent_auth_complete");
+      expect(events.find((e) => e.event === "agent_auth_complete")!.data)
         .toMatchObject({ loginId: "anthropic-oauth" });
-      sse.close();
     } finally {
+      sse?.close();
       if (origKey) {
         process.env.ANTHROPIC_API_KEY = origKey;
       } else {

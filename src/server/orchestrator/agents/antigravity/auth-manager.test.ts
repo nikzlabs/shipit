@@ -346,29 +346,28 @@ describe("AntigravityAuthManager", () => {
     );
   });
 
-  // The other tests that start a sign-in inject a fake, so this is the one that fails if the
-  // production spawn gives stdin a pipe.
-  it("gives the real spawn a character device on stdin, not a pipe", async () => {
-    const stub = path.join(home, "stub-cli.mjs");
+  // The CLI refuses to sign in unless stdin is a character device. It shipped with a pipe once, and
+  // no sign-in could complete. Every other test injects a fake, so only this one catches a pipe.
+  it("gives the CLI a character device on stdin, not a pipe", async () => {
+    const stub = path.join(home, "antigravity");
     fs.writeFileSync(stub, [
-      "import fs from 'node:fs';",
-      "const s = fs.fstatSync(0);",
+      `#!${process.execPath}`,
+      "const s = require('node:fs').fstatSync(0);",
       "process.stdout.write(s.isCharacterDevice() ? 'STDIN=chardev\\n' : 'STDIN=other\\n');",
-    ].join("\n"));
+    ].join("\n"), { mode: 0o755 });
+    vi.stubEnv("PATH", `${home}:${process.env.PATH}`);
 
-    const seen: string[] = [];
     const real = new AntigravityAuthManager();
-    // The manager only surfaces a sign-in URL, so read the stub's answer here.
-    const spawned = (real as unknown as {
-      spawnFn: (c: string, a: readonly string[], o: Record<string, unknown>) => {
-        onData: (cb: (d: string) => void) => void; kill: () => void;
-      };
-    }).spawnFn(process.execPath, [stub], { name: "xterm-color", cols: 80, rows: 40, env: process.env });
-    spawned.onData((d) => seen.push(d));
+    const seen: string[] = [];
+    real.on("log", (l) => seen.push(l.message));
+    const ended = once(real, "failed");
     try {
-      await vi.waitFor(() => expect(seen.join("")).toContain("STDIN=chardev"), { timeout: 10_000 });
+      real.start({ credentialDir: home, accountId: "acct-1" });
+      await ended;
+      expect(seen).toContain("STDIN=chardev");
     } finally {
-      spawned.kill();
+      real.cancel();
+      vi.unstubAllEnvs();
     }
   });
 
