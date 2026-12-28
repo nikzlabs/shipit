@@ -1,5 +1,5 @@
 import type { LimitsProvider } from "../agents/types.js";
-import { getErrorMessage } from "../../shared/utils.js";
+import { getErrorMessage, isRecord } from "../../shared/utils.js";
 import { retryAfterMs } from "./retry-after.js";
 import type {
   LimitsRefreshResult,
@@ -334,8 +334,4 @@ function readTimestamp(entry: Record<string, unknown>): number | null {
     }
   }
   return null;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value);
 }

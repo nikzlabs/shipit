@@ -146,8 +146,6 @@ async function containerWasSuperseded(
   }
 }
 
-export { dockerStatusCode as statusCodeOf };
-
 /** Null when the container is gone; throws when Docker cannot say. */
 async function stateOf(container: Docker.Container): Promise<Partial<Docker.ContainerInspectInfo["State"]> | null> {
   try {

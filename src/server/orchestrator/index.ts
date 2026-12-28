@@ -13,7 +13,7 @@ import { assertWorkerUidConsistency } from "./worker-uid-guard.js";
 import { assertWorkerUidNotReserved, sealLegacySessionDirs, sessionWorkerGid } from "./session-worker-uid.js";
 import { assertSessionUidRange, configureSessionUidLedger } from "./session-uid-allocator.js";
 import { configureSessionIdentityRoots } from "../shared/session-identity.js";
-import { perSessionCredentialsRoot } from "./session-credentials-scaffold.js";
+import { sessionCredentialsRoot } from "./session-credentials-scaffold.js";
 import { resolveBuildId, resolveVersion } from "./build-id.js";
 import { getUpdateMode } from "./services/updates.js";
 import { readChannel } from "./release-channel.js";
@@ -61,7 +61,7 @@ export async function buildApp(deps: AppDeps = {}): Promise<FastifyInstance> {
   const sharedWorkerGid = sessionWorkerGid();
   configureSessionIdentityRoots({
     sessionsRoot,
-    credentialsSessionsRoot: perSessionCredentialsRoot(credentialsDir),
+    credentialsSessionsRoot: sessionCredentialsRoot(credentialsDir),
     ...(sharedWorkerGid === null
       ? {}
       : { fallbackIdentity: { uid: sharedWorkerGid, gid: sharedWorkerGid } }),

@@ -8,11 +8,11 @@ import type { GitManager } from "../shared/git.js";
 import type { PersistedMessage } from "./chat-history.js";
 import { DEFAULT_DISK_LADDER, holdsActiveReservation, type DiskLadderThresholds } from "./sessions.js";
 import {
-  getMessage,
   sleep,
   reclaimRegenerableSessionDirs,
   reclaimBlockedSessionCaches,
 } from "./disk-utils.js";
+import { getErrorMessage } from "../shared/utils.js";
 import { emitNoticePostTurn } from "./chat-card-persistence.js";
 import { formatEvictBlockedNotice, type EvictBlockReason } from "./services/evict-blocked-notice.js";
 import { autoCommitAllowed } from "./services/auto-commit-gate.js";
@@ -99,7 +99,7 @@ async function reclaimToLight(
     try {
       await deps.containerManager.destroy(session.id);
     } catch (err) {
-      console.warn(`[disk-janitor] light: container destroy failed for ${session.id}:`, getMessage(err));
+      console.warn(`[disk-janitor] light: container destroy failed for ${session.id}:`, getErrorMessage(err));
     }
   }
 
@@ -112,7 +112,7 @@ async function reclaimToLight(
     }
     if (deps.stopComposeStack) {
       try { await deps.stopComposeStack(session.id); }
-      catch (err) { console.warn(`[disk-janitor] light: compose teardown failed for ${session.id}:`, getMessage(err)); }
+      catch (err) { console.warn(`[disk-janitor] light: compose teardown failed for ${session.id}:`, getErrorMessage(err)); }
     }
     if (pruneVolumes) {
       try { await pruneVolumes(session.id); } catch { /* best-effort */ }
@@ -169,7 +169,7 @@ async function blockedEvict<T extends "blocked-by-push" | "blocked-by-dirty">(
       // Mark only after persistence succeeds, so a failed notice can be retried.
       notified?.add(session.id);
     } catch (err) {
-      console.warn(`[disk-janitor] evict blocked: notice failed for ${session.id}:`, getMessage(err));
+      console.warn(`[disk-janitor] evict blocked: notice failed for ${session.id}:`, getErrorMessage(err));
     }
   }
   return outcome;
@@ -269,7 +269,7 @@ async function reclaimToEvicted(
       }
       published = durability.published;
     } catch (err) {
-      const message = getMessage(err);
+      const message = getErrorMessage(err);
       warnStuck(
         session, deps, `git-check:${message}`,
         `[disk-janitor] evict skipped for ${session.id} — git check failed`
@@ -301,7 +301,7 @@ async function reclaimToEvicted(
     try {
       await deps.containerManager.destroy(session.id);
     } catch (err) {
-      console.warn(`[disk-janitor] evict: container destroy failed for ${session.id}:`, getMessage(err));
+      console.warn(`[disk-janitor] evict: container destroy failed for ${session.id}:`, getErrorMessage(err));
     }
   }
 
@@ -315,7 +315,7 @@ async function reclaimToEvicted(
     try {
       await deps.stopComposeStack(session.id);
     } catch (err) {
-      const message = getMessage(err);
+      const message = getErrorMessage(err);
       warnStuck(
         session, deps, `compose-teardown:${message}`,
         `[disk-janitor] evict skipped for ${session.id} — its compose stack could not be `
@@ -382,7 +382,7 @@ export async function escalateDiskTiers(
         if (await reclaimToLight(s, deps)) result.toLight += 1;
       }
     } catch (err) {
-      console.warn(`[disk-janitor] tier escalation failed for ${s.id}:`, getMessage(err));
+      console.warn(`[disk-janitor] tier escalation failed for ${s.id}:`, getErrorMessage(err));
     }
   }
 
@@ -414,7 +414,7 @@ async function pruneImages(deps: TierEscalationDeps): Promise<void> {
   try {
     await deps.pruneImages?.();
   } catch (err) {
-    console.warn("[disk-janitor] session image sweep failed:", getMessage(err));
+    console.warn("[disk-janitor] session image sweep failed:", getErrorMessage(err));
   }
 }
 
@@ -444,7 +444,7 @@ async function applyDiskPressure(
     try {
       if (await reclaimToLight(s, deps)) result.toLight += 1;
     } catch (err) {
-      console.warn(`[disk-janitor] pressure light failed for ${s.id}:`, getMessage(err));
+      console.warn(`[disk-janitor] pressure light failed for ${s.id}:`, getErrorMessage(err));
     }
     free = await getFreeDiskBytes();
   }
@@ -466,7 +466,7 @@ async function applyDiskPressure(
       } else if (outcome === "blocked-by-push") result.evictBlockedByPush += 1;
       else if (outcome === "blocked-by-dirty") result.evictBlockedByDirty += 1;
     } catch (err) {
-      console.warn(`[disk-janitor] pressure evict failed for ${s.id}:`, getMessage(err));
+      console.warn(`[disk-janitor] pressure evict failed for ${s.id}:`, getErrorMessage(err));
     }
     free = await getFreeDiskBytes();
   }

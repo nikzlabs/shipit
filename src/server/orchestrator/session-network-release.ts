@@ -1,7 +1,8 @@
 import os from "node:os";
-import { getMessage } from "./disk-utils.js";
+import { dockerStatusCode } from "./docker-status-code.js";
 import { withoutPreviewRelay } from "./preview-relay-hooks.js";
 import { serializeStackOp } from "./stack-op-queue.js";
+import { getErrorMessage } from "../shared/utils.js";
 
 interface Bounded {
   abortSignal?: AbortSignal;
@@ -25,10 +26,6 @@ export type SessionNetworkRelease = "removed" | "absent" | "in-use" | "failed";
 // The stack queue has no timeout of its own, so a daemon that never answers would hold every
 // later start of the session.
 const DOCKER_CALL_TIMEOUT_MS = 30_000;
-
-function statusCodeOf(err: unknown): number {
-  return err && typeof err === "object" && "statusCode" in err ? Number(err.statusCode) : 0;
-}
 
 // Docker's default hostname. Only this form may match an id by prefix: a short name could be the
 // start of another container's id.
@@ -89,7 +86,7 @@ async function releaseUnusedNetwork(
         await handle.disconnect({ Container: self, Force: true, ...bounded() });
         detached = true;
       } catch (err) {
-        if (statusCodeOf(err) === 404) return "absent";
+        if (dockerStatusCode(err) === 404) return "absent";
         // A concurrent release can have detached it already; the removal below decides.
         detachError = err;
       }
@@ -99,15 +96,15 @@ async function releaseUnusedNetwork(
       await handle.remove(bounded());
       return "removed";
     } catch (err) {
-      if (statusCodeOf(err) === 404) return "absent";
+      if (dockerStatusCode(err) === 404) return "absent";
       // Nothing else puts the orchestrator back before the next `up`.
       if (detached) await handle.connect({ Container: self, ...bounded() });
       // 403 is Docker's "has active endpoints": a container attached after the listing.
-      if (!detachError && statusCodeOf(err) === 403) return "in-use";
+      if (!detachError && dockerStatusCode(err) === 403) return "in-use";
       throw detachError ?? err;
     }
   } catch (err) {
-    console.warn(`[network] could not release ${network}:`, getMessage(err));
+    console.warn(`[network] could not release ${network}:`, getErrorMessage(err));
     return "failed";
   }
 }

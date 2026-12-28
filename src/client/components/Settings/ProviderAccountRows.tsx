@@ -4,7 +4,7 @@ import { ArrowSquareOutIcon, XIcon } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../../design-tokens.js";
 import type { AgentOption } from "../../agent-types.js";
 import type { AgentId, CredentialRoute, SubscriptionLimits, SubscriptionLimitsMap } from "../../../server/shared/types.js";
-import { getService, loginIntegrationForService, modeReportsQuota, nativeServiceForHarness, subQuotaRefreshable } from "../../../server/shared/catalogue/index.js";
+import { HARNESS_SHORT_NAMES, getService, loginIntegrationForService, modeReportsQuota, nativeServiceForHarness, subQuotaRefreshable } from "../../../server/shared/catalogue/index.js";
 import { Button, buttonVariants } from "../ui/button.js";
 import { cn } from "../../utils/cn.js";
 import { DropdownMenuItem } from "../ui/dropdown-menu.js";
@@ -19,7 +19,6 @@ import {
 import { CredentialRowShell } from "./CredentialRowShell.js";
 import { credentialStatusWord, isUnconnectedAttempt } from "../../utils/credential-state.js";
 import { responseError } from "../../utils/response-error.js";
-import { SUB_AGENT_DISPLAY_NAMES } from "../../utils/subagent-runs.js";
 import { useRowDrag } from "./useRowDrag.js";
 
 /**
@@ -297,7 +296,7 @@ export function AuthCliOutput({
       data-testid={`provider-account-diagnostics-${accountId ?? "pending"}`}
     >
       <summary className="cursor-pointer select-none text-xs text-(--color-text-link) transition-colors hover:text-(--color-accent)">
-        {SUB_AGENT_DISPLAY_NAMES[provider]} CLI output{entries.length > 0 ? ` (${entries.length})` : ""}
+        {HARNESS_SHORT_NAMES[provider]} CLI output{entries.length > 0 ? ` (${entries.length})` : ""}
       </summary>
       {/* `flex-col-reverse` keeps the newest line in view without fighting a user who scrolled up. */}
       <div
@@ -581,7 +580,7 @@ export function ProviderAccountRows({
     <div className="space-y-2" data-testid={`provider-account-rows-${provider}`}>
       {!installed && (
         <NoticeLine
-          notice={{ kind: "error", message: `${SUB_AGENT_DISPLAY_NAMES[provider]} CLI is not installed, so this subscription cannot be connected.` }}
+          notice={{ kind: "error", message: `${HARNESS_SHORT_NAMES[provider]} CLI is not installed, so this subscription cannot be connected.` }}
           testId={`provider-not-installed-${provider}`}
         />
       )}

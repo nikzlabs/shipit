@@ -1,7 +1,6 @@
 import type { AgentId, SubscriptionLimitsMap } from "../../shared/types.js";
 import { limitsModeKey, subscriptionWindowIsCurrent } from "../../shared/types/usage-limits-types.js";
-import { nativeServiceForHarness } from "../../shared/catalogue/index.js";
-import { PROVIDER_LABEL } from "../provider-account-manager.js";
+import { HARNESS_SHORT_NAMES, nativeServiceForHarness } from "../../shared/catalogue/index.js";
 
 // Bound lockouts when the provider gives no reset time.
 export const UNKNOWN_RESET_LOCKOUT_MS = 15 * 60 * 1000;
@@ -96,6 +95,6 @@ export function normalizeAgentUsageLimitError(
   const sessionLimit = sessionWindows.reduce((soonest, w) =>
     Date.parse(w.resetAt) < Date.parse(soonest.resetAt) ? w : soonest);
   const resetText = new Date(sessionLimit.resetAt).toISOString();
-  const label = PROVIDER_LABEL[agentId] ?? agentId;
+  const label = HARNESS_SHORT_NAMES[agentId] ?? agentId;
   return `You've hit ${label}'s 5h usage limit. It resets at ${resetText}.`;
 }

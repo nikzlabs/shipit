@@ -335,7 +335,6 @@ export async function registerRoutes(
     warmSessionForRepo,
     waitForWarmSession: (repoUrl: string) => waitForWarmSession(repoUrl),
     ...(repoPrefetcher ? { shouldSkipClaimFetch: (url: string) => repoPrefetcher.coveredRecently(url) } : {}),
-    createSessionDirFull: createSessionDir,
     claimSessionService,
     scheduleStore,
     scheduleRunner,

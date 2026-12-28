@@ -1,6 +1,5 @@
 import zlib from "node:zlib";
-import { getErrorMessage } from "../shared/utils.js";
-import { isRecord } from "./pnpm-lockfile.js";
+import { getErrorMessage, isRecord } from "../shared/utils.js";
 
 /**
  * Whether a package's published tarball carries an install-time build, read from the bytes the

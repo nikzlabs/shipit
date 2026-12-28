@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { DatabaseManager } from "../shared/database.js";
 import type { SubagentEvent, ToolResultEntry } from "./session-runner.js";
 import type { IssueWriteCard, IssueRefCard, IssueRuleProposalCard, CompactionCard, ChildMergedCard, SelfMergeWatchCard, TimerCard, SessionReportCard, SubAgentConsultCard, AiReviewCard, ActionChecklistCard, RepoSessionProposalCard, SessionMessageProposalCard, PresentInlineCard, BranchAutoResetCard, BranchSyncedCard, SessionRenamedCard, SessionSettingsChangeCard, SettingsProposalCard, ScheduleProposalCard, ScheduleNotesAccessCard, NonTurnFailureCard, SshHostKeyCard, SessionMessageOrigin, PermissionUnanswered } from "../shared/types.js";
+import type { RewindAtGapAction, ShipitFixMeta, SpawnFailureReason } from "../shared/types.js";
 import type { ReleaseStatusSummary } from "../shared/types/release-types.js";
 import type { AgentInterfaceProvenance } from "../shared/agent-interface-sdk/protocol.js";
 import { retireBackgroundSubagentResult } from "./subagent-completion.js";
@@ -12,8 +13,6 @@ import type {
 } from "./subagent-completion.js";
 
 export const REWIND_SNAPSHOT_TTL_MS = 5 * 60 * 1000;
-
-export type RewindSnapshotAction = "chat" | "code" | "both" | "fork";
 
 export interface PersistedBugReport {
   cardId: string;
@@ -70,14 +69,14 @@ export type RewindSnapshotPayload =
 export interface RewindSnapshotInfo {
   id: string;
   sessionId: string;
-  action: RewindSnapshotAction;
+  action: RewindAtGapAction;
   expiresAt: number;
 }
 
 interface RewindSnapshotRow {
   id: string;
   session_id: string;
-  action: RewindSnapshotAction;
+  action: RewindAtGapAction;
   payload_json: string;
   created_at_ms: number;
   expires_at_ms: number;
@@ -163,18 +162,12 @@ export interface PersistedMessage {
     title: string;
     branch?: string;
     spawnedAt: string;
-    shipitFix?: {
-      sourceRef: string;
-      sourceExact: boolean;
-      refSource?: "build-id" | "checkout-head";
-      targetRepo?: string;
-      diagnosis?: string;
-    };
+    shipitFix?: ShipitFixMeta;
   };
   spawnFailed?: {
     id: string;
     title?: string;
-    reason: "quota_per_turn" | "quota_per_parent" | "invalid_request" | "parent_missing" | "error";
+    reason: SpawnFailureReason;
     message: string;
     statusCode: number;
     promptPreview?: string;

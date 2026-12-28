@@ -1,9 +1,9 @@
 import fs from "node:fs";
-import fsp from "node:fs/promises";
 import type { RepoStore } from "./repo-store.js";
 import { ensureBareCache, type RepoGit } from "./repo-git.js";
 import type { GitHubAuthManager } from "./github-auth.js";
 import { getErrorMessage } from "./validation.js";
+import { pathExists } from "./disk-utils.js";
 import { fetchLfsIntoCache } from "./git-lfs-store.js";
 import { gitRemoteCredentialResolver } from "./services/github.js";
 
@@ -46,15 +46,6 @@ function describeOwnershipFailure(cacheDir: string, err: unknown): void {
     + "uniformly owned — not that the privilege is missing. The repair runs on the next fetch "
     + "(shared-tree-ownership.ts); if this line repeats, that repair is failing too.",
   );
-}
-
-async function pathExists(p: string): Promise<boolean> {
-  try {
-    await fsp.access(p);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 // Refresh only bare caches; live session branches must not move under an agent.

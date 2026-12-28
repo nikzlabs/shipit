@@ -4,7 +4,7 @@ import {
   readXaiAuthFile,
 } from "../agents/grok/auth-manager.js";
 import type { LimitsProvider } from "../agents/types.js";
-import { getErrorMessage } from "../../shared/utils.js";
+import { getErrorMessage, isRecord } from "../../shared/utils.js";
 import { retryAfterMs } from "./retry-after.js";
 import type {
   LimitsRefreshResult,
@@ -246,8 +246,4 @@ function readIso(raw: unknown): string | null {
   const parsed = Date.parse(raw);
   if (!Number.isFinite(parsed)) return null;
   return new Date(parsed).toISOString();
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
 }

@@ -1,9 +1,9 @@
 import type { AgentId } from "../shared/types.js";
-import {
-  PROVIDER_LABEL,
-  type AccountSelection,
-  type AccountSelectionFailure,
-  type ProviderRoute,
+import { HARNESS_SHORT_NAMES } from "../shared/catalogue/index.js";
+import type {
+  AccountSelection,
+  AccountSelectionFailure,
+  ProviderRoute,
 } from "./provider-account-manager.js";
 
 export class ProviderRouteUnavailableError extends Error {
@@ -29,7 +29,7 @@ export function describeAccountSelectionFailure(
   /** Service name when the credential belongs to a different vendor than the harness. */
   subject?: string,
 ): string {
-  const label = subject ?? PROVIDER_LABEL[provider] ?? provider;
+  const label = subject ?? HARNESS_SHORT_NAMES[provider] ?? provider;
   switch (failure.reason) {
     case "all_exhausted": {
       const when = formatResetAt(failure.earliestResetAt);

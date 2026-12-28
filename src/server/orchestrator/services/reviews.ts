@@ -9,6 +9,7 @@ import type {
 import { readFileWithinRoot, resolveSessionFilePath } from "../session-file-open.js";
 import { renderedMarkdownText } from "../../shared/markdown-blocks.js";
 import { indexForQuotes, locateQuote } from "../../shared/quote-match.js";
+import { MAX_REVIEW_NOTE_LENGTH } from "../../shared/types.js";
 import { ServiceError } from "./types.js";
 
 interface ReanchoredSplit {
@@ -182,8 +183,6 @@ export function deleteDraftReview(reviewStore: FileReviewStore, reviewId: string
   reviewStore.deleteDraft(reviewId);
 }
 
-export const MAX_NOTE_LENGTH = 4000;
-
 function noteBlock(note: string | undefined): string {
   const trimmed = note?.trim();
   return trimmed ? `${trimmed}\n\n` : "";
@@ -291,8 +290,8 @@ export async function sendReview(
   if (review.comments.length === 0) {
     throw new ServiceError(400, "Cannot send a review with no comments");
   }
-  if (note !== undefined && note.length > MAX_NOTE_LENGTH) {
-    throw new ServiceError(400, `Note must be ${MAX_NOTE_LENGTH} characters or fewer`);
+  if (note !== undefined && note.length > MAX_REVIEW_NOTE_LENGTH) {
+    throw new ServiceError(400, `Note must be ${MAX_REVIEW_NOTE_LENGTH} characters or fewer`);
   }
 
   const content = (await readReviewedFile(workspaceDir, review.filePath, readPresented)) ?? "";

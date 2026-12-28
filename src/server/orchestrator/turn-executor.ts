@@ -67,7 +67,7 @@ import {
   turnInSetup,
   turnTakesMessages,
 } from "./turn-stop-request.js";
-import { deliverWaitingMessages } from "./dispatch-steering.js";
+import { deliverWaitingMessages, syncPermissionMode } from "./dispatch-steering.js";
 import {
   refreshStatusContextInPrompt,
   settleSessionStatusCard,
@@ -2431,11 +2431,7 @@ export async function executeAgentTurn(
 
     if (input.reuseExistingAgent) {
       if (settledDuringSetup() || stoppedDuringSetup()) return;
-      // undefined also matters: it restores the CLI's default permission mode.
-      if (runner && runner.appliedPermissionMode !== input.permissionMode && agent.setPermissionMode) {
-        agent.setPermissionMode(input.permissionMode);
-        runner.appliedPermissionMode = input.permissionMode;
-      }
+      if (runner) syncPermissionMode(runner, agent, input.permissionMode);
       // A turn that enters a resident process has no spawn to name its delivery, so the
       // prompt carries the id: an orchestrator restart can then still bind its settlement.
       const turnIdentity = {

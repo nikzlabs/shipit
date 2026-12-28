@@ -8,7 +8,7 @@ export class DecisionRecordTable<Phase extends string, Row, RecordType> {
   private readonly unresolvedPhases: readonly Phase[];
 
   protected constructor(
-    dbManager: DatabaseManager,
+    dbManager: Pick<DatabaseManager, "db">,
     table: string,
     toRecord: (row: Row) => RecordType,
     unresolvedPhases: readonly Phase[],

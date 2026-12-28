@@ -144,10 +144,6 @@ export class CiGraceTracker {
     return tracker ? tracker.observedAt + NO_CHECKS_GRACE_MS : undefined;
   }
 
-  clearForSession(sessionId: string): void {
-    this.firstObservedNoChecks.delete(sessionId);
-  }
-
   private parsedWorkflowsCannotFire(args: {
     repoKey: string;
     headBranch?: string;

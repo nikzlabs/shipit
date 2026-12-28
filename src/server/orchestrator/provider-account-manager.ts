@@ -18,6 +18,7 @@ import type { CredentialStore } from "./credential-store.js";
 import type { AgentAuthManager } from "./agent-auth-manager.js";
 import {
   allServices,
+  HARNESS_SHORT_NAMES,
   harnessForNativeService,
   modeCredentialFor,
   loginIntegrationForService,
@@ -33,15 +34,6 @@ import { getErrorMessage } from "../shared/utils.js";
 const ACCOUNT_BILLING_MODE = "sub" as const;
 
 export const PROVIDER_ACCOUNTS_SUBDIR = "provider-accounts";
-
-export const PROVIDER_LABEL: Record<AgentId, string> = {
-  claude: "Claude",
-  codex: "Codex",
-  opencode: "OpenCode",
-  opencode2: "OpenCode 2",
-  grok: "Grok Build",
-  antigravity: "Antigravity",
-};
 
 const LEGACY_CREDENTIAL_PATHS: Record<AgentId, readonly LegacyCredentialPath[]> = {
   claude: [{ rel: ".claude", kind: "dir" }, { rel: ".claude.json", kind: "file" }],
@@ -634,7 +626,7 @@ export class ProviderAccountManager {
     if (inFlight && inFlight !== accountId) {
       const label = this.get(serviceId, inFlight)?.label ?? inFlight;
       throw new Error(
-        `${PROVIDER_LABEL[provider]} is already signing in on "${label}". Finish or cancel that sign-in first.`,
+        `${HARNESS_SHORT_NAMES[provider]} is already signing in on "${label}". Finish or cancel that sign-in first.`,
       );
     }
     const credentialDir = this.resolveCredentialRoot(provider, accountId);
@@ -688,7 +680,7 @@ export class ProviderAccountManager {
     this.require(serviceId, accountId);
     const mgr = this.requireAuthManager(serviceId);
     if (typeof mgr.submitCode !== "function") {
-      throw new Error(`${PROVIDER_LABEL[provider]} login has no code-submission step`);
+      throw new Error(`${HARNESS_SHORT_NAMES[provider]} login has no code-submission step`);
     }
     // Codes belong to a specific challenge; a missing flow must also be refused.
     const inFlight = mgr.getActiveAccountId();
@@ -696,8 +688,8 @@ export class ProviderAccountManager {
       const label = inFlight ? this.get(serviceId, inFlight)?.label ?? inFlight : null;
       throw new Error(
         label
-          ? `${PROVIDER_LABEL[provider]} is already signing in on "${label}". Finish or cancel that sign-in first.`
-          : `That ${PROVIDER_LABEL[provider]} sign-in is no longer running. Start it again before pasting the code.`,
+          ? `${HARNESS_SHORT_NAMES[provider]} is already signing in on "${label}". Finish or cancel that sign-in first.`
+          : `That ${HARNESS_SHORT_NAMES[provider]} sign-in is no longer running. Start it again before pasting the code.`,
       );
     }
     mgr.submitCode(code);
@@ -808,7 +800,7 @@ export function providerAccountCredentialRoot(
 }
 
 function generatedAccountLabel(provider: AgentId, existing: readonly CredentialRoute[]): string {
-  const base = PROVIDER_LABEL[provider];
+  const base = HARNESS_SHORT_NAMES[provider];
   const taken = new Set(existing.map((account) => account.label));
   if (!taken.has(base)) return base;
   for (let n = 2; ; n++) {

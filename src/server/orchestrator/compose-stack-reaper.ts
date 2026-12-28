@@ -3,7 +3,8 @@ import type { SessionManager } from "./sessions.js";
 import type { SessionRunnerRegistry } from "./session-runner.js";
 import { holdsActiveReservation } from "./sessions.js";
 import { dockerStatusCode } from "./docker-status-code.js";
-import { getMessage, sleep } from "./disk-utils.js";
+import { sleep } from "./disk-utils.js";
+import { getErrorMessage } from "../shared/utils.js";
 import { serializeStackOp } from "./stack-op-queue.js";
 import { stackLabelFilters } from "./stack-label.js";
 import { PARENT_SESSION_LABEL } from "./docker-proxy-helpers.js";
@@ -53,7 +54,7 @@ export async function downComposeStackByProject(
       const code = dockerStatusCode(err);
       if (code !== 404 && code !== 409) {
         throw new Error(
-          `compose teardown of ${project} could not remove ${ci.Id.slice(0, 12)}: ${getMessage(err)}`,
+          `compose teardown of ${project} could not remove ${ci.Id.slice(0, 12)}: ${getErrorMessage(err)}`,
           { cause: err },
         );
       }
@@ -83,7 +84,7 @@ export async function downComposeStackByProject(
       }
     }
   } catch (err) {
-    console.warn(`[compose-reap] network listing failed for ${project}:`, getMessage(err));
+    console.warn(`[compose-reap] network listing failed for ${project}:`, getErrorMessage(err));
   }
 
   return removed;
@@ -126,7 +127,7 @@ export async function reapSurvivingComposeStacks(
       filters: { label: [PARENT_SESSION_LABEL, COMPOSE_PROJECT_LABEL, ...stackFilters] },
     });
   } catch (err) {
-    console.warn("[compose-reap] listing surviving compose stacks failed:", getMessage(err));
+    console.warn("[compose-reap] listing surviving compose stacks failed:", getErrorMessage(err));
     return 0;
   }
 
@@ -167,7 +168,7 @@ export async function reapSurvivingComposeStacks(
         + ` nothing could route to it)`,
       );
     } catch (err) {
-      console.warn(`[compose-reap] failed to take down the stack for ${sessionId}:`, getMessage(err));
+      console.warn(`[compose-reap] failed to take down the stack for ${sessionId}:`, getErrorMessage(err));
     }
   }
   return reaped;

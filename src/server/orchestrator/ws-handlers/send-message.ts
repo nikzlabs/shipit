@@ -17,7 +17,7 @@ import type { SessionRunnerInterface } from "../session-runner.js";
 import { decideCompactBeforeTurn, runCompactionAhead, runAgentWithMessage } from "./agent-execution.js";
 import { resolveRunner } from "./resolve-runner.js";
 import { isArchived } from "../archived-session.js";
-import { prepareSteer, shouldSteerMessage, userMessageWaits } from "../dispatch-steering.js";
+import { prepareSteer, shouldSteerMessage, syncPermissionMode, userMessageWaits } from "../dispatch-steering.js";
 import { currentTurnPhase, turnInSetup, turnTakesMessages } from "../turn-stop-request.js";
 import { releaseQueuedTurn } from "../queue-drain.js";
 import { turnCommitSettled } from "../turn-admission.js";
@@ -318,13 +318,7 @@ async function decideAndRunSend(
             return;
           }
           // Steering bypasses turn setup; update permission mode before sending.
-          if (
-            runnerForQueue.appliedPermissionMode !== msg.permissionMode &&
-            steerTarget.setPermissionMode
-          ) {
-            steerTarget.setPermissionMode(msg.permissionMode);
-            runnerForQueue.appliedPermissionMode = msg.permissionMode;
-          }
+          syncPermissionMode(runnerForQueue, steerTarget, msg.permissionMode);
           steerTarget.sendUserMessage(steerPrompt);
 
           const historyImages = prepared.images;

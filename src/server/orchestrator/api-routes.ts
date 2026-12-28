@@ -18,7 +18,6 @@ import type { UsageManager } from "./usage.js";
 import type { SessionRunnerRegistry } from "./session-runner.js";
 import type { AgentMergeClaimStore } from "./agent-merge-claims.js";
 import type { SessionContainerManager } from "./session-container.js";
-import type { CreateSessionDir } from "./session-dir-factory.js";
 import type { ChatHistoryManager } from "./chat-history.js";
 import type { AuthManager } from "./agents/claude/auth-manager.js";
 import type { CodexAuthManager } from "./agents/codex/auth-manager.js";
@@ -164,7 +163,6 @@ export interface ApiDeps {
   warmSessionForRepo?: (repoUrl: string) => Promise<void>;
   waitForWarmSession?: (repoUrl: string) => Promise<void> | undefined;
   shouldSkipClaimFetch?: (repoUrl: string) => boolean;
-  createSessionDirFull: CreateSessionDir;
   containerManager?: SessionContainerManager;
   /** Skip the planning#668 own-container API denial (dev/local/test only — see the guard). */
   trustOwnContainerLoopback?: boolean;

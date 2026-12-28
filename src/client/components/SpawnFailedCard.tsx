@@ -2,17 +2,13 @@
 
 import { WarningCircleIcon } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../design-tokens.js";
+import type { SpawnFailureReason } from "../../server/shared/types.js";
 
 export interface SpawnFailedCardProps {
 
   title?: string;
 
-  reason:
-    | "quota_per_turn"
-    | "quota_per_parent"
-    | "invalid_request"
-    | "parent_missing"
-    | "error";
+  reason: SpawnFailureReason;
 
   message: string;
 
@@ -24,7 +20,7 @@ export interface SpawnFailedCardProps {
 }
 
 function headlineForReason(
-  reason: SpawnFailedCardProps["reason"],
+  reason: SpawnFailureReason,
   statusCode: number,
   shipitSource: boolean,
 ): string {

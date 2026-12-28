@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import type Docker from "dockerode";
+import { dockerStatusCode } from "./docker-status-code.js";
 
 // Keep immutable bases outside dep-cache, which sessions mount read-write.
 export const OVERLAY_BASE_SUBDIR = "overlay-base";
@@ -110,7 +111,7 @@ export async function readOverlayVolume(
   try {
     info = await docker.getVolume(spec.volumeName).inspect();
   } catch (err) {
-    if (errStatus(err) === 404) return { state: "absent" };
+    if (dockerStatusCode(err) === 404) return { state: "absent" };
     throw err;
   }
   const observedOpts = info.Options?.o;
@@ -152,7 +153,7 @@ export async function releaseOverlayVolumeHolders(
       await docker.getContainer(holder.Id).remove({ force: true });
       released.push(holder.Id);
     } catch (err) {
-      if (errStatus(err) === 404) continue;
+      if (dockerStatusCode(err) === 404) continue;
       console.warn(
         `${tag} could not remove ${holder.Names?.[0] ?? holder.Id} before recreating its overlay volume:`,
         err instanceof Error ? err.message : String(err),
@@ -259,7 +260,7 @@ export async function volumeExists(docker: Docker, volumeName: string): Promise<
     await docker.getVolume(volumeName).inspect();
     return true;
   } catch (err) {
-    if (errStatus(err) === 404) return false;
+    if (dockerStatusCode(err) === 404) return false;
     throw err;
   }
 }
@@ -272,7 +273,7 @@ export async function removeOverlayVolume(
     await docker.getVolume(volumeName).remove({ force: true });
   } catch (err) {
     // The orphan-volume sweep retries volumes still in use.
-    const code = errStatus(err);
+    const code = dockerStatusCode(err);
     if (code !== 404 && code !== 409) {
       console.warn(
         `[overlay] failed to remove volume ${volumeName}:`,
@@ -287,18 +288,11 @@ async function removeVolumeIfExists(docker: Docker, volumeName: string): Promise
     await docker.getVolume(volumeName).remove({ force: true });
   } catch (err) {
     // Creation verifies the resulting options and retries failed removal.
-    if (errStatus(err) !== 404) {
+    if (dockerStatusCode(err) !== 404) {
       console.warn(
         `[overlay] pre-create removal of ${volumeName} did not complete cleanly:`,
         err instanceof Error ? err.message : String(err),
       );
     }
   }
-}
-
-function errStatus(err: unknown): number {
-  if (err && typeof err === "object" && "statusCode" in err) {
-    return (err as { statusCode: number }).statusCode;
-  }
-  return 0;
 }

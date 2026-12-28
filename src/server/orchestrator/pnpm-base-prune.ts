@@ -2,8 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
-import { getErrorMessage } from "../shared/utils.js";
-import { isRecord, splitLockKey } from "./pnpm-lockfile.js";
+import { getErrorMessage, isRecord } from "../shared/utils.js";
+import { splitLockKey } from "./pnpm-lockfile.js";
 
 /**
  * Remove every package carrying an install-time build from the tree the verified pnpm base is

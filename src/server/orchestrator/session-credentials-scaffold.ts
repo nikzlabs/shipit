@@ -50,10 +50,6 @@ export function perSessionCredentialsDir(credentialsRoot: string, sessionId: str
   return path.join(credentialsRoot, SESSION_CREDENTIALS_SUBDIR, sessionId);
 }
 
-export function perSessionCredentialsRoot(credentialsRoot: string): string {
-  return path.join(credentialsRoot, SESSION_CREDENTIALS_SUBDIR);
-}
-
 // Every orchestrator-side credential writer must hand new files back to the worker.
 export function chownSessionCredentialsTree(credentialsRoot: string, sessionId: string): void {
   const dir = perSessionCredentialsDir(credentialsRoot, sessionId);

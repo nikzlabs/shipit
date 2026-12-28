@@ -2,20 +2,11 @@
 
 import { CheckCircleIcon, GitCommitIcon, WarningIcon } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../design-tokens.js";
-
-export interface SourceStatus {
-  available: boolean;
-  ref?: string;
-  shortRef?: string;
-  exact: boolean;
-  refSource?: "build-id" | "checkout-head";
-  remoteUrl?: string;
-  reason?: string;
-}
+import type { ShipitSourceStatus } from "../../server/orchestrator/services/shipit-source.js";
 
 export interface ShipitSourceStatusCardProps {
 
-  status: SourceStatus | null;
+  status: ShipitSourceStatus | null;
 
   error?: string | null;
 }

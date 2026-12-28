@@ -1,7 +1,8 @@
 import { parse as parseYaml } from "yaml";
 import type { IssueRuleEvent } from "../../shared/types.js";
+import { isRecord } from "../../shared/utils.js";
 import { getErrorMessage } from "../validation.js";
-import { isRecord, MAX_PROPOSAL_CHARS } from "./schedule-proposal-yaml.js";
+import { MAX_PROPOSAL_CHARS } from "./schedule-proposal-yaml.js";
 import { refuse } from "./types.js";
 
 /** What the YAML of `shipit issue rule propose` gives. A field that is absent does not change on `--id`. */

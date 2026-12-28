@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { saveDraftMessage } from "../utils/local-storage.js";
 import type { ChatMessage } from "../components/MessageList.js";
 import type { StreamingActivity } from "../components/StreamingIndicator.js";
-import type { SessionCapabilities, SessionListRow, SessionStatus, TurnUsage, RescuePhase, WsRewindPreview, WsReturnedQueueMessage, AgentId, ContainerFreshness, SessionSecretBlock, IssueRef } from "../../server/shared/types.js";
+import type { SessionCapabilities, SessionListRow, SessionStatus, TurnUsage, RescuePhase, WsRewindPreview, WsReturnedQueueMessage, AgentId, ContainerFreshness, SessionSecretBlock, IssueRef, RewindAtGapAction } from "../../server/shared/types.js";
 import type { AgentGoal } from "../../server/shared/types/agent-types.js";
 import type { ArmedItem } from "../../server/shared/types.js";
 import { latestContextTokens } from "../../server/shared/compaction-threshold.js";
@@ -52,7 +52,7 @@ export interface SessionDetails {
 
 export interface RewindRecovery {
   sessionId: string;
-  action: "chat" | "code" | "both" | "fork";
+  action: RewindAtGapAction;
   expiresAt: number;
 }
 

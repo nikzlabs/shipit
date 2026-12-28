@@ -17,8 +17,8 @@ import { Badge } from "./ui/badge.js";
 import { OverflowMenu } from "./ui/overflow-menu.js";
 import { DropdownMenuItem } from "./ui/dropdown-menu.js";
 import type {
+  ChecksSummary,
   ReleaseStatusSummary,
-  ReleaseChecksSummary,
   ReleaseMechanism,
 } from "../../server/shared/types.js";
 
@@ -31,7 +31,7 @@ export interface ReleaseLifecycleCardProps {
   onCancel?: (version: string) => void;
 }
 
-function GateIndicator({ checks }: { checks?: ReleaseChecksSummary }) {
+function GateIndicator({ checks }: { checks?: ChecksSummary }) {
   if (!checks || checks.state === "none") return null;
   if (checks.state === "success") {
     return (

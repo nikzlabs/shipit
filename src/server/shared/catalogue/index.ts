@@ -24,7 +24,7 @@ export * from "./types.js";
 export * from "./model-identity.js";
 export * from "./model-vision.js";
 export * from "./model-list.js";
-export { HARNESSES } from "./harnesses.js";
+export { HARNESSES, HARNESS_SHORT_NAMES } from "./harnesses.js";
 export { SERVICES, type ServiceId } from "./services.js";
 
 // Catalogue order determines defaults. `SERVICES` is the embedded list; this is the live one (docs/318).

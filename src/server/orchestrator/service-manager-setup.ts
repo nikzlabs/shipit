@@ -12,6 +12,7 @@ import type { SessionImages } from "./session-images.js";
 import { offeredHostedPreviews } from "./hosted-previews.js";
 import { resolveShipitConfig, type ShipitConfig } from "../shared/shipit-config.js";
 import { resolveDepsHashInputs } from "../shared/deps-hash.js";
+import { sameCommands } from "../shared/install-marker.js";
 import { evaluateContentKeyReport, type ContentKeyConfig } from "./install-content-key.js";
 import { appendAgentLog } from "./log-emit.js";
 import { collectAccountAgentEnv } from "./secret-resolver.js";
@@ -1045,10 +1046,6 @@ export function setupServiceManager(
       }
     });
   })();
-}
-
-function sameCommands(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((cmd, i) => cmd === b[i]);
 }
 
 /** Config resolution defaults on read errors; those must not trigger stack removal. */

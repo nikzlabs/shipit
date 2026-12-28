@@ -20,7 +20,8 @@ import { sweepCredentialStaging } from "./credential-staging.js";
 import { bareCacheRoot } from "./session-dir-factory.js";
 import { getCatalogCacheRoot } from "./services/marketplace.js";
 import { reclaimSharedTreesUnder } from "./shared-tree-ownership.js";
-import { getMessage, sleep, defaultRunDocker, reclaimRegenerableSessionDirs } from "./disk-utils.js";
+import { sleep, defaultRunDocker, reclaimRegenerableSessionDirs } from "./disk-utils.js";
+import { getErrorMessage } from "../shared/utils.js";
 import { ensureCheckoutDurable, pathState } from "./checkout-durability.js";
 import { isShipItOwnSession } from "./shipit-own-sessions.js";
 import { autoCommitAllowed } from "./services/auto-commit-gate.js";
@@ -71,7 +72,7 @@ async function attempt(label: string, run: () => void | Promise<void>): Promise<
   try {
     await run();
   } catch (err) {
-    console.warn(`[disk-janitor] ${label} failed:`, getMessage(err));
+    console.warn(`[disk-janitor] ${label} failed:`, getErrorMessage(err));
   }
 }
 
@@ -249,7 +250,7 @@ async function sweepOrphanCredentialDirs(
       removed += 1;
       console.log(`[disk-janitor] removed orphan credentials dir ${full}`);
     } catch (err) {
-      console.warn(`[disk-janitor] failed to remove ${full}:`, getMessage(err));
+      console.warn(`[disk-janitor] failed to remove ${full}:`, getErrorMessage(err));
     }
   }
   return removed;
@@ -284,7 +285,7 @@ async function sweepOrphanSessionLogs(
       removed += 1;
       console.log(`[disk-janitor] removed orphan logs dir ${logsDir}`);
     } catch (err) {
-      console.warn(`[disk-janitor] failed to remove ${logsDir}:`, getMessage(err));
+      console.warn(`[disk-janitor] failed to remove ${logsDir}:`, getErrorMessage(err));
     }
   }
   return removed;
@@ -316,7 +317,7 @@ async function sweepOrphanSessionVolumes(
       ...stackFilterArgs,
     ]);
   } catch (err) {
-    console.warn("[disk-janitor] volume ls failed:", getMessage(err));
+    console.warn("[disk-janitor] volume ls failed:", getErrorMessage(err));
     return 0;
   }
 
@@ -387,7 +388,7 @@ async function sweepOrphanSessionNetworks(
   try {
     dangling = await list("name=shipit-", "dangling=true");
   } catch (err) {
-    console.warn("[disk-janitor] network ls failed:", getMessage(err));
+    console.warn("[disk-janitor] network ls failed:", getErrorMessage(err));
     return 0;
   }
   // An orchestrator container that restarts in place is back on every network it had joined,
@@ -397,7 +398,7 @@ async function sweepOrphanSessionNetworks(
     try {
       held = await list("name=shipit-session-");
     } catch (err) {
-      console.warn("[disk-janitor] network ls of the joined session networks failed:", getMessage(err));
+      console.warn("[disk-janitor] network ls of the joined session networks failed:", getErrorMessage(err));
     }
   }
 
@@ -473,7 +474,7 @@ async function archivedWorkspaceIsDurable(
     );
     return false;
   } catch (err) {
-    console.warn(`[disk-janitor] archived-workspace durability check failed for ${session.id}:`, getMessage(err));
+    console.warn(`[disk-janitor] archived-workspace durability check failed for ${session.id}:`, getErrorMessage(err));
     return false;
   }
 }
@@ -543,7 +544,7 @@ async function sweepDeadNmStores(
       removed += 1;
       console.log(`[disk-janitor] removed dead nm-store ${nmRoot}`);
     } catch (err) {
-      console.warn(`[disk-janitor] failed to remove ${nmRoot}:`, getMessage(err));
+      console.warn(`[disk-janitor] failed to remove ${nmRoot}:`, getErrorMessage(err));
     }
   }
   return removed;
@@ -592,7 +593,7 @@ async function resolveCacheCredential(
     });
     return token ? { origin: "https://github.com", token } : null;
   } catch (err) {
-    console.warn(`[disk-janitor] resolving a credential for ${owner}/${repo} failed:`, getMessage(err));
+    console.warn(`[disk-janitor] resolving a credential for ${owner}/${repo} failed:`, getErrorMessage(err));
     return null;
   }
 }
@@ -633,7 +634,7 @@ async function sweepOrphanMergedBranches(
     } catch (err) {
       console.warn(
         `[disk-janitor] branch query failed for ${parsed.owner}/${parsed.repo}:`,
-        getMessage(err),
+        getErrorMessage(err),
       );
       continue;
     }
@@ -667,7 +668,7 @@ async function sweepOrphanMergedBranches(
       } catch (err) {
         console.warn(
           `[disk-janitor] failed to normalize remote URL for ${cacheDir}:`,
-          getMessage(err),
+          getErrorMessage(err),
         );
         return null;
       }
@@ -699,7 +700,7 @@ async function sweepOrphanMergedBranches(
         await git.deleteBranch(fullName, branch.tip);
         removed += 1;
       } catch (err) {
-        const message = getMessage(err);
+        const message = getErrorMessage(err);
         const shape = /could not read Username|terminal prompts disabled/i.test(message)
           ? " (no credential reached git — this is a ShipIt plumbing fault, please report it)"
           : /\b401\b|\b403\b|Authentication failed|Permission to .* denied/i.test(message)
@@ -824,7 +825,7 @@ export async function pruneSessionVolumes(
   } catch (err) {
     console.warn(
       `[disk-janitor] pruneSessionVolumes(${sessionId}) failed:`,
-      getMessage(err),
+      getErrorMessage(err),
     );
   }
 }

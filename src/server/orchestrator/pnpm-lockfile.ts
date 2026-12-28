@@ -1,5 +1,5 @@
 import { parse as parseYaml } from "yaml";
-import { getErrorMessage } from "../shared/utils.js";
+import { getErrorMessage, isRecord } from "../shared/utils.js";
 
 /**
  * The shape of `pnpm-lock.yaml` the verified-base builder needs (docs/276 section 5).
@@ -88,10 +88,6 @@ export function splitLockKey(key: string): { name: string; version: string } | n
   const version = withoutPeers.slice(at + 1);
   if (!name || !version) return null;
   return { name, version };
-}
-
-export function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
 /**

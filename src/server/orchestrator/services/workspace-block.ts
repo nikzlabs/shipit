@@ -2,7 +2,8 @@ import { join } from "node:path";
 import type { GitManager } from "../../shared/git.js";
 import type { SessionInfo, WorkspaceBlockKind } from "../../shared/types.js";
 import { inspectCheckoutBlock, pathState } from "../checkout-durability.js";
-import { getMessage, sleep } from "../disk-utils.js";
+import { sleep } from "../disk-utils.js";
+import { getErrorMessage } from "../../shared/utils.js";
 import { autoCommitAllowed } from "./auto-commit-gate.js";
 
 export interface WorkspaceBlockDeps {
@@ -177,7 +178,7 @@ export async function sweepWorkspaceBlocksAtStartup(
       result.failed += 1;
       console.warn(
         `[${SWEEP_TAG}] workspace sweep: inspection failed for ${session.id}:`,
-        getMessage(err),
+        getErrorMessage(err),
       );
     }
   }

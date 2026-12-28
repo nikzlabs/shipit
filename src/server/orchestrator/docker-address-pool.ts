@@ -1,4 +1,4 @@
-import { getMessage } from "./disk-utils.js";
+import { getErrorMessage } from "../shared/utils.js";
 
 interface AddressPool {
   Base?: string;
@@ -41,7 +41,7 @@ export async function warnIfAddressPoolIsSmall(docker: AddressPoolDocker): Promi
     const info = await docker.info() as { DefaultAddressPools?: AddressPool[] | null };
     networks = addressPoolNetworks(info.DefaultAddressPools);
   } catch (err) {
-    console.warn("[server] could not read Docker's default address pools:", getMessage(err));
+    console.warn("[server] could not read Docker's default address pools:", getErrorMessage(err));
     return;
   }
   if (networks === null || networks > BUILT_IN_POOL_NETWORKS) return;

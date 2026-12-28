@@ -357,14 +357,12 @@ per-agent credential isolation and sub-agent provisioning both iterate it),
 `HARNESS_CREDENTIAL_VARS` (`shared/spawn-routing.ts:28` — env keys to scrub
 for scoped-home spawns; a miss silently bills the wrong route),
 `<X>_TOOL_NAMES` (`shared/agent-tool-names.ts`), `AUTH_ERROR`
-(`services/agent-auth-gate.ts:5`), `AGENT_LIMIT_LABELS`
-(`ws-handlers/agent-rate-limits.ts:13`), `PROVIDER_LABEL` ×2
-(`provider-account-manager.ts:48`, `provider-route-preflight.ts:34`),
+(`services/agent-auth-gate.ts:5`), `HARNESS_SHORT_NAMES`
+(`shared/catalogue/harnesses.ts`),
 `LEGACY_CREDENTIAL_PATHS` / `LEGACY_CREDENTIAL_MARKERS`
 (`provider-account-manager.ts:59,84`), `REVIEWER_DEFAULT_EFFORT`
 (`reviewer-model.ts:93` — must be a level the harness actually offers;
-guard-tested), client
-`SUB_AGENT_DISPLAY_NAMES` (`client/utils/subagent-runs.ts`).
+guard-tested).
 
 Also compiler-forced: the `switch` in `buildLocalAgentFactory`
 (`orchestrator/app-di.ts:702` — exhaustive `never` default).
