@@ -132,6 +132,7 @@ describe("shipit plugin refresh", () => {
     const res = await run(["plugin", "refresh", "-h"], { [REFRESH]: MOVED });
     expect(res.exitCode).toBe(0);
     expect(res.stdout).toContain("Usage: shipit plugin refresh");
+    expect(res.stdout).toContain("--json");
     expect(res.calls).toHaveLength(0);
   });
 
@@ -683,12 +684,5 @@ describe("shipit plugin refresh — the last install's output", () => {
       },
     });
     expect(JSON.parse(res.stdout).rows[0].install).toBeUndefined();
-  });
-
-  it("tells the reader the flag exists", async () => {
-    const { run } = makeRunner();
-    const res = await run(["plugin", "refresh", "-h"]);
-    expect(res.stdout).toContain("--json");
-    expect(res.stdout).toContain("PRINTED");
   });
 });

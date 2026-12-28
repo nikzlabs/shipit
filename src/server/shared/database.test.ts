@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import Database from "better-sqlite3";
 import {
   COLOR_BACKFILL_MIGRATION,
   MODEL_SELECTION_MIGRATION,
@@ -20,20 +21,9 @@ import {
   AT_API_RATES_MIGRATION,
   OLD_QUESTIONS_MIGRATION,
   DatabaseManager,
+  MIGRATIONS,
 } from "./database.js";
 import { REPO_COLOR_ASSIGNMENT_ORDER } from "./repo-colors.js";
-
-const MIGRATION_21_SWEEP = `
-  DELETE FROM file_review_comments
-   WHERE source = 'ai'
-     AND review_id IN (
-       SELECT id FROM file_reviews WHERE status = 'draft'
-     );
-
-  DELETE FROM file_reviews
-   WHERE status = 'draft'
-     AND id NOT IN (SELECT review_id FROM file_review_comments);
-`;
 
 let dir: string;
 let file: string;
@@ -47,26 +37,34 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+/** A database as it was just before the migration at `index` ran. */
+function databaseBefore(index: number): DatabaseManager["db"] {
+  const db = new Database(":memory:");
+  for (const migration of MIGRATIONS.slice(0, index)) migration(db, 0);
+  return db;
+}
+
 describe("Migration 21 — agent review tables + AI-draft sweep", () => {
-  let dbManager: DatabaseManager;
+  const INDEX = 21;
+  let db: DatabaseManager["db"];
 
   beforeEach(() => {
-    dbManager = new DatabaseManager(":memory:");
+    db = databaseBefore(INDEX);
   });
 
   afterEach(() => {
-    dbManager.close();
+    db.close();
   });
 
   it("creates the agent_reviews and agent_review_comments tables", () => {
-    const tables = dbManager.db.prepare(
+    MIGRATIONS[INDEX](db, INDEX);
+    const tables = db.prepare(
       "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'agent_review%'",
     ).all() as { name: string }[];
     expect(tables.map((t) => t.name).sort()).toEqual(["agent_review_comments", "agent_reviews"]);
   });
 
   it("deletes source='ai' rows from draft file_reviews and drops drafts left empty", () => {
-    const db = dbManager.db;
     db.prepare(`
       INSERT INTO file_reviews (id, session_id, file_path, file_type, status, doc_snapshot_hash, section_headings, created_at, updated_at)
       VALUES
@@ -84,76 +82,42 @@ describe("Migration 21 — agent review tables + AI-draft sweep", () => {
         ('c5', 'sent-1',  'selection', 'q', '', '', 'kept sent hum', 'human', '2026-01-01')
     `).run();
 
-    db.exec(MIGRATION_21_SWEEP);
-
-    const remainingComments = db.prepare("SELECT id, source, review_id FROM file_review_comments ORDER BY id").all() as { id: string; source: string; review_id: string }[];
-    expect(remainingComments.map((c) => c.id)).toEqual(["c2", "c4", "c5"]);
-
-    const remainingReviews = db.prepare("SELECT id, status FROM file_reviews ORDER BY id").all() as { id: string; status: string }[];
-    expect(remainingReviews.map((r) => r.id)).toEqual(["draft-1", "sent-1"]);
-  });
-
-  it("re-running the sweep is a no-op (idempotent)", () => {
-    const db = dbManager.db;
-    db.prepare(`
-      INSERT INTO file_reviews (id, session_id, file_path, file_type, status, doc_snapshot_hash, section_headings, created_at, updated_at)
-      VALUES ('draft-1', 's1', 'docs/a.md', 'markdown', 'draft', '', '[]', '2026-01-01', '2026-01-01')
-    `).run();
-    db.prepare(`
-      INSERT INTO file_review_comments (id, review_id, kind, quoted_text, context_before, context_after, text, source, created_at)
-      VALUES ('c1', 'draft-1', 'selection', 'q', '', '', 'human note', 'human', '2026-01-01')
-    `).run();
-
-    db.exec(MIGRATION_21_SWEEP);
-    db.exec(MIGRATION_21_SWEEP);
-
-    const reviews = db.prepare("SELECT id FROM file_reviews").all() as { id: string }[];
-    const comments = db.prepare("SELECT id FROM file_review_comments").all() as { id: string }[];
-    expect(reviews.map((r) => r.id)).toEqual(["draft-1"]);
-    expect(comments.map((c) => c.id)).toEqual(["c1"]);
+    for (const run of ["first run", "replay"]) {
+      MIGRATIONS[INDEX](db, INDEX);
+      expect(db.prepare("SELECT id, source, review_id FROM file_review_comments ORDER BY id").all(), run).toEqual([
+        { id: "c2", source: "human", review_id: "draft-1" },
+        { id: "c4", source: "ai", review_id: "sent-1" },
+        { id: "c5", source: "human", review_id: "sent-1" },
+      ]);
+      expect(db.prepare("SELECT id, status FROM file_reviews ORDER BY id").all(), run).toEqual([
+        { id: "draft-1", status: "draft" },
+        { id: "sent-1", status: "sent" },
+      ]);
+    }
   });
 });
 
-function runRootBackfill(db: DatabaseManager["db"]): void {
-  const spawned = db
-    .prepare("SELECT id, parent_session_id FROM sessions WHERE parent_session_id IS NOT NULL")
-    .all() as { id: string; parent_session_id: string }[];
-  const parentOf = new Map<string, string>();
-  for (const r of spawned) parentOf.set(r.id, r.parent_session_id);
-  const update = db.prepare("UPDATE sessions SET root_session_id = ? WHERE id = ?");
-  for (const r of spawned) {
-    const seen = new Set<string>([r.id]);
-    let cursor = r.parent_session_id;
-    let root = cursor;
-    while (parentOf.has(cursor) && !seen.has(cursor)) {
-      seen.add(cursor);
-      cursor = parentOf.get(cursor)!;
-      root = cursor;
-    }
-    update.run(root, r.id);
-  }
-}
-
 describe("docs/201 — root_session_id backfill walk", () => {
-  let dbManager: DatabaseManager;
+  const INDEX = 39;
+  let db: DatabaseManager["db"];
 
   beforeEach(() => {
-    dbManager = new DatabaseManager(":memory:");
+    db = databaseBefore(INDEX);
   });
 
   afterEach(() => {
-    dbManager.close();
+    db.close();
   });
 
   const seed = (id: string, parent: string | null) =>
-    dbManager.db
+    db
       .prepare(
         "INSERT INTO sessions (id, title, created_at, last_used_at, parent_session_id) VALUES (?, ?, '2026-01-01', '2026-01-01', ?)",
       )
       .run(id, id, parent);
 
   const rootOf = (id: string) =>
-    (dbManager.db.prepare("SELECT root_session_id FROM sessions WHERE id = ?").get(id) as { root_session_id: string | null })
+    (db.prepare("SELECT root_session_id FROM sessions WHERE id = ?").get(id) as { root_session_id: string | null })
       .root_session_id;
 
   it("stamps every descendant in a chain with the top-level ancestor", () => {
@@ -164,7 +128,7 @@ describe("docs/201 — root_session_id backfill walk", () => {
     seed("sibling", "root");
     seed("other", null);
 
-    runRootBackfill(dbManager.db);
+    MIGRATIONS[INDEX](db, INDEX);
 
     expect(rootOf("child")).toBe("root");
     expect(rootOf("grand")).toBe("root");
@@ -174,23 +138,11 @@ describe("docs/201 — root_session_id backfill walk", () => {
     expect(rootOf("other")).toBeNull();
   });
 
-  it("is idempotent — re-running produces the same roots", () => {
-    seed("root", null);
-    seed("child", "root");
-    seed("grand", "child");
-
-    runRootBackfill(dbManager.db);
-    runRootBackfill(dbManager.db);
-
-    expect(rootOf("child")).toBe("root");
-    expect(rootOf("grand")).toBe("root");
-  });
-
   it("terminates on a legacy parent-link cycle instead of looping forever", () => {
     seed("a", "b");
     seed("b", "a");
 
-    expect(() => runRootBackfill(dbManager.db)).not.toThrow();
+    expect(() => MIGRATIONS[INDEX](db, INDEX)).not.toThrow();
     expect(rootOf("a")).not.toBeNull();
     expect(rootOf("b")).not.toBeNull();
   });

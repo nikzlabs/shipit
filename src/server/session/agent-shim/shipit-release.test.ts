@@ -46,7 +46,7 @@ describe("shipit release plan", () => {
 });
 
 describe("shipit release prepare", () => {
-  it("maps --pick / --from / --release-branch to the prepare payload", async () => {
+  it("maps --pick / --release-branch / --notes to the prepare payload", async () => {
     const { run } = makeRunner();
     const out = await run(
       ["release", "prepare", "patch", "--pick", "abc123", "--pick", "def456", "--release-branch", "stable", "--notes", "hotfix"],

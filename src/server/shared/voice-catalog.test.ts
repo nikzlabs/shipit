@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import {
-  VOICE_PROVIDERS,
   getVoiceProvider,
   sttProviders,
   ttsProviders,
@@ -46,10 +45,7 @@ describe("capability selectors", () => {
 describe("keyRequiringProviders", () => {
   it("returns every provider that needs a server-side key", () => {
     const ids = keyRequiringProviders().map((p) => p.id);
-    expect(ids).toEqual(VOICE_PROVIDERS.filter((p) => p.requiresKey).map((p) => p.id));
-    expect(ids).toContain("openai");
-    expect(ids).toContain("elevenlabs");
-    expect(ids).toContain("deepgram");
+    expect(ids).toEqual(["openai", "elevenlabs", "deepgram"]);
   });
 });
 

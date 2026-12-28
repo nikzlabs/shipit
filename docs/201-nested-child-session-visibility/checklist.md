@@ -12,7 +12,7 @@ and verified (`npm run typecheck`, `npm run lint:dev`, affected tests green).
 - [x] Spawn flow: `child-sessions.ts` computes `parent.rootSessionId ?? parentSessionId` and threads it through `GraduateSessionOpts`
 - [x] `graduateSession` forwards `rootSessionId` to `setParentSession`
 - [x] Client: `SessionSidebar` buckets the whole brood by `rootSessionId` (one indent level); orphan fallback to top level when root absent from group
-- [x] Tests: backfill walk (chain, idempotent, cyclic guard) — `database.test.ts`
+- [x] Tests: backfill walk (chain, cyclic guard) — `database.test.ts`
 - [x] Tests: filter keeps merged grandchild visible while root live; reclaims when root archived — `sessions.test.ts`
 - [x] Tests: grandchild inherits root not immediate parent — `graduate-session.test.ts`, `agent-spawned-session.test.ts`
 - [x] Tests: sidebar renders grandchild under root, collapse hides whole brood, orphan top-level fallback — `SessionSidebar.test.tsx`

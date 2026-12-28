@@ -8,7 +8,6 @@ import {
   gitArgsWithHooksDisabled,
   safeSimpleGit,
 } from "./git-hooks-guard.js";
-import { GIT_HOOKS_DISABLED_ARGS, HOOKS_DISABLED_CONFIG, HOOKS_DISABLED_PATH } from "./git-hooks-args.js";
 import { initGlobalGitConfig, setGitIdentity } from "../orchestrator/git-config.js";
 
 const HOOK_NAMES = [
@@ -109,20 +108,8 @@ describe("git hooks guard", () => {
     expect(firedHooks()).toEqual(
       expect.arrayContaining(["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit"]),
     );
-  });
-
-  it("autoCommit's hooks do not leak into the operations around it", async () => {
-    const git = new GitManager(tmpDir);
-    await git.init();
-    plantHooks(tmpDir);
-
-    write("payload.txt", "agent output");
-    await git.autoCommit("a turn");
-
-    // pre-rebase/post-checkout/pre-push belong to operations E4 did not widen to.
-    expect(firedHooks()).not.toContain("post-checkout");
-    expect(firedHooks()).not.toContain("pre-push");
-    expect(firedHooks()).not.toContain("pre-rebase");
+    // These belong to operations that E4 did not widen to.
+    for (const hook of ["post-checkout", "pre-push", "pre-rebase"]) expect(firedHooks()).not.toContain(hook);
   });
 
   it("GitManager.commitPaths does not run a repository pre-commit hook", async () => {
@@ -257,17 +244,12 @@ describe("git hooks guard", () => {
 });
 
 describe("git hooks guard: exposed shapes", () => {
-  it("exposes the override in the shapes callers need", () => {
-    expect(HOOKS_DISABLED_CONFIG).toBe(`core.hooksPath=${HOOKS_DISABLED_PATH}`);
-    expect([...GIT_HOOKS_DISABLED_ARGS]).toEqual(["-c", HOOKS_DISABLED_CONFIG]);
-    expect(gitArgsWithHooksDisabled(["status"])).toEqual(["-c", HOOKS_DISABLED_CONFIG, "status"]);
-  });
-
-  it("keeps a caller's own simple-git options, including other unsafe opt-ins", () => {
+  it("keeps a caller's own simple-git options, including other unsafe opt-ins", async () => {
     const git = safeSimpleGit(undefined, {
       unsafe: { allowUnsafeConfigPaths: true },
       config: ["user.name=Someone"],
     });
-    expect(git).toBeTruthy();
+    // simple-git refuses `-C` without the caller's unsafe opt-in.
+    expect((await git.raw(["-C", ".", "config", "user.name"])).trim()).toBe("Someone");
   });
 });

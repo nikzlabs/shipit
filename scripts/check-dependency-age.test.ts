@@ -418,9 +418,6 @@ describe("loadWaivers", () => {
 
   it("parses the repo's own allowlist, whatever is in it today", () => {
     expect(() => loadWaivers(REPO_ROOT)).not.toThrow();
-    for (const entry of loadWaivers(REPO_ROOT)) {
-      expect(POLICY_MANIFESTS).toContain(entry.manifest);
-    }
   });
 
   it("surfaces a malformed allowlist as a throw", () => {

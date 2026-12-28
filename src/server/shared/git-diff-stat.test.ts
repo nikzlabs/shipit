@@ -37,18 +37,13 @@ describe("GitManager diff stats (--numstat exactness)", () => {
     await git.autoCommit("big change");
 
     const perFile = await git.diffSummary("base...HEAD");
+    expect(perFile).toHaveLength(2);
     const big = perFile.find((f) => f.file === "big.json");
     const small = perFile.find((f) => f.file === "small.txt");
     expect(big).toMatchObject({ insertions: bigLines, deletions: 0, binary: false });
     expect(small).toMatchObject({ insertions: 3, deletions: 0, binary: false });
 
-    const summed = perFile.reduce(
-      (acc, f) => ({ ins: acc.ins + f.insertions, del: acc.del + f.deletions }),
-      { ins: 0, del: 0 },
-    );
-    const totals = await git.diffStatVsBranch("base");
-    expect(totals).toEqual({ insertions: summed.ins, deletions: summed.del });
-    expect(totals.insertions).toBe(bigLines + 3);
+    expect(await git.diffStatVsBranch("base")).toEqual({ insertions: bigLines + 3, deletions: 0 });
 
     const twoDot = await git.diffStatTwoDot("base");
     expect(twoDot).toEqual({ insertions: bigLines + 3, deletions: 0, files: 2 });

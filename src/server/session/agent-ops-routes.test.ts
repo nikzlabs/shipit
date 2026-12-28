@@ -253,18 +253,21 @@ describe("agent-ops routes", () => {
     client.setResponse("POST", "/pr/9/ready", { ok: true, status: 200, body: { number: 9 } });
     const res = await app.inject({ method: "POST", url: "/agent-ops/pr/9/ready" });
     expect(res.statusCode).toBe(200);
+    expect(client.calls[0]).toMatchObject({ method: "POST", path: "/pr/9/ready" });
   });
 
   it("POST /agent-ops/pr/:number/close forwards", async () => {
     client.setResponse("POST", "/pr/9/close", { ok: true, status: 200, body: { url: "u" } });
     const res = await app.inject({ method: "POST", url: "/agent-ops/pr/9/close" });
     expect(res.statusCode).toBe(200);
+    expect(client.calls[0]).toMatchObject({ method: "POST", path: "/pr/9/close" });
   });
 
   it("POST /agent-ops/pr/:number/reopen forwards", async () => {
     client.setResponse("POST", "/pr/9/reopen", { ok: true, status: 200, body: { url: "u" } });
     const res = await app.inject({ method: "POST", url: "/agent-ops/pr/9/reopen" });
     expect(res.statusCode).toBe(200);
+    expect(client.calls[0]).toMatchObject({ method: "POST", path: "/pr/9/reopen" });
   });
 
   it("orchestrator error status flows back to the shim", async () => {

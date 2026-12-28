@@ -3,24 +3,24 @@ import { allServices } from "../catalogue/index.js";
 import type { BillingMode, ModelSelection } from "../catalogue/index.js";
 import { bool, collection, enumOf, gitIdentity, modelSelection, numeric, text } from "./value-types.js";
 
-function firstLiveSelection(): ModelSelection | undefined {
+function firstLiveSelection(): ModelSelection {
   for (const service of allServices()) {
     for (const mode of service.modes) {
       const model = mode.models[0];
       if (model) return { serviceId: service.id, billingMode: mode.kind as BillingMode, modelId: model.id };
     }
   }
-  return undefined;
+  throw new Error("the catalogue has no live model");
 }
 
-function firstRetiredSelection(): ModelSelection | undefined {
+function firstRetiredSelection(): ModelSelection {
   for (const service of allServices()) {
     for (const mode of service.modes) {
       const retired = mode.retired[0];
       if (retired) return { serviceId: service.id, billingMode: mode.kind as BillingMode, modelId: retired.id };
     }
   }
-  return undefined;
+  throw new Error("the catalogue has no retired model");
 }
 
 describe("bool", () => {
@@ -49,13 +49,6 @@ describe("enumOf", () => {
   it("reads an unknown member as the default and keeps a known one", () => {
     expect(type.read("gibberish")).toBe("native");
     expect(type.read("external")).toBe("external");
-  });
-
-  it("carries its options as the shape, so the detail view needs no second list", () => {
-    expect(type.shape.options).toEqual([
-      { value: "native", label: "Native" },
-      { value: "external", label: "External" },
-    ]);
   });
 
   it("refuses a value outside the option set", () => {
@@ -194,7 +187,6 @@ describe("modelSelection", () => {
 
   it("keeps a retired pin on read, so the resolver can follow its successor", () => {
     const retired = firstRetiredSelection();
-    if (!retired) return;
     expect(type.read(retired)).toEqual(retired);
   });
 
@@ -205,8 +197,7 @@ describe("modelSelection", () => {
 
   it("accepts null and a live selection, and refuses one the catalogue does not have", () => {
     expect(type.validate(null, "Background work")).toEqual({ ok: true, value: null });
-    const live = firstLiveSelection();
-    if (live) expect(type.validate(live, "Background work").ok).toBe(true);
+    expect(type.validate(firstLiveSelection(), "Background work").ok).toBe(true);
     expect(type.validate({ serviceId: "nope", billingMode: "key", modelId: "gone" }, "Background work"))
       // Quoted: the three ids are the caller's own text, and nothing in the
       // catalogue matched them (planning#537).

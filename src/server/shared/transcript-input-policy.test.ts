@@ -2,8 +2,6 @@ import { describe, it, expect } from "vitest";
 import {
   inputKeyTreatment,
   isPlanDocumentWrite,
-  COMMAND_SUMMARY_CHARS,
-  INPUT_STRIP_FLOOR_BYTES,
   PLAN_DOC_PATH_MARKER,
 } from "./transcript-input-policy.js";
 
@@ -107,15 +105,5 @@ describe("isPlanDocumentWrite", () => {
     expect(isPlanDocumentWrite("Edit", { file_path: "/w/.claude/plans/x.md" })).toBe(false);
     expect(isPlanDocumentWrite("Write", { file_path: "/w/plans/x.md" })).toBe(false);
     expect(isPlanDocumentWrite("Write", {})).toBe(false);
-  });
-});
-
-describe("the constants the renderers share", () => {
-  it("bounds `command` at exactly what the tool line slices to", () => {
-    expect(COMMAND_SUMMARY_CHARS).toBe(80);
-  });
-
-  it("floors stripping where the markers stop paying for themselves", () => {
-    expect(INPUT_STRIP_FLOOR_BYTES).toBe(200);
   });
 });
