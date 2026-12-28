@@ -72,6 +72,7 @@ fi
 
 # Persist the opt-in, but resolve the current IP at each start.
 touch "$SHIPIT_ENV_FILE"
+chmod 600 "$SHIPIT_ENV_FILE"
 if grep -q '^SHIPIT_TAILNET_BIND=' "$SHIPIT_ENV_FILE" 2>/dev/null; then
   tmp="$(mktemp "${SHIPIT_ENV_FILE}.XXXXXX")"
   grep -v '^SHIPIT_TAILNET_BIND=' "$SHIPIT_ENV_FILE" > "$tmp" || true

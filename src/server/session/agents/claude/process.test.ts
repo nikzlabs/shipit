@@ -333,6 +333,25 @@ describe("ClaudeProcess", () => {
       expect(authRequiredCount).toBe(2);
     });
 
+    it.each([
+      "API Error: 401 Invalid authentication credentials",
+      "authentication_error",
+      "authentication_failed",
+      "Invalid API key",
+      "invalid x-api-key",
+    ])("raises auth_required when a resident process writes %s to stderr", (text) => {
+      const mockProc = createMockChildProcess();
+      mockChildSpawn.mockReturnValue(mockProc as any);
+
+      const claude = new StreamingClaudeProcess();
+      let authRequiredCount = 0;
+      claude.on("auth_required", () => { authRequiredCount += 1; });
+
+      claude.run({ prompt: "first" });
+      mockProc.simulateStderr(`${text}\n`);
+      expect(authRequiredCount).toBe(1);
+    });
+
     it("still forwards a normal assistant message and a clean result", () => {
       const mockProc = createMockChildProcess();
       mockChildSpawn.mockReturnValue(mockProc as any);

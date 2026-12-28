@@ -11,6 +11,9 @@ const LIB_SH = fileURLToPath(
 const SETUP_SH = fileURLToPath(
   new URL("../../../../deployment/local/setup.sh", import.meta.url),
 );
+const TAILSCALE_SH = fileURLToPath(
+  new URL("../../../../deployment/local/tailscale.sh", import.meta.url),
+);
 const COMPOSE_YML = fileURLToPath(
   new URL("../../../../docker/local/prod/compose.yml", import.meta.url),
 );
@@ -408,6 +411,52 @@ describe("deployment/local/lib.sh — loopback only without the local block (doc
     expect(calls[3]).toBe(
       `compose -f ${path.join(home, "docker/local/prod/compose.yml")} -f ${overlay} up -d --no-build --force-recreate shipit | bind=0.0.0.0`,
     );
+  });
+});
+
+describe("deployment/local/tailscale.sh — recording the opt-in", () => {
+  let root: string;
+  let home: string;
+  let envFile: string;
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-tailscale-"));
+    home = path.join(root, "home");
+    fs.mkdirSync(home);
+    envFile = path.join(home, ".shipit.env");
+    writeExecutable(path.join(root, "bin", "tailscale"), tsScript("100.83.12.47"));
+    writeExecutable(path.join(root, "bin", "docker"), "#!/bin/sh\nexit 0\n");
+  });
+
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it.each([
+    ["creates the file", null, ["SHIPIT_TAILNET_BIND=1"]],
+    ["appends to the file", "OTHER=kept\n", ["OTHER=kept", "SHIPIT_TAILNET_BIND=1"]],
+    ["replaces an opt-out", "SHIPIT_TAILNET_BIND=0\nOTHER=kept\n", ["OTHER=kept", "SHIPIT_TAILNET_BIND=1"]],
+  ])("%s, readable by its owner only", (_name, before, after) => {
+    if (before !== null) {
+      fs.writeFileSync(envFile, before);
+      fs.chmodSync(envFile, 0o644);
+    }
+    const out = spawnSync("bash", ["-c", 'umask 022; exec bash "$0"', TAILSCALE_SH], {
+      env: {
+        ...process.env,
+        PATH: `${path.join(root, "bin")}:${process.env.PATH ?? ""}`,
+        HOME: home,
+        SHIPIT_HOME: home,
+        SHIPIT_ENV_FILE: "",
+        TAILNET_COMPOSE_FILE: "",
+        SHIPIT_TAILSCALE_BIN: "",
+      },
+      encoding: "utf8",
+    });
+    expect(out.stderr).toBe("");
+    expect(out.status).toBe(0);
+    expect(fs.readFileSync(envFile, "utf8").trim().split("\n").sort()).toEqual(after);
+    expect(fs.statSync(envFile).mode & 0o777).toBe(0o600);
   });
 });
 
