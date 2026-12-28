@@ -6,11 +6,11 @@
 <title>Coordinators, separate chats and decisions (interactive mock)</title>
 <style>
 .dark{color-scheme:dark;--bg1:#030712;--bg2:#111827;--bg3:#1f2937;--hover:rgba(255,255,255,.05);--active:rgba(255,255,255,.1);
- --t1:#f3f4f6;--t2:#9ca3af;--t3:#8b93a1;--link:#60a5fa;--b1:#212c3b;--b2:#374151;--accent:#3b82f6;--accent-btn:#2563eb;--accent-subtle:rgba(59,130,246,.15);
+ --t1:#f3f4f6;--t2:#9ca3af;--t3:#9ca5b3;--field:#6b7280;--link:#60a5fa;--b1:#212c3b;--b2:#374151;--accent:#3b82f6;--accent-btn:#2563eb;--accent-subtle:rgba(59,130,246,.15);
  --success:#22c55e;--attention:#f59e0b;--attention-text:#f59e0b;--attention-subtle:rgba(245,158,11,.15)}
 .light{color-scheme:light;--bg1:#fff;--bg2:#f9fafb;--bg3:#f3f4f6;--hover:rgba(0,0,0,.04);--active:rgba(0,0,0,.08);
- --t1:#111827;--t2:#4b5563;--t3:#6b7280;--link:#2563eb;--b1:#dfe1e6;--b2:#d1d5db;--accent:#2563eb;--accent-btn:#2563eb;--accent-subtle:rgba(37,99,235,.1);
- --success:#16a34a;--attention:#d97706;--attention-text:#b45309;--attention-subtle:rgba(217,119,6,.12)}
+ --t1:#111827;--t2:#4b5563;--t3:#596273;--field:#7b8290;--link:#2563eb;--b1:#dfe1e6;--b2:#d1d5db;--accent:#2563eb;--accent-btn:#2563eb;--accent-subtle:rgba(37,99,235,.1);
+ --success:#16a34a;--attention:#d97706;--attention-text:#92400e;--attention-subtle:rgba(217,119,6,.12)}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%}
 body{font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg1);color:var(--t1);overflow:hidden}
@@ -18,7 +18,7 @@ button,textarea{font:inherit;color:inherit;background:none;border:0}
 button{cursor:pointer}
 :focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 svg{width:16px;height:16px;fill:currentColor;flex:none;display:block}
-.app{display:grid;grid-template-columns:260px minmax(0,1fr) minmax(320px,400px);height:100dvh}
+.app{display:grid;grid-template-columns:260px minmax(0,1fr) minmax(300px,360px);height:100dvh}
 .tabs{display:none}
 
 .side{background:var(--bg2);border-right:1px solid var(--b1);display:flex;flex-direction:column;min-height:0}
@@ -27,19 +27,26 @@ svg{width:16px;height:16px;fill:currentColor;flex:none;display:block}
 .crow{display:flex;align-items:center;margin:0 4px;border-radius:6px}
 .crow:hover,.row:hover{background:var(--hover)}
 .crow.on,.row.on{background:var(--active)}
-.fold{padding:7px 3px;color:var(--t3)}
+.fold{display:grid;place-items:center;width:24px;height:30px;flex:none;color:var(--t3)}
 .fold svg{width:12px;height:12px;transition:transform .1s}
 .fold[aria-expanded=false] svg{transform:rotate(-90deg)}
 .cname{flex:1;min-width:0;display:flex;align-items:center;gap:7px;padding:5px 8px 5px 2px;font-size:13px;font-weight:600;text-align:left}
 .cname svg{color:var(--t2)}
 .trunc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row{display:block;width:calc(100% - 8px);margin:0 4px;padding:5px 8px;border-radius:6px;text-align:left;font-size:12px}
-.row .meta{display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--t3);margin-top:1px}
+.row .meta{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--t3);margin-top:1px}
+.on .meta{color:var(--t2)}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--b2);flex:none}
 .dot.run{background:var(--success);animation:pulse 1.6s ease-in-out infinite}
 .dot.wait{background:var(--attention)}
 @keyframes pulse{50%{opacity:.4}}
 .needs{color:var(--attention-text)}
+.alld{display:flex;align-items:center;gap:8px;width:calc(100% - 8px);margin:0 4px 2px;padding:7px 8px;border-radius:6px;font-size:13px;font-weight:600;text-align:left}
+#alld{flex:none;padding-top:8px}
+.alld:hover{background:var(--hover)}
+.alld svg{color:var(--t2)}
+.alld .count{margin-left:auto}
+.cname .count{margin-left:auto;height:18px;min-width:18px;font-size:11px}
 .group{display:flex;align-items:center;gap:6px;padding:10px 12px 4px;font-size:11px;color:var(--t3);border-top:1px solid var(--b1);margin-top:8px}
 .group svg{width:14px;height:14px}
 .foot{display:flex;align-items:center;gap:4px;border-top:1px solid var(--b1);padding:6px 10px;font-size:11px;color:var(--t3)}
@@ -51,6 +58,13 @@ svg{width:16px;height:16px;fill:currentColor;flex:none;display:block}
 .head{height:44px;flex:none;display:flex;align-items:center;gap:8px;padding:0 16px;border-bottom:1px solid var(--b1);min-width:0}
 .head h1,.head h2{font-size:14px;font-weight:600}
 .head .sub{font-size:12px;color:var(--t3);flex-shrink:9999}
+.head h1:focus{outline:none}
+.ptabs{display:flex;gap:4px;height:44px;flex:none;padding:0 10px;border-bottom:1px solid var(--b1)}
+.ptabs button{padding:0 10px;font-size:13px;color:var(--t2);border-bottom:2px solid transparent;margin-bottom:-1px}
+.ptabs button[aria-selected=true]{color:var(--t1);font-weight:600;border-color:var(--accent)}
+.pv{display:none;flex:1;padding:24px;color:var(--t2);font-size:13px}
+[data-right=pv] .pv{display:block}
+[data-right=pv] .dlist{display:none}
 .scroll{flex:1;overflow-y:auto;padding:20px 16px}
 .col{max-width:680px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
 .msg{overflow-wrap:anywhere;white-space:pre-line}
@@ -62,7 +76,7 @@ svg{width:16px;height:16px;fill:currentColor;flex:none;display:block}
 .lnk:hover{text-decoration:underline}
 .working{display:flex;align-items:center;gap:8px;color:var(--t2);font-size:12.5px}
 .comp{flex:none;padding:10px 16px 14px}
-.box{max-width:680px;margin:0 auto;display:flex;align-items:flex-end;gap:8px;background:var(--bg3);border:1px solid var(--b2);border-radius:10px;padding:8px}
+.box{max-width:680px;margin:0 auto;display:flex;align-items:flex-end;gap:8px;background:var(--bg3);border:1px solid var(--field);border-radius:10px;padding:8px}
 .box:focus-within,.ans textarea:focus{border-color:var(--accent);outline:none}
 .box textarea{flex:1;resize:none;height:24px;max-height:120px;outline:none;padding:1px 4px}
 .box textarea::placeholder,.ans textarea::placeholder{color:var(--t3);opacity:1}
@@ -72,10 +86,15 @@ button:disabled{opacity:.45;cursor:default}
 .dec{border-left:1px solid var(--b1);background:var(--bg2);display:flex;flex-direction:column;min-width:0;min-height:0}
 .count{min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--attention-subtle);color:var(--attention-text);font-size:12px;font-weight:600;display:inline-grid;place-items:center}
 .count:empty{display:none}
-.dlist{flex:1;overflow-y:auto;padding:4px 0 24px}
+.dlist{overflow-wrap:anywhere;flex:1;overflow-y:auto;padding:4px 0 24px}
 .d{border-bottom:1px solid var(--b1)}
 .d.flash>.q{background:var(--accent-subtle)}
-.q{display:block;width:100%;text-align:left;padding:12px 16px}
+.q{display:grid;grid-template-columns:1fr 14px;gap:0 10px;width:100%;text-align:left;padding:12px 16px}
+.q svg{width:14px;height:14px;margin-top:3px;color:var(--t3);transform:rotate(-90deg)}
+.q[aria-expanded=true] svg{transform:none}
+.q>div{min-width:0}
+.talk{font-size:12.5px;color:var(--t2);margin-bottom:10px}
+fieldset{border:0;min-width:0}
 .q:hover{background:var(--hover)}
 .q b{display:block;font-weight:600;line-height:1.4}
 .q span{font-size:12px;color:var(--t3)}
@@ -88,11 +107,14 @@ button:disabled{opacity:.45;cursor:default}
 .opt strong{font-weight:500;display:block}
 .opt small{font-size:12px;color:var(--t2);display:block}
 .ans{margin-top:10px}
-.ans textarea{display:block;width:100%;min-height:36px;height:36px;resize:vertical;background:var(--bg1);border:1px solid var(--b2);border-radius:8px;padding:7px 10px;font-size:13px}
+.ans textarea{display:block;width:100%;min-height:36px;field-sizing:content;max-height:180px;resize:none;background:var(--bg1);border:1px solid var(--field);border-radius:8px;padding:7px 10px;font-size:13px}
 .act{display:flex;align-items:center;gap:12px;margin-top:10px}
 .send{background:var(--accent-btn);color:#fff;border-radius:7px;padding:6px 16px;font-size:13px;font-weight:500}
-.act .lnk{font-size:12.5px;font-weight:400}
-.sent{padding:12px 16px;font-size:13px;color:var(--t2);display:flex;gap:10px;flex-wrap:wrap}
+.ans textarea.off{color:var(--t3)}
+.act .lnk{font-size:12.5px;padding:6px 0}
+.send,.act span{flex:none;white-space:nowrap}
+.act span{font-size:12.5px;color:var(--t2);margin-right:-8px}
+.sent{align-items:center;padding:8px 16px;font-size:13px;color:var(--t2);display:flex;gap:10px;flex-wrap:wrap}
 .empty{padding:40px 24px;text-align:center;color:var(--t2);font-size:13px}
 
 @media (max-width:980px){
@@ -101,6 +123,10 @@ button:disabled{opacity:.45;cursor:default}
  .tabs button{flex:1;display:flex;gap:7px;align-items:center;justify-content:center;padding:10px 6px;font-size:13px;color:var(--t2);border-bottom:2px solid transparent}
  .tabs button[aria-selected=true]{color:var(--t1);border-color:var(--accent)}
  .side,.dec{border:0}
+ .ptabs,.alld{display:none}
+ .dlist{display:block!important}.pv{display:none!important}
+ .head{height:auto;padding:8px 16px;flex-wrap:wrap;gap:0 8px}.head h1{max-width:100%}.head .sub{flex-shrink:1;max-width:100%}
+ .fold{width:40px;height:40px}.row,.cname{padding-top:9px;padding-bottom:9px}.act .lnk,.sent .lnk{padding:11px 0}
  .side,.chat,.dec{display:none}
  [data-pane=side] .side,[data-pane=chat] .chat,[data-pane=dec] .dec{display:flex}
 }
@@ -108,18 +134,18 @@ button:disabled{opacity:.45;cursor:default}
 </style>
 </head>
 <body>
-<div class="app" data-pane="chat">
- <div class="tabs" role="tablist">
+<div class="app" data-pane="chat" data-right="dec">
+ <div class="tabs" role="tablist" aria-label="Views">
   <button role="tab" data-p="side">Sessions</button><button role="tab" data-p="chat">Chat</button><button role="tab" data-p="dec">Decisions <span class="count"></span></button>
  </div>
- <aside class="side"><nav aria-label="Sessions"></nav>
+ <aside class="side"><div id="alld"></div><nav aria-label="Sessions"></nav>
   <div class="foot"><span>Mockup, fake data</span><button id="theme" aria-label="Switch between light and dark" title="Light or dark"><svg viewBox="0 0 256 256" aria-hidden="true"><path d="M120,40V32a8,8,0,0,1,16,0v8a8,8,0,0,1-16,0Zm72,88a64,64,0,1,1-64-64A64.07,64.07,0,0,1,192,128Zm-16,0a48,48,0,1,0-48,48A48.05,48.05,0,0,0,176,128ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-8-8A8,8,0,0,0,50.34,61.66Zm0,116.68-8,8a8,8,0,0,0,11.32,11.32l8-8a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l8-8a8,8,0,0,0-11.32-11.32l-8,8A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l8,8a8,8,0,0,0,11.32-11.32ZM40,120H32a8,8,0,0,0,0,16h8a8,8,0,0,0,0-16Zm88,88a8,8,0,0,0-8,8v8a8,8,0,0,0,16,0v-8A8,8,0,0,0,128,208Zm96-88h-8a8,8,0,0,0,0,16h8a8,8,0,0,0,0-16Z"/></svg></button><button id="reset" aria-label="Start over" title="Start over"><svg viewBox="0 0 256 256" aria-hidden="true"><path d="M224,128a96,96,0,0,1-94.71,96H128A95.38,95.38,0,0,1,62.1,197.8a8,8,0,0,1,11-11.63A80,80,0,1,0,71.43,71.39a3.07,3.07,0,0,1-.26.25L44.59,96H72a8,8,0,0,1,0,16H24a8,8,0,0,1-8-8V56a8,8,0,0,1,16,0V85.8L60.25,60A96,96,0,0,1,224,128Z"/></svg></button></div></aside>
- <main class="chat"><div class="head"><h1 class="trunc"></h1><span class="sub trunc"></span></div><div class="scroll" id="scroll"><div class="col" aria-live="polite"></div></div>
+ <main class="chat"><div class="head"><h1 class="trunc" tabindex="-1"></h1><span class="sub trunc"></span></div><div class="scroll" id="scroll"><div class="col" aria-live="polite"></div></div>
   <form class="comp"><div class="box"><textarea rows="1" aria-label="Message"></textarea><button aria-label="Send message" disabled><svg viewBox="0 0 256 256" aria-hidden="true"><path d="M205.66,117.66a8,8,0,0,1-11.32,0L136,59.31V216a8,8,0,0,1-16,0V59.31L61.66,117.66a8,8,0,0,1-11.32-11.32l72-72a8,8,0,0,1,11.32,0l72,72A8,8,0,0,1,205.66,117.66Z"/></svg></button></div></form></main>
- <section class="dec" aria-label="Decisions"><div class="head"><h2>Decisions</h2><span class="count"></span></div><div class="dlist"></div></section>
+ <section class="dec" aria-label="Decisions"><div class="ptabs" role="tablist" aria-label="Side pane"><button role="tab" data-r="dec">Decisions</button><button role="tab" data-r="pv">Preview</button></div><div class="dlist" tabindex="-1"></div><div class="pv">The preview of the open chat shows here. The count at the top left stays in view.</div></section>
 </div>
 <script>
-const IC={"caret":"M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z","tree":"M160,112h48a16,16,0,0,0,16-16V48a16,16,0,0,0-16-16H160a16,16,0,0,0-16,16V64H128a24,24,0,0,0-24,24v32H72v-8A16,16,0,0,0,56,96H24A16,16,0,0,0,8,112v32a16,16,0,0,0,16,16H56a16,16,0,0,0,16-16v-8h32v32a24,24,0,0,0,24,24h16v16a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V160a16,16,0,0,0-16-16H160a16,16,0,0,0-16,16v16H128a8,8,0,0,1-8-8V88a8,8,0,0,1,8-8h16V96A16,16,0,0,0,160,112ZM56,144H24V112H56v32Zm104,16h48v48H160Zm0-112h48V96H160Z","folder":"M216,72H131.31L104,44.69A15.86,15.86,0,0,0,92.69,40H40A16,16,0,0,0,24,56V200.62A15.4,15.4,0,0,0,39.38,216H216.89A15.13,15.13,0,0,0,232,200.89V88A16,16,0,0,0,216,72ZM40,56H92.69l16,16H40ZM216,200H40V88H216Z"};
+const IC={"caret":"M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z","tree":"M160,112h48a16,16,0,0,0,16-16V48a16,16,0,0,0-16-16H160a16,16,0,0,0-16,16V64H128a24,24,0,0,0-24,24v32H72v-8A16,16,0,0,0,56,96H24A16,16,0,0,0,8,112v32a16,16,0,0,0,16,16H56a16,16,0,0,0,16-16v-8h32v32a24,24,0,0,0,24,24h16v16a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V160a16,16,0,0,0-16-16H160a16,16,0,0,0-16,16v16H128a8,8,0,0,1-8-8V88a8,8,0,0,1,8-8h16V96A16,16,0,0,0,160,112ZM56,144H24V112H56v32Zm104,16h48v48H160Zm0-112h48V96H160Z","folder":"M216,72H131.31L104,44.69A15.86,15.86,0,0,0,92.69,40H40A16,16,0,0,0,24,56V200.62A15.4,15.4,0,0,0,39.38,216H216.89A15.13,15.13,0,0,0,232,200.89V88A16,16,0,0,0,216,72ZM40,56H92.69l16,16H40ZM216,200H40V88H216Z","list":"M224,128a8,8,0,0,1-8,8H128a8,8,0,0,1,0-16h88A8,8,0,0,1,224,128ZM128,72h88a8,8,0,0,0,0-16H128a8,8,0,0,0,0,16Zm88,112H128a8,8,0,0,0,0,16h88a8,8,0,0,0,0-16ZM82.34,42.34,56,68.69,45.66,58.34A8,8,0,0,0,34.34,69.66l16,16a8,8,0,0,0,11.32,0l32-32A8,8,0,0,0,82.34,42.34Zm0,64L56,132.69,45.66,122.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Zm0,64L56,196.69,45.66,186.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Z"};
 const svg=k=>'<svg viewBox="0 0 256 256" aria-hidden="true"><path d="'+IC[k]+'"/></svg>';
 const $=s=>document.querySelector(s), el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
 const seed=()=>({
@@ -144,93 +170,113 @@ const seed=()=>({
   readme:{title:'Rewrite the README',sub:'notes-cli',time:'1d',msgs:[['agent','The README now starts with the install command.']]}
  },
  dec:[
-  {id:'guest',from:'checkout',q:'Can people pay without an account?',ctx:'Today everyone must sign in before paying. 4 in 10 people who reach that step leave. The new page can start with the sign-in or with the address.',
+  {id:'guest',from:'checkout',hit:/\b(yes|no|guests?|accounts?|sign.?in)\b/i,q:'Can people pay without an account?',ctx:'Today everyone must sign in before paying. 4 in 10 people who reach that step leave. The new page can start with the sign-in or with the address.',
    o:[['Yes, and offer an account after paying','Fewer people leave. Orders without an account can\'t collect points.',1],['No, keep the sign-in first','Every order has an account. The step where people leave stays.']],
    done:'I\'m building the page that way now. You can try it in the preview in this chat.',ask:'Guests would get a link by email to see their order. They can turn it into an account later, and the order moves with them.'},
-  {id:'expire',from:'shop',worker:'points',then:'The expiry rule is built and tested. Loyalty points are finished.',q:'When do loyalty points expire?',ctx:'Points are ready except for this rule. It is printed in the terms, so changing it later means telling customers.',
+  {id:'expire',from:'shop',hit:/\b(months?|years?|never)\b/i,worker:'points',then:'The expiry rule is built and tested. Loyalty points are finished.',q:'When do loyalty points expire?',ctx:'Points are ready except for this rule. It is printed in the terms, so changing it later means telling customers. About 1 in 5 customers go more than a year between orders.',
    o:[['After 12 months without an order','Active customers never lose points. The usual rule in shops like yours.',1],['Never','Simplest to explain. Unused points add up as money you owe.'],['At the end of the next year','One date for everyone, and support gets busy every December.']],
-   done:'Loyalty points can be finished with that.',ask:'About 1 in 5 customers go more than a year between orders, so the 12-month rule would reach them. They could get an email a month before.'},
-  {id:'release',from:'shop',worker:'push',then:'Good, I\'ll prepare the release for that once the iOS tests pass.',q:'Should the mobile app wait for the new checkout?',ctx:'Push notifications are nearly ready to release. The app opens the shop\'s checkout page, so people would see the old page until the new one is live.',
+   done:'Loyalty points can be finished with that.',ask:'The 12-month rule would reach the 1 in 5 who order less than once a year. They could get an email a month before.'},
+  {id:'release',from:'shop',hit:/\b(first|both|together|wait|release)\b/i,worker:'push',then:'Good, I\'ll prepare the release for that once the iOS tests pass.',q:'Should the mobile app wait for the new checkout?',ctx:'Push notifications are nearly ready to release. The app opens the shop\'s checkout page, so people would see the old page until the new one is live.',
    o:[['Release the app first','Order updates reach people about a week earlier.',1],['Release both together','One announcement. A delay in the checkout delays the app too.']],
    done:'I\'ll plan the releases that way.',ask:'The app needs no change when the checkout goes live. It only opens the page.'},
-  {id:'keep',from:'lab',worker:'backup',then:'The rotation is set up and runs tonight.',q:'How long should backups be kept?',ctx:'One backup is 40 GB. The disk has room for about 60 of them.',
+  {id:'keep',from:'lab',hit:/\b(\d+|days?|months?|daily)\b/i,worker:'backup',then:'The rotation is set up and runs tonight.',q:'How long should backups be kept?',ctx:'One backup is 40 GB. The disk has room for about 60 of them. People usually notice a missing file within two weeks.',
    o:[['30 daily, then one a month for a year','42 backups. You can go back a year, less precisely.',1],['60 daily','Any day of the last two months, nothing older.']],
-   done:'The rotation is set and starts tonight.',ask:'Deleted files are the common case, and people usually notice within two weeks.'}
+   done:'The rotation is set and starts tonight.',ask:'Monthly copies are for the rare late discovery, like a photo folder nobody opened since summer.'}
  ]});
 let S=seed();
 const later=(f,ms)=>S.timers.push(setTimeout(f,ms));
-const pane=p=>{$('.app').dataset.pane=p;document.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p===p))};
+const app=$('.app'),wide=()=>matchMedia('(min-width:981px)').matches;
+const sel=(q,k,v)=>document.querySelectorAll(q).forEach(b=>{const on=b.dataset[k]===v;b.setAttribute('aria-selected',on);b.tabIndex=on?0:-1});
+const pane=p=>{app.dataset.pane=p;sel('.tabs button','p',p)};
+const right=r=>{app.dataset.right=r;sel('.ptabs button','r',r)};
 const openDec=()=>S.dec.filter(d=>!d.sent);
-const go=id=>{S.open=id;pane('chat');side();chat();comp();if(S.dec.some(d=>d.sent)){S.dec=S.dec.filter(d=>!d.sent);decs()}};
-function showDecision(id){S.shown=id;pane('dec');decs();const e=document.getElementById('d-'+id);if(!e)return;e.scrollIntoView({block:'nearest'});e.classList.add('flash');e.querySelector('.q').focus({preventScroll:true});setTimeout(()=>e.classList.remove('flash'),1200)}
-function side(){
- const n=$('nav');n.replaceChildren();
- const waits=id=>openDec().some(d=>d.from===id),held=id=>openDec().some(d=>d.worker===id);
- const row=(id,depth)=>{const c=S.chats[id],b=el('button','row'+(S.open===id?' on':''));b.style.paddingLeft=(8+depth*16)+'px';if(S.open===id)b.setAttribute('aria-current','true');
-  b.append(el('div','trunc',c.title));const m=el('div','meta');m.append(el('span','dot'+(c.busy||c.run?' run':waits(id)||held(id)?' wait':'')));
-  if(waits(id))m.append(el('span','needs','Needs a decision'));else if(held(id)&&!c.run&&!c.busy)m.append(el('span','needs','Waiting'));m.append(el('span','trunc',c.sub));if(!waits(id))m.append(el('span','',c.busy?'now':c.time));b.append(m);b.onclick=()=>go(id);n.append(b);
+const chatSeen=id=>S.open===id&&(wide()||app.dataset.pane==='chat');
+// A redraw replaces the focused button; put focus back on its successor.
+const keep=f=>{const k=document.activeElement?.dataset?.k;f();if(k)document.querySelector('[data-k="'+k+'"]')?.focus({preventScroll:true})};
+const badge=n=>{const c=el('span','count',n||'');if(n)c.setAttribute('aria-label',n+(n===1?' decision waits':' decisions wait'));return c};
+function go(id,focus){S.open=id;S.dec=S.dec.filter(d=>!d.sent);pane('chat');side();chat();comp();decs();if(focus)$('.chat h1').focus()}
+function showDecision(id){S.dec=S.dec.filter(x=>!x.sent);S.shown=id;pane('dec');right('dec');decs();const e=document.getElementById('d-'+id);if(!e)return;e.scrollIntoView({block:'nearest'});e.classList.add('flash');e.querySelector('.q').focus({preventScroll:true});setTimeout(()=>e.classList.remove('flash'),1200)}
+const side=()=>keep(()=>{
+ const n=$('nav'),top=n.scrollTop;n.replaceChildren();
+ const own=id=>openDec().filter(d=>d.from===id).length,held=id=>openDec().find(d=>d.worker===id);
+ const all=el('button','alld');all.dataset.k='all';all.innerHTML=svg('list');all.append('Decisions',badge(openDec().length));
+ all.onclick=()=>{right('dec');pane('dec');$('.dlist .q')?.focus()};$('#alld').replaceChildren(all);
+ const row=(id,depth)=>{const c=S.chats[id],b=el('button','row'+(S.open===id?' on':''));b.dataset.k='c-'+id;b.style.paddingLeft=(8+depth*16)+'px';if(S.open===id)b.setAttribute('aria-current','true');
+  b.append(el('div','trunc',c.title));const m=el('div','meta'),w=held(id),busy=c.busy||c.run;m.append(el('span','dot'+(own(id)?' wait':busy?' run':'')));
+  if(own(id))m.append(el('span','needs','Needs a decision'));else if(busy)m.append(el('span','','Working'));else if(w)m.append(el('span','trunc','Waiting for '+S.chats[w.from].title));else m.append(el('span','',c.time));
+  m.append(el('span','trunc',c.sub));b.append(m);b.onclick=()=>go(id);n.append(b);
   for(const k in S.chats)if(S.chats[k].under===id)row(k,depth+1)};
  for(const id in S.chats){const c=S.chats[id];if(!c.coord)continue;
-  const r=el('div','crow'+(S.open===id?' on':'')),f=el('button','fold');f.innerHTML=svg('caret');f.setAttribute('aria-expanded',!S.folded[id]);f.setAttribute('aria-label',(S.folded[id]?'Show':'Hide')+' the sessions under '+c.title);f.onclick=()=>{S.folded[id]=!S.folded[id];side()};
-  const b=el('button','cname');b.innerHTML=svg('tree');b.append(el('span','trunc',c.title));if(S.open===id)b.setAttribute('aria-current','true');
-  if(c.busy||waits(id)){const d=el('span','dot '+(c.busy?'run':'wait'));d.title=c.busy?'Working':'Needs a decision';b.append(d)}
+  const r=el('div','crow'+(S.open===id?' on':'')),f=el('button','fold');f.dataset.k='f-'+id;f.innerHTML=svg('caret');f.setAttribute('aria-expanded',!S.folded[id]);f.setAttribute('aria-label','Sessions under '+c.title);f.onclick=()=>{S.folded[id]=!S.folded[id];side()};
+  const b=el('button','cname');b.dataset.k='c-'+id;b.title='Coordinator';b.innerHTML=svg('tree');b.append(el('span','trunc',c.title));if(S.open===id)b.setAttribute('aria-current','true');
+  if(c.busy)b.append(el('span','dot run'));
+  const under=S.folded[id]?openDec().filter(d=>S.chats[d.from].in===id).length:0;b.append(badge(own(id)+under));
   b.onclick=()=>go(id);r.append(f,b);n.append(r);
   if(!S.folded[id])for(const k in S.chats)if(S.chats[k].in===id&&!S.chats[k].under)row(k,1);n.append(el('div','coord'))}
- const g=el('div','group');g.innerHTML=svg('folder');g.append('notes-cli');g.title='A session with no coordinator';n.append(g);row('readme',0);
-}
-function chat(keep){
- const s=$('#scroll'),top=s.scrollTop;
- const c=S.chats[S.open];$('.chat h1').textContent=c.title;$('.chat .sub').textContent=c.sub;
+ const g=el('div','group');g.innerHTML=svg('folder');g.append('No coordinator');n.append(g);row('readme',0);n.scrollTop=top;
+});
+function chat(still){
+ const s=$('#scroll'),top=s.scrollTop,c=S.chats[S.open];$('.chat h1').textContent=c.title;$('.chat .sub').textContent=(c.coord?'Coordinator for ':c.in?'Under '+S.chats[c.in].title+', ':'')+c.sub;
  const col=$('.col');col.replaceChildren();
  for(const [who,text,next] of c.msgs){const m=el('div','msg '+who);
-  const q=who==='user'&&text.startsWith('§');if(q){const [h,...r]=text.slice(1).split('\n');m.append(el('small','',h),r.join('\n'))}else m.append(text);
+  if(who==='user'&&text.startsWith('§')){const [head,...r]=text.slice(1).split('\n');m.append(el('small','',head),r.join('\n'))}else m.append(text);
   if(next){const p=el('p'),d=S.dec.find(x=>x.id===next&&!x.sent);if(d){p.append('Next one waiting for you: ');const l=el('button','lnk',d.q);l.onclick=()=>showDecision(next);p.append(l);m.append(p)}}
   col.append(m)}
  if(c.busy){const w=el('div','working');w.append(el('span','dot run'),'Working');col.append(w)}
- s.scrollTop=keep?top:s.scrollHeight;
+ s.scrollTop=still?top:s.scrollHeight;
 }
 function comp(){const t=$('.box textarea');t.placeholder='Message '+S.chats[S.open].title;t.value=S.chats[S.open].draft||'';$('.box button').disabled=!t.value.trim()}
-function decs(){
- const L=$('.dlist'),n=openDec().length;document.querySelectorAll('.count').forEach(c=>c.textContent=n||'');L.replaceChildren();
+const decs=()=>keep(()=>{
+ const L=$('.dlist'),n=openDec().length;$('.tabs .count').textContent=n||'';L.replaceChildren();
  if(!S.dec.length){L.append(el('div','empty','Nothing waits for you.'));return}
+ const link=(d,k)=>{const l=el('button','lnk',S.chats[d.from].title);l.type='button';l.dataset.k=k+d.id;l.setAttribute('aria-label','Open the chat '+S.chats[d.from].title);l.onclick=()=>go(d.from,true);return l};
  for(const d of S.dec){const f=S.chats[d.from];
-  if(d.sent){const s=el('div','sent');s.append('Sent to '+f.title+'.');const l=el('button','lnk','Open chat');l.onclick=()=>go(d.from);s.append(l);L.append(s);continue}
-  const w=el('div','d');w.id='d-'+d.id;const on=S.shown===d.id,q=el('button','q');q.setAttribute('aria-expanded',on);q.append(el('b','',d.q));
-  const co=f.in?S.chats[f.in].title+' / ':'';q.append(el('span','',co+f.title+(d.talk?' · you asked about this':'')));q.onclick=()=>{S.dec=S.dec.filter(x=>!x.sent);S.shown=on?null:d.id;decs();document.querySelector('#d-'+d.id+' .q').focus()};w.append(q);
+  if(d.sent){const s=el('div','sent'),t=el('span','');t.append('Sent to ',link(d,'s-'));s.setAttribute('role','status');s.append(t);L.append(s);continue}
+  const w=el('div','d');w.id='d-'+d.id;const on=S.shown===d.id,q=el('button','q'),qt=el('div');q.dataset.k='q-'+d.id;q.setAttribute('aria-expanded',on);const qb=el('b','',d.q);qb.id='t-'+d.id;qt.append(qb);
+  qt.append(el('span','',(f.in?S.chats[f.in].title+' / ':'')+f.title));q.append(qt);q.insertAdjacentHTML('beforeend',svg('caret'));
+  q.onclick=()=>{S.dec=S.dec.filter(x=>!x.sent);S.shown=on?null:d.id;decs();if(!on)document.getElementById('d-'+d.id).scrollIntoView({block:'nearest'})};w.append(q);
   if(on){const b=el('form','body');b.append(el('p','ctx',d.ctx));
-   d.o.forEach((o,i)=>{const l=el('label','opt'),r=el('input');r.type='radio';r.name='o';r.value=i;r.checked=d.pick===i;const t=el('span');const s=el('strong','',o[0]);t.append(s,el('small','',(o[2]?'Recommended. ':'')+o[1]));l.append(r,t);r.onchange=()=>{d.pick=i;d.draft=b.querySelector('textarea').value='';up()};b.append(l)});
-   const a=el('div','ans'),ta=el('textarea');ta.placeholder='Or type an answer or a question';ta.setAttribute('aria-label','Type an answer or a question');ta.value=d.draft||'';a.append(ta);
-   const act=el('div','act'),s=el('button','send','Send'),o=el('button','lnk','Open chat');o.type='button';o.onclick=()=>go(d.from);act.append(s,o);b.append(a,act);
-   const up=()=>s.disabled=d.pick==null&&!ta.value.trim();up();ta.oninput=()=>{d.draft=ta.value;if(ta.value.trim()){d.pick=null;b.querySelectorAll('input').forEach(r=>r.checked=false)}up()};
+   if(d.talk){const p=el('p','talk','You asked about this. The reply is in ');p.append(link(d,'r-'));b.append(p)}
+   const fs=el('fieldset');fs.setAttribute('aria-labelledby','t-'+d.id);const a=el('div','ans'),ta=el('textarea');
+   d.o.forEach((o,i)=>{const l=el('label','opt'),r=el('input');r.type='radio';r.name='o';r.value=i;r.checked=d.pick===i;const t=el('span');t.append(el('strong','',o[0]),el('small','',(o[2]?'Recommended. ':'')+o[1]));l.append(r,t);r.onchange=()=>{d.pick=i;up()};fs.append(l)});
+   ta.rows=1;ta.placeholder='Or type an answer or a question';ta.setAttribute('aria-label','Or type an answer or a question');ta.value=d.draft||'';a.append(ta);
+   const act=el('div','act'),s=el('button','send','Send');s.setAttribute('aria-label','Send to '+f.title);act.append(s,el('span','','to'),link(d,'o-'));b.append(fs,a,act);
+   // Picking an option keeps typed text but does not send it; typing again takes over.
+   const up=()=>{s.disabled=d.pick==null&&!ta.value.trim();ta.classList.toggle('off',d.pick!=null)};up();
+   const typed=()=>{d.draft=ta.value;if(ta.value.trim()){d.pick=null;b.querySelectorAll('input').forEach(r=>r.checked=false)}up()};
+   ta.oninput=typed;
    ta.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();b.requestSubmit()}};
-   b.onsubmit=e=>{e.preventDefault();if(!s.disabled)answer(d,ta.value.trim())};w.append(b)}
+   b.onsubmit=e=>{e.preventDefault();if(!s.disabled)answer(d,d.pick==null?ta.value.trim():'')};w.append(b)}
   L.append(w)}
-}
+});
 function reply(id,text,next){const c=S.chats[id];c.busy=true;side();if(S.open===id)chat();later(()=>{c.busy=false;c.msgs.push(['agent',text,next]);side();if(S.open===id)chat()},1100)}
-const isQuestion=t=>/\?\s*$|^(why|what|how|who|when|which|can you|could you|tell me|explain|please)\b/i.test(t);
+const undecided=t=>/\b(deciding|decide|undecided|more time|not sure|unsure|maybe|think about|don't know)\b/i.test(t);
+const isQuestion=t=>/\?\s*$|^(please )?(why|what|how|who|when|which|explain|tell me|can you|could you)\b/i.test(t);
 function answer(d,typed){
- S.dec=S.dec.filter(x=>!x.sent);
- const asks=isQuestion(typed),picked=d.pick!=null?d.o[d.pick][0]:'';
- S.chats[d.from].msgs.push(['user','§'+d.q+'\n'+(picked||typed)]);
- d.draft='';
- if(asks){d.talk=true;S.chats[d.from].topic=d.id;decs();reply(d.from,d.ask);return}
- settle(d,picked||typed);
+ S.dec=S.dec.filter(x=>!x.sent);const f=S.chats[d.from];
+ f.msgs.push(['user','§'+d.q+'\n'+(typed||d.o[d.pick][0])]);d.draft='';
+ if(typed&&(isQuestion(typed)||undecided(typed))){d.talk=true;f.topic=d.id;decs();reply(d.from,isQuestion(typed)?d.ask:'No hurry. It stays in your decisions.');(chatSeen(d.from)?$('#d-'+d.id+' .q'):$('#d-'+d.id+' .talk .lnk')).focus();return}
+ const at=S.dec.indexOf(d);settle(d,typed||d.o[d.pick][0]);const q=document.querySelectorAll('.dlist .q');($('.sent .lnk')||q[Math.min(at,q.length-1)]||$('.dlist')).focus();
 }
 function settle(d,said){
- d.sent=true;S.shown=null;const f=S.chats[d.from];if(f.topic===d.id)f.topic=null;const rest=openDec();
+ d.sent=true;S.shown=null;const rest=openDec(),f=S.chats[d.from];if(f.topic===d.id)f.topic=null;
  if(d.worker){const w=S.chats[d.worker];w.msgs.push(['user','§'+d.q+'\n'+said]);if(!w.run)reply(d.worker,d.then);else w.msgs.push(['agent',d.then])}
- const own=c=>S.chats[c].in||c,next=S.chats[d.from].coord?rest.find(x=>own(x.from)===own(d.from))?.id:null;
- if(S.open===d.from)S.dec=S.dec.filter(x=>x!==d);
+ const own=c=>S.chats[c].in||c,next=f.coord?rest.find(x=>own(x.from)===own(d.from))?.id:null;
+ if(chatSeen(d.from))S.dec=S.dec.filter(x=>x!==d);
  decs();chat(S.open!==d.from);reply(d.from,d.done,next);
 }
-$('.comp').onsubmit=e=>{e.preventDefault();const t=$('.box textarea'),v=t.value.trim();if(!v)return;const c=S.chats[S.open];c.msgs.push(['user',v]);c.draft='';comp();chat();
- const d=openDec().find(x=>x.id===c.topic);if(d){isQuestion(v)?reply(S.open,d.ask):settle(d,v);return}
- reply(S.open,'This is a mockup, so I can\'t really answer that. Your message would start a turn here.')};
+$('.comp').onsubmit=e=>{e.preventDefault();const t=$('.box textarea'),v=t.value.trim();if(!v)return;const c=S.chats[S.open];c.msgs.push(['user',v]);c.draft='';comp();chat();t.focus();
+ const d=openDec().find(x=>x.id===c.topic);
+ if(d&&isQuestion(v))reply(S.open,d.ask);
+ else if(d&&undecided(v))reply(S.open,'No hurry. It stays in your decisions.');
+ else if(d&&d.hit.test(v))settle(d,v);
+ else reply(S.open,'This is a mockup, so I can\'t really answer that. Your message would start a turn here.')};
 $('.box textarea').oninput=e=>{S.chats[S.open].draft=e.target.value;$('.box button').disabled=!e.target.value.trim()};
 $('.box textarea').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('.comp').requestSubmit()}};
-document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>pane(b.dataset.p));
-$('#theme').onclick=()=>{const h=document.documentElement,l=h.classList.contains('light');h.className=l?'dark':'light'};
-const start=()=>{S.timers.forEach(clearTimeout);S=seed();pane('chat');side();chat();comp();decs()};
+const tabs=(q,k,f)=>{const b=[...document.querySelectorAll(q)];b.forEach((x,i)=>{x.onclick=()=>f(x.dataset[k]);x.onkeydown=e=>{const j={ArrowRight:i+1,ArrowLeft:i-1,Home:0,End:b.length-1}[e.key];if(j==null)return;e.preventDefault();const y=b[(j+b.length)%b.length];f(y.dataset[k]);y.focus()}})};
+tabs('.tabs button','p',pane);tabs('.ptabs button','r',right);
+$('#theme').onclick=()=>{const r=document.documentElement,l=r.classList.contains('light');r.className=l?'dark':'light'};
+const start=()=>{S.timers.forEach(clearTimeout);S=seed();pane('chat');right('dec');side();chat();comp();decs()};
 $('#reset').onclick=start;start();
 </script>
 </body>
