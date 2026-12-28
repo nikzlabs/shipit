@@ -286,12 +286,14 @@ describe("prepareRelease — an existing release/<version> branch in a single-br
 describe("prepareRelease — the check of an existing release/<version> branch", () => {
   const release = { bump: "patch", releaseBranch: "stable", allowEmpty: true };
 
-  it("refuses to replace a branch whose last commit cannot be read", async () => {
-    const { git, calls } = makeGit();
-    calls.remoteHasBranch.mockResolvedValue(true);
+  it("refuses a branch whose last commit cannot be read, before --bootstrap creates a branch", async () => {
+    const { git, calls } = makeGit({ remoteBranches: ["main"] });
+    calls.remoteHasBranch.mockImplementation(async (branch) => branch.startsWith("release/"));
 
-    await expect(prepareRelease(git, githubAuth, { dir, ...release })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(prepareRelease(git, githubAuth, { dir, ...release, bootstrap: true })).rejects.toMatchObject({ statusCode: 409 });
 
+    expect(calls.createBranchFrom).not.toHaveBeenCalled();
+    expect(calls.push).not.toHaveBeenCalled();
     expect(calls.forcePush).not.toHaveBeenCalled();
   });
 
