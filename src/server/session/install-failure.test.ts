@@ -97,7 +97,7 @@ describe("the stderr of a failed install", () => {
         return event!;
       }, { timeout: 10_000 });
       const { message } = failure.data as { message: string };
-      expect(message).toMatch(/exited with code 3\nx+THE-END$/);
+      expect(message).toMatch(/exited with code 3\nx{1000,}THE-END$/);
       expect(message.length).toBeLessThan(65 * 1024);
     } finally {
       await harness.close();
