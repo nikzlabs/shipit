@@ -1,9 +1,10 @@
-import { afterEach, describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
   claudeVariant,
+  disableOpenCodeSnapshots,
   opencode2ModelArg,
   opencodeAccountConfig,
   openCodeAccountContextWindow,
@@ -322,5 +323,29 @@ describe("OpenCode 2 on a Claude account (docs/340)", () => {
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }
+  });
+});
+
+describe("disableOpenCodeSnapshots", () => {
+  it("turns snapshots off over an inherited inline config and keeps the rest of it", () => {
+    const env: Record<string, string> = { OPENCODE_CONFIG_CONTENT: '{"model":"a/b","snapshot":true,"snapshots":true}' };
+    disableOpenCodeSnapshots(env);
+    expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT)).toEqual({ model: "a/b", snapshot: false, snapshots: false });
+  });
+
+  it("keeps an inherited config that has comments and trailing commas, as OpenCode accepts", () => {
+    const env: Record<string, string> = {
+      OPENCODE_CONFIG_CONTENT: '{ // note, }\r "model": "a/b", /* x */ "u": "https://h/a,}\\"//", "l": [1, 2, ], }',
+    };
+    disableOpenCodeSnapshots(env);
+    expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT)).toEqual({ model: "a/b", u: 'https://h/a,}"//', l: [1, 2], snapshot: false, snapshots: false });
+  });
+
+  it.each(["", "  ", "[1]", "null", "{ broken"])("still turns snapshots off when the inherited value is %j", (content) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const env: Record<string, string> = { OPENCODE_CONFIG_CONTENT: content };
+    disableOpenCodeSnapshots(env);
+    expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT)).toEqual({ snapshot: false, snapshots: false });
+    warn.mockRestore();
   });
 });
