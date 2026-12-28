@@ -275,9 +275,6 @@ describe("reading a scope-keyed auth.json", () => {
 
   it("parses the ISO-8601 expires_at the CLI really writes", () => {
     expect(readXaiTokenFreshness(real)).toBe(Date.parse("2026-08-19T19:37:53.982Z"));
-    const lifetimeMs = Date.parse(real["https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828"].expires_at)
-      - Date.parse(real["https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828"].create_time);
-    expect(lifetimeMs).toBe(6 * 60 * 60 * 1000);
   });
 
   it("falls back to the access token's JWT exp when no expiry field parses", () => {

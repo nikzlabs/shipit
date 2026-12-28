@@ -12,6 +12,7 @@ import {
   TestClient,
   StubAuthManager,
   FakeClaudeProcess,
+  waitFor,
   waitForClaude,
   createTestCredentialStore,
   createTestDatabaseManager,
@@ -149,6 +150,11 @@ describe("Integration: persistent session runners", () => {
     client2.close();
   });
 
+  const waitForTurnEnd = (sessionId: string) => waitFor(async () => {
+    const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/status` });
+    return res.json().running === false;
+  }, "status route reports the turn ended");
+
   it("get_session_status returns running state for known sessions", async () => {
     const client = await TestClient.connect(port);
     await client.receive();
@@ -167,11 +173,7 @@ describe("Integration: persistent session runners", () => {
 
     claude.finish("test-session-id");
 
-    try { for (let i = 0; i < 20; i++) await client.receive(300); } catch { /* timeout expected */ }
-
-    const statusRes2 = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/status` });
-    expect(statusRes2.statusCode).toBe(200);
-    expect(statusRes2.json().running).toBe(false);
+    await waitForTurnEnd(sessionId);
 
     client.close();
   });
@@ -273,11 +275,7 @@ describe("Integration: persistent session runners", () => {
     await new Promise((r) => setTimeout(r, 50));
 
     claude.finish("agent-disconnect-1");
-    await new Promise((r) => setTimeout(r, 200));
-
-    const statusRes = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/status` });
-    expect(statusRes.statusCode).toBe(200);
-    expect(statusRes.json().running).toBe(false);
+    await waitForTurnEnd(sessionId);
 
     const historyRes = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/history` });
     expect(historyRes.statusCode).toBe(200);
@@ -332,7 +330,6 @@ describe("Integration: persistent session runners", () => {
     expect(claude1.interrupted).toBe(false);
     expect(claude2.killed).toBe(false);
     expect(claude2.interrupted).toBe(false);
-    expect(claude1).not.toBe(claude2);
 
     const statusRes1 = await app.inject({ method: "GET", url: `/api/sessions/${session1Id}/status` });
     expect(statusRes1.json().running).toBe(true);

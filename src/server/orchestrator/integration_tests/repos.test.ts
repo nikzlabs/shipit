@@ -269,10 +269,11 @@ describe("PATCH /api/repos/:url (hide/show, docs/222)", () => {
     expect(repoStore.get(url)?.hidden).toBe(false);
   });
 
-  it("returns 400 when 'hidden' is missing or not a boolean", async () => {
+  it.each([{}, { hidden: "yes" }])("returns 400 when 'hidden' is missing or not a boolean (%j)", async (payload) => {
     repoStore.add(url);
-    const res = await patchRepo(url, {});
+    const res = await patchRepo(url, payload);
     expect(res.statusCode).toBe(400);
+    expect(repoStore.get(url)?.hidden).toBe(false);
   });
 
   it("returns 404 for an unknown repo", async () => {
@@ -598,28 +599,5 @@ describe("POST /api/repos/:url/claim-session", () => {
     });
     expect(res.statusCode).toBe(400);
     expect(res.json()).toMatchObject({ error: "Repository is still cloning" });
-  });
-
-  it("creates a synchronous session when no warm session is available", async () => {
-    const repoUrl = "https://github.com/owner/repo.git";
-    repoStore.add(repoUrl);
-    repoStore.setReady(repoUrl);
-
-    const repoDir = path.join(tmpDir, "repos");
-    fs.mkdirSync(repoDir, { recursive: true });
-
-    const encodedUrl = encodeURIComponent(repoUrl);
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/repos/${encodedUrl}/claim-session`,
-    });
-
-    if (res.statusCode === 200) {
-      const body = res.json();
-      expect(body.sessionId).toBeDefined();
-      expect(body.sessionDir).toBeDefined();
-    } else {
-      expect(res.statusCode).toBe(500);
-    }
   });
 });

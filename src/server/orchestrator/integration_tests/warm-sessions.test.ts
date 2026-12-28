@@ -151,7 +151,6 @@ describe("Integration: warm session lifecycle", () => {
       await waitForWarmId();
 
       const repo = repoStore.get(REPO_URL)!;
-      expect(repo.warmSessionId).toBeDefined();
 
       const session = sessionManager.get(repo.warmSessionId!);
       expect(session).toBeDefined();
@@ -215,7 +214,6 @@ describe("Integration: warm session lifecycle", () => {
 
       const cacheDir = getRepoCacheDir(tmpDir, REPO_URL);
       fs.rmSync(cacheDir, { recursive: true, force: true });
-      expect(fs.existsSync(cacheDir)).toBe(false);
 
       const res = await claim();
 
@@ -270,7 +268,6 @@ describe("Integration: warm session lifecycle", () => {
       );
 
       const newWarmId = repoStore.get(REPO_URL)!.warmSessionId!;
-      expect(newWarmId).not.toBe(firstWarmId);
 
       const newSession = sessionManager.get(newWarmId);
       expect(newSession).toBeDefined();
@@ -423,7 +420,6 @@ describe("Integration: warm session lifecycle", () => {
       const marker = installMarkerPath(workspaceDir);
       fs.mkdirSync(path.dirname(marker), { recursive: true });
       fs.writeFileSync(marker, new Date().toISOString());
-      expect(fs.existsSync(marker)).toBe(true);
 
       const repoDir = getRepoCacheDir(tmpDir, REPO_URL);
       execSync(`git remote set-url origin ${repoDir}`, {
@@ -485,13 +481,12 @@ describe("Integration: warm session lifecycle", () => {
 
       const client = await TestClient.connect(port, "normal-session");
       await client.receive();
-      await new Promise((r) => setTimeout(r, 200));
 
       client.send({ type: "send_message", text: "Hello", sessionId: "normal-session" });
       await waitForClaude(() => lastClaude);
 
-      const session = sessionManager.get("normal-session");
-      expect(session!.warm).toBeUndefined();
+      // Graduation renames the session to the message text.
+      expect(sessionManager.get("normal-session")!.title).toBe("Normal session");
 
       lastClaude.finish("test-session");
       client.close();

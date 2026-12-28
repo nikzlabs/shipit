@@ -196,7 +196,6 @@ describe("Integration: Issues tab routes (docs/170)", () => {
   afterEach(async () => {
     await app.close();
     dbManager.close();
-    await new Promise((r) => setTimeout(r, 50));
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch {
@@ -204,7 +203,7 @@ describe("Integration: Issues tab routes (docs/170)", () => {
     }
   });
 
-  it("GET /api/trackers reports Linear and GitHub as not configured initially", async () => {
+  it("GET /api/trackers with no session reports only GitHub, not configured", async () => {
     const res = await app.inject({ method: "GET", url: "/api/trackers" });
     expect(res.statusCode).toBe(200);
     const body = res.json() as { trackers: TrackerInfo[] };

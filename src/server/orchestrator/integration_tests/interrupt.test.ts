@@ -106,8 +106,7 @@ describe("Integration: Interrupt and Redirect", () => {
 
     client.send({ type: "interrupt_agent" });
 
-    const interrupted = await client.receiveType("agent_interrupted");
-    expect(interrupted).toMatchObject({ type: "agent_interrupted" });
+    await client.receiveType("agent_interrupted");
 
     expect(lastClaude.interrupted).toBe(true);
 
@@ -206,8 +205,7 @@ describe("Integration: Interrupt and Redirect", () => {
 
     client.send({ type: "interrupt_agent" });
 
-    const interrupted = await client.receiveType("agent_interrupted");
-    expect(interrupted).toMatchObject({ type: "agent_interrupted" });
+    await client.receiveType("agent_interrupted");
 
     await new Promise((r) => setTimeout(r, 200));
 
@@ -543,14 +541,6 @@ describe("Integration: Interrupt and Redirect", () => {
     await client.receiveType("agent_interrupted");
 
     await new Promise((r) => setTimeout(r, 200));
-
-    try {
-      while (true) {
-        await client.receive(200);
-      }
-    } catch {
-      // Expected timeout
-    }
 
     client.send({ type: "send_message", text: "try this instead" });
 

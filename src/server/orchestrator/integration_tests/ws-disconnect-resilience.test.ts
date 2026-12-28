@@ -75,6 +75,10 @@ describe("Integration: WebSocket disconnect resilience", () => {
   }
 
   const settle = (ms = 100) => new Promise((r) => setTimeout(r, ms));
+  const waitForTurnEnd = (sessionId: string) => waitFor(async () => {
+    const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/status` });
+    return res.json().running === false;
+  }, "turn ended");
 
   it("WS close does not kill the agent process", async () => {
     const client = await TestClient.connect(port);
@@ -105,11 +109,7 @@ describe("Integration: WebSocket disconnect resilience", () => {
     await settle();
 
     claude.finish("agent-1");
-    await settle(150);
-
-    const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/status` });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().running).toBe(false);
+    await waitForTurnEnd(sessionId);
   });
 
   it("a log line of a turn whose tab closed still reaches the other viewers", async () => {
@@ -130,7 +130,7 @@ describe("Integration: WebSocket disconnect resilience", () => {
     other.close();
   });
 
-  it("post-turn events emitted after WS close are buffered and replayed on reconnect", async () => {
+  it("a turn that ends after WS close is persisted to history", async () => {
     const client1 = await TestClient.connect(port);
     await client1.receive();
     const sessionId = client1.sessionId;
@@ -152,17 +152,14 @@ describe("Integration: WebSocket disconnect resilience", () => {
       message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] },
     });
     claude.finish("agent-2");
-    await settle(200);
+    await waitForTurnEnd(sessionId);
 
-    const client2 = await TestClient.connect(port, sessionId);
     const historyRes = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/history` });
     expect(historyRes.statusCode).toBe(200);
     const history = historyRes.json();
     expect(history.agentRunning).toBe(false);
     const assistantMsgs = history.messages.filter((m: AnyMsg) => m.role === "assistant");
     expect(assistantMsgs.some((m: AnyMsg) => (m.text ?? "").includes("All done"))).toBe(true);
-
-    client2.close();
   });
 
   describe("a replayed rebase start", () => {
@@ -273,10 +270,7 @@ describe("Integration: WebSocket disconnect resilience", () => {
 
     turn2.emit("event", { type: "system", subtype: "init", session_id: "agent-q2" });
     turn2.finish("agent-q2");
-    await settle(200);
-
-    const status = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/status` });
-    expect(status.json().running).toBe(false);
+    await waitForTurnEnd(sessionId);
   });
 
   it("runner persists in the registry across WS disconnect — fast reattach", async () => {
@@ -345,10 +339,7 @@ describe("Integration: WebSocket disconnect resilience", () => {
 
     claude.emit("event", { type: "system", subtype: "init", session_id: "race-1" });
     claude.finish("race-1");
-    await settle(150);
-
-    const status = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/status` });
-    expect(status.json().running).toBe(false);
+    await waitForTurnEnd(sessionId);
   });
 
   it("agent error without `done` still clears `running` (runner stays disposable)", async () => {
@@ -365,11 +356,7 @@ describe("Integration: WebSocket disconnect resilience", () => {
       "error",
       new Error("simulated spawn failure"),
     );
-    await settle(150);
-
-    const status = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/status` });
-    expect(status.statusCode).toBe(200);
-    expect(status.json().running).toBe(false);
+    await waitForTurnEnd(sessionId);
 
     client.close();
   });
@@ -487,7 +474,7 @@ describe("Integration: WebSocket disconnect resilience", () => {
       message: { content: [{ type: "text", text: "SECOND_TURN reply" }] },
     });
     turn2.finish("abnormal-2");
-    await settle(200);
+    await waitForTurnEnd(sessionId);
 
     const historyRes = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/history` });
     expect(historyRes.statusCode).toBe(200);
@@ -543,10 +530,7 @@ describe("Integration: WebSocket disconnect resilience", () => {
     expect(turn2.lastPrompt).toContain("second turn");
     turn2.emit("event", { type: "system", subtype: "init", session_id: "agent-c2" });
     turn2.finish("agent-c2");
-    await settle(150);
-
-    const status = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/status` });
-    expect(status.json().running).toBe(false);
+    await waitForTurnEnd(sessionId);
 
     client2.close();
   });
@@ -582,10 +566,7 @@ describe("Integration: WebSocket disconnect resilience", () => {
     expect(state1.json().disposed).toBe(false);
 
     claude.finish("agent-mv1");
-    await settle(150);
-
-    const status = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/status` });
-    expect(status.json().running).toBe(false);
+    await waitForTurnEnd(sessionId);
 
     clientA.close();
     await waitFor(async () => {
@@ -612,10 +593,10 @@ describe("Integration: WebSocket disconnect resilience", () => {
 
     const archive = await app.inject({ method: "DELETE", url: `/api/sessions/${sessionId}` });
     expect(archive.statusCode).toBe(200);
-    await settle(50);
-
-    const after = await app.inject({ method: "GET", url: `/api/_test/runner/${sessionId}` });
-    expect(after.statusCode).toBe(404);
+    await waitFor(
+      async () => (await app.inject({ method: "GET", url: `/api/_test/runner/${sessionId}` })).statusCode === 404,
+      "runner disposed",
+    );
 
     expect(claude.killed).toBe(true);
 

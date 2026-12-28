@@ -8,6 +8,7 @@ import {
   StubAuthManager,
   StubGitHubAuthManager,
   FakeClaudeProcess,
+  waitFor,
   waitForClaude,
   createTestCredentialStore,
   createTestDatabaseManager,
@@ -16,6 +17,7 @@ import { DatabaseManager } from "../../shared/database.js";
 import { SessionManager } from "../sessions.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { UsageManager } from "../usage.js";
+import type { WsServerMessage } from "../../shared/types.js";
 
 let tmpDir: string;
 let app: Awaited<ReturnType<typeof buildApp>>;
@@ -90,16 +92,16 @@ describe("auto-push: skip conditions", () => {
       cwd: sessionDir,
       env: { ...process.env, HOME: tmpDir },
     });
-    const branch = execSync("git rev-parse --abbrev-ref HEAD", {
-      cwd: sessionDir,
-      env: { ...process.env, HOME: tmpDir },
-    })
-      .toString()
-      .trim();
-    execSync(`git push -u origin ${branch}`, {
+    // A shared branch is refused on its own, so the session needs a branch of its own.
+    execSync("git push origin HEAD:main && git checkout -b shipit/auto-push && git push -u origin shipit/auto-push", {
       cwd: sessionDir,
       env: { ...process.env, HOME: tmpDir },
     });
+    const tips = () => ({
+      local: execSync("git rev-parse shipit/auto-push", { cwd: sessionDir }).toString(),
+      remote: execSync("git rev-parse shipit/auto-push", { cwd: bareDir }).toString(),
+    });
+    const published = tips().remote;
 
     fs.writeFileSync(path.join(sessionDir, "file.txt"), "no auth test");
 
@@ -108,9 +110,14 @@ describe("auto-push: skip conditions", () => {
     const claude2 = await waitForClaude(() => latestClaude, prevClaude);
     claude2.finish("test-session-1");
 
-    const messages = await client.drain({ quietMs: 2000, maxMs: 2000 });
-    const pushResult = messages.find((m) => m.type === "github_push_result");
-    expect(pushResult).toBeUndefined();
+    // An armed push holds the runner busy until it ends, so a push would be over by then.
+    await waitFor(
+      () => tips().local !== published && !app.runnerRegistry.get(sessionId)!.agentBusy,
+      "the turn committed and its post-turn work ended",
+    );
+    const messages = await client.drain();
+    expect(messages.find((m) => m.type === "github_push_result")).toBeUndefined();
+    expect(tips().remote).toBe(published);
   });
 
   it("does not push when no origin remote is configured", async () => {
@@ -124,7 +131,10 @@ describe("auto-push: skip conditions", () => {
     const claude2 = await waitForClaude(() => latestClaude, prevClaude);
     claude2.finish("test-session-1");
 
-    const messages = await client.drain({ quietMs: 2000, maxMs: 2000 });
+    const isSkipLog = (m: WsServerMessage) =>
+      m.type === "log_append" && m.records.some((r) => r.text.includes("has no `origin` remote"));
+    const messages = await client.collectUntil(isSkipLog);
+    expect(messages.some(isSkipLog)).toBe(true);
     const pushResult = messages.find((m) => m.type === "github_push_result");
     expect(pushResult).toBeUndefined();
   });

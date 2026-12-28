@@ -322,15 +322,13 @@ describe("truncateTerminalBuffer", () => {
   it("truncates at newline boundary", () => {
     const buf = "line1\nline2\nline3\nline4\n";
     const result = truncateTerminalBuffer(buf, 12);
-    expect(result).not.toContain("line1");
-    expect(result).toMatch(/^line/);
-    expect(result).toContain("line4\n");
+    expect(result).toBe("line4\n");
   });
 
   it("truncates at ANSI reset sequence when no newline found", () => {
     const buf = "\x1b[31mredtext\x1b[0m\x1b[32mgreentext\x1b[0mnormaltext";
     const result = truncateTerminalBuffer(buf, 20);
-    expect(result).not.toContain("\x1b[31m");
+    expect(result).toBe("normaltext");
   });
 
   it("falls back to raw cut when no boundary found", () => {
@@ -431,7 +429,6 @@ describe("ContainerSessionRunner SSE Disconnect Handling", () => {
     const replayMsg = messages.find(
       (m) => m.type === "terminal_output" && (m as { data: string }).data.startsWith("\x1bc"),
     );
-    expect(replayMsg).toBeDefined();
     expect((replayMsg as { data: string }).data).toContain("buffered output\n");
 
     runner.dispose();
@@ -500,7 +497,7 @@ describe("ContainerSessionRunner SSE Disconnect Handling", () => {
     }
   });
 
-  it("increases terminal output buffer to ~80KB", () => {
+  it("keeps the newest 80,000 characters of terminal output", () => {
     const runner = new ContainerSessionRunner({
       sessionId: "buffer-size-test",
       sessionDir: "/tmp/test",
@@ -513,8 +510,7 @@ describe("ContainerSessionRunner SSE Disconnect Handling", () => {
     expect(runner.getTerminalOutputBuffer().length).toBe(50_000);
 
     runner.appendTerminalOutput("y".repeat(50_000));
-    expect(runner.getTerminalOutputBuffer().length).toBeLessThanOrEqual(80_000);
-    expect(runner.getTerminalOutputBuffer().length).toBeGreaterThan(0);
+    expect(runner.getTerminalOutputBuffer()).toBe("x".repeat(30_000) + "y".repeat(50_000));
 
     runner.dispose();
   });

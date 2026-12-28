@@ -159,7 +159,6 @@ describe("Integration: prompt queuing", () => {
 
     const secondClaude = await waitForClaude(() => lastClaude, firstClaude);
     expect(secondClaude.lastPrompt).toBe("Second");
-    expect(secondClaude).not.toBe(firstClaude);
 
     const queueUpdated = await client.receiveType("queue_updated", 5000);
     expect(queueUpdated).toMatchObject({ type: "queue_updated", queue: [] });
@@ -302,14 +301,20 @@ describe("Integration: prompt queuing", () => {
     const client = await TestClient.connect(port);
     await client.receive();
 
+    client.send({ type: "send_message", text: "First" });
+    const running = await waitForClaude(() => lastClaude);
+
     client.send({
       type: "send_message",
       text: "Hello",
       images: [{ data: "not-valid-base64!!!", mediaType: "image/png" }],
     });
 
-    const errorMsg = await client.receiveType("error");
-    expect(errorMsg?.type).toBe("error");
+    const messages = await client.collectUntil((m) => m.type === "error");
+    expect(messages.find((m) => m.type === "error")).toMatchObject({ message: expect.stringContaining("invalid base64") });
+    expect(messages.map((m) => m.type)).not.toContain("message_queued");
+    expect(app.runnerRegistry.get(client.sessionId)!.queueLength).toBe(0);
+    expect(lastClaude).toBe(running);
 
     client.close();
   });

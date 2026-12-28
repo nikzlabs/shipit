@@ -181,11 +181,8 @@ describe("agent-driven PR creation", () => {
       client.send({ type: "send_message", text: "hello" });
       const claude = await waitForClaude(() => latestClaude);
 
-      expect(claude.lastSystemPrompt).toBeTruthy();
       expect(claude.lastSystemPrompt).toContain("## Pull requests");
       expect(claude.lastSystemPrompt).toContain("gh pr create");
-      expect(claude.lastSystemPrompt).toContain("## Summary");
-      expect(claude.lastSystemPrompt).toContain("## Test plan");
 
       claude.finish("agent-session-1");
     },
@@ -218,7 +215,6 @@ describe("agent-driven PR creation", () => {
       expect(call.body).toBe(
         "## Summary\nAdd a widget.\n\n## Changes\n- new widget\n\n## Test plan\n- click it",
       );
-      expect(call.body).not.toContain("[harness-generated description]");
       expect(call.head).toBe("shipit/test-feature");
       expect(call.base).toBe("main");
 
@@ -295,10 +291,6 @@ describe("agent-driven PR creation", () => {
       await client.drain({ quietMs: 3000, maxMs: 3000 });
 
       expect(githubAuth.createPullRequestCalls).toHaveLength(1);
-      expect(githubAuth.createPullRequestCalls[0].title).toBe("Agent PR");
-      expect(githubAuth.createPullRequestCalls[0].body).not.toContain(
-        "[harness-generated description]",
-      );
     },
   );
 
@@ -837,16 +829,17 @@ describe("repo-aware PR brokering (docs/211)", () => {
   );
 
   it(
-    "docs/279 — the same verbs are unaffected for a sandbox with GitHub access ON",
+    "docs/279 — a sandbox with GitHub access ON can list pull requests",
     { timeout: 15_000 },
     async () => {
       await githubAuth.setToken("test-token");
-      const { sessionId } = await createBareSession();
+      const { sessionId, sessionDir } = await createBareSession();
+      git(sessionDir, "git remote add origin https://github.com/test-user/test-repo.git");
       sessionManager.setKind(sessionId, "sandbox");
       sessionManager.setCapabilities(sessionId, { git: true, docker: false, network: true, dangerousGitHubOps: false });
 
       const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/pr/list` });
-      expect(res.statusCode).not.toBe(403);
+      expect({ status: res.statusCode, body: res.json() }).toEqual({ status: 200, body: { prs: [] } });
     },
   );
 

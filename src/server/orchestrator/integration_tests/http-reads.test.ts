@@ -53,7 +53,6 @@ describe("Integration: HTTP GET endpoints", () => {
   afterEach(async () => {
     await app.close();
     dbManager.close();
-    await new Promise((r) => setTimeout(r, 50));
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch {
@@ -78,8 +77,6 @@ describe("Integration: HTTP GET endpoints", () => {
     const res = await app.inject({ method: "GET", url: "/api/sessions/s1/files" });
     expect(res.statusCode).toBe(200);
     const body = res.json();
-    expect(body).toHaveProperty("tree");
-    expect(Array.isArray(body.tree)).toBe(true);
     const names = body.tree.map((n: any) => n.name);
     expect(names).toContain("hello.txt");
   });
@@ -115,8 +112,7 @@ describe("Integration: HTTP GET endpoints", () => {
     const res = await app.inject({ method: "GET", url: "/api/sessions/s1/docs" });
     expect(res.statusCode).toBe(200);
     const body = res.json();
-    expect(body).toHaveProperty("docs");
-    expect(Array.isArray(body.docs)).toBe(true);
+    expect(body.docs.map((d: { path: string }) => d.path)).toEqual(["notes.md"]);
   });
 
   it("GET /api/sessions/:id/docs/* returns doc content", async () => {
@@ -139,8 +135,7 @@ describe("Integration: HTTP GET endpoints", () => {
     const res = await app.inject({ method: "GET", url: "/api/sessions/s1/git/log" });
     expect(res.statusCode).toBe(200);
     const body = res.json();
-    expect(body).toHaveProperty("commits");
-    expect(body.commits[0]).toHaveProperty("hash");
+    expect(body.commits[0].hash).toMatch(/^[0-9a-f]{40}$/);
     expect(body.commits.map((c: { message: string }) => c.message)).toEqual(["Second commit", "Initial commit"]);
   });
 
@@ -165,9 +160,8 @@ describe("Integration: HTTP GET endpoints", () => {
     const body = res.json();
     expect(body.fromCommit).toBe(hash1);
     expect(body.toCommit).toBe(hash2);
-    expect(body).toHaveProperty("files");
-    expect(body).toHaveProperty("stats");
-    expect(body.files.length).toBeGreaterThan(0);
+    expect(body.files.map((f: { path: string }) => f.path)).toEqual(["b.txt"]);
+    expect(body.stats).toMatchObject({ filesChanged: 1, totalInsertions: 1, totalDeletions: 0 });
   });
 
   it("GET /api/sessions/:id/git/diff returns 400 without query params", async () => {
@@ -196,7 +190,7 @@ describe("Integration: HTTP GET endpoints", () => {
     const res = await app.inject({ method: "GET", url: "/api/sessions/s1/usage" });
     expect(res.statusCode).toBe(200);
     const body = res.json();
-    expect(body).toHaveProperty("stats");
+    expect(body.stats).toMatchObject({ totalTurns: 0, sessions: [] });
   });
 
   it("GET /api/sessions/:id/pr/status returns null when not authenticated", async () => {
@@ -205,7 +199,6 @@ describe("Integration: HTTP GET endpoints", () => {
     const res = await app.inject({ method: "GET", url: "/api/sessions/s1/pr/status" });
     expect(res.statusCode).toBe(200);
     const body = res.json();
-    expect(body).toHaveProperty("pr");
     expect(body.pr).toBeNull();
   });
 
@@ -231,7 +224,6 @@ describe("Integration: HTTP GET endpoints", () => {
     const res = await app.inject({ method: "GET", url: "/api/github/repos?q=a" });
     expect(res.statusCode).toBe(200);
     const body = res.json();
-    expect(body).toHaveProperty("repos");
     expect(body.repos).toEqual([]);
   });
 
@@ -241,7 +233,6 @@ describe("Integration: HTTP GET endpoints", () => {
     const res = await app.inject({ method: "GET", url: "/api/github/repos?q=test" });
     expect(res.statusCode).toBe(200);
     const body = res.json();
-    expect(body).toHaveProperty("repos");
     expect(body.repos.length).toBeGreaterThan(0);
   });
 
@@ -251,7 +242,6 @@ describe("Integration: HTTP GET endpoints", () => {
     const res = await app.inject({ method: "GET", url: "/api/sessions/s1/history" });
     expect(res.statusCode).toBe(200);
     const body = res.json();
-    expect(body).toHaveProperty("messages");
     expect(body.messages).toEqual([]);
   });
 

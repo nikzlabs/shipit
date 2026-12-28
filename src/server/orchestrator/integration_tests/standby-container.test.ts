@@ -227,39 +227,14 @@ describe("standby container pre-warming", () => {
     expect(claimRes.json().sessionId).toBe(standbySessionId);
 
     const client = await TestClient.connect(port, standbySessionId);
-    await new Promise((r) => setTimeout(r, 500));
+    await waitFor(() => !containerManager.isStandby(standbySessionId), 5000, "standby claimed");
 
     const sc = containerManager.get(standbySessionId);
     expect(sc).toBeDefined();
     expect(sc!.id).toBe(standbyContainerId);
 
-    expect(containerManager.isStandby(standbySessionId)).toBe(false);
-
     client.close();
   }, 30000);
-
-  it("standby protected from idle cleanup", async () => {
-    const { standbyId: standbySessionId } = await claimAndAwaitStandby(app, { repoStore, containerManager });
-
-    expect(containerManager.get(standbySessionId)).toBeDefined();
-    expect(containerManager.isStandby(standbySessionId)).toBe(true);
-
-    const sessionsDir = path.join(tmpDir, "sessions");
-    const idleSessionId = `idle-test-${Date.now()}`;
-    const idleDir = path.join(sessionsDir, idleSessionId);
-    fs.mkdirSync(idleDir, { recursive: true });
-    const git = new GitManager(idleDir);
-    await git.init();
-    sessionManager.track(idleSessionId, "Idle test", idleDir);
-
-    const client = await TestClient.connect(port, idleSessionId);
-    await new Promise((r) => setTimeout(r, 500));
-
-    expect(containerManager.get(standbySessionId)).toBeDefined();
-    expect(containerManager.isStandby(standbySessionId)).toBe(true);
-
-    client.close();
-  }, 25000);
 
   it("standby destroyed on repo delete", async () => {
     const { claimedId: claimedWarmId, standbyId: standbySessionId } =

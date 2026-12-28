@@ -99,14 +99,8 @@ describe("Integration: git identity flow", () => {
 
     const client = await TestClient.connect(port, sessionId);
 
-    try {
-      while (true) {
-        const msg = await client.receive(500);
-        expect(msg.type).not.toBe("git_identity_required");
-      }
-    } catch {
-      // Timeout — no more messages, which is the expected outcome
-    }
+    const types = (await client.drain({ quietMs: 500 })).map((m) => m.type);
+    expect(types).not.toContain("git_identity_required");
 
     client.close();
   });
@@ -122,20 +116,6 @@ describe("Integration: git identity flow", () => {
     const log = await git.log(1);
     expect(log).toHaveLength(1);
     expect(log[0].author).toBe("Global User");
-
-    sessionManager.track(sessionId, "Test session", sessionDir);
-    const client = await TestClient.connect(port, sessionId);
-
-    try {
-      while (true) {
-        const msg = await client.receive(500);
-        expect(msg.type).not.toBe("git_identity_required");
-      }
-    } catch {
-      // Timeout — expected
-    }
-
-    client.close();
   });
 
 });

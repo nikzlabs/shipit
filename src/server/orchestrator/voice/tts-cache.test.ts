@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -52,13 +52,24 @@ describe("TtsCache", () => {
   });
 
   it("evicts least-recently-used entries past the byte cap", () => {
-    const cache = new TtsCache(dir, 10);
-    cache.set("a", Buffer.alloc(6, 1));
-    cache.set("b", Buffer.alloc(6, 2));
+    vi.useFakeTimers();
+    try {
+      const cache = new TtsCache(dir, 10);
+      cache.set("a", Buffer.alloc(4, 1));
+      vi.advanceTimersByTime(1000);
+      cache.set("b", Buffer.alloc(4, 2));
+      vi.advanceTimersByTime(1000);
+      cache.get("a");
+      vi.advanceTimersByTime(1000);
+      cache.set("c", Buffer.alloc(4, 3));
 
-    expect(cache.get("a")).toBeNull();
-    expect(cache.get("b")).not.toBeNull();
-    expect(cache.sizeBytes).toBeLessThanOrEqual(10);
+      expect(cache.get("b")).toBeNull();
+      expect(cache.get("a")).not.toBeNull();
+      expect(cache.get("c")).not.toBeNull();
+      expect(cache.sizeBytes).toBe(8);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("drops the index entry when the file vanishes underneath it", () => {

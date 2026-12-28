@@ -77,44 +77,6 @@ describe("Integration: dispatched turn vs WS turn race", () => {
     }
   });
 
-  it("dispatched turn's agent receives events emitted on its own process", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${client.sessionId}/agent/dispatch`,
-      payload: { text: "[ci-fix] mock", activity: "Auto-fixing CI…" },
-    });
-    expect(res.statusCode).toBe(200);
-
-    const dispatchedAgent = await waitForClaude(() => lastClaude);
-
-    const sawInit = new Promise<boolean>((resolve) => {
-      dispatchedAgent.on("event", (event: { type?: string }) => {
-        if (event.type === "agent_init") resolve(true);
-      });
-      setTimeout(() => resolve(false), 1000);
-    });
-    const sawAssistant = new Promise<boolean>((resolve) => {
-      dispatchedAgent.on("event", (event: { type?: string }) => {
-        if (event.type === "agent_assistant") resolve(true);
-      });
-      setTimeout(() => resolve(false), 1000);
-    });
-
-    dispatchedAgent.emit("event", { type: "system", subtype: "init", session_id: "agent-session-dispatch" });
-    dispatchedAgent.emit("event", {
-      type: "assistant",
-      message: { content: [{ type: "text", text: "Working on it." }] },
-    });
-
-    expect(await sawInit).toBe(true);
-    expect(await sawAssistant).toBe(true);
-
-    client.close();
-  });
-
   it("concurrent WS send_message can NOT clobber an active dispatched turn's agent slot", async () => {
     const client = await TestClient.connect(port);
     await client.receive();
@@ -137,20 +99,6 @@ describe("Integration: dispatched turn vs WS turn race", () => {
 
     expect(allClaudes.length).toBe(1);
     expect(allClaudes[0]).toBe(dispatchedAgent);
-
-    const receivedEventTypes: string[] = [];
-    dispatchedAgent.on("event", (event: { type?: string }) => {
-      if (event.type) receivedEventTypes.push(event.type);
-    });
-
-    dispatchedAgent.emit("event", { type: "system", subtype: "init", session_id: "s-dispatched" });
-    dispatchedAgent.emit("event", {
-      type: "assistant",
-      message: { content: [{ type: "text", text: "Fixing the CI issue." }] },
-    });
-
-    expect(receivedEventTypes).toContain("agent_init");
-    expect(receivedEventTypes).toContain("agent_assistant");
 
     client.close();
   });
@@ -180,25 +128,17 @@ describe("Integration: dispatched turn vs WS turn race", () => {
     const queued = await client.receiveType("message_queued");
     expect(queued).toMatchObject({ text: "second" });
 
-    firstAgent.finish("s-first");
+    // The queue drains at the result, so the first process can exit after the second starts.
+    firstAgent.emit("event", { type: "result", subtype: "success", session_id: "s-first" });
 
     const secondAgent = await waitForClaude(() => lastClaude, firstAgent);
     expect(secondAgent.lastPrompt).toBe("second");
     expect(secondAgent).not.toBe(firstAgent);
 
-    const captured: string[] = [];
-    secondAgent.on("event", (event: { type?: string }) => {
-      if (event.type) captured.push(event.type);
-    });
-
-    secondAgent.emit("event", { type: "system", subtype: "init", session_id: "s-second" });
-    secondAgent.emit("event", {
-      type: "assistant",
-      message: { content: [{ type: "text", text: "Second turn working." }] },
-    });
-
-    expect(captured).toContain("agent_init");
-    expect(captured).toContain("agent_assistant");
+    firstAgent.emit("done", 0);
+    // The done handler awaits before it reaches the slot, so give it time to run.
+    await new Promise((r) => setTimeout(r, 200));
+    expect(app.runnerRegistry.get(client.sessionId)?.getAgent()).toBe(secondAgent);
 
     client.close();
   });

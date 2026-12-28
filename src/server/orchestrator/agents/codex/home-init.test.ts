@@ -67,13 +67,8 @@ describe("codex home-init", () => {
       expect(isCodexHomeInitialized(path.join(dir, "nope"))).toBe(false);
     });
 
-    it("is true once a state db exists", () => {
-      fs.writeFileSync(path.join(codexHome, "state_5.sqlite"), "");
-      expect(isCodexHomeInitialized(codexHome)).toBe(true);
-    });
-
-    it("re-arms when a CLI upgrade bumps the state-db suffix", () => {
-      fs.writeFileSync(path.join(codexHome, "state_9.sqlite"), "");
+    it.each(["state_5.sqlite", "state_9.sqlite"])("is true once %s exists", (stateDb) => {
+      fs.writeFileSync(path.join(codexHome, stateDb), "");
       expect(isCodexHomeInitialized(codexHome)).toBe(true);
     });
   });

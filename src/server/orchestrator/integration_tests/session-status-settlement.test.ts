@@ -97,12 +97,8 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
     return { seen, stop: () => { state.running = false; } };
   }
 
-  /**
-   * req 38 — ShipIt spends no turn on the card any more, so this is a guard that it
-   * spawned none, not a count of nudges.
-   */
-  const followUps = (): FakeClaudeProcess[] =>
-    agents.filter((a) => a.lastPrompt.startsWith("[ShipIt]"));
+  /** req 38: ShipIt spends no turn on the card, so every spawn is one of the user's turns. */
+  const expectOnlyUserTurns = (count: number): void => expect(agents).toHaveLength(count);
 
   /** The miss notice, as the agent reads it in the next turn's prompt. */
   const asksInPrompt = (agent: FakeClaudeProcess): boolean =>
@@ -159,8 +155,7 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
     await postTurnSettled(client.sessionId);
 
     // No turn of ShipIt's own, and nothing added to the conversation (req 38).
-    expect(followUps()).toHaveLength(0);
-    expect(agents).toHaveLength(2);
+    expectOnlyUserTurns(2);
     expect(seen.some((m) => m.type === "system_user_message" && m.text.startsWith("[ShipIt]")))
       .toBe(false);
 
@@ -196,7 +191,7 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
     await postTurnSettled(client.sessionId);
     expect(card(client.sessionId)?.fresh).toBe(true);
     expect(card(client.sessionId)?.nudgePending).toBeUndefined();
-    expect(followUps()).toHaveLength(0);
+    expectOnlyUserTurns(3);
     expect(runnerFor(client.sessionId)?.queueLength).toBe(0);
 
     client.close();
@@ -221,7 +216,7 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
     ignorer.finish("ignoring-turn");
 
     await postTurnSettled(client.sessionId);
-    expect(followUps()).toHaveLength(0);
+    expectOnlyUserTurns(3);
     expect(runnerFor(client.sessionId)?.queueLength).toBe(0);
     expect(card(client.sessionId)?.fresh).toBe(false);
     expect(card(client.sessionId)?.nudgePending).toBe(true);
@@ -245,7 +240,7 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
     compactor.finish("compaction-turn");
 
     await postTurnSettled(client.sessionId);
-    expect(followUps()).toHaveLength(0);
+    expectOnlyUserTurns(2);
     expect(card(client.sessionId)?.nudgePending).toBeUndefined();
     expect(runnerFor(client.sessionId)?.queueLength).toBe(0);
     // The card is untouched, not merely un-asked-about: a compaction changed nothing
@@ -293,7 +288,7 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
     // The card may lag by a turn there, and says so (req 13, 14).
     await waitFor(() => card(client.sessionId)?.fresh === false, "card marked stale");
     await postTurnSettled(client.sessionId);
-    expect(followUps()).toHaveLength(0);
+    expectOnlyUserTurns(2);
     expect(card(client.sessionId)?.nudgePending).toBeUndefined();
     expect(runnerFor(client.sessionId)?.queueLength).toBe(0);
 
@@ -319,7 +314,7 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
     // The queued user turn runs next, with nothing of ShipIt's behind it.
     const second = await waitForClaude(() => lastClaude, first);
     expect(second.lastPrompt).toContain("Second");
-    expect(followUps()).toHaveLength(0);
+    expectOnlyUserTurns(3);
     expect(runnerFor(client.sessionId)?.queueLength).toBe(0);
 
     // And the successor is checked afresh: it writes, so it is not nudged either.
@@ -328,7 +323,7 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
     second.finish("second-turn");
 
     await postTurnSettled(client.sessionId);
-    expect(followUps()).toHaveLength(0);
+    expectOnlyUserTurns(3);
     expect(card(client.sessionId)?.fresh).toBe(true);
     expect(runnerFor(client.sessionId)?.queueLength).toBe(0);
 
@@ -358,7 +353,7 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
       skipper.emit("done", 0);
       await postTurnSettled(client.sessionId);
 
-      expect(followUps()).toHaveLength(0);
+      expectOnlyUserTurns(2);
       expect(card(client.sessionId)?.turnSeq).toBe(2);
       expect(runnerFor(client.sessionId)?.queueLength).toBe(0);
 
@@ -441,7 +436,7 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
         );
         await postTurnSettled(client.sessionId);
 
-        expect(followUps()).toHaveLength(0);
+        expectOnlyUserTurns(1);
         expect(runnerFor(client.sessionId)?.queueLength).toBe(0);
         // The process that holds the steered message is still the one on the session.
         expect(resident.killed).toBe(false);
@@ -517,8 +512,7 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
       await postTurnSettled(client.sessionId);
 
       expect(card(client.sessionId)).toBeUndefined();
-      expect(followUps()).toHaveLength(0);
-      expect(agents).toHaveLength(1);
+      expectOnlyUserTurns(1);
       expect(runnerFor(client.sessionId)?.queueLength).toBe(0);
 
       client.close();
@@ -543,7 +537,7 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
       expect(card(client.sessionId)).toEqual(before);
       // req 35 — and the stored card reaches no turn while the setting is off.
       expect(skipper.lastPrompt).not.toContain("<session_status_card>");
-      expect(followUps()).toHaveLength(0);
+      expectOnlyUserTurns(2);
       expect(runnerFor(client.sessionId)?.queueLength).toBe(0);
 
       client.close();

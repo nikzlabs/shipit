@@ -703,24 +703,8 @@ describe("Integration: Session Worker IPC", () => {
     runner.dispose();
   });
 
-  it("implements SessionRunnerInterface state management", () => {
+  it("queues messages, buffers turn events, and disposes a running session by force", () => {
     const runner = makeRunner("test-state", workerUrl);
-
-    expect(runner.running).toBe(false);
-    runner.running = true;
-    expect(runner.running).toBe(true);
-
-    expect(runner.wasInterrupted).toBe(false);
-    runner.wasInterrupted = true;
-    expect(runner.wasInterrupted).toBe(true);
-
-    expect(runner.accumulatedText).toBe("");
-    runner.accumulatedText = "Hello";
-    expect(runner.accumulatedText).toBe("Hello");
-
-    expect(runner.turnSummary).toBe("");
-    runner.turnSummary = "Did stuff";
-    expect(runner.turnSummary).toBe("Did stuff");
 
     expect(runner.queueLength).toBe(0);
     runner.enqueue({ text: "msg1", execution: "interactive", clientRequestId: "r1" });
@@ -737,13 +721,9 @@ describe("Integration: Session Worker IPC", () => {
     runner.clearTurnEventBuffer();
     expect(runner.getTurnEventBuffer()).toEqual([]);
 
-    expect(runner.detectedPorts).toEqual([]);
-    runner.detectedPorts = [3000, 8080];
-    expect(runner.detectedPorts).toEqual([3000, 8080]);
-
-    expect(runner.viewerCount).toBe(0);
-
-    // This test left running=true, which prevents normal disposal.
+    // A running session refuses an ordinary disposal.
+    runner.running = true;
+    runner.dispose();
     expect(runner.disposed).toBe(false);
     runner.dispose({ force: true });
     expect(runner.disposed).toBe(true);
@@ -805,13 +785,10 @@ describe("Integration: Session Worker IPC", () => {
     });
     lastAgent.emit("done", 0);
 
-    await waitFor(() => {
-      void worker.getApp().inject({ method: "GET", url: "/agent/status" });
-      return true;
+    await waitFor(async () => {
+      const after = await worker.getApp().inject({ method: "GET", url: "/agent/status" });
+      return after.json().running === false;
     }, "agent cleared", 1000);
-
-    const after = await worker.getApp().inject({ method: "GET", url: "/agent/status" });
-    expect(after.json().running).toBe(false);
 
     runner.dispose();
   });
@@ -1067,11 +1044,11 @@ describe("Integration: Session Worker install endpoint", () => {
   it("distrusts a matching marker when a present-but-empty (non-overlay) dep dir contradicts it", async () => {
     const reinstall = "mkdir -p node_modules && : > node_modules/dep.js";
 
-    await install("true");
+    await install(reinstall);
     await awaitInstallOk();
     expect(fs.existsSync(path.join(installStateDir, ".install-done"))).toBe(true);
 
-    fs.mkdirSync(path.join(installWorkspaceDir, "node_modules"));
+    fs.rmSync(path.join(installWorkspaceDir, "node_modules", "dep.js"));
 
     const second = await install(reinstall);
     expect(second.json()).toEqual({ started: true });
@@ -1201,7 +1178,6 @@ describe("Integration: Session Worker install endpoint", () => {
 
     runner.attachViewer();
     await waitFor(() => completes.includes("complete"), "replayed install_done", 3_000);
-    expect(completes).toContain("complete");
 
     runner.dispose();
   });

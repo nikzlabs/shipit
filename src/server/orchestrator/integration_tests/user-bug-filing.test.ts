@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -175,9 +175,7 @@ describe("Integration: user bug filing", () => {
       payload: { title: "A bug", body: "x".repeat(MAX_BUG_REPORT_BODY_LENGTH + 1) },
     });
     expect(longBody.statusCode).toBe(413);
-    expect((longBody.json() as { error: string }).error).toBe(
-      "The body of the report is 60,001 characters; the maximum is 60,000. Shorten it: keep what happened and the steps to reproduce it, and quote only the log lines that show the problem. Then call report_shipit_bug again.",
-    );
+    expect((longBody.json() as { error: string }).error).toMatch(/body.*60,001.*60,000.*report_shipit_bug/);
 
     const longTitle = await app.inject({
       method: "POST",
@@ -185,9 +183,7 @@ describe("Integration: user bug filing", () => {
       payload: { title: "t".repeat(MAX_BUG_REPORT_TITLE_LENGTH + 1), body: "Something is broken in the editor." },
     });
     expect(longTitle.statusCode).toBe(413);
-    expect((longTitle.json() as { error: string }).error).toBe(
-      "The title of the report is 257 characters; the maximum is 256. Shorten it. Then call report_shipit_bug again.",
-    );
+    expect((longTitle.json() as { error: string }).error).toMatch(/title.*257.*256.*report_shipit_bug/);
 
     await app.inject({
       method: "POST",
@@ -418,8 +414,6 @@ describe("Integration: user bug filing", () => {
     await client.receiveType("bug_report_filed");
 
     runner.recordedCards = [staleEntry];
-    expect(runner.recordedCards[0].message.bugReport?.phase).toBe("draft");
-
     client.send({ type: "dismiss_bug_report", cardId: card.cardId });
     await new Promise((r) => setTimeout(r, 200));
 
@@ -555,7 +549,7 @@ describe("Integration: user bug filing", () => {
       return new Promise((resolve) => { fail = () => resolve({ success: false, message: "GitHub is down" }); });
     };
     client.send({ type: "submit_bug_report", cardId: card.cardId, title: card.title, body: card.body });
-    await new Promise((r) => setTimeout(r, 100));
+    await vi.waitFor(() => expect(githubAuthManager.createIssueCalls).toHaveLength(1));
     client.send({ type: "dismiss_bug_report", cardId: card.cardId });
     await client.receiveType("bug_report_dismissed");
 

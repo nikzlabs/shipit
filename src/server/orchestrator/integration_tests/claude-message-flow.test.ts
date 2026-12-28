@@ -14,6 +14,7 @@ import {
   TestClient,
   StubAuthManager,
   FakeClaudeProcess,
+  waitFor,
   waitForClaude,
   createTestDatabaseManager,
   createTestCredentialStore,
@@ -87,8 +88,6 @@ describe("Integration: Claude message flow — basics", () => {
     });
 
     const agentEvent = await client.receiveType("agent_event");
-    expect(agentEvent).toBeDefined();
-    expect(agentEvent.type).toBe("agent_event");
     expect((agentEvent as any).event.type).toBe("agent_init");
 
     const sessionStarted = await client.receiveType("session_started");
@@ -297,28 +296,14 @@ describe("Integration: Claude message flow — basics", () => {
 
     client.send({ type: "send_message", text: "test" });
     await waitForClaude(() => lastClaude);
-
-    lastClaude.emit("event", {
-      type: "system",
-      subtype: "init",
-      session_id: "track-session",
-    });
+    lastClaude.initSession("track-session");
     await client.receiveType("session_started");
 
-    const sessionsBefore = sessionManager.list();
-    const lastUsedBefore = sessionsBefore[0].lastUsedAt;
+    const longAgo = "2020-01-01T00:00:00.000Z";
+    dbManager.db.prepare("UPDATE sessions SET last_used_at = ? WHERE id = ?").run(longAgo, client.sessionId);
+    lastClaude.emit("event", { type: "result", subtype: "success", session_id: "track-session" });
 
-    await new Promise((r) => setTimeout(r, 10));
-
-    lastClaude.emit("event", {
-      type: "result",
-      subtype: "success",
-      session_id: "track-session",
-    });
-
-    const sessionsAfter = sessionManager.list();
-    expect(sessionsAfter[0].lastUsedAt >= lastUsedBefore).toBe(true);
-
+    await waitFor(() => sessionManager.get(client.sessionId)!.lastUsedAt > longAgo, "the result moved lastUsedAt");
     client.close();
   });
 });

@@ -55,8 +55,8 @@ function repo(fullName: string) {
 }
 
 describe("GitHub repo search via HTTP", () => {
-  it("returns empty array for short queries", async () => {
-    const res = await app.inject({ method: "GET", url: "/api/github/repos?q=a" });
+  it("returns nothing when GitHub is not connected", async () => {
+    const res = await app.inject({ method: "GET", url: "/api/github/repos?q=test-repo" });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ repos: [] });
   });

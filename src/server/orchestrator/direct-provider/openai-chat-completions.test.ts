@@ -46,9 +46,6 @@ describe("createOpenAiChatCompletionsCall against shipped catalogue rows", () =>
     expect(url).toBe(`${entry.target.baseUrl}/chat/completions`);
     const sent = JSON.parse(init.body);
     expect(sent.model).toBe(entry.target.apiModelId);
-    if (entry.target.apiModelId !== entry.selection.modelId) {
-      expect(sent.model).not.toBe(entry.selection.modelId);
-    }
     expect(sent.messages).toEqual([{ role: "user", content: "clean this" }]);
     expect(init.headers.Authorization).toBe("Bearer test-key");
     for (const [name, value] of Object.entries(entry.target.headers ?? {})) {

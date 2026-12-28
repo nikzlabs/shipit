@@ -52,7 +52,6 @@ describe("Integration: GET /api/bootstrap", () => {
   afterEach(async () => {
     await app.close();
     dbManager.close();
-    await new Promise((r) => setTimeout(r, 50));
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch {
@@ -177,11 +176,12 @@ describe("Integration: GET /api/bootstrap", () => {
     const body = res.json();
 
     expect(body.templates.length).toBeGreaterThanOrEqual(12);
+    expect(body.templates.find((t: any) => t.id === "empty")).toMatchObject({
+      name: "Empty",
+      category: "utility",
+      description: expect.stringMatching(/\S/),
+    });
     for (const template of body.templates) {
-      expect(template).toHaveProperty("id");
-      expect(template).toHaveProperty("name");
-      expect(template).toHaveProperty("description");
-      expect(template).toHaveProperty("category");
       expect(template).not.toHaveProperty("files");
     }
   });
@@ -195,11 +195,10 @@ describe("Integration: GET /api/bootstrap", () => {
     expect(res.statusCode).toBe(200);
     const body = res.json();
 
-    expect(Array.isArray(body.agents)).toBe(true);
-    const claude = body.agents.find((a: any) => a.id === "claude");
-    expect(claude).toBeDefined();
-    expect(claude).toHaveProperty("name");
-    expect(claude).toHaveProperty("installed");
-    expect(claude).toHaveProperty("hasRunnableModels");
+    expect(body.agents.find((a: any) => a.id === "claude")).toMatchObject({
+      name: "Claude Code",
+      installed: expect.any(Boolean),
+      hasRunnableModels: expect.any(Boolean),
+    });
   });
 });

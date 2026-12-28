@@ -194,7 +194,6 @@ describe("per-turn account routing (docs/260)", () => {
     sessions.track("s1", "Test", path.join(root, "sessions", "s1"));
     const { turnRoute } = await runEnvPrep("s1", "claude");
     expect(turnRoute).toEqual({ kind: "account", id: second });
-    expect(turnRoute).not.toEqual({ kind: "reserved", id: "anthropic-key" });
   });
 
   it("keeps a session on the secondary after the primary's refusal clears — no move back (req 8)", async () => {
@@ -313,7 +312,7 @@ describe("per-turn account routing (docs/260)", () => {
   });
 });
 
-describe("detached system turns run the session's agent through per-turn selection", () => {
+describe("detached system turns run the session's persisted agent", () => {
   let root: string;
   let store: CredentialStore;
   let accounts: ProviderAccountManager;
@@ -344,17 +343,13 @@ describe("detached system turns run the session's agent through per-turn selecti
     else process.env.SHIPIT_SESSION_ID = savedSessionId;
   });
 
-  function codexSessionWithTwoAccounts(): { primary: string; secondary: string } {
-    const primary = accounts.create("openai", "Codex primary");
-    const secondary = accounts.create("openai", "Codex secondary");
-    for (const id of [primary.id, secondary.id]) {
-      accounts.setAccountStatus("openai", id, "ready");
-      seedAccountCredentials(root, "codex", id);
-    }
+  function trackCodexSession(): void {
+    const { id } = accounts.create("openai", "Codex");
+    accounts.setAccountStatus("openai", id, "ready");
+    seedAccountCredentials(root, "codex", id);
     sessions.track(SESSION, "Detached", path.join(root, "workspaces", SESSION));
     sessions.setAgentId(SESSION, "codex");
     sessions.setAgentPinned(SESSION);
-    return { primary: primary.id, secondary: secondary.id };
   }
 
   function wakeDeps() {
@@ -369,19 +364,17 @@ describe("detached system turns run the session's agent through per-turn selecti
   }
 
   it("corrects a runner seeded with the global default before the turn's env-prep", async () => {
-    const { secondary } = codexSessionWithTwoAccounts();
+    trackCodexSession();
     const stale = registry.getOrCreate(SESSION, path.join(root, "workspaces", SESSION), "claude");
     expect(stale.agentId).toBe("claude");
 
     await wakeSessionWithTurn(wakeDeps(), sessions.get(SESSION)!, { text: "a merged PR needs you" });
 
-    // This fixture does not wire account selection inside the dispatched turn.
     expect(registry.get(SESSION)?.agentId).toBe("codex");
-    expect(accounts.get("openai", secondary)?.lastUsedAt).toBeUndefined();
   });
 
   it("recreates a disposed runner from the persisted agent, not defaultAgentId", async () => {
-    codexSessionWithTwoAccounts();
+    trackCodexSession();
     registry.getOrCreate(SESSION, path.join(root, "workspaces", SESSION), "codex");
     registry.dispose(SESSION, { force: true });
     expect(registry.get(SESSION)).toBeUndefined();

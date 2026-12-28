@@ -115,7 +115,7 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
     const queued = await client.receiveType("message_queued");
     expect(queued).toMatchObject({ type: "message_queued", text: WAKE_TEXT });
     expect(runner.queueLength).toBe(1);
-    expect(userTurn.stdinData.join("")).not.toContain("MERGED");
+    expect(userTurn.stdinData.join("")).not.toContain(WAKE_TEXT);
     expect(completions).toEqual([]);
 
     userTurn.finish("user-turn-session");
@@ -231,8 +231,6 @@ describe("Integration: a dispatched wake behind a real turn (planning#256/planni
     // Restore residency explicitly because finish() clears the fake agent.
     runner.isStreamingActive = true;
     runner.setAgent(first as never);
-    expect(runner.getAgent()).not.toBeNull();
-    expect(credentialStore.getLiveSteering()).toBe(true);
 
     runner.mergeHold = true;
     client.send({ type: "send_message", text: "steer me mid-merge" });
