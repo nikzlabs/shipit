@@ -727,7 +727,8 @@ describe("PresentPane — comments", () => {
     const text = (await screen.findByText("Ship it on Friday.")).firstChild!;
 
     const range = document.createRange();
-    range.selectNodeContents(text);
+    range.setStart(text, "Ship it on ".length);
+    range.setEnd(text, "Ship it on Friday".length);
     range.getClientRects = () => [new DOMRect(0, 0, 10, 10)] as unknown as DOMRectList;
     vi.spyOn(window, "getSelection").mockReturnValue({
       isCollapsed: false, rangeCount: 1, getRangeAt: () => range, toString: () => "Friday",

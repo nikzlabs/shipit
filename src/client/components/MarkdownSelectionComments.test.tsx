@@ -405,9 +405,39 @@ issue: https://example.com/tickets/42
     });
 
     it.each([
+      ["a wrapped line", "Ship it\non **Friday**.\n\nOther.\n\nShip it\non **Friday**.", 0, "Ship it on Friday", 2],
+      ["two paragraphs", "One.\n\nTwo.\n\nOne.\n\nTwo.", 1, "One.\n\nTwo.", 2],
+      ["a code block and its header", "One.\n\n```ts\nx\n```\n\nTwo.\n\nOne.\n\n```ts\nx\n```\n\nTwo.", 2, "One.\n\nts\nCopy\nx\n\nTwo.", 3],
+    ])("keeps a comment over %s in place after a reload", async (_name, content, span, quote, expected) => {
+      const onAddComment = vi.fn();
+      const first = render(<MarkdownSelectionComments {...makeProps({ content, onAddComment })} />);
+      const shown = [...first.container.querySelectorAll<HTMLElement>("[data-markdown-block-index]")];
+      const range = document.createRange();
+      range.setStart(shown[expected].querySelector("p")!, 0);
+      const lastParagraph = shown[expected + span].querySelector("p")!;
+      range.setEnd(lastParagraph, lastParagraph.childNodes.length);
+      Object.defineProperty(range, "getClientRects", { value: () => [{ width: 1, height: 1, top: 0, left: 0, right: 1, bottom: 1 }] });
+      const getSelection = vi.spyOn(window, "getSelection").mockReturnValue({
+        isCollapsed: false, rangeCount: 1, getRangeAt: () => range, toString: () => quote, removeAllRanges: () => {},
+      } as unknown as Selection);
+      fireEvent(document, new Event("selectionchange"));
+      fireEvent.mouseDown(screen.getByTitle("Comment on this selection"));
+      fireEvent.change(screen.getByPlaceholderText(/Add a comment/), { target: { value: "note" } });
+      fireEvent.click(screen.getByText("Add"));
+      getSelection.mockRestore();
+      const [quotedText, contextBefore, contextAfter] = onAddComment.mock.calls[0] as string[];
+      first.unmount();
+
+      const comments = [comment({ quotedText, contextBefore, contextAfter, text: "note" })];
+      const { container } = render(<MarkdownSelectionComments {...makeProps({ content, comments })} />);
+      const blocks = [...container.querySelectorAll<HTMLElement>("[data-markdown-block-index]")];
+      expect(blocks.findIndex((b) => within(b).queryByText("note"))).toBe(expected);
+    });
+
+    it.each([
       ["inside a code block", "```ts\nconst ts = 1;\n```\n\nAbout ts here.", "pre", "const "],
-      ["before a code block in the same quote", "About ts.\n\n> The ts part\n>\n> ```ts\n> const ts = 1;\n> ```", "blockquote p", "About ts.The "],
-      ["after a code block in the same quote", "> ```ts\n> x\n> ```\n>\n> The ts part", "blockquote p", "xThe "],
+      ["before a code block in the same quote", "About ts.\n\n> The ts part\n>\n> ```ts\n> const ts = 1;\n> ```", "blockquote p", "About ts.\nThe "],
+      ["after a code block in the same quote", "> ```ts\n> x\n> ```\n>\n> The ts part", "blockquote p", "x\nThe "],
     ])("does not count a code block's label when it takes the context %s", (_name, content, selector, before) => {
       const onAddComment = vi.fn();
       const { container } = render(<MarkdownSelectionComments {...makeProps({ content, onAddComment })} />);
@@ -416,6 +446,27 @@ issue: https://example.com/tickets/42
       fireEvent.change(screen.getByPlaceholderText(/Add a comment/), { target: { value: "note" } });
       fireEvent.click(screen.getByText("Add"));
       expect(onAddComment.mock.calls[0].slice(0, 2)).toEqual(["ts", before]);
+    });
+
+    it.each([
+      ["from between blocks", (c: Element, w: Element[]) => [c, [...c.children].indexOf(w[1]), w[2], 1]],
+      ["from the edge of a block to the start of the next", (_c: Element, w: Element[]) => [w[1], 0, w[3], 0]],
+    ] as [string, (c: Element, w: Element[]) => [Node, number, Node, number]][])("quotes only the selected paragraphs %s", (_name, points) => {
+      const onAddComment = vi.fn();
+      const { container } = render(<MarkdownSelectionComments {...makeProps({ content: "Intro.\n\nOne.\n\nTwo.\n\nEnd.", onAddComment })} />);
+      const wrappers = [...container.querySelectorAll("[data-markdown-block-index]")];
+      const [startNode, start, endNode, end] = points(wrappers[0].parentElement!, wrappers);
+      const range = document.createRange();
+      range.setStart(startNode, start);
+      range.setEnd(endNode, end);
+      Object.defineProperty(range, "getClientRects", { value: () => [{ width: 1, height: 1, top: 0, left: 0, right: 1, bottom: 1 }] });
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+      fireEvent(document, new Event("selectionchange"));
+      fireEvent.mouseDown(screen.getByTitle("Comment on this selection"));
+      fireEvent.change(screen.getByPlaceholderText(/Add a comment/), { target: { value: "note" } });
+      fireEvent.click(screen.getByText("Add"));
+      expect(onAddComment).toHaveBeenCalledWith("One.\nTwo.", "Intro.\n", "\nEnd.", "note");
     });
 
     it("takes the context of the selected occurrence within one paragraph", () => {
@@ -648,6 +699,18 @@ issue: https://example.com/tickets/42
       expect(screen.getByText("Orphaned comments")).toBeInTheDocument();
       const blocks = container.querySelectorAll("[data-markdown-block-index]");
       for (const block of blocks) expect(within(block as HTMLElement).queryByText("about alpha")).toBeNull();
+    });
+
+    it("moves a comment saved in this view with its paragraph when another one is split", async () => {
+      const user = userEvent.setup();
+      const { container, rerender } = render(<StatefulComments content={"Intro\nMiddle\n\nTarget"} />);
+      selectText(container, "Target");
+      fireEvent.mouseDown(screen.getByTitle("Comment on this selection"));
+      await user.type(screen.getByPlaceholderText(/Add a comment/), "on target");
+      await user.click(screen.getByText("Add"));
+      rerender(<StatefulComments content={"Intro\n\nMiddle\n\nTarget"} />);
+      const blocks = [...container.querySelectorAll<HTMLElement>("[data-markdown-block-index]")];
+      expect(blocks.findIndex((b) => within(b).queryByText("on target"))).toBe(2);
     });
 
     it("saves a comment on the paragraph its box followed, not the box's original position", async () => {

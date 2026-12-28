@@ -7,6 +7,8 @@ import type {
   SelectionReviewComment,
 } from "../../shared/types.js";
 import { readFileWithinRoot, resolveSessionFilePath } from "../session-file-open.js";
+import { renderedMarkdownText } from "../../shared/markdown-blocks.js";
+import { indexForQuotes, locateQuote } from "../../shared/quote-match.js";
 import { ServiceError } from "./types.js";
 
 interface ReanchoredSplit {
@@ -14,35 +16,16 @@ interface ReanchoredSplit {
   orphaned: SelectionReviewComment[];
 }
 
-export function locateSelection(
-  content: string,
-  comment: Pick<SelectionReviewComment, "quotedText" | "contextBefore" | "contextAfter">,
-): number {
-  if (comment.quotedText === "") return -1;
-  let from = 0;
-  let firstMatch = -1;
-  while (from <= content.length) {
-    const idx = content.indexOf(comment.quotedText, from);
-    if (idx === -1) break;
-    if (firstMatch === -1) firstMatch = idx;
-    const before = content.slice(Math.max(0, idx - comment.contextBefore.length), idx);
-    const after = content.slice(idx + comment.quotedText.length, idx + comment.quotedText.length + comment.contextAfter.length);
-    if (
-      (comment.contextBefore === "" || before.endsWith(comment.contextBefore)) &&
-      (comment.contextAfter === "" || after.startsWith(comment.contextAfter))
-    ) {
-      return idx;
-    }
-    from = idx + 1;
-  }
-  return firstMatch;
-}
-
+/**
+ * `text` is the document as the reader sees it, because that is what a selection quotes. Anchored
+ * comments come back in document order.
+ */
 export function reanchorComments(
   comments: ReviewComment[],
-  content: string,
+  text: string,
 ): ReanchoredSplit & { lines: ReviewComment[] } {
-  const anchored: SelectionReviewComment[] = [];
+  const index = indexForQuotes(text);
+  const located: { comment: SelectionReviewComment; at: number }[] = [];
   const orphaned: SelectionReviewComment[] = [];
   const lines: ReviewComment[] = [];
 
@@ -51,13 +34,12 @@ export function reanchorComments(
       lines.push(comment);
       continue;
     }
-    if (locateSelection(content, comment) >= 0) {
-      anchored.push(comment);
-    } else {
-      orphaned.push(comment);
-    }
+    const at = locateQuote(index, comment);
+    if (at >= 0) located.push({ comment, at });
+    else orphaned.push(comment);
   }
 
+  const anchored = located.sort((a, b) => a.at - b.at).map(({ comment }) => comment);
   return { anchored, orphaned, lines };
 }
 
@@ -229,22 +211,23 @@ function truncateForPrompt(text: string, max = 200): string {
   return `${text.slice(0, max)}…`;
 }
 
+function blockquote(text: string): string {
+  return text.split("\n").map((line) => `> ${line}`.trimEnd()).join("\n");
+}
+
 function buildMarkdownPrompt(
   filePath: string,
   comments: ReviewComment[],
   fileContent: string,
   note?: string,
 ): string {
-  const { anchored, orphaned } = reanchorComments(comments, fileContent);
-  const inDocOrder = [...anchored].sort((a, b) => {
-    return locateSelection(fileContent, a) - locateSelection(fileContent, b);
-  });
+  const { anchored, orphaned } = reanchorComments(comments, renderedMarkdownText(fileContent));
 
   let prompt = `I've reviewed ${filePath} and have the following feedback:\n\n`;
   prompt += noteBlock(note);
 
-  for (const c of inDocOrder) {
-    prompt += `> ${truncateForPrompt(c.quotedText)}\n\n`;
+  for (const c of anchored) {
+    prompt += `${blockquote(truncateForPrompt(c.quotedText.trim()))}\n\n`;
     prompt += `${c.text}\n\n`;
   }
 

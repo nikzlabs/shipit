@@ -1,7 +1,5 @@
 // eslint-disable-next-line no-restricted-imports -- useEffect: selection listener + DOM measurement, CSS Custom Highlight painting
 import { useState, useEffect, type Dispatch, type RefObject, type SetStateAction } from "react";
-import { selectionContext } from "../utils/anchoring.js";
-import type { MarkdownBlock } from "../utils/markdown.js";
 import type { PendingSelection, SelectionSnapshot } from "../types.js";
 
 const HIGHLIGHT_NAME = "shipit-pending-comment";
@@ -18,13 +16,13 @@ function blockIndexForNode(node: Node, container: HTMLElement): number | null {
   return Number.isFinite(index) ? index : null;
 }
 
-function readSelection(container: HTMLElement | null, blocks: MarkdownBlock[]): SelectionSnapshot | null {
+function readSelection(container: HTMLElement | null): SelectionSnapshot | null {
   const sel = window.getSelection();
   if (!sel || sel.isCollapsed || !container || sel.rangeCount === 0) return null;
   const range = sel.getRangeAt(0);
   if (!container.contains(range.commonAncestorContainer)) return null;
-  const quotedText = sel.toString();
-  if (!quotedText.trim()) return null;
+  const copiedText = sel.toString();
+  if (!copiedText.trim()) return null;
   const rects = Array.from(range.getClientRects()).filter(
     (r) => r.width > 0 || r.height > 0,
   );
@@ -34,8 +32,7 @@ function readSelection(container: HTMLElement | null, blocks: MarkdownBlock[]): 
   return {
     first: rects[0],
     last: rects[rects.length - 1],
-    quotedText,
-    ...selectionContext(container, range, quotedText, blocks),
+    copiedText,
     range: range.cloneRange(),
     blockIndex,
   };
@@ -44,7 +41,6 @@ function readSelection(container: HTMLElement | null, blocks: MarkdownBlock[]): 
 export function useMarkdownSelection(
   containerRef: RefObject<HTMLDivElement | null>,
   pendingSelection: PendingSelection | null,
-  blocks: MarkdownBlock[],
 ): {
   snapshot: SelectionSnapshot | null;
   setSnapshot: Dispatch<SetStateAction<SelectionSnapshot | null>>;
@@ -57,10 +53,10 @@ export function useMarkdownSelection(
       setSnapshot(null);
       return;
     }
-    const handler = () => setSnapshot(readSelection(containerRef.current, blocks));
+    const handler = () => setSnapshot(readSelection(containerRef.current));
     document.addEventListener("selectionchange", handler);
     return () => document.removeEventListener("selectionchange", handler);
-  }, [pendingSelection, containerRef, blocks]);
+  }, [pendingSelection, containerRef]);
 
   // Keep the range visible after focus moves to the comment input.
   // eslint-disable-next-line no-restricted-syntax -- not a data effect; registers a side-effecting CSS highlight

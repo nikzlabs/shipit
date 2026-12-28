@@ -6,6 +6,7 @@ import { MarkdownBlock } from "./MarkdownBlock.js";
 import { CommentInput } from "./CommentInput.js";
 import { CommentCard } from "./CommentCard.js";
 import { FloatingCommentButton } from "./FloatingCommentButton.js";
+import { quoteSelection } from "./utils/anchoring.js";
 import { splitIntoTopLevelBlocks, TOP_MARGIN_CLASS } from "./utils/markdown.js";
 import { useMarkdownSelection } from "./hooks/useMarkdownSelection.js";
 import { useCommentAnchoring } from "./hooks/useCommentAnchoring.js";
@@ -99,13 +100,18 @@ export function MarkdownSelectionComments({
   const pendingBlockIndexRef = useRef(pendingBlockIndex);
   pendingBlockIndexRef.current = pendingBlockIndex;
 
-  const { snapshot, setSnapshot } = useMarkdownSelection(containerRef, pendingSelection, blocks);
+  const { snapshot, setSnapshot } = useMarkdownSelection(containerRef, pendingSelection);
 
   // Use the captured selection because focus changes can clear the live one.
   const handleStartComment = useCallback((snap: SelectionSnapshot) => {
-    setPendingSelection(snap);
+    if (!containerRef.current) return;
+    setPendingSelection({
+      ...quoteSelection(containerRef.current, snap.range, snap.copiedText, blocks),
+      range: snap.range,
+      blockIndex: snap.blockIndex,
+    });
     setSnapshot(null);
-  }, [setSnapshot]);
+  }, [setSnapshot, blocks]);
 
   const pendingInput = pendingSelection ? (
     <CommentInput
