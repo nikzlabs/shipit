@@ -45,7 +45,7 @@ function ToggleSwitch({
   );
 }
 
-function ManagedWaitInfo({ label, body }: { label: string; body: ReactNode }) {
+function ManagedInfo({ label, children }: { label: string; children: ReactNode }) {
   return (
     <TooltipProvider>
       <Tooltip>
@@ -65,15 +65,21 @@ function ManagedWaitInfo({ label, body }: { label: string; body: ReactNode }) {
           collisionPadding={12}
           className="z-[60] w-[min(calc(100vw-2rem),16rem)] whitespace-normal p-2.5 text-(--color-text-secondary)"
         >
-          <div>
-            <span className="block font-medium text-(--color-text-primary)">
-              ShipIt will merge this PR itself.
-            </span>
-            <span className="block mt-0.5">{body}</span>
-          </div>
+          <div>{children}</div>
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>
+  );
+}
+
+function ManagedWaitInfo({ label, body }: { label: string; body: ReactNode }) {
+  return (
+    <ManagedInfo label={label}>
+      <span className="block font-medium text-(--color-text-primary)">
+        ShipIt will merge this PR itself.
+      </span>
+      <span className="block mt-0.5">{body}</span>
+    </ManagedInfo>
   );
 }
 
@@ -113,44 +119,23 @@ function ManagedMergeInfo({
   }
 
   return (
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            className="inline-flex h-5 w-5 items-center justify-center rounded text-(--color-text-secondary) hover:text-(--color-text-primary) focus:outline-none focus:ring-2 focus:ring-(--color-border-focus)"
-            aria-label="Auto-merge requirements"
-            onClick={(event) => event.preventDefault()}
-          >
-            <InfoIcon size={ICON_SIZE.XS} />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent
-          side="bottom"
-          align="end"
-          collisionPadding={12}
-          className="z-[60] w-[min(calc(100vw-2rem),16rem)] whitespace-normal p-2.5 text-(--color-text-secondary)"
-        >
-          <div>
-            {reason ? (
-              <>
-                <span className="block font-medium text-(--color-text-primary)">GitHub couldn’t enable native auto-merge:</span>
-                <span className="block mt-0.5 italic">“{reason}”</span>
-                <span className="block mt-1">ShipIt will merge this PR itself when CI passes.</span>
-              </>
-            ) : (
-              "GitHub auto-merge requires branch protection rules. ShipIt will merge this PR when CI passes."
-            )}
-            {settingsUrl && (
-              <a href={settingsUrl} target="_blank" rel="noopener noreferrer"
-                className="block mt-1 underline hover:opacity-80 text-(--color-text-link)">
-                Configure in GitHub settings
-              </a>
-            )}
-          </div>
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <ManagedInfo label="Auto-merge requirements">
+      {reason ? (
+        <>
+          <span className="block font-medium text-(--color-text-primary)">GitHub couldn’t enable native auto-merge:</span>
+          <span className="block mt-0.5 italic">“{reason}”</span>
+          <span className="block mt-1">ShipIt will merge this PR itself when CI passes.</span>
+        </>
+      ) : (
+        "GitHub auto-merge requires branch protection rules. ShipIt will merge this PR when CI passes."
+      )}
+      {settingsUrl && (
+        <a href={settingsUrl} target="_blank" rel="noopener noreferrer"
+          className="block mt-1 underline hover:opacity-80 text-(--color-text-link)">
+          Configure in GitHub settings
+        </a>
+      )}
+    </ManagedInfo>
   );
 }
 

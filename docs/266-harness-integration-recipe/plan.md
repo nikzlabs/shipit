@@ -363,8 +363,8 @@ for scoped-home spawns; a miss silently bills the wrong route),
 `LEGACY_CREDENTIAL_PATHS` / `LEGACY_CREDENTIAL_MARKERS`
 (`provider-account-manager.ts:59,84`), `REVIEWER_DEFAULT_EFFORT`
 (`reviewer-model.ts:93` — must be a level the harness actually offers;
-guard-tested), client `harnessNames`
-(`Settings/ProviderAccountRows.tsx:91`).
+guard-tested), client
+`SUB_AGENT_DISPLAY_NAMES` (`client/utils/subagent-runs.ts`).
 
 Also compiler-forced: the `switch` in `buildLocalAgentFactory`
 (`orchestrator/app-di.ts:702` — exhaustive `never` default).
@@ -431,9 +431,6 @@ String-literal validators that **drop or reject a new id**:
   for a CLI with onboarding or workspace-trust prompts (Cursor's `--trust`).
 - `session/agent-shim/shipit.ts:118,270` — the shim help text's
   `--agent claude|codex` copy.
-- `client/components/MessageList/cards/SubAgentCards.tsx:14` —
-  `SUB_AGENT_DISPLAY_NAMES`; a missing entry shows the raw id on
-  consult/spawn cards.
 
 ### 6. The session adapter — `src/server/session/agents/<id>/`
 

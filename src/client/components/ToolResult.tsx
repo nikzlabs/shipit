@@ -96,8 +96,8 @@ function ExpandToggle({ state }: { state: Expandable }) {
   );
 }
 
-function BashResult({ content, isError, maxLines, lazy }: { content: string; isError?: boolean; maxLines?: number; lazy?: LazyResultBody }) {
-  const state = useExpandable(content, maxLines ?? BASH_MAX_LINES, lazy);
+function TextResult({ content, isError, maxLines, clipClass, lazy }: { content: string; isError?: boolean; maxLines: number; clipClass: string; lazy?: LazyResultBody }) {
+  const state = useExpandable(content, maxLines, lazy);
   const { displayText } = state;
 
   return (
@@ -111,7 +111,7 @@ function BashResult({ content, isError, maxLines, lazy }: { content: string; isE
       <pre
         className={`p-2 text-xs font-mono whitespace-pre-wrap break-all leading-relaxed ${
           isError ? "text-(--color-error)" : "text-(--color-text-primary)"
-        } ${state.clipped ? "max-h-[20rem] overflow-hidden" : ""}`}
+        } ${state.clipped ? `${clipClass} overflow-hidden` : ""}`}
       >
         {displayText}
       </pre>
@@ -180,30 +180,6 @@ function GrepResult({ content, maxLines, lazy }: { content: string; maxLines?: n
             </div>
           );
         })}
-      </pre>
-      <ExpandToggle state={state} />
-    </div>
-  );
-}
-
-function GenericResult({ content, isError, maxLines, lazy }: { content: string; isError?: boolean; maxLines?: number; lazy?: LazyResultBody }) {
-  const state = useExpandable(content, maxLines ?? GENERIC_MAX_LINES, lazy);
-  const { displayText } = state;
-
-  return (
-    <div
-      className={`mt-1 rounded overflow-hidden border ${
-        isError
-          ? "border-(--color-error)/50 bg-(--color-error-subtle)"
-          : "border-(--color-border-secondary)/50 bg-(--color-bg-primary)"
-      }`}
-    >
-      <pre
-        className={`p-2 text-xs font-mono whitespace-pre-wrap break-all leading-relaxed ${
-          isError ? "text-(--color-error)" : "text-(--color-text-primary)"
-        } ${state.clipped ? "max-h-[12rem] overflow-hidden" : ""}`}
-      >
-        {displayText}
       </pre>
       <ExpandToggle state={state} />
     </div>
@@ -377,13 +353,13 @@ export function ToolResult({ tool, result, filePath }: {
   let textResult = null;
   if (hasContent || result.isError) {
     if (tool === "Bash") {
-      textResult = <BashResult content={displayContent} isError={result.isError} maxLines={textMaxLines} lazy={textLazy} />;
+      textResult = <TextResult content={displayContent} isError={result.isError} maxLines={textMaxLines ?? BASH_MAX_LINES} clipClass="max-h-[20rem]" lazy={textLazy} />;
     } else if (tool === "Read") {
       textResult = <ReadResult content={displayContent} maxLines={textMaxLines} lazy={textLazy} {...(filePath ? { filePath } : {})} />;
     } else if (tool === "Grep" || tool === "Glob") {
       textResult = <GrepResult content={displayContent} maxLines={textMaxLines} lazy={textLazy} />;
     } else {
-      textResult = <GenericResult content={displayContent} isError={result.isError} maxLines={textMaxLines} lazy={textLazy} />;
+      textResult = <TextResult content={displayContent} isError={result.isError} maxLines={textMaxLines ?? GENERIC_MAX_LINES} clipClass="max-h-[12rem]" lazy={textLazy} />;
     }
   }
 

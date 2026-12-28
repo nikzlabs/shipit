@@ -164,28 +164,7 @@ function TranscriptRowInner({
   const msg = anchor;
   if (!msg) return null;
 
-  const card = renderMessageCard(msg, {
-    ...(activeSessionId ? { sessionId: activeSessionId } : {}),
-    onResumeSession: handlers.onResumeSession,
-    onSubmitBugReport: handlers.onSubmitBugReport,
-    onDismissBugReport: handlers.onDismissBugReport,
-    onEgressDecision: handlers.onEgressDecision,
-    onSettingsProposalDecision: handlers.onSettingsProposalDecision,
-    onScheduleProposalDecision: handlers.onScheduleProposalDecision,
-    onIssueRuleProposalDecision: handlers.onIssueRuleProposalDecision,
-    onScheduleNotesAccessDecision: handlers.onScheduleNotesAccessDecision,
-    onResolvePermission: handlers.onResolvePermission,
-    onUndoIssueWrite: handlers.onUndoIssueWrite,
-    onStartRepoSession: handlers.onStartRepoSession,
-    onDeclineRepoSession: handlers.onDeclineRepoSession,
-    onDeliverSessionMessage: handlers.onDeliverSessionMessage,
-    onDeclineSessionMessage: handlers.onDeclineSessionMessage,
-    onOpenIssue: handlers.onOpenIssue,
-    onSendFollowUp: handlers.onSendFollowUp,
-    onReleaseConfirm: handlers.onReleaseConfirm,
-    onReleaseCancel: handlers.onReleaseCancel,
-    onAgentInterfaceMessage: handlers.onAgentInterfaceMessage,
-  });
+  const card = renderMessageCard(msg, { ...handlers, ...(activeSessionId ? { sessionId: activeSessionId } : {}) });
   if (card) return <>{card}</>;
 
   const msgMatches = matchesByMessage.get(i) ?? EMPTY_MATCHES;

@@ -18,6 +18,29 @@ function blockIndexForNode(node: Node, container: HTMLElement): number | null {
   return Number.isFinite(index) ? index : null;
 }
 
+function readSelection(container: HTMLElement | null, blocks: MarkdownBlock[]): SelectionSnapshot | null {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !container || sel.rangeCount === 0) return null;
+  const range = sel.getRangeAt(0);
+  if (!container.contains(range.commonAncestorContainer)) return null;
+  const quotedText = sel.toString();
+  if (!quotedText.trim()) return null;
+  const rects = Array.from(range.getClientRects()).filter(
+    (r) => r.width > 0 || r.height > 0,
+  );
+  if (rects.length === 0) return null;
+  const blockIndex = blockIndexForNode(range.endContainer, container);
+  if (blockIndex === null) return null;
+  return {
+    first: rects[0],
+    last: rects[rects.length - 1],
+    quotedText,
+    ...selectionContext(container, range, quotedText, blocks),
+    range: range.cloneRange(),
+    blockIndex,
+  };
+}
+
 export function useMarkdownSelection(
   containerRef: RefObject<HTMLDivElement | null>,
   pendingSelection: PendingSelection | null,
@@ -34,48 +57,7 @@ export function useMarkdownSelection(
       setSnapshot(null);
       return;
     }
-    const handler = () => {
-      const sel = window.getSelection();
-      const container = containerRef.current;
-      if (!sel || sel.isCollapsed || !container) {
-        setSnapshot(null);
-        return;
-      }
-      if (sel.rangeCount === 0) {
-        setSnapshot(null);
-        return;
-      }
-      const range = sel.getRangeAt(0);
-      if (!container.contains(range.commonAncestorContainer)) {
-        setSnapshot(null);
-        return;
-      }
-      const quotedText = sel.toString();
-      if (!quotedText.trim()) {
-        setSnapshot(null);
-        return;
-      }
-      const rects = Array.from(range.getClientRects()).filter(
-        (r) => r.width > 0 || r.height > 0,
-      );
-      if (rects.length === 0) {
-        setSnapshot(null);
-        return;
-      }
-      const blockIndex = blockIndexForNode(range.endContainer, container);
-      if (blockIndex === null) {
-        setSnapshot(null);
-        return;
-      }
-      setSnapshot({
-        first: rects[0],
-        last: rects[rects.length - 1],
-        quotedText,
-        ...selectionContext(container, range, quotedText, blocks),
-        range: range.cloneRange(),
-        blockIndex,
-      });
-    };
+    const handler = () => setSnapshot(readSelection(containerRef.current, blocks));
     document.addEventListener("selectionchange", handler);
     return () => document.removeEventListener("selectionchange", handler);
   }, [pendingSelection, containerRef, blocks]);

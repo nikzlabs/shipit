@@ -65,28 +65,17 @@ export function SessionHealthStrip({ sessionId, onReconnectWs }: SessionHealthSt
   // eslint-disable-next-line no-restricted-syntax -- timeout for derived UI state
   useEffect(() => {
     if (!isRestarting || !restartStartedAt) return;
-    const elapsed = Date.now() - restartStartedAt;
-    const remaining = RESTART_OVERLAY_TIMEOUT_MS - elapsed;
+    const fail = () => {
+      const message = "Restart timed out — the new container did not become ready. See diagnostics below.";
+      setRescueState({ phase: "failed", reason: "timeout", message, startedAt: restartStartedAt });
+      setActionError(message);
+    };
+    const remaining = RESTART_OVERLAY_TIMEOUT_MS - (Date.now() - restartStartedAt);
     if (remaining <= 0) {
-
-      setRescueState({
-        phase: "failed",
-        reason: "timeout",
-        message: "Restart timed out — the new container did not become ready. See diagnostics below.",
-        startedAt: restartStartedAt,
-      });
-      setActionError("Restart timed out — the new container did not become ready. See diagnostics below.");
+      fail();
       return;
     }
-    const id = setTimeout(() => {
-      setRescueState({
-        phase: "failed",
-        reason: "timeout",
-        message: "Restart timed out — the new container did not become ready. See diagnostics below.",
-        startedAt: restartStartedAt,
-      });
-      setActionError("Restart timed out — the new container did not become ready. See diagnostics below.");
-    }, remaining);
+    const id = setTimeout(fail, remaining);
     return () => clearTimeout(id);
   }, [isRestarting, restartStartedAt, setRescueState, setActionError]);
 

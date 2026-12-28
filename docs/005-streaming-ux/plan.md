@@ -39,10 +39,10 @@ Tool results are displayed inline in chat beneath each tool invocation, collapsi
 
 | Renderer | Tools | Truncation |
 |----------|-------|-----------|
-| `BashResult` | Bash | 30 lines, red text for errors |
+| `TextResult` | Bash | 30 lines, red text for errors |
 | `ReadResult` | Read | 20 lines, syntax highlighting |
 | `GrepResult` | Grep, Glob | 20 lines, colored paths/line numbers |
-| `GenericResult` | All others | 15 lines, monospace |
+| `TextResult` | All others | 15 lines, monospace |
 
 Outputs exceeding 1MB are truncated at parse time in `App.tsx`.
 

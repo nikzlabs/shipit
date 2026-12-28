@@ -14,7 +14,8 @@ import { useApi, ApiError } from "../../hooks/useApi.js";
 import { ICON_SIZE } from "../../design-tokens.js";
 import { useSessionStore } from "../../stores/session-store.js";
 import { useUiStore } from "../../stores/ui-store.js";
-import type { RestartContainerResult } from "./utils/healthState.js";
+import type { RescuePhase } from "../../../server/shared/types.js";
+import type { RestartContainerResult } from "../../../server/orchestrator/services/recovery.js";
 
 export interface RecoveryActionsProps {
   sessionId: string;
@@ -77,15 +78,13 @@ export function RecoveryActions({
     }
   }, [api, sessionId, poll, isCurrent, setActionError]);
 
-  const onRestart = useCallback(async () => {
+  const restart = async (path: string, phase: RescuePhase, action: string) => {
     if (!sessionId) return;
     const startedAt = Date.now();
     setActionError(null);
-    setRescueState({ phase: "stopping_stack", startedAt });
+    setRescueState({ phase, startedAt });
     try {
-      const result = await api.post<RestartContainerResult>(
-        `/api/sessions/${sessionId}/container/restart`,
-      );
+      const result = await api.post<RestartContainerResult>(path);
 
       if (isCurrent()) onReconnectWs();
 
@@ -100,42 +99,13 @@ export function RecoveryActions({
           }, 1500);
         }
       } else if (result.newContainerState === "missing" && result.error) {
-        reportFailure("Restart all", "create_failed", result.error, startedAt);
+        reportFailure(action, "create_failed", result.error, startedAt);
       }
       void poll();
     } catch (e) {
-      reportFailure("Restart all", "request_error", e instanceof ApiError ? e.message : String(e), startedAt);
+      reportFailure(action, "request_error", e instanceof ApiError ? e.message : String(e), startedAt);
     }
-  }, [api, sessionId, onReconnectWs, poll, isCurrent, reportFailure, setRescueState, setActionError]);
-
-  const onRestartAgent = useCallback(async () => {
-    if (!sessionId) return;
-    const startedAt = Date.now();
-    setActionError(null);
-    setRescueState({ phase: "restarting_agent", startedAt });
-    try {
-      const result = await api.post<RestartContainerResult>(
-        `/api/sessions/${sessionId}/agent/container/restart`,
-      );
-      if (isCurrent()) onReconnectWs();
-      if (result.newContainerState === "running" && isCurrent()) {
-        const rs = useSessionStore.getState().rescueState;
-        if (rs && rs.phase !== "ready" && rs.phase !== "failed") {
-          setRescueState({ phase: "ready", startedAt });
-          setTimeout(() => {
-            if (useSessionStore.getState().rescueState?.phase === "ready") {
-              setRescueState(null);
-            }
-          }, 1500);
-        }
-      } else if (result.newContainerState === "missing" && result.error) {
-        reportFailure("Restart agent container", "create_failed", result.error, startedAt);
-      }
-      void poll();
-    } catch (e) {
-      reportFailure("Restart agent container", "request_error", e instanceof ApiError ? e.message : String(e), startedAt);
-    }
-  }, [api, sessionId, onReconnectWs, poll, isCurrent, reportFailure, setRescueState, setActionError]);
+  };
 
   return (
     <div className="flex flex-wrap items-center gap-2 min-w-0">
@@ -175,7 +145,7 @@ export function RecoveryActions({
         <Button
           variant="ghost"
           size="md"
-          onClick={() => void onRestartAgent()}
+          onClick={() => void restart(`/api/sessions/${sessionId}/agent/container/restart`, "restarting_agent", "Restart agent container")}
           disabled={isRestarting}
           title="Destroy and recreate just the agent container. Leaves the compose stack running — use when the agent is wedged but your preview/dev-server are fine."
         >
@@ -188,7 +158,7 @@ export function RecoveryActions({
       <Button
         variant="secondary"
         size="md"
-        onClick={() => void onRestart()}
+        onClick={() => void restart(`/api/sessions/${sessionId}/container/restart`, "stopping_stack", "Restart all")}
         disabled={isRestarting}
         title={agentRestartRebuildsServices
           ? "Stop the compose stack, destroy the agent container, then recreate everything from scratch. The network mode changed, so an agent-only restart cannot keep the services running."

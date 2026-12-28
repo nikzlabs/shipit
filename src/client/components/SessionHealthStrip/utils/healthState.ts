@@ -1,35 +1,9 @@
 
 
 import type { RescuePhase } from "../../../../server/shared/types.js";
+import type { ContainerHealth as ServerContainerHealth } from "../../../../server/orchestrator/services/health.js";
 
-export type ContainerState =
-  | "running"
-  | "starting"
-  | "stopping"
-  | "stopped"
-  | "missing"
-  | "unknown";
-
-export interface ContainerHealth {
-  containerState: ContainerState;
-  workerReachable: boolean;
-  workerLatencyMs: number | null;
-  agentRunning: boolean | null;
-  lastEventAt: number | null;
-  runnerRunningFlag: boolean | null;
-  viewerCount: number | null;
-  lastCreateError: string | null;
-  lastCreateErrorAt: number | null;
-  workerUrl: string | null;
-  containerId: string | null;
-}
-
-export interface RestartContainerResult {
-  ok: true;
-  noContainer: boolean;
-  newContainerState: "running" | "starting" | "missing" | "pending";
-  error: string | null;
-}
+export type ContainerHealth = Omit<ServerContainerHealth, "bootedLimits">;
 
 export const POLL_INTERVAL_MS = 10_000;
 

@@ -14,7 +14,7 @@ import { usePresentStore, type Presentation } from "../stores/present-store.js";
 import { useUiStore } from "../stores/ui-store.js";
 import { slugifyHeading } from "../utils/shipit-link.js";
 import { openShipitLinkHref } from "../utils/open-shipit-link.js";
-import { PresentGallery } from "./PresentGallery.js";
+import { basename, PresentGallery } from "./PresentGallery.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { FileContentView } from "./FileContentView/FileContentView.js";
 import { FileReviewFooter } from "./FileContentView/FileReviewFooter.js";
@@ -520,11 +520,6 @@ export function suggestDownloadName(title: string | undefined, mimeType: string)
     ? title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
     : "presentation";
   return `${base || "presentation"}.${ext}`;
-}
-
-function basename(filePath: string): string {
-  const segment = filePath.replace(/\/+$/, "").split("/").pop();
-  return segment && segment.length > 0 ? segment : filePath;
 }
 
 export function mimeTypeToExtension(mimeType: string): string {

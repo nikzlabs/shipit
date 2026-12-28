@@ -14,111 +14,16 @@ import { useApi, ApiError } from "../hooks/useApi.js";
 import { ICON_SIZE } from "../design-tokens.js";
 
 import type { NodeRuntimeStatus } from "../../server/shared/types.js";
-
-interface ContainerHealthPayload {
-  containerState: string;
-  workerReachable: boolean;
-  workerLatencyMs: number | null;
-  agentRunning: boolean | null;
-  lastEventAt: number | null;
-  runnerRunningFlag: boolean | null;
-  viewerCount: number | null;
-  lastCreateError: string | null;
-  lastCreateErrorAt: number | null;
-  workerUrl: string | null;
-  containerId: string | null;
-
-  bootedLimits: { memoryLimit: number; cpuQuota: number; pidsLimit: number } | null;
-}
-
-interface ServiceDiagnostic {
-  name: string;
-  status: "stopped" | "starting" | "running" | "error";
-  preview: "auto" | "manual";
-  port: number | null;
-  containerIp: string | null;
-  error: string | null;
-  logTail: string;
-}
-
-interface RunnerDiagnostic {
-  running: boolean;
-  viewerCount: number;
-  queueLength: number;
-  lastSseEventAt: number;
-  turnEventBufferSize: number;
-  disposed: boolean;
-}
-
-interface LogEntry {
-  source: "stderr" | "stdout" | "server" | "preview" | "install";
-  text: string;
-  timestamp: string;
-}
-
-interface SessionMemorySizing {
-  effectiveMb: number;
-  autoMb: number;
-  hostMb: number;
-  reserveMb: number;
-  usableMb: number;
-  baselineSource: "auto" | "DEFAULT_SESSION_MEMORY_MB";
-  capSource: "host" | "MAX_SESSION_MEMORY_MB";
-  capApplied: boolean;
-}
-
-interface ParsedShipitConfig {
-  agent: { install: string[] };
-  compose?: { file: string; dockerSocket: boolean };
-  version?: number;
-  warnings: string[];
-
-  parseError?: string;
-
-  sizing: SessionMemorySizing;
-}
-
-interface OomBreakerState {
-  tripped: boolean;
-  countInWindow: number;
-  lastOomAt: number | null;
-  trippedAt: number | null;
-  threshold: number;
-  windowMs: number;
-}
-
-interface ProviderRouteDiagnostic {
-  agentId: string | null;
-  kind: "account" | "reserved" | null;
-  routeId: string | null;
-  label: string;
-}
-
-/**
- * Present when `agent.install` resolves no dependency-input set — the
- * content-keyed install skip is off, and so is the dependency re-check after a
- * tree rewrite ShipIt performs. The server renders the whole explanation +
- * remedy, so the panel never has to restate the rule.
- */
-interface InstallContentKeyOff {
-  commands: string[];
-  notice: string;
-}
-
-interface DiagnosticsPayload {
-  sessionId: string;
-  generatedAt: number;
-  health: ContainerHealthPayload | { error: string };
-  services: ServiceDiagnostic[];
-  stackStartError: string | null;
-  runner: RunnerDiagnostic | null;
-  recentLogs: LogEntry[];
-  parsedConfig: ParsedShipitConfig | null;
-  oomBreaker: OomBreakerState | null;
-  providerRoute: ProviderRouteDiagnostic | null;
-  nodeRuntime: NodeRuntimeStatus | null;
-  installContentKeyOff: InstallContentKeyOff | null;
-}
+import type {
+  ParsedShipitConfig,
+  ProviderRouteDiagnostic,
+  RunnerDiagnostic,
+  ServiceDiagnostic,
+  SessionDiagnostics,
+} from "../../server/orchestrator/services/diagnostics.js";
+import type { ContainerHealth } from "../../server/orchestrator/services/health.js";
+import type { OomBreakerState } from "../../server/orchestrator/oom-circuit-breaker.js";
+import type { InstallContentKeyOff } from "../../server/orchestrator/install-content-key.js";
 
 const POLL_INTERVAL_MS = 2000;
 
@@ -130,13 +35,13 @@ export interface SessionDiagnosticsPanelProps {
 
 export function SessionDiagnosticsPanel({ sessionId, open, onOpenChange }: SessionDiagnosticsPanelProps) {
   const api = useApi();
-  const [data, setData] = useState<DiagnosticsPayload | null>(null);
+  const [data, setData] = useState<SessionDiagnostics | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const poll = useCallback(async () => {
     if (!sessionId) return;
     try {
-      const fresh = await api.get<DiagnosticsPayload>(`/api/sessions/${sessionId}/diagnostics`);
+      const fresh = await api.get<SessionDiagnostics>(`/api/sessions/${sessionId}/diagnostics`);
       setData(fresh);
       setError(null);
     } catch (e) {
@@ -287,7 +192,7 @@ function KvRow({
   );
 }
 
-function HealthRows({ health }: { health: DiagnosticsPayload["health"] }) {
+function HealthRows({ health }: { health: SessionDiagnostics["health"] }) {
   if ("error" in health) {
     return <KvRow label="health" value={health.error} valueClass="text-(--color-error)" />;
   }
@@ -367,7 +272,7 @@ function ParsedConfigRows({
 }: {
   config: ParsedShipitConfig | null;
 
-  bootedLimits: { memoryLimit: number; cpuQuota: number; pidsLimit: number } | null;
+  bootedLimits: ContainerHealth["bootedLimits"];
   /**
    * Set when `agent.install` resolves no dependency-input set: a config fact, not a failure.
    */

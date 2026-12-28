@@ -214,10 +214,18 @@ export function buildVisualElements(messages: ChatMessage[], previous?: VisualEl
     const canGroupTools = msg.role === "assistant" && groupableTools.length > 0;
 
     const carriesCard = hasTranscriptCard(msg);
+    const hasVisibleContent = !!msg.text.trim() || !!msg.images?.length || !!msg.files?.length;
+    const extractableStandalone = nonSubagentTools.filter(
+      (t) => isStandaloneTool(t.name) && !isTaskListTool(t.name),
+    );
+    const pushStandalone = () => {
+      for (const tool of extractableStandalone) {
+        const result = msg.toolResults?.find((r) => r.toolUseId === tool.id);
+        elements.push({ kind: "standalone-tool", tool, result, streaming: !!msg.streaming, messageIndex: i });
+      }
+    };
 
     if (canGroupTools) {
-
-      const hasVisibleContent = !!msg.text.trim() || !!msg.images?.length || !!msg.files?.length;
       if (hasVisibleContent) {
         flushTools();
         elements.push({ kind: "message", index: i, hideTools: true });
@@ -230,31 +238,17 @@ export function buildVisualElements(messages: ChatMessage[], previous?: VisualEl
       toolMsgIndices.push(i);
       lastToolMsgStreaming = !!msg.streaming;
 
-      const extractableStandalone = nonSubagentTools.filter(
-        (t) => isStandaloneTool(t.name) && !isTaskListTool(t.name),
-      );
       if (extractableStandalone.length > 0) {
         flushTools();
-        for (const tool of extractableStandalone) {
-          const result = msg.toolResults?.find((r) => r.toolUseId === tool.id);
-          elements.push({ kind: "standalone-tool", tool, result, streaming: !!msg.streaming, messageIndex: i });
-        }
+        pushStandalone();
       }
     } else if (nonSubagentTools.length > 0 || msg.text.trim() || msg.images?.length || msg.files?.length || msg.role === "user" || carriesCard) {
       flushTools();
-      const hasVisibleContent = !!msg.text.trim() || !!msg.images?.length || !!msg.files?.length;
-
-      const extractableStandalone = nonSubagentTools.filter(
-        (t) => isStandaloneTool(t.name) && !isTaskListTool(t.name),
-      );
       const standaloneOnly = msg.role === "assistant" && !hasVisibleContent
         && extractableStandalone.length > 0
         && nonSubagentTools.every((t) => isStandaloneTool(t.name));
       if (standaloneOnly) {
-        for (const tool of extractableStandalone) {
-          const result = msg.toolResults?.find((r) => r.toolUseId === tool.id);
-          elements.push({ kind: "standalone-tool", tool, result, streaming: !!msg.streaming, messageIndex: i });
-        }
+        pushStandalone();
       } else {
 
         const hideSubagentOnly = subagentTools.length > 0

@@ -226,7 +226,10 @@ describe("SessionHealthStrip", () => {
   });
 
   describe("button click sets rescueState with startedAt", () => {
-    it("sets rescueState with startedAt when Restart agent container is clicked", async () => {
+    it.each([
+      ["Restart agent container", "/api/sessions/sess-1/agent/container/restart", "restarting_agent"],
+      ["Restart all", "/api/sessions/sess-1/container/restart", "stopping_stack"],
+    ])("sets rescueState with startedAt when %s is clicked", async (name, path, phase) => {
 
       const restarted = { ok: true, noContainer: false, newContainerState: "starting", error: null };
       fetchMock.mockImplementation(async (url: string) => new Response(
@@ -242,15 +245,14 @@ describe("SessionHealthStrip", () => {
         expect(matches.length).toBeGreaterThan(0);
       });
 
-      const restartButton = screen.getByRole("button", { name: "Restart agent container" });
-      fireEvent.click(restartButton);
+      fireEvent.click(screen.getByRole("button", { name }));
 
       await waitFor(() => expect(onReconnectWs).toHaveBeenCalled());
       const rescue = useSessionStore.getState().rescueState;
-      expect(rescue?.phase).toBe("restarting_agent");
+      expect(rescue?.phase).toBe(phase);
       expect(rescue?.startedAt).toBeGreaterThan(0);
       expect(fetchMock).toHaveBeenCalledWith(
-        "/api/sessions/sess-1/agent/container/restart",
+        path,
         expect.objectContaining({ method: "POST" }),
       );
     });

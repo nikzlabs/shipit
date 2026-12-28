@@ -192,15 +192,13 @@ export function ToolUseItem({ tool, result, isLast, isStreaming, onAnswerQuestio
   const isInspectable = inProgress || hasResult;
 
   const commandText = inputText(tool.input.command)?.slice(0, COMMAND_SUMMARY_CHARS);
-  const filePathText = tool.input.file_path
-    ? sessionRelativePath(tool.input.file_path)
-    : null;
-  const patternText = inputText(tool.input.pattern);
-  const queryText = inputText(tool.input.query);
-  const urlText = inputText(tool.input.url);
-  const codeText = tool.name === "execute" && typeof tool.input.code === "string"
-    ? codeSummary(tool.input.code)
-    : null;
+  const argTexts = [
+    tool.input.file_path ? sessionRelativePath(tool.input.file_path) : null,
+    inputText(tool.input.pattern),
+    inputText(tool.input.query),
+    inputText(tool.input.url),
+    tool.name === "execute" && typeof tool.input.code === "string" ? codeSummary(tool.input.code) : null,
+  ];
 
   const isCommandTool = tool.name === "Bash" || tool.name === "shell";
 
@@ -217,31 +215,11 @@ export function ToolUseItem({ tool, result, isLast, isStreaming, onAnswerQuestio
             {commandText}
           </span>
         ) : null}
-        {filePathText ? (
-          <span className="ml-1 text-(--color-text-secondary) truncate">
-            {filePathText}
+        {argTexts.map((text, i) => text ? (
+          <span key={i} className="ml-1 text-(--color-text-secondary) truncate">
+            {text}
           </span>
-        ) : null}
-        {patternText ? (
-          <span className="ml-1 text-(--color-text-secondary) truncate">
-            {patternText}
-          </span>
-        ) : null}
-        {queryText ? (
-          <span className="ml-1 text-(--color-text-secondary) truncate">
-            {queryText}
-          </span>
-        ) : null}
-        {urlText ? (
-          <span className="ml-1 text-(--color-text-secondary) truncate">
-            {urlText}
-          </span>
-        ) : null}
-        {codeText ? (
-          <span className="ml-1 text-(--color-text-secondary) truncate">
-            {codeText}
-          </span>
-        ) : null}
+        ) : null)}
         {isInspectable && (
           <Button
             variant="ghost"

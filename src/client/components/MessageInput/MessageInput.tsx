@@ -422,6 +422,13 @@ export function MessageInput({
     if (next.trim() === "") setDraftDictated(false);
   }, []);
 
+  const focusAt = useCallback((position: number) => {
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+      textareaRef.current?.setSelectionRange(position, position);
+    });
+  }, []);
+
   const insertTranscript = useCallback((transcript: string) => {
     const ta = textareaRef.current;
     const res = spliceTranscript({
@@ -435,14 +442,8 @@ export function MessageInput({
     setText(res.value);
     // Saved now, because the composer can unmount before it renders this text.
     if (!isOverlay && focusKey) saveDraftMessage(focusKey, res.value);
-    requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (el) {
-        el.focus();
-        el.setSelectionRange(res.cursor, res.cursor);
-      }
-    });
-  }, [isOverlay, focusKey]);
+    focusAt(res.cursor);
+  }, [isOverlay, focusKey, focusAt]);
 
   // A layout effect, so that the registered draft is always the one on screen.
   useLayoutEffect(() => {
@@ -497,13 +498,7 @@ export function MessageInput({
 
       setDraftDictated(false);
       useSessionStore.getState().setPrefillText(undefined);
-      requestAnimationFrame(() => {
-        const ta = textareaRef.current;
-        if (ta) {
-          ta.focus();
-          ta.setSelectionRange(prefill.length, prefill.length);
-        }
-      });
+      focusAt(prefill.length);
     };
 
     consume(useSessionStore.getState().prefillText);
@@ -511,7 +506,7 @@ export function MessageInput({
     return useSessionStore.subscribe((state) => {
       consume(state.prefillText);
     });
-  }, [surface, inert]);
+  }, [surface, inert, focusAt]);
 
   // eslint-disable-next-line no-restricted-syntax -- consume quote-reply text from external store
   useEffect(() => {
@@ -526,13 +521,7 @@ export function MessageInput({
 
         const lead = prev.trim() === "" ? "" : prev.endsWith("\n") ? "\n" : "\n\n";
         const next = `${prev}${lead}${quote}\n\n`;
-        requestAnimationFrame(() => {
-          const ta = textareaRef.current;
-          if (ta) {
-            ta.focus();
-            ta.setSelectionRange(next.length, next.length);
-          }
-        });
+        focusAt(next.length);
         return next;
       });
     };
@@ -540,7 +529,7 @@ export function MessageInput({
     return useSessionStore.subscribe((state) => {
       consume(state.quoteReplyText);
     });
-  }, [surface, inert]);
+  }, [surface, inert, focusAt]);
 
   // docs/330-stop-returns-queued-messages — the messages that a Stop took out of the queue.
   // eslint-disable-next-line no-restricted-syntax -- consume the returned messages from the external store
@@ -746,16 +735,9 @@ export function MessageInput({
       const newText = `/${commandName}${text.slice(cursorPos)}`;
       setText(newText);
       setShowSkillMenu(false);
-      requestAnimationFrame(() => {
-        const ta = textareaRef.current;
-        if (ta) {
-          const pos = commandName.length + 1;              
-          ta.focus();
-          ta.setSelectionRange(pos, pos);
-        }
-      });
+      focusAt(commandName.length + 1);
     },
-    [text],
+    [text, focusAt],
   );
 
   const handleSkillSelect = useCallback(
@@ -765,16 +747,9 @@ export function MessageInput({
       const newText = `${skillTokenPrefix}${skillName} ${text.slice(cursorPos)}`;
       setText(newText);
       setShowSkillMenu(false);
-      requestAnimationFrame(() => {
-        const ta = textareaRef.current;
-        if (ta) {
-          const pos = skillName.length + 2;                       
-          ta.focus();
-          ta.setSelectionRange(pos, pos);
-        }
-      });
+      focusAt(skillName.length + 2);
     },
-    [text, skillTokenPrefix],
+    [text, skillTokenPrefix, focusAt],
   );
 
   const handleSkillDismiss = useCallback(() => {
@@ -893,6 +868,54 @@ export function MessageInput({
     }
 
     e.target.value = "";
+  };
+
+  const micButton = (
+    <MicButton
+      voice={voice}
+      large={isMobile}
+      hotkeyLabel={formatHotkeyLabel(isOverlay ? voiceHotkeyModeB : voiceHotkeyModeA)}
+      onOpenSettings={() => {
+        const ui = useUiStore.getState();
+        ui.setSettingsTab("voice");
+        ui.setSettingsOpen(true);
+      }}
+    />
+  );
+
+  const actionSize = isMobile ? "p-3 min-h-11 min-w-11" : "p-2";
+  const actionIconSize = isMobile ? ICON_SIZE.MD : ICON_SIZE.SM;
+
+  /** Stop and Send. `margin` is for a row that does not space its children itself. */
+  const actionButtons = (margin: "ml-1 " | "") => {
+    const send = (
+      <button
+        onClick={handleSubmit}
+        disabled={sendBlocked}
+        {...(sendBlockedReason ? { title: sendBlockedReason } : {})}
+        className={`${margin}flex shrink-0 items-center justify-center rounded-lg ${actionSize} bg-(--color-accent) text-white transition-colors hover:bg-(--color-accent-hover) disabled:cursor-not-allowed disabled:opacity-30`}
+        aria-label="Send message"
+        data-testid="send-button"
+      >
+        <ArrowUpIcon size={actionIconSize} weight="bold" />
+      </button>
+    );
+    if (!isLoading || !onInterrupt) return send;
+    return (
+      <>
+        <WithTooltip label="Stop the agent">
+          <button
+            onClick={onInterrupt}
+            className={`${margin}flex shrink-0 items-center justify-center rounded-lg ${actionSize} bg-(--color-error) text-white transition-colors hover:brightness-110`}
+            aria-label="Stop the agent"
+            data-testid="stop-button"
+          >
+            <StopIcon size={actionIconSize} weight="fill" />
+          </button>
+        </WithTooltip>
+        {liveSteeringActive && send}
+      </>
+    );
   };
 
   return (
@@ -1124,57 +1147,12 @@ export function MessageInput({
 
               {voiceInputEnabled && !inert && (
                 <div className="flex shrink-0 items-center">
-                  <MicButton
-                    voice={voice}
-                    large={isMobile}
-                    hotkeyLabel={formatHotkeyLabel(isOverlay ? voiceHotkeyModeB : voiceHotkeyModeA)}
-                    onOpenSettings={() => {
-                      const ui = useUiStore.getState();
-                      ui.setSettingsTab("voice");
-                      ui.setSettingsOpen(true);
-                    }}
-                  />
+                  {micButton}
                 </div>
               )}
               {voiceInputEnabled && !inert && isMobile && <MobileRecordingOverlay voice={voice} />}
 
-              {isLoading && onInterrupt ? (
-                <>
-                  <WithTooltip label="Stop the agent">
-                    <button
-                      onClick={onInterrupt}
-                      className={`ml-1 flex shrink-0 items-center justify-center rounded-lg ${isMobile ? "p-3 min-h-11 min-w-11" : "p-2"} bg-(--color-error) text-white transition-colors hover:brightness-110`}
-                      aria-label="Stop the agent"
-                      data-testid="stop-button"
-                    >
-                      <StopIcon size={isMobile ? ICON_SIZE.MD : ICON_SIZE.SM} weight="fill" />
-                    </button>
-                  </WithTooltip>
-                  {liveSteeringActive && (
-                    <button
-                      onClick={handleSubmit}
-                      disabled={sendBlocked}
-                      {...(sendBlockedReason ? { title: sendBlockedReason } : {})}
-                      className={`ml-1 flex shrink-0 items-center justify-center rounded-lg ${isMobile ? "p-3 min-h-11 min-w-11" : "p-2"} bg-(--color-accent) text-white transition-colors hover:bg-(--color-accent-hover) disabled:cursor-not-allowed disabled:opacity-30`}
-                      aria-label="Send message"
-                      data-testid="send-button"
-                    >
-                      <ArrowUpIcon size={isMobile ? ICON_SIZE.MD : ICON_SIZE.SM} weight="bold" />
-                    </button>
-                  )}
-                </>
-              ) : (
-                <button
-                  onClick={handleSubmit}
-                  disabled={sendBlocked}
-                  {...(sendBlockedReason ? { title: sendBlockedReason } : {})}
-                  className={`ml-1 flex shrink-0 items-center justify-center rounded-lg ${isMobile ? "p-3 min-h-11 min-w-11" : "p-2"} bg-(--color-accent) text-white transition-colors hover:bg-(--color-accent-hover) disabled:cursor-not-allowed disabled:opacity-30`}
-                  aria-label="Send message"
-                  data-testid="send-button"
-                >
-                  <ArrowUpIcon size={isMobile ? ICON_SIZE.MD : ICON_SIZE.SM} weight="bold" />
-                </button>
-              )}
+              {actionButtons("ml-1 ")}
             </div>
           ) : (
           /* Toolbar row — below textarea.
@@ -1218,16 +1196,7 @@ export function MessageInput({
                 does nothing is the dead control req 10 refuses to show. */}
             {voiceInputEnabled && !inert && (
               <div className="flex items-center shrink-0" style={{ order: isMobile ? 60 : 20 }}>
-                <MicButton
-                  voice={voice}
-                  large={isMobile}
-                  hotkeyLabel={formatHotkeyLabel(isOverlay ? voiceHotkeyModeB : voiceHotkeyModeA)}
-                  onOpenSettings={() => {
-                    const ui = useUiStore.getState();
-                    ui.setSettingsTab("voice");
-                    ui.setSettingsOpen(true);
-                  }}
-                />
+                {micButton}
               </div>
             )}
 
@@ -1367,43 +1336,7 @@ export function MessageInput({
                 (≥44px) grow to match the bottom-bar thumb targets; desktop
                 stays compact (docs/144). */}
             <div className="flex items-center gap-1 shrink-0 ml-1" style={{ order: 80 }}>
-            {isLoading && onInterrupt ? (
-              <>
-                <WithTooltip label="Stop the agent">
-                <button
-                  onClick={onInterrupt}
-                  className={`flex items-center justify-center shrink-0 rounded-lg ${isMobile ? "p-3 min-h-11 min-w-11" : "p-2"} bg-(--color-error) text-white hover:brightness-110 transition-colors`}
-                  aria-label="Stop the agent"
-                  data-testid="stop-button"
-                >
-                  <StopIcon size={isMobile ? ICON_SIZE.MD : ICON_SIZE.SM} weight="fill" />
-                </button>
-                </WithTooltip>
-                {liveSteeringActive && (
-                  <button
-                    onClick={handleSubmit}
-                    disabled={sendBlocked}
-                    {...(sendBlockedReason ? { title: sendBlockedReason } : {})}
-                    className={`flex items-center justify-center shrink-0 rounded-lg ${isMobile ? "p-3 min-h-11 min-w-11" : "p-2"} bg-(--color-accent) text-white hover:bg-(--color-accent-hover) transition-colors disabled:opacity-30 disabled:cursor-not-allowed`}
-                    aria-label="Send message"
-                    data-testid="send-button"
-                  >
-                    <ArrowUpIcon size={isMobile ? ICON_SIZE.MD : ICON_SIZE.SM} weight="bold" />
-                  </button>
-                )}
-              </>
-            ) : (
-              <button
-                onClick={handleSubmit}
-                disabled={sendBlocked}
-                {...(sendBlockedReason ? { title: sendBlockedReason } : {})}
-                className={`flex items-center justify-center shrink-0 rounded-lg ${isMobile ? "p-3 min-h-11 min-w-11" : "p-2"} bg-(--color-accent) text-white hover:bg-(--color-accent-hover) transition-colors disabled:opacity-30 disabled:cursor-not-allowed`}
-                aria-label="Send message"
-                data-testid="send-button"
-              >
-                <ArrowUpIcon size={isMobile ? ICON_SIZE.MD : ICON_SIZE.SM} weight="bold" />
-              </button>
-            )}
+            {actionButtons("")}
             </div>
           </div>
           )}

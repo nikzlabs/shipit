@@ -5,17 +5,15 @@ import { Button } from "./ui/button.js";
 import { useSettingsStore } from "../stores/settings-store.js";
 import {
   KEYBINDINGS,
+  KEYBINDING_GROUPS,
   chordToKeys,
   getKeybindingDef,
   isValidChord,
   normalizeChord,
   type KeybindingDef,
-  type KeybindingGroup,
 } from "../keybindings/registry.js";
 import { KeybindingCapture } from "./KeybindingCapture.js";
 import { SettingCopy } from "./Settings/declared.js";
-
-const GROUP_ORDER: KeybindingGroup[] = ["General", "Sessions", "Chat", "Search", "Voice"];
 
 function invalidMessage(def: KeybindingDef): string {
   return def.requiresSecondModifier
@@ -66,11 +64,6 @@ export function KeybindingSettings() {
     setKeybinding(def.id, chord);
   };
 
-  const grouped = GROUP_ORDER.map((group) => ({
-    group,
-    defs: KEYBINDINGS.filter((d) => d.group === group),
-  })).filter((g) => g.defs.length > 0);
-
   return (
     <div className="flex flex-col gap-6" data-testid="settings-keybindings">
       <SettingCopy
@@ -84,7 +77,7 @@ export function KeybindingSettings() {
         }
       />
 
-      {grouped.map(({ group, defs }) => (
+      {KEYBINDING_GROUPS.map(({ group, defs }) => (
         <div key={group} className="space-y-1">
           <h3 className="text-xs font-medium uppercase tracking-wider text-(--color-text-secondary)">{group}</h3>
           <div className="divide-y divide-(--color-border-primary)">

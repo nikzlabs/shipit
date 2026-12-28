@@ -24,12 +24,8 @@ interface UsageModalProps {
   subscriptionLimits?: SubscriptionLimitsMap;
 }
 
-const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
 function formatWeek(week: string): string {
-  const [, mon, day] = week.split("-");
-  const name = MONTH_NAMES[Number(mon) - 1] ?? mon;
-  return `${name} ${Number(day)}`;
+  return new Date(`${week}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 }
 
 function formatWeekRange(week: string): string {

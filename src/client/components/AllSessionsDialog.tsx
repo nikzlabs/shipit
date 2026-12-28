@@ -127,9 +127,6 @@ export function AllSessionsDialog({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") onClose();
-            }}
             placeholder="Search sessions..."
             className="flex-1 min-w-0 rounded-md border border-(--color-border-secondary) bg-(--color-bg-secondary) px-3 py-1.5 text-sm text-(--color-text-primary) placeholder-(--color-text-tertiary) focus:border-(--color-border-focus) focus:outline-none"
           />

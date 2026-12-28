@@ -116,6 +116,10 @@ export const KEYBINDINGS: readonly KeybindingDef[] = [
   },
 ] as const;
 
+/** Each group with its rows, in the order every list of the shortcuts shows. */
+export const KEYBINDING_GROUPS = (["General", "Sessions", "Chat", "Search", "Voice"] satisfies KeybindingGroup[])
+  .map((group) => ({ group, defs: KEYBINDINGS.filter((d) => d.group === group) }));
+
 const BY_ID = new Map<KeybindingId, KeybindingDef>(KEYBINDINGS.map((d) => [d.id, d]));
 
 export function getKeybindingDef(id: KeybindingId): KeybindingDef {
