@@ -256,18 +256,9 @@ export function parseContentForImages(content: string): { text: string; images: 
         text += (text ? "\n" : "") + block.text;
       } else if (block.type === "image") {
         const source = block.source as Record<string, unknown> | undefined;
-        if (source?.data && typeof source.data === "string") {
-          images.push({
-            data: source.data,
-            mediaType: (source.media_type as string) ?? "image/png",
-          });
-        } else if (typeof source?.shipit_url === "string") {
-
-          images.push({
-            src: source.shipit_url,
-            mediaType: (source.media_type as string) ?? "image/png",
-          });
-        }
+        const mediaType = (source?.media_type as string) ?? "image/png";
+        if (source?.data && typeof source.data === "string") images.push({ data: source.data, mediaType });
+        else if (typeof source?.shipit_url === "string") images.push({ src: source.shipit_url, mediaType });
       }
     }
     if (images.length === 0) return null;

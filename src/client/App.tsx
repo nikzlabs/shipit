@@ -1867,22 +1867,35 @@ export default function App() {
     );
   }
 
+  const handleGitHubTokenSubmit = async (token: string) => {
+    const result = await useSettingsStore.getState().submitGitHubToken(token);
+    if (!result) return false;
+    usePrStore.getState().setImportSearchResults(result.repos);
+    return true;
+  };
+
+  const openNewRepoDialog = () => {
+    useRepoStore.getState().setAddRepoDialogOpen(false);
+    if (templates.length === 0) {
+      // eslint-disable-next-line no-restricted-syntax -- fire-and-forget template refresh in click handler
+      apiGet<{ templates: typeof templates }>("/api/bootstrap")
+        .then((d) => useUiStore.getState().setTemplates(d.templates))
+        .catch(() => {});
+    }
+    // eslint-disable-next-line no-restricted-syntax -- fire-and-forget one-liner
+    apiGet<{ orgs: { login: string }[] }>("/api/github/orgs")
+      .then((d) => setGithubOrgs(d.orgs.map((o) => o.login)))
+      .catch(() => {});
+    useRepoStore.getState().setNewRepoDialogOpen(true);
+  };
+
   return (
     <TooltipProvider delayDuration={300}>
       <AttentionNotifications notify={notify} />
       <div className="flex flex-col h-(--app-height) bg-(--color-bg-primary) text-(--color-text-primary)">
         <AuthOverlayContainer
           showGitHubGate={showGitHubGate}
-          onGitHubTokenSubmit={async (token: string) => {
-            const result = await useSettingsStore
-              .getState()
-              .submitGitHubToken(token);
-            if (result) {
-              usePrStore.getState().setImportSearchResults(result.repos);
-              return true;
-            }
-            return false;
-          }}
+          onGitHubTokenSubmit={handleGitHubTokenSubmit}
           onComplete={() => {
             if (gitIdentityNeeded)
               {useGitStore.getState().setIdentityNeeded(false);}
@@ -2080,56 +2093,21 @@ export default function App() {
               useRepoStore.getState().setAddRepoDialogOpen(true);
               return;
             }
-            useRepoStore.getState().setAddRepoDialogOpen(false);
-             
-            if (templates.length === 0) {
-              // eslint-disable-next-line no-restricted-syntax -- fire-and-forget template refresh in click handler
-              apiGet<{ templates: typeof templates }>("/api/bootstrap")
-                .then((d) => useUiStore.getState().setTemplates(d.templates))
-                .catch(() => {});
-            }
-            // eslint-disable-next-line no-restricted-syntax -- fire-and-forget one-liner
-            apiGet<{ orgs: { login: string }[] }>("/api/github/orgs")
-              .then((d) => setGithubOrgs(d.orgs.map((o) => o.login)))
-              .catch(() => {});
-            useRepoStore.getState().setNewRepoDialogOpen(true);
+            openNewRepoDialog();
           }}
           toast={toast}
         />
         <AddRepoDialog
           open={addRepoDialogOpen}
           githubAuthenticated={githubStatus.authenticated}
-          onGitHubTokenSubmit={async (token: string) => {
-            const result = await useSettingsStore
-              .getState()
-              .submitGitHubToken(token);
-            if (result) {
-              usePrStore.getState().setImportSearchResults(result.repos);
-              return true;
-            }
-            return false;
-          }}
+          onGitHubTokenSubmit={handleGitHubTokenSubmit}
           onClose={() => useRepoStore.getState().setAddRepoDialogOpen(false)}
           onAdd={async (url) => (await useRepoStore.getState().addRepo(url)).url}
           onRepoReady={(url) => {
             useRepoStore.getState().setActiveRepoUrl(url);
             void navigate(repoLabelToNewPath(url));
           }}
-          onCreateNew={() => {
-            useRepoStore.getState().setAddRepoDialogOpen(false);
-             
-            if (templates.length === 0) {
-              // eslint-disable-next-line no-restricted-syntax -- fire-and-forget template refresh in click handler
-              apiGet<{ templates: typeof templates }>("/api/bootstrap")
-                .then((d) => useUiStore.getState().setTemplates(d.templates))
-                .catch(() => {});
-            }
-            // eslint-disable-next-line no-restricted-syntax -- fire-and-forget one-liner
-            apiGet<{ orgs: { login: string }[] }>("/api/github/orgs")
-              .then((d) => setGithubOrgs(d.orgs.map((o) => o.login)))
-              .catch(() => {});
-            useRepoStore.getState().setNewRepoDialogOpen(true);
-          }}
+          onCreateNew={openNewRepoDialog}
           searchResults={importSearchResults}
           onSearch={(q) =>
             usePrStore

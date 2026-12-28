@@ -1,11 +1,7 @@
 import { createContext, useContext, useMemo, useRef, type ReactNode } from "react";
 import type { AnswerQuestionFn } from "../AskUserQuestion.js";
 import type { RewindGapAction } from "../RewindPoint.js";
-import type { IssueRuleProposalAction } from "../IssueRuleProposalCard.js";
-import type { ScheduleProposalAction } from "../ScheduleProposalCard.js";
-import type { ScheduleNotesAccessAction } from "../ScheduleNotesAccessCard.js";
-import type { TrackerId, ReleaseMechanism } from "../../../server/shared/types.js";
-import type { AgentInterfaceProvenance } from "../../../server/shared/agent-interface-sdk/protocol.js";
+import type { MessageCardCallbacks } from "./cards/MessageCards.js";
 
 /**
  * Everything a transcript row needs that changes IDENTITY on every render
@@ -21,36 +17,10 @@ import type { AgentInterfaceProvenance } from "../../../server/shared/agent-inte
  * output (search matches, `isLoading`, the row's own message) has to be a prop.
  * Those are all referentially stable while unchanged, so they cost nothing.
  */
-export interface RowHandlers {
+export interface RowHandlers extends Omit<MessageCardCallbacks, "sessionId" | "onSendFollowUp"> {
   findPlanContent: (exitPlanMsgIndex: number) => string | undefined;
   onAnswerQuestion?: AnswerQuestionFn;
   onSendFollowUp?: (text: string, options?: { actionChecklistCardId?: string; planToolUseId?: string }) => boolean;
-  onSubmitBugReport?: (cardId: string, title: string, body: string) => void;
-  onDismissBugReport?: (cardId: string) => void;
-  onResolvePermission?: (requestId: string, behavior: "allow" | "deny", remember?: boolean) => void;
-  onEgressDecision?: (cardId: string, host: string, action: "allow-once" | "add" | "deny") => void;
-  onSettingsProposalDecision?: (cardId: string, action: "apply" | "dismiss") => void;
-  onScheduleProposalDecision?: (cardId: string, action: ScheduleProposalAction, timeZone?: string) => Promise<void>;
-  onIssueRuleProposalDecision?: (cardId: string, action: IssueRuleProposalAction) => Promise<void>;
-  onScheduleNotesAccessDecision?: (cardId: string, action: ScheduleNotesAccessAction) => Promise<void>;
-  onUndoIssueWrite?: (cardId: string) => void;
-  onStartRepoSession?: (cardId: string, options?: { trust: true }) => Promise<void>;
-  onDeclineRepoSession?: (cardId: string) => Promise<void>;
-  onDeliverSessionMessage?: (cardId: string) => Promise<void>;
-  onDeclineSessionMessage?: (cardId: string) => Promise<void>;
-  onOpenIssue?: (ref: {
-    tracker: TrackerId;
-    id?: string;
-    identifier: string;
-    title?: string;
-    url?: string;
-    anchorCommentId?: string;
-  }) => void;
-  onResumeSession?: (sessionId: string) => void;
-  onReleaseConfirm?: (version: string, mechanism: ReleaseMechanism) => void;
-  onReleaseCancel?: (version: string) => void;
-
-  onAgentInterfaceMessage?: (text: string, provenance: AgentInterfaceProvenance) => Promise<void>;
   onRequestRewindPreview?: (gapPosition: number, action: RewindGapAction) => void;
   onRewindAtGap?: (gapPosition: number, action: RewindGapAction, sessionName?: string) => void;
 }

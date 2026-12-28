@@ -5,36 +5,7 @@ import type * as MonacoEditor from "monaco-editor";
 import { ICON_SIZE } from "../design-tokens.js";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog.js";
 import { Button } from "./ui/button.js";
-
-function getLanguageFromPath(filePath: string): string {
-  const ext = filePath.split(".").pop()?.toLowerCase() ?? "";
-  const map: Record<string, string> = {
-    ts: "typescript", tsx: "typescript",
-    js: "javascript", jsx: "javascript",
-    mjs: "javascript", cjs: "javascript",
-    json: "json", jsonc: "json",
-    html: "html", htm: "html",
-    css: "css", scss: "scss", less: "less",
-    md: "markdown", mdx: "markdown",
-    py: "python",
-    rs: "rust",
-    go: "go",
-    java: "java",
-    c: "c", h: "c",
-    cpp: "cpp", hpp: "cpp", cc: "cpp",
-    yaml: "yaml", yml: "yaml",
-    toml: "ini",
-    xml: "xml", svg: "xml",
-    sh: "shell", bash: "shell", zsh: "shell",
-    sql: "sql",
-    graphql: "graphql", gql: "graphql",
-    dockerfile: "dockerfile",
-  };
-  const name = filePath.split("/").pop()?.toLowerCase() ?? "";
-  if (name === "dockerfile") return "dockerfile";
-  if (name === "makefile") return "makefile";
-  return map[ext] ?? "plaintext";
-}
+import { getLanguageFromPath } from "./FileContentView/CodeEditor.js";
 
 function EditableCodeEditor({
   filePath,

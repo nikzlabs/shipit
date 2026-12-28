@@ -38,7 +38,7 @@ export function ThemePicker({ theme, onSelectTheme }: ThemePickerProps) {
           onValueChange={(value) => onSelectTheme(value)}
           className="grid grid-cols-2 gap-1.5"
         >
-          {THEME_OPTIONS.map((opt: { id: string; label: string; description: string }) => {
+          {THEME_OPTIONS.map((opt) => {
             const isActive = theme === opt.id;
             return (
               <DropdownMenuRadioItem

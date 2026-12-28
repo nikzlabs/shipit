@@ -499,9 +499,7 @@ const inlineComponents: Components = {
 
 const inlineShipitLinkComponents: Components = {
   ...shipitLinkComponents,
-  p({ children }) {
-    return <>{children}</>;
-  },
+  p: inlineComponents.p,
 };
 
 /**

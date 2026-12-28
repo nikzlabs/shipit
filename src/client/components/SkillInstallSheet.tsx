@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type * as MonacoEditor from "monaco-editor";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog.js";
 import { Button } from "./ui/button.js";
+import { formatBytes } from "../utils/format-bytes.js";
 import type { PluginInfo, RepoInfo, SkillRef } from "../../server/shared/types.js";
 
 export interface InstallRepoOption {
@@ -61,8 +62,7 @@ export function SkillInstallSheet({
     })();
   }, [plugin.name, selectedSkill, bodyByName, fetchSkillBody]);
 
-  const totalBytes = plugin.estimatedContextBytes;
-  const contextCostLabel = formatBytes(totalBytes);
+  const contextCostLabel = formatBytes(plugin.estimatedContextBytes);
 
   const selectedRepo = repos.find((r) => r.url === selectedRepoUrl) ?? null;
   const noRepos = repos.length === 0;
@@ -270,10 +270,4 @@ function MonacoPreview({
     );
   }
   return <div ref={editorRef} className="flex-1 min-h-0" data-testid="skill-monaco-preview" />;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }

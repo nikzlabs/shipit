@@ -38,10 +38,7 @@ export const Banner = forwardRef<HTMLDivElement, BannerProps>(
 );
 Banner.displayName = "Banner";
 
-export type AlertProps = HTMLAttributes<HTMLDivElement> &
-  Omit<VariantProps<typeof bannerVariants>, "layout">;
-
-export const Alert = forwardRef<HTMLDivElement, AlertProps>(
+export const Alert = forwardRef<HTMLDivElement, BannerProps>(
   ({ className, variant, ...props }, ref) => (
     <div
       ref={ref}

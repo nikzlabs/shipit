@@ -25,7 +25,7 @@ function CommentHeader({ login, createdAt }: { login: string; createdAt: string 
   );
 }
 
-function IssueComment({ comment }: { comment: PrIssueComment }) {
+function CommentItem({ comment }: { comment: Pick<PrIssueComment, "author" | "body" | "createdAt"> }) {
   return (
     <li className="flex gap-2">
       <Avatar name={comment.author.login} avatarUrl={comment.author.avatarUrl} />
@@ -101,15 +101,7 @@ function ReviewThreadItem({
       </div>
       <ul className="flex flex-col gap-2">
         {thread.comments.map((c) => (
-          <li key={c.id} className="flex gap-2">
-            <Avatar name={c.author.login} avatarUrl={c.author.avatarUrl} />
-            <div className="min-w-0 flex-1">
-              <CommentHeader login={c.author.login} createdAt={c.createdAt} />
-              <div className="text-sm text-(--color-text-secondary)">
-                <MarkdownContent text={c.body} />
-              </div>
-            </div>
-          </li>
+          <CommentItem key={c.id} comment={c} />
         ))}
       </ul>
 
@@ -242,7 +234,7 @@ export function PrConversationSection({
           {comments.length > 0 && (
             <ul className="flex flex-col gap-3">
               {comments.map((c) => (
-                <IssueComment key={c.id} comment={c} />
+                <CommentItem key={c.id} comment={c} />
               ))}
             </ul>
           )}

@@ -602,6 +602,9 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     const prev = new Map(
       get().sessions.filter((s) => ids.includes(s.id)).map((s) => [s.id, s.pinnedAt]),
     );
+    const restorePins = () => set((state) => ({
+      sessions: state.sessions.map((s) => (prev.has(s.id) ? { ...s, pinnedAt: prev.get(s.id) } : s)),
+    }));
 
     const base = Date.now();
     set((state) => ({
@@ -619,19 +622,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       if (!res.ok) {
         const data = await res.json().catch(() => ({})) as { error?: string };
         console.error("[session-store] Pin reorder failed:", data.error);
-        set((state) => ({
-          sessions: state.sessions.map((s) =>
-            prev.has(s.id) ? { ...s, pinnedAt: prev.get(s.id) } : s,
-          ),
-        }));
+        restorePins();
       }
     } catch (err) {
       console.error("[session-store] Pin reorder failed:", err);
-      set((state) => ({
-        sessions: state.sessions.map((s) =>
-          prev.has(s.id) ? { ...s, pinnedAt: prev.get(s.id) } : s,
-        ),
-      }));
+      restorePins();
     }
   },
 

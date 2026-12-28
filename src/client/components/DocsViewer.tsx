@@ -11,7 +11,7 @@ import { Button } from "./ui/button.js";
 import { ICON_SIZE } from "../design-tokens.js";
 import type { DocEntry } from "../../server/shared/types.js";
 import { compareDocsByRecency } from "../../server/shared/doc-sort.js";
-import { buildDocIndex, hasTrackedPlanSiblingIn, hasTrackedSiblingIn, isTrackedIn } from "../utils/doc-paths.js";
+import { buildDocIndex, dirOf, hasTrackedPlanSiblingIn, hasTrackedSiblingIn, isTrackedIn } from "../utils/doc-paths.js";
 import { parseIssueRef } from "../../server/shared/issue-ref.js";
 import { resolveIssueRef } from "../../server/shared/issue-ref-resolution.js";
 import { toTrackerDestinations, useIssuesStore } from "../stores/issues-store.js";
@@ -146,14 +146,8 @@ function badgesClass(doc: DocEntry): string {
   return `flex items-center gap-2 shrink-0${wrap}`;
 }
 
-function pathContext(docPath: string): string | null {
-  const lastSlash = docPath.lastIndexOf("/");
-  if (lastSlash <= 0) return null;
-  return docPath.slice(0, lastSlash + 1);
-}
-
 function DocRowText({ doc, onClick }: { doc: DocEntry; onClick: () => void }) {
-  const ctx = pathContext(doc.path);
+  const ctx = dirOf(doc.path);
   return (
     <button onClick={onClick} className="flex-1 min-w-0 text-left cursor-pointer">
       <span className="text-sm text-(--color-text-primary) truncate block">

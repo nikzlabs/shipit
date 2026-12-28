@@ -9,10 +9,7 @@ import { ICON_SIZE } from "../../design-tokens.js";
 import type { SearchMatch } from "../../hooks/useSearch.js";
 import { buildVisualElements, hasCardContent, type VisualElement } from "../visual-elements.js";
 import { RewindPoint, type RewindGapAction } from "../RewindPoint.js";
-import type { IssueRuleProposalAction } from "../IssueRuleProposalCard.js";
-import type { ScheduleProposalAction } from "../ScheduleProposalCard.js";
-import type { ScheduleNotesAccessAction } from "../ScheduleNotesAccessCard.js";
-import type { WsRewindPreview, ReleaseMechanism } from "../../../server/shared/types.js";
+import type { WsRewindPreview } from "../../../server/shared/types.js";
 import { isPlanDocumentWrite } from "../../../server/shared/transcript-input-policy.js";
 
 import { ShipitPointerSessionProvider } from "../message-markdown.js";
@@ -27,11 +24,8 @@ import { extractTurnProse, hasSpeakableProse } from "../../voice/extract-turn-pr
 
 import type { ChatMessage } from "./types.js";
 import { useMessageScroll } from "./hooks/useMessageScroll.js";
-import type { AnswerQuestionFn } from "../AskUserQuestion.js";
 import { TranscriptRow, CodeRollbackNotice } from "./TranscriptRow.js";
 import { RowHandlersProvider, type RowHandlers } from "./row-context.js";
-import type { TrackerId } from "../../../server/shared/types.js";
-import type { AgentInterfaceProvenance } from "../../../server/shared/agent-interface-sdk/protocol.js";
 
 const NO_MATCHES_BY_MESSAGE = new Map<number, SearchMatch[]>();
 
@@ -101,13 +95,11 @@ export function MessageList({
   onReleaseConfirm,
   onReleaseCancel,
   onAgentInterfaceMessage,
-}: {
+}: Omit<RowHandlers, "findPlanContent" | "onSendFollowUp"> & {
   messages: ChatMessage[];
   isLoading: boolean;
   searchMatches?: SearchMatch[];
   currentMatch?: SearchMatch;
-
-  onAnswerQuestion?: AnswerQuestionFn;
 
   onSendFollowUp?: (
     text: string,
@@ -115,42 +107,6 @@ export function MessageList({
   ) => boolean;
   rewindPreviews?: Record<string, WsRewindPreview>;
   sessionTitle?: string;
-  onRequestRewindPreview?: (gapPosition: number, action: RewindGapAction) => void;
-  onRewindAtGap?: (gapPosition: number, action: RewindGapAction, sessionName?: string) => void;
-  onSubmitBugReport?: (cardId: string, title: string, body: string) => void;
-  onDismissBugReport?: (cardId: string) => void;
-
-  onResolvePermission?: (requestId: string, behavior: "allow" | "deny", remember?: boolean) => void;
-
-  onEgressDecision?: (cardId: string, host: string, action: "allow-once" | "add" | "deny") => void;
-  onSettingsProposalDecision?: (cardId: string, action: "apply" | "dismiss") => void;
-  onScheduleProposalDecision?: (cardId: string, action: ScheduleProposalAction, timeZone?: string) => Promise<void>;
-  onIssueRuleProposalDecision?: (cardId: string, action: IssueRuleProposalAction) => Promise<void>;
-  onScheduleNotesAccessDecision?: (cardId: string, action: ScheduleNotesAccessAction) => Promise<void>;
-
-  onUndoIssueWrite?: (cardId: string) => void;
-  onStartRepoSession?: (cardId: string, options?: { trust: true }) => Promise<void>;
-  onDeclineRepoSession?: (cardId: string) => Promise<void>;
-  onDeliverSessionMessage?: (cardId: string) => Promise<void>;
-  onDeclineSessionMessage?: (cardId: string) => Promise<void>;
-
-  onOpenIssue?: (ref: {
-    tracker: TrackerId;
-    id?: string;
-    identifier: string;
-    title?: string;
-    url?: string;
-
-    anchorCommentId?: string;
-  }) => void;
-
-  onResumeSession?: (sessionId: string) => void;
-
-  onReleaseConfirm?: (version: string, mechanism: ReleaseMechanism) => void;
-
-  onReleaseCancel?: (version: string) => void;
-
-  onAgentInterfaceMessage?: (text: string, provenance: AgentInterfaceProvenance) => Promise<void>;
 }) {
   const hasRewindControls = !!onRewindAtGap;
 

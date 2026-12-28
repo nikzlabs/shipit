@@ -1,6 +1,7 @@
 // eslint-disable-next-line no-restricted-imports -- useEffect: ends the step on a sign-in from another origin (external state)
 import { useEffect, useRef, useState } from "react";
 import { useMcpStore, type McpSignInRequest } from "../../../stores/mcp-store.js";
+import { getErrorMessage } from "../../../../server/shared/utils.js";
 
 export type SignInStep =
   | { kind: "starting" }
@@ -9,8 +10,6 @@ export type SignInStep =
   | { kind: "paste"; loginHost: string; source: string; finishing: boolean; error?: string; wasSignedIn: boolean }
   | { kind: "disconnecting" }
   | { kind: "failed"; message: string };
-
-const getErrorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 export function useMcpServerSignIn(name: string) {
   const requestSignIn = useMcpStore((s) => s.requestSignIn);

@@ -16,7 +16,10 @@ import type {
   IssueRuleProposalCard as IssueRuleProposalCardData,
   ScheduleProposalCard as ScheduleProposalCardData,
   ScheduleNotesAccessCard as ScheduleNotesAccessCardData,
+  ChildMergedCard as ChildMergedCardData,
+  NonTurnFailureCard as NonTurnFailureCardData,
   SelfMergeWatchCard as SelfMergeWatchCardData,
+  SessionReportCard as SessionReportCardData,
   TimerCard as TimerCardData,
   AiReviewCard,
   PermissionUnanswered,
@@ -150,51 +153,15 @@ export interface ChatMessage {
     };
   };
 
-  childMerged?: {
-    cardId: string;
-    childSessionId: string;
-    childTitle: string;
-    branch?: string;
-    outcome: "merged" | "closed-unmerged";
-    prNumber: number;
-    prUrl: string;
-    prTitle?: string;
-    mergeSha?: string;
-
-    deliveryFailure?: { attempts: number; error?: string };
-    createdAt: string;
-  };
+  childMerged?: ChildMergedCardData;
 
   selfMergeWatch?: SelfMergeWatchCardData;
 
   timerCard?: TimerCardData;
 
-  sessionReport?: {
-    cardId: string;
-    fromSessionId: string;
-    fromTitle: string;
-    fromBranch?: string;
-    relation: "child" | "sibling" | "parent" | "proposed";
-    /** A report has one; a message from another session has none. */
-    severity?: "fyi" | "warn" | "blocker";
-    subject?: string;
-    body: string;
-    createdAt: string;
-  };
-  /** `dismissedAt` is kept on the row, so a dismissed notice stays in the scrollback. */
-  nonTurnFailure?: {
-    cardId: string;
-    purpose: "session-naming" | "pr-description";
-    serviceId?: string;
-    serviceName?: string;
-    billingMode?: "sub" | "key";
-    modelId?: string;
-    pinned?: boolean;
-    fallback: string;
-    detail?: string;
-    createdAt: string;
-    dismissedAt?: string;
-  };
+  sessionReport?: SessionReportCardData;
+
+  nonTurnFailure?: NonTurnFailureCardData;
 
   releaseCard?: ReleaseStatusSummary;
 

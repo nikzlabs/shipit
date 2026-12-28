@@ -3,10 +3,7 @@
 import { useState } from "react";
 import { useRepoStore } from "../stores/repo-store.js";
 import { useUiStore } from "../stores/ui-store.js";
-
-function normalizeRepoUrl(u: string): string {
-  return u.trim().toLowerCase().replace(/\/+$/, "").replace(/\.git$/, "");
-}
+import { findRepoByUrl } from "../utils/default-branch.js";
 
 export interface RepoTrust {
   /** Whether the URL resolves to a repository in the list; `untrusted` is false for one that does not. */
@@ -23,8 +20,7 @@ export function useRepoTrust(repoUrl: string | undefined): RepoTrust {
   const repos = useRepoStore((s) => s.repos);
   const [trusting, setTrusting] = useState(false);
 
-  const key = repoUrl ? normalizeRepoUrl(repoUrl) : undefined;
-  const repo = key ? repos.find((r) => normalizeRepoUrl(r.url) === key) : undefined;
+  const repo = findRepoByUrl(repos, repoUrl);
 
   const trust = async () => {
 

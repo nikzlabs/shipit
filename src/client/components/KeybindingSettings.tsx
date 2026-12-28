@@ -55,17 +55,14 @@ export function KeybindingSettings() {
   }
   const isConflicting = (def: KeybindingDef) => (counts.get(normalizeChord(resolve(def))) ?? 0) > 1;
 
+  const clearError = (id: string) => setErrors(({ [id]: _cleared, ...rest }) => rest);
+
   const handleCapture = (def: KeybindingDef, chord: string) => {
     if (!isValidChord(chord, def.requiresSecondModifier)) {
       setErrors((e) => ({ ...e, [def.id]: invalidMessage(def) }));
       return;
     }
-    setErrors((e) => {
-      const next = { ...e };
-      // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- keyed by keybinding id
-      delete next[def.id];
-      return next;
-    });
+    clearError(def.id);
     setKeybinding(def.id, chord);
   };
 
@@ -111,12 +108,7 @@ export function KeybindingSettings() {
                           aria-label={`Reset ${def.label} to default`}
                           title={`Reset to ${chordToKeys(getKeybindingDef(def.id).defaultBinding).join("+")}`}
                           onClick={() => {
-                            setErrors((e) => {
-                              const next = { ...e };
-                              // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- keyed by keybinding id
-                              delete next[def.id];
-                              return next;
-                            });
+                            clearError(def.id);
                             resetKeybinding(def.id);
                           }}
                         >

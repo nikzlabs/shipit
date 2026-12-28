@@ -8,19 +8,7 @@ import { Spinner } from "./Spinner.js";
 import { ICON_SIZE } from "../design-tokens.js";
 import { Button } from "./ui/button.js";
 import { useSessionStore } from "../stores/session-store.js";
-
-export interface SpawnedSessionShipitFix {
-
-  sourceRef: string;
-
-  sourceExact: boolean;
-
-  refSource?: "build-id" | "checkout-head";
-
-  targetRepo?: string;
-
-  diagnosis?: string;
-}
+import type { WsSessionSpawned } from "../../server/shared/types.js";
 
 export interface SpawnedSessionCardProps {
 
@@ -30,7 +18,7 @@ export interface SpawnedSessionCardProps {
 
   branch?: string;
 
-  shipitFix?: SpawnedSessionShipitFix;
+  shipitFix?: WsSessionSpawned["shipitFix"];
 
   onOpen?: (childSessionId: string) => void;
 }

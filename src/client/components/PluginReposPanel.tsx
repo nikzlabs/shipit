@@ -116,6 +116,14 @@ function PluginRepoCard({
   // unmounts with it.
   const [grant, setGrant] = useState<EgressHostGrantOutcome | null>(null);
   const [failedHost, setFailedHost] = useState<string | null>(null);
+  const onHostGranted = (outcome: EgressHostGrantOutcome) => {
+    setFailedHost(null);
+    setGrant(outcome);
+  };
+  const onHostFailed = (host: string) => {
+    setGrant(null);
+    setFailedHost(host);
+  };
 
   const refreshRepo = usePluginReposStore((s) => s.refreshRepo);
   const [refreshing, setRefreshing] = useState(false);
@@ -257,14 +265,8 @@ function PluginRepoCard({
           host={need.host}
           reach={need.reach}
           optional={false}
-          onGranted={(outcome) => {
-            setFailedHost(null);
-            setGrant(outcome);
-          }}
-          onFailed={(host) => {
-            setGrant(null);
-            setFailedHost(host);
-          }}
+          onGranted={onHostGranted}
+          onFailed={onHostFailed}
         />
       ))}
 
@@ -311,14 +313,8 @@ function PluginRepoCard({
           host={need.host}
           reach={need.reach}
           optional
-          onGranted={(outcome) => {
-            setFailedHost(null);
-            setGrant(outcome);
-          }}
-          onFailed={(host) => {
-            setGrant(null);
-            setFailedHost(host);
-          }}
+          onGranted={onHostGranted}
+          onFailed={onHostFailed}
         />
       ))}
 
@@ -344,14 +340,7 @@ function PluginRepoCard({
               links={false}
             />
           </p>
-          <button
-            type="button"
-            onClick={() => setFailedHost(null)}
-            aria-label="Dismiss"
-            className="ml-auto flex-none text-(--color-text-tertiary) hover:text-(--color-text-primary) transition-[color] duration-(--duration-fast)"
-          >
-            <XIcon size={ICON_SIZE.SM} />
-          </button>
+          <DismissButton className="ml-auto flex-none" onClick={() => setFailedHost(null)} />
         </div>
       )}
 
@@ -435,6 +424,19 @@ function AddKeyAction({ consumerRepoUrl }: { consumerRepoUrl: string | null }) {
   );
 }
 
+function DismissButton({ onClick, className = "" }: { onClick: () => void; className?: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label="Dismiss"
+      className={`${className} text-(--color-text-tertiary) hover:text-(--color-text-primary) transition-[color] duration-(--duration-fast)`}
+    >
+      <XIcon size={ICON_SIZE.SM} />
+    </button>
+  );
+}
+
 /**
  * What the Refresh press did (docs/262-plugins req 12). Shown because a refresh can leave
  * the card identical, so the button would look broken. `links={false}`: the detail can carry git
@@ -480,14 +482,7 @@ function RefreshOutcomeRow({
           </p>
         )}
       </div>
-      <button
-        type="button"
-        onClick={onDismiss}
-        aria-label="Dismiss"
-        className="ml-auto flex-none text-(--color-text-tertiary) hover:text-(--color-text-primary) transition-[color] duration-(--duration-fast)"
-      >
-        <XIcon size={ICON_SIZE.SM} />
-      </button>
+      <DismissButton className="ml-auto flex-none" onClick={onDismiss} />
     </div>
   );
 }
@@ -653,14 +648,7 @@ function HostGrantOutcomeRow({
             Restart to apply now
           </CardAction>
         )}
-        <button
-          type="button"
-          onClick={onDismiss}
-          aria-label="Dismiss"
-          className="text-(--color-text-tertiary) hover:text-(--color-text-primary) transition-[color] duration-(--duration-fast)"
-        >
-          <XIcon size={ICON_SIZE.SM} />
-        </button>
+        <DismissButton onClick={onDismiss} />
       </span>
     </div>
   );
