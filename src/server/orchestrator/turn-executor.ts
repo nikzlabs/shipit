@@ -1241,6 +1241,8 @@ export async function executeAgentTurn(
       recordTurnEnd("errored", retryErr instanceof Error ? retryErr.message : String(retryErr));
       settleTurnFacts();
       holdPostTurn();
+      // Before the drain: the queued turn takes the notices of a prompt that never went in.
+      reparkUnsubmittedPrompt();
       try {
         if (runner) runner.running = false;
         await postTurnStep("drain", tryDrain);
