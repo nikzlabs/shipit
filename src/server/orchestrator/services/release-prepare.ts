@@ -571,12 +571,14 @@ async function prepareFinalRelease(
 
   writeVersionToSource(detected, version, args.dir);
   const relPath = path.relative(args.dir, detected.path!);
-  const lockRel = detected.source === "package.json" ? path.join(path.dirname(relPath), "package-lock.json") : null;
+  const lockRel = path.join(path.dirname(relPath), "package-lock.json");
+  // `git add` refuses a missing or ignored file, so a lockfile counts only when the release tracks it.
+  const bumpsLockfile = detected.source === "package.json" && (await git.showFileAtRef("HEAD", lockRel)) !== null;
   const notesRel = notesBody?.trim() ? writeNotesFile(args.dir, tag, notesBody) : null;
 
   const message = `Release ${tag}\n\n${BUMP_TRAILER}: ${version}`;
   const commitHash = await git.commitPaths(
-    [relPath, ...(lockRel ? [lockRel] : []), ...(notesRel ? [notesRel] : [])],
+    [relPath, ...(bumpsLockfile ? [lockRel] : []), ...(notesRel ? [notesRel] : [])],
     message,
   );
   if (!commitHash) {

@@ -55,11 +55,12 @@ function makeGit(over: GitOverrides = {}) {
     resolveCommit: vi.fn(async (ref: string) => `commit of ${ref}`),
     commitFilesOnto: vi.fn(async () => "b0b0b0"),
     getHeadHash: vi.fn(async () => "abc123def456"),
-    // Three different reads land here — version lookup, notes recovery, and the
-    // workflow probe. A fake answering them alike could not fail on reading the
+    // Four different reads land here — version lookup, notes recovery, the lockfile,
+    // and the workflow probe. A fake answering them alike could not fail on reading the
     // wrong one.
     showFileAtRef: vi.fn(async (_ref: string, file: string) => {
       if (file.startsWith(".release-notes/")) return over.remoteNotes ?? null;
+      if (file === "package-lock.json") return "{}";
       if (file.endsWith("release.yml")) return over.notesWorkflow === false ? LEGACY_WORKFLOW : NOTES_AWARE_WORKFLOW;
       return over.stableVersion ? JSON.stringify({ name: "x", version: over.stableVersion }) : null;
     }),
