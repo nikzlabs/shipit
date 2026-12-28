@@ -13,7 +13,7 @@ import { offeredHostedPreviews } from "./hosted-previews.js";
 import { resolveShipitConfig, type ShipitConfig } from "../shared/shipit-config.js";
 import { resolveDepsHashInputs } from "../shared/deps-hash.js";
 import { evaluateContentKeyReport, type ContentKeyConfig } from "./install-content-key.js";
-import { agentLogAppend, appendAgentLog } from "./log-emit.js";
+import { appendAgentLog } from "./log-emit.js";
 import { collectAccountAgentEnv } from "./secret-resolver.js";
 import { getErrorMessage } from "./validation.js";
 import { formatOverlayMeasurement, type DepDirPublishOutcome } from "./overlay-publish.js";
@@ -32,13 +32,15 @@ import { ConfinedCompose, composeHelperDaemonPath } from "./compose-helper.js";
 import type { ProjectComposeAccess } from "./services/plugin-services.js";
 import { readTreeFile } from "../shared/session-tree.js";
 
+type BroadcastLog = (sessionId: string, source: LogSource, text: string) => void;
+
 /**
  * Compose creates the session network with the first service, so a project whose services are all
  * manual has none until one starts. Docker answers the agent's join with a 404 that names either
  * the network or the container; only the network's absence is expected here.
  */
 function sessionNetworkMissing(err: unknown, networkName: string): boolean {
-  const msg = err instanceof Error ? err.message : String(err);
+  const msg = getErrorMessage(err);
   return msg.includes(`network ${networkName} not found`)
     || (/no such network/i.test(msg) && msg.includes(networkName));
 }
@@ -46,11 +48,9 @@ function sessionNetworkMissing(err: unknown, networkName: string): boolean {
 export function handleStackError(
   runner: SessionRunnerInterface,
   err: Error,
-  broadcastLog?: (sessionId: string, source: LogSource, text: string) => void,
+  broadcastLog?: BroadcastLog,
 ): void {
-  const text = `[compose] Stack error: ${err.message}`;
-  if (broadcastLog) broadcastLog(runner.sessionId, "server", text);
-  runner.emitMessage(agentLogAppend("server", text));
+  appendAgentLog(broadcastLog, runner.sessionId, runner, "server", `[compose] Stack error: ${err.message}`);
 }
 
 export async function applyOverlayDepDirs(
@@ -60,7 +60,7 @@ export async function applyOverlayDepDirs(
     containerManager: SessionContainerManager | null;
     session?: SessionInfo;
     workspaceDir: string;
-    broadcastLog?: (sessionId: string, source: LogSource, text: string) => void;
+    broadcastLog?: BroadcastLog;
     onHoldersRemoved?: () => void;
   },
 ): Promise<boolean> {
@@ -85,7 +85,7 @@ export async function applyOverlayDepDirsForSession(
     containerManager: SessionContainerManager;
     session: SessionInfo;
     workspaceDir: string;
-    broadcastLog?: (sessionId: string, source: LogSource, text: string) => void;
+    broadcastLog?: BroadcastLog;
     /** Set by a caller that starts again the manual services the rotation removed (adoption). */
     onHoldersRemoved?: () => void;
   },
@@ -203,7 +203,7 @@ async function restartServicesStoppedByTransition(
   runner: SessionRunnerInterface,
   mgr: ServiceManager,
   wereRunning: readonly RunningService[],
-  broadcastLog: ((sessionId: string, source: LogSource, text: string) => void) | undefined,
+  broadcastLog: BroadcastLog | undefined,
 ): Promise<void> {
   const stillWanted = ({ name, userStops }: RunningService): boolean => {
     const svc = mgr.getService(name);
@@ -237,7 +237,7 @@ export function adoptExistingServiceManager(
     serviceManagers: Map<string, ServiceManager>;
     composeStopPromises: Map<string, Promise<void>>;
     containerManager: SessionContainerManager | null;
-    broadcastLog?: (sessionId: string, source: LogSource, text: string) => void;
+    broadcastLog?: BroadcastLog;
     installPromise: Promise<InstallCompletion> | null;
     onInstallDecision: (fn: (decision: WorkerInstallDecision) => void) => void;
     composeConfig?: { file: string; dockerSocket: boolean };
@@ -374,7 +374,7 @@ export function adoptExistingServiceManager(
         }
       })
       .catch((err: unknown) => {
-        const msg = err instanceof Error ? err.message : String(err);
+        const msg = getErrorMessage(err);
         if (msg.includes("already exists")) return;
         const error = err instanceof Error ? err : new Error(msg);
         mgr.emit("stack_error", error);
@@ -535,7 +535,7 @@ export async function joinSessionNetworkEndpoints(
         const docker = containerManager.dockerClient;
         await docker.getNetwork(networkName).connect({ Container: orchestratorId });
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const msg = getErrorMessage(err);
         if (!msg.includes("already exists") && !notCreatedYet(err)) {
           console.warn(`[compose] Failed to connect orchestrator to ${networkName}:`, msg);
         }
@@ -731,7 +731,7 @@ export interface ServiceSetupDeps {
     sessionId: string,
     workspaceDir: string,
   ) => Promise<PluginComposeService[]>;
-  broadcastLog?: (sessionId: string, source: LogSource, text: string) => void;
+  broadcastLog?: BroadcastLog;
   credentialStore?: CredentialStore;
   publishOverlayBases?: (args: {
     runner: ContainerSessionRunner;

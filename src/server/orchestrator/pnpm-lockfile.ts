@@ -1,4 +1,5 @@
 import { parse as parseYaml } from "yaml";
+import { getErrorMessage } from "../shared/utils.js";
 
 /**
  * The shape of `pnpm-lock.yaml` the verified-base builder needs (docs/276 section 5).
@@ -89,7 +90,7 @@ export function splitLockKey(key: string): { name: string; version: string } | n
   return { name, version };
 }
 
-function isRecord(v: unknown): v is Record<string, unknown> {
+export function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
@@ -120,7 +121,7 @@ export function parsePnpmLock(text: string): ParsedPnpmLock {
     doc = parseYaml(text);
   } catch (err) {
     throw new PnpmLockParseError(
-      `pnpm-lock.yaml is not valid YAML: ${err instanceof Error ? err.message : String(err)}`,
+      `pnpm-lock.yaml is not valid YAML: ${getErrorMessage(err)}`,
     );
   }
   if (!isRecord(doc)) throw new PnpmLockParseError("pnpm-lock.yaml is not a mapping");

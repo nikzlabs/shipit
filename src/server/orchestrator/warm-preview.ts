@@ -1,6 +1,7 @@
 import type { ServiceManager } from "./service-manager.js";
 import type { RepoStore } from "./repo-store.js";
 import type { SessionManager } from "./sessions.js";
+import type { WarmPreviewTarget } from "./warm-pool-manager.js";
 import {
   buildServiceManager,
   applyOverlayDepDirsForSession,
@@ -36,7 +37,7 @@ export interface WarmPreviewDeps extends ServiceManagerBuildDeps {
 
 /** Whether `preStartWarmPreview` would start anything: a recent repo, a compose file, no manager yet. */
 export function warmPreviewWanted(
-  target: { sessionId: string; workspaceDir: string; repoUrl: string },
+  target: WarmPreviewTarget,
   deps: Pick<WarmPreviewDeps, "repoStore" | "serviceManagers">,
 ): boolean {
   if (deps.serviceManagers.has(target.sessionId)) return false;
@@ -50,7 +51,7 @@ export function warmPreviewWanted(
 
 /** Call after pre-install completes, before activation adopts the registered manager. */
 export async function preStartWarmPreview(
-  opts: { sessionId: string; workspaceDir: string; repoUrl: string },
+  opts: WarmPreviewTarget,
   deps: WarmPreviewDeps,
 ): Promise<void> {
   const { sessionId, workspaceDir, repoUrl } = opts;
@@ -155,6 +156,6 @@ export function stopWarmPreview(
 
 export function createWarmPreviewStarter(
   deps: WarmPreviewDeps,
-): (opts: { sessionId: string; workspaceDir: string; repoUrl: string }) => Promise<void> {
+): (opts: WarmPreviewTarget) => Promise<void> {
   return (opts) => preStartWarmPreview(opts, deps);
 }

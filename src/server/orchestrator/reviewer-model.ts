@@ -308,12 +308,7 @@ function resolveSlotPlan(
   deps: ReviewerModelDeps,
   avoidHarnessId: AgentId | undefined,
 ): ReviewerSlotResolution {
-  if (!plan.selection) {
-    return plan.pin
-      ? { slot: plan.slot, source: "pinned", target: null, pin: plan.pin, reason: "pin_unavailable" }
-      : { slot: plan.slot, source: "auto", target: null, reason: "nothing_eligible" };
-  }
-  const candidate = firstRoutable(plan.selection, credentials, deps, avoidHarnessId);
+  const candidate = plan.selection && firstRoutable(plan.selection, credentials, deps, avoidHarnessId);
   if (!candidate) {
     return plan.pin
       ? { slot: plan.slot, source: "pinned", target: null, pin: plan.pin, reason: "pin_unavailable" }

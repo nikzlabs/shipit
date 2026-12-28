@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AgentId, ServiceRouting } from "../shared/types.js";
+import { getErrorMessage } from "../shared/utils.js";
 import { isHarnessCliPresent } from "../shared/installed-harnesses.js";
 import { killProcessTree } from "../shared/kill-child.js";
 import {
@@ -141,7 +142,7 @@ async function runNaming(userMessage: string, target: SessionNamingTarget): Prom
     const name = parseSessionName(run.text);
     return name ? { name, ...usage } : { name: null, ...usage, failure: run.failure ?? NO_USABLE_TITLE };
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = getErrorMessage(err);
     console.warn("[session-namer] Error:", message);
     return { name: null, failure: message };
   }
@@ -698,7 +699,7 @@ function callCli(
         finish({ text: null, failure: err.message });
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = getErrorMessage(err);
       console.warn(`[session-namer] ${harnessId} CLI exception:`, message);
       finish({ text: null, failure: message });
     }

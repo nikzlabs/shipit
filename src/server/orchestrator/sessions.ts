@@ -544,14 +544,7 @@ export class SessionManager {
 
   // Include archived rows for ranking; filterVisibleInSidebar removes them afterwards.
   list(): SessionListRow[] {
-    const rows = this.db.prepare(
-      "SELECT * FROM sessions WHERE warm = 0 ORDER BY last_used_at DESC, rowid DESC",
-    ).all() as SessionRow[];
-    return filterVisibleInSidebar(
-      this.withDataDeletionDates(rows.map((r) => this.listRowFromRow(r))),
-      MAX_MERGED_SESSIONS_PER_REPO,
-      this.isAgentWorking,
-    );
+    return filterVisibleInSidebar(this.listAll(), MAX_MERGED_SESSIONS_PER_REPO, this.isAgentWorking);
   }
 
   // docs/323-archived-session-data-retention req 7 — needs the whole list, because
@@ -1086,12 +1079,15 @@ export class SessionManager {
     return result.changes > 0;
   }
 
+  private query(sql: string, ...params: unknown[]): SessionInfo[] {
+    return (this.db.prepare(sql).all(...params) as SessionRow[]).map((r) => this.fromRow(r));
+  }
+
   // This legacy name means disk-evicted, not necessarily user-hidden.
   listArchived(): SessionInfo[] {
-    const rows = this.db.prepare(
+    return this.query(
       "SELECT * FROM sessions WHERE disk_tier = 'evicted' ORDER BY last_used_at DESC, rowid DESC",
-    ).all() as SessionRow[];
-    return rows.map((r) => this.fromRow(r));
+    );
   }
 
   listAll(): SessionListRow[] {
@@ -1109,16 +1105,12 @@ export class SessionManager {
 
   // What listAll() leaves out: pool standbys and drafts claimed before their first message.
   listWarm(): SessionInfo[] {
-    const rows = this.db.prepare("SELECT * FROM sessions WHERE warm = 1").all() as SessionRow[];
-    return rows.map((r) => this.fromRow(r));
+    return this.query("SELECT * FROM sessions WHERE warm = 1");
   }
 
   // Disk-reclaim callers need warm rows too: their containers mount live artifacts.
   listAllIncludingWarm(): SessionInfo[] {
-    const rows = this.db.prepare(
-      "SELECT * FROM sessions ORDER BY last_used_at DESC, rowid DESC",
-    ).all() as SessionRow[];
-    return rows.map((r) => this.fromRow(r));
+    return this.query("SELECT * FROM sessions ORDER BY last_used_at DESC, rowid DESC");
   }
 
   delete(id: string): boolean {
@@ -1133,10 +1125,7 @@ export class SessionManager {
   }
 
   findAllByRemoteUrl(remoteUrl: string): SessionInfo[] {
-    const rows = this.db.prepare(
-      "SELECT * FROM sessions WHERE remote_url = ?",
-    ).all(remoteUrl) as SessionRow[];
-    return rows.map((r) => this.fromRow(r));
+    return this.query("SELECT * FROM sessions WHERE remote_url = ?", remoteUrl);
   }
 
   setBranchRenamed(id: string, renamed: boolean): void {
@@ -1339,9 +1328,7 @@ export class SessionManager {
    * run's claimed session stays warm until its first dispatch.
    */
   runSessionsOfSchedule(scheduleId: string): SessionInfo[] {
-    const rows = this.db.prepare("SELECT * FROM sessions WHERE schedule_id = ? ORDER BY created_at, rowid")
-      .all(scheduleId) as SessionRow[];
-    return rows.map((r) => this.fromRow(r));
+    return this.query("SELECT * FROM sessions WHERE schedule_id = ? ORDER BY created_at, rowid", scheduleId);
   }
 
   /**
@@ -1517,39 +1504,39 @@ export class SessionManager {
   }
 
   findChildren(parentSessionId: string): SessionInfo[] {
-    const rows = this.db.prepare(
+    return this.query(
       "SELECT * FROM sessions WHERE parent_session_id = ? AND user_archived = 0 ORDER BY last_used_at DESC, rowid DESC",
-    ).all(parentSessionId) as SessionRow[];
-    return rows.map((r) => this.fromRow(r));
+      parentSessionId,
+    );
   }
 
   findByBranch(branch: string): SessionInfo[] {
-    const rows = this.db.prepare(
+    return this.query(
       "SELECT * FROM sessions WHERE branch = ? ORDER BY last_used_at DESC, rowid DESC",
-    ).all(branch) as SessionRow[];
-    return rows.map((r) => this.fromRow(r));
+      branch,
+    );
   }
 
   findByIdPrefix(prefix: string): SessionInfo[] {
     if (!prefix) return [];
     const escaped = prefix.replace(/[\\%_]/g, (ch) => `\\${ch}`);
-    const rows = this.db.prepare(
+    return this.query(
       "SELECT * FROM sessions WHERE id LIKE ? ESCAPE '\\' ORDER BY last_used_at DESC, rowid DESC",
-    ).all(`${escaped}%`) as SessionRow[];
-    return rows.map((r) => this.fromRow(r));
+      `${escaped}%`,
+    );
   }
 
   // Only the current and immediately previous PR survive. CASE guards corrupt JSON before extraction.
   findByPrNumber(prNumber: number): SessionInfo[] {
-    const rows = this.db.prepare(
+    return this.query(
       `SELECT * FROM sessions
          WHERE (CASE WHEN json_valid(pr_status)
                      THEN json_extract(pr_status, '$.prNumber') END) = ?
             OR (CASE WHEN json_valid(previous_merged_pr)
                      THEN json_extract(previous_merged_pr, '$.number') END) = ?
          ORDER BY last_used_at DESC, rowid DESC`,
-    ).all(prNumber, prNumber) as SessionRow[];
-    return rows.map((r) => this.fromRow(r));
+      prNumber, prNumber,
+    );
   }
 
   getPrStatus(id: string): PrStatusSummary | null {
@@ -1583,13 +1570,7 @@ export class SessionManager {
     const row = this.db
       .prepare("SELECT merge_issue_effects FROM sessions WHERE id = ?")
       .get(id) as { merge_issue_effects: string | null } | undefined;
-    if (!row?.merge_issue_effects) return false;
-    try {
-      const keys = JSON.parse(row.merge_issue_effects) as string[];
-      return Array.isArray(keys) && keys.includes(key);
-    } catch {
-      return false;
-    }
+    return parseStringList(row?.merge_issue_effects ?? null).includes(key);
   }
 
   // Mark only after the external effect succeeds so failures remain retryable.
@@ -1597,15 +1578,7 @@ export class SessionManager {
     const row = this.db
       .prepare("SELECT merge_issue_effects FROM sessions WHERE id = ?")
       .get(id) as { merge_issue_effects: string | null } | undefined;
-    let keys: string[] = [];
-    if (row?.merge_issue_effects) {
-      try {
-        const parsed = JSON.parse(row.merge_issue_effects) as string[];
-        if (Array.isArray(parsed)) keys = parsed;
-      } catch {
-        // Replace corrupt JSON with a fresh array.
-      }
-    }
+    const keys = parseStringList(row?.merge_issue_effects ?? null);
     if (keys.includes(key)) return;
     keys.push(key);
     this.db

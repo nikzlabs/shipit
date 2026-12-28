@@ -94,15 +94,12 @@ export class SseConnectionManager {
       () => {
         this.sseReconnectAttempts = 0;
         this._streamDownSince = 0;
-        if (this._resolveSseConnected) {
-          this._resolveSseConnected();
-          this._resolveSseConnected = null;
-        }
+        this.resolvePendingConnect();
         this.opts.onOpen?.(isReconnect);
       },
       {
         idleTimeoutMs: SSE_IDLE_TIMEOUT_MS,
-        onActivity: () => { this._lastActivityAt = Date.now(); },
+        onActivity: () => this.markActivity(),
       },
     );
   }

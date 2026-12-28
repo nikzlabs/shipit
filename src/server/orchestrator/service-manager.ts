@@ -8,7 +8,7 @@ import type { ChildProcess } from "node:child_process";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { ComposeConfig } from "../shared/shipit-config.js";
-import type { ComposeServiceOriginView } from "../shared/types/ws-server-messages/service.js";
+import type { ComposeServiceOriginView, ComposeServiceStatus } from "../shared/types/ws-server-messages/service.js";
 import { killChild } from "../shared/kill-child.js";
 import { onUtf8 } from "./stream-text.js";
 import { tailLines, truncateTerminalBuffer } from "./terminal-buffer.js";
@@ -22,6 +22,7 @@ import {
   dockerDesktopRefusal,
   extractContainerPort,
   generateComposeOverride,
+  isMapping,
   mountProjectFileCopies,
   normalizedUser,
   parseComposeContent,
@@ -48,7 +49,7 @@ import {
 } from "./compose-generator.js";
 import { preparePersistDir } from "./compose-persist.js";
 import { noGpuWhy, type SessionGpu } from "./session-gpu.js";
-import { toComposeService, type PluginComposeService } from "./plugin-compose.js";
+import { pluginOrigin, toComposeService, type PluginComposeService } from "./plugin-compose.js";
 import { PLUGIN_PORT_ENV } from "../shared/plugin-contract.js";
 import { pluginServiceMcpServers } from "./service-mcp.js";
 import type { ServiceMcpServer } from "../shared/types/mcp-types.js";
@@ -104,14 +105,12 @@ export type { SecretsStatusInternalSnapshot } from "./service-secrets-resolver.j
 
 export type { ComposeRunner, ComposeQuery } from "./compose-cli.js";
 
-export type ServiceStatus = "stopped" | "starting" | "running" | "error";
-
 export interface ManagedService {
   name: string;
   /** Container port, also used in the preview subdomain. */
   port?: number;
   preview: "auto" | "manual";
-  status: ServiceStatus;
+  status: ComposeServiceStatus;
   error?: string;
   origin?: ComposeServiceOrigin;
   /** Defaults to true for auto-preview services. */
@@ -998,14 +997,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
 
   // Keep refused services visible as manual/error rows, but exclude them from the override.
   private refusePluginPortCollision(svc: PluginComposeService, projectService: string): void {
-    const origin: ComposeServiceOrigin = {
-      kind: "plugin",
-      repo: svc.repo,
-      alias: svc.alias,
-      plugin: svc.plugin,
-      sourceName: svc.sourceName,
-      self: svc.self,
-    };
+    const origin = pluginOrigin(svc);
     const occupant: PortHolder = { name: projectService };
     const message = `${svc.name} is given port ${svc.port}. That port is already served by `
       + `${this.describePortHolder(occupant)}. Two services cannot preview on one port, so `
@@ -1161,14 +1153,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
         preview: svc.preview,
         status: "stopped",
         dependsOnInstall: svc.self,
-        origin: {
-          kind: "plugin",
-          repo: svc.repo,
-          alias: svc.alias,
-          plugin: svc.plugin,
-          sourceName: svc.sourceName,
-          self: svc.self,
-        },
+        origin: pluginOrigin(svc),
       });
     }
     await this.syncSecrets(parsedServices, admittedPlugins);
@@ -2820,7 +2805,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     if (svc) delete svc.containerIp;
   }
 
-  private updateServiceStatus(name: string, status: ServiceStatus, error?: string): void {
+  private updateServiceStatus(name: string, status: ComposeServiceStatus, error?: string): void {
     const svc = this.services.get(name);
     if (!svc) return;
     svc.status = status;
@@ -2906,10 +2891,6 @@ function hasRestartPolicy(svc: Record<string, unknown> | undefined): boolean {
   const deployed = isMapping(svc?.deploy) ? svc.deploy.restart_policy : undefined;
   if (isMapping(deployed)) return deployed.condition !== "none";
   return typeof svc?.restart === "string" && !["", "no", "none"].includes(svc.restart);
-}
-
-function isMapping(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 // Compose's own rule for a secret or config key; the copy is named after it.

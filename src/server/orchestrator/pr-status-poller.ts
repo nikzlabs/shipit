@@ -888,10 +888,9 @@ export class PrStatusPoller {
         }
 
         if (this.autoConflictResolveManager) {
-          const headShaForResolve = extractHeadSha(prNode) ?? "";
           const baseShaForResolve = extractBaseSha(prNode);
           this.autoConflictResolveManager
-            .handleTransition(session.id, summary, summary.baseBranch, headShaForResolve, baseShaForResolve)
+            .handleTransition(session.id, summary, summary.baseBranch, headSha, baseShaForResolve)
             .catch((err: unknown) => {
               console.error(`[pr-poller] Auto-resolve handleTransition error for ${session.id}:`, err);
             });

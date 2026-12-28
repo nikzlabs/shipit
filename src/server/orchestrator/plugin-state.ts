@@ -14,6 +14,7 @@ import {
 } from "./plugin-generations.js";
 import { chownToSessionWorker, identityForTarget } from "./session-worker-uid.js";
 import { sessionStateDirForWorkspace } from "./session-state-dir.js";
+import { getErrorMessage } from "../shared/utils.js";
 
 // Keep durable plugin data outside the regenerable session state directory.
 export const PLUGIN_DATA_SUBDIR = "plugin-data";
@@ -68,7 +69,7 @@ export function resolvePluginSettings(
   const errors: string[] = [];
 
   for (const [name, decl] of Object.entries(declared)) {
-    if (!has(provided, name)) {
+    if (!Object.hasOwn(provided, name)) {
       if (decl.default === undefined) continue;
       if (!isRepresentable(decl.default)) {
         errors.push(`\`${use.alias}\`: the plugin's default for \`${name}\` is not a number JSON can carry.`);
@@ -95,7 +96,7 @@ export function resolvePluginSettings(
   }
 
   for (const name of Object.keys(provided)) {
-    if (has(declared, name)) continue;
+    if (Object.hasOwn(declared, name)) continue;
     errors.push(
       `\`${use.alias}\`: \`${name}\` is not a setting \`${exported.name}\` declares, `
       + "so the value this project sets would have no effect.",
@@ -103,10 +104,6 @@ export function resolvePluginSettings(
   }
 
   return { values, errors };
-}
-
-function has(map: object, key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(map, key);
 }
 
 // JSON turns YAML's NaN and infinite numbers into null.
@@ -205,7 +202,7 @@ export function preparePluginState(opts: PreparePluginStateOptions): PluginState
         continue;
       }
     } catch (err) {
-      entry.failure = `\`${use.alias}\`: its shared state directory could not be created: ${message(err)}`;
+      entry.failure = `\`${use.alias}\`: its shared state directory could not be created: ${getErrorMessage(err)}`;
       continue;
     }
 
@@ -226,7 +223,7 @@ export function preparePluginState(opts: PreparePluginStateOptions): PluginState
     } catch (err) {
       // Remove stale settings so the plugin cannot use the previous declaration.
       removeQuietly(settingsPath);
-      entry.failure = `\`${use.alias}\`: its settings file could not be written: ${message(err)}`;
+      entry.failure = `\`${use.alias}\`: its settings file could not be written: ${getErrorMessage(err)}`;
     }
   }
 
@@ -277,10 +274,6 @@ function removeQuietly(target: string): void {
   } catch {
     // Best-effort cleanup.
   }
-}
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 export function pluginSettingsIssuesByRepo(

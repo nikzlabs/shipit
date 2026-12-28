@@ -262,12 +262,7 @@ export class ServiceSecretsResolver {
     const cfg = this.dockerSecretsConfig;
     if (!cfg) return;
 
-    const collapsed: Record<string, string> = {};
-    for (const map of Object.values(resolution.perServiceValues)) {
-      for (const [name, value] of Object.entries(map)) {
-        collapsed[name] = value;
-      }
-    }
+    const collapsed = Object.assign({}, ...Object.values(resolution.perServiceValues)) as Record<string, string>;
 
     const { written } = writeIsolatedSecretFiles({
       rootDir: cfg.internalDir,

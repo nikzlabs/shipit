@@ -1,4 +1,6 @@
 import zlib from "node:zlib";
+import { getErrorMessage } from "../shared/utils.js";
+import { isRecord } from "./pnpm-lockfile.js";
 
 /**
  * Whether a package's published tarball carries an install-time build, read from the bytes the
@@ -50,7 +52,7 @@ export async function scanTarballForBuildTriggers(
   } catch (err) {
     // A verdict already reached outranks the error: breaking out of the loop destroys the
     // stream, and a teardown that then throws must not turn a named trigger into "unreadable".
-    return verdict ?? { kind: "unreadable", detail: `could not decompress: ${message(err)}` };
+    return verdict ?? { kind: "unreadable", detail: `could not decompress: ${getErrorMessage(err)}` };
   }
   return verdict ?? scanner.finish();
 }
@@ -240,7 +242,7 @@ function manifestTrigger(data: Buffer): TarballBuildScan | null {
   try {
     parsed = JSON.parse(data.toString("utf8"));
   } catch (err) {
-    return { kind: "unreadable", detail: `its package.json is not valid JSON: ${message(err)}` };
+    return { kind: "unreadable", detail: `its package.json is not valid JSON: ${getErrorMessage(err)}` };
   }
   const scripts = isRecord(parsed) ? parsed.scripts : undefined;
   if (!isRecord(scripts)) return null;
@@ -355,12 +357,4 @@ function paxRecords(data: Buffer): { path?: string; size?: number } | null {
     offset += len;
   }
   return out;
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }

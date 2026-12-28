@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { getErrorMessage } from "../shared/utils.js";
 
 export type PluginInstallOutcome =
   | "succeeded"
@@ -38,7 +39,7 @@ export function writeInstallRecord(
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify(record, null, 2));
   } catch (err) {
-    console.warn(`[plugins] ${repoName}: could not record the install outcome:`, message(err));
+    console.warn(`[plugins] ${repoName}: could not record the install outcome:`, getErrorMessage(err));
   }
 }
 
@@ -93,8 +94,4 @@ export function describeInstallRecord(record: PluginInstallRecord | null): strin
     case "not-run":
       return `install NOT RUN for ${commit} (this runtime cannot run plugin installs)${detail}`;
   }
-}
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }

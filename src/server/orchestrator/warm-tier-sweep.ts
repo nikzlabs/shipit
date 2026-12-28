@@ -2,7 +2,7 @@ import type { RepoStore } from "./repo-store.js";
 import type { SessionManager } from "./sessions.js";
 import type { SessionContainerManager } from "./session-container.js";
 import type { DockerMemoryStats } from "../shared/types.js";
-import type { EnsureStandbyOptions } from "./warm-pool-manager.js";
+import type { EnsureStandbyOptions, WarmPreviewTarget } from "./warm-pool-manager.js";
 import { isUnderEvictionPressure } from "./memory-pressure.js";
 import { getErrorMessage } from "./validation.js";
 import path from "node:path";
@@ -38,9 +38,9 @@ export interface WarmTierSweepDeps {
   waitForWarmSession?: (repoUrl: string) => Promise<void> | undefined;
   // Remove the manager as well as its containers so preview repair can rebuild it.
   stopPreview?: (sessionId: string) => void;
-  repairPreview?: (opts: { sessionId: string; workspaceDir: string; repoUrl: string }) => Promise<void>;
+  repairPreview?: (opts: WarmPreviewTarget) => Promise<void>;
   /** Move a healthy warm session to the latest default branch (docs/288 req 13). */
-  refreshWarm?: (opts: { sessionId: string; workspaceDir: string; repoUrl: string }) => Promise<void>;
+  refreshWarm?: (opts: WarmPreviewTarget) => Promise<void>;
   getMemoryStats?: () => DockerMemoryStats | null;
 }
 

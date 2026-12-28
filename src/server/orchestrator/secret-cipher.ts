@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { getErrorMessage } from "../shared/utils.js";
 
 export const ENC_PREFIX = "shipit:enc:v1:";
 
@@ -114,7 +115,7 @@ export function resolveSecretCipher(opts: {
     } catch (err) {
       throw new Error(
         `[secret-cipher] Failed to load encryption key from ${keyPath}: ` +
-          `${err instanceof Error ? err.message : String(err)}. ` +
+          `${getErrorMessage(err)}. ` +
           "Refusing to regenerate over an existing key file.",
         { cause: err },
       );

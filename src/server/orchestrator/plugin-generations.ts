@@ -11,6 +11,7 @@ import { resolveDurablePin } from "./plugin-pins.js";
 import { writeInstallRecord } from "./plugin-install-record.js";
 import { handWorkspaceBackToWorker } from "./session-worker-uid.js";
 import { readTreeFile } from "../shared/session-tree.js";
+import { getErrorMessage } from "../shared/utils.js";
 
 const PLUGINS_SUBDIR = "plugins";
 export const WORK_SUBDIR = "work";
@@ -253,14 +254,14 @@ async function activateOnce(repo: DeclaredPluginRepo, deps: ActivateDeps): Promi
   try {
     await deps.ensureCache(bareCacheDir, repoUrl);
   } catch (err) {
-    return { status: "failed", reason: `could not fetch ${repoUrl}: ${message(err)}`, ...withPrevious };
+    return { status: "failed", reason: `could not fetch ${repoUrl}: ${getErrorMessage(err)}`, ...withPrevious };
   }
 
   let resolved: { commit: string; warning?: string };
   try {
     resolved = await resolveCommit(repo, deps);
   } catch (err) {
-    return { status: "failed", reason: message(err), ...withPrevious };
+    return { status: "failed", reason: getErrorMessage(err), ...withPrevious };
   }
   const { commit } = resolved;
   const warningField = resolved.warning ? { warning: resolved.warning } : {};
@@ -452,7 +453,7 @@ async function activateOnce(repo: DeclaredPluginRepo, deps: ActivateDeps): Promi
     return { status: "activated", generation: record, ...warningField };
   } catch (err) {
     await fsp.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
-    return { status: "failed", reason: message(err), ...withPrevious, ...warningField };
+    return { status: "failed", reason: getErrorMessage(err), ...withPrevious, ...warningField };
   }
 }
 
@@ -526,7 +527,7 @@ async function revParse(
     return (await git.raw(["rev-parse", `${rev}^{commit}`])).trim();
   } catch (err) {
     const where = destinationKey(repo.source);
-    const detail = message(err);
+    const detail = getErrorMessage(err);
     return Promise.reject(new Error(
       /unknown revision|ambiguous argument|Needed a single revision/i.test(detail)
         ? `\`${rev}\` is not a branch, tag or commit in \`${where}\`.`
@@ -564,7 +565,7 @@ function readManifest(
   try {
     doc = parseYaml(raw);
   } catch (err) {
-    const parseError = `This repository's shipit.yaml could not be parsed: ${message(err)}`;
+    const parseError = `This repository's shipit.yaml could not be parsed: ${getErrorMessage(err)}`;
     if (log) console.warn(`[plugins] ${checkoutDir}: ${parseError}`);
     return { exports: [], warnings: [parseError], parseError };
   }
@@ -690,8 +691,4 @@ async function listNames(dir: string): Promise<string[]> {
   } catch {
     return [];
   }
-}
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
