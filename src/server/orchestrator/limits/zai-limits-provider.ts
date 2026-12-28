@@ -1,5 +1,6 @@
 import type { LimitsProvider } from "../agents/types.js";
 import { getErrorMessage } from "../../shared/utils.js";
+import { retryAfterMs } from "./retry-after.js";
 import type {
   LimitsRefreshResult,
   SubscriptionLimits,
@@ -144,7 +145,7 @@ export class ZaiLimitsProvider implements LimitsProvider {
       if ((this.routeGeneration.get(routeId) ?? 0) !== generation) {
         return { routeId, outcome: "skipped" };
       }
-      const until = this.now() + retryAfterMs(response);
+      const until = this.now() + retryAfterMs(response, DEFAULT_429_LOCKOUT_MS);
       this.lockedUntil.set(routeId, until);
       console.warn(
         `[zai-limits] quota fetch 429 for ${routeId} — locked out until ${new Date(until).toISOString()}`,
@@ -337,13 +338,4 @@ function readTimestamp(entry: Record<string, unknown>): number | null {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
-}
-
-function retryAfterMs(response: Response): number {
-  const header = response.headers.get("retry-after");
-  if (header) {
-    const secs = Number(header);
-    if (Number.isFinite(secs) && secs > 0) return secs * 1000;
-  }
-  return DEFAULT_429_LOCKOUT_MS;
 }

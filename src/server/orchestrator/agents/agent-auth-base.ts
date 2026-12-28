@@ -27,6 +27,19 @@ export function probeNestedString(
   return null;
 }
 
+/** Unverified: reads the second segment only. Null when it does not decode to an object. */
+export function decodeJwtPayload(jwt: unknown): Record<string, unknown> | null {
+  if (typeof jwt !== "string") return null;
+  const parts = jwt.split(".");
+  if (parts.length < 2) return null;
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf-8"));
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Values below 10^10 are treated as epoch seconds. */
 export function firstEpochMs(candidates: readonly unknown[]): number | null {
   for (const raw of candidates) {

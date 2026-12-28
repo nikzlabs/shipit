@@ -5,6 +5,7 @@ import {
 } from "../agents/grok/auth-manager.js";
 import type { LimitsProvider } from "../agents/types.js";
 import { getErrorMessage } from "../../shared/utils.js";
+import { retryAfterMs } from "./retry-after.js";
 import type {
   LimitsRefreshResult,
   SubscriptionLimits,
@@ -149,7 +150,7 @@ export class XaiLimitsProvider implements LimitsProvider {
       if ((this.routeGeneration.get(routeId) ?? 0) !== generation) {
         return { routeId, outcome: "skipped" };
       }
-      const until = this.now() + retryAfterMs(response);
+      const until = this.now() + retryAfterMs(response, DEFAULT_429_LOCKOUT_MS);
       this.lockedUntil.set(routeId, until);
       console.warn(
         `[xai-limits] usage fetch 429 for ${routeId} — locked out until ${new Date(until).toISOString()}`,
@@ -249,13 +250,4 @@ function readIso(raw: unknown): string | null {
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
-function retryAfterMs(response: Response): number {
-  const header = response.headers.get("retry-after");
-  if (header) {
-    const secs = Number(header);
-    if (Number.isFinite(secs) && secs > 0) return secs * 1000;
-  }
-  return DEFAULT_429_LOCKOUT_MS;
 }

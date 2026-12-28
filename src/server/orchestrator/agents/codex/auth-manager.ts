@@ -1,5 +1,4 @@
 import { EventEmitter } from "node:events";
-import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import type { ChildProcess } from "node:child_process";
@@ -7,20 +6,19 @@ import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { stripAnsi } from "../../../shared/strip-ansi.js";
 import { killProcessTree } from "../../../shared/kill-child.js";
 import {
+  decodeJwtPayload,
   ensureConfigDir,
   firstEpochMs,
   pickString,
   probeNestedString,
 } from "../agent-auth-base.js";
 import {
+  AuthAttemptReporter,
   createCliLineRelay,
+  type AgentAuthLogSource,
   type CliLineRelay,
   credentialParseFailure,
   sanitizeAuthDiagnostic,
-  type AgentAuthLogLevel,
-  type AgentAuthLogPayload,
-  type AgentAuthLogSource,
-  type AgentAuthProgressPayload,
 } from "../auth-diagnostics.js";
 import type {
   AgentAuthManager,
@@ -29,10 +27,7 @@ import type {
   AgentAuthScopeOptions,
 } from "../../agent-auth-manager.js";
 import type { LoginIntegrationId } from "../../../shared/catalogue/types.js";
-import type {
-  AgentAuthPendingDetails,
-  AgentAuthPhase,
-} from "../../../shared/types/ws-server-messages.js";
+import type { AgentAuthPendingDetails } from "../../../shared/types/ws-server-messages.js";
 
 export type CodexAuthFailureReason = "timeout" | "denied" | "error";
 
@@ -89,34 +84,28 @@ function extractCodexExpiresAt(obj: Record<string, unknown>): number | null {
 
 const OPENAI_AUTH_CLAIM = "https://api.openai.com/auth";
 
-function decodeJwtPayload(jwt: string): Record<string, unknown> | null {
-  const parts = jwt.split(".");
-  if (parts.length < 2) return null;
-  try {
-    const json = Buffer.from(parts[1], "base64url").toString("utf-8");
-    const parsed = JSON.parse(json) as unknown;
-    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
-}
-
-function readAuthClaim(obj: Record<string, unknown>, key: string): unknown {
+/** The first value found wins, in the order of the token keys below. */
+function firstClaim(
+  obj: Record<string, unknown>,
+  pick: (payload: Record<string, unknown>) => unknown,
+): unknown {
   const tokens =
     obj.tokens && typeof obj.tokens === "object"
       ? (obj.tokens as Record<string, unknown>)
       : obj;
   for (const tokKey of ["id_token", "access_token", "idToken", "accessToken"]) {
-    const jwt = pickString(tokens, tokKey) ?? pickString(obj, tokKey);
-    if (!jwt) continue;
-    const payload = decodeJwtPayload(jwt);
-    const auth = payload?.[OPENAI_AUTH_CLAIM];
-    if (auth && typeof auth === "object") {
-      const v = (auth as Record<string, unknown>)[key];
-      if (v !== undefined && v !== null) return v;
-    }
+    const payload = decodeJwtPayload(pickString(tokens, tokKey) ?? pickString(obj, tokKey));
+    const v = payload ? pick(payload) : undefined;
+    if (v !== undefined && v !== null) return v;
   }
   return null;
+}
+
+function readAuthClaim(obj: Record<string, unknown>, key: string): unknown {
+  return firstClaim(obj, (payload) => {
+    const auth = payload[OPENAI_AUTH_CLAIM];
+    return auth && typeof auth === "object" ? (auth as Record<string, unknown>)[key] : undefined;
+  });
 }
 
 export function extractCodexPlan(obj: Record<string, unknown>): string | null {
@@ -140,26 +129,11 @@ export function extractCodexIdentity(
 ): { externalId: string; email?: string } | null {
   const raw = readAuthClaim(obj, "chatgpt_account_id");
   if (typeof raw !== "string" || raw.length === 0) return null;
-  const email = readTokenClaim(obj, "email");
+  const email = firstClaim(obj, (payload) => payload.email);
   return {
     externalId: raw,
     ...(typeof email === "string" && email.length > 0 ? { email } : {}),
   };
-}
-
-function readTokenClaim(obj: Record<string, unknown>, key: string): unknown {
-  const tokens =
-    obj.tokens && typeof obj.tokens === "object"
-      ? (obj.tokens as Record<string, unknown>)
-      : obj;
-  for (const tokKey of ["id_token", "access_token", "idToken", "accessToken"]) {
-    const jwt = pickString(tokens, tokKey) ?? pickString(obj, tokKey);
-    if (!jwt) continue;
-    const payload = decodeJwtPayload(jwt);
-    const v = payload?.[key];
-    if (v !== undefined && v !== null) return v;
-  }
-  return null;
 }
 
 function authFileExists(): boolean {
@@ -192,8 +166,7 @@ export class CodexAuthManager extends EventEmitter<AgentAuthManagerEvents> imple
   private timeoutMs: number;
   private activeCredentialDir: string | null = null;
   private activeFlowAccountId: string | null = null;
-  private activeAttemptId: string | null = null;
-  private activeAttemptStartedAt = 0;
+  private readonly attempt = new AuthAttemptReporter(this, (text) => this.redacted(text));
 
   constructor(opts: CodexAuthManagerOptions = {}) {
     super();
@@ -212,25 +185,6 @@ export class CodexAuthManager extends EventEmitter<AgentAuthManagerEvents> imple
     return this.activeFlowAccountId;
   }
 
-  private authEventBase(): { loginId: LoginIntegrationId; accountId?: string; attemptId: string } {
-    return {
-      loginId: this.loginId,
-      ...(this.activeFlowAccountId ? { accountId: this.activeFlowAccountId } : {}),
-      attemptId: this.activeAttemptId ?? "unknown",
-    };
-  }
-
-  private emitProgress(phase: AgentAuthPhase, message: string): void {
-    const elapsedMs = this.activeAttemptStartedAt ? Date.now() - this.activeAttemptStartedAt : undefined;
-    const payload: AgentAuthProgressPayload = {
-      ...this.authEventBase(),
-      phase,
-      message: sanitizeAuthDiagnostic(message),
-      ...(elapsedMs !== undefined ? { elapsedMs } : {}),
-    };
-    this.emit("progress", payload);
-  }
-
   /**
    * For CLI text in the panel and in the orchestrator's log, which must not hold a credential either.
    * Order matters: strip escapes first, because one can hide the code's shape; then remove the code,
@@ -240,25 +194,6 @@ export class CodexAuthManager extends EventEmitter<AgentAuthManagerEvents> imple
     return sanitizeAuthDiagnostic(
       stripAnsi(text).replace(USER_CODE_EVERY_OCCURRENCE, CODE_MARKER),
     );
-  }
-
-  /** Returns what the panel was given, so a caller can log the same text. */
-  private emitDiagnosticLog(
-    level: AgentAuthLogLevel,
-    source: AgentAuthLogSource,
-    message: string,
-  ): string | null {
-    const sanitized = this.redacted(message);
-    if (!sanitized) return null;
-    const payload: AgentAuthLogPayload = {
-      ...this.authEventBase(),
-      timestamp: new Date().toISOString(),
-      level,
-      source,
-      message: sanitized,
-    };
-    this.emit("log", payload);
-    return sanitized;
   }
 
   start(opts?: AgentAuthStartOptions): void {
@@ -326,9 +261,8 @@ export class CodexAuthManager extends EventEmitter<AgentAuthManagerEvents> imple
     this.lastPendingEvent = null;
     this.activeCredentialDir = opts?.credentialDir ?? null;
     this.activeFlowAccountId = opts?.accountId ?? null;
-    this.activeAttemptId = randomUUID();
-    this.activeAttemptStartedAt = Date.now();
-    this.emitProgress("starting", "Starting the Codex CLI sign-in.");
+    this.attempt.begin();
+    this.attempt.progress("starting", "Starting the Codex CLI sign-in.");
     const home = this.activeCredentialDir ?? CODEX_DEFAULT_HOME;
 
     ensureConfigDir(codexConfigDirFor(this.activeCredentialDir), "[codex-auth]");
@@ -348,7 +282,7 @@ export class CodexAuthManager extends EventEmitter<AgentAuthManagerEvents> imple
       // Redact before any use: a spawn error can quote what it was given.
       const msg = this.redacted(err instanceof Error ? err.message : String(err));
       console.warn("[codex-auth] Failed to spawn codex login:", msg);
-      this.emitDiagnosticLog("error", "shipit", `Could not spawn the Codex CLI: ${msg}`);
+      this.attempt.log("error", "shipit", `Could not spawn the Codex CLI: ${msg}`);
       this.emit("failed", { reason: "error", message: msg });
       this.clearActiveScope();
       return;
@@ -356,7 +290,7 @@ export class CodexAuthManager extends EventEmitter<AgentAuthManagerEvents> imple
 
     this.proc = proc;
     console.log("[codex-auth] Spawned codex login --device-auth (pid %d)", proc.pid);
-    this.emitProgress("waiting_for_url", "Waiting for the Codex CLI to print a device code.");
+    this.attempt.progress("waiting_for_url", "Waiting for the Codex CLI to print a device code.");
 
     // Both streams carry ordinary progress, so the level says nothing about a
     // line and the source says which stream it came from.
@@ -365,7 +299,7 @@ export class CodexAuthManager extends EventEmitter<AgentAuthManagerEvents> imple
     // `console.log` has no relay behind it to put the halves back together.
     const relay = createCliLineRelay((source, line) => {
       if (!line.trim()) return;
-      const shown = this.emitDiagnosticLog("info", source, line.trim());
+      const shown = this.attempt.log("info", source, line.trim());
       if (shown) console.log("[codex-auth output]", shown);
     });
     this.relay = relay;
@@ -387,7 +321,7 @@ export class CodexAuthManager extends EventEmitter<AgentAuthManagerEvents> imple
       if (this.proc !== proc) return;
       const message = this.redacted(err.message);
       console.warn("[codex-auth] Process error:", message);
-      this.emitDiagnosticLog("error", "shipit", `The Codex CLI could not be run: ${message}`);
+      this.attempt.log("error", "shipit", `The Codex CLI could not be run: ${message}`);
       this.failOnce("error", message);
       failureReported = true;
     });
@@ -404,7 +338,7 @@ export class CodexAuthManager extends EventEmitter<AgentAuthManagerEvents> imple
       const hasCredentials = this.checkCredentials();
       const ending = `sign-in ended exit=${String(code)} credentials=${hasCredentials ? "written" : "absent"}`;
       console.log(`[codex-auth] ${ending}`);
-      this.emitDiagnosticLog("info", "shipit", ending);
+      this.attempt.log("info", "shipit", ending);
 
       if (code === 0 && hasCredentials) {
         console.log("[codex-auth] Authentication successful");
@@ -435,7 +369,7 @@ export class CodexAuthManager extends EventEmitter<AgentAuthManagerEvents> imple
         // tail — and a CLI that hung part-way through its last sentence is
         // exactly the failure whose explanation has no newline after it.
         relay.flush();
-        this.emitDiagnosticLog("warn", "shipit", "The device code expired before the sign-in finished.");
+        this.attempt.log("warn", "shipit", "The device code expired before the sign-in finished.");
         this.failOnce("timeout", "Device code expired");
         this.killProc();
       }
@@ -449,17 +383,7 @@ export class CodexAuthManager extends EventEmitter<AgentAuthManagerEvents> imple
     // and no attempt on it, and the client drops what it cannot place.
     this.relay?.flush();
     this.relay = null;
-    // Remove listeners before kill so cancellation does not emit a failure.
-    const proc = this.proc;
-    this.proc = null;
-    this.lastPendingEvent = null;
-    this.clearTimeoutHandle();
-    proc.removeAllListeners("close");
-    proc.removeAllListeners("error");
-    // `codex` is a Node shim over the native binary that holds the device-auth
-    // poll, so a pid-only kill would leave ending the flow to the shim.
-    killProcessTree(proc, "SIGTERM", { label: "codex-login" });
-    this.clearActiveScope();
+    this.killProc();
   }
 
   signOut(opts?: AgentAuthScopeOptions): void {
@@ -503,8 +427,8 @@ export class CodexAuthManager extends EventEmitter<AgentAuthManagerEvents> imple
     // Neither the link nor the code: the sanitizer strips an OAuth URL down to
     // its origin anyway, and both reach the user unredacted on the challenge
     // card. This says only that they arrived.
-    this.emitDiagnosticLog("info", "shipit", "Device code received; waiting for you to approve it in the browser.");
-    this.emitProgress("waiting_for_code", "Waiting for the device code to be approved.");
+    this.attempt.log("info", "shipit", "Device code received; waiting for you to approve it in the browser.");
+    this.attempt.progress("waiting_for_code", "Waiting for the device code to be approved.");
     this.emit("pending", ev);
   }
 
@@ -520,8 +444,11 @@ export class CodexAuthManager extends EventEmitter<AgentAuthManagerEvents> imple
     this.clearTimeoutHandle();
     this.clearActiveScope();
     if (!proc) return;
+    // Remove listeners before kill so cancellation does not emit a failure.
     proc.removeAllListeners("close");
     proc.removeAllListeners("error");
+    // `codex` is a Node shim over the native binary that holds the device-auth
+    // poll, so a pid-only kill would leave ending the flow to the shim.
     killProcessTree(proc, "SIGTERM", { label: "codex-login" });
   }
 
@@ -529,8 +456,7 @@ export class CodexAuthManager extends EventEmitter<AgentAuthManagerEvents> imple
   private clearActiveScope(): void {
     this.activeCredentialDir = null;
     this.activeFlowAccountId = null;
-    this.activeAttemptId = null;
-    this.activeAttemptStartedAt = 0;
+    this.attempt.clear();
   }
 
   private clearTimeoutHandle(): void {

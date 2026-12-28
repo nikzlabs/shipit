@@ -1,20 +1,17 @@
 import { EventEmitter } from "node:events";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import * as pty from "node-pty";
 import type { IPty } from "node-pty";
 import { stripAnsi } from "../../../shared/strip-ansi.js";
 import {
+  AuthAttemptReporter,
   createCliLineRelay,
   credentialParseFailure,
   withoutSubmittedCodes,
   sanitizeAuthDiagnostic,
   type CliLineRelay,
-  type AgentAuthLogPayload,
-  type AgentAuthLogLevel,
-  type AgentAuthLogSource,
-  type AgentAuthProgressPayload,
 } from "../auth-diagnostics.js";
 import {
   ensureConfigDir,
@@ -30,7 +27,7 @@ import type {
   AgentAuthScopeOptions,
 } from "../../agent-auth-manager.js";
 import type { LoginIntegrationId } from "../../../shared/catalogue/types.js";
-import type { AgentAuthPendingDetails, AgentAuthPhase } from "../../../shared/types/ws-server-messages.js";
+import type { AgentAuthPendingDetails } from "../../../shared/types/ws-server-messages.js";
 
 export const AUTH_URL_PATTERNS = [
   /https:\/\/console\.anthropic\.com\S+/,
@@ -148,8 +145,7 @@ export class AuthManager extends EventEmitter<AgentAuthManagerEvents> implements
   private lastPendingDetails: AgentAuthPendingDetails | null = null;
   private activeCredentialDir: string | null = null;
   private activeFlowAccountId: string | null = null;
-  private activeAttemptId: string | null = null;
-  private activeAttemptStartedAt = 0;
+  private readonly attempt = new AuthAttemptReporter(this, (text) => this.redacted(text));
   // The credential on disk that is not this flow's result: what start() left, and what another
   // writer had put there by the time the code was submitted. Null when there is none.
   private credentialBaseline: string | null = null;
@@ -203,32 +199,13 @@ export class AuthManager extends EventEmitter<AgentAuthManagerEvents> implements
     return this.lastPendingDetails;
   }
 
-  private emitAuthUrl(url: string): void {
+  private emitAuthUrl(url: string, detected: string): void {
+    this.authUrlEmitted = true;
+    this.attempt.log("info", "shipit", detected);
+    this.attempt.progress("waiting_for_code", "Authentication link detected. Waiting for authorization code.");
     const details: AgentAuthPendingDetails = { kind: "code-paste-url", verificationUri: url };
     this.lastPendingDetails = details;
     this.emit("pending", details);
-  }
-
-  private authEventBase(): { loginId: "anthropic-oauth"; accountId?: string; attemptId: string } {
-    return {
-      loginId: "anthropic-oauth",
-      ...(this.activeFlowAccountId ? { accountId: this.activeFlowAccountId } : {}),
-      attemptId: this.activeAttemptId ?? "unknown",
-    };
-  }
-
-  private elapsedMs(): number | undefined {
-    return this.activeAttemptStartedAt ? Date.now() - this.activeAttemptStartedAt : undefined;
-  }
-
-  private emitProgress(phase: AgentAuthPhase, message: string): void {
-    const payload: AgentAuthProgressPayload = {
-      ...this.authEventBase(),
-      phase,
-      message: sanitizeAuthDiagnostic(message),
-      ...(this.elapsedMs() !== undefined ? { elapsedMs: this.elapsedMs() } : {}),
-    };
-    this.emit("progress", payload);
   }
 
   private withoutSubmittedCode(text: string): string {
@@ -240,7 +217,7 @@ export class AuthManager extends EventEmitter<AgentAuthManagerEvents> implements
       (source, line) => {
         if (!line.trim()) return;
         // Logged from what the panel got: the same redaction has to cover both.
-        const shown = this.emitDiagnosticLog("info", source, line.trim());
+        const shown = this.attempt.log("info", source, line.trim());
         if (shown) console.log("[auth output]", shown);
       },
       { wrapWidth: LOGIN_COLS },
@@ -254,25 +231,6 @@ export class AuthManager extends EventEmitter<AgentAuthManagerEvents> implements
    */
   private redacted(text: string): string {
     return sanitizeAuthDiagnostic(this.withoutSubmittedCode(stripAnsi(text)));
-  }
-
-  /** Returns what the panel was given, so a caller can log the same text. */
-  private emitDiagnosticLog(
-    level: AgentAuthLogLevel,
-    source: AgentAuthLogSource,
-    message: string,
-  ): string | null {
-    const sanitized = this.redacted(message);
-    if (!sanitized) return null;
-    const payload: AgentAuthLogPayload = {
-      ...this.authEventBase(),
-      timestamp: new Date().toISOString(),
-      level,
-      source,
-      message: sanitized,
-    };
-    this.emit("log", payload);
-    return sanitized;
   }
 
   async getAccessToken(credentialDir?: string): Promise<
@@ -355,7 +313,7 @@ export class AuthManager extends EventEmitter<AgentAuthManagerEvents> implements
   startOAuthFlow(opts?: AgentAuthStartOptions): void {
     if (this.proc) {
       console.log("[auth] startOAuthFlow() — tearing down stale PTY (pid %d) before restart", this.proc.pid);
-      this.emitDiagnosticLog("warn", "shipit", "Tearing down a stale Claude login process before starting a new attempt.");
+      this.attempt.log("warn", "shipit", "Tearing down a stale Claude login process before starting a new attempt.");
       this.kill();
     }
 
@@ -369,12 +327,11 @@ export class AuthManager extends EventEmitter<AgentAuthManagerEvents> implements
     this.authUrlEmitted = false;
     this.wizardEnterCount = 0;
     this.lastPendingDetails = null;
-    this.activeAttemptId = randomUUID();
-    this.activeAttemptStartedAt = Date.now();
+    this.attempt.begin();
     this.activeCredentialDir = opts?.credentialDir ?? null;
     this.activeFlowAccountId = opts?.accountId ?? null;
-    this.emitProgress("starting", "Starting Claude sign-in.");
-    this.emitDiagnosticLog("info", "shipit", "Start requested for Claude sign-in.");
+    this.attempt.progress("starting", "Starting Claude sign-in.");
+    this.attempt.log("info", "shipit", "Start requested for Claude sign-in.");
     // Existing credentials can make the CLI skip the interactive login flow.
     this.removeCredentialFiles(this.claudeConfigDir(this.activeCredentialDir));
     this.credentialBaseline = this.credentialFingerprint();
@@ -384,15 +341,15 @@ export class AuthManager extends EventEmitter<AgentAuthManagerEvents> implements
       this.claudeUserConfig(this.activeCredentialDir),
       this.claudeConfigDir(this.activeCredentialDir),
     );
-    this.emitProgress("skipping_setup", "Prepared Claude CLI onboarding and workspace trust state.");
-    this.emitDiagnosticLog("info", "shipit", "Prepared Claude CLI config before spawning login.");
+    this.attempt.progress("skipping_setup", "Prepared Claude CLI onboarding and workspace trust state.");
+    this.attempt.log("info", "shipit", "Prepared Claude CLI config before spawning login.");
 
     // Environment credentials also bypass interactive login; remove them from this child.
     const loginEnv: NodeJS.ProcessEnv = { ...process.env, HOME: home };
     delete loginEnv.ANTHROPIC_API_KEY;
     delete loginEnv.ANTHROPIC_AUTH_TOKEN;
     delete loginEnv.CLAUDE_CODE_OAUTH_TOKEN;
-    this.emitProgress("waiting_for_cli", "Launching Claude CLI login.");
+    this.attempt.progress("waiting_for_cli", "Launching Claude CLI login.");
 
     this.proc = pty.spawn("claude", ["/login"], {
       name: "xterm-256color",
@@ -401,15 +358,15 @@ export class AuthManager extends EventEmitter<AgentAuthManagerEvents> implements
       env: loginEnv,
     });
     console.log("[auth] Spawned claude /login (pid %d)", this.proc.pid);
-    this.emitDiagnosticLog("info", "shipit", `Spawned claude /login process with pid ${this.proc.pid}.`);
-    this.emitProgress("waiting_for_url", "Waiting for Claude CLI to print an authentication link.");
+    this.attempt.log("info", "shipit", `Spawned claude /login process with pid ${this.proc.pid}.`);
+    this.attempt.progress("waiting_for_url", "Waiting for Claude CLI to print an authentication link.");
 
     const watchdog = setTimeout(() => {
       if (!this.authUrlEmitted && this.outputBuffer.length === 0 && this.proc) {
         console.warn("[auth] Watchdog: no output received after 15s. Process pid:", this.proc.pid);
         console.warn("[auth] Watchdog: sending Enter to probe");
-        this.emitDiagnosticLog("warn", "shipit", "No Claude CLI output after 15s; sending Enter to probe the prompt.");
-        this.emitProgress("waiting_for_cli", "Still waiting for Claude CLI output.");
+        this.attempt.log("warn", "shipit", "No Claude CLI output after 15s; sending Enter to probe the prompt.");
+        this.attempt.progress("waiting_for_cli", "Still waiting for Claude CLI output.");
         this.proc.write("\r");
       }
     }, 15000);
@@ -423,7 +380,7 @@ export class AuthManager extends EventEmitter<AgentAuthManagerEvents> implements
       this.relay.push("cli_stdout", data);
       if (!cleaned.trim() && data.length > 0) {
         console.log("[auth] Received %d bytes of terminal control data", data.length);
-        this.emitDiagnosticLog("debug", "cli_control", `Received ${data.length} bytes of terminal control data.`);
+        this.attempt.log("debug", "cli_control", `Received ${data.length} bytes of terminal control data.`);
       }
 
       if (!this.authUrlEmitted) {
@@ -432,19 +389,13 @@ export class AuthManager extends EventEmitter<AgentAuthManagerEvents> implements
           const url = extractUrlFromBuffer(this.outputBuffer.substring(0, triggerPos));
           if (url) {
             console.log("[auth] Detected code-paste auth URL:", this.redacted(url));
-            this.authUrlEmitted = true;
-            this.emitDiagnosticLog("info", "shipit", "Detected Claude authentication URL.");
-            this.emitProgress("waiting_for_code", "Authentication link detected. Waiting for authorization code.");
-            this.emitAuthUrl(url);
+            this.emitAuthUrl(url, "Detected Claude authentication URL.");
           }
         } else {
           const url = extractAuthUrl(this.outputBuffer);
           if (url) {
             console.log("[auth] Detected auth URL (fallback):", this.redacted(url));
-            this.authUrlEmitted = true;
-            this.emitDiagnosticLog("info", "shipit", "Detected Claude authentication URL with fallback parser.");
-            this.emitProgress("waiting_for_code", "Authentication link detected. Waiting for authorization code.");
-            this.emitAuthUrl(url);
+            this.emitAuthUrl(url, "Detected Claude authentication URL with fallback parser.");
           }
         }
       }
@@ -460,19 +411,14 @@ export class AuthManager extends EventEmitter<AgentAuthManagerEvents> implements
       }
       // The CLI's last line carries no newline when it is a prompt.
       this.relay.flush();
-      this.emitDiagnosticLog(exitCode === 0 ? "info" : "warn", "shipit", `Claude login process exited with code ${exitCode}.`);
+      this.attempt.log(exitCode === 0 ? "info" : "warn", "shipit", `Claude login process exited with code ${exitCode}.`);
       this.proc = null;
 
       if (!this.authUrlEmitted) {
         const triggerPos = this.findTriggerPos();
         const buf = triggerPos !== -1 ? this.outputBuffer.substring(0, triggerPos) : this.outputBuffer;
         const url = extractUrlFromBuffer(buf);
-        if (url) {
-          this.authUrlEmitted = true;
-          this.emitDiagnosticLog("info", "shipit", "Detected Claude authentication URL after process exit.");
-          this.emitProgress("waiting_for_code", "Authentication link detected. Waiting for authorization code.");
-          this.emitAuthUrl(url);
-        }
+        if (url) this.emitAuthUrl(url, "Detected Claude authentication URL after process exit.");
       }
 
       if (!this.claimTerminalOutcome()) {
@@ -482,15 +428,15 @@ export class AuthManager extends EventEmitter<AgentAuthManagerEvents> implements
 
       if (this.hasFreshCredentials()) {
         console.log("[auth] Authentication successful");
-        this.emitProgress("complete", "Claude sign-in completed.");
-        this.emitDiagnosticLog("info", "shipit", "Fresh Claude credentials were written.");
+        this.attempt.progress("complete", "Claude sign-in completed.");
+        this.attempt.log("info", "shipit", "Fresh Claude credentials were written.");
         if (!this.activeCredentialDir) this._authenticated = true;
         this.lastPendingDetails = null;
         this.emit("complete");
       } else {
         console.log("[auth] Authentication may have failed (no credentials found)");
-        this.emitProgress("failed", "Claude sign-in ended before fresh credentials were written.");
-        this.emitDiagnosticLog("error", "shipit", "Claude login process exited without writing fresh credentials.");
+        this.attempt.progress("failed", "Claude sign-in ended before fresh credentials were written.");
+        this.attempt.log("error", "shipit", "Claude login process exited without writing fresh credentials.");
         this.lastPendingDetails = null;
         this.emit("failed", { reason: "error" });
       }
@@ -502,8 +448,7 @@ export class AuthManager extends EventEmitter<AgentAuthManagerEvents> implements
   private clearActiveScope(): void {
     this.activeCredentialDir = null;
     this.activeFlowAccountId = null;
-    this.activeAttemptId = null;
-    this.activeAttemptStartedAt = 0;
+    this.attempt.clear();
   }
 
   private scheduleWizardEnter(): void {
@@ -513,7 +458,7 @@ export class AuthManager extends EventEmitter<AgentAuthManagerEvents> implements
         // Sanitize the WHOLE buffer, then truncate: truncating first can cut a
         // secret below a rule's threshold, or cut an exact code match in half.
         console.log("[auth] Buffer contents (redacted):", this.redacted(this.outputBuffer).substring(0, 500));
-        this.emitDiagnosticLog("warn", "shipit", `Exhausted wizard Enter attempts. Buffered output length: ${this.outputBuffer.length} characters.`);
+        this.attempt.log("warn", "shipit", `Exhausted wizard Enter attempts. Buffered output length: ${this.outputBuffer.length} characters.`);
       }
       return;
     }
@@ -523,7 +468,7 @@ export class AuthManager extends EventEmitter<AgentAuthManagerEvents> implements
       if (!this.authUrlEmitted && this.proc && this.findTriggerPos() === -1 && this.wizardEnterCount < 10) {
         this.wizardEnterCount++;
         console.log(`[auth] Wizard: sending Enter (${this.wizardEnterCount}/10)`);
-        this.emitDiagnosticLog("debug", "shipit", `Sent Enter to Claude CLI wizard (${this.wizardEnterCount}/10).`);
+        this.attempt.log("debug", "shipit", `Sent Enter to Claude CLI wizard (${this.wizardEnterCount}/10).`);
         this.proc.write("\r");
         this.scheduleWizardEnter();
       }
@@ -545,14 +490,14 @@ export class AuthManager extends EventEmitter<AgentAuthManagerEvents> implements
       // still sitting in the relay buffer.
       this.submittedCodes.push(trimmed);
       console.log("[auth] Sending auth code to PTY (%d chars)", trimmed.length);
-      this.emitProgress("checking_credentials", "Authorization code submitted. Checking for credentials.");
-      this.emitDiagnosticLog("info", "shipit", `Authorization code submitted (${trimmed.length} characters redacted).`);
+      this.attempt.progress("checking_credentials", "Authorization code submitted. Checking for credentials.");
+      this.attempt.log("info", "shipit", `Authorization code submitted (${trimmed.length} characters redacted).`);
       // Let Ink process the text before sending Enter.
       this.proc.write(trimmed);
       setTimeout(() => {
         if (this.proc) {
           console.log("[auth] Sending Enter to confirm code");
-          this.emitDiagnosticLog("debug", "shipit", "Sent Enter to confirm the authorization code.");
+          this.attempt.log("debug", "shipit", "Sent Enter to confirm the authorization code.");
           this.proc.write("\r");
         }
       }, 200);
@@ -560,7 +505,7 @@ export class AuthManager extends EventEmitter<AgentAuthManagerEvents> implements
       this.startCredentialsPoll();
     } else {
       console.warn("[auth] Cannot send code — no PTY process");
-      this.emitDiagnosticLog("warn", "shipit", "Cannot submit authorization code because no Claude login process is active.");
+      this.attempt.log("warn", "shipit", "Cannot submit authorization code because no Claude login process is active.");
     }
   }
 
@@ -568,8 +513,8 @@ export class AuthManager extends EventEmitter<AgentAuthManagerEvents> implements
     this.clearCredentialsPoll();
     const configDir = this.claudeConfigDir(this.activeCredentialDir);
     console.log("[auth] Starting credentials poll (checking", configDir, "for a fresh write every 500ms)");
-    this.emitProgress("checking_credentials", "Checking whether Claude wrote fresh credentials.");
-    this.emitDiagnosticLog("info", "shipit", "Started credential polling after code submission.");
+    this.attempt.progress("checking_credentials", "Checking whether Claude wrote fresh credentials.");
+    this.attempt.log("info", "shipit", "Started credential polling after code submission.");
     let attempts = 0;
     this.credentialsPollInterval = setInterval(() => {
       attempts++;
@@ -577,8 +522,8 @@ export class AuthManager extends EventEmitter<AgentAuthManagerEvents> implements
         console.log("[auth] Fresh credentials detected on disk after code submission");
         this.clearCredentialsPoll();
         if (!this.claimTerminalOutcome()) return;
-        this.emitProgress("complete", "Claude sign-in completed.");
-        this.emitDiagnosticLog("info", "shipit", "Fresh Claude credentials detected on disk.");
+        this.attempt.progress("complete", "Claude sign-in completed.");
+        this.attempt.log("info", "shipit", "Fresh Claude credentials detected on disk.");
         if (!this.activeCredentialDir) this._authenticated = true;
         this.lastPendingDetails = null;
         this.kill();
@@ -592,8 +537,8 @@ export class AuthManager extends EventEmitter<AgentAuthManagerEvents> implements
         // the relay — and what it is holding is the CLI's last word on why the
         // credentials never arrived.
         this.relay.flush();
-        this.emitProgress("failed", "Timed out waiting for Claude credentials.");
-        this.emitDiagnosticLog("error", "shipit", "Credentials poll timed out after 30 seconds.");
+        this.attempt.progress("failed", "Timed out waiting for Claude credentials.");
+        this.attempt.log("error", "shipit", "Credentials poll timed out after 30 seconds.");
         this.lastPendingDetails = null;
         this.emit("failed", { reason: "timeout", message: "Credentials poll timed out after 30s" });
         this.clearActiveScope();

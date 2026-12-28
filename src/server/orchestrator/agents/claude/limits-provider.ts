@@ -1,5 +1,7 @@
 import type { AuthManager } from "./auth-manager.js";
 import type { LimitsProvider } from "../types.js";
+import { getErrorMessage } from "../../../shared/utils.js";
+import { retryAfterMs } from "../../limits/retry-after.js";
 import type {
   LimitsRefreshResult,
   SubscriptionLimits,
@@ -161,15 +163,15 @@ export class ClaudeLimitsProvider implements LimitsProvider {
         },
       });
     } catch (err) {
-      console.warn(`[claude-limits] /usage network error: ${errMsg(err)}`);
-      return { routeId, outcome: "failed", detail: `network error: ${errMsg(err)}` };
+      console.warn(`[claude-limits] /usage network error: ${getErrorMessage(err)}`);
+      return { routeId, outcome: "failed", detail: `network error: ${getErrorMessage(err)}` };
     }
 
     if (response.status === 429) {
       if ((this.routeGeneration.get(routeId) ?? 0) !== generation) {
         return { routeId, outcome: "skipped" };
       }
-      const until = this.now() + retryAfterMs(response);
+      const until = this.now() + retryAfterMs(response, DEFAULT_429_LOCKOUT_MS);
       this.lockedUntil.set(routeId, until);
       console.warn(
         `[claude-limits] /usage 429 for ${routeId} — locked out until ${new Date(until).toISOString()}`,
@@ -185,7 +187,7 @@ export class ClaudeLimitsProvider implements LimitsProvider {
     try {
       body = await response.json();
     } catch (err) {
-      console.warn(`[claude-limits] /usage non-JSON body: ${errMsg(err)}`);
+      console.warn(`[claude-limits] /usage non-JSON body: ${getErrorMessage(err)}`);
       return { routeId, outcome: "failed", detail: "response was not JSON" };
     }
 
@@ -284,18 +286,4 @@ function pickIso(obj: Record<string, unknown>, key: string): string | null {
     return new Date(ms).toISOString();
   }
   return null;
-}
-
-function retryAfterMs(response: Response): number {
-  const header = response.headers.get("retry-after");
-  if (header) {
-    const secs = Number(header);
-    // Anthropic can return Retry-After: 0; use the lockout instead of retrying immediately.
-    if (Number.isFinite(secs) && secs > 0) return secs * 1000;
-  }
-  return DEFAULT_429_LOCKOUT_MS;
-}
-
-function errMsg(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }

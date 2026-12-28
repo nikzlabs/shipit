@@ -1,4 +1,7 @@
+import { randomUUID } from "node:crypto";
+import type { EventEmitter } from "node:events";
 import { stripAnsi } from "../../shared/strip-ansi.js";
+import type { AgentAuthManager, AgentAuthManagerEvents } from "../agent-auth-manager.js";
 import type { LoginIntegrationId } from "../../shared/catalogue/types.js";
 import type { AgentAuthPhase } from "../../shared/types/ws-server-messages.js";
 
@@ -26,6 +29,60 @@ export interface AgentAuthLogPayload {
   level: AgentAuthLogLevel;
   source: AgentAuthLogSource;
   message: string;
+}
+
+/** Reports one sign-in attempt to the panel. Each manager brings its own redaction. */
+export class AuthAttemptReporter {
+  private attemptId: string | null = null;
+  private startedAt = 0;
+
+  constructor(
+    private readonly manager: Pick<AgentAuthManager, "loginId" | "getActiveAccountId">
+      & EventEmitter<AgentAuthManagerEvents>,
+    private readonly redact: (text: string) => string,
+  ) {}
+
+  begin(): void {
+    this.attemptId = randomUUID();
+    this.startedAt = Date.now();
+  }
+
+  clear(): void {
+    this.attemptId = null;
+    this.startedAt = 0;
+  }
+
+  progress(phase: AgentAuthPhase, message: string): void {
+    this.manager.emit("progress", {
+      ...this.eventBase(),
+      phase,
+      message: sanitizeAuthDiagnostic(message),
+      ...(this.startedAt ? { elapsedMs: Date.now() - this.startedAt } : {}),
+    });
+  }
+
+  /** Returns what the panel was given, so a caller can log the same text. */
+  log(level: AgentAuthLogLevel, source: AgentAuthLogSource, message: string): string | null {
+    const sanitized = this.redact(message);
+    if (!sanitized) return null;
+    this.manager.emit("log", {
+      ...this.eventBase(),
+      timestamp: new Date().toISOString(),
+      level,
+      source,
+      message: sanitized,
+    });
+    return sanitized;
+  }
+
+  private eventBase(): Pick<AgentAuthLogPayload, "loginId" | "accountId" | "attemptId"> {
+    const accountId = this.manager.getActiveAccountId();
+    return {
+      loginId: this.manager.loginId,
+      ...(accountId ? { accountId } : {}),
+      attemptId: this.attemptId ?? "unknown",
+    };
+  }
 }
 
 /**
