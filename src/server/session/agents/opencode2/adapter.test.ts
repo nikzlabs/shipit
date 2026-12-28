@@ -179,6 +179,11 @@ async function announce(h: Harness): Promise<void> {
   await vi.waitFor(() => h.client(), { timeout: 3_000 });
 }
 
+// The inline config is the one that loads after the project's own.
+function expectSnapshotsOff(opts: SpawnOptions): void {
+  expect(JSON.parse((opts.env as Record<string, string>).OPENCODE_CONFIG_CONTENT)).toMatchObject({ snapshots: false });
+}
+
 const PARAMS: AgentRunParams = { prompt: "run it", cwd: "/tmp", model: "deepseek-v4-flash", serviceRouting: ROUTING };
 
 beforeEach(() => {
@@ -364,6 +369,7 @@ describe("Opencode2Adapter — per-turn server", () => {
     expect(env.PWD).toBe("/tmp");
     expect(env.OPENCODE_PASSWORD.length).toBeGreaterThan(20);
     expect(env.OPENCODE_PROVIDER_API_KEY).toBe("sk-test");
+    for (const s of h.spawns) expectSnapshotsOff(s.opts);
     expect((h.spawns.find((s) => s.args[0] === "run")!.opts.env as Record<string, string>).OPENCODE_PASSWORD).toBe(env.OPENCODE_PASSWORD);
     h.client().emit("close", 0, null);
     await h.done;
@@ -999,6 +1005,7 @@ describe("Opencode2Adapter — ChatGPT route", () => {
     expect(h.spawns.find((s) => s.args[0] === "run")!.args).toContain("openai/gpt-6-luna#low");
     const env = h.spawns[0].opts.env as Record<string, string>;
     expect(Object.keys(env).filter((k) => k.startsWith("OPENAI_"))).toEqual([]);
+    for (const s of h.spawns) expectSnapshotsOff(s.opts);
     expect(h.authRequests()).toBe(0);
     h.client().emitStdout(ERROR_401);
     h.client().emit("close", 1, null);
@@ -1056,6 +1063,7 @@ describe("Opencode2Adapter — Claude route (docs/340)", () => {
     expect(env.HOME).toBe(testHome);
     expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
     expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+    for (const s of h.spawns) expectSnapshotsOff(s.opts);
     // No ChatGPT import: the turn's server only had any previous credential cleared.
     expect(h.spawns.some((s) => s.args[0] === "auth" && s.args[1] === "import")).toBe(false);
     h.client().emit("close", 0, null);
