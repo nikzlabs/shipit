@@ -298,56 +298,35 @@ export const usePrStore = create<PrState>((set, get) => ({
         }
 
         const existing = nextCards[update.sessionId];
-        if (isTerminal) {
-          nextCards[update.sessionId] = {
-            cardId: existing?.cardId ?? `pr-card-${update.sessionId}`,
-            phase: update.prState,
-            pr: {
-              number: update.prNumber,
-              title: update.prTitle,
-              body: update.prBody,
-              createdAt: update.prCreatedAt,
-              author: update.prAuthor,
-              url: update.prUrl,
-              isDraft: draftFromUpdate(update),
-              baseBranch: update.baseBranch,
-              headBranch: update.headBranch,
-              insertions: update.insertions,
-              deletions: update.deletions,
-              files: update.files,
-            },
-            autoMerge: nextAutoMerge[update.sessionId],
-
-            issueComments: update.issueComments ?? existing?.issueComments,
-            reviewThreads: update.reviewThreads ?? existing?.reviewThreads,
-          };
-        } else {
-          nextCards[update.sessionId] = {
-            cardId: existing?.cardId ?? `pr-card-${update.sessionId}`,
-            phase: "open",
-            pr: {
-              number: update.prNumber,
-              title: update.prTitle,
-              body: update.prBody,
-              createdAt: update.prCreatedAt,
-              author: update.prAuthor,
-              url: update.prUrl,
-              isDraft: draftFromUpdate(update),
-              baseBranch: update.baseBranch,
-              headBranch: update.headBranch,
-              insertions: update.insertions,
-              deletions: update.deletions,
-              files: update.files,
-            },
-            checks: update.checks,
-            autoFix: update.autoFix,
-            autoMerge: nextAutoMerge[update.sessionId] ?? update.autoMerge,
-            ...(update.autoResolve !== undefined ? { autoResolve: update.autoResolve } : {}),
-
-            issueComments: update.issueComments ?? existing?.issueComments,
-            reviewThreads: update.reviewThreads ?? existing?.reviewThreads,
-          };
-        }
+        const shared = {
+          cardId: existing?.cardId ?? `pr-card-${update.sessionId}`,
+          pr: {
+            number: update.prNumber,
+            title: update.prTitle,
+            body: update.prBody,
+            createdAt: update.prCreatedAt,
+            author: update.prAuthor,
+            url: update.prUrl,
+            isDraft: draftFromUpdate(update),
+            baseBranch: update.baseBranch,
+            headBranch: update.headBranch,
+            insertions: update.insertions,
+            deletions: update.deletions,
+            files: update.files,
+          },
+          issueComments: update.issueComments ?? existing?.issueComments,
+          reviewThreads: update.reviewThreads ?? existing?.reviewThreads,
+        };
+        nextCards[update.sessionId] = isTerminal
+          ? { ...shared, phase: update.prState, autoMerge: nextAutoMerge[update.sessionId] }
+          : {
+              ...shared,
+              phase: "open",
+              checks: update.checks,
+              autoFix: update.autoFix,
+              autoMerge: nextAutoMerge[update.sessionId] ?? update.autoMerge,
+              ...(update.autoResolve !== undefined ? { autoResolve: update.autoResolve } : {}),
+            };
       }
 
       return {
@@ -488,34 +467,11 @@ export const usePrStore = create<PrState>((set, get) => ({
       url: "",
     };
 
-    set((state) => {
-      const existing = state.cardBySession[sessionId];
-      if (!existing) return state;
-      return {
-        cardBySession: {
-          ...state.cardBySession,
-          [sessionId]: {
-            ...existing,
-            issueComments: [...(existing.issueComments ?? []), optimistic],
-          },
-        },
-      };
-    });
+    patchCard(sessionId, (card) => ({ issueComments: [...(card.issueComments ?? []), optimistic] }));
 
     const revert = () => {
-      set((state) => {
-        const existing = state.cardBySession[sessionId];
-        if (!existing?.issueComments) return state;
-        return {
-          cardBySession: {
-            ...state.cardBySession,
-            [sessionId]: {
-              ...existing,
-              issueComments: existing.issueComments.filter((c) => c.id !== optimisticId),
-            },
-          },
-        };
-      });
+      patchCard(sessionId, ({ issueComments }) =>
+        issueComments ? { issueComments: issueComments.filter((c) => c.id !== optimisticId) } : null);
     };
 
     try {
@@ -549,21 +505,7 @@ export const usePrStore = create<PrState>((set, get) => ({
       createdAt: new Date().toISOString(),
     };
 
-    set((state) => {
-      const existing = state.cardBySession[sessionId];
-      if (!existing?.reviewThreads) return state;
-      return {
-        cardBySession: {
-          ...state.cardBySession,
-          [sessionId]: {
-            ...existing,
-            reviewThreads: existing.reviewThreads.map((t) =>
-              t.id === threadId ? { ...t, comments: [...t.comments, optimisticComment] } : t,
-            ),
-          },
-        },
-      };
-    });
+    updateThread(sessionId, threadId, (t) => ({ ...t, comments: [...t.comments, optimisticComment] }));
 
     const revert = () => updateThread(sessionId, threadId, (t) => ({
       ...t, comments: t.comments.filter((c) => c.id !== optimisticId),
@@ -590,83 +532,9 @@ export const usePrStore = create<PrState>((set, get) => ({
     }
   },
 
-  resolveThread: async (sessionId, threadId) => {
-    set((state) => {
-      const existing = state.cardBySession[sessionId];
-      if (!existing?.reviewThreads) return state;
-      return {
-        cardBySession: {
-          ...state.cardBySession,
-          [sessionId]: {
-            ...existing,
-            reviewThreads: existing.reviewThreads.map((t) =>
-              t.id === threadId ? { ...t, isResolved: true } : t,
-            ),
-          },
-        },
-      };
-    });
+  resolveThread: (sessionId, threadId) => setThreadResolved(sessionId, threadId, true),
 
-    const revert = () => updateThread(sessionId, threadId, (t) => ({ ...t, isResolved: false }));
-
-    try {
-      const res = await fetch(
-        `/api/sessions/${sessionId}/pr/threads/${encodeURIComponent(threadId)}/resolve`,
-        {
-          method: "POST",
-          headers: { Accept: "application/json" },
-        },
-      );
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({})) as { error?: string };
-        revert();
-        return data.error || "Failed to resolve thread";
-      }
-      return null;
-    } catch (err) {
-      revert();
-      return err instanceof Error ? err.message : "Failed to resolve thread";
-    }
-  },
-
-  unresolveThread: async (sessionId, threadId) => {
-    set((state) => {
-      const existing = state.cardBySession[sessionId];
-      if (!existing?.reviewThreads) return state;
-      return {
-        cardBySession: {
-          ...state.cardBySession,
-          [sessionId]: {
-            ...existing,
-            reviewThreads: existing.reviewThreads.map((t) =>
-              t.id === threadId ? { ...t, isResolved: false } : t,
-            ),
-          },
-        },
-      };
-    });
-
-    const revert = () => updateThread(sessionId, threadId, (t) => ({ ...t, isResolved: true }));
-
-    try {
-      const res = await fetch(
-        `/api/sessions/${sessionId}/pr/threads/${encodeURIComponent(threadId)}/unresolve`,
-        {
-          method: "POST",
-          headers: { Accept: "application/json" },
-        },
-      );
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({})) as { error?: string };
-        revert();
-        return data.error || "Failed to reopen thread";
-      }
-      return null;
-    } catch (err) {
-      revert();
-      return err instanceof Error ? err.message : "Failed to reopen thread";
-    }
-  },
+  unresolveThread: (sessionId, threadId) => setThreadResolved(sessionId, threadId, false),
 
   updatePr: async (sessionId, changes) => {
     const card = get().cardBySession[sessionId];
@@ -681,18 +549,7 @@ export const usePrStore = create<PrState>((set, get) => ({
       ...(typeof changes.body === "string" ? { body: card.pr.body } : {}),
     };
 
-    const applyPr = (pr: NonNullable<PrCardState["pr"]>) => {
-      set((state) => {
-        const existing = state.cardBySession[sessionId];
-        if (!existing?.pr) return state;
-        return {
-          cardBySession: {
-            ...state.cardBySession,
-            [sessionId]: { ...existing, pr },
-          },
-        };
-      });
-    };
+    const applyPr = (pr: NonNullable<PrCardState["pr"]>) => patchCard(sessionId, (current) => (current.pr ? { pr } : null));
 
     applyPr({
       ...card.pr,
@@ -741,16 +598,7 @@ export const usePrStore = create<PrState>((set, get) => ({
       }
 
       if (!data.autoMergeEnabled) {
-        set((state) => {
-          const existing = state.cardBySession[sessionId];
-          if (!existing) return state;
-          return {
-            cardBySession: {
-              ...state.cardBySession,
-              [sessionId]: { ...existing, phase: "merged" as const },
-            },
-          };
-        });
+        patchCard(sessionId, () => ({ phase: "merged" }));
       }
       return null;
     } catch (err) {
@@ -773,16 +621,7 @@ export const usePrStore = create<PrState>((set, get) => ({
         return data.error || data.message || "Failed to close pull request";
       }
 
-      set((state) => {
-        const existing = state.cardBySession[sessionId];
-        if (!existing) return state;
-        return {
-          cardBySession: {
-            ...state.cardBySession,
-            [sessionId]: { ...existing, phase: "closed" as const },
-          },
-        };
-      });
+      patchCard(sessionId, () => ({ phase: "closed" }));
       return null;
     } catch (err) {
       return err instanceof Error ? err.message : "Failed to close pull request";
@@ -796,18 +635,8 @@ export const usePrStore = create<PrState>((set, get) => ({
     const prev = card.pr.isDraft;
     const fallback = draft ? "Failed to convert to draft" : "Failed to mark ready for review";
 
-    const applyDraft = (isDraft: boolean | undefined) => {
-      set((state) => {
-        const existing = state.cardBySession[sessionId];
-        if (existing?.pr?.number !== prNumber) return state;
-        return {
-          cardBySession: {
-            ...state.cardBySession,
-            [sessionId]: { ...existing, pr: { ...existing.pr, isDraft } },
-          },
-        };
-      });
-    };
+    const applyDraft = (isDraft: boolean | undefined) =>
+      patchCard(sessionId, ({ pr }) => (pr?.number === prNumber ? { pr: { ...pr, isDraft } } : null));
 
     const entry = { prNumber, draft };
     pendingDraft.set(sessionId, entry);
@@ -1008,13 +837,40 @@ export const usePrStore = create<PrState>((set, get) => ({
   },
 }));
 
-function updateThread(sessionId: string, threadId: string, update: (thread: PrReviewThread) => PrReviewThread): void {
+/** Merges what `patch` returns into the session's card; no card, or `null`, changes nothing. */
+function patchCard(sessionId: string, patch: (card: PrCardState) => Partial<PrCardState> | null): void {
   usePrStore.setState((state) => {
     const existing = state.cardBySession[sessionId];
-    if (!existing?.reviewThreads) return state;
-    const reviewThreads = existing.reviewThreads.map((t) => (t.id === threadId ? update(t) : t));
-    return { cardBySession: { ...state.cardBySession, [sessionId]: { ...existing, reviewThreads } } };
+    const changes = existing && patch(existing);
+    if (!changes) return state;
+    return { cardBySession: { ...state.cardBySession, [sessionId]: { ...existing, ...changes } } };
   });
+}
+
+function updateThread(sessionId: string, threadId: string, update: (thread: PrReviewThread) => PrReviewThread): void {
+  patchCard(sessionId, ({ reviewThreads }) =>
+    reviewThreads ? { reviewThreads: reviewThreads.map((t) => (t.id === threadId ? update(t) : t)) } : null);
+}
+
+async function setThreadResolved(sessionId: string, threadId: string, isResolved: boolean): Promise<string | null> {
+  const fallback = isResolved ? "Failed to resolve thread" : "Failed to reopen thread";
+  const apply = (value: boolean) => updateThread(sessionId, threadId, (t) => ({ ...t, isResolved: value }));
+  apply(isResolved);
+  try {
+    const res = await fetch(
+      `/api/sessions/${sessionId}/pr/threads/${encodeURIComponent(threadId)}/${isResolved ? "resolve" : "unresolve"}`,
+      { method: "POST", headers: { Accept: "application/json" } },
+    );
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({})) as { error?: string };
+      apply(!isResolved);
+      return data.error || fallback;
+    }
+    return null;
+  } catch (err) {
+    apply(!isResolved);
+    return err instanceof Error ? err.message : fallback;
+  }
 }
 
 /**

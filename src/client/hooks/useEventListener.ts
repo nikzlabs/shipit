@@ -58,25 +58,7 @@ export function useEventListener(
   handler: (event: Event) => void,
   options?: boolean | AddEventListenerOptions,
 ): void {
-  const handlerRef = useRef(handler);
-  handlerRef.current = handler;
-
-  const { capture, once, passive, signal } = normalizeOptions(options);
-
-  // eslint-disable-next-line no-restricted-syntax -- the one sanctioned addEventListener/cleanup useEffect wrapper; see module docstring
-  useEffect(() => {
-    if (!target) return undefined;
-
-    const listener = (event: Event) => handlerRef.current(event);
-
-    const addOpts: AddEventListenerOptions = { capture, once, passive, ...(signal ? { signal } : {}) };
-    target.addEventListener(type, listener, addOpts);
-    return () => {
-
-      target.removeEventListener(type, listener, { capture });
-    };
-    // `handler` is intentionally NOT a dep: it lives in `handlerRef`.
-  }, [target, type, capture, once, passive, signal]);
+  useEventListeners([{ target, type, handler, options }]);
 }
 
 interface EventListenerSpec {

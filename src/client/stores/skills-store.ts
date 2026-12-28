@@ -13,6 +13,7 @@
 
 import { create } from "zustand";
 import type { MarketplaceInfo, PluginInfo } from "../../server/shared/types.js";
+import { responseError } from "../utils/response-error.js";
 
 interface SkillsState {
   marketplaces: MarketplaceInfo[];
@@ -50,11 +51,8 @@ const initialState = {
   error: null as string | null,
 };
 
-async function jsonOrThrow<T>(res: Response): Promise<T> {
-  if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error ?? `HTTP ${res.status}`);
-  }
+export async function jsonOrThrow<T>(res: Response): Promise<T> {
+  if (!res.ok) throw await responseError(res);
   return res.json() as Promise<T>;
 }
 

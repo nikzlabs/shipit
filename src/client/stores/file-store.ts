@@ -89,12 +89,7 @@ let editRequest = 0;
 let docsRequest = 0;
 let skillsRequest = 0;
 
-const initialState = {
-  tree: [] as FileTreeNode[],
-  persistTree: [] as FileTreeNode[],
-  docFiles: [] as DocEntry[],
-  skills: [] as SkillInfo[],
-  sessionUploads: [] as UploadItem[],
+const closedPreview = {
   previewFile: null as string | null,
   previewContent: null as string | null,
   previewSize: null as number | null,
@@ -103,6 +98,9 @@ const initialState = {
   previewActions: [] as FilePreviewAction[],
   previewLine: null as number | null,
   previewOnDisk: false,
+};
+
+const closedEditor = {
   editFile: null as string | null,
   editContent: "",
   editOriginalContent: "",
@@ -110,6 +108,16 @@ const initialState = {
   editLoading: false,
   editSaving: false,
   editError: null as string | null,
+};
+
+const initialState = {
+  tree: [] as FileTreeNode[],
+  persistTree: [] as FileTreeNode[],
+  docFiles: [] as DocEntry[],
+  skills: [] as SkillInfo[],
+  sessionUploads: [] as UploadItem[],
+  ...closedPreview,
+  ...closedEditor,
 };
 
 /**
@@ -396,39 +404,18 @@ export const useFileStore = create<FileState>((set, get) => ({
     });
   },
 
-  closePreview: () => {
-    set({
-      previewFile: null,
-      previewContent: null,
-      previewSize: null,
-      previewType: null,
-      previewLoading: false,
-      previewActions: [],
-      previewLine: null,
-      previewOnDisk: false,
-    });
-  },
+  closePreview: () => set(closedPreview),
 
   openEditor: async (sessionId, filePath) => {
     const detectedType = detectFilePreviewType(filePath);
     const request = ++editRequest;
     const isStale = () => request !== editRequest || get().editFile === null;
     set({
-      previewFile: null,
-      previewContent: null,
-      previewSize: null,
-      previewType: null,
-      previewLoading: false,
-      previewActions: [],
-      previewLine: null,
-      previewOnDisk: false,
+      ...closedPreview,
+      ...closedEditor,
       editFile: filePath,
-      editContent: "",
-      editOriginalContent: "",
       editType: detectedType,
       editLoading: true,
-      editSaving: false,
-      editError: null,
     });
 
     const urlPath = sessionFileUrlPath(filePath);
@@ -458,17 +445,7 @@ export const useFileStore = create<FileState>((set, get) => ({
     }
   },
 
-  closeEditor: () => {
-    set({
-      editFile: null,
-      editContent: "",
-      editOriginalContent: "",
-      editType: null,
-      editLoading: false,
-      editSaving: false,
-      editError: null,
-    });
-  },
+  closeEditor: () => set(closedEditor),
 
   setEditContent: (content) => set({ editContent: content, editError: null }),
 

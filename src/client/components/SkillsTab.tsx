@@ -5,7 +5,7 @@
 
 // eslint-disable-next-line no-restricted-imports -- useEffect: catalog fetches as the agent/marketplaces change
 import { useEffect, useMemo, useState } from "react";
-import { useSkillsStore } from "../stores/skills-store.js";
+import { jsonOrThrow, useSkillsStore } from "../stores/skills-store.js";
 import { useRepoStore } from "../stores/repo-store.js";
 import { useUiStore } from "../stores/ui-store.js";
 import { parseRepoLabel } from "../utils/repo-label.js";
@@ -86,12 +86,7 @@ export function SkillsTab() {
     const res = await fetch(
       `/api/marketplaces/${encodeURIComponent(plugin.marketplaceId)}/plugins/${encodeURIComponent(pluginName)}/skills/${encodeURIComponent(skillName)}`,
     );
-    if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(body.error ?? `HTTP ${res.status}`);
-    }
-    const data = (await res.json()) as { content: string };
-    return data.content;
+    return (await jsonOrThrow<{ content: string }>(res)).content;
   };
 
   return (

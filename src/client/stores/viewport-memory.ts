@@ -1,4 +1,5 @@
-import { getLocalStorageObject } from "../utils/local-storage.js";
+import { writeRaw } from "../utils/local-storage.js";
+import { loadRememberedMap, MAX_REMEMBERED, withRememberedEntry } from "./remembered-map.js";
 import {
   CUSTOM_SIZE_MIN,
   CUSTOM_SIZE_MAX,
@@ -21,7 +22,7 @@ export interface ViewportState {
 
 export const VIEWPORT_MEMORY_KEY = "shipit:preview-viewport";
 
-export const MAX_REMEMBERED_VIEWPORTS = 100;
+export const MAX_REMEMBERED_VIEWPORTS = MAX_REMEMBERED;
 
 function isValidCustomDim(value: unknown): value is number {
   return (
@@ -57,31 +58,11 @@ export function sanitizeViewportEntry(raw: unknown): PersistedViewport | null {
 }
 
 export function loadViewportMemory(): Record<string, PersistedViewport> {
-  return getLocalStorageObject<Record<string, PersistedViewport>>(
-    VIEWPORT_MEMORY_KEY,
-    {},
-    (parsed) => {
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-      const out: Record<string, PersistedViewport> = {};
-
-      const entries = Object.entries(parsed as Record<string, unknown>).slice(
-        -MAX_REMEMBERED_VIEWPORTS,
-      );
-      for (const [key, value] of entries) {
-        const entry = sanitizeViewportEntry(value);
-        if (entry) out[key] = entry;
-      }
-      return out;
-    },
-  );
+  return loadRememberedMap(VIEWPORT_MEMORY_KEY, sanitizeViewportEntry);
 }
 
 export function saveViewportMemory(map: Record<string, PersistedViewport>): void {
-  try {
-    localStorage.setItem(VIEWPORT_MEMORY_KEY, JSON.stringify(map));
-  } catch {
-    /* localStorage unavailable — memory degrades to per-tab */
-  }
+  writeRaw(VIEWPORT_MEMORY_KEY, JSON.stringify(map));
 }
 
 /**
@@ -119,17 +100,4 @@ export function viewportStateFromEntry(entry: PersistedViewport | undefined): Vi
   return { devicePreset: null, isLandscape: false, customSize: null };
 }
 
-export function withViewportEntry(
-  map: Record<string, PersistedViewport>,
-  sessionId: string,
-  entry: PersistedViewport | null,
-): Record<string, PersistedViewport> {
-  const { [sessionId]: _dropped, ...rest } = map;
-  if (!entry) return rest;
-  const entries = Object.entries(rest);
-  const kept =
-    entries.length >= MAX_REMEMBERED_VIEWPORTS
-      ? entries.slice(entries.length - MAX_REMEMBERED_VIEWPORTS + 1)
-      : entries;
-  return { ...Object.fromEntries(kept), [sessionId]: entry };
-}
+export const withViewportEntry = withRememberedEntry<PersistedViewport>;

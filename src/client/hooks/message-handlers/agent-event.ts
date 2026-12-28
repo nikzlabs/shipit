@@ -1,5 +1,5 @@
 import type { WsAgentEvent, AgentContentBlock } from "../../../server/shared/types.js";
-import type { ChatMessage, ToolResultBlock } from "../../components/MessageList.js";
+import type { ChatMessage, SubagentEvent, ToolResultBlock } from "../../components/MessageList.js";
 import { activityFromTool } from "../../components/StreamingIndicator.js";
 import { isTerminalTranscriptEntry } from "../../components/visual-elements.js";
 import { shipsResultBodyWhole, SUBAGENT_REPORT_TOOL_NAMES } from "../../../server/shared/transcript-slice-tools.js";
@@ -125,7 +125,9 @@ export const handleAgentEvent: Handler<WsAgentEvent> = (_ctx, data) => {
     const parentToolUseId = (event as { parentToolUseId?: string }).parentToolUseId;
     if (parentToolUseId) {
       session.setActivity({ label: "Subagent working..." });
-      session.setMessages((prev) => attachSubagentAssistant(prev, parentToolUseId, textBlocks, toolUseBlocks));
+      session.setMessages((prev) => appendSubagentEvent(prev, {
+        kind: "assistant", parentToolUseId, text: textBlocks, toolUse: toolUseBlocks,
+      }));
     } else if (toolUseBlocks.length > 0) {
       const lastTool = toolUseBlocks[toolUseBlocks.length - 1];
       session.setActivity(activityFromTool(lastTool.name, lastTool.input));
@@ -234,7 +236,7 @@ export const handleAgentEvent: Handler<WsAgentEvent> = (_ctx, data) => {
 
     const parentToolUseId = (event as { parentToolUseId?: string }).parentToolUseId;
     if (parentToolUseId && results.length > 0) {
-      session.setMessages((prev) => attachSubagentToolResult(prev, parentToolUseId, results));
+      session.setMessages((prev) => appendSubagentEvent(prev, { kind: "tool_result", parentToolUseId, toolResults: results }));
     } else if (results.length > 0) {
       session.setMessages((prev) => {
 
@@ -270,42 +272,12 @@ export const handleAgentEvent: Handler<WsAgentEvent> = (_ctx, data) => {
   }
 };
 
-function attachSubagentAssistant(
-  messages: ChatMessage[],
-  parentToolUseId: string,
-  text: string,
-  toolUse: { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }[],
-): ChatMessage[] {
-  const idx = findMessageIndexWithTool(messages, parentToolUseId);
+function appendSubagentEvent(messages: ChatMessage[], event: SubagentEvent): ChatMessage[] {
+  const idx = findMessageIndexWithTool(messages, event.parentToolUseId);
   if (idx === -1) return messages;
   const parent = messages[idx];
   const next = [...messages];
-  next[idx] = {
-    ...parent,
-    subagentEvents: [
-      ...(parent.subagentEvents ?? []),
-      { kind: "assistant", parentToolUseId, text, toolUse },
-    ],
-  };
-  return next;
-}
-
-function attachSubagentToolResult(
-  messages: ChatMessage[],
-  parentToolUseId: string,
-  toolResults: ToolResultBlock[],
-): ChatMessage[] {
-  const idx = findMessageIndexWithTool(messages, parentToolUseId);
-  if (idx === -1) return messages;
-  const parent = messages[idx];
-  const next = [...messages];
-  next[idx] = {
-    ...parent,
-    subagentEvents: [
-      ...(parent.subagentEvents ?? []),
-      { kind: "tool_result", parentToolUseId, toolResults },
-    ],
-  };
+  next[idx] = { ...parent, subagentEvents: [...(parent.subagentEvents ?? []), event] };
   return next;
 }
 

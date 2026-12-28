@@ -5,6 +5,7 @@ import { useUiStore } from "../stores/ui-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useGitStore } from "../stores/git-store.js";
 import { useFileStore } from "../stores/file-store.js";
+import { usePreviewStore } from "../stores/preview-store.js";
 import { usePermissionStore } from "../stores/permission-store.js";
 import { useBugReportStore } from "../stores/bug-report-store.js";
 import { useEgressPromptStore } from "../stores/egress-prompt-store.js";
@@ -895,5 +896,58 @@ describe("loadSessionHistory — a question that waits through an inbox turn", (
     const content = container.querySelector("[data-chat-transcript]")!.lastElementChild!;
     expect(content.lastElementChild!.contains(screen.getByTestId("option-A"))).toBe(true);
     cleanup();
+  });
+});
+
+describe("loadSessionHistory — preview status", () => {
+  const status = (known: boolean) => ({ known, running: known, port: 3000, url: "/preview/s1", source: "compose", detectedPorts: [] });
+  let answers: Record<string, unknown>[];
+  let reads: number;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    __resetHistoryCache();
+    usePreviewStore.getState().reset();
+    useSessionStore.getState().reset();
+    useSessionStore.getState().setSessionId("s1");
+    reads = 0;
+    globalThis.fetch = vi.fn(async (url: string) => {
+      if (url.includes("/history")) return historyResponse({});
+      if (!url.endsWith("/preview-status")) return { ok: false, status: 404 };
+      reads += 1;
+      return { ok: true, json: async () => answers.shift() };
+    }) as unknown as typeof fetch;
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("applies a known status and does not read it again", async () => {
+    answers = [status(true)];
+    await loadSessionHistory("s1");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(usePreviewStore.getState().status).toMatchObject({ running: true, port: 3000, source: "compose" });
+    expect(reads).toBe(1);
+  });
+
+  it("reads an unknown status once more after 3 seconds", async () => {
+    answers = [status(false), status(true)];
+    await loadSessionHistory("s1");
+    expect(usePreviewStore.getState().status).toBeNull();
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(reads).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(usePreviewStore.getState().status).toMatchObject({ port: 3000 });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(reads).toBe(2);
+  });
+
+  it("does not read again for a session the user left", async () => {
+    answers = [status(false), status(true)];
+    await loadSessionHistory("s1");
+    useSessionStore.getState().setSessionId("s2");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(reads).toBe(1);
   });
 });

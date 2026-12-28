@@ -1,8 +1,5 @@
 import { useMemo } from "react";
-import { useSessionStore } from "../stores/session-store.js";
-import { usePrStore } from "../stores/pr-store.js";
-import { useSettingsStore } from "../stores/settings-store.js";
-import { computeAttentionReason, rowAttentionInputs } from "./useAttentionInfo.js";
+import { useAttentionReasonOf } from "./useAttentionInfo.js";
 import type { SessionInfo } from "../../server/shared/types.js";
 
 /**
@@ -20,31 +17,15 @@ import type { SessionInfo } from "../../server/shared/types.js";
  * membership IS the marker.
  */
 export function useAttentionSessions(sessions: SessionInfo[]): Set<string> {
-  const activeRunnerSessions = useSessionStore((s) => s.activeRunnerSessions);
-  const awaitingPermissionSessions = useSessionStore((s) => s.awaitingPermissionSessions);
-  const backgroundTaskSessions = useSessionStore((s) => s.backgroundTaskSessions);
-  const cardBySession = usePrStore((s) => s.cardBySession);
-  const statusBySession = usePrStore((s) => s.statusBySession);
-  const autoFixEnabled = useSettingsStore((s) => s.autoFixCi);
-  const autoResolveEnabled = useSettingsStore((s) => s.autoResolveConflicts);
-  const statusCardOn = useSettingsStore((s) => s.sessionStatusCard);
+  const attentionReasonOf = useAttentionReasonOf();
 
   return useMemo(() => {
     const ids = new Set<string>();
     for (const session of sessions) {
       if (session.archived || session.userArchived || session.warm) continue;
-      const reason = computeAttentionReason({
-        card: cardBySession[session.id],
-        status: statusBySession[session.id],
-        isAgentRunning: activeRunnerSessions.has(session.id),
-        awaitingPermission: awaitingPermissionSessions.has(session.id),
-        hasBackgroundTasks: backgroundTaskSessions.has(session.id),
-        autoFixEnabled,
-        autoResolveEnabled,
-        ...rowAttentionInputs(session, statusCardOn),
-      });
+      const reason = attentionReasonOf(session);
       if (reason !== null) ids.add(session.id);
     }
     return ids;
-  }, [sessions, activeRunnerSessions, awaitingPermissionSessions, backgroundTaskSessions, cardBySession, statusBySession, autoFixEnabled, autoResolveEnabled, statusCardOn]);
+  }, [sessions, attentionReasonOf]);
 }

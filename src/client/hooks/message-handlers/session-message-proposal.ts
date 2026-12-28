@@ -3,17 +3,14 @@ import type {
   WsSessionMessageProposalUpdate,
 } from "../../../server/shared/types.js";
 import { useSessionStore } from "../../stores/session-store.js";
+import { appendCardOnce } from "./append-card-once.js";
 import type { Handler } from "./types.js";
 
 export const handleSessionMessageProposalCard: Handler<WsSessionMessageProposalCard> = (
   _ctx,
   data,
 ) => {
-  useSessionStore.getState().setMessages((prev) =>
-    prev.some((m) => m.sessionMessageProposal?.cardId === data.card.cardId)
-      ? prev
-      : [...prev, { role: "assistant" as const, text: "", sessionMessageProposal: data.card }],
-  );
+  appendCardOnce((m) => m.sessionMessageProposal?.cardId === data.card.cardId, { sessionMessageProposal: data.card });
 };
 
 /**

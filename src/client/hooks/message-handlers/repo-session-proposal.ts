@@ -3,14 +3,11 @@ import type {
   WsRepoSessionProposalUpdate,
 } from "../../../server/shared/types.js";
 import { useSessionStore } from "../../stores/session-store.js";
+import { appendCardOnce } from "./append-card-once.js";
 import type { Handler } from "./types.js";
 
 export const handleRepoSessionProposalCard: Handler<WsRepoSessionProposalCard> = (_ctx, data) => {
-  useSessionStore.getState().setMessages((prev) =>
-    prev.some((m) => m.repoSessionProposal?.cardId === data.card.cardId)
-      ? prev
-      : [...prev, { role: "assistant" as const, text: "", repoSessionProposal: data.card }],
-  );
+  appendCardOnce((m) => m.repoSessionProposal?.cardId === data.card.cardId, { repoSessionProposal: data.card });
 };
 
 /**

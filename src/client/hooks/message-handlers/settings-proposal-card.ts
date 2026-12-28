@@ -1,5 +1,6 @@
 import type { WsSettingsProposalCard, WsSettingsProposalUpdate } from "../../../server/shared/types.js";
 import { useSessionStore } from "../../stores/session-store.js";
+import { appendCardOnce } from "./append-card-once.js";
 import type { Handler } from "./types.js";
 
 /**
@@ -7,13 +8,7 @@ import type { Handler } from "./types.js";
  * over loaded history.
  */
 export const handleSettingsProposalCard: Handler<WsSettingsProposalCard> = (_ctx, data) => {
-  const session = useSessionStore.getState();
-  if (session.messages.some((m) => m.settingsProposal?.cardId === data.card.cardId)) return;
-  session.setMessages((prev) =>
-    prev.some((m) => m.settingsProposal?.cardId === data.card.cardId)
-      ? prev
-      : [...prev, { role: "assistant" as const, text: "", settingsProposal: data.card }],
-  );
+  appendCardOnce((m) => m.settingsProposal?.cardId === data.card.cardId, { settingsProposal: data.card });
 };
 
 export const handleSettingsProposalUpdate: Handler<WsSettingsProposalUpdate> = (_ctx, data) => {
