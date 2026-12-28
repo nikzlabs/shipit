@@ -413,6 +413,20 @@ describe("gh pr create", () => {
     expect(out.exitCode).not.toBe(0);
     expect(out.stderr).toContain("PR title too long");
   });
+
+  it("prints the reason in Fastify's own error reply, on one line", async () => {
+    const out = await run(
+      ["pr", "create", "-t", "T"],
+      {
+        "POST /agent-ops/pr/create": {
+          status: 500,
+          body: { statusCode: 500, error: "Internal Server Error", message: "git push failed:\n  \u001b[31mremote hung up" },
+        },
+      },
+    );
+    expect(out.exitCode).toBe(1);
+    expect(out.stderr).toBe("git push failed: [31mremote hung up\n");
+  });
 });
 
 

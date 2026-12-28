@@ -613,7 +613,7 @@ export class StreamingClaudeProcess extends EventEmitter {
       const text = stderrText.write(chunk);
       const trimmed = text.trim();
       if (!trimmed) return;
-      this.checkAuthMessages(trimmed);
+      if (textIndicatesAuthFailure(trimmed)) this.raiseAuthRequiredOnce();
       console.warn("[streaming-claude] stderr:", trimmed.slice(0, 200));
       this.emit("log", "stderr", trimmed);
     });
@@ -760,22 +760,6 @@ export class StreamingClaudeProcess extends EventEmitter {
     if (this.watchdog) {
       clearTimeout(this.watchdog);
       this.watchdog = null;
-    }
-  }
-
-  private checkAuthMessages(text: string): void {
-    if (textIndicatesProviderEdgeBlock(text)) return;
-    const lc = text.toLowerCase();
-    if (
-      lc.includes("not authenticated") ||
-      lc.includes("not logged in") ||
-      lc.includes("authentication required") ||
-      lc.includes("please login") ||
-      lc.includes("unauthorized") ||
-      lc.includes("oauth") ||
-      lc.includes("sign in")
-    ) {
-      this.raiseAuthRequiredOnce();
     }
   }
 

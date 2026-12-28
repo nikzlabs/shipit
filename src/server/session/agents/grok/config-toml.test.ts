@@ -52,6 +52,13 @@ describe("renderGrokConfigToml", () => {
     expect(toml.split("\n").some((l) => l.startsWith("line two"))).toBe(false);
   });
 
+  it("escapes the control characters TOML does not allow in a string", () => {
+    const toml = renderGrokConfigToml({
+      s: { command: "x", env: { NOTE: "a\u0000b\u001bc\u007fd\te" }, enabled: true },
+    });
+    expect(toml).toContain('"NOTE" = "a\\u0000b\\u001bc\\u007fd\\te"');
+  });
+
   it("puts nested tables LAST so no scalar lands inside one", () => {
     const toml = renderGrokConfigToml({
       s: { command: "x", args: ["a"], env: { A: "1" }, enabled: true },

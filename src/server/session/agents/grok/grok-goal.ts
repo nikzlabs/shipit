@@ -11,7 +11,7 @@ import type {
 } from "../../../shared/types/agent-types.js";
 import { killProcessTree } from "../../../shared/kill-child.js";
 import { harnessSpawnEnv, hideHarnessCredentialsFromShell } from "../../../shared/spawn-routing.js";
-import { parseGrokLine } from "./stream.js";
+import { grokResultErrorText, parseGrokLine } from "./stream.js";
 
 /** docs/298 — Grok answers in prose, so an answer it does not recognise is never read as "no goal". */
 type GrokGoalAnswer =
@@ -161,6 +161,9 @@ function runOneGoalPrompt(opts: GrokGoalControlOptions, prompt: string, deadline
       GROK_DISABLE_AUTOUPDATER: "1",
       GROK_TELEMETRY_ENABLED: "0",
       DISABLE_TELEMETRY: "1",
+      GROK_ERROR_REPORTING: "0",
+      DISABLE_ERROR_REPORTING: "1",
+      GROK_OAUTH2_REFERRER: "shipit",
       ...opts.compatToggles,
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -196,7 +199,7 @@ function runOneGoalPrompt(opts: GrokGoalControlOptions, prompt: string, deadline
       for (const line of lines) {
         const event = parseGrokLine(line);
         if (event?.type !== "result") continue;
-        if (event.is_error === true) failure = event.errors?.join("; ") ?? "the Grok CLI reported an error";
+        if (event.is_error === true) failure = grokResultErrorText(event);
         else if (typeof event.result === "string") result = event.result;
       }
     });

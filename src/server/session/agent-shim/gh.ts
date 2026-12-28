@@ -737,7 +737,11 @@ function formatError(
   res: { status: number; body: Record<string, unknown> },
   fallback: string,
 ): string {
-  const message = typeof res.body.error === "string" ? res.body.error : fallback;
+  let message = typeof res.body.error === "string" ? res.body.error : fallback;
+  // Fastify's own error reply names the HTTP status in `error` and the thrown error, untrusted text, in `message`.
+  if (typeof res.body.statusCode === "number" && typeof res.body.message === "string") {
+    message = res.body.message.replace(/[\s\p{Cc}]+/gu, " ").trim() || message;
+  }
   if (res.status === 0) return message;
   if (res.status === 401) {
     return `${message}\n\nGitHub is not connected for this ShipIt session. Ask the user to connect GitHub in the UI.`;
