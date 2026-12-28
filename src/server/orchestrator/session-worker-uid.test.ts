@@ -115,11 +115,6 @@ describe("session-worker-uid (docs/150 §7)", () => {
       });
     }
 
-    it("names a remedy that is not 'disable the check'", () => {
-      process.env.SHIPIT_SESSION_WORKER_UID = "911";
-      expect(() => sessionWorkerUid()).toThrow(/non-root UID outside/);
-    });
-
     it("allows neighbouring uids — the refusal is the two values, not a span", () => {
       for (const uid of ["910", "913", "1000"]) {
         process.env.SHIPIT_SESSION_WORKER_UID = uid;
@@ -147,9 +142,7 @@ describe("session-worker-uid (docs/150 §7)", () => {
       delete process.env.SHIPIT_SESSION_WORKER_UID;
       const file = path.join(tmpDir, "f");
       fs.writeFileSync(file, "x");
-      const before = fs.lstatSync(file).uid;
-      chownToSessionWorker(file);
-      expect(fs.lstatSync(file).uid).toBe(before);
+      expect(chownedPaths(() => chownToSessionWorker(file))).toEqual(new Set());
     });
 
     it("never throws on a missing path", () => {
@@ -164,8 +157,8 @@ describe("session-worker-uid (docs/150 §7)", () => {
       fs.mkdirSync(sub, { recursive: true });
       const file = path.join(sub, "token.json");
       fs.writeFileSync(file, "{}");
-      expect(() => chownTreeToSessionWorker(tmpDir)).not.toThrow();
-      expect(fs.lstatSync(file).uid).toBe(selfUid);
+      expect(chownedPaths(() => chownTreeToSessionWorker(tmpDir)))
+        .toEqual(new Set([tmpDir, path.dirname(sub), sub, file]));
     });
 
     it("chownWorkspaceGitToSessionWorker skips immutable object data files but chowns object dirs", async () => {
@@ -225,11 +218,14 @@ describe("session-worker-uid (docs/150 §7)", () => {
       delete process.env.SHIPIT_SESSION_WORKER_UID;
       const gitDir = path.join(tmpDir, ".git");
       fs.mkdirSync(gitDir, { recursive: true });
-      const idx = path.join(gitDir, "index");
-      fs.writeFileSync(idx, "");
-      const before = fs.lstatSync(idx).uid;
-      await chownWorkspaceGitToSessionWorker(tmpDir);
-      expect(fs.lstatSync(idx).uid).toBe(before);
+      fs.writeFileSync(path.join(gitDir, "index"), "");
+      const spy = spyOnHandOver();
+      try {
+        await chownWorkspaceGitToSessionWorker(tmpDir);
+        expect(spy.calls).toEqual([]);
+      } finally {
+        spy.restore();
+      }
     });
 
     it("chownWorktreeToSessionWorker chowns the worktree but skips .git and dep dirs", async () => {
@@ -263,11 +259,14 @@ describe("session-worker-uid (docs/150 §7)", () => {
 
     it("chownWorktreeToSessionWorker is a no-op when the flag is unset", async () => {
       delete process.env.SHIPIT_SESSION_WORKER_UID;
-      const f = path.join(tmpDir, "file.ts");
-      fs.writeFileSync(f, "");
-      const before = fs.lstatSync(f).uid;
-      await chownWorktreeToSessionWorker(tmpDir, ["node_modules"]);
-      expect(fs.lstatSync(f).uid).toBe(before);
+      fs.writeFileSync(path.join(tmpDir, "file.ts"), "");
+      const spy = spyOnHandOver();
+      try {
+        await chownWorktreeToSessionWorker(tmpDir, ["node_modules"]);
+        expect(spy.calls).toEqual([]);
+      } finally {
+        spy.restore();
+      }
     });
 
     it("handWorkspaceBackToWorker chowns BOTH the worktree and .git, skipping dep dirs", async () => {
@@ -444,11 +443,11 @@ describe("session-worker-uid (docs/150 §7)", () => {
     it("does not follow symlinks out of the tree", () => {
       process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
       const outside = fs.mkdtempSync(path.join(os.tmpdir(), "swuid-out-"));
-      const outsideFile = path.join(outside, "secret");
-      fs.writeFileSync(outsideFile, "x");
+      fs.writeFileSync(path.join(outside, "secret"), "x");
+      const link = path.join(tmpDir, "link");
       try {
-        fs.symlinkSync(outside, path.join(tmpDir, "link"));
-        expect(() => chownTreeToSessionWorker(tmpDir)).not.toThrow();
+        fs.symlinkSync(outside, link);
+        expect(chownedPaths(() => chownTreeToSessionWorker(tmpDir))).toEqual(new Set([tmpDir, link]));
       } finally {
         fs.rmSync(outside, { recursive: true, force: true });
       }

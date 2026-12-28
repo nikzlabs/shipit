@@ -30,7 +30,6 @@ import type { SessionContainerManager } from "./session-container.js";
 import { resolveShipitConfig } from "../shared/shipit-config.js";
 import { expectInvalidShipitConfig } from "../shared/shipit-config-test-guard.js";
 import type * as ComposeHelperModule from "./compose-helper.js";
-import { SessionImages } from "./session-images.js";
 import { FakeImageStore, testSessionImages } from "./image-test-helpers.js";
 
 // Reads come from the test's own workspace; any other confined run fails as it would without Docker.
@@ -1410,11 +1409,12 @@ describe("buildServiceManager image wiring (docs/352-session-image-isolation)", 
     const clone = path.join(tmpDir, "session", "workspace");
     fs.mkdirSync(clone, { recursive: true });
     fs.writeFileSync(path.join(clone, "shipit.yaml"), "compose: docker-compose.yml\n");
+    const sessionImages = testSessionImages(new FakeImageStore());
     const mgr = buildServiceManager({
       sessionId: "s1", workspaceDir: clone, session: undefined, shipitConfig: resolveShipitConfig(clone),
-      deps: { ...makeDeps(undefined), sessionImages: testSessionImages(new FakeImageStore()) },
+      deps: { ...makeDeps(undefined), sessionImages },
     });
-    expect((mgr as unknown as { sessionImages?: unknown }).sessionImages).toBeInstanceOf(SessionImages);
+    expect((mgr as unknown as { sessionImages?: unknown }).sessionImages).toBe(sessionImages);
   });
 });
 

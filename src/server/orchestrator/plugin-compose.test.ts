@@ -687,6 +687,7 @@ services:
 services:
   probe:
     image: node:22-alpine
+    user: "0"
 `);
     const { services, issuesByRepo } = collect(SELF_USE);
     expect(issuesByRepo.size).toBe(0);
@@ -1207,14 +1208,6 @@ plugins:
     const definition = build(services).services[0].definition;
     expect(JSON.stringify(definition)).not.toContain("FAL_KEY");
     expect(definition.env_file).toBeUndefined();
-    expect(Object.keys(definition.environment as Record<string, string>)).toEqual(
-      expect.not.arrayContaining(["FAL_KEY", "OPENAI_API_KEY"]),
-    );
-  });
-
-  it("a changed credential set is a changed service, so the container is recreated", () => {
-    const before = build(collect(SELF_USE).services).services[0];
-    const after = build(collect(SELF_USE, WITH_CREDENTIALS).services).services[0];
-    expect(JSON.stringify(before)).not.toBe(JSON.stringify(after));
+    expect(JSON.stringify(definition)).not.toContain("OPENAI_API_KEY");
   });
 });

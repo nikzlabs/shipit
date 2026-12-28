@@ -166,7 +166,7 @@ describe("settleTurnFacts and the status-card ask (docs/303 req 11–15, 38)", (
     // No turn of ShipIt's own, and nothing echoed into the conversation.
     expect(h.agents).toHaveLength(1);
     expect(h.asks()).toHaveLength(0);
-    expect(h.rows.some((r) => r.text.startsWith("[ShipIt] The last turn ended"))).toBe(false);
+    expect(h.rows.filter((r) => r.role === "user").map((r) => r.text)).toEqual(["do the thing"]);
     expect(h.card()!.nudgePending).toBe(true);
 
     h.runner.dispatch(testDispatch({ text: "and now this" }));

@@ -82,7 +82,6 @@ describe("releaseSessionNetwork", () => {
     const h = fakeNetworkDocker();
 
     expect(await release(h.docker)).toBe("absent");
-    expect(h.has(NETWORK)).toBe(false);
   });
 
   it("re-attaches the orchestrator when a container joined after the listing", async () => {

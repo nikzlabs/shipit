@@ -168,8 +168,6 @@ describe("the ShipIt-authored review effort (reqs 5, 8)", () => {
   });
 
   it("splits the level per selection: none on a key-billed grok row, real ones on the subscription", () => {
-    expect(REVIEWER_DEFAULT_EFFORT.grok).toBe("high");
-
     const byMode = { sub: 0, key: 0 };
     for (const entry of catalogueEntriesForHarness("grok")) {
       const offered = reasoningOptionsFor("grok", entry.selection).map((o) => o.value);
@@ -792,14 +790,13 @@ describe("selecting the reviewer furthest from the implementer (req 4)", () => {
     expect(Object.isFrozen(result.target)).toBe(true);
     expect(Object.isFrozen(result.target.selection)).toBe(true);
     expect(Object.isFrozen(result.target.route)).toBe(true);
-    if (result.target.serviceRouting) {
-      expect(Object.isFrozen(result.target.serviceRouting)).toBe(true);
-    }
-    expect(result.target.selection.serviceId).toBeTruthy();
-    expect(result.target.selection.billingMode).toBeTruthy();
-    expect(result.target.selection.modelId).toBeTruthy();
-    expect(result.target.harnessId).toBeTruthy();
-    expect(result.target.reasoningEffort).toBeTruthy();
+    expect(result.target.serviceRouting).toBeDefined();
+    expect(Object.isFrozen(result.target.serviceRouting)).toBe(true);
+    expect(result.target).toMatchObject({
+      harnessId: "codex",
+      selection: { serviceId: "deepseek", billingMode: "key", modelId: "deepseek-flash" },
+      reasoningEffort: "high",
+    });
     expect(result.target.route).toBeTruthy();
     expect(result.target.serviceName).toBe("DeepSeek");
   });

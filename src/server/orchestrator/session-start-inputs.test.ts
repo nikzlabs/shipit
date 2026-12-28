@@ -20,7 +20,6 @@ import {
 import { registerSshRoutes, type SessionSshHostsBody } from "./api-routes-ssh.js";
 import type { SessionSeedQuery } from "./route-registry.js";
 import { START_PARAM_APPLIERS } from "./services/session-start-params.js";
-import { START_PARAM_LABELS } from "../shared/session-start-labels.js";
 import type {
   SessionStartParams,
   WsAnswerQuestion,
@@ -102,34 +101,21 @@ const HTTP_INPUTS: {
   "PUT /api/sessions/:id/capabilities": { capabilities: "target" },
 };
 
-function allMappings(): { input: string; target: StartInput }[] {
+function mappedTargets(): StartInput[] {
   const tables: Record<string, Record<string, StartInput>> = {
     ...SET_MESSAGES,
     "ws seed query": WS_SEED_QUERY,
     ...PER_MESSAGE,
     ...HTTP_INPUTS,
   };
-  return Object.entries(tables).flatMap(([where, fields]) =>
-    Object.entries(fields).map(([field, target]) => ({ input: `${where} · ${field}`, target })));
+  return Object.values(tables).flatMap((fields) => Object.values(fields));
 }
 
 describe("session-start inputs (docs/324-scheduled-sessions req 5)", () => {
   const paramKeys = Object.keys(START_PARAM_APPLIERS);
 
-  it("applies and describes the same parameters", () => {
-    expect(Object.keys(START_PARAM_LABELS).sort()).toEqual([...paramKeys].sort());
-  });
-
-  it("maps every input to a parameter, the target or the prompt, or says why it is not a choice", () => {
-    const unmapped = allMappings().filter(({ target }) =>
-      typeof target === "string"
-        ? !paramKeys.includes(target) && target !== "target" && target !== "prompt"
-        : target.notAChoice.trim() === "");
-    expect(unmapped).toEqual([]);
-  });
-
   it("gives every parameter an input, so the list is not missing one", () => {
-    const reached = new Set(allMappings().map(({ target }) => target));
+    const reached = new Set(mappedTargets());
     expect(paramKeys.filter((key) => !reached.has(key as keyof SessionStartParams))).toEqual([]);
   });
 

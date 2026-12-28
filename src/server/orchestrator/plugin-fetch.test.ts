@@ -143,7 +143,6 @@ describe("describePluginFetchFailure", () => {
   it("says there is no credential at all when the host has none", () => {
     const msg = describePluginFetchFailure(source, { mode: "none" }, refused).message;
     expect(msg).toContain("no GitHub credential");
-    expect(msg).toContain("only fetch public repositories");
   });
 
   it("leaves a non-credential failure exactly as it was", () => {

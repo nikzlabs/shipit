@@ -230,7 +230,7 @@ describe("wireResetEligibleOnFileChange", () => {
     expect(runner.getMaxListeners()).toBe(EventEmitter.defaultMaxListeners + 1);
   });
 
-  it("is fail-safe: a git throw neither emits nor escapes the timer callback", async () => {
+  it("is fail-safe: a git throw reports eligible: false and does not escape the timer callback", async () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
     const git = makeGit({ isClean: vi.fn().mockRejectedValue(new Error("git boom")) });
     const { runner } = wire({ git });
@@ -238,6 +238,5 @@ describe("wireResetEligibleOnFileChange", () => {
     await settle();
     expect(runner.emitted).toEqual([{ type: "reset_eligible", sessionId: "s1", eligible: false }]);
     expect(err).not.toHaveBeenCalled();
-    err.mockRestore();
   });
 });

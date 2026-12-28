@@ -176,16 +176,23 @@ describe("createRepoPrefetcher", () => {
     });
   });
 
-  it("start() schedules a sweep and stop() is idempotent", () => {
+  it("start() schedules one sweep however often it is called, and stop() cancels it", () => {
     const pf = createRepoPrefetcher({
       repoStore: fakeRepoStore([]),
       getBareCacheDir: () => tmpDir,
       createRepoGit,
       githubAuthManager: fakeAuth,
     });
-    pf.start();
-    pf.start();
-    pf.stop();
-    pf.stop();
+    vi.useFakeTimers();
+    try {
+      pf.start();
+      pf.start();
+      expect(vi.getTimerCount()).toBe(1);
+      pf.stop();
+      pf.stop();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

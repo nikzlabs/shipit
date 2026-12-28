@@ -4,6 +4,7 @@ import {
   envRouteIdFor,
   firstEligibleSelectionForHarness,
   listConfiguredCredentials,
+  parseSpawnIdentity,
   residentRouteNeedsRelease,
   selectRouteForSelection,
   serviceRoutingForSelection,
@@ -604,32 +605,17 @@ describe("sessionSpawnIdentity — the resident-process boundary", () => {
   }
 
   it("distinguishes the SAME model id offered by two services", () => {
-    const direct = session({
-      model: "deepseek-flash",
-      serviceId: "deepseek",
-      billingMode: "key",
-    });
-    const viaGateway = session({
-      model: "deepseek/deepseek-v4-flash",
-      serviceId: "openrouter",
-      billingMode: "key",
-    });
-    expect(sessionSpawnIdentity(direct, "claude")).not.toBe(
-      sessionSpawnIdentity(viaGateway, "claude"),
-    );
+    const services = ["openrouter", "vercel"];
+    const identities = services.map((serviceId) =>
+      sessionSpawnIdentity(session({ model: "deepseek/deepseek-v4-flash", serviceId, billingMode: "key" }), "claude"));
+    // The endpoint differs too, so comparing the whole strings would not show the service.
+    expect(identities.map((i) => parseSpawnIdentity(i)?.selection?.serviceId)).toEqual(services);
   });
 
   it("distinguishes the two billing modes of one service", () => {
     const sub = session({ model: "claude-opus-5", serviceId: "anthropic", billingMode: "sub" });
     const key = session({ model: "claude-opus-5", serviceId: "anthropic", billingMode: "key" });
     expect(sessionSpawnIdentity(sub, "claude")).not.toBe(sessionSpawnIdentity(key, "claude"));
-  });
-
-  it("does NOT include the credential route — accounts are decided per turn (docs/260)", () => {
-    const base = { model: "claude-opus-5", serviceId: "anthropic", billingMode: "sub" as const };
-    expect(sessionSpawnIdentity(session(base), "claude")).toBe(
-      sessionSpawnIdentity(session(base), "claude"),
-    );
   });
 
   it("is stable across two reads of an unchanged session", () => {

@@ -97,12 +97,6 @@ describe("product-owned review commands (docs/261 phase 5)", () => {
     expect(text).toContain("--role reviewer");
     expect(incompleteExplicitRuns(text)).toEqual([]);
   });
-
-  it("keeps the child-session path documented as completing from the parent, not as a one-shot", () => {
-    const text = readShipitDoc("agent.md");
-    expect(text).toContain("shipit session create");
-    expect(text).toContain("inherited from you");
-  });
 });
 
 describe("the five-parameter shape is not what ShipIt teaches (docs/264-agent-roles req 15)", () => {

@@ -54,6 +54,8 @@ function loadsAsAnIdentity(line: string): { ok: boolean; error: string } {
   }
 }
 
+const withKeygen = it.skipIf(!haveSshKeygen());
+
 describe("generateSshHostKey", () => {
   it("derives both lines, with the restrictions only on the server's", () => {
     const key = generateSshHostKey("shipit-prod");
@@ -62,22 +64,19 @@ describe("generateSshHostKey", () => {
     expect(key.fingerprint).toBe(fingerprintOf(key.publicKeyBlob));
   });
 
-  it("produces an identity line OpenSSH's own loader accepts", () => {
-    if (!haveSshKeygen()) return;
+  withKeygen("produces an identity line OpenSSH's own loader accepts", () => {
     const key = generateSshHostKey("shipit-prod");
     expect(loadsAsAnIdentity(key.identityLine)).toEqual({ ok: true, error: "" });
   });
 
-  it("and the authorized_keys line is NOT one, which is why they are separate", () => {
-    if (!haveSshKeygen()) return;
+  withKeygen("and the authorized_keys line is NOT one, which is why they are separate", () => {
     const key = generateSshHostKey("shipit-prod");
     const outcome = loadsAsAnIdentity(key.authorizedKeysLine);
     expect(outcome.ok).toBe(false);
     expect(outcome.error).toMatch(/libcrypto|invalid format/i);
   });
 
-  it("is read back by ssh-keygen with our fingerprint", () => {
-    if (!haveSshKeygen()) return;
+  withKeygen("is read back by ssh-keygen with our fingerprint", () => {
     const key = generateSshHostKey("shipit-prod");
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ssh-host-"));
     const file = path.join(dir, "id.pub");

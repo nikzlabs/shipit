@@ -7,10 +7,6 @@ vi.mock("./egress-firewall-install.js", async (importActual) => {
   const actual = (await importActual()) as Record<string, unknown>;
   return { ...actual, allowEgressToSubnets };
 });
-vi.mock("./egress-firewall.js", async (importActual) => {
-  const actual = (await importActual()) as Record<string, unknown>;
-  return { ...actual, extractNetworkSubnets: () => ["172.19.0.0/16"] };
-});
 
 import { SessionContainerManager } from "./session-container.js";
 

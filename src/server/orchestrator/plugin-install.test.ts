@@ -845,11 +845,10 @@ describe("createPluginInstallRunner and the shared dependency store", () => {
     await runner(first.docker, { depStoreDir: stateDir })(job([npmExport()]));
 
     const source = (first.containers[0]!.opts.HostConfig as {
-      Mounts: { Source: string; Target: string; VolumeOptions?: { Subpath?: string } }[];
+      Mounts: { Source: string; Target: string }[];
     }).Mounts.find((m) => m.Target === PLUGIN_NPM_CACHE_DIR)!;
     const host = path.join(pluginWorkDir(stateDir, "tools", COMMIT), "npm-cache");
-    expect(source.Source === host || source.VolumeOptions?.Subpath?.includes("npm-cache"))
-      .toBeTruthy();
+    expect(source.Source).toBe(host);
 
     // A forged packument left by this install must not survive into the next one.
     fs.mkdirSync(path.join(host, "_cacache", "index-v5"), { recursive: true });

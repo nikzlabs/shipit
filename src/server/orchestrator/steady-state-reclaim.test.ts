@@ -253,6 +253,7 @@ describe("runSteadyStateReclaim", () => {
 
   it("repo-memory sweep is a no-op when credentialsDir is omitted", async () => {
     setup();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const repoStore = new RepoStore(dbManager!);
 
     const result = await runSteadyStateReclaim({
@@ -262,6 +263,7 @@ describe("runSteadyStateReclaim", () => {
     });
 
     expect(result.repoMemoryDirsRemoved).toBe(0);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it("overlay-base sweep is skipped when liveOverlayScopeHashes is not provided", async () => {
@@ -1026,14 +1028,13 @@ describe("runSteadyStateReclaim", () => {
       setup();
       const home = codexHome("restored-session");
       let evicted = true;
-      setTimeout(() => { evicted = false; }, 10);
+      duringPacing.hook = () => { evicted = false; };
 
       const result = await runSteadyStateReclaim({
         repoStore: new RepoStore(dbManager!),
         stateDir: tmpDir,
         credentialsDir: path.join(tmpDir, "credentials"),
         isSessionEvicted: () => evicted,
-        paceMs: 50,
       });
 
       expect(result.agentCacheDirsRemoved).toBe(0);

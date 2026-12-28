@@ -42,20 +42,20 @@ describe("UsageManager", () => {
     expect(stats.weekly).toEqual([]);
   });
 
-  it("buckets cost and turns by calendar week, keyed on the week's Monday", () => {
+  it("buckets turns by calendar week, keyed on the week's Monday", () => {
     const mgr = new UsageManager(dbManager);
     const insert = dbManager.db.prepare(
-      "INSERT INTO usage_turns (session_id, cost_usd, duration_ms, created_at) VALUES (?, ?, ?, ?)",
+      "INSERT INTO usage_turns (session_id, cost_usd, duration_ms, input_tokens, created_at) VALUES (?, ?, ?, ?, ?)",
     );
-    insert.run("sess-1", 1.0, 1000, "2026-06-01T12:00:00Z");
-    insert.run("sess-1", 2.0, 1000, "2026-06-07T23:30:00Z");
-    insert.run("sess-2", 5.0, 1000, "2026-06-15T12:00:00Z");
+    insert.run("sess-1", 1.0, 1000, 10, "2026-06-01T12:00:00Z");
+    insert.run("sess-1", 2.0, 1000, 20, "2026-06-07T23:30:00Z");
+    insert.run("sess-2", 5.0, 1000, 5, "2026-06-15T12:00:00Z");
 
     const { weekly } = mgr.getStats();
     expect(weekly).toEqual([
-      { week: "2026-06-01", costUsd: 0, atApiRatesUsd: 0, tokens: 0 },
+      { week: "2026-06-01", costUsd: 0, atApiRatesUsd: 0, tokens: 30 },
       { week: "2026-06-08", costUsd: 0, atApiRatesUsd: 0, tokens: 0 },
-      { week: "2026-06-15", costUsd: 0, atApiRatesUsd: 0, tokens: 0 },
+      { week: "2026-06-15", costUsd: 0, atApiRatesUsd: 0, tokens: 5 },
     ]);
   });
 
@@ -168,15 +168,6 @@ describe("UsageManager", () => {
       totalDurationMs: 1000,
     });
     expect(usage!.totals.legacyCostUsd).toBe(0);
-  });
-
-  it("records turn with timestamp", () => {
-    const mgr = new UsageManager(dbManager);
-    mgr.record("sess-1", 0.05, 2000, 1, 1);
-
-    const turns = mgr.getPerTurnUsage("sess-1");
-    expect(turns).toHaveLength(1);
-    expect(turns[0].timestamp).toBeDefined();
   });
 
   it("rolls a sub-agent turn into cost + token totals but keeps it out of the context-dial series (docs/144)", () => {

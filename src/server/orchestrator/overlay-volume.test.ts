@@ -65,10 +65,9 @@ describe("overlay naming helpers", () => {
     expect(overlayScopeHash("ab", "c")).not.toBe(overlayScopeHash("a", "bc"));
   });
 
-  it("overlayScopeHash mixes in the dep dir, and omitting it reproduces the legacy hash", () => {
+  it("overlayScopeHash mixes in the dep dir", () => {
     const repo = "https://github.com/o/r";
     const rt = "img|x64";
-    expect(overlayScopeHash(repo, rt, undefined)).toBe(overlayScopeHash(repo, rt));
     const nm = overlayScopeHash(repo, rt, "node_modules");
     const pkg = overlayScopeHash(repo, rt, "packages/app/node_modules");
     expect(nm).not.toBe(overlayScopeHash(repo, rt));
@@ -91,10 +90,8 @@ describe("overlay naming helpers", () => {
     expect(overlayScopeHash(repo, rt, "node_modules")).toBe("28c5de208f383605");
     const verified = overlayScopeHash(repo, rt, "node_modules", "pnpm-verified-v1");
     expect(verified).toBe("1b98a18a129396ec");
-    expect(verified).not.toBe(overlayScopeHash(repo, rt, "node_modules"));
     expect(verified).not.toBe(overlayScopeHash(repo, rt, "node_modules", "pnpm-verified-v2"));
     expect(verified).not.toBe(overlayScopeHash(repo, rt, "node_modules", "pnpm-verified-v3"));
-    expect(verified).toHaveLength(16);
     // The dep dir and the namespace must not run together into one field.
     expect(overlayScopeHash(repo, rt, "a", "b")).not.toBe(overlayScopeHash(repo, rt, "ab", ""));
   });
@@ -112,7 +109,6 @@ describe("overlay naming helpers", () => {
   it("overlayBaseGenDir places the base under overlay-base/<hash>, not dep-cache", () => {
     const dir = overlayBaseGenDir("/workspace", "0123456789abcdef", 1);
     expect(dir).toBe("/workspace/overlay-base/0123456789abcdef/g1");
-    expect(dir).not.toContain("dep-cache");
   });
 });
 

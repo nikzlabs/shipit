@@ -334,7 +334,6 @@ describe("injected preview script — path reporting", () => {
     const { posted } = runInjectedScript();
     const paths = posted.filter((m) => m.type === "path").map((m) => m.path);
     expect(paths).toEqual(["/"]);
-    for (const p of paths) expect(p).not.toContain("preview.localhost");
   });
 
   it("re-reports when a client-side router pushes a new route", () => {

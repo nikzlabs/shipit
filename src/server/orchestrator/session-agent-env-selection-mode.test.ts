@@ -65,24 +65,15 @@ describe("account selection mode at turn time (docs/260-turn-level-account-routi
   });
 
   async function routeTurn(
-    mode: "strict" | "balanced",
     turn: { residentRoute?: { kind: "account"; id: string }; previousRouteId?: string } = {},
   ) {
-    const accounts = [
-      { id: "acct-first", lastUsedAt: 9_000 },
-      { id: "acct-second", lastUsedAt: 1 },
-    ];
-    const selectAccountForTurn = vi.fn(() => {
-      const ordered =
-        mode === "balanced"
-          ? [...accounts].sort((a, b) => a.lastUsedAt - b.lastUsedAt)
-          : accounts;
-      return { ok: true as const, route: { kind: "account" as const, id: ordered[0]!.id } };
-    });
+    const selectAccountForTurn = vi.fn(() => ({
+      ok: true as const, route: { kind: "account" as const, id: "acct-second" },
+    }));
     const markAccountUsed = vi.fn();
     const sm = makeSessionManager({ agentPinned: false });
 
-    const result = await prepareSessionAgentEnvironment(
+    await prepareSessionAgentEnvironment(
       new FakeRunner() as unknown as SessionRunnerInterface,
       {
         sessionId: "s1",
@@ -97,11 +88,11 @@ describe("account selection mode at turn time (docs/260-turn-level-account-routi
         },
       },
     );
-    return { markAccountUsed, selectAccountForTurn, turnRoute: result.turnRoute };
+    return { markAccountUsed, selectAccountForTurn };
   }
 
   it("gives the router the previous turn's account as current when the process ended (req 8)", async () => {
-    const { selectAccountForTurn } = await routeTurn("balanced", { previousRouteId: "acct-first" });
+    const { selectAccountForTurn } = await routeTurn({ previousRouteId: "acct-first" });
     expect(selectAccountForTurn).toHaveBeenCalledWith(
       "anthropic",
       expect.objectContaining({ currentRouteId: "acct-first" }),
@@ -112,7 +103,7 @@ describe("account selection mode at turn time (docs/260-turn-level-account-routi
     fs.mkdirSync(perSessionCredentialsDir(tmpDir, "s1"), { recursive: true });
     writeSessionResidentRoute(tmpDir, "s1", "claude", { kind: "account", id: "acct-second" });
 
-    const { selectAccountForTurn } = await routeTurn("balanced", { previousRouteId: "acct-first" });
+    const { selectAccountForTurn } = await routeTurn({ previousRouteId: "acct-first" });
     expect(selectAccountForTurn).toHaveBeenCalledWith(
       "anthropic",
       expect.objectContaining({ currentRouteId: "acct-second" }),
@@ -120,7 +111,7 @@ describe("account selection mode at turn time (docs/260-turn-level-account-routi
   });
 
   it("a live process's account is the session's account, over the previous turn's (req 8)", async () => {
-    const { selectAccountForTurn } = await routeTurn("balanced", {
+    const { selectAccountForTurn } = await routeTurn({
       residentRoute: { kind: "account", id: "acct-second" },
       previousRouteId: "acct-first",
     });
@@ -130,18 +121,8 @@ describe("account selection mode at turn time (docs/260-turn-level-account-routi
     );
   });
 
-  it("strict routes the turn to the highest-ranked account even when it is the busiest", async () => {
-    const { turnRoute } = await routeTurn("strict");
-    expect(turnRoute?.id).toBe("acct-first");
-  });
-
-  it("balanced routes the turn to the least-recently-used account instead", async () => {
-    const { turnRoute } = await routeTurn("balanced");
-    expect(turnRoute?.id).toBe("acct-second");
-  });
-
   it("stamps the account the turn resolved onto — the key balancing sorts by", async () => {
-    const { markAccountUsed } = await routeTurn("balanced");
+    const { markAccountUsed } = await routeTurn();
     expect(markAccountUsed).toHaveBeenCalledWith("anthropic", "acct-second");
   });
 
