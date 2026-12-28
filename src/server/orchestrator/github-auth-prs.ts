@@ -115,10 +115,12 @@ export async function findPullRequest(
   owner: string,
   repo: string,
   head: string,
+  opts: PrLookupOptions = {},
 ): Promise<{ url: string; number: number; base: string; title: string; body: string } | null> {
   const read = await listPullsByHead<{
     html_url: string; number: number; base: PullBase; title: string; body: string | null;
   }>(token, owner, repo, head, "state=open");
+  if (!read.ok && opts.throwOnRefusal) throw new Error(read.error);
   if (!read.ok || read.prs.length === 0) return null;
 
   const pr = read.prs[0];

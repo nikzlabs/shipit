@@ -473,6 +473,11 @@ async function prepareFinalRelease(
     throw new ServiceError(409, wrongBasePrMessage(headBranch, releaseBranch, existing.number, existing.base, false));
   }
 
+  // Not `remoteBranches`: a single-branch clone does not fetch this branch. After the lookup above,
+  // which can repoint origin from the local cache to GitHub.
+  const headOnRemote = await git.remoteHasBranch(headBranch);
+  if (headOnRemote) await git.fetchBranch("origin", headBranch);
+
   // Notes are required only when the workflow that this release ships publishes them
   // (docs/309-agent-authored-release-notes req 6, 9). Checked before the checkout, so a refusal leaves
   // the tree alone. A successful run consumes the draft, so a re-run without one keeps the notes on the
@@ -519,9 +524,9 @@ async function prepareFinalRelease(
   }
 
   // Preserve manual commits added to an existing release PR.
-  if (remoteBranches.includes(headBranch)) {
-    const tipMsg = await git.tipCommitMessage(`origin/${headBranch}`);
-    if (tipMsg && !tipMsg.includes(`${BUMP_TRAILER}:`)) {
+  if (headOnRemote) {
+    const tipMsg = await git.tipCommitMessage(`refs/remotes/origin/${headBranch}`);
+    if (!tipMsg?.includes(`${BUMP_TRAILER}:`)) {
       throw new ServiceError(
         409,
         `The release branch "${headBranch}" carries commits this release flow didn't author ` +

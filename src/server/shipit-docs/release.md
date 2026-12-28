@@ -77,6 +77,10 @@ below** (those are kept only to explain what the command does and as a fallback)
       or `--allow-empty` to cut a bump-only release on purpose. (`--bootstrap`
       implies this — the first release legitimately ships everything on the new
       branch.)
+    - **Hand-made commits:** a re-run rebuilds `release/<version>`. `prepare`
+      **refuses** when the last commit of that branch on the remote is not its own
+      version bump, so a commit added by hand is not lost, and when the remote or
+      the branch's pull request cannot be looked up.
     - **Dead-PR guard:** if `release/<version>`'s only pull request is already
       merged or closed and cannot host new work, `prepare` **refuses** rather
       than reporting that dead PR as an updated release. The error names the PR,

@@ -47,7 +47,8 @@ function makeGit(over: GitOverrides = {}) {
     fetch: vi.fn(async () => {}),
     isClean: vi.fn(async () => over.isClean ?? true),
     listRemoteBranches: vi.fn(async () => over.remoteBranches ?? ["main", "stable"]),
-    remoteHasBranch: vi.fn(async () => false),
+    remoteHasBranch: vi.fn(async (_branch: string) => false),
+    fetchBranch: vi.fn(async () => {}),
     getDefaultBranch: vi.fn(async () => "main"),
     listTags: vi.fn(async () => [] as string[]),
     listRemoteTags: vi.fn(async () => [] as string[]),
@@ -223,12 +224,82 @@ describe("prepareRelease — --bootstrap creates the release branch only where t
 
   it("changes nothing when the remote cannot be read", async () => {
     const { git, calls } = makeGit({ remoteBranches: ["main"] });
-    calls.remoteHasBranch.mockRejectedValue(new Error("Could not resolve host"));
+    calls.remoteHasBranch.mockImplementation(async (branch) => {
+      if (branch === "stable") throw new Error("Could not resolve host");
+      return false;
+    });
 
     await expect(prepareRelease(git, githubAuth, { dir, ...bootstrap })).rejects.toThrow("Could not resolve host");
 
     expect(calls.createBranchFrom).not.toHaveBeenCalled();
     expect(calls.push).not.toHaveBeenCalled();
+  });
+});
+
+describe("prepareRelease — an existing release/<version> branch in a single-branch clone", () => {
+  it("rebuilds its own branch on a re-run, and refuses to replace a commit made by hand", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "release-prepare-single-branch-"));
+    vi.stubEnv("GIT_CONFIG_GLOBAL", path.join(root, "gitconfig"));
+    try {
+      initGlobalGitConfig(path.join(root, "credentials"));
+      setGitIdentity("Test User", "test@test.com");
+      const sh = (cwd: string, cmd: string) => execSync(cmd, { cwd, stdio: "pipe" }).toString().trim();
+      const remote = path.join(root, "remote.git");
+      const seed = path.join(root, "seed");
+      const work = path.join(root, "work");
+      sh(root, `git init -q --bare -b main ${remote} && git clone -q ${remote} ${seed}`);
+      fs.writeFileSync(path.join(seed, "VERSION"), "0.5.1\n");
+      sh(seed, "git add -A && git commit -qm released && git push -q origin HEAD:main HEAD:stable");
+      sh(root, `git clone -q --single-branch --branch stable ${remote} ${work}`);
+      sh(work, "git checkout -q -b shipit/work");
+      const prepare = () => prepareRelease(new GitManager(work), githubAuth, {
+        dir: work, bump: "patch", releaseBranch: "stable", mechanism: "release-branch", allowEmpty: true,
+      });
+
+      await prepare();
+      findBranchPullRequestMock.mockResolvedValue({ number: 7, base: "stable", state: "open", merged: false });
+      agentCreatePrMock.mockResolvedValue(prResult({ alreadyExisted: true, alreadyExistedReason: "open" }));
+      expect(await prepare()).toMatchObject({ kind: "pr-opened", version: "0.5.2", alreadyExisted: true });
+
+      sh(seed, "git fetch -q && git checkout -q release/0.5.2 && git commit -q --allow-empty -m 'By hand' && git push -q");
+      const byHand = sh(remote, "git rev-parse release/0.5.2");
+      await expect(prepare()).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining("didn't author") });
+      expect(sh(remote, "git rev-parse release/0.5.2")).toBe(byHand);
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("changes nothing when the remote cannot be read", async () => {
+    const { git, calls } = makeGit();
+    calls.remoteHasBranch.mockRejectedValue(new Error("Could not resolve host"));
+
+    await expect(prepareRelease(git, githubAuth, { dir, bump: "patch", releaseBranch: "stable", allowEmpty: true }))
+      .rejects.toThrow("Could not resolve host");
+
+    expect(calls.createBranchFrom).not.toHaveBeenCalled();
+    expect(calls.forcePush).not.toHaveBeenCalled();
+  });
+});
+
+describe("prepareRelease — the check of an existing release/<version> branch", () => {
+  const release = { bump: "patch", releaseBranch: "stable", allowEmpty: true };
+
+  it("refuses to replace a branch whose last commit cannot be read", async () => {
+    const { git, calls } = makeGit();
+    calls.remoteHasBranch.mockResolvedValue(true);
+
+    await expect(prepareRelease(git, githubAuth, { dir, ...release })).rejects.toMatchObject({ statusCode: 409 });
+
+    expect(calls.forcePush).not.toHaveBeenCalled();
+  });
+
+  it("asks the remote after the pull request lookup, which can repoint origin", async () => {
+    const { git, calls } = makeGit();
+    await prepareRelease(git, githubAuth, { dir, ...release });
+    expect(findBranchPullRequestMock.mock.invocationCallOrder[0])
+      .toBeLessThan(calls.remoteHasBranch.mock.invocationCallOrder[0]);
   });
 });
 
