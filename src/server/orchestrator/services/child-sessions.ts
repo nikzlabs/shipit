@@ -323,17 +323,9 @@ async function claimAndStartChild(
     }
   }
 
-  if (agentOverride && !isHarnessInstalled(agentOverride)) {
-    throw new ServiceError(
-      400,
-      `Agent '${agentOverride}' is not installed in this deployment.`,
-    );
-  }
-  if (seeded && !isHarnessInstalled(seeded.harnessId)) {
-    throw new ServiceError(
-      400,
-      `Agent '${seeded.harnessId}' is not installed in this deployment.`,
-    );
+  const namedHarness = seeded?.harnessId ?? agentOverride;
+  if (namedHarness && !isHarnessInstalled(namedHarness)) {
+    throw new ServiceError(400, `Agent '${namedHarness}' is not installed in this deployment.`);
   }
 
   // Invalid explicit effort is an error; incompatible inherited effort is dropped below.

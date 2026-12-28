@@ -3,11 +3,10 @@ import type { SessionManager } from "../sessions.js";
 import type { SessionRunnerRegistry } from "../session-runner.js";
 import type { ChatHistoryManager } from "../chat-history.js";
 import type {
-  SessionInfo,
   SessionReportCard,
   SessionReportSeverity,
 } from "../../shared/types.js";
-import type { InboxTold, SessionInbox } from "./session-inbox.js";
+import { isArchived, type InboxTold, type SessionInbox } from "./session-inbox.js";
 import {
   buildChildView,
   surfaceSessionCard,
@@ -84,10 +83,6 @@ export function resolveSessionCohort(
   const parent = sessionManager.get(parentId);
   if (parent) view.parent = buildChildView(parent, runnerRegistry, {});
   return view;
-}
-
-function isArchived(session: SessionInfo): boolean {
-  return session.archived === true || session.userArchived === true;
 }
 
 export interface DeliverSessionReportOptions {

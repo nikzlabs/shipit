@@ -35,6 +35,7 @@ import {
   type ReviewerTier,
 } from "../reviewer-model.js";
 import { listConfiguredCredentials, selectRouteForSelection } from "../service-routing.js";
+import { selectionOf } from "./reviewer-settings.js";
 import { ServiceError } from "./types.js";
 
 export interface RoleDeps extends ReviewerModelDeps {
@@ -85,11 +86,7 @@ export function checkRolePinnedParams(
   purpose: RoleParamsPurpose = "run",
 ): RoleParamsCheck {
   const { harnessId } = params;
-  const selection: ModelSelection = {
-    serviceId: params.serviceId,
-    billingMode: params.billingMode,
-    modelId: params.modelId,
-  };
+  const selection = selectionOf(params);
   const harness = getHarness(harnessId);
   if (!harness) {
     return {
@@ -348,11 +345,7 @@ function refuseModelAwayFromRolesService(
   params: RolePinnedParams,
   overrides: RoleOverrides,
 ): void {
-  const selection: ModelSelection = {
-    serviceId: params.serviceId,
-    billingMode: params.billingMode,
-    modelId: params.modelId,
-  };
+  const selection = selectionOf(params);
   if (selectionExists(selection)) return;
   const elsewhere = modesOfferingModel(params.modelId);
   if (elsewhere.length === 0) return;
@@ -409,11 +402,7 @@ function freezeTarget(
   overridden: boolean,
   chosen: Extract<ReturnType<typeof selectReviewer>, { ok: true }> | undefined,
 ): ResolvedRoleTarget {
-  const selection: ModelSelection = {
-    serviceId: params.serviceId,
-    billingMode: params.billingMode,
-    modelId: params.modelId,
-  };
+  const selection = selectionOf(params);
   const routeStillApplies =
     chosen?.target.harnessId === params.harnessId
     && sameSelection(chosen?.target.selection, selection);
@@ -491,11 +480,7 @@ export function resolveRoleView(role: AgentRole, deps: RoleDeps): RoleView {
     if (checked.kind === "credential") return { ...base, unavailableReason: "disconnected" };
     return { ...base, unavailableReason: "stranded", invalidField: checked.field };
   }
-  const selection: ModelSelection = {
-    serviceId: role.params.serviceId,
-    billingMode: role.params.billingMode,
-    modelId: role.params.modelId,
-  };
+  const selection = selectionOf(role.params);
   const account = selectRouteForSelection(role.params.harnessId, selection, {
     credentialStore: deps.credentialStore,
     ...(deps.providerAccountManager ? { providerAccountManager: deps.providerAccountManager } : {}),
@@ -514,11 +499,7 @@ export function resolveRoleView(role: AgentRole, deps: RoleDeps): RoleView {
 }
 
 function describe(params: RolePinnedParams): RoleResolved {
-  const selection: ModelSelection = {
-    serviceId: params.serviceId,
-    billingMode: params.billingMode,
-    modelId: params.modelId,
-  };
+  const selection = selectionOf(params);
   const harness = getHarness(params.harnessId);
   const reasoningLabel =
     params.reasoningEffort === undefined

@@ -5,6 +5,7 @@ import { readInstallRecord, type PluginInstallRecord } from "../plugin-install-r
 import { resolveShipitConfig } from "../../shared/shipit-config.js";
 import { destinationKey, declaredRefLabel } from "../../shared/plugin-repos.js";
 import { sessionStateDirForWorkspace } from "../session-state-dir.js";
+import { getErrorMessage } from "../validation.js";
 
 export interface PluginRefreshRow {
   repo: string;
@@ -61,7 +62,7 @@ export async function refreshPluginRepos(
       }));
     selfNames = config.plugins.repos.filter((r) => r.source.kind === "self").map((r) => r.name);
   } catch (err) {
-    return { rows: [], error: `could not read this project's shipit.yaml: ${message(err)}` };
+    return { rows: [], error: `could not read this project's shipit.yaml: ${getErrorMessage(err)}` };
   }
 
   const targets = repoName
@@ -129,8 +130,4 @@ export async function refreshPluginRepos(
       };
     }),
   };
-}
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }

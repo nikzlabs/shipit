@@ -368,7 +368,7 @@ line forever — the record lost for exactly the merge an incident review came
 looking for. Found in review.
 
 Every field is a ShipIt-controlled token — a session id, a PR number, an
-owner/repo, a closed `MergeMethod`, a fixed verb from a closed `MergeVia`. No PR
+owner/repo, a closed `AgentMergeMethod`, a fixed verb from a closed `MergeVia`. No PR
 title, branch description, or GitHub error string goes in. The `owner/repo`
 field is load-bearing on the sandbox route in a way it is not on the others: a
 sandbox session merges an explicit PR number in a repository that need not be
