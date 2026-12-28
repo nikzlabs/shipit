@@ -52,7 +52,7 @@ describe("a take goes back before the drain, not after it (planning#609)", () =>
   let runner: SessionRunner;
   afterEach(() => { runner?.dispose({ force: true }); vi.restoreAllMocks(); });
 
-  const run = async (opts: { confirmsSubmission: boolean }): Promise<string[]> => {
+  const run = async (opts: { confirmsSubmission: boolean; failedQuotaRetry?: boolean }): Promise<string[]> => {
     const log: string[] = [];
     runner = new SessionRunner({
       sessionId: "s1",
@@ -60,6 +60,7 @@ describe("a take goes back before the drain, not after it (planning#609)", () =>
       defaultAgentId: "claude" as AgentId,
     });
     const deps = makeDeps();
+    if (opts.failedQuotaRetry) deps.agentFactory = () => { throw new Error("no agent for the retry"); };
     runner.setSystemTurnDeps(deps);
     const agent = makeFakeAgent(opts);
 
@@ -80,7 +81,8 @@ describe("a take goes back before the drain, not after it (planning#609)", () =>
     });
     await flush();
 
-    agent.emit("done", 0);
+    if (opts.failedQuotaRetry) agent.emit("error", new Error("You've hit Claude's 5h usage limit. It resets at 2099-01-01T00:00:00.000Z."));
+    else agent.emit("done", 0);
     await turn;
     for (let i = 0; i < 10; i += 1) await flush();
     return log;
@@ -97,5 +99,14 @@ describe("a take goes back before the drain, not after it (planning#609)", () =>
   it("reparks nothing when the worker confirmed the prompt", async () => {
     // The agent read it; putting it back would tell the next turn a second time.
     expect(await run({ confirmsSubmission: true })).toEqual(["drain"]);
+  });
+
+  it("reparks before the drain when the retry after a quota refusal cannot start", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await run({ confirmsSubmission: false, failedQuotaRetry: true })).toEqual(["repark", "drain"]);
+    expect(console.error).toHaveBeenCalledWith(
+      "[turn] quota retry from the error path failed:",
+      expect.objectContaining({ message: "no agent for the retry" }),
+    );
   });
 });
