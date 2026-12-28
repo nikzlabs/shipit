@@ -697,7 +697,7 @@ function SshHostsField({ selected, onChange }: { selected: string[]; onChange: (
               type="button"
               role="checkbox"
               aria-checked={granted}
-              aria-label={row.label}
+              aria-label={`${row.label}, ${row.detail}`}
               onClick={() => toggle(row.id)}
               data-testid={`schedule-editor-ssh-host-${row.id}`}
               className={`flex w-full items-center gap-3 rounded-lg border px-3 py-1.5 text-left transition-colors ${

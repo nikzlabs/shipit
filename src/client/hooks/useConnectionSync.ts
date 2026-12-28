@@ -1,6 +1,7 @@
 // eslint-disable-next-line no-restricted-imports -- useEffect: HTTP bootstrap fetch on mount, WS connect/disconnect handling (external system sync)
 import { useEffect, useRef, useState } from "react";
 import type { WsClientMessage } from "../../server/shared/types.js";
+import { forgetPresentChanges } from "../stores/present-changes.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useUiStore } from "../stores/ui-store.js";
 import { loadBootstrapData, loadSessionHistory } from "../utils/session-data.js";
@@ -139,6 +140,7 @@ export function useConnectionSync(params: {
       historyLoadInFlightRef.current = false;
 
       useSessionStore.getState().setHistoryLoaded(false);
+      forgetPresentChanges();
       // Live-only state: its end event may have been missed while disconnected.
       useSessionStore.getState().setCompacting(false);
       useSessionStore.setState({ subAgentSpawns: {} });

@@ -98,13 +98,14 @@ export function SessionSshHostGrants({ sessionId, open }: { sessionId: string; o
       <div className="flex flex-col gap-1">
         {view.hosts.map((host) => {
           const granted = view.granted.includes(host.id);
+          const destination = `${host.user}@${host.address}${host.port === 22 ? "" : `:${host.port}`}`;
           return (
             <button
               key={host.id}
               type="button"
               role="checkbox"
               aria-checked={granted}
-              aria-label={host.label}
+              aria-label={`${host.label}, ${destination}`}
               disabled={saving}
               onClick={() => void toggle(host.id)}
               data-testid="session-ssh-host-toggle"
@@ -122,7 +123,7 @@ export function SessionSshHostGrants({ sessionId, open }: { sessionId: string; o
               <span className="min-w-0 flex-1">
                 <span className="block text-[13px] font-semibold text-(--color-text-primary)">{host.label}</span>
                 <span className="block font-mono text-xs text-(--color-text-secondary)">
-                  {host.user}@{host.address}{host.port === 22 ? "" : `:${host.port}`}
+                  {destination}
                 </span>
               </span>
               {granted && (

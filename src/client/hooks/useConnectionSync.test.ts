@@ -8,6 +8,7 @@ vi.mock("../utils/session-data.js", () => ({
 
 import { useConnectionSync } from "./useConnectionSync.js";
 import { loadSessionHistory } from "../utils/session-data.js";
+import { collectPresentChanges, recordPresentChange } from "../stores/present-changes.js";
 import { useSessionStore } from "../stores/session-store.js";
 
 afterEach(() => {
@@ -182,6 +183,19 @@ describe("useConnectionSync — pending message flush (docs/144 fix #2)", () => 
     rerender({ status: "closed" });
 
     expect(useSessionStore.getState().compacting).toBe(false);
+  });
+
+  it("forgets the present changes of a history load on disconnect, because a later one may be missed", () => {
+    const { rerender } = mountOpen();
+    const collected = collectPresentChanges("s1");
+    const gone = { presentId: "gone", mimeType: "text/html", filePath: "gone.html", createdAt: "2026-12-01T00:00:00.000Z" };
+    recordPresentChange("s1", () => [gone]);
+    expect(collected.applyTo([])).toEqual([gone]);
+
+    rerender({ status: "closed" });
+    recordPresentChange("s1", () => [gone]);
+    expect(collected.applyTo([])).toEqual([]);
+    collected.stop();
   });
 
   it("clears a stale sub-agent spinner on disconnect (docs/144)", () => {

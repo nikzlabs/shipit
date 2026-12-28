@@ -1,12 +1,16 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { loadSessionHistory, __resetHistoryCache } from "./session-data.js";
 import { handleArmedItems } from "../hooks/message-handlers/armed.js";
+import { handlePresentCleared } from "../hooks/message-handlers/present-cleared.js";
+import { handlePresentContent } from "../hooks/message-handlers/present-content.js";
+import { handlePresentState } from "../hooks/message-handlers/present-state.js";
 import { useUiStore } from "../stores/ui-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useGitStore } from "../stores/git-store.js";
 import { useFileStore } from "../stores/file-store.js";
 import { usePreviewStore } from "../stores/preview-store.js";
 import { usePermissionStore } from "../stores/permission-store.js";
+import { usePresentStore } from "../stores/present-store.js";
 import { useBugReportStore } from "../stores/bug-report-store.js";
 import { useEgressPromptStore } from "../stores/egress-prompt-store.js";
 import { useIssueWriteStore } from "../stores/issue-write-store.js";
@@ -358,6 +362,97 @@ describe("loadSessionHistory — modelInfo seeding", () => {
     expect(card?.remembered).toBe(true);
     expect(card?.path).toBe(".npmrc");
     expect(usePermissionStore.getState().cards["perm-unanswered"]?.unanswered).toEqual({ waitedMs: 1_800_000 });
+  });
+});
+
+describe("loadSessionHistory — present messages while the request is in flight", () => {
+  const entry = (presentId: string, minute = 0) => ({
+    presentId,
+    mimeType: "text/html",
+    filePath: `${presentId}.html`,
+    createdAt: `2026-12-01T00:0${minute}:00.000Z`,
+  });
+  const content = (presentId: string, minute = 0) =>
+    { handlePresentContent({} as never, { type: "present_content", sessionId: "s1", ...entry(presentId, minute) }); };
+  const cleared = (presentId?: string) =>
+    { handlePresentCleared({} as never, { type: "present_cleared", sessionId: "s1", ...(presentId ? { presentId } : {}) }); };
+  const state = (...presentations: ReturnType<typeof entry>[]) =>
+    { handlePresentState({} as never, { type: "present_state", sessionId: "s1", presentations }); };
+  const shown = () => usePresentStore.getState().presentations.map((p) => p.presentId);
+
+  async function load(presentations: ReturnType<typeof entry>[], meanwhile: () => void): Promise<void> {
+    let answer: ((value: unknown) => void) | undefined;
+    globalThis.fetch = vi.fn((url: string) => (url.includes("/history")
+      ? Promise.resolve({ ok: true, json: () => new Promise((resolve) => { answer = resolve; }) })
+      : Promise.resolve({ ok: false, status: 404 }))) as unknown as typeof fetch;
+    const loading = loadSessionHistory("s1");
+    await vi.waitFor(() => expect(answer).toBeTypeOf("function"));
+    meanwhile();
+    answer!(historyBody({ presentations }));
+    await loading;
+  }
+
+  beforeEach(() => {
+    __resetHistoryCache();
+    useUiStore.getState().reset();
+    useSessionStore.getState().reset();
+    usePresentStore.getState().reset();
+    useSessionStore.getState().setSessionId("s1");
+  });
+
+  it("adds a file presented meanwhile to the older list, and keeps it selected", async () => {
+    await load([entry("a"), entry("b")], () => content("c", 1));
+    expect(shown()).toEqual(["a", "b", "c"]);
+    expect(usePresentStore.getState().activePresentIndex).toBe(2);
+  });
+
+  it("keeps the newer revision, whichever side brought it", async () => {
+    await load([entry("a", 1), entry("b", 3)], () => { content("a", 2); content("b", 2); });
+    expect(usePresentStore.getState().presentations.map((p) => p.createdAt))
+      .toEqual([entry("a", 2).createdAt, entry("b", 3).createdAt]);
+  });
+
+  it("does not bring back a file cleared meanwhile, although it was not in the list yet", async () => {
+    await load([entry("a"), entry("b")], () => cleared("a"));
+    expect(shown()).toEqual(["b"]);
+  });
+
+  it("does not bring back anything after a clear of all", async () => {
+    await load([entry("a"), entry("b")], () => { cleared(); content("c", 1); });
+    expect(shown()).toEqual(["c"]);
+  });
+
+  it("prefers a present_state that arrived meanwhile, with the changes after it", async () => {
+    await load([entry("old")], () => { state(entry("a"), entry("b")); cleared("a"); content("c", 1); });
+    expect(shown()).toEqual(["b", "c"]);
+  });
+
+  it("ignores what another session presented while the request was in flight", async () => {
+    await load([entry("a")], () => {
+      useSessionStore.getState().setSessionId("s2");
+      handlePresentContent({} as never, { type: "present_content", sessionId: "s2", ...entry("foreign", 1) });
+      useSessionStore.getState().setSessionId("s1");
+    });
+    expect(shown()).toEqual(["a"]);
+  });
+
+  it("lets the response correct an entry that did not come from the socket", async () => {
+    await load([entry("a")], () => usePresentStore.getState().addOrReplace(entry("removed")));
+    expect(shown()).toEqual(["a"]);
+  });
+
+  it("takes a present_state that arrives after the response", async () => {
+    await load([entry("old")], () => undefined);
+    state(entry("a"));
+    expect(shown()).toEqual(["a"]);
+  });
+
+  it("takes the response over a list from before the request", async () => {
+    content("gone");
+    await load([entry("a")], () => undefined);
+    expect(shown()).toEqual(["a"]);
+    await load([entry("b")], () => undefined);
+    expect(shown()).toEqual(["b"]);
   });
 });
 

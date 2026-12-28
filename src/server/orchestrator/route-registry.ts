@@ -838,6 +838,7 @@ export async function registerRoutes(
             ),
           });
         }
+        const presented = new Map(presentStore.listForClient(runner.sessionId).map((p) => [p.presentId, p.createdAt]));
         let replayedRebaseStart = false;
         // Transcript snapshots, log snapshots, and xterm handle their own replay.
         for (const buffered of runner.getTurnEventBuffer().slice(runner.lastPersistedBufferIndex)) {
@@ -853,6 +854,12 @@ export async function registerRoutes(
           // Sent below. A stale "not configured" would drop the frames of a running preview.
           if (buffered.type === "armed_items") continue;
           if (buffered.type === "compose_not_configured" || buffered.type === "hosted_previews") continue;
+          // A full buffer drops events, so a file's later present or clear can be missing here.
+          if (buffered.type === "present_content" && presented.get(buffered.presentId) !== buffered.createdAt) continue;
+          if (
+            buffered.type === "present_cleared"
+            && (buffered.presentId === undefined ? presented.size > 0 : presented.has(buffered.presentId))
+          ) continue;
           // The returned messages are state: the snapshot below names those that still wait.
           if (buffered.type === "queue_updated" && buffered.returned) {
             const { returned: _taken, ...rest } = buffered;

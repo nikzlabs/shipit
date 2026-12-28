@@ -1,4 +1,5 @@
 import type { WsPresentContentMessage } from "../../../server/shared/types.js";
+import { recordPresentChange, withPresented } from "../../stores/present-changes.js";
 import { usePresentStore } from "../../stores/present-store.js";
 import { useUiStore } from "../../stores/ui-store.js";
 import { isForeignSession } from "./session-scope.js";
@@ -10,6 +11,7 @@ import type { Handler } from "./types.js";
  */
 export const handlePresentContent: Handler<WsPresentContentMessage> = (_ctx, data) => {
   if (isForeignSession(data.sessionId)) return;
+  recordPresentChange(data.sessionId, (list) => withPresented(list, data));
   const before = usePresentStore.getState().presentations.length;
   usePresentStore.getState().addOrReplace({
     presentId: data.presentId,
