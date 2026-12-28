@@ -962,6 +962,7 @@ export async function executeAgentTurn(
     | undefined;
 
   let quotaRetryInProgress = false;
+  let quotaRetryAgent: AgentProcess | undefined;
   const capturedRoutePolicy = (): CredentialFailurePolicy | undefined => {
     const captured = capturedCredentialRoute;
     if (!captured?.providerRouteKind || !captured.providerRouteId) return undefined;
@@ -1011,6 +1012,7 @@ export async function executeAgentTurn(
       // Already gone.
     }
     const freshAgent = deps.agentFactory(agentId);
+    quotaRetryAgent = freshAgent;
     if (runner) {
       runner.setAgent(freshAgent);
       runner.isStreamingActive = false;
@@ -1200,8 +1202,45 @@ export async function executeAgentTurn(
     await deps.continueAfterStandDown?.(sessionId);
   };
 
+  // While a quota retry is in progress, `done` stands down, so nothing else ends this turn.
+  const endAfterFailedQuotaRetry = async (retryErr: unknown): Promise<void> => {
+    // The refusal can be the text of a successful result, which must not settle as completed.
+    agentErrored = true;
+    recordTurnEnd("errored", retryErr instanceof Error ? retryErr.message : String(retryErr));
+    settleTurnFacts();
+    holdPostTurn();
+    // Before the drain: the queued turn takes the notices of a prompt that never went in.
+    reparkUnsubmittedPrompt();
+    try {
+      await postTurnStep("release-refused-process", () => {
+        // The queued turn would go into a killed or never started process as into a resident one.
+        const held = runner?.getAgent();
+        if (!runner || !held || (held !== agent && held !== quotaRetryAgent)) return;
+        // A retry that failed in its setup had taken the runner over from this turn.
+        if (held === quotaRetryAgent) {
+          thisTurnEpoch = runner.turnEpoch;
+          turnPhase = currentTurnPhase(runner);
+        }
+        runner.isStreamingActive = false;
+        runner.setAgent(null);
+        runner.clearBackgroundTasks();
+      });
+      // Not left to the drain, which an earlier result of this process can have spent.
+      if (runner && turnIsCurrent() && !newerTurnPrepares()) runner.running = false;
+      await postTurnStep("drain", tryDrain);
+      await postTurnStep("finished-sse", broadcastFinishedIfIdle);
+      await postTurnStep("commit", runCommitAndPr);
+      await postTurnStep("idle", signalIdleIfIdle);
+      finishTurn();
+    } finally {
+      releasePostTurn();
+    }
+  };
+
   // A true return takes ownership of teardown; rejected retries must finish it themselves.
   const willRetryOnQuotaError = (err: Error): boolean => {
+    // A late error of the refused process: the retry, or its failure, ends the turn.
+    if (quotaRetryInProgress) return true;
     if (!turnIsCurrent()) return false;
     if (err instanceof ProviderRouteUnavailableError) return false;
     const exhausted = detectHardExhaustion(err.message);
@@ -1238,20 +1277,7 @@ export async function executeAgentTurn(
     quotaRetryInProgress = true;
     void retryOnNextAccount(refusedEntry).catch(async (retryErr: unknown) => {
       console.error("[turn] quota retry from the error path failed:", retryErr);
-      recordTurnEnd("errored", retryErr instanceof Error ? retryErr.message : String(retryErr));
-      settleTurnFacts();
-      holdPostTurn();
-      // Before the drain: the queued turn takes the notices of a prompt that never went in.
-      reparkUnsubmittedPrompt();
-      try {
-        if (runner) runner.running = false;
-        await postTurnStep("drain", tryDrain);
-        await postTurnStep("commit", runCommitAndPr);
-        await postTurnStep("finished", emitFinishedIfIdle);
-          finishTurn();
-      } finally {
-        releasePostTurn();
-      }
+      await endAfterFailedQuotaRetry(retryErr);
     });
     return true;
   };
@@ -2051,9 +2077,27 @@ export async function executeAgentTurn(
     if (exhausted) {
       if (quotaRetryAllowed()) {
         quotaRetryInProgress = true;
-        await retryOnNextAccount(
-          ledgerEntryFor(event.error ?? runner?.turnSummary ?? "quota exhausted", exhausted),
-        );
+        // The result cleared `running`. Until the retry claims it, or its failure takes a hold of
+        // its own, no other turn may start: this turn's work is not committed.
+        let retryHold = runner?.beginTurnCommit();
+        // Counted, so a second end would take another holder's.
+        const endRetryHold = (): void => {
+          if (retryHold !== undefined) runner?.endTurnCommit(retryHold);
+          retryHold = undefined;
+        };
+        try {
+          const retry = retryOnNextAccount(
+            ledgerEntryFor(event.error ?? runner?.turnSummary ?? "quota exhausted", exhausted),
+          );
+          if (runner?.running) endRetryHold();
+          await retry;
+          endRetryHold();
+        } catch (retryErr) {
+          console.error("[turn] quota retry after a refused result failed:", retryErr);
+          const ending = endAfterFailedQuotaRetry(retryErr);
+          endRetryHold();
+          await ending;
+        }
         return;
       }
       // Read before the stand-down, which clears a summary that is only the refusal.
