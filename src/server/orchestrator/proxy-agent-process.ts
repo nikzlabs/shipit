@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import type { AgentProcess, AgentId, AgentEvent, AgentMcpWriteContext, AgentMcpWriteResult, AgentRunParams, PermissionMode, PermissionDecision } from "../shared/types.js";
 import type { AgentGoalCommand, AgentGoalCommandResult } from "../shared/types/agent-types.js";
+import { getErrorMessage } from "../shared/utils.js";
 import { WorkerTimeoutError } from "./worker-http.js";
 
 function describeWorkerError(err: unknown, op: "start" | "stdin" | "interrupt"): Error {
@@ -129,8 +130,7 @@ export class ProxyAgentProcess extends EventEmitter<{
       await accepted;
       console.log(`[steer-proxy] /agent/message accepted (agentId=${this.agentId})`);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.warn(`[steer-proxy] /agent/message FAILED (agentId=${this.agentId}): ${msg} — re-queueing`);
+      console.warn(`[steer-proxy] /agent/message FAILED (agentId=${this.agentId}): ${getErrorMessage(err)} — re-queueing`);
       this.emit("event", { type: "agent_steer_rejected", text });
     }
   }
@@ -151,25 +151,20 @@ export class ProxyAgentProcess extends EventEmitter<{
   }
 
   // Log control failures; emitting error would end the active turn.
+  private logFailure(action: string): (err: unknown) => void {
+    return (err) => { this.emit("log", "server", `Failed to ${action} on worker: ${getErrorMessage(err)}`); };
+  }
+
   setPermissionMode(mode: PermissionMode | undefined): void {
-    this.runner.setAgentPermissionModeOnWorker(mode).catch((err: unknown) => {
-      const msgText = err instanceof Error ? err.message : String(err);
-      this.emit("log", "server", `Failed to change permission mode on worker: ${msgText}`);
-    });
+    this.runner.setAgentPermissionModeOnWorker(mode).catch(this.logFailure("change permission mode"));
   }
 
   resolvePermission(requestId: string, decision: PermissionDecision): void {
-    this.runner.resolvePermissionOnWorker(requestId, decision).catch((err: unknown) => {
-      const msgText = err instanceof Error ? err.message : String(err);
-      this.emit("log", "server", `Failed to resolve permission on worker: ${msgText}`);
-    });
+    this.runner.resolvePermissionOnWorker(requestId, decision).catch(this.logFailure("resolve permission"));
   }
 
   compact(instructions?: string): void {
-    this.runner.compactAgentOnWorker(instructions).catch((err: unknown) => {
-      const msgText = err instanceof Error ? err.message : String(err);
-      this.emit("log", "server", `Failed to compact agent on worker: ${msgText}`);
-    });
+    this.runner.compactAgentOnWorker(instructions).catch(this.logFailure("compact agent"));
   }
 
   // The worker answers with or without a live turn, so the caller owns the error.
@@ -179,10 +174,7 @@ export class ProxyAgentProcess extends EventEmitter<{
 
   // Target this spawn so a delayed kill cannot terminate its replacement.
   kill(): void {
-    this.runner.killAgentOnWorker({ victimRunToken: this.runToken }).catch((err: unknown) => {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.emit("log", "server", `Failed to kill agent on worker: ${msg}`);
-    });
+    this.runner.killAgentOnWorker({ victimRunToken: this.runToken }).catch(this.logFailure("kill agent"));
   }
 
   writeMcpConfig(_ctx: AgentMcpWriteContext): AgentMcpWriteResult {

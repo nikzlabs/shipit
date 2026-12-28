@@ -1,18 +1,15 @@
-import type { AgentProcess } from "../shared/types.js";
 import type { ServiceMcpServer } from "../shared/types/mcp-types.js";
 import type { SessionRunnerInterface } from "./session-runner.js";
 import { forgetStatusCardSpawn, statusCardSpawnValue } from "./session-status-spawn-record.js";
 import { forgetMcpSignInSpawn, mcpSignInSpawnKey } from "./mcp-sign-in-spawn-record.js";
 import { forgetServiceMcpSpawn, serviceMcpSetKey, serviceMcpSpawnKey } from "./service-mcp.js";
 
-// Clearing the slot bypasses displacement handling. Settle before removing its listeners.
-function resolveResidentToRetire(runner: SessionRunnerInterface): AgentProcess | null {
+/** For a flow whose next turn needs a process of its own. False when there was none. */
+export function retireResident(runner: SessionRunnerInterface): boolean {
   const resident = runner.getAgent();
-  if (resident) resident.emit("superseded");
-  return resident;
-}
-
-function retire(runner: SessionRunnerInterface, resident: AgentProcess): void {
+  if (!resident) return false;
+  // Clearing the slot bypasses displacement handling. Settle before removing its listeners.
+  resident.emit("superseded");
   // Prevent kill's done event from repeating the previous turn's terminal flow.
   try {
     resident.removeAllListeners();
@@ -29,13 +26,6 @@ function retire(runner: SessionRunnerInterface, resident: AgentProcess): void {
   runner.appliedSpawnIdentity = undefined;
   // The exiting CLI reaps its tasks; stale counts would prevent idle reclamation.
   runner.clearBackgroundTasks();
-}
-
-/** For a flow whose next turn needs a process of its own. False when there was none. */
-export function retireResident(runner: SessionRunnerInterface): boolean {
-  const resident = resolveResidentToRetire(runner);
-  if (!resident) return false;
-  retire(runner, resident);
   return true;
 }
 
@@ -49,9 +39,7 @@ export function releaseResidentOnPendingRewind(
   agentResumeAt: string | undefined,
 ): boolean {
   if (!runner || agentResumeAt === undefined) return false;
-  const resident = resolveResidentToRetire(runner);
-  if (!resident) return false;
-  retire(runner, resident);
+  if (!retireResident(runner)) return false;
   console.log(
     `[spawn-switch] released resident agent for ${runner.sessionId}: `
     + "a rewind point is pending, so the turn spawns and forks the conversation there",
@@ -68,10 +56,7 @@ export function releaseResidentOnSpawnChange(
   const applied = runner.appliedSpawnIdentity;
   // Adopted processes can have an unknown identity; do not respawn them every turn.
   if (applied === undefined || applied === desiredIdentity) return false;
-  const resident = resolveResidentToRetire(runner);
-  if (!resident) return false;
-
-  retire(runner, resident);
+  if (!retireResident(runner)) return false;
   console.log(
     `[spawn-switch] released resident agent for ${runner.sessionId}: `
     + `spawned as ${applied}, session now selects ${desiredIdentity ?? "the agent default"}`,
@@ -92,10 +77,7 @@ export function releaseResidentOnStatusCardChange(
   // An adopted process, or one from before a restart, has no record; the next
   // spawn writes one rather than this retiring it every turn.
   if (applied === undefined || applied === sessionStatusCard) return false;
-  const resident = resolveResidentToRetire(runner);
-  if (!resident) return false;
-
-  retire(runner, resident);
+  if (!retireResident(runner)) return false;
   // The record is rewritten by the spawn this turn makes; forgetting it keeps a
   // failed spawn from retiring the next process on a value it never had.
   forgetStatusCardSpawn(runner.sessionId);
@@ -138,9 +120,7 @@ export function releaseResidentsOnStatusCardToggle(
 function releaseResidentForToggle(runner: SessionRunnerInterface): boolean {
   if (runner.running) return false;
   if (runner.backgroundWorkDescriptions.length > 0) return false;
-  const resident = resolveResidentToRetire(runner);
-  if (!resident) return false;
-  retire(runner, resident);
+  if (!retireResident(runner)) return false;
   forgetStatusCardSpawn(runner.sessionId);
   return true;
 }
@@ -164,10 +144,7 @@ export function releaseResidentOnServiceMcpChange(
     return false;
   }
   if (applied === serviceMcpSetKey(servers)) return false;
-  const resident = resolveResidentToRetire(runner);
-  if (!resident) return false;
-
-  retire(runner, resident);
+  if (!retireResident(runner)) return false;
   forgetServiceMcpSpawn(runner.sessionId);
   console.log(
     `[spawn-switch] released resident agent for ${runner.sessionId}: `
@@ -189,10 +166,7 @@ export function releaseResidentOnMcpSignInChange(
   const applied = mcpSignInSpawnKey(runner.sessionId);
   if (applied === undefined || applied === key) return false;
   if (runner.backgroundWorkDescriptions.length > 0) return false;
-  const resident = resolveResidentToRetire(runner);
-  if (!resident) return false;
-
-  retire(runner, resident);
+  if (!retireResident(runner)) return false;
   forgetMcpSignInSpawn(runner.sessionId);
   console.log(
     `[spawn-switch] released resident agent for ${runner.sessionId}: `
@@ -207,9 +181,7 @@ export function releaseResidentForCredentialChange(
 ): boolean {
   if (!runner || runner.running) return false;
   if (runner.backgroundWorkDescriptions.length > 0) return false;
-  const resident = resolveResidentToRetire(runner);
-  if (!resident) return false;
-  retire(runner, resident);
+  if (!retireResident(runner)) return false;
   console.log(
     `[credentials] released resident agent for ${runner.sessionId} — a credential changed, `
     + `so the next turn respawns with the credentials the store now holds`,

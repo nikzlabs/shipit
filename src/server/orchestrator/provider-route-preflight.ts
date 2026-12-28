@@ -1,18 +1,10 @@
 import type { AgentId } from "../shared/types.js";
-import type {
-  AccountSelection,
-  AccountSelectionFailure,
-  ProviderRoute,
+import {
+  PROVIDER_LABEL,
+  type AccountSelection,
+  type AccountSelectionFailure,
+  type ProviderRoute,
 } from "./provider-account-manager.js";
-
-const PROVIDER_LABEL: Record<AgentId, string> = {
-  claude: "Claude",
-  codex: "Codex",
-  opencode: "OpenCode",
-  opencode2: "OpenCode 2",
-  grok: "Grok Build",
-  antigravity: "Antigravity",
-};
 
 export class ProviderRouteUnavailableError extends Error {
   readonly provider: AgentId;

@@ -91,7 +91,7 @@ export function isAccountDirName(id: string): boolean {
   return /^[A-Za-z0-9._-]+$/.test(id) && id !== "." && id !== "..";
 }
 
-function isAgentId(key: string): key is AgentId {
+export function isAgentId(key: string): key is AgentId {
   return Object.hasOwn(AGENT_CREDENTIAL_PATHS, key);
 }
 

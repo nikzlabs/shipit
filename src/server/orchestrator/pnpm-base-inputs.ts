@@ -96,6 +96,10 @@ export interface PnpmIneligible {
   detail: string;
 }
 
+function ineligible(code: PnpmIneligibleCode, detail: string): PnpmIneligible {
+  return { eligible: false, code, detail };
+}
+
 interface PnpmEligible {
   eligible: true;
   /** Registry packages to resolve, verify and stage, in lockfile order. */
@@ -177,6 +181,20 @@ function layoutViolation(key: string, value: unknown): boolean {
   return typeof value !== "string" || value.replace(/^\.\//, "").replace(/\/+$/, "") !== expected;
 }
 
+function settingViolation(source: string, key: string, value: unknown): PnpmIneligible | null {
+  if (HOOK_CONFIG_KEYS.includes(key)) {
+    return ineligible("hook-source", `${source} sets ${key}, which points pnpm at a hook to execute`);
+  }
+  if (layoutViolation(key, value)) {
+    return ineligible(
+      "escaping-layout",
+      `${source} sets ${key} to ${JSON.stringify(value)}, `
+        + "so the install output is not one self-contained node_modules",
+    );
+  }
+  return null;
+}
+
 export type GitShow = (commit: string, relPath: string) => Promise<string | null>;
 export type GitListTree = (commit: string) => Promise<string[]>;
 export type GitSizeOf = (commit: string, relPath: string) => Promise<number | null>;
@@ -245,40 +263,34 @@ export async function stagePnpmInputs(args: {
 
   const lockText = tree.includes(PNPM_LOCKFILE) ? await git.show(args.commit, PNPM_LOCKFILE) : null;
   if (lockText === null) {
-    return { eligible: false, code: "no-lockfile", detail: `${PNPM_LOCKFILE} is not committed` };
+    return ineligible("no-lockfile", `${PNPM_LOCKFILE} is not committed`);
   }
 
   const manifests = tree.filter((p) => p === "package.json" || p.endsWith("/package.json"));
   if (!manifests.includes("package.json")) {
-    return { eligible: false, code: "no-manifest", detail: "no root package.json is committed" };
+    return ineligible("no-manifest", "no root package.json is committed");
   }
   if (manifests.length > MAX_STAGED_MANIFESTS) {
-    return {
-      eligible: false,
-      code: "too-many-manifests",
-      detail: `${manifests.length} package.json files exceed the ${MAX_STAGED_MANIFESTS} staging cap`,
-    };
+    return ineligible(
+      "too-many-manifests",
+      `${manifests.length} package.json files exceed the ${MAX_STAGED_MANIFESTS} staging cap`,
+    );
   }
   // Root first, so the manifest list reads in the order the build consumes it.
   manifests.sort((a, b) => (a === "package.json" ? -1 : b === "package.json" ? 1 : a < b ? -1 : 1));
 
   if (lockText.length > MAX_INPUT_BYTES) {
-    return {
-      eligible: false,
-      code: "unreadable-input",
-      detail: `${PNPM_LOCKFILE} is ${lockText.length} bytes, past the ${MAX_INPUT_BYTES}-byte cap`,
-    };
+    return ineligible(
+      "unreadable-input",
+      `${PNPM_LOCKFILE} is ${lockText.length} bytes, past the ${MAX_INPUT_BYTES}-byte cap`,
+    );
   }
 
   let lock: ParsedPnpmLock;
   try {
     lock = parsePnpmLock(lockText);
   } catch (err) {
-    return {
-      eligible: false,
-      code: "unreadable-lockfile",
-      detail: err instanceof PnpmLockParseError ? err.message : String(err),
-    };
+    return ineligible("unreadable-lockfile", err instanceof PnpmLockParseError ? err.message : String(err));
   }
 
   // pnpm reads the workspace root's `.npmrc`, not a nested one, so a nested copy neither
@@ -296,11 +308,7 @@ export async function stagePnpmInputs(args: {
       const parsed: unknown = parseYaml(workspaceText);
       workspaceYaml = isRecord(parsed) ? parsed : {};
     } catch (err) {
-      return {
-        eligible: false,
-        code: "unreadable-input",
-        detail: `${PNPM_WORKSPACE_YAML} is not valid YAML: ${getErrorMessage(err)}`,
-      };
+      return ineligible("unreadable-input", `${PNPM_WORKSPACE_YAML} is not valid YAML: ${getErrorMessage(err)}`);
     }
   }
 
@@ -328,11 +336,7 @@ export async function stagePnpmInputs(args: {
     // git trees cannot carry `..`, but the staging root is a security boundary and this is
     // the one place a repo-controlled string becomes a filesystem path.
     if (dest !== path.normalize(dest) || !dest.startsWith(`${args.destDir}${path.sep}`)) {
-      return {
-        eligible: false,
-        code: "unsafe-input-path",
-        detail: `${relPath} does not stage inside the snapshot directory`,
-      };
+      return ineligible("unsafe-input-path", `${relPath} does not stage inside the snapshot directory`);
     }
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, text);
@@ -345,11 +349,7 @@ export async function stagePnpmInputs(args: {
     try {
       parsed = JSON.parse(rootManifest.text);
     } catch (err) {
-      return {
-        eligible: false,
-        code: "unreadable-input",
-        detail: `package.json is not valid JSON: ${getErrorMessage(err)}`,
-      };
+      return ineligible("unreadable-input", `package.json is not valid JSON: ${getErrorMessage(err)}`);
     }
     declaredPnpm = declaredPnpmFromManifest(parsed);
   }
@@ -410,13 +410,12 @@ async function resolvePatches(args: {
     const size = await args.sizeOf(relPath);
     total += size ?? MAX_PATCH_BYTES + 1;
     if (total > MAX_PATCH_BYTES) {
-      return {
-        eligible: false,
-        code: "patched-dependency",
-        detail: size === null
-        ? `the patch for ${key} (${relPath}) could not be sized, so it cannot be read within the cap`
-        : `the patches through ${key} exceed the ${MAX_PATCH_BYTES}-byte cap on patch input`,
-      };
+      return ineligible(
+        "patched-dependency",
+        size === null
+          ? `the patch for ${key} (${relPath}) could not be sized, so it cannot be read within the cap`
+          : `the patches through ${key} exceed the ${MAX_PATCH_BYTES}-byte cap on patch input`,
+      );
     }
     const text = await args.read(relPath);
     if (text === null) {
@@ -469,11 +468,10 @@ export function decidePnpmBaseEligibility(
 ): PnpmBaseEligibility {
   const major = staged.lock.lockfileVersion.split(".")[0];
   if (!SUPPORTED_LOCKFILE_MAJORS.has(major)) {
-    return {
-      eligible: false,
-      code: "unsupported-lockfile-version",
-      detail: `lockfileVersion ${staged.lock.lockfileVersion} is not one this builder parses`,
-    };
+    return ineligible(
+      "unsupported-lockfile-version",
+      `lockfileVersion ${staged.lock.lockfileVersion} is not one this builder parses`,
+    );
   }
 
   // A repo allowing a pnpm older than the builder's store version would not fail on the base — it
@@ -482,12 +480,11 @@ export function decidePnpmBaseEligibility(
   // worse than building none, so the decision is taken here, before any fetch.
   const declared = staged.declaredPnpm;
   if (declared !== null && declared.major < MIN_VERIFIED_BASE_PNPM_MAJOR) {
-    return {
-      eligible: false,
-      code: "incompatible-package-manager",
-      detail: `package.json declares ${declared.declaration}, which allows a pnpm whose store version differs from `
+    return ineligible(
+      "incompatible-package-manager",
+      `package.json declares ${declared.declaration}, which allows a pnpm whose store version differs from `
         + `the builder's, so a session could recreate the base tree instead of reading it`,
-    };
+    );
   }
 
   // A committed `.pnpmfile.cjs`/`.mjs` costs the repo nothing: neither is ever staged, so
@@ -499,12 +496,11 @@ export function decidePnpmBaseEligibility(
   // `configDependencies` are refused: nothing here verifies or stages their plugin packages, so the
   // builder would have to fetch them unverified.
   if (staged.workspaceYaml && "configDependencies" in staged.workspaceYaml) {
-    return {
-      eligible: false,
-      code: "config-dependencies",
-      detail: `${PNPM_WORKSPACE_YAML} declares configDependencies, whose plugin packages this `
+    return ineligible(
+      "config-dependencies",
+      `${PNPM_WORKSPACE_YAML} declares configDependencies, whose plugin packages this `
         + "builder does not resolve, verify or stage the way it does every other package",
-    };
+    );
   }
 
   // A patched package stays verifiable: its tarball is checked against three digests, and its patch
@@ -516,87 +512,55 @@ export function decidePnpmBaseEligibility(
   // the repo only the base it could not have used.
   for (const patch of staged.patches) {
     if (patch.lockHash === null) {
-      return {
-        eligible: false,
-        code: "patched-dependency",
-        detail: `${PNPM_WORKSPACE_YAML} patches ${patch.key}, which ${PNPM_LOCKFILE} pins no patch for`,
-      };
+      return ineligible(
+        "patched-dependency",
+        `${PNPM_WORKSPACE_YAML} patches ${patch.key}, which ${PNPM_LOCKFILE} pins no patch for`,
+      );
     }
     if (patch.relPath === null) {
-      return {
-        eligible: false,
-        code: "patched-dependency",
-        detail: `${PNPM_LOCKFILE} pins a patch for ${patch.key} that ${PNPM_WORKSPACE_YAML} names no file for`,
-      };
+      return ineligible(
+        "patched-dependency",
+        `${PNPM_LOCKFILE} pins a patch for ${patch.key} that ${PNPM_WORKSPACE_YAML} names no file for`,
+      );
     }
     if (patch.sha256 === null) {
-      return {
-        eligible: false,
-        code: "patched-dependency",
-        detail: `the patch for ${patch.key} (${patch.relPath}) is not committed at this commit`,
-      };
+      return ineligible(
+        "patched-dependency",
+        `the patch for ${patch.key} (${patch.relPath}) is not committed at this commit`,
+      );
     }
     if (patch.sha256 !== patch.lockHash) {
-      return {
-        eligible: false,
-        code: "patched-dependency",
-        detail: `the committed patch for ${patch.key} (${patch.relPath}) hashes to ${patch.sha256}, `
+      return ineligible(
+        "patched-dependency",
+        `the committed patch for ${patch.key} (${patch.relPath}) hashes to ${patch.sha256}, `
           + `not the ${patch.lockHash} ${PNPM_LOCKFILE} pins`,
-      };
+      );
     }
   }
 
   for (const [key, value] of Object.entries(staged.workspaceYaml ?? {})) {
-    if (HOOK_CONFIG_KEYS.includes(key)) {
-      return {
-        eligible: false,
-        code: "hook-source",
-        detail: `${PNPM_WORKSPACE_YAML} sets ${key}, which points pnpm at a hook to execute`,
-      };
-    }
-    if (layoutViolation(key, value)) {
-      return {
-        eligible: false,
-        code: "escaping-layout",
-        detail: `${PNPM_WORKSPACE_YAML} sets ${key} to ${JSON.stringify(value)}, `
-          + "so the install output is not one self-contained node_modules",
-      };
-    }
+    const bad = settingViolation(PNPM_WORKSPACE_YAML, key, value);
+    if (bad) return bad;
   }
 
   for (const { relPath, text } of staged.npmrc) {
     for (const { key, value } of parseNpmrc(text)) {
-      if (HOOK_CONFIG_KEYS.includes(key)) {
-        return {
-          eligible: false,
-          code: "hook-source",
-          detail: `${relPath} sets ${key}, which points pnpm at a hook to execute`,
-        };
-      }
-      if (layoutViolation(key, value)) {
-        return {
-          eligible: false,
-          code: "escaping-layout",
-          detail: `${relPath} sets ${key} to ${JSON.stringify(value)}, `
-            + "so the install output is not one self-contained node_modules",
-        };
-      }
+      const bad = settingViolation(relPath, key, value);
+      if (bad) return bad;
       if (key === "registry" && !sameRegistry(value, opts.registryUrl)) {
-        return {
-          eligible: false,
-          code: "unauthorized-registry",
-          detail: `${relPath} points the default registry at ${value}, which the orchestrator did not authorize`,
-        };
+        return ineligible(
+          "unauthorized-registry",
+          `${relPath} points the default registry at ${value}, which the orchestrator did not authorize`,
+        );
       }
       const scoped = /^(@[^:]+):registry$/.exec(key);
       if (scoped) {
         const authorized = opts.authorizedScopeRegistries?.[scoped[1]];
         if (authorized === undefined || !sameRegistry(authorized, value)) {
-          return {
-            eligible: false,
-            code: "unauthorized-registry",
-            detail: `${relPath} maps ${scoped[1]} to ${value}, which the orchestrator did not authorize`,
-          };
+          return ineligible(
+            "unauthorized-registry",
+            `${relPath} maps ${scoped[1]} to ${value}, which the orchestrator did not authorize`,
+          );
         }
       }
     }
@@ -607,23 +571,21 @@ export function decidePnpmBaseEligibility(
   // be visible. This setting hides exactly them, and the lockfile's own `settings:` block is what
   // decides: a config disagreeing with it cannot reach a successful frozen install either way.
   if (staged.lock.settings[EXCLUDE_LINKS_SETTING] === true) {
-    return {
-      eligible: false,
-      code: "excluded-links",
-      detail: `${PNPM_LOCKFILE} was written with ${EXCLUDE_LINKS_SETTING}, so it records none of `
+    return ineligible(
+      "excluded-links",
+      `${PNPM_LOCKFILE} was written with ${EXCLUDE_LINKS_SETTING}, so it records none of `
         + "the local links the build would put in the base",
-    };
+    );
   }
 
   // An importer outside the project is reached by a `pnpm-workspace.yaml` naming `../elsewhere/*`
   // — measured 2026-09-21: pnpm accepts it, and links the member from outside the checkout.
   for (const dir of staged.lock.importerDirs) {
     if (localTargetEscapes(".", dir)) {
-      return {
-        eligible: false,
-        code: "escaping-local-target",
-        detail: `${PNPM_LOCKFILE} names the workspace project ${dir}, which is outside the repository`,
-      };
+      return ineligible(
+        "escaping-local-target",
+        `${PNPM_LOCKFILE} names the workspace project ${dir}, which is outside the repository`,
+      );
     }
   }
 
@@ -636,23 +598,21 @@ export function decidePnpmBaseEligibility(
     const link = LINK_RESOLUTION.exec(resolved);
     if (link && !NON_LINK_SPECIFIER.test(specifier)) {
       if (localTargetEscapes(importer, link[1])) {
-        return {
-          eligible: false,
-          code: "escaping-local-target",
-          detail: `${importer === "." ? "the root manifest" : importer} links ${name} to `
+        return ineligible(
+          "escaping-local-target",
+          `${importer === "." ? "the root manifest" : importer} links ${name} to `
             + `${link[1]}, which is outside the repository`,
-        };
+        );
       }
       continue;
     }
     const local = [specifier, resolved].find((v) => LOCAL_SPECIFIER.test(v));
     if (local !== undefined) {
-      return {
-        eligible: false,
-        code: "local-specifier",
-        detail: `${importer === "." ? "the root manifest" : importer} depends on ${name} as `
+      return ineligible(
+        "local-specifier",
+        `${importer === "." ? "the root manifest" : importer} depends on ${name} as `
           + `${local}, whose content is not a published tarball`,
-      };
+      );
     }
   }
   // A REGISTRY package can carry a link edge, which is why this loop is not a blanket refusal:
@@ -666,31 +626,28 @@ export function decidePnpmBaseEligibility(
     const link = LINK_RESOLUTION.exec(resolved);
     if (link) {
       if (localTargetEscapes(".", link[1])) {
-        return {
-          eligible: false,
-          code: "escaping-local-target",
-          detail: `${from} links ${name} to ${link[1]}, which is outside the repository`,
-        };
+        return ineligible(
+          "escaping-local-target",
+          `${from} links ${name} to ${link[1]}, which is outside the repository`,
+        );
       }
       continue;
     }
     if (LOCAL_SPECIFIER.test(resolved)) {
-      return {
-        eligible: false,
-        code: "local-specifier",
-        detail: `${from} depends on ${name} as ${resolved}, whose content is not a published tarball`,
-      };
+      return ineligible(
+        "local-specifier",
+        `${from} depends on ${name} as ${resolved}, whose content is not a published tarball`,
+      );
     }
   }
 
   const packages: PnpmEligible["packages"] = [];
   for (const entry of staged.lock.packages) {
     if (entry.kind !== "registry" || entry.integrity === null) {
-      return {
-        eligible: false,
-        code: "unverifiable-entry",
-        detail: `${entry.key} resolves as ${entry.kind}, which carries no registry digest to verify against`,
-      };
+      return ineligible(
+        "unverifiable-entry",
+        `${entry.key} resolves as ${entry.kind}, which carries no registry digest to verify against`,
+      );
     }
     packages.push({
       key: entry.key,
@@ -703,11 +660,7 @@ export function decidePnpmBaseEligibility(
   if (packages.length === 0) {
     // A tree with nothing in it is not worth a base, and reporting it as a failed build
     // would name the wrong cause.
-    return {
-      eligible: false,
-      code: "no-dependencies",
-      detail: `${PNPM_LOCKFILE} pins no packages, so there is nothing to share`,
-    };
+    return ineligible("no-dependencies", `${PNPM_LOCKFILE} pins no packages, so there is nothing to share`);
   }
 
   return { eligible: true, packages };

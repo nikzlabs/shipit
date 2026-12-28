@@ -1,5 +1,6 @@
 import type Docker from "dockerode";
 import { registerUntrustedContainerNetwork } from "./api-container-guard.js";
+import { statusCodeOf } from "./compose-service-egress.js";
 
 // Register every subnet before containers join: unknown source IPs are trusted by the API guard.
 export async function ensureUntrustedPluginNetwork(
@@ -14,7 +15,7 @@ export async function ensureUntrustedPluginNetwork(
       // The guard cannot match IPv6 CIDRs.
       await docker.createNetwork({ Name: name, Driver: "bridge", EnableIPv6: false });
     } catch (err) {
-      if (errStatus(err) !== 409) throw err;
+      if (statusCodeOf(err) !== 409) throw err;
     }
     info = await docker.getNetwork(name).inspect();
   }
@@ -62,12 +63,6 @@ export async function registerExistingPluginNetworks(
   }
 }
 
-function errStatus(err: unknown): number {
-  return err && typeof err === "object" && "statusCode" in err
-    ? (err as { statusCode: number }).statusCode
-    : 0;
-}
-
 const CANCELLATION_POLL_MS = 2_000;
 const REAP_GRACE_MS = 10_000;
 const TICK = "tick" as const;
@@ -103,4 +98,36 @@ function sleep(ms: number): Promise<void> {
 async function tickAfter(ms: number): Promise<typeof TICK> {
   await sleep(ms);
   return TICK;
+}
+
+/** The end of a container's output, or "" when it cannot be read. */
+export async function containerLogTail(container: Docker.Container, lines: number, maxChars: number): Promise<string> {
+  try {
+    const raw = await container.logs({ stdout: true, stderr: true, tail: lines });
+    return clipToTail(demultiplex(raw).trim(), maxChars);
+  } catch {
+    return "";
+  }
+}
+
+export function clipToTail(text: string, maxChars: number): string {
+  return text.length > maxChars ? `…${text.slice(-maxChars)}` : text;
+}
+
+// Non-TTY Docker logs use 8-byte stream headers. Pass unframed buffers through.
+function demultiplex(raw: Buffer): string {
+  const parts: Buffer[] = [];
+  let offset = 0;
+  while (offset + 8 <= raw.length) {
+    const stream = raw[offset];
+    if (stream > 2 || raw[offset + 1] !== 0 || raw[offset + 2] !== 0 || raw[offset + 3] !== 0) {
+      return raw.toString("utf-8");
+    }
+    const size = raw.readUInt32BE(offset + 4);
+    if (offset + 8 + size > raw.length) return raw.toString("utf-8");
+    parts.push(raw.subarray(offset + 8, offset + 8 + size));
+    offset += 8 + size;
+  }
+  if (offset !== raw.length) return raw.toString("utf-8");
+  return Buffer.concat(parts).toString("utf-8");
 }

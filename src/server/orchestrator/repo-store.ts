@@ -22,6 +22,13 @@ interface RepoRow {
   color_index: number | null;
 }
 
+type GrantColumn = "trusted" | "allow_agent_merge" | "allow_docker_socket";
+
+function sameCanonicalRepo(url: string): (rowUrl: string) => boolean {
+  const key = canonicalRepoKey(url);
+  return (rowUrl) => canonicalRepoKey(rowUrl) === key;
+}
+
 export class RepoStore {
   private db;
 
@@ -176,72 +183,51 @@ export class RepoStore {
     return row ? this.fromRow(row) : undefined;
   }
 
+  private anyRowGrants(column: GrantColumn, matches: (rowUrl: string) => boolean): boolean {
+    const rows = this.db.prepare(`SELECT url FROM repos WHERE ${column} = 1`).all() as Pick<RepoRow, "url">[];
+    return rows.some((r) => matches(r.url));
+  }
+
+  /** Returns how many rows matched. */
+  private setGrant(column: GrantColumn, granted: boolean, matches: (rowUrl: string) => boolean): number {
+    const rows = this.db.prepare("SELECT url FROM repos").all() as Pick<RepoRow, "url">[];
+    const matching = rows.filter((r) => matches(r.url));
+    const update = this.db.prepare(`UPDATE repos SET ${column} = ? WHERE url = ?`);
+    this.db.transaction(() => {
+      for (const r of matching) update.run(granted ? 1 : 0, r.url);
+    })();
+    return matching.length;
+  }
+
   isTrusted(url: string): boolean {
-    const key = canonicalRepoKey(url);
-    const rows = this.db.prepare("SELECT url, trusted FROM repos").all() as Pick<RepoRow, "url" | "trusted">[];
-    return rows.some((r) => r.trusted === 1 && canonicalRepoKey(r.url) === key);
+    return this.anyRowGrants("trusted", sameCanonicalRepo(url));
   }
 
   setTrusted(url: string, trusted: boolean): void {
-    const key = canonicalRepoKey(url);
-    const val = trusted ? 1 : 0;
-    const rows = this.db.prepare("SELECT url FROM repos").all() as Pick<RepoRow, "url">[];
-    const update = this.db.prepare("UPDATE repos SET trusted = ? WHERE url = ?");
-    const tx = this.db.transaction(() => {
-      for (const r of rows) {
-        if (canonicalRepoKey(r.url) === key) update.run(val, r.url);
-      }
-    });
-    tx();
+    this.setGrant("trusted", trusted, sameCanonicalRepo(url));
   }
 
   // repoId unifies SSH/HTTPS spellings that canonicalRepoKey keeps separate.
   allowsAgentMerge(url: string): boolean {
     const id = repoId(url);
     if (!id) return false;
-    const rows = this.db
-      .prepare("SELECT url, allow_agent_merge FROM repos")
-      .all() as Pick<RepoRow, "url" | "allow_agent_merge">[];
-    return rows.some((r) => r.allow_agent_merge === 1 && repoId(r.url) === id);
+    return this.anyRowGrants("allow_agent_merge", (rowUrl) => repoId(rowUrl) === id);
   }
 
   setAllowAgentMerge(url: string, allow: boolean): "ok" | "no-identity" | "not-found" {
     const id = repoId(url);
     if (!id) return "no-identity";
-    const val = allow ? 1 : 0;
-    const rows = this.db.prepare("SELECT url FROM repos").all() as Pick<RepoRow, "url">[];
-    const matches = rows.filter((r) => repoId(r.url) === id);
-    if (matches.length === 0) return "not-found";
-    const update = this.db.prepare("UPDATE repos SET allow_agent_merge = ? WHERE url = ?");
-    const tx = this.db.transaction(() => {
-      for (const r of matches) update.run(val, r.url);
-    });
-    tx();
-    return "ok";
+    return this.setGrant("allow_agent_merge", allow, (rowUrl) => repoId(rowUrl) === id) > 0 ? "ok" : "not-found";
   }
 
   // Keyed like trust rather than like agent merging: the socket is not a GitHub
   // capability, so a remote with no GitHub identity must still be able to hold it.
   allowsDockerSocket(url: string): boolean {
-    const key = canonicalRepoKey(url);
-    const rows = this.db
-      .prepare("SELECT url, allow_docker_socket FROM repos")
-      .all() as Pick<RepoRow, "url" | "allow_docker_socket">[];
-    return rows.some((r) => r.allow_docker_socket === 1 && canonicalRepoKey(r.url) === key);
+    return this.anyRowGrants("allow_docker_socket", sameCanonicalRepo(url));
   }
 
   setAllowDockerSocket(url: string, allow: boolean): "ok" | "not-found" {
-    const key = canonicalRepoKey(url);
-    const val = allow ? 1 : 0;
-    const rows = this.db.prepare("SELECT url FROM repos").all() as Pick<RepoRow, "url">[];
-    const matches = rows.filter((r) => canonicalRepoKey(r.url) === key);
-    if (matches.length === 0) return "not-found";
-    const update = this.db.prepare("UPDATE repos SET allow_docker_socket = ? WHERE url = ?");
-    const tx = this.db.transaction(() => {
-      for (const r of matches) update.run(val, r.url);
-    });
-    tx();
-    return "ok";
+    return this.setGrant("allow_docker_socket", allow, sameCanonicalRepo(url)) > 0 ? "ok" : "not-found";
   }
 
   // This row only: canonicalRepoKey can join two repositories of a case-sensitive

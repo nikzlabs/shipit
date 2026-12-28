@@ -29,46 +29,40 @@ export class PrSessionTracker {
     this.lastAutoPushAt.delete(sessionId);
   }
 
+  /** Undefined for a session that is not tracked, or whose repository key has no owner. */
+  repoOf(sessionId: string): { repoKey: string; owner: string; repo: string } | undefined {
+    const repoKey = this.sessionRepos.get(sessionId);
+    const slash = repoKey?.indexOf("/") ?? -1;
+    if (!repoKey || slash <= 0) return undefined;
+    return { repoKey, owner: repoKey.slice(0, slash), repo: repoKey.slice(slash + 1) };
+  }
+
+  private isUnmergedIn(repoKey: string, sessionId: string): boolean {
+    return this.sessionRepos.get(sessionId) === repoKey && !this.mergedSessions.has(sessionId);
+  }
+
+  private unmergedSessions(repoKey: string): string[] {
+    return [...this.sessionRepos.keys()].filter((id) => this.isUnmergedIn(repoKey, id));
+  }
+
+  private knownPrNumbers(sessionIds: string[]): number[] {
+    return sessionIds.flatMap((id) => this.lastKnown.get(id)?.prNumber ?? []);
+  }
+
   repoHasTrackedSessions(repoKey: string): boolean {
-    for (const [sid, key] of this.sessionRepos) {
-      if (key !== repoKey) continue;
-      if (!this.mergedSessions.has(sid)) return true;
-    }
-    return false;
+    return this.unmergedSessions(repoKey).length > 0;
   }
 
   computeBulkFirst(repoKey: string): number {
-    let trackedCount = 0;
-    for (const [sessionId, key] of this.sessionRepos) {
-      if (key !== repoKey) continue;
-      if (this.mergedSessions.has(sessionId)) continue;
-      trackedCount++;
-    }
-    return Math.min(BULK_QUERY_MAX, Math.max(trackedCount, BULK_QUERY_DISCOVERY_FLOOR));
+    return Math.min(BULK_QUERY_MAX, Math.max(this.unmergedSessions(repoKey).length, BULK_QUERY_DISCOVERY_FLOOR));
   }
 
   collectFocusedPrNumbers(repoKey: string): number[] {
-    const numbers: number[] = [];
-    for (const sessionId of this.prTabActiveSessions) {
-      if (this.sessionRepos.get(sessionId) !== repoKey) continue;
-      if (this.mergedSessions.has(sessionId)) continue;
-      const prNumber = this.lastKnown.get(sessionId)?.prNumber;
-      if (typeof prNumber !== "number") continue;
-      numbers.push(prNumber);
-    }
-    return numbers;
+    return this.knownPrNumbers([...this.prTabActiveSessions].filter((id) => this.isUnmergedIn(repoKey, id)));
   }
 
   // Query known PRs by number so a busy repository cannot push them outside the bulk window.
   collectCoveragePrNumbers(repoKey: string): number[] {
-    const numbers: number[] = [];
-    for (const [sessionId, key] of this.sessionRepos) {
-      if (key !== repoKey) continue;
-      if (this.mergedSessions.has(sessionId)) continue;
-      const prNumber = this.lastKnown.get(sessionId)?.prNumber;
-      if (typeof prNumber !== "number") continue;
-      numbers.push(prNumber);
-    }
-    return numbers;
+    return this.knownPrNumbers(this.unmergedSessions(repoKey));
   }
 }

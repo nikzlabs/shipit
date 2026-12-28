@@ -304,7 +304,6 @@ async function activateOnce(repo: DeclaredPluginRepo, deps: ActivateDeps): Promi
     const { exports: exportsList, warnings: manifestWarnings, parseError } = readManifest(stagingDir);
     const missing = missingSelectors(deps.selectedExports, exportsList.map((e) => e.name));
     if (missing.length > 0) {
-      await fsp.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
       return {
         status: "failed",
         reason: parseError ?? selectorError(missing),
@@ -355,7 +354,6 @@ async function activateOnce(repo: DeclaredPluginRepo, deps: ActivateDeps): Promi
     try {
       if (deps.runInstall) {
         if (deps.isCancelled?.()) {
-          await fsp.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
           return { status: "failed", reason: "the session went away before activation completed", ...withPrevious };
         }
         const outcome = await deps.runInstall({
@@ -369,7 +367,6 @@ async function activateOnce(repo: DeclaredPluginRepo, deps: ActivateDeps): Promi
           ...(deps.force ? { force: true } : {}),
         });
         if (!outcome.ok) {
-          await fsp.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
           return {
             status: "failed",
             reason: outcome.reason ?? "plugin install failed",
@@ -440,7 +437,6 @@ async function activateOnce(repo: DeclaredPluginRepo, deps: ActivateDeps): Promi
         return null;
       });
       if (refusal !== null) {
-        await fsp.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
         return { status: "failed", reason: refusal, ...withPrevious, ...warningField };
       }
     } finally {
@@ -452,8 +448,10 @@ async function activateOnce(repo: DeclaredPluginRepo, deps: ActivateDeps): Promi
     // notInstalled is already a durable manifest warning; returning it again duplicates it.
     return { status: "activated", generation: record, ...warningField };
   } catch (err) {
-    await fsp.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
     return { status: "failed", reason: getErrorMessage(err), ...withPrevious, ...warningField };
+  } finally {
+    // Already renamed away after a publish.
+    await fsp.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 

@@ -259,17 +259,14 @@ export class PrStatusPoller {
     sessionId: string,
     opts: { waitForMissingVerify?: boolean } = {},
   ): Promise<void> {
-    const repoKey = this.tracker.sessionRepos.get(sessionId);
-    const slash = repoKey?.indexOf("/") ?? -1;
-    if (!repoKey || slash <= 0) return;
+    const tracked = this.tracker.repoOf(sessionId);
+    if (!tracked) return;
 
     this.gate.clearDetachGrace();
     this.supervisor.ensure();
     this.tracker.verifiedAbsent.delete(sessionId);
 
-    const owner = repoKey.slice(0, slash);
-    const repo = repoKey.slice(slash + 1);
-    await this.pollRepo(repoKey, owner, repo, {
+    await this.pollRepo(tracked.repoKey, tracked.owner, tracked.repo, {
       force: true,
       waitForMissingVerify: opts.waitForMissingVerify ?? false,
     });
@@ -308,9 +305,8 @@ export class PrStatusPoller {
     sessionId: string,
     opts: { armAbsentDebounce?: boolean } = {},
   ): Promise<void> {
-    const repoKey = this.tracker.sessionRepos.get(sessionId);
-    const slash = repoKey?.indexOf("/") ?? -1;
-    if (!repoKey || slash <= 0) return;
+    const tracked = this.tracker.repoOf(sessionId);
+    if (!tracked) return;
 
     const session = this.sessionManager.get(sessionId);
     if (!session?.branch) return;
@@ -319,9 +315,7 @@ export class PrStatusPoller {
     this.supervisor.ensure();
     this.tracker.verifiedAbsent.delete(sessionId);
 
-    const owner = repoKey.slice(0, slash);
-    const repo = repoKey.slice(slash + 1);
-    const outcome = await this.verifyMissingPr(sessionId, owner, repo, session.branch);
+    const outcome = await this.verifyMissingPr(sessionId, tracked.owner, tracked.repo, session.branch);
     if (outcome !== "suppressed" && (opts.armAbsentDebounce ?? true)) {
       this.tracker.verifiedAbsent.add(sessionId);
     }
@@ -401,11 +395,9 @@ export class PrStatusPoller {
     if (active === was) return;
 
     if (active) {
-      const repoKey = this.tracker.sessionRepos.get(sessionId);
-      const slash = repoKey?.indexOf("/") ?? -1;
-      if (repoKey && slash > 0) {
-        const owner = repoKey.slice(0, slash);
-        const repo = repoKey.slice(slash + 1);
+      const tracked = this.tracker.repoOf(sessionId);
+      if (tracked) {
+        const { repoKey, owner, repo } = tracked;
         this.gate.clearDetachGrace();
         this.supervisor.ensure();
         this.pollRepo(repoKey, owner, repo, { force: true }).catch((err: unknown) => {

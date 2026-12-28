@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type {
   PrStatusSummary,
   PrReviewDecision,
@@ -558,8 +559,8 @@ export function prStatusEqual(a: PrStatusSummary, b: PrStatusSummary): boolean {
     a.autoMergeEnabled === b.autoMergeEnabled &&
     a.insertions === b.insertions &&
     a.deletions === b.deletions &&
-    filesEqual(a.files, b.files) &&
-    deploymentsEqual(a.deployments, b.deployments) &&
+    isDeepStrictEqual(a.files, b.files) &&
+    isDeepStrictEqual(a.deployments, b.deployments) &&
     conversationEqual(a, b)
   );
 }
@@ -569,18 +570,6 @@ function failedChecksEqual(
   b: PrStatusSummary["checks"]["failedChecks"] = [],
 ): boolean {
   return a.length === b.length && a.every((c, i) => c.name === b[i].name && c.summary === b[i].summary);
-}
-
-function filesEqual(a?: PrStatusSummary["files"], b?: PrStatusSummary["files"]): boolean {
-  if (a === undefined && b === undefined) return true;
-  if (a === undefined || b === undefined) return false;
-  if (a.length !== b.length) return false;
-  return a.every((f, i) =>
-    f.path === b[i].path &&
-    f.status === b[i].status &&
-    f.insertions === b[i].insertions &&
-    f.deletions === b[i].deletions,
-  );
 }
 
 function conversationEqual(a: PrStatusSummary, b: PrStatusSummary): boolean {
@@ -611,19 +600,4 @@ function reviewThreadsEqual(a?: PrReviewThread[], b?: PrReviewThread[]): boolean
       t.comments.every((c, j) => c.id === o.comments[j].id && c.body === o.comments[j].body)
     );
   });
-}
-
-export function deploymentsEqual(
-  a: GitHubDeploymentStatus[] | undefined,
-  b: GitHubDeploymentStatus[] | undefined,
-): boolean {
-  if (!a && !b) return true;
-  if (a?.length !== b?.length) return false;
-  return a!.every((d, i) =>
-    d.state === b![i].state &&
-    d.environment === b![i].environment &&
-    d.environmentUrl === b![i].environmentUrl &&
-    d.creator === b![i].creator &&
-    d.createdAt === b![i].createdAt,
-  );
 }

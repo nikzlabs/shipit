@@ -30,7 +30,7 @@ import {
   identityForSession,
   shareTreeOnce,
 } from "./session-worker-uid.js";
-import { ensureUntrustedPluginNetwork, waitForContainerExit } from "./plugin-container.js";
+import { clipToTail, containerLogTail, ensureUntrustedPluginNetwork, waitForContainerExit } from "./plugin-container.js";
 import {
   preparePluginNetns,
   unreachableDeclaredHosts,
@@ -44,6 +44,8 @@ import { stackLabel, stackLabelFilters } from "./stack-label.js";
 import { pluginContainerEnv, PLUGIN_TOOLCHAIN_DIRS } from "./plugin-container-env.js";
 import { DEP_CACHE_CONTAINER_PATH } from "../shared/fs-constants.js";
 import { sharedNpmContentDir, sharedNpmIndexDir } from "../shared/npm-cache.js";
+import { getErrorMessage } from "../shared/utils.js";
+import { sleep } from "./disk-utils.js";
 import { readInstallRecord, writeInstallRecord, type PluginInstallOutcome } from "./plugin-install-record.js";
 
 export const PLUGIN_INSTALL_DIR = CONTAINER_PLUGIN_DIR;
@@ -152,7 +154,7 @@ export function createPluginInstallRunner(
     try {
       return await runInstallOnce(deps, job, commands, record);
     } catch (err) {
-      record("failed", `the install did not complete: ${message(err)}`);
+      record("failed", `the install did not complete: ${getErrorMessage(err)}`);
       throw err;
     }
   };
@@ -230,7 +232,7 @@ async function runInstallOnce(
       await handPluginCheckoutToWorker(job.stagingDir);
       await createPluginOverlay(deps.docker, spec, stackLabel(deps.stackName));
     } catch (err) {
-      const reason = `could not prepare the plugin's writable layer: ${message(err)}`;
+      const reason = `could not prepare the plugin's writable layer: ${getErrorMessage(err)}`;
       record("failed", reason);
       return { ok: false, reason };
     }
@@ -268,12 +270,12 @@ async function runInstallOnce(
         }
       }
     } catch (err) {
-      outcome = { ok: false, reason: `install could not run: ${message(err)}` };
+      outcome = { ok: false, reason: `install could not run: ${getErrorMessage(err)}` };
     } finally {
       await netns?.release();
     }
 
-    const installOutput = clip(outputs.join("\n\n"));
+    const installOutput = clipToTail(outputs.join("\n\n"), REASON_MAX_CHARS);
 
     // Runtime uses a different lowerdir over this upperdir; the install mount must go first.
     const released = await removePluginOverlay(deps.docker, spec.volumeName);
@@ -438,7 +440,7 @@ async function runInstallContainer(
     await container.start();
     const code = await waitForContainerExit(container, timeoutMs, job.isCancelled);
     // Capture all outcomes before removing the stopped container.
-    const output = await logTail(container);
+    const output = await containerLogTail(container, LOG_TAIL_LINES, REASON_MAX_CHARS);
     if (code === "timeout") {
       return { failure: `did not finish within ${Math.round(timeoutMs / 1000)}s`, output };
     }
@@ -452,7 +454,7 @@ async function runInstallContainer(
       console.warn(
         `[plugins] ${job.repoName}: could not remove the install container ${container.id} — `
         + "it is stranded until the next orchestrator restart:",
-        message(err),
+        getErrorMessage(err),
       );
     });
   }
@@ -481,7 +483,7 @@ function resolveDepCacheMounts(
   } catch (err) {
     console.warn(
       `[plugins] ${job.repoName}: no shared download cache for this install:`,
-      err instanceof Error ? err.message : String(err),
+      getErrorMessage(err),
     );
     return null;
   }
@@ -500,19 +502,6 @@ function resetPluginNpmCache(deps: PluginInstallDeps, job: PluginInstallJob): vo
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   chownToSessionWorker(dir);
-}
-
-async function logTail(container: Docker.Container): Promise<string> {
-  try {
-    const raw = await container.logs({ stdout: true, stderr: true, tail: LOG_TAIL_LINES });
-    return clip(demultiplex(raw).trim());
-  } catch {
-    return "";
-  }
-}
-
-function clip(text: string): string {
-  return text.length > REASON_MAX_CHARS ? `…${text.slice(-REASON_MAX_CHARS)}` : text;
 }
 
 // Boot only: these workloads belong to the previous process — of THIS stack; another
@@ -544,7 +533,7 @@ export async function reapOrphanPluginInstalls(
       await pace();
     }
   } catch (err) {
-    console.warn(`[plugins] could not list ${label} containers:`, message(err));
+    console.warn(`[plugins] could not list ${label} containers:`, getErrorMessage(err));
     }
   }
 
@@ -557,35 +546,9 @@ export async function reapOrphanPluginInstalls(
       await pace();
     }
   } catch (err) {
-    console.warn("[plugins] could not list generation volumes:", message(err));
+    console.warn("[plugins] could not list generation volumes:", getErrorMessage(err));
   }
 
   if (removed > 0) console.log(`[plugins] removed ${removed} orphan install artifact(s)`);
   return removed;
-}
-
-// Non-TTY Docker logs use 8-byte stream headers. Pass unframed buffers through.
-function demultiplex(raw: Buffer): string {
-  const parts: Buffer[] = [];
-  let offset = 0;
-  while (offset + 8 <= raw.length) {
-    const stream = raw[offset];
-    if (stream > 2 || raw[offset + 1] !== 0 || raw[offset + 2] !== 0 || raw[offset + 3] !== 0) {
-      return raw.toString("utf-8");
-    }
-    const size = raw.readUInt32BE(offset + 4);
-    if (offset + 8 + size > raw.length) return raw.toString("utf-8");
-    parts.push(raw.subarray(offset + 8, offset + 8 + size));
-    offset += 8 + size;
-  }
-  if (offset !== raw.length) return raw.toString("utf-8");
-  return Buffer.concat(parts).toString("utf-8");
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }

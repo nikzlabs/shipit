@@ -4,7 +4,8 @@ import path from "node:path";
 import type Docker from "dockerode";
 import { parse as parseYaml } from "yaml";
 
-import { waitForContainerExit } from "./plugin-container.js";
+import { getErrorMessage } from "../shared/utils.js";
+import { containerLogTail, waitForContainerExit } from "./plugin-container.js";
 import { sessionPathMount, type MountSpec } from "./plugin-cli-run.js";
 import { stackLabel, stackLabelFilters } from "./stack-label.js";
 import { publishBase, type PublishOutcome, type OverlayScope } from "./overlay-base.js";
@@ -468,7 +469,7 @@ export function readPendingBuilds(
   try {
     parsed = parseYaml(fs.readFileSync(file, "utf-8"));
   } catch (err) {
-    return { kind: "unreadable", detail: message(err) };
+    return { kind: "unreadable", detail: getErrorMessage(err) };
   }
   const pending =
     typeof parsed === "object" && parsed !== null
@@ -526,7 +527,7 @@ export async function reapOrphanPnpmBaseBuilds(
       }
     }
   } catch (err) {
-    console.warn("[pnpm-base] could not list builder containers:", message(err));
+    console.warn("[pnpm-base] could not list builder containers:", getErrorMessage(err));
   }
 
   // Remove the work dirs after the containers, which still hold their mounts. Every run nests under
@@ -539,7 +540,7 @@ export async function reapOrphanPnpmBaseBuilds(
     }
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-      console.warn("[pnpm-base] could not clear stranded builder work dirs:", message(err));
+      console.warn("[pnpm-base] could not clear stranded builder work dirs:", getErrorMessage(err));
     }
   }
   if (removed > 0) console.log(`[pnpm-base] removed ${removed} orphan builder container(s)`);
@@ -560,7 +561,7 @@ async function runBuilderContainer(
       sessionPathMount(deps, dirs.homeDir, BUILD_HOME_DIR, false),
     ];
   } catch (err) {
-    return { failure: `the builder's inputs could not be mounted: ${message(err)}` };
+    return { failure: `the builder's inputs could not be mounted: ${getErrorMessage(err)}` };
   }
 
   const container = await deps.docker.createContainer({
@@ -594,7 +595,7 @@ async function runBuilderContainer(
   try {
     await container.start();
     const code = await waitForContainerExit(container, timeoutMs);
-    const output = await logTail(container);
+    const output = await containerLogTail(container, LOG_TAIL_LINES, DETAIL_MAX_CHARS);
     if (code === "timeout") {
       return { failure: `the build did not finish within ${Math.round(timeoutMs / 1000)}s` };
     }
@@ -606,44 +607,8 @@ async function runBuilderContainer(
     await container.remove({ force: true }).catch((err: unknown) => {
       console.warn(
         `[pnpm-base] could not remove the builder container ${container.id}:`,
-        message(err),
+        getErrorMessage(err),
       );
     });
   }
-}
-
-async function logTail(container: Docker.Container): Promise<string> {
-  try {
-    const raw = await container.logs({ stdout: true, stderr: true, tail: LOG_TAIL_LINES });
-    const text = Buffer.isBuffer(raw) ? demultiplex(raw) : String(raw);
-    return clip(text.trim());
-  } catch {
-    return "";
-  }
-}
-
-function clip(text: string): string {
-  return text.length > DETAIL_MAX_CHARS ? `…${text.slice(-DETAIL_MAX_CHARS)}` : text;
-}
-
-// Non-TTY Docker logs use 8-byte stream headers. Pass unframed buffers through.
-function demultiplex(raw: Buffer): string {
-  const parts: Buffer[] = [];
-  let offset = 0;
-  while (offset + 8 <= raw.length) {
-    const stream = raw[offset];
-    if (stream > 2 || raw[offset + 1] !== 0 || raw[offset + 2] !== 0 || raw[offset + 3] !== 0) {
-      return raw.toString("utf-8");
-    }
-    const size = raw.readUInt32BE(offset + 4);
-    if (offset + 8 + size > raw.length) return raw.toString("utf-8");
-    parts.push(raw.subarray(offset + 8, offset + 8 + size));
-    offset += 8 + size;
-  }
-  if (offset !== raw.length) return raw.toString("utf-8");
-  return Buffer.concat(parts).toString("utf-8");
-}
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
