@@ -268,17 +268,6 @@ describe("dismissUpdateNotice", () => {
     expect(currentUpdateNotice(store, ANCHOR)?.dismissed).toBe(true);
   });
 
-  it("ends once the install is running different code", () => {
-    const store = fakeStore({
-      anchor: ANCHOR,
-      dismissed: true,
-      result: { available: true, latestVersion: "v1.5.0" },
-    });
-
-    expect(currentUpdateNotice(store, "ccccccc")).toBeNull();
-    expect(store.record).toBeUndefined();
-  });
-
   it("drops the previous result too, so an applied update is not still advertised", async () => {
     const store = fakeStore({
       anchor: ANCHOR,

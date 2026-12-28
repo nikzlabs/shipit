@@ -141,7 +141,7 @@ describe("buildPluginStatus", () => {
   });
 
   it("still describes the declaration when there is no resolvable state dir", async () => {
-    const result = buildPluginStatus(path.join(sessionDir, "gone", "workspace"), ACTIVE);
+    const result = buildPluginStatus(path.join(sessionDir, "flat-clone"), ACTIVE);
     expect(result.repos[0]!.repo).toBe("tools");
     expect(result.repos[0]!.install).toBeNull();
   });

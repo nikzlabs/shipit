@@ -94,7 +94,7 @@ describe("rebase-followup: the follow-up prompt", () => {
     ...over,
   });
 
-  it("carries the agent's own notes, the base branch, the SHA move and the rewrite warning", () => {
+  it("carries the agent's own notes, the base branch and the SHA move", () => {
     const text = buildFollowupPrompt(followup({ notes: ["re-run codegen", "update the PR body"] }));
 
     expect(text).toContain("- re-run codegen");
@@ -102,7 +102,6 @@ describe("rebase-followup: the follow-up prompt", () => {
     expect(text).toContain("`main`");
     expect(text).toContain("aaaaaaa");
     expect(text).toContain("bbbbbbb");
-    expect(text).toContain("Re-read any file before editing it");
   });
 
   it("says the remote is still on the pre-rebase commits when the push did not happen", () => {

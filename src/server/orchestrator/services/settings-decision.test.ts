@@ -237,7 +237,6 @@ describe("resolveSettingsProposal — stale", () => {
 describe("the lock spans the check and the write", () => {
   it("waits for a competing write, then sees it — instead of reading in front of it", async () => {
     const card = await post();
-    let wrote = false;
 
     // A dialog save, already holding the payload's domain when the click
     // arrives. Without the decision taking that same lock around its baseline
@@ -246,13 +245,11 @@ describe("the lock spans the check and the write", () => {
     const rival = withConflictDomains([settingsPayloadDomain], async () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
       fx.credentialStore.setEnableSubAgents(false);
-      wrote = true;
     });
     const decision = decide(card.cardId);
 
     const [, { card: resolved }] = await Promise.all([rival, decision]);
 
-    expect(wrote).toBe(true);
     expect(resolved.phase).toBe("stale");
   });
 });
@@ -322,6 +319,26 @@ describe("resolveSettingsProposal — a reviewer slot pinned in one card", () =>
       reasoningEffort: "low",
     });
   });
+
+  it("refuses a reviewer level the slot cannot take, before any card exists", async () => {
+    // The shipped resolver SUBSTITUTES a default for a level a selection does
+    // not offer rather than refusing it, which would leave a card saying
+    // "banana" and a store holding something else. Refusing is what keeps the
+    // card's words and the write the same change.
+    fx.credentialStore.setReviewerPin("first", {
+      serviceId: "anthropic",
+      billingMode: "key",
+      modelId: "claude-opus-5",
+      reasoningEffort: "low",
+    });
+    const message = await proposeRefusal({
+      key: "reviewers[].reasoningEffort",
+      item: "first",
+      valueText: "banana",
+    });
+    expect(message).toMatch(/not a reasoning level this model offers/);
+    expect(fx.proposals.latestForKey("reviewers[].reasoningEffort")).toBeNull();
+  });
 });
 
 describe("resolveSettingsProposal — refused", () => {
@@ -340,21 +357,7 @@ describe("resolveSettingsProposal — refused", () => {
     expect(fx.repoStore.get("https://github.com/o/a")?.allowAgentMerge).toBeFalsy();
   });
 
-  it("refuses a reviewer level the slot cannot take, before any card exists", async () => {
-    // The shipped resolver SUBSTITUTES a default for a level a selection does
-    // not offer rather than refusing it, which would leave a card saying
-    // "banana" and a store holding something else. Refusing is what keeps the
-    // card's words and the write the same change.
-    const message = await proposeRefusal({
-      key: "reviewers[].reasoningEffort",
-      item: "first",
-      valueText: "banana",
-    });
-    expect(message).toMatch(/reasoning level|pins no model|harness/);
-    expect(fx.proposals.latestForKey("reviewers[].reasoningEffort")).toBeNull();
-  });
-
-  it("refuses at apply time what propose accepted, when the target has gone", async () => {
+  it("is stale at apply time when the target has gone, and writes nothing", async () => {
     addMcpServer(fx.credentialStore, { name: "notion", type: "stdio", command: "notion-mcp" }, {});
     const card = await post({ key: "mcp.servers[].enabled", item: "notion", valueText: "false" });
 
@@ -362,9 +365,7 @@ describe("resolveSettingsProposal — refused", () => {
 
     const { card: resolved } = await decide(card.cardId);
 
-    // Stale would also be true here; what matters is that nothing was written
-    // and the card says why in words the user can act on.
-    expect(["refused", "stale"]).toContain(resolved.phase);
+    expect(resolved.phase).toBe("stale");
     expect(settingsBroadcasts()).toHaveLength(0);
   });
 });

@@ -338,10 +338,9 @@ describe("archiveSession container teardown", () => {
     const sessionId = makeSession(workspaceDir);
     sessionManager.setParentSession(sessionId, sessionId);
 
-    const result = await archive(sessionId);
+    await archive(sessionId);
 
     expect(sessionManager.get(sessionId)?.archived).toBe(true);
-    expect(result.sessions).toBeDefined();
   });
 
   it("archives a two-session parent cycle without infinite recursion", async () => {

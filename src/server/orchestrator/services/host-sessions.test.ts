@@ -313,10 +313,9 @@ describe("queryHostSessions", () => {
 
   it("clamps an absurd limit rather than honouring it", () => {
     seed("a");
-    expect(queryHostSessions(sessions, { limit: 10_000 }).sessions.length).toBeLessThanOrEqual(
-      MAX_HOST_SESSION_LIMIT,
-    );
     expect(queryHostSessions(sessions, { limit: Number.NaN }).sessions).toHaveLength(1);
+    for (let i = 0; i < MAX_HOST_SESSION_LIMIT; i++) seed(`s${i}`);
+    expect(queryHostSessions(sessions, { limit: 10_000 }).sessions).toHaveLength(MAX_HOST_SESSION_LIMIT);
   });
 
   it("rejects a container name with no id in it, and names the label fallback", () => {

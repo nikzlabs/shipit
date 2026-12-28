@@ -159,14 +159,14 @@ describe("refreshPluginRepos", () => {
   });
 
   it("reports ITS OWN round's failure, not the shared latest-attempt state", async () => {
-    writeConfig("plugins:\n  repos:\n    - repo: acme/missing\n      name: tools\n      branch: main\n");
-    const failed = await refreshPluginRepos("sess", workspaceDir, deps());
-    expect(failed.rows[0]!.status).toBe("failed");
-
-    clearActivationState("sess");
-    const again = await refreshPluginRepos("sess", workspaceDir, deps());
-    expect(again.rows[0]!.status).toBe("failed");
-    expect(again.rows[0]!.detail).toContain("authorization failed");
+    writeConfig(DECLARATION);
+    const failing = (reason: string) => ({ ...deps(), ensureCache: () => Promise.reject(new Error(reason)) });
+    const [first, second] = await Promise.all([
+      refreshPluginRepos("sess", workspaceDir, failing("first round")),
+      refreshPluginRepos("sess", workspaceDir, failing("second round")),
+    ]);
+    expect(first.rows[0]).toMatchObject({ status: "failed", detail: expect.stringContaining("first round") });
+    expect(second.rows[0]).toMatchObject({ status: "failed", detail: expect.stringContaining("second round") });
   });
 
   it("returns no rows, and no error, for a project that declares nothing", async () => {

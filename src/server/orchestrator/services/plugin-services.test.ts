@@ -5,13 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { readProjectServices, resolveSessionPluginServices } from "./plugin-services.js";
 import { resolveShipitConfig } from "../../shared/shipit-config.js";
-import { getPluginServiceFailures } from "./plugin-activation.js";
+import { clearActivationState, getPluginServiceFailures } from "./plugin-activation.js";
 import { localProjectComposeAccess } from "../compose-test-helpers.js";
-import {
-  claimGenerationDeletion,
-  generationHoldCount,
-  releaseSessionGenerationHolds,
-} from "../plugin-leases.js";
+import { claimGenerationDeletion, generationHoldCount } from "../plugin-leases.js";
 import { SESSION_STATE_SUBDIR, SESSION_WORKSPACE_SUBDIR } from "../session-state-dir.js";
 
 let sessionDir: string;
@@ -35,7 +31,7 @@ services:
 
 afterEach(() => {
   fs.rmSync(sessionDir, { recursive: true, force: true });
-  releaseSessionGenerationHolds(SESSION_ID);
+  clearActivationState(SESSION_ID);
 });
 
 function publishTrackedGeneration(commit = "abc123"): string {
@@ -149,6 +145,11 @@ services:
   });
 
   it("clears a recorded failure once the declaration no longer has the problem", async () => {
+    publishTrackedGeneration();
+    writeConfig(TRACKED_DECLARATION);
+    await resolve();
+    expect(getPluginServiceFailures(SESSION_ID, "tools")).toHaveLength(1);
+
     writeConfig(SELF_DECLARATION);
     await resolve();
     expect(getPluginServiceFailures(SESSION_ID, "tools")).toEqual([]);

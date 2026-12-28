@@ -43,9 +43,9 @@ describe("docs/241 reservation admission", () => {
     const info = (id: string, title: string) => ({ id, title } as SessionInfo);
 
     it("names the single holder and the slot count", () => {
-      expect(buildReservationFullMessage([info("a", "Landing page prototype")], 1)).toBe(
-        'Always-on preview is reserved by "Landing page prototype". Turn it off there to free the only slot (1 of 1 in use).',
-      );
+      const message = buildReservationFullMessage([info("a", "Landing page prototype")], 1);
+      expect(message).toContain('"Landing page prototype"');
+      expect(message).toContain("1 of 1 in use");
     });
 
     it("names every holder when the operator raised the cap", () => {

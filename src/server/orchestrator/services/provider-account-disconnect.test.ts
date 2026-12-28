@@ -27,6 +27,7 @@ describe("deleteProviderAccount", () => {
     residentRoute: { kind: "account" | "reserved"; id: string } | undefined;
     killed: boolean;
     cleared: boolean;
+    hadTokenAtKill?: boolean;
   }
   let runners: Map<string, FakeRunner>;
 
@@ -57,7 +58,9 @@ describe("deleteProviderAccount", () => {
         running: fake.running,
         backgroundWorkDescriptions: fake.backgroundWorkDescriptions,
         residentRoute: fake.residentRoute,
-        getAgent: () => (fake.residentRoute ? { kill: () => { fake.killed = true; } } : null),
+        getAgent: () => (fake.residentRoute
+          ? { kill: () => { fake.killed = true; fake.hadTokenAtKill = fs.existsSync(sessionTokenPath(id)); } }
+          : null),
         setAgent: (agent: unknown) => { if (agent === null) fake.cleared = true; },
       };
     },
@@ -209,13 +212,13 @@ describe("deleteProviderAccount", () => {
 
   it("kills an IDLE resident process on the account before deleting", () => {
     const a = connect("A");
-    sessions.track("idle", "idle");
+    seedSessionCopy("idle", a.id, "tok-a");
     const idle = addRunner("idle", { residentRoute: { kind: "account", id: a.id } });
 
     disconnect(a.id);
 
-    expect(idle.killed).toBe(true);
-    expect(idle.cleared).toBe(true);
+    expect(idle).toMatchObject({ killed: true, cleared: true, hadTokenAtKill: true });
+    expect(fs.existsSync(sessionTokenPath("idle"))).toBe(false);
   });
 
   it("does not touch a busy process on a DIFFERENT account", () => {

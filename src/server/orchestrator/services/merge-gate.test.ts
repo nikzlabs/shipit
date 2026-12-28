@@ -98,7 +98,11 @@ describe("readMergeObservation", () => {
 
   it("reads an absent rollup and an explicit null rollup the same way", async () => {
     const explicit = await readMergeObservation(manager(prNode({}, null)), "o", "r", 7);
-    expect(explicit).toMatchObject({ rollupState: null });
+    const absent = await readMergeObservation(
+      manager(prNode({ commits: { nodes: [{ commit: { oid: "sha-head" } }] } })), "o", "r", 7,
+    );
+    expect(explicit).toMatchObject({ kind: "read", rollupState: null });
+    expect(absent).toEqual(explicit);
   });
 });
 

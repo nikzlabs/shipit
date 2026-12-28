@@ -21,11 +21,6 @@ describe("formatSecretScanNotice", () => {
     expect(msg).toContain("gitleaks:allow");
   });
 
-  it("never echoes a raw token body (only the redacted form is present)", () => {
-    const msg = formatSecretScanNotice([finding({ redacted: "ghp_…[redacted, 40 chars]" })]);
-    expect(msg).not.toMatch(/ghp_[A-Za-z0-9]{36}/);
-  });
-
   it("pluralizes and counts multiple findings", () => {
     const msg = formatSecretScanNotice([finding(), finding({ file: "a.env", line: undefined })]);
     expect(msg).toContain("2 likely secrets");

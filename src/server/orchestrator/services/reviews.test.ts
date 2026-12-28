@@ -76,9 +76,8 @@ describe("locateSelection", () => {
       contextBefore: "the ",
       contextAfter: " ran",
     });
-    expect(content.slice(before, before + 3)).toBe("cat");
-    expect(content.slice(after, after + 3)).toBe("cat");
-    expect(before).not.toBe(after);
+    expect(before).toBe(4);
+    expect(after).toBe(22);
   });
 
   it("returns -1 when quoted text is missing", () => {

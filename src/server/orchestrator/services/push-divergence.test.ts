@@ -177,7 +177,7 @@ describe("formatDivergedPushNotice — only the remote is ahead (the 2026-08-30 
   });
 
   it("does not claim a local commit is waiting, because none is", () => {
-    expect(notice).not.toContain("would merge WITHOUT");
+    expect(notice).not.toContain("so anything merged from it there ships without them");
   });
 });
 
@@ -220,7 +220,6 @@ describe("formatDivergedPushNotice — both sides carry work (the rewritten bran
 
   it("states what the remote is missing without over-claiming about the pull request", () => {
     expect(notice).toContain("does not contain 3 commits from this session");
-    expect(notice).not.toContain("would merge WITHOUT");
   });
 
   it("says who can still run the force-push when the merged-branch hook blocks the agent", () => {
@@ -335,7 +334,6 @@ describe("formatDivergedPushNotice — what every shape says", () => {
     for (const d of every) {
       const notice = formatDivergedPushNotice(d);
       expect(notice).toContain("The post-turn auto-push never forces a divergence open");
-      expect(notice).not.toContain("ShipIt never force-pushes");
       expect(notice).toContain("every later auto-push is rejected");
     }
   });

@@ -116,13 +116,9 @@ describe("renameSessionByAgent", () => {
   it("refuses when the user renamed by hand, without changing anything (req 4)", () => {
     const { deps, spies, state } = buildDeps({ id: "s1", title: "My name for this", titleSource: "user" });
 
-    expect(() => renameSessionByAgent(deps, "s1", "Agent's idea")).toThrow(ServiceError);
-    try {
-      renameSessionByAgent(deps, "s1", "Agent's idea");
-    } catch (err) {
-      expect((err as ServiceError).statusCode).toBe(409);
-      expect((err as ServiceError).message).toContain("My name for this");
-    }
+    expect(() => renameSessionByAgent(deps, "s1", "Agent's idea")).toThrow(
+      expect.objectContaining({ statusCode: 409, message: expect.stringContaining("My name for this") }),
+    );
     expect(state.title).toBe("My name for this");
     expect(spies.emitMessage).not.toHaveBeenCalled();
     expect(spies.sseBroadcast).not.toHaveBeenCalled();

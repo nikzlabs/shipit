@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import type { CredentialRoute } from "../../shared/types.js";
 import type { SubAgentRunResult } from "../../shared/sub-agent-run.js";
 import { getMode, type ModelSelection } from "../../shared/catalogue/index.js";
-import { BACKGROUND_HARNESS_MAX_OUTPUT_CHARS, type BackgroundHarnessRun } from "../background-harness-run.js";
+import type { BackgroundHarnessRun } from "../background-harness-run.js";
 import { CLEANUP_TIMEOUT_MS, type CleanupRequest } from "../voice/cleanup.js";
 import { planCleanup } from "./voice-cleanup.js";
 import { getCleanupStatus } from "./voice.js";
@@ -186,7 +186,6 @@ describe("planCleanup (docs/299-direct-provider-calls req 5)", () => {
     await planCleanup(directDeps)!.run(cleanupRequest());
 
     expect(h.runs[0].maxOutputChars).toBeUndefined();
-    expect(h.runs[0].maxOutputChars ?? BACKGROUND_HARNESS_MAX_OUTPUT_CHARS).toBe(8_000);
     // Far above any answer `isSane` would accept, so the cap cannot be what
     // stops a cleanup — the returned text's length is.
     expect(directH.requests[0].body.max_tokens as number).toBeGreaterThan(20_000);

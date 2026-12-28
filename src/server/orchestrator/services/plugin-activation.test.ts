@@ -438,18 +438,35 @@ describe("lifetime and selectors", () => {
 });
 
 describe("epoch ownership of the in-flight counter", () => {
+  /** Deps of a round that cannot finish before `release`. */
+  function heldRound() {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const held = {
+      ...deps(),
+      ensureCache: async (cacheDir: string, repoUrl: string) => {
+        await gate;
+        await deps().ensureCache(cacheDir, repoUrl);
+      },
+    };
+    return { held, release };
+  }
+
   it("a stale round cannot clear a newer round's activating flag", async () => {
     writeConfig(DECLARE_TOOLS);
 
     const stale = activateDeclaredPlugins("sess", workspaceDir, deps());
     clearActivationState("sess");
 
+    const { held, release } = heldRound();
     const fresh = Promise.all([
-      activateDeclaredPlugins("sess", workspaceDir, deps()),
-      activateDeclaredPlugins("sess", workspaceDir, deps()),
+      activateDeclaredPlugins("sess", workspaceDir, held),
+      activateDeclaredPlugins("sess", workspaceDir, held),
     ]);
 
     await stale;
+    expect(getActivationState("sess", "tools")?.activating).toBe(true);
+    release();
     await fresh;
 
     const state = getActivationState("sess", "tools");
@@ -460,8 +477,11 @@ describe("epoch ownership of the in-flight counter", () => {
   it("leaves activating set while a second trigger is still queued", async () => {
     writeConfig(DECLARE_TOOLS);
     const first = activateDeclaredPlugins("sess", workspaceDir, deps());
-    const second = activateDeclaredPlugins("sess", workspaceDir, deps());
+    const { held, release } = heldRound();
+    const second = activateDeclaredPlugins("sess", workspaceDir, held);
     await first;
+    expect(getActivationState("sess", "tools")?.activating).toBe(true);
+    release();
     await second;
     expect(getActivationState("sess", "tools")?.activating).toBe(false);
   });

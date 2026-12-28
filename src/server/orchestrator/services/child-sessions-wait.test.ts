@@ -137,7 +137,7 @@ describe("waitForChildIdle (docs/182)", () => {
     const waitPromise = waitForChildIdle(sessionManager, registryWith(stub), PARENT, CHILD, {
       timeoutMs: 10_000,
     });
-    await new Promise((r) => setTimeout(r, 20));
+    await vi.waitFor(() => expect(stub.listenerCount("idle")).toBeGreaterThan(0));
     stub.running = false;
     stub.emit("idle");
     const result = await waitPromise;
@@ -150,7 +150,7 @@ describe("waitForChildIdle (docs/182)", () => {
       stub.running = true;
       const waitPromise = waitForChildIdle(sessionManager, registryWith(stub), PARENT, CHILD, { timeoutMs: 10_000, ...opts });
       const dispose = async (): Promise<void> => {
-        await new Promise((r) => setTimeout(r, 20));
+        await vi.waitFor(() => expect(stub.listenerCount("idle")).toBeGreaterThan(0));
         stub.disposed = true;
         stub.emit("disposed");
       };

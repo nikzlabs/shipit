@@ -634,7 +634,9 @@ function ghFetch(over: Partial<{ issue: Record<string, unknown> }> = {}) {
     }
     if (method === "DELETE" && u.endsWith("/issues/comments/9001")) return jsonResponse(null, 204);
     if (method === "PATCH" && u.endsWith("/issues/42")) {
-      return jsonResponse({ ...issue, ...JSON.parse(init?.body as string) });
+      const patch = JSON.parse(init?.body as string) as { assignees?: string[] };
+      const assignee = patch.assignees ? { login: patch.assignees[0] } : issue.assignee;
+      return jsonResponse({ ...issue, ...patch, assignee });
     }
     throw new Error(`unexpected ${method} ${u}`);
   });
@@ -718,7 +720,7 @@ describe("issue write services (docs/177)", () => {
     const fetchImpl = ghFetchWithLabels(["security", "backend"]);
     await expect(
       createIssueForTracker(store, "github", "New", "", { labels: ["nope"] }, fetchImpl, GH),
-    ).rejects.toMatchObject({ statusCode: 422 });
+    ).rejects.toMatchObject({ statusCode: 422, message: expect.stringContaining("security, backend") });
   });
 
   it("undo: reaches a destination the repository no longer declares", async () => {
@@ -995,7 +997,7 @@ describe("issue write services (docs/177)", () => {
     const patch = fetchImpl.mock.calls.find(([, i]) => i?.method === "PATCH")!;
     expect(JSON.parse(patch[1]?.body as string).labels).toEqual(["existing", "added"]);
     expect(out.undo).toMatchObject({ kind: "edit", previousLabels: ["existing"] });
-    expect(out.content?.attrs).toContain("labels:");
+    expect(out.content?.attrs).toBe("labels: existing, added");
   });
 
   it("undo: edit → restores the prior label set by replacing (planning#94)", async () => {
@@ -1085,7 +1087,7 @@ describe("issue write services (docs/177)", () => {
     const out = await setIssueStatusForTracker(store, "github", "42", "completed", ghFetch(), GH);
     expect(out.undo).toEqual({ kind: "status", previousStatus: "Open" });
     expect(out.content?.status?.from).toBe("Open");
-    expect(out.content?.status?.to).toBeTruthy();
+    expect(out.content?.status?.to).toBe("Closed");
   });
 
   it("status: undo closes a GitHub issue as not planned again", async () => {
@@ -1102,7 +1104,7 @@ describe("issue write services (docs/177)", () => {
   it("assignee: snapshots the prior internal id (login), not the display name", async () => {
     const out = await setIssueAssigneeForTracker(store, "github", "42", "bob", ghFetch(), GH);
     expect(out.undo).toEqual({ kind: "assignee", previousAssigneeId: "alice" });
-    expect(typeof out.content?.assignee).toBe("string");
+    expect(out.content?.assignee).toBe("bob");
   });
 
   it("assignee: prior id is null when the issue was unassigned", async () => {
@@ -1120,7 +1122,7 @@ describe("issue write services (docs/177)", () => {
   it("maps an ambiguous status to a 422 ServiceError listing options", async () => {
     await expect(
       setIssueStatusForTracker(store, "github", "42", "in review", ghFetch(), GH),
-    ).rejects.toMatchObject({ statusCode: 422 });
+    ).rejects.toMatchObject({ statusCode: 422, message: expect.stringContaining("completed") });
   });
 
   it("undo: comment → deletes the comment by id", async () => {
