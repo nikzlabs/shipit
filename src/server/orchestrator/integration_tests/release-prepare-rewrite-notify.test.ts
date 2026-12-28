@@ -212,6 +212,29 @@ describe("Integration: the warning that a merge will not publish", () => {
   });
 });
 
+describe("Integration: release prepare for a package.json project that tracks no package-lock.json", () => {
+  it.each(["is absent", "is an ignored leftover"])("opens the release PR when the file %s", async (lockfile) => {
+    const { sessionId, sessionDir } = await createSession();
+    setupRemoteWithStable(sessionDir);
+    const opts = { cwd: sessionDir, env: { ...process.env, HOME: tmpDir }, stdio: "pipe" as const };
+    if (lockfile !== "is absent") {
+      fs.appendFileSync(path.join(sessionDir, ".gitignore"), "\npackage-lock.json\n");
+      execSync("git add -A && git commit -m 'Ignore the npm lockfile' && git push origin main main:stable", opts);
+      fs.writeFileSync(path.join(sessionDir, "package-lock.json"), JSON.stringify({ name: "app", version: "0.2.0" }));
+    }
+    fs.writeFileSync(path.join(sessionDir, "fix.txt"), "fix\n");
+    execSync("git add -A && git commit -m 'Fix' && git push origin main", opts);
+    execSync(`git config url.${path.join(tmpDir, "bare-remote.git")}.insteadOf ${REPO_URL}`, opts);
+    app.sessionManager.setRemoteUrl(sessionId, REPO_URL);
+
+    const res = await postPrepare(sessionId, { from: "main" });
+    expect(res.status, res.body.error).toBe(200);
+    expect(res.body).toMatchObject({ kind: "pr-opened" });
+    const shipped = execSync("git show --name-only --format= release/0.2.1", { ...opts, cwd: path.join(tmpDir, "bare-remote.git") });
+    expect(shipped.toString().trim()).toBe("package.json");
+  });
+});
+
 describe("Integration: a release command with an invalid shipit.yaml", () => {
   it.each(["plan", "prepare"])("%s stops, and does not fall back to the default release settings", async (command) => {
     const { sessionId, sessionDir } = await createSession();
