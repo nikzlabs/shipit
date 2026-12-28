@@ -21,6 +21,17 @@ export interface GitIdentity {
   email: string;
 }
 
+// Repair persistent grants from older builds; merely stopping writes would leave them active.
+function removeSafeDirectoryGrant(): void {
+  try {
+    execFileSync("git", gitArgsWithHooksDisabled(["config", "--global", "--unset-all", "safe.directory"]), {
+      stdio: "ignore",
+    });
+  } catch {
+    // Absent key or unavailable git.
+  }
+}
+
 // Avoid .git-credentials, which git's credential-store helper may discover automatically.
 export const GLOBAL_CREDENTIAL_FILENAME = ".git-credential-github";
 const MIN_PLAUSIBLE_GITHUB_TOKEN_LENGTH = 20;
@@ -70,8 +81,7 @@ export function initGlobalGitConfig(credentialsDir: string): void {
     // git may not be installed yet.
   }
 
-  // Repair persistent grants from older builds; merely stopping writes would leave them active.
-  unsetGlobalKey("safe.directory");
+  removeSafeDirectoryGrant();
 
   // The orchestrator has no SSH keys; HTTPS uses its credential helper.
   const GITHUB_HTTPS_INSTEAD_OF = "url.https://github.com/.insteadOf";
