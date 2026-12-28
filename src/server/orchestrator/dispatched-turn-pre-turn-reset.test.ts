@@ -63,7 +63,7 @@ describe("dispatched turn — pre-turn merged-branch reset (planning#333)", () =
     expect(prompts[0]).toContain("Retry the failed import");
   });
 
-  it("delivers the branch-updated record exactly once", async () => {
+  it("offers the branch-updated record after the user row, then as a fallback", async () => {
     const agents: FakeAgent[] = [];
     const { deps } = makeDispatchTurnDeps(agents, []);
     const { hook, delivered } = makeResetHook();
@@ -75,8 +75,7 @@ describe("dispatched turn — pre-turn merged-branch reset (planning#333)", () =
     await flushTurn();
 
     // The real hook deduplicates delivery; this stub checks both triggers.
-    expect(delivered).toContain("anchor");
-    expect(delivered).toContain("ensure");
+    expect(delivered).toEqual(["anchor", "ensure"]);
   });
 
   it("still delivers the record when the turn dies during setup", async () => {

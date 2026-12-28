@@ -64,7 +64,7 @@ describe("LogStore", () => {
     expect(fs.statSync(active).size).toBeLessThanOrEqual(1_000_000);
     const snap = store.snapshotText("s1", "service:big");
     expect(snap.length).toBeLessThanOrEqual(1_000_000);
-    expect(snap.length).toBeGreaterThan(0);
+    expect(snap.length).toBeGreaterThan(fs.statSync(active).size);
   });
 
   it("clear() empties a channel; remove() drops the whole logs dir", async () => {

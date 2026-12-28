@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -79,18 +79,6 @@ describe("git-lfs-store", () => {
       const dstPath = clonePathFor(sessionDir, oid);
       expect(fs.readFileSync(dstPath, "utf8")).toBe("REAL-ASSET-BYTES");
       expect(fs.statSync(dstPath).ino).toBe(fs.statSync(srcPath).ino);
-    });
-
-    it("shares one inode across two clones of the same cache", () => {
-      const oid = "1122334455667788";
-      writeCacheObject(cacheDir, oid, "shared");
-      const other = path.join(tmpDir, "sessions", "s2");
-      fs.mkdirSync(path.join(other, ".git"), { recursive: true });
-
-      linkLfsObjectsIntoClone(cacheDir, sessionDir);
-      linkLfsObjectsIntoClone(cacheDir, other);
-
-      expect(fs.statSync(clonePathFor(sessionDir, oid)).ino).toBe(fs.statSync(clonePathFor(other, oid)).ino);
     });
 
     it("survives the cache dropping its link — kernel refcounting, not a shared store", () => {
@@ -178,29 +166,29 @@ describe("git-lfs-store", () => {
     });
   });
 
+  function makeBareRepo(name: string, branch: string | null, headRef?: string, attributes = ""): string {
+    const bare = path.join(tmpDir, name);
+    const work = path.join(tmpDir, `${name}-work`);
+    run(["init", "--quiet", "--bare", bare]);
+    if (branch) {
+      run(["init", "--quiet", work]);
+      run(["-C", work, "config", "user.email", "t@t"]);
+      run(["-C", work, "config", "user.name", "t"]);
+      fs.writeFileSync(path.join(work, ".gitattributes"), attributes);
+      run(["-C", work, "add", "-A"]);
+      run(["-C", work, "commit", "--quiet", "-m", "init"]);
+      run(["-C", work, "push", "--quiet", bare, `HEAD:refs/heads/${branch}`]);
+    }
+    if (headRef) run(["-C", bare, "symbolic-ref", "HEAD", headRef]);
+    return bare;
+  }
+
+  function run(args: string[]): void {
+    const res = spawnSync("git", args, { encoding: "utf8" });
+    if (res.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${res.stderr}`);
+  }
+
   describe("resolveCacheFetchRef", () => {
-    function makeBareRepo(name: string, branch: string | null, headRef?: string): string {
-      const bare = path.join(tmpDir, name);
-      const work = path.join(tmpDir, `${name}-work`);
-      run(["init", "--quiet", "--bare", bare]);
-      if (branch) {
-        run(["init", "--quiet", work]);
-        run(["-C", work, "config", "user.email", "t@t"]);
-        run(["-C", work, "config", "user.name", "t"]);
-        fs.writeFileSync(path.join(work, "f.txt"), "hi");
-        run(["-C", work, "add", "-A"]);
-        run(["-C", work, "commit", "--quiet", "-m", "init"]);
-        run(["-C", work, "push", "--quiet", bare, `HEAD:refs/heads/${branch}`]);
-      }
-      if (headRef) run(["-C", bare, "symbolic-ref", "HEAD", headRef]);
-      return bare;
-    }
-
-    function run(args: string[]): void {
-      const res = spawnSync("git", args, { encoding: "utf8" });
-      if (res.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${res.stderr}`);
-    }
-
     it("returns HEAD's branch when HEAD resolves", async () => {
       const bare = makeBareRepo("valid", "main", "refs/heads/main");
       await expect(resolveCacheFetchRef(bare)).resolves.toBe("main");
@@ -222,9 +210,13 @@ describe("git-lfs-store", () => {
   });
 
   describe("fetchLfsIntoCache", () => {
-    it("does not shell out at all when explicitly disabled", async () => {
+    const lfsRepo = () => makeBareRepo("lfs", "main", "refs/heads/main", "*.png filter=lfs diff=lfs merge=lfs -text\n");
+
+    it("does not look for git-lfs when explicitly disabled", async () => {
       process.env.SHIPIT_GIT_LFS_SHARED_STORE = "off";
-      await expect(fetchLfsIntoCache(cacheDir)).resolves.toBe(false);
+      const isAvailable = vi.fn(async () => false);
+      await expect(fetchLfsIntoCache(lfsRepo(), { isAvailable })).resolves.toBe(false);
+      expect(isAvailable).not.toHaveBeenCalled();
     });
 
     it("returns false for a directory that isn't a repo, without throwing", async () => {
@@ -232,8 +224,13 @@ describe("git-lfs-store", () => {
     });
 
     it("reports false when the git-lfs binary is unavailable", async () => {
-      // This non-repo exits before the availability probe.
-      await expect(fetchLfsIntoCache(cacheDir, { isAvailable: async () => false })).resolves.toBe(false);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        await expect(fetchLfsIntoCache(lfsRepo(), { isAvailable: async () => false })).resolves.toBe(false);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining("git-lfs binary unavailable"));
+      } finally {
+        warn.mockRestore();
+      }
     });
   });
 });

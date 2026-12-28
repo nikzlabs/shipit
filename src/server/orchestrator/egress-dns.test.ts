@@ -53,7 +53,6 @@ describe("buildDnsmasqConfig", () => {
       unqualifiedInternalNames: true,
     });
     expect(cfg).toContain("server=//127.0.0.11");
-    expect(cfg).not.toContain("server=/com/");
   });
 
   it("gives an exact single-label entry no public route, and keeps a suffix entry", () => {

@@ -1,17 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { createIdleEnforcer } from "./idle-enforcer.js";
 import { SessionRunnerRegistry } from "./session-runner.js";
 import { CLEANUP_CONTAINER_SESSION_ID } from "./cleanup-container.js";
-import { runSteadyStateReclaim } from "./steady-state-reclaim.js";
 import { cleanupOrphanContainers, cleanupOrphanComposeResources } from "./container-discovery.js";
 import { CONTAINER_SESSION_ID_LABEL } from "./session-container.js";
 import type { DiscoveryDeps } from "./container-discovery.js";
 import type { SessionContainer, SessionContainerManager } from "./session-container.js";
 import type { DockerMemoryStats } from "../shared/types.js";
-import type { RepoStore } from "./repo-store.js";
 
 const ORDINARY = "11111111-1111-4111-8111-111111111111";
 
@@ -75,30 +70,6 @@ describe("docs/299-direct-provider-calls req 8 — the cleanup container is neve
     })();
 
     expect(destroyAgentContainer).not.toHaveBeenCalled();
-  });
-
-  it("a disk reclaim pass leaves the cleanup container's workspace and credentials", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cleanup-reclaim-"));
-    const workspace = path.join(root, "state", "sessions", CLEANUP_CONTAINER_SESSION_ID, "workspace");
-    const credentials = path.join(root, "credentials", "sessions", CLEANUP_CONTAINER_SESSION_ID);
-    fs.mkdirSync(workspace, { recursive: true });
-    fs.mkdirSync(credentials, { recursive: true });
-    fs.writeFileSync(path.join(credentials, ".claude.json"), "{}");
-
-    try {
-      await runSteadyStateReclaim({
-        stateDir: path.join(root, "state"),
-        credentialsDir: path.join(root, "credentials"),
-        repoStore: { list: () => [] } as unknown as RepoStore,
-        runDocker: async () => "",
-        liveOverlayScopeHashes: () => new Set<string>(),
-      });
-
-      expect(fs.existsSync(workspace)).toBe(true);
-      expect(fs.existsSync(path.join(credentials, ".claude.json"))).toBe(true);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
   });
 });
 

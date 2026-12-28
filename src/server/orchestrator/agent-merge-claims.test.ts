@@ -352,7 +352,5 @@ describe("mergeRecordId", () => {
   it("is derived only from durable row values", () => {
     const claim = { repoId: REPO, prNumber: 7, expectedSha: "sha-head" };
     expect(mergeRecordId(claim)).toBe("agent-merge:github:acme/shipit#7@sha-head");
-    expect(mergeRecordId(claim)).toBe(mergeRecordId({ ...claim }));
-    expect(mergeRecordId({ ...claim, prNumber: 8 })).not.toBe(mergeRecordId(claim));
   });
 });

@@ -71,15 +71,14 @@ describe("resolveGitHubAppConfigFromEnv", () => {
     const escaped = privateKey.replace(/\n/g, "\\n");
     const cfg = resolveGitHubAppConfigFromEnv({ GITHUB_APP_ID: "7", GITHUB_APP_PRIVATE_KEY: escaped });
     expect(cfg?.appId).toBe("7");
-    expect(cfg?.privateKey).toContain("BEGIN");
-    expect(cfg?.privateKey).toContain("\n");
+    expect(cfg?.privateKey).toBe(privateKey);
   });
 
   it("accepts a base64-encoded PEM", () => {
     const { privateKey } = testKeyPair();
     const b64 = Buffer.from(privateKey, "utf8").toString("base64");
     const cfg = resolveGitHubAppConfigFromEnv({ GITHUB_APP_ID: "7", GITHUB_APP_PRIVATE_KEY: b64 });
-    expect(cfg?.privateKey).toContain("BEGIN");
+    expect(cfg?.privateKey).toBe(privateKey);
   });
 
   it("returns null when the private key is not a parseable PEM", () => {

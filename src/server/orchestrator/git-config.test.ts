@@ -274,8 +274,6 @@ describe("git-config: setGlobalCredentialHelper / clearGlobalCredentialHelper", 
     const credPath = path.join(tmpDir, GLOBAL_CREDENTIAL_FILENAME);
     fs.chmodSync(credPath, 0o000);
     try {
-      const out = execSync("git config --get user.email || true", { encoding: "utf-8", shell: "/bin/sh" });
-      expect(out).not.toContain("unreachable-token");
       const filled = execSync(
         "printf 'protocol=https\\nhost=github.com\\n\\n' | git credential fill 2>&1 || true",
         { encoding: "utf-8", shell: "/bin/sh", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } },

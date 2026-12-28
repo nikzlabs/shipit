@@ -235,13 +235,13 @@ describe("inspectCheckoutBlock", () => {
     fs.writeFileSync(path.join(workDir, "README.md"), "edited but not committed");
     fs.writeFileSync(path.join(workDir, "untracked.txt"), "never staged");
     const head = execSync("git rev-parse HEAD", { cwd: workDir }).toString();
-    const remoteHead = execSync("git rev-parse refs/heads/main", { cwd: remoteDir }).toString();
+    const remoteHead = execSync(`git rev-parse refs/heads/${SESSION_BRANCH}`, { cwd: remoteDir }).toString();
     const porcelain = execSync("git status --porcelain", { cwd: workDir }).toString();
 
     expect(await inspectCheckoutBlock(new GitManager(workDir))).toBeNull();
 
     expect(execSync("git rev-parse HEAD", { cwd: workDir }).toString()).toBe(head);
-    expect(execSync("git rev-parse refs/heads/main", { cwd: remoteDir }).toString()).toBe(remoteHead);
+    expect(execSync(`git rev-parse refs/heads/${SESSION_BRANCH}`, { cwd: remoteDir }).toString()).toBe(remoteHead);
     expect(execSync("git status --porcelain", { cwd: workDir }).toString()).toBe(porcelain);
     expect(fs.readFileSync(path.join(workDir, "README.md"), "utf8")).toBe("edited but not committed");
     expect(fs.readFileSync(path.join(workDir, "untracked.txt"), "utf8")).toBe("never staged");

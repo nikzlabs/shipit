@@ -38,5 +38,5 @@ The fragment is selected during the existing module-load precomputation, so prom
 
 - `src/server/orchestrator/agents/codex/implied-action.md` — Codex-specific behavioral tie-breaker.
 - `src/server/orchestrator/agent-instructions.ts` — static variant composition.
-- `src/server/orchestrator/agent-instructions.test.ts` — Codex inclusion, behavioral boundaries, and Claude exclusion.
+- `src/server/orchestrator/agent-instructions.test.ts` — Codex inclusion and Claude exclusion.
 - `src/server/shipit-docs/agent.md` — the shared `shipit agent run` reference; carries the same "a review you asked for is input, not the deliverable" rule for both backends (req 8).

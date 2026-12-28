@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -19,6 +19,7 @@ function pointerFor(content: Buffer): string {
 
 const dirs: string[] = [];
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
@@ -113,13 +114,11 @@ describe("createLfsBlobResolver", () => {
     expect(await resolve(pointerFor(content), "a.png", 2 * MB)).toBeNull();
   });
 
-  it("refuses an oversized asset without touching the store", async () => {
-    const content = Buffer.from("small on disk, huge per the pointer");
-    const dir = makeRepo(content);
-    const oid = crypto.createHash("sha256").update(content).digest("hex");
-    const resolve = createLfsBlobResolver(dir, neverAvailable);
-    const huge = `version https://git-lfs.github.com/spec/v1\noid sha256:${oid}\nsize ${40 * MB}\n`;
-    expect(await resolve(huge, "a.png", 2 * MB)).toBeNull();
+  it("refuses an asset one byte over the limit, though the store has it", async () => {
+    const content = Buffer.from("present in the store");
+    const resolve = createLfsBlobResolver(makeRepo(content), neverAvailable);
+    expect(await resolve(pointerFor(content), "a.png", content.length - 1)).toBeNull();
+    expect(await resolve(pointerFor(content), "a.png", content.length)).toEqual(content);
   });
 
   it("returns null for a blob that isn't a pointer at all", async () => {
@@ -128,35 +127,29 @@ describe("createLfsBlobResolver", () => {
     expect(await resolve("just some text", "a.txt", 2 * MB)).toBeNull();
   });
 
-  it("stops probing the network once the per-diff budget is spent", async () => {
+  it("stops fetching once the per-diff budget is spent, and probes for git-lfs once", async () => {
+    // The repository has no remote, so each attempt fails at once and logs one warning.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const dir = makeRepo();
     let probes = 0;
     const resolve = createLfsBlobResolver(dir, {
       networkBudget: 2,
       isAvailable: async () => {
         probes++;
-        return false;
+        return true;
       },
     });
     for (let i = 0; i < 5; i++) {
       await resolve(pointerFor(Buffer.from(`asset-${i}`)), `a${i}.png`, 2 * MB);
     }
     expect(probes).toBe(1);
+    expect(warn.mock.calls.filter(([line]) => String(line).includes("Could not fetch LFS content"))).toHaveLength(2);
   });
 });
 
 describe("createLfsBlobResolver with the real git-lfs binary", () => {
-  it("smudges an object that is in the store but reports the miss as null", async () => {
-    const hasLfs = (() => {
-      try {
-        execSync("git lfs version", { stdio: "ignore" });
-        return true;
-      } catch {
-        return false;
-      }
-    })();
-    if (!hasLfs) return;
-
+  it("reports a real smudge miss as null", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const dir = makeRepo();
     execSync("git lfs install --local", { cwd: dir, stdio: "ignore" });
     fs.writeFileSync(path.join(dir, ".gitattributes"), "*.png filter=lfs diff=lfs merge=lfs -text\n");
@@ -164,5 +157,6 @@ describe("createLfsBlobResolver with the real git-lfs binary", () => {
     const resolve = createLfsBlobResolver(dir);
     const missing = await resolve(pointerFor(Buffer.from("never uploaded")), "a.png", 2 * MB);
     expect(missing).toBeNull();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Could not fetch LFS content for a.png"));
   }, 30_000);
 });

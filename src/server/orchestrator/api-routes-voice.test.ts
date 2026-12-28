@@ -367,7 +367,6 @@ describe("POST /api/voice/speak", () => {
             controller.close();
           },
         }),
-        arrayBuffer: async () => audioBytes.buffer,
       })),
     );
 
@@ -379,7 +378,7 @@ describe("POST /api/voice/speak", () => {
     });
     expect(res.statusCode).toBe(200);
     expect(res.headers["content-type"]).toContain("audio/mpeg");
-    expect(res.rawPayload.length).toBeGreaterThan(0);
+    expect(res.rawPayload).toEqual(Buffer.from(audioBytes));
     await app.close();
   });
 

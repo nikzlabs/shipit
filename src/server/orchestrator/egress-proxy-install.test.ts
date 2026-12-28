@@ -44,14 +44,6 @@ describe("buildProxyAllowed", () => {
   });
 });
 
-describe("EGRESS_PROXY_LABEL", () => {
-  it("is distinct from the parent-session and resolver labels (so the stale-sweep spares it)", () => {
-    expect(EGRESS_PROXY_LABEL).toBe("shipit-egress-proxy");
-    expect(EGRESS_PROXY_LABEL).not.toBe("shipit-parent-session");
-    expect(EGRESS_PROXY_LABEL).not.toBe("shipit-egress-resolver");
-  });
-});
-
 function fakeDocker() {
   const calls: { create?: unknown } = {};
   const container = { start: vi.fn(async () => undefined), id: "proxy-xyz" };

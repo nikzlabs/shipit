@@ -519,7 +519,7 @@ describe("ContainerSessionRunner — the reinstall bracket skips a no-op install
     });
   });
 
-  it("does not repair a failure latch on a completion that observed nothing", async () => {
+  it("closes its own bracket as not failed when a started install ends unverified", async () => {
     await withWorker({ started: true }, async (url) => {
       const runner = makeDepRunner(url);
       const gate = attachGate(runner, { latchedFailed: true });
@@ -594,7 +594,8 @@ describe("ContainerSessionRunner — the reinstall bracket skips a no-op install
 describe("ContainerSessionRunner — sub-agent spawn cancellation (planning#280)", () => {
   it("aborts an in-flight spawn on dispose, rejecting the awaiting caller", async () => {
     const runner = makeRunner();
-    const worker = await startWorker(neverRespond);
+    const onRequest = vi.fn(neverRespond);
+    const worker = await startWorker(onRequest);
     runner.setWorkerUrl(worker.url);
 
     const spawn = runner.spawnSubAgent({
@@ -604,7 +605,7 @@ describe("ContainerSessionRunner — sub-agent spawn cancellation (planning#280)
       depth: 0,
       model: "gpt-5.6-sol",
     });
-    await new Promise((r) => setTimeout(r, 20));
+    await vi.waitFor(() => expect(onRequest).toHaveBeenCalled());
 
     runner.dispose({ force: true });
 
@@ -616,13 +617,14 @@ describe("ContainerSessionRunner — sub-agent spawn cancellation (planning#280)
 
   it("defers a lifecycle-driven dispose while a spawn is in flight", async () => {
     const runner = makeRunner();
-    const worker = await startWorker(neverRespond);
+    const onRequest = vi.fn(neverRespond);
+    const worker = await startWorker(onRequest);
     runner.setWorkerUrl(worker.url);
 
     const spawn = runner.spawnSubAgent({
       agentId: "codex", prompt: "review", spawnId: "spawn-1", depth: 0, model: "gpt-5.6-sol",
     });
-    await new Promise((r) => setTimeout(r, 20));
+    await vi.waitFor(() => expect(onRequest).toHaveBeenCalled());
 
     runner.dispose();
     expect(runner.disposed).toBe(false);
@@ -669,9 +671,25 @@ describe("ContainerSessionRunner — sub-agent spawn cancellation (planning#280)
     expect(runner.subAgentSpawnsInFlight).toBe(0);
   });
 
-  it("bounds the transport so a worker that never answers can't hang forever", () => {
-    expect(SUB_AGENT_TRANSPORT_TIMEOUT_MS).toBeGreaterThan(DEFAULT_SUB_AGENT_TIMEOUT_MS);
-    expect(Number.isFinite(SUB_AGENT_TRANSPORT_TIMEOUT_MS)).toBe(true);
+  it("bounds the transport past the worker's own limit, so a worker that never answers can't hang forever", async () => {
+    const runner = makeRunner();
+    const worker = await startWorker(neverRespond);
+    runner.setWorkerUrl(worker.url);
+    const request = vi.spyOn(http, "request");
+    try {
+      const spawn = runner.spawnSubAgent({
+        agentId: "codex", prompt: "review", spawnId: "spawn-1", depth: 0, model: "gpt-5.6-sol",
+      });
+      await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+      expect(request.mock.calls[0][0]).toMatchObject({ timeout: SUB_AGENT_TRANSPORT_TIMEOUT_MS });
+      expect(SUB_AGENT_TRANSPORT_TIMEOUT_MS).toBeGreaterThan(DEFAULT_SUB_AGENT_TIMEOUT_MS);
+
+      runner.dispose({ force: true });
+      await expect(spawn).rejects.toBeInstanceOf(WorkerAbortedError);
+    } finally {
+      request.mockRestore();
+      await worker.close();
+    }
   });
 
   it("forwards the spawn's homeDir to the worker body", async () => {
@@ -854,14 +872,15 @@ describe("ContainerSessionRunner — dispose({ preserveAgent }) (docs/113)", () 
   });
 
   it("leaves an in-flight sub-agent consult running on the preserve path", async () => {
-    const worker = await startWorker(neverRespond);
+    const onRequest = vi.fn(neverRespond);
+    const worker = await startWorker(onRequest);
 
     const runner = makeRunner();
     runner.setWorkerUrl(worker.url);
     const spawn = runner.spawnSubAgent({
       agentId: "codex", prompt: "review", spawnId: "spawn-1", depth: 0, model: "gpt-5.6-sol",
     });
-    await new Promise((r) => setTimeout(r, 20));
+    await vi.waitFor(() => expect(onRequest).toHaveBeenCalled());
 
     let settled = false;
     void (async () => {
@@ -1147,7 +1166,9 @@ describe("ContainerSessionRunner — syncServiceMcp (docs/327)", () => {
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
+    let asked = false;
     const worker = await startWorker((req, res) => {
+      asked = true;
       req.resume();
       void (async () => {
         await held;
@@ -1166,7 +1187,7 @@ describe("ContainerSessionRunner — syncServiceMcp (docs/327)", () => {
     slot._agent = { process: "A" };
     try {
       const sync = runner.syncServiceMcp();
-      await new Promise((r) => setTimeout(r, 50));
+      await vi.waitFor(() => expect(asked).toBe(true));
       // The next turn retired A and spawned B with the new set.
       slot._agent = { process: "B" };
       recordServiceMcpSpawn(SESSION, [verseshot]);

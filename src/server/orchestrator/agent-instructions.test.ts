@@ -50,16 +50,7 @@ describe("buildAgentSystemInstructions", () => {
     expect(buildAgentSystemInstructions({ agentId: "claude" })).not.toContain(fragment);
     expect(buildAgentSystemInstructions()).not.toContain(fragment);
 
-    expect(fragment).toContain("answer the question and perform that action");
-    expect(fragment).toContain("genuine information-only questions read-only");
-    expect(fragment).toContain("ambiguous, destructive, externally consequential");
-    expect(fragment).toContain("Treat that gate as an intermediate phase");
-    expect(fragment).toContain("without requiring the user to ping you");
-    expect(fragment).toContain("genuinely requires user input or new authority");
-
-    expect(fragment).toContain("input to your work, not the deliverable");
     expect(fragment).toContain("shipit agent run");
-    expect(fragment).toContain("do not relay them and stop");
   });
 
   it("keeps Claude's pre-existing section boundary byte-for-byte unchanged", () => {

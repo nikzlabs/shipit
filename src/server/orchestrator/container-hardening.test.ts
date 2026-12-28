@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   kernelRuntime,
   seccompEnabled,
@@ -41,11 +43,15 @@ describe("seccomp resolution", () => {
   });
 
   it("honors a SESSION_SECCOMP_PROFILE path override", () => {
-    const opt = resolveSeccompSecurityOpt({
-      SESSION_SECCOMP: "1",
-      SESSION_SECCOMP_PROFILE: DEFAULT_SECCOMP_PROFILE_PATH,
-    });
-    expect(opt!.startsWith("seccomp=")).toBe(true);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seccomp-"));
+    const profile = path.join(dir, "custom.json");
+    fs.writeFileSync(profile, '{"defaultAction":"SCMP_ACT_LOG"}');
+    try {
+      expect(resolveSeccompSecurityOpt({ SESSION_SECCOMP: "1", SESSION_SECCOMP_PROFILE: profile }))
+        .toBe('seccomp={"defaultAction":"SCMP_ACT_LOG"}');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("fails closed when enabled but the profile is unreadable", () => {

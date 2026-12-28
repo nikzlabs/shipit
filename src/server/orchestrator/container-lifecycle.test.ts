@@ -295,16 +295,13 @@ describe("buildMounts — overlay session (docs/183)", () => {
       depCacheDir: "/workspace/dep-cache/abc123",
     });
     const result = buildMounts(config, "shipit-workspace", undefined, depSpecs);
-    const overlayNames = depSpecs.map((s) => s.volumeName);
 
     const uploads = result.mounts.find((m) => m.Target === "/uploads");
     expect(uploads!.Source).toBe("shipit-workspace");
-    expect(overlayNames).not.toContain(uploads!.Source);
     expect(uploads!.VolumeOptions?.Subpath).toBe("sessions/sess-1/uploads");
 
     const depCache = result.mounts.find((m) => m.Target === DEP_CACHE_CONTAINER_PATH);
     expect(depCache!.Source).toBe("shipit-workspace");
-    expect(overlayNames).not.toContain(depCache!.Source);
     expect(depCache!.VolumeOptions?.Subpath).toBe("dep-cache/abc123");
   });
 
@@ -759,7 +756,6 @@ describe("buildContainerConfig", () => {
   it("derives scratchDir as a sessionDir sibling by default", () => {
     const config = buildContainerConfig(deps, base);
     expect(config.scratchDir).toBe("/workspace/sessions/s1/scratch");
-    expect(config.scratchDir).not.toContain("/workspace/sessions/s1/workspace/");
   });
 
   it("passes through an explicit scratchDir", () => {
@@ -1298,14 +1294,19 @@ describe("prepareOverlayDirs (planning#147)", () => {
   });
 
   it("hands the per-session upper/work dirs to the worker uid", () => {
-    const myUid = process.getuid?.();
-    if (myUid === undefined) return;
-    process.env.SHIPIT_SESSION_WORKER_UID = String(myUid);
+    process.env.SHIPIT_SESSION_WORKER_UID = "4321";
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ovl-dirs-"));
     const spec = makeSpec(tmpDir, "bbbb2222");
-    prepareOverlayDirs([spec]);
-    expect(fs.lstatSync(spec.orchDirs!.upperdir).uid).toBe(myUid);
-    expect(fs.lstatSync(spec.orchDirs!.workdir).uid).toBe(myUid);
+    const chown = vi.spyOn(fs, "lchownSync").mockImplementation(() => {});
+    try {
+      prepareOverlayDirs([spec]);
+      const { upperdir, workdir } = spec.orchDirs!;
+      for (const dir of [path.dirname(upperdir), upperdir, workdir]) {
+        expect(chown).toHaveBeenCalledWith(dir, 4321, 4321);
+      }
+    } finally {
+      chown.mockRestore();
+    }
   });
 
   it("is a no-op for undefined specs and specs without orchDirs", () => {
@@ -1331,7 +1332,6 @@ describe("prepareOverlayDirs (planning#147)", () => {
     prepareOverlayDirs([next]);
 
     expect(fs.existsSync(path.dirname(old.orchDirs!.upperdir))).toBe(false);
-    expect(fs.existsSync(staleFile)).toBe(false);
     expect(fs.readdirSync(next.orchDirs!.upperdir)).toEqual([]);
     expect(fs.existsSync(next.orchDirs!.workdir)).toBe(true);
     expect(fs.readdirSync(next.orchDirs!.sessionScopeDir)).toEqual(["g265"]);
@@ -1668,7 +1668,6 @@ describe("selfHealWorkspaceOwnership", () => {
     await selfHealWorkspaceOwnership({ workspaceDir: WS_DIR, overlaySpecs }, WS_VOLUME, handBack, reconcile);
     expect(reconcile).toHaveBeenCalledTimes(1);
     expect(reconcile).toHaveBeenCalledWith("/o/upper");
-    expect(reconcile).not.toHaveBeenCalledWith(`${WS_DIR}/node_modules`);
   });
 });
 

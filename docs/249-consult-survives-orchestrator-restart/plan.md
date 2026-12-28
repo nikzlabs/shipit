@@ -104,10 +104,10 @@ either way. Running before `reattachInFlightTurns` in `bootstrap-managers.ts`
 closes the window rather than being the reason the card survives. Do not reorder
 it — but do not mistake the ordering for the guarantee.
 
-Pinned by three tests that fail in different directions:
+Pinned by these tests, which fail in different directions:
 `consult-card-reconcile.test.ts` → "survives an adopted turn's
-replaceInProgress"; `chat-history.test.ts` → "survives the next
-replaceInProgress even when the patch omits finalize"; and the integration
+replaceInProgress"; `chat-history.test.ts` → "finalize clears in_progress"
+and the planning#402 cases beside it; and the integration
 test's "boot leaves the card able to survive an adopted turn's row rebuild",
 which asserts it through a real `buildApp`.
 

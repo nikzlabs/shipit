@@ -86,9 +86,14 @@ describe("container-origin index", () => {
     expect(listContainers.mock.calls.length).toBe(afterFirst);
 
     // Cross the old one-second negative-cache window; immediate repeats would also pass before the fix.
-    await new Promise((resolve) => setTimeout(resolve, 1_200));
-    expect(await manager.getSessionByAnyContainerIp(BROWSER_IP)).toBeUndefined();
-    expect(listContainers.mock.calls.length).toBe(afterFirst);
+    const later = Date.now() + 1_200;
+    const now = vi.spyOn(Date, "now").mockReturnValue(later);
+    try {
+      expect(await manager.getSessionByAnyContainerIp(BROWSER_IP)).toBeUndefined();
+      expect(listContainers.mock.calls.length).toBe(afterFirst);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it("resolves a session container's IP without any help from the session network ranges", async () => {
