@@ -4,16 +4,10 @@ import {
   fail,
   isTransientStatus,
   onTerminationSignal,
-  parseFlags,
   readBodyFromFileOrStdin,
   success,
 } from "./shim-common.js";
-import {
-  INLINE_PROMPT_FLAGS,
-  REJECTED_HELP,
-  formatError,
-  type RunDeps,
-} from "./shipit.js";
+import { INLINE_PROMPT_FLAGS, formatError, parseKnownFlags, requireOk, type RunDeps } from "./shipit.js";
 // Avoid the barrel: tsx loads imports without bundling.
 import { RESERVED_ROLE_NAME } from "../../shared/types/agent-types.js";
 
@@ -60,9 +54,6 @@ function spawnTargetPayload(
   io: RunDeps["io"],
 ): Record<string, unknown> {
   const role = values.role;
-  // Preserve blank overrides so the server rejects them instead of using role defaults.
-  const named = EXPLICIT_FLAGS.filter((f) => values[f.key] !== undefined);
-
   const mode = values.billingMode;
   if (mode !== undefined && mode !== "sub" && mode !== "key") {
     fail(
@@ -71,13 +62,7 @@ function spawnTargetPayload(
     );
   }
 
-  if (role !== undefined) {
-    const payload: Record<string, unknown> = { role };
-    for (const f of named) payload[f.body] = values[f.key];
-    return payload;
-  }
-
-  const missing = EXPLICIT_FLAGS.filter((f) => f.required && !values[f.key]?.trim());
+  const missing = role === undefined ? EXPLICIT_FLAGS.filter((f) => f.required && !values[f.key]?.trim()) : [];
   if (missing.length > 0) {
     fail(
       io,
@@ -89,7 +74,8 @@ function spawnTargetPayload(
         + `completed from somewhere you cannot see. ${ROLE_HINT}`,
     );
   }
-  const payload: Record<string, unknown> = {};
+  const payload: Record<string, unknown> = role === undefined ? {} : { role };
+  // Preserve blank overrides so the server rejects them instead of using role defaults.
   for (const f of EXPLICIT_FLAGS) {
     if (values[f.key] !== undefined) payload[f.body] = values[f.key];
   }
@@ -104,7 +90,7 @@ export async function handleAgentRun(args: string[], deps: RunDeps): Promise<voi
     fail(deps.io, AGENT_RUN_INLINE_REDIRECT);
   }
 
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit agent run", args, deps, {
     values: {
       "--agent": "agent", "-a": "agent",
       "--prompt-file": "promptFile", "-f": "promptFile", "-F": "promptFile",
@@ -116,9 +102,6 @@ export async function handleAgentRun(args: string[], deps: RunDeps): Promise<voi
     },
     booleans: { "--json": "json" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit agent run: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
 
   const target = spawnTargetPayload(parsed.values, deps.io);
   const promptFile = parsed.values.promptFile;
@@ -151,9 +134,7 @@ export async function handleAgentRun(args: string[], deps: RunDeps): Promise<voi
   } finally {
     releaseSignals();
   }
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Sub-agent spawn failed"), 1);
-  }
+  requireOk(res, deps, "Sub-agent spawn failed");
 
   const status = asString(res.body.status);
   if (!status) {
@@ -197,19 +178,13 @@ export async function handleAgentRun(args: string[], deps: RunDeps): Promise<voi
 }
 
 export async function handleAgentRoles(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, { values: {}, booleans: { "--json": "json" } });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit agent roles: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
+  const parsed = parseKnownFlags("shipit agent roles", args, deps, { values: {}, booleans: { "--json": "json" } });
 
   const res = await deps.call("GET", "/agent-ops/agent/roles", undefined, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to list roles"), 1);
-  }
+  requireOk(res, deps, "Failed to list roles");
   const roles = (res.body.roles as Record<string, unknown>[] | undefined) ?? [];
   if (parsed.booleans.has("json")) {
-    deps.io.stdout(`${JSON.stringify(roles)}\n`);
-    deps.io.exit(0);
+    success(deps.io, JSON.stringify(roles));
     return;
   }
   if (roles.length === 0) {
@@ -243,18 +218,12 @@ export async function handleAgentRoles(args: string[], deps: RunDeps): Promise<v
 }
 
 export async function handleAgentParams(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, { values: {}, booleans: { "--json": "json" } });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit agent params: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
+  const parsed = parseKnownFlags("shipit agent params", args, deps, { values: {}, booleans: { "--json": "json" } });
 
   const res = await deps.call("GET", "/agent-ops/agent/params", undefined, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to list spawn parameters"), 1);
-  }
+  requireOk(res, deps, "Failed to list spawn parameters");
   if (parsed.booleans.has("json")) {
-    deps.io.stdout(`${JSON.stringify(res.body)}\n`);
-    deps.io.exit(0);
+    success(deps.io, JSON.stringify(res.body));
     return;
   }
   const harnesses = (res.body.harnesses as Record<string, unknown>[] | undefined) ?? [];
@@ -428,13 +397,10 @@ async function waitForResult(
 }
 
 export async function handleAgentResult(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit agent result", args, deps, {
     values: { "--timeout": "timeout", "-T": "timeout" },
     booleans: { "--json": "json", "--wait": "wait" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit agent result: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   if (parsed.positional.length > 1) {
     fail(deps.io, "shipit agent result: pass at most one run id.");
   }

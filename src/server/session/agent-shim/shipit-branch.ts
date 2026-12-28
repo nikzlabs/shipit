@@ -1,6 +1,6 @@
 
-import { parseFlags, fail, success } from "./shim-common.js";
-import { REJECTED_HELP, type RunDeps } from "./shipit.js";
+import { fail, success } from "./shim-common.js";
+import { parseKnownFlags, type RunDeps } from "./shipit.js";
 
 interface ResetToBaseResponse {
   outcome?: "reset" | "already-at-base" | "refused";
@@ -29,13 +29,10 @@ const RESET_USAGE = `shipit branch reset-to-base [--force --reason "<why>"] [--j
       The reason is required and is recorded in the transcript.`;
 
 export async function handleBranchResetToBase(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit branch reset-to-base", args, deps, {
     values: { "--reason": "reason" },
     booleans: { "--json": "json", "--force": "force" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit branch reset-to-base: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   if (parsed.positional.length > 0) {
     fail(deps.io, `shipit branch reset-to-base takes no arguments.\n${RESET_USAGE}`);
   }

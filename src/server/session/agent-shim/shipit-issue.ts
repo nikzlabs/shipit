@@ -12,13 +12,12 @@ import {
   capText,
   fail,
   normalizeLabels,
-  parseFlags,
   readBodyFromFileOrStdin,
   success,
   type ShimIO,
 } from "./shim-common.js";
 import { attachNote } from "./shipit-issue-rule.js";
-import { REJECTED_HELP, formatError, type RunDeps } from "./shipit.js";
+import { formatError, parseKnownFlags, requireOk, type RunDeps } from "./shipit.js";
 
 interface ResolvedTarget {
   tracker: string;
@@ -32,9 +31,7 @@ interface ResolvedIssueTarget extends ResolvedTarget {
 
 export async function loadDestinations(deps: RunDeps): Promise<TrackerDestination[]> {
   const res = await deps.call("GET", "/agent-ops/issue/trackers", undefined, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to read this repository's tracker declarations"), 1);
-  }
+  requireOk(res, deps, "Failed to read this repository's tracker declarations");
   for (const warning of (res.body.warnings as string[] | undefined) ?? []) {
     deps.io.stderr(`shipit issue: ${warning}\n`);
   }
@@ -281,13 +278,10 @@ function readRelationFlags(
 }
 
 export async function handleIssueView(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit issue view", args, deps, {
     values: { "--tracker": "tracker" },
     booleans: { "--json": "json", "--comments": "comments" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit issue view: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   const destinations = await loadDestinations(deps);
   const target = resolveIssuePointer(
     deps.io,
@@ -303,9 +297,7 @@ export async function handleIssueView(args: string[], deps: RunDeps): Promise<vo
   if (res.status === 404) {
     fail(deps.io, formatError(res, `Issue not found: ${identifier}`), 1);
   }
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to read issue"), 1);
-  }
+  requireOk(res, deps, "Failed to read issue");
 
   const issue = res.body.issue as Record<string, unknown> | undefined;
   if (!issue) {
@@ -315,17 +307,14 @@ export async function handleIssueView(args: string[], deps: RunDeps): Promise<vo
   let comments: Record<string, unknown>[] | undefined;
   if (parsed.booleans.has("comments")) {
     const cres = await deps.call("GET", `/agent-ops/issue/comments${qs}`, undefined, deps.env);
-    if (cres.status < 200 || cres.status >= 300) {
-      fail(deps.io, formatError(cres, "Failed to read issue comments"), 1);
-    }
+    requireOk(cres, deps, "Failed to read issue comments");
     comments = (cres.body.comments as Record<string, unknown>[] | undefined) ?? [];
   }
 
   const docs = res.body.docs as Record<string, unknown>[] | undefined;
   if (parsed.booleans.has("json")) {
     const payload = { ...issue, ...(docs ? { docs } : {}), ...(comments ? { comments } : {}) };
-    deps.io.stdout(`${JSON.stringify(payload)}\n`);
-    deps.io.exit(0);
+    success(deps.io, JSON.stringify(payload));
     return;
   }
   let text = renderIssue(issue, tracker, docs);
@@ -334,14 +323,11 @@ export async function handleIssueView(args: string[], deps: RunDeps): Promise<vo
 }
 
 export async function handleIssueList(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit issue list", args, deps, {
     values: { "--tracker": "tracker", "--state": "state", "--search": "search", "--limit": "limit", "-L": "limit" },
     arrays: { "--label": "label", "-l": "label" },
     booleans: { "--json": "json", "--full": "full" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit issue list: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   const destinations = await loadDestinations(deps);
   const { tracker } = resolveListTarget(deps.io, "list", parsed.values.tracker, destinations);
   const state = parsed.values.state?.toLowerCase();
@@ -361,9 +347,7 @@ export async function handleIssueList(args: string[], deps: RunDeps): Promise<vo
   for (const label of labels) params.append("label", label);
   if (limit !== undefined) params.set("limit", limit.trim());
   const res = await deps.call("GET", `/agent-ops/issue/list?${params.toString()}`, undefined, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to list issues"), 1);
-  }
+  requireOk(res, deps, "Failed to list issues");
 
   const issues = (res.body.issues as Record<string, unknown>[] | undefined) ?? [];
   const total = typeof res.body.total === "number" ? res.body.total : issues.length;
@@ -379,8 +363,7 @@ export async function handleIssueList(args: string[], deps: RunDeps): Promise<vo
       ...(incomplete ? { incomplete: true } : {}),
       ...(note ? { note } : {}),
     };
-    deps.io.stdout(`${JSON.stringify(payload)}\n`);
-    deps.io.exit(0);
+    success(deps.io, JSON.stringify(payload));
     return;
   }
   if (issues.length === 0) {
@@ -444,73 +427,47 @@ function leanListRow(issue: Record<string, unknown>): Record<string, unknown> {
   return rest;
 }
 
-export async function handleIssueLabels(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+async function listTrackerNames(
+  noun: "labels" | "statuses",
+  args: string[],
+  deps: RunDeps,
+  render: (item: Record<string, unknown>) => string,
+): Promise<void> {
+  const parsed = parseKnownFlags(`shipit issue ${noun}`, args, deps, {
     values: { "--tracker": "tracker" },
     booleans: { "--json": "json" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit issue labels: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   const destinations = await loadDestinations(deps);
-  const { tracker } = resolveListTarget(deps.io, "labels", parsed.values.tracker, destinations);
+  const { tracker } = resolveListTarget(deps.io, noun, parsed.values.tracker, destinations);
   const res = await deps.call(
     "GET",
-    `/agent-ops/issue/labels?tracker=${encodeURIComponent(tracker)}`,
+    `/agent-ops/issue/${noun}?tracker=${encodeURIComponent(tracker)}`,
     undefined,
     deps.env,
   );
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to list labels"), 1);
-  }
-  const labels = (res.body.labels as Record<string, unknown>[] | undefined) ?? [];
+  requireOk(res, deps, `Failed to list ${noun}`);
+  const items = (res.body[noun] as Record<string, unknown>[] | undefined) ?? [];
   if (parsed.booleans.has("json")) {
-    deps.io.stdout(`${JSON.stringify(labels)}\n`);
-    deps.io.exit(0);
+    success(deps.io, JSON.stringify(items));
     return;
   }
-  if (labels.length === 0) {
-    success(deps.io, `No labels available for ${tracker}.`);
+  if (items.length === 0) {
+    success(deps.io, `No ${noun} available for ${tracker}.`);
     return;
   }
-  success(deps.io, labels.map((l) => asString(l.name)).filter(Boolean).join("\n"));
+  success(deps.io, items.map(render).filter(Boolean).join("\n"));
 }
 
-export async function handleIssueStatuses(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
-    values: { "--tracker": "tracker" },
-    booleans: { "--json": "json" },
-  });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit issue statuses: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
-  const destinations = await loadDestinations(deps);
-  const { tracker } = resolveListTarget(deps.io, "statuses", parsed.values.tracker, destinations);
-  const res = await deps.call(
-    "GET",
-    `/agent-ops/issue/statuses?tracker=${encodeURIComponent(tracker)}`,
-    undefined,
-    deps.env,
-  );
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to list statuses"), 1);
-  }
-  const statuses = (res.body.statuses as Record<string, unknown>[] | undefined) ?? [];
-  if (parsed.booleans.has("json")) {
-    deps.io.stdout(`${JSON.stringify(statuses)}\n`);
-    deps.io.exit(0);
-    return;
-  }
-  if (statuses.length === 0) {
-    success(deps.io, `No statuses available for ${tracker}.`);
-    return;
-  }
-  const lines = statuses.map((s) => {
-    const name = asString(s.name);
-    const type = asString(s.type);
+export function handleIssueLabels(args: string[], deps: RunDeps): Promise<void> {
+  return listTrackerNames("labels", args, deps, (label) => asString(label.name));
+}
+
+export function handleIssueStatuses(args: string[], deps: RunDeps): Promise<void> {
+  return listTrackerNames("statuses", args, deps, (status) => {
+    const name = asString(status.name);
+    const type = asString(status.type);
     return type ? `${name} (${type})` : name;
   });
-  success(deps.io, lines.filter(Boolean).join("\n"));
 }
 
 const MAX_ISSUE_FREETEXT_CHARS = 24_000;
@@ -655,7 +612,7 @@ export async function handleIssueLabel(args: string[], deps: RunDeps): Promise<v
     );
   }
   const isEdit = sub === "edit";
-  const parsed = parseFlags(args.slice(1), {
+  const parsed = parseKnownFlags(`shipit issue label ${sub}`, args.slice(1), deps, {
     values: {
       "--name": "name",
       "-n": "name",
@@ -667,9 +624,6 @@ export async function handleIssueLabel(args: string[], deps: RunDeps): Promise<v
     },
     booleans: { "--json": "json" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit issue label ${sub}: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   const name = parsed.values.name;
   if (!name?.trim()) {
     fail(deps.io, `shipit issue label ${sub}: --name is required.`);
@@ -702,14 +656,12 @@ export async function handleIssueLabel(args: string[], deps: RunDeps): Promise<v
   if (isEdit && parsed.values.newName !== undefined) payload.newName = parsed.values.newName.trim();
   const path = isEdit ? "/agent-ops/issue/label/edit" : "/agent-ops/issue/label/create";
   const res = await deps.call("POST", path, payload, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, `Failed to ${isEdit ? "edit" : "create"} label`), 1);
-  }
+  requireOk(res, deps, `Failed to ${isEdit ? "edit" : "create"} label`);
   reportWrite(res, deps, parsed.booleans.has("json"));
 }
 
 export async function handleIssueCreate(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit issue create", args, deps, {
     values: {
       "--title": "title",
       "-t": "title",
@@ -724,9 +676,6 @@ export async function handleIssueCreate(args: string[], deps: RunDeps): Promise<
     arrays: { "--label": "label", "-l": "label", ...RELATION_FLAGS },
     booleans: { "--json": "json", "--create-missing-labels": "createMissingLabels", "--attach": "attach" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit issue create: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   const title = parsed.values.title;
   if (!title?.trim()) {
     fail(deps.io, "shipit issue create: --title is required.");
@@ -746,9 +695,7 @@ export async function handleIssueCreate(args: string[], deps: RunDeps): Promise<
   Object.assign(payload, readRelationFlags(deps.io, "create", parsed.arrays, destinations));
   if (parsed.booleans.has("createMissingLabels")) payload.createMissingLabels = true;
   const res = await deps.call("POST", "/agent-ops/issue/create", payload, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to create issue"), 1);
-  }
+  requireOk(res, deps, "Failed to create issue");
   if (parsed.booleans.has("attach")) {
     const created = resolveIssuePointer(deps.io, "create", asString(res.body.url) || asString(res.body.identifier), undefined, destinations);
     const attached = await deps.call("POST", "/agent-ops/issue/attach", { tracker, id: created.id }, deps.env);
@@ -775,13 +722,10 @@ export async function handleIssueComment(args: string[], deps: RunDeps): Promise
         "`shipit issue comment edit <ref> --comment <id> -b '<new body>'` instead.",
     );
   }
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit issue comment", args, deps, {
     values: { "-b": "body", "--body": "body", "-F": "bodyFile", "--body-file": "bodyFile", "--tracker": "tracker" },
     booleans: { "--json": "json" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit issue comment: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   const destinations = await loadDestinations(deps);
   const { tracker, trackerName, id } = resolveIssuePointer(
     deps.io,
@@ -795,14 +739,12 @@ export async function handleIssueComment(args: string[], deps: RunDeps): Promise
     fail(deps.io, "shipit issue comment: -b/--body (or --body-file -) is required.");
   }
   const res = await deps.call("POST", "/agent-ops/issue/comment", { tracker, trackerName, id, body }, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to comment on issue"), 1);
-  }
+  requireOk(res, deps, "Failed to comment on issue");
   reportWrite(res, deps, parsed.booleans.has("json"));
 }
 
 async function handleIssueCommentEdit(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit issue comment edit", args, deps, {
     values: {
       "-b": "body",
       "--body": "body",
@@ -813,9 +755,6 @@ async function handleIssueCommentEdit(args: string[], deps: RunDeps): Promise<vo
     },
     booleans: { "--json": "json" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit issue comment edit: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   const destinations = await loadDestinations(deps);
   const { tracker, trackerName, id } = resolveIssuePointer(
     deps.io,
@@ -842,14 +781,12 @@ async function handleIssueCommentEdit(args: string[], deps: RunDeps): Promise<vo
     { tracker, trackerName, id, commentId: commentId.trim(), body },
     deps.env,
   );
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to edit comment"), 1);
-  }
+  requireOk(res, deps, "Failed to edit comment");
   reportWrite(res, deps, parsed.booleans.has("json"));
 }
 
 export async function handleIssueEdit(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit issue edit", args, deps, {
     values: {
       "--title": "title",
       "-b": "body",
@@ -862,9 +799,6 @@ export async function handleIssueEdit(args: string[], deps: RunDeps): Promise<vo
     arrays: { "--label": "label", "-l": "label", ...RELATION_FLAGS, ...REMOVE_RELATION_FLAGS },
     booleans: { "--json": "json", "--create-missing-labels": "createMissingLabels" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit issue edit: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   const destinations = await loadDestinations(deps);
   const { tracker, trackerName, id } = resolveIssuePointer(
     deps.io,
@@ -893,20 +827,15 @@ export async function handleIssueEdit(args: string[], deps: RunDeps): Promise<vo
   Object.assign(payload, relationPayload);
   if (parsed.booleans.has("createMissingLabels")) payload.createMissingLabels = true;
   const res = await deps.call("POST", "/agent-ops/issue/edit", payload, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to edit issue"), 1);
-  }
+  requireOk(res, deps, "Failed to edit issue");
   reportWrite(res, deps, parsed.booleans.has("json"));
 }
 
 export async function handleIssueStatus(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit issue status", args, deps, {
     values: { "--tracker": "tracker" },
     booleans: { "--json": "json" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit issue status: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   const destinations = await loadDestinations(deps);
   const { tracker, trackerName, id } = resolveIssuePointer(
     deps.io,
@@ -920,20 +849,15 @@ export async function handleIssueStatus(args: string[], deps: RunDeps): Promise<
     fail(deps.io, "shipit issue status: a target status is required (a normalized type like `completed`, or a native state name).");
   }
   const res = await deps.call("POST", "/agent-ops/issue/status", { tracker, trackerName, id, status }, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to set status"), 1);
-  }
+  requireOk(res, deps, "Failed to set status");
   reportWrite(res, deps, parsed.booleans.has("json"));
 }
 
 export async function handleIssueAssign(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit issue assign", args, deps, {
     values: { "--tracker": "tracker" },
     booleans: { "--json": "json", "--none": "none" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit issue assign: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   const destinations = await loadDestinations(deps);
   const { tracker, trackerName, id } = resolveIssuePointer(
     deps.io,
@@ -948,8 +872,6 @@ export async function handleIssueAssign(args: string[], deps: RunDeps): Promise<
     fail(deps.io, "shipit issue assign: an assignee is required (a login/email/display name, `me`, or --none to unassign).");
   }
   const res = await deps.call("POST", "/agent-ops/issue/assign", { tracker, trackerName, id, assignee }, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to set assignee"), 1);
-  }
+  requireOk(res, deps, "Failed to set assignee");
   reportWrite(res, deps, parsed.booleans.has("json"));
 }

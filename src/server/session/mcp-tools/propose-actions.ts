@@ -1,5 +1,6 @@
 
 import type { ToolDescriptor } from "./types.js";
+import { postToWorker, toolError } from "./worker-call.js";
 import {
   validateProposeActions,
   MAX_ACTIONS,
@@ -107,49 +108,25 @@ export const proposeActionsTool: ToolDescriptor = {
 
     const pre = validateProposeActions(a);
     if ("error" in pre) {
-      return {
-        content: [{ type: "text", text: `propose_actions failed: ${pre.error}` }],
-        isError: true,
-      };
+      return toolError(`propose_actions failed: ${pre.error}`);
     }
 
-    try {
-      const res = await fetch(`${workerUrl}/agent-ops/propose-actions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: a.title, actions: a.actions }),
-      });
-      const body = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        count?: number;
-      };
-      if (!res.ok) {
-        const reason = body.error || `propose_actions service returned HTTP ${res.status}`;
-        return {
-          content: [{ type: "text", text: `propose_actions failed: ${reason}` }],
-          isError: true,
-        };
-      }
-      const n = body.count ?? (a.actions as unknown[]).length;
-      return {
-        content: [
-          {
-            type: "text",
-            text:
-              `Posted an action card with ${n} action${n === 1 ? "" : "s"} in the chat. ` +
-              "The user can tick a subset and submit when they're ready — it arrives as a new message. " +
-              "Do not repeat these suggestions in prose; end your turn.",
-          },
-        ],
-      };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      return {
-        content: [
-          { type: "text", text: `propose_actions could not reach the worker: ${message}` },
-        ],
-        isError: true,
-      };
-    }
+    const res = await postToWorker<{ count?: number }>(
+      workerUrl, "/agent-ops/propose-actions", "propose_actions", { title: a.title, actions: a.actions },
+    );
+    if ("content" in res) return res;
+    const { body } = res;
+    const n = body.count ?? (a.actions as unknown[]).length;
+    return {
+      content: [
+        {
+          type: "text",
+          text:
+            `Posted an action card with ${n} action${n === 1 ? "" : "s"} in the chat. ` +
+            "The user can tick a subset and submit when they're ready — it arrives as a new message. " +
+            "Do not repeat these suggestions in prose; end your turn.",
+        },
+      ],
+    };
   },
 };

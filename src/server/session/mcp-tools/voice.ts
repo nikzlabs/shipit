@@ -1,5 +1,6 @@
 
 import type { ToolDescriptor } from "./types.js";
+import { postToWorker } from "./worker-call.js";
 
 const TOOL_DESCRIPTION = [
   "Emit a short, ear-shaped spoken summary for the user. Call this ONLY when you",
@@ -53,43 +54,20 @@ export const voiceTool: ToolDescriptor = {
       summary?: string;
       context?: Record<string, unknown>;
     };
-    try {
-      const res = await fetch(`${workerUrl}/agent-ops/voice/note`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          summary: a.summary,
-          context: a.context,
-        }),
-      });
-      const body = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        delivered?: boolean;
-      };
-      if (!res.ok) {
-        const reason = body.error || `voice service returned HTTP ${res.status}`;
-        return {
-          content: [{ type: "text", text: `voice_note failed: ${reason}` }],
-          isError: true,
-        };
-      }
-      const delivered = body.delivered === true;
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify({ status: delivered ? "delivered" : "not_delivered", delivered }),
-          },
-        ],
-      };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      return {
-        content: [
-          { type: "text", text: `voice_note could not reach the worker: ${message}` },
-        ],
-        isError: true,
-      };
-    }
+    const res = await postToWorker<{ delivered?: boolean }>(workerUrl, "/agent-ops/voice/note", "voice_note", {
+      summary: a.summary,
+      context: a.context,
+    }, "voice");
+    if ("content" in res) return res;
+    const { body } = res;
+    const delivered = body.delivered === true;
+    return {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({ status: delivered ? "delivered" : "not_delivered", delivered }),
+        },
+      ],
+    };
   },
 };

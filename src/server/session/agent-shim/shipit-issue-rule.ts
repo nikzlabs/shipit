@@ -2,7 +2,7 @@ import type { IssueRuleView, IssueSessionLink } from "../../shared/types.js";
 import { describeIssueEvent, describeIssueFilters } from "../../shared/issue-rule-describe.js";
 import { asString, fail, parseFlags, readBodyFromFileOrStdin, success } from "./shim-common.js";
 import { loadDestinations, resolveIssuePointer } from "./shipit-issue.js";
-import { REJECTED_HELP, formatError, type RunDeps } from "./shipit.js";
+import { parseKnownFlags, requireOk, type RunDeps } from "./shipit.js";
 
 // docs/350-issue-event-triggers — the issues this session is attached to, and the rule that lets a
 // comment on one of them wake it.
@@ -18,14 +18,10 @@ export function attachNote(body: Record<string, unknown>): string {
 }
 
 function readFlags(args: string[], deps: RunDeps, verb: string, booleans: Record<string, string> = {}) {
-  const parsed = parseFlags(args, {
+  return parseKnownFlags(`shipit issue ${verb}`, args, deps, {
     values: { "--tracker": "tracker" },
     booleans: { "--json": "json", ...booleans },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit issue ${verb}: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
-  return parsed;
 }
 
 async function changeAttachment(verb: "attach" | "detach", args: string[], deps: RunDeps): Promise<void> {
@@ -42,7 +38,7 @@ async function changeAttachment(verb: "attach" | "detach", args: string[], deps:
     { tracker, id, ...(parsed.booleans.has("takeOver") ? { takeOver: true } : {}) },
     deps.env,
   );
-  if (res.status < 200 || res.status >= 300) fail(deps.io, formatError(res, `Failed to ${verb}`), 1);
+  requireOk(res, deps, `Failed to ${verb}`);
   if (parsed.booleans.has("json")) {
     success(deps.io, JSON.stringify(res.body));
     return;
@@ -85,7 +81,7 @@ async function showRules(args: string[], deps: RunDeps): Promise<void> {
     fail(deps.io, `Unsupported shipit issue rule subcommand: ${parsed.positional[0]}\nThe user pauses and deletes a rule in Settings → Integrations; you propose changes with \`shipit issue rule propose\`.`);
   }
   const res = await deps.call("GET", "/agent-ops/issue/rule", undefined, deps.env);
-  if (res.status < 200 || res.status >= 300) fail(deps.io, formatError(res, "Failed to read the issue rules"), 1);
+  requireOk(res, deps, "Failed to read the issue rules");
   if (parsed.booleans.has("json")) {
     success(deps.io, JSON.stringify(res.body));
     return;
@@ -118,7 +114,7 @@ async function proposeRule(args: string[], deps: RunDeps): Promise<void> {
   if (!file) fail(deps.io, PROPOSE_HELP);
   const text = await readBodyFromFileOrStdin(file, deps.io, "shipit issue rule propose", "proposal file");
   const res = await deps.call("POST", "/agent-ops/issue/rule/propose", { text, ...(id ? { id } : {}) }, deps.env);
-  if (res.status < 200 || res.status >= 300) fail(deps.io, formatError(res, "Failed to propose the issue rule"), 1);
+  requireOk(res, deps, "Failed to propose the issue rule");
   if (parsed.booleans.has("json")) {
     success(deps.io, JSON.stringify(res.body));
     return;

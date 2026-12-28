@@ -1,4 +1,5 @@
 import type { ToolDescriptor } from "./types.js";
+import { postToWorker, toolError } from "./worker-call.js";
 import {
   validateRepoSessionProposal,
   MAX_PROMPT_LEN,
@@ -75,54 +76,29 @@ export const proposeRepoSessionTool: ToolDescriptor = {
 
     const pre = validateRepoSessionProposal(a);
     if ("error" in pre) {
-      return {
-        content: [{ type: "text", text: `propose_repo_session failed: ${pre.error}` }],
-        isError: true,
-      };
+      return toolError(`propose_repo_session failed: ${pre.error}`);
     }
 
-    try {
-      const res = await fetch(`${workerUrl}/agent-ops/propose-repo-session`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(pre),
-      });
-      const body = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        repo?: string;
-        registered?: boolean;
-      };
-      if (!res.ok) {
-        const reason = body.error || `propose_repo_session service returned HTTP ${res.status}`;
-        return {
-          content: [{ type: "text", text: `propose_repo_session failed: ${reason}` }],
-          isError: true,
-        };
-      }
-      const repo = body.repo ?? pre.repo;
-      const newRepoNote = body.registered === false
-        ? ` ${repo} is not in ShipIt yet; the card says so, and starting it adds the repository.`
-        : "";
-      return {
-        content: [
-          {
-            type: "text",
-            text:
-              `Posted a card proposing a session on ${repo}.${newRepoNote} `
-              + "The user starts or declines it from the card, and ShipIt tells you which at the start "
-              + "of your next turn. A started session runs independently of this one — you will not "
-              + "hear back from it. Do not repeat the proposal in prose.",
-          },
-        ],
-      };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      return {
-        content: [
-          { type: "text", text: `propose_repo_session could not reach the worker: ${message}` },
-        ],
-        isError: true,
-      };
-    }
+    const res = await postToWorker<{ repo?: string; registered?: boolean }>(
+      workerUrl, "/agent-ops/propose-repo-session", "propose_repo_session", pre,
+    );
+    if ("content" in res) return res;
+    const { body } = res;
+    const repo = body.repo ?? pre.repo;
+    const newRepoNote = body.registered === false
+      ? ` ${repo} is not in ShipIt yet; the card says so, and starting it adds the repository.`
+      : "";
+    return {
+      content: [
+        {
+          type: "text",
+          text:
+            `Posted a card proposing a session on ${repo}.${newRepoNote} `
+            + "The user starts or declines it from the card, and ShipIt tells you which at the start "
+            + "of your next turn. A started session runs independently of this one — you will not "
+            + "hear back from it. Do not repeat the proposal in prose.",
+        },
+      ],
+    };
   },
 };

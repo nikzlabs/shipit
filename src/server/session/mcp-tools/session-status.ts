@@ -1,4 +1,5 @@
 import type { ToolDescriptor } from "./types.js";
+import { postToWorker, toolError } from "./worker-call.js";
 import { MAX_PAYLOAD_LEN, MAX_DESC_LEN, MAX_ID_LEN, MAX_LABEL_LEN } from "../../shared/propose-actions-validation.js";
 import {
   ADVERTISED_STATUS_LEN,
@@ -171,72 +172,38 @@ export const sessionStatusTool: ToolDescriptor = {
     // pre-check assumes one and the route owns that refusal.
     const pre = validateSessionStatus(a, { hasStoredCard: true });
     if ("error" in pre) {
-      return {
-        content: [{ type: "text", text: `session_status failed: ${pre.error}` }],
-        isError: true,
-      };
+      return toolError(`session_status failed: ${pre.error}`);
     }
     // req 26 — the status card's own rule, so it is not in the shared item validator.
     const missingDescription = pre.actions ? requireOfferDescriptions(pre.actions) : null;
     if (missingDescription) {
-      return {
-        content: [{ type: "text", text: `session_status failed: ${missingDescription}` }],
-        isError: true,
-      };
+      return toolError(`session_status failed: ${missingDescription}`);
     }
 
-    try {
-      const res = await fetch(`${workerUrl}/agent-ops/session-status`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          lastTurn: a.lastTurn,
-          status: a.status,
-          needsYou: a.needsYou,
-          actions: a.actions,
-          replaceActions: a.replaceActions,
-        }),
-      });
-      const body = (await res.json().catch(() => null)) as {
-        ok?: unknown;
-        error?: string;
-        actions?: OfferReply[];
-      } | null;
-      if (!res.ok) {
-        const reason = body?.error || `session_status service returned HTTP ${res.status}`;
-        return {
-          content: [{ type: "text", text: `session_status failed: ${reason}` }],
-          isError: true,
-        };
-      }
-      // A reply that cannot be read is not evidence the card was written, and
-      // saying it was would cost the turn its only chance to write one.
-      if (body?.ok !== true || !Array.isArray(body.actions) || !body.actions.every(isOffer)) {
-        return {
-          content: [{
-            type: "text",
-            text: "session_status failed: the service answered HTTP "
-              + `${res.status} with a reply this tool could not read, so the card may not have been written. Call it again.`,
-          }],
-          isError: true,
-        };
-      }
-      return {
-        content: [
-          {
-            type: "text",
-            text: `The status card above the input field is up to date.${describeOffers(body.actions)}`,
-          },
-        ],
-      };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      return {
-        content: [
-          { type: "text", text: `session_status could not reach the worker: ${message}` },
-        ],
-        isError: true,
-      };
+    const res = await postToWorker<{ ok?: unknown; actions?: OfferReply[] }>(workerUrl, "/agent-ops/session-status", "session_status", {
+      lastTurn: a.lastTurn,
+      status: a.status,
+      needsYou: a.needsYou,
+      actions: a.actions,
+      replaceActions: a.replaceActions,
+    });
+    if ("content" in res) return res;
+    const { body } = res;
+    // A reply that cannot be read is not evidence the card was written, and
+    // saying it was would cost the turn its only chance to write one.
+    if (body.ok !== true || !Array.isArray(body.actions) || !body.actions.every(isOffer)) {
+      return toolError(
+        "session_status failed: the service answered HTTP "
+          + `${res.status} with a reply this tool could not read, so the card may not have been written. Call it again.`,
+      );
     }
+    return {
+      content: [
+        {
+          type: "text",
+          text: `The status card above the input field is up to date.${describeOffers(body.actions)}`,
+        },
+      ],
+    };
   },
 };

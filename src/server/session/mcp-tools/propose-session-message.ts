@@ -1,4 +1,5 @@
 import type { ToolDescriptor } from "./types.js";
+import { postToWorker, toolError } from "./worker-call.js";
 import {
   validateSessionMessageProposal,
   MAX_PROPOSED_MESSAGE_LEN,
@@ -66,53 +67,29 @@ export const proposeSessionMessageTool: ToolDescriptor = {
 
     const pre = validateSessionMessageProposal(a);
     if ("error" in pre) {
-      return {
-        content: [{ type: "text", text: `propose_session_message failed: ${pre.error}` }],
-        isError: true,
-      };
+      return toolError(`propose_session_message failed: ${pre.error}`);
     }
 
-    try {
-      const res = await fetch(`${workerUrl}/agent-ops/propose-session-message`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(pre),
-      });
-      const body = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        targetTitle?: string;
-      };
-      if (!res.ok) {
-        const reason = body.error || `propose_session_message service returned HTTP ${res.status}`;
-        return {
-          content: [{ type: "text", text: `propose_session_message failed: ${reason}` }],
-          isError: true,
-        };
-      }
-      // Another session's agent can rename it, so its title is quoted data here.
-      const target = body.targetTitle
-        ? `"${body.targetTitle.replace(/\s+/g, " ").replace(/["[\]]/g, "").trim().slice(0, 200)}"`
-        : pre.sessionId;
-      return {
-        content: [
-          {
-            type: "text",
-            text:
-              `Posted a card proposing a message to ${target}. `
-              + "The user sends or declines it from the card, and ShipIt tells you which at the start "
-              + "of your next turn. It is delivered once — no reply comes back to you, and you cannot "
-              + "send another without proposing another card. Do not repeat the message in prose.",
-          },
-        ],
-      };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      return {
-        content: [
-          { type: "text", text: `propose_session_message could not reach the worker: ${message}` },
-        ],
-        isError: true,
-      };
-    }
+    const res = await postToWorker<{ targetTitle?: string }>(
+      workerUrl, "/agent-ops/propose-session-message", "propose_session_message", pre,
+    );
+    if ("content" in res) return res;
+    const { body } = res;
+    // Another session's agent can rename it, so its title is quoted data here.
+    const target = body.targetTitle
+      ? `"${body.targetTitle.replace(/\s+/g, " ").replace(/["[\]]/g, "").trim().slice(0, 200)}"`
+      : pre.sessionId;
+    return {
+      content: [
+        {
+          type: "text",
+          text:
+            `Posted a card proposing a message to ${target}. `
+            + "The user sends or declines it from the card, and ShipIt tells you which at the start "
+            + "of your next turn. It is delivered once — no reply comes back to you, and you cannot "
+            + "send another without proposing another card. Do not repeat the message in prose.",
+        },
+      ],
+    };
   },
 };
