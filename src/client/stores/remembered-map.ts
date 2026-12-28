@@ -10,7 +10,7 @@ export function loadRememberedMap<T>(storageKey: string, sanitize: (raw: unknown
     const out: Record<string, T> = {};
     for (const [key, value] of Object.entries(parsed as Record<string, unknown>).slice(-MAX_REMEMBERED)) {
       const entry = sanitize(value);
-      if (entry) out[key] = entry;
+      if (entry !== null) out[key] = entry;
     }
     return out;
   });

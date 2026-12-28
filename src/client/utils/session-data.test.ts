@@ -900,7 +900,7 @@ describe("loadSessionHistory — a question that waits through an inbox turn", (
 });
 
 describe("loadSessionHistory — preview status", () => {
-  const status = (known: boolean) => ({ known, running: known, port: 3000, url: "/preview/s1", source: "compose", detectedPorts: [] });
+  const status = (known: boolean) => ({ known, running: known, port: 3000, url: "/preview/s1", source: "detected", detectedPorts: [] });
   let answers: Record<string, unknown>[];
   let reads: number;
 
@@ -927,7 +927,7 @@ describe("loadSessionHistory — preview status", () => {
     answers = [status(true)];
     await loadSessionHistory("s1");
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(usePreviewStore.getState().status).toMatchObject({ running: true, port: 3000, source: "compose" });
+    expect(usePreviewStore.getState().status).toMatchObject({ running: true, port: 3000, source: "detected" });
     expect(reads).toBe(1);
   });
 

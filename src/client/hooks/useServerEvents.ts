@@ -6,7 +6,7 @@ import { useSessionStore } from "../stores/session-store.js";
 import { useRepoStore } from "../stores/repo-store.js";
 import { useUiStore } from "../stores/ui-store.js";
 import { usePrStore } from "../stores/pr-store.js";
-import { useSettingsStore } from "../stores/settings-store.js";
+import { useSettingsStore, type NonTurnModelResolved } from "../stores/settings-store.js";
 import { useMcpStore } from "../stores/mcp-store.js";
 import { useEgressStore } from "../stores/egress-store.js";
 import { useScheduleStore } from "../stores/schedule-store.js";
@@ -478,16 +478,7 @@ export function useServerEvents(): void {
         roles?: RoleView[];
 
         nonTurnModel?: { serviceId: string; billingMode: "sub" | "key"; modelId: string } | null;
-        nonTurnModelResolved?: {
-          serviceId: string;
-          billingMode: "sub" | "key";
-          modelId: string;
-          serviceName: string;
-          label: string;
-          harnessId?: string;
-          execution?: "harness" | "direct";
-          source: "pinned" | "default";
-        } | null;
+        nonTurnModelResolved?: NonTurnModelResolved | null;
 
         backgroundWorkModels?: EligibleModelOption[];
 

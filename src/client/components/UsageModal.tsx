@@ -9,8 +9,7 @@ import { subscriptionWindowIsCurrent } from "../../server/shared/types/usage-lim
 import { formatTokenCount, getContextLevel, type ModelInfo } from "../utils/model-info.js";
 import { formatModelName } from "../utils/format-model.js";
 import { RUNNING_FIGURE_TITLE, formatCost, formatEstimate, turnCostDisplay } from "../utils/format-cost.js";
-import { MODE_LABEL } from "./BillingModePill.js";
-import { serviceLabel } from "../utils/service-label.js";
+import { MODE_LABEL, serviceLabel } from "../utils/service-label.js";
 import { useSessionStore } from "../stores/session-store.js";
 
 interface UsageModalProps {
