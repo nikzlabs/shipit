@@ -6,6 +6,7 @@ import type { FastifyInstance } from "fastify";
 import { buildApp } from "../index.js";
 import { SessionManager } from "../sessions.js";
 import { ChatHistoryManager } from "../chat-history.js";
+import { saveUploadedFile } from "../services/files.js";
 import { AuthManager } from "../agents/claude/auth-manager.js";
 import { GitManager } from "../../shared/git.js";
 import { DatabaseManager } from "../../shared/database.js";
@@ -427,7 +428,7 @@ describe("Integration: rewind and fork", () => {
       role: "user",
       text: "keep upload",
       files: [{ path: "/uploads/kept.txt", contentPreview: "kept upload" }],
-      uploadPaths: ["/uploads/kept.txt"],
+      uploadPaths: ["/uploads/kept.txt", "/uploads/deleted.txt"],
     });
     chatHistoryManager.append(sessionId, { role: "assistant", text: "kept response", agentMessageId: "msg-kept" });
     // An armed timer stays with this session (docs/354-session-timers); one that ended is history.
@@ -454,6 +455,8 @@ describe("Integration: rewind and fork", () => {
     expect(copied.map((m) => m.timerCard?.timerId ?? m.text)).toEqual(["keep upload", "kept response", "fired"]);
     expect(child?.workspaceDir).toBeTruthy();
     expect(fs.existsSync(path.join(path.dirname(child!.workspaceDir!), "uploads", "kept.txt"))).toBe(true);
+    const reattached = await saveUploadedFile(path.join(path.dirname(child!.workspaceDir!), "uploads"), "deleted.txt", Buffer.from("x"));
+    expect(reattached.name).toBe("deleted-1.txt");
 
     const parentMessages = chatHistoryManager.load(sessionId);
     expect(parentMessages.at(-1)).toMatchObject({

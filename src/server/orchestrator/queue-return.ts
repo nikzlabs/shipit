@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
 import type { FileContextRef, WsReturnedQueueMessage } from "../shared/types.js";
 import type { QueuedMessage, SessionRunnerInterface } from "./session-runner.js";
 import { forgetHeldEntries } from "./held-turns.js";
@@ -11,7 +13,7 @@ import { settleDroppedQueueEntries } from "./turn-settlement.js";
 
 type StoppedRunner = Pick<
   SessionRunnerInterface,
-  "sessionId" | "messageQueue" | "answerHoldStore" | "emitMessage" | "getQueueSnapshot"
+  "sessionId" | "sessionDir" | "messageQueue" | "answerHoldStore" | "emitMessage" | "getQueueSnapshot"
 >;
 
 interface Returned {
@@ -32,11 +34,17 @@ export function isUsersOwnEntry(entry: QueuedMessage): boolean {
     && entry.steeredDispatch !== true;
 }
 
-function toReturned(entry: QueuedMessage): WsReturnedQueueMessage {
+/** The user deleted it while the message waited; back in the input box it would make the next send fail. */
+function isDeletedUpload(sessionDir: string, filePath: string): boolean {
+  return filePath.startsWith("/uploads/") && !existsSync(path.join(path.dirname(sessionDir), filePath));
+}
+
+function toReturned(entry: QueuedMessage, sessionDir: string): WsReturnedQueueMessage {
   const files = new Map<string, FileContextRef>();
   for (const file of entry.files ?? []) if (!files.has(file.path)) files.set(file.path, file);
   const uploads = [...(entry.uploads ?? []).map((u) => u.path), ...(entry.uploadPaths ?? [])];
-  for (const path of uploads) if (!files.has(path)) files.set(path, { path });
+  for (const upload of uploads) if (!files.has(upload)) files.set(upload, { path: upload });
+  for (const filePath of files.keys()) if (isDeletedUpload(sessionDir, filePath)) files.delete(filePath);
   return {
     id: queueEntryId(entry),
     text: entry.text,
@@ -54,7 +62,7 @@ function leaveQueue(runner: StoppedRunner, leaving: QueuedMessage[]): void {
   if (own.length > 0) {
     const waiting = [
       ...(returnedByRunner.get(runner) ?? []),
-      ...own.map((entry) => ({ message: toReturned(entry), sendOrder: entry.sendOrder })),
+      ...own.map((entry) => ({ message: toReturned(entry, runner.sessionDir), sendOrder: entry.sendOrder })),
     ];
     waiting.sort((a, b) => (a.sendOrder ?? Infinity) - (b.sendOrder ?? Infinity));
     returnedByRunner.set(runner, waiting);

@@ -239,6 +239,9 @@ describe("Integration: Interrupt and Redirect", () => {
       await client.receive();
       client.send({ type: "send_message", text: "first message" });
       const turn = await waitForClaude(() => lastClaude);
+      const uploadsDir = path.join(path.dirname(app.runnerRegistry.get(client.sessionId)!.sessionDir), "uploads");
+      fs.mkdirSync(uploadsDir, { recursive: true });
+      fs.writeFileSync(path.join(uploadsDir, "shot.png"), "x");
       const id = await queueTyped(client, "queued message", {
         files: [{ path: "src/a.ts" }],
         uploads: [{ path: "/uploads/shot.png", type: "upload" }],

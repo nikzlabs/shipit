@@ -4,6 +4,7 @@ import type { NavigateFunction } from "react-router-dom";
 import type { SessionInfo } from "../../server/shared/types.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useFileStore } from "../stores/file-store.js";
+import { useSettingsStore } from "../stores/settings-store.js";
 import { useUiStore } from "../stores/ui-store.js";
 import { useRepoStore } from "../stores/repo-store.js";
 import { resumeSessionInternal, resetSessionState, scopeIssuesOnLeave, scopeIssuesToSession } from "../stores/actions/session-actions.js";
@@ -98,6 +99,7 @@ export function useSessionActivation(params: {
       if (result && !ac.signal.aborted) {
         useSessionStore.getState().setSessionId(result.sessionId);
         useFileStore.getState().restoreUploads(result.sessionId);
+        useSettingsStore.getState().restorePendingFiles(result.sessionId);
         scopeIssuesToSession(result.sessionId);
       }
     })();
@@ -142,6 +144,7 @@ export function useSessionActivation(params: {
       ) {
         useSessionStore.getState().setSessionId(result!.sessionId);
         useFileStore.getState().restoreUploads(result!.sessionId);
+        useSettingsStore.getState().restorePendingFiles(result!.sessionId);
       }
     },
     [navigate],

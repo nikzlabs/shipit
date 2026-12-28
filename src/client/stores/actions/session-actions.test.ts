@@ -180,6 +180,63 @@ describe("resumeSessionInternal", () => {
     expect(useSettingsStore.getState().pendingFiles).toEqual([]);
   });
 
+  it("brings the file chips back with their session, without the removed and the sent ones", () => {
+    const settings = () => useSettingsStore.getState();
+    settings().reset();
+    useSessionStore.setState({ sessionId: "session-a" });
+    settings().addPendingFile("src/a.ts");
+    settings().addPendingFile("src/b.ts");
+    settings().removePendingFile(0);
+
+    resumeSessionInternal("session-b");
+    settings().addPendingFile("README.md");
+    resumeSessionInternal("session-a");
+    expect(settings().pendingFiles).toEqual([{ path: "src/b.ts" }]);
+
+    // A send clears the chips of the session on screen only.
+    settings().clearPendingFiles();
+    resumeSessionInternal("session-b");
+    expect(settings().pendingFiles).toEqual([{ path: "README.md" }]);
+    resumeSessionInternal("session-a");
+    expect(settings().pendingFiles).toEqual([]);
+  });
+
+  it("does not give a claimed session the chips of a session that is still on screen", () => {
+    const settings = () => useSettingsStore.getState();
+    settings().reset();
+    useSessionStore.setState({ sessionId: "session-b" });
+    settings().addPendingFile("README.md");
+    resumeSessionInternal("session-a");
+    settings().addPendingFile("src/a.ts");
+
+    // A claim that lands before the view has left session A.
+    useSessionStore.getState().setSessionId("session-c");
+    settings().restorePendingFiles("session-c");
+    expect(settings().pendingFiles).toEqual([]);
+    resumeSessionInternal("session-a");
+    expect(settings().pendingFiles).toEqual([{ path: "src/a.ts" }]);
+  });
+
+  it("brings the file chips back after the new-session view, which clears the session id first", () => {
+    const settings = () => useSettingsStore.getState();
+    settings().reset();
+    useSessionStore.setState({ sessionId: "session-a" });
+    settings().addPendingFile("src/a.ts");
+
+    useSessionStore.getState().setSessionId(undefined);
+    resetSessionState();
+    expect(settings().pendingFiles).toEqual([]);
+
+    // A file added before the claim stays with the claimed session.
+    settings().addPendingFile("src/new.ts");
+    useSessionStore.getState().setSessionId("session-c");
+    settings().restorePendingFiles("session-c");
+    resumeSessionInternal("session-a");
+    expect(settings().pendingFiles).toEqual([{ path: "src/a.ts" }]);
+    resumeSessionInternal("session-c");
+    expect(settings().pendingFiles).toEqual([{ path: "src/new.ts" }]);
+  });
+
   it("resets the mobile panel to chat so a switch never lands on the previous session's workspace tab", () => {
 
     useSessionStore.setState({ sessionId: "session-a" });

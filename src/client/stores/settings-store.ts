@@ -15,6 +15,7 @@ import {
   settingRequest,
   writeBrowserValue,
 } from "./setting-values.js";
+import { useSessionStore } from "./session-store.js";
 import { findSetting, type SettingKey } from "../../server/shared/settings-catalogue/index.js";
 import { responseError } from "../utils/response-error.js";
 import type { KeybindingId } from "../keybindings/registry.js";
@@ -285,6 +286,11 @@ interface SettingsState {
   removePendingFile: (index: number) => void;
   clearPendingFiles: () => void;
   setPendingFiles: (files: FileContextRef[]) => void;
+  /** For a deleted upload, which can also have a chip here. */
+  forgetPendingFile: (sessionId: string, filePath: string) => void;
+  /** For leaving a session: takes the chips off screen and keeps them for its return. */
+  hidePendingFiles: () => void;
+  restorePendingFiles: (sessionId: string) => void;
   reset: () => void;
 
   submitGitHubToken: (token: string) => Promise<{
@@ -321,6 +327,11 @@ function initialNumber(key: SettingKey): number {
   const value = INITIAL_SETTING_VALUES[key];
   return typeof value === "number" ? value : 1;
 }
+
+/** Written on every change, because some switch paths clear the session id before they clear the chips. */
+const pendingFilesBySession = new Map<string, FileContextRef[]>();
+/** The session whose chips are on screen; none for a new-session draft before its claim. */
+let pendingFilesOwner: string | undefined;
 
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   settingValues: INITIAL_SETTING_VALUES,
@@ -559,24 +570,49 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   })),
   setGithubRateLimit: (state) => set({ githubRateLimit: state }),
 
-  addPendingFile: (filePath) =>
-    set((state) => {
-      if (state.pendingFiles.some((f) => f.path === filePath)) {
-        return state;
-      }
-      return { pendingFiles: [...state.pendingFiles, { path: filePath }] };
-    }),
+  addPendingFile: (filePath) => {
+    const files = get().pendingFiles;
+    if (!files.some((f) => f.path === filePath)) get().setPendingFiles([...files, { path: filePath }]);
+  },
 
-  removePendingFile: (index) =>
-    set((state) => ({
-      pendingFiles: state.pendingFiles.filter((_, i) => i !== index),
-    })),
+  removePendingFile: (index) => get().setPendingFiles(get().pendingFiles.filter((_, i) => i !== index)),
 
-  clearPendingFiles: () => set({ pendingFiles: [] }),
+  clearPendingFiles: () => get().setPendingFiles([]),
 
-  setPendingFiles: (files) => set({ pendingFiles: files }),
+  setPendingFiles: (files) => {
+    const sessionId = useSessionStore.getState().sessionId;
+    if (sessionId) pendingFilesBySession.set(sessionId, files);
+    pendingFilesOwner = sessionId;
+    set({ pendingFiles: files });
+  },
 
-  reset: () => set({ pendingFiles: [] }),
+  forgetPendingFile: (sessionId, filePath) => {
+    const without = (files: FileContextRef[]) => files.filter((f) => f.path !== filePath);
+    pendingFilesBySession.set(sessionId, without(pendingFilesBySession.get(sessionId) ?? []));
+    if (pendingFilesOwner === sessionId) set({ pendingFiles: without(get().pendingFiles) });
+  },
+
+  hidePendingFiles: () => {
+    pendingFilesOwner = undefined;
+    set({ pendingFiles: [] });
+  },
+
+  restorePendingFiles: (sessionId) => {
+    const saved = pendingFilesBySession.get(sessionId) ?? [];
+    // A new-session draft keeps its files at the claim. A late claim can also find another session's chips here.
+    const draft = pendingFilesOwner === undefined ? get().pendingFiles : [];
+    const added = draft.filter((f) => !saved.some((s) => s.path === f.path));
+    const files = [...saved, ...added];
+    pendingFilesBySession.set(sessionId, files);
+    pendingFilesOwner = sessionId;
+    set({ pendingFiles: files });
+  },
+
+  reset: () => {
+    pendingFilesBySession.clear();
+    pendingFilesOwner = undefined;
+    set({ pendingFiles: [] });
+  },
 
   /*
     The address is `integrations.github.connection`'s, so this names neither the

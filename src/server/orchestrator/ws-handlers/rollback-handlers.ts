@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import type { AgentId, WsClientMessage } from "../../shared/types.js";
 import type { ConnectionCtx, AppCtx, RunnerCtx } from "./types.js";
 import { getErrorMessage } from "../validation.js";
+import { retireUploadName } from "../services/files.js";
 import { buildConversationReplay, replaySpillDirs } from "../services/replay.js";
 import type { ReplayOptions } from "../services/replay.js";
 import { archiveSession, forkSession, forkReportSinks } from "../services/session.js";
@@ -121,7 +122,9 @@ async function copyUploadsForFork(messages: PersistedMessage[], sourceUploadsDir
   await fs.mkdir(targetUploadsDir, { recursive: true });
   await Promise.all(collectUploadPaths(messages).map((p) => {
     const filename = path.basename(p);
-    return fs.copyFile(path.join(sourceUploadsDir, filename), path.join(targetUploadsDir, filename)).catch(() => {});
+    return fs.copyFile(path.join(sourceUploadsDir, filename), path.join(targetUploadsDir, filename))
+      // Deleted in the source, but the fork's messages name it too.
+      .catch(() => retireUploadName(targetUploadsDir, filename));
   }));
 }
 

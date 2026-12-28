@@ -117,7 +117,8 @@ came from.
 - A returned message is `{ id, text, files? }`. `id` is the id of the queue row
   (`clientRequestId`). `files` holds the file references and the uploads (paths
   under `/uploads/`); a steer that was put back keeps its upload paths for this
-  (`QueuedMessage.uploadPaths`).
+  (`QueuedMessage.uploadPaths`). An upload that the user deleted while the message
+  waited is left out, because the next send would fail on it.
 
 Why a list with an acknowledgement, and not one event: the turn-event log that
 replays events to a viewer that connects again is cut when the rows of the

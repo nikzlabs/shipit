@@ -256,6 +256,7 @@ describe("deliverConsultResultByWake (docs/287)", () => {
 
     returnQueueOnStop({
       sessionId: "s1",
+      sessionDir: "/ws/s1",
       messageQueue: queue,
       answerHoldStore: undefined,
       emitMessage: () => {},

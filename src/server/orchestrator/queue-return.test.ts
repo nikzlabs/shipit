@@ -1,4 +1,7 @@
-import { describe, it, expect, vi } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, it, expect, vi, onTestFinished } from "vitest";
 import type { WsServerMessage } from "../shared/types.js";
 import type { AnswerHoldStore, QueuedMessage } from "./session-runner.js";
 import type { TurnOutcome } from "./turn-settlement.js";
@@ -16,6 +19,7 @@ function fakeRunner(queue: QueuedMessage[] = []) {
   const forgotten: number[] = [];
   return {
     sessionId: "s1",
+    sessionDir: "/ws/s1/workspace",
     messageQueue: queue,
     answerHoldStore: {
       forgetHeldTurn: (id: number) => { forgotten.push(id); },
@@ -70,15 +74,20 @@ describe("a Stop empties the queue (docs/330-stop-returns-queued-messages)", () 
     }]);
   });
 
-  it("returns a message with its file references and its uploads, each path one time", () => {
-    const runner = fakeRunner([
+  it("returns a message with its file references and its uploads, each path one time, without a deleted upload", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "queue-return-"));
+    onTestFinished(() => { fs.rmSync(root, { recursive: true, force: true }); });
+    fs.mkdirSync(path.join(root, "uploads"));
+    for (const name of ["shot.png", "b.pdf", "c.png"]) fs.writeFileSync(path.join(root, "uploads", name), "x");
+    const queue = [
       typed("look at these", {
         clientRequestId: "m1",
         files: [{ path: "src/a.ts" }, { path: "/uploads/shot.png" }],
         uploads: [{ path: "/uploads/shot.png", type: "upload" }, { path: "/uploads/b.pdf", type: "upload" }],
-        uploadPaths: ["/uploads/b.pdf", "/uploads/c.png"],
+        uploadPaths: ["/uploads/b.pdf", "/uploads/c.png", "/uploads/deleted.txt"],
       }),
-    ]);
+    ];
+    const runner = { ...fakeRunner(queue), sessionDir: path.join(root, "workspace") };
 
     returnQueueOnStop(runner);
 

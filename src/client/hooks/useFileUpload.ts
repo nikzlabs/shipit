@@ -20,6 +20,7 @@ import {
   isUploadActive,
   noteUploadsChanged,
 } from "../stores/file-store.js";
+import { useSettingsStore } from "../stores/settings-store.js";
 import { addDraftUpload, removeDraftUploads } from "../utils/local-storage.js";
 
 export type { UploadItem } from "../../server/shared/types.js";
@@ -36,11 +37,17 @@ let uploadIdCounter = 0;
  * every writer to invalidate an in-flight listing — a hand-rolled fetch at
  * another call site is exactly the writer that gets forgotten.
  */
-export async function deleteUploadFromServer(sessionId: string, uploadPath: string): Promise<void> {
+export async function deleteUploadFromServer(
+  sessionId: string,
+  uploadPath: string,
+  /** No message can name the file, so the server may use its name again. */
+  opts: { unsent?: boolean } = {},
+): Promise<void> {
+  useSettingsStore.getState().forgetPendingFile(sessionId, uploadPath);
   const filename = uploadPath.replace(/^\/uploads\//, "");
   try {
     const res = await fetch(
-      `/api/sessions/${sessionId}/files/uploads/${encodeURIComponent(filename)}`,
+      `/api/sessions/${sessionId}/files/uploads/${encodeURIComponent(filename)}${opts.unsent ? "?unsent=true" : ""}`,
       { method: "DELETE" },
     );
     if (!res.ok) {
@@ -49,6 +56,8 @@ export async function deleteUploadFromServer(sessionId: string, uploadPath: stri
       return;
     }
 
+    // Again: a Stop during the delete can return the file to the composer.
+    useSettingsStore.getState().forgetPendingFile(sessionId, uploadPath);
     noteUploadsChanged(sessionId);
   } catch (err: unknown) {
 
@@ -91,7 +100,7 @@ export function useFileUpload(sessionId: string | undefined) {
             releaseUploadBytes(items[i].id);
             forgetUploadDismissal(items[i].id);
             markUploadDeleted(sid, uploaded.path);
-            void deleteUploadFromServer(sid, uploaded.path);
+            void deleteUploadFromServer(sid, uploaded.path, { unsent: true });
             continue;
           }
           if (!st.sessionUploads.some((u) => u.id === items[i].id)) {
@@ -203,7 +212,7 @@ export function useFileUpload(sessionId: string | undefined) {
       markUploadDeleted(sessionId, item.path);
 
       removeDraftUploads(sessionId, [item.path]);
-      void deleteUploadFromServer(sessionId, item.path);
+      void deleteUploadFromServer(sessionId, item.path, { unsent: true });
       useFileStore.getState().removeSessionUpload(item.path);
     } else {
       useFileStore.getState().removeSessionUploadById(item.id);
