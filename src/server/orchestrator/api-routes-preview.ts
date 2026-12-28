@@ -1,12 +1,11 @@
 import type { FastifyInstance } from "fastify";
+import { sendServiceError } from "./api-route-errors.js";
 import type { ApiDeps } from "./api-routes.js";
 
 import {
   validatePreviewError,
-  ServiceError,
 } from "./services/index.js";
-import { getErrorMessage } from "./validation.js";
-import { agentLogAppend } from "./log-emit.js";
+import { appendAgentLog } from "./log-emit.js";
 import { stripAnsi } from "../shared/strip-ansi.js";
 import { dependencyGapSummary } from "./dependency-staleness.js";
 import { unknownServiceError } from "./service-manager.js";
@@ -76,18 +75,11 @@ export async function registerPreviewRoutes(
         const parts = [validated.message];
         if (validated.stack) parts.push(validated.stack);
         const text = parts.join("\n");
-        deps.broadcastLog(request.params.id, "preview", text);
-        const runner = deps.runnerRegistry.get(request.params.id);
-        if (runner) {
-          runner.emitMessage(agentLogAppend("preview", text));
-        }
+        const { id } = request.params;
+        appendAgentLog(deps.broadcastLog, id, deps.runnerRegistry.get(id), "preview", text);
         reply.code(204).send();
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to report preview error: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to report preview error");
       }
     },
   );

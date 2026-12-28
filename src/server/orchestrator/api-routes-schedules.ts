@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { sendServiceError } from "./api-route-errors.js";
 import {
   createSchedule,
   deleteSchedule,
@@ -14,8 +15,6 @@ import {
   updateSchedule,
   type ScheduleServiceDeps,
 } from "./services/schedules.js";
-import { ServiceError } from "./services/types.js";
-import { getErrorMessage } from "./validation.js";
 
 /**
  * docs/324-scheduled-sessions — browser-only (no `containerAccessible`): an agent proposes a
@@ -27,11 +26,7 @@ export function registerScheduleRoutes(app: FastifyInstance, deps: ScheduleServi
       reply.code(err.statusCode).send({ error: err.message, runs: err.runs });
       return;
     }
-    if (err instanceof ServiceError) {
-      reply.code(err.statusCode).send({ error: err.message });
-      return;
-    }
-    reply.code(500).send({ error: `Failed to ${what}: ${getErrorMessage(err)}` });
+    sendServiceError(reply, err, `Failed to ${what}`);
   };
 
   app.get("/api/schedules", async () => ({ schedules: listSchedules(deps) }));

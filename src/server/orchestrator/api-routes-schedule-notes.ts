@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { sendServiceError } from "./api-route-errors.js";
 import {
   decideNotesAccess,
   NotesAccessNeeded,
@@ -7,8 +8,6 @@ import {
   readRunNotes,
   type ScheduleNotesAccessDeps,
 } from "./services/schedule-notes.js";
-import { ServiceError } from "./services/types.js";
-import { getErrorMessage } from "./validation.js";
 
 /**
  * docs/324-scheduled-sessions reqs 13, 27, 28, 30. The viewer's reads and the user's decision
@@ -22,11 +21,7 @@ export function registerScheduleNotesRoutes(app: FastifyInstance, deps: Schedule
       reply.code(err.statusCode).send({ error: err.message, approval: err.approval, cardId: err.cardId });
       return;
     }
-    if (err instanceof ServiceError) {
-      reply.code(err.statusCode).send({ error: err.message });
-      return;
-    }
-    reply.code(500).send({ error: `Failed to ${what}: ${getErrorMessage(err)}` });
+    sendServiceError(reply, err, `Failed to ${what}`);
   };
 
   app.get<{ Params: { id: string; runId: string } }>(

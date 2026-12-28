@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { sendServiceError } from "./api-route-errors.js";
 import { etagFor, matchesIfNoneMatch } from "./http-etag.js";
 import type { FastifyInstance } from "fastify";
 import type { ApiDeps } from "./api-routes.js";
@@ -56,21 +57,6 @@ export async function registerSessionSpawnRoutes(
   deps: ApiDeps,
 ): Promise<void> {
   const { sessionManager, createGitManager } = deps;
-
-  const graduationDeps = {
-    sessionManager,
-    runnerRegistry: deps.runnerRegistry,
-    repoStore: deps.repoStore,
-    createGitManager,
-    ...(deps.prStatusPoller ? { prStatusPoller: deps.prStatusPoller } : {}),
-    sseBroadcast: deps.sseBroadcast,
-    ...(deps.ensureAgentTokenFresh ? { ensureAgentTokenFresh: deps.ensureAgentTokenFresh } : {}),
-    providerAccountManager: deps.providerAccountManager,
-    ...(deps.credentialsDir ? { credentialsDir: deps.credentialsDir } : {}),
-    credentialStore: deps.credentialStore,
-    chatHistoryManager: deps.chatHistoryManager,
-    usageManager: deps.usageManager,
-  };
 
   const discardChild = (childId: string): Promise<void> => discardSpawnedChild(deps, childId);
 
@@ -315,7 +301,7 @@ export async function registerSessionSpawnRoutes(
           deps.credentialsDir,
           deps.credentialStore,
           deps.providerAccountManager,
-          graduationDeps,
+          deps,
           discardChild,
         );
         const parentRunner = body.detached ? undefined : deps.runnerRegistry.get(request.params.parentId);
@@ -483,11 +469,7 @@ export async function registerSessionSpawnRoutes(
         );
         return { child };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to read child session: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to read child session");
       }
     },
   );
@@ -513,11 +495,7 @@ export async function registerSessionSpawnRoutes(
         );
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to send child message: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to send child message");
       }
     },
   );
@@ -553,11 +531,10 @@ export async function registerSessionSpawnRoutes(
           console.warn(
             `[merge-watch] refused parent ${parentId}'s watch on ${childId}: ${err.statusCode} ${err.message}`,
           );
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
+        } else {
+          console.error(`[merge-watch] arming parent ${parentId}'s watch on ${childId} failed:`, err);
         }
-        console.error(`[merge-watch] arming parent ${parentId}'s watch on ${childId} failed:`, err);
-        reply.code(500).send({ error: `Failed to register merge watch: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to register merge watch");
       }
     },
   );
@@ -583,11 +560,10 @@ export async function registerSessionSpawnRoutes(
         const { sessionId } = request.params;
         if (err instanceof ServiceError) {
           console.warn(`[merge-watch] refused the self-watch of ${sessionId}: ${err.statusCode} ${err.message}`);
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
+        } else {
+          console.error(`[merge-watch] arming the self-watch of ${sessionId} failed:`, err);
         }
-        console.error(`[merge-watch] arming the self-watch of ${sessionId} failed:`, err);
-        reply.code(500).send({ error: `Failed to arm self merge-watch: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to arm self merge-watch");
       }
     },
   );
@@ -600,11 +576,7 @@ export async function registerSessionSpawnRoutes(
         const result = armFollowupNote(request.params.sessionId, request.body?.note);
         return { armed: true, ...result };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to arm the post-rebase follow-up: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to arm the post-rebase follow-up");
       }
     },
   );
@@ -621,11 +593,7 @@ export async function registerSessionSpawnRoutes(
           request.body?.note,
         );
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to record the restart request: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to record the restart request");
       }
     },
   );
@@ -647,11 +615,7 @@ export async function registerSessionSpawnRoutes(
           request.body ?? {},
         );
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to record the compaction request: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to record the compaction request");
       }
     },
   );
@@ -668,11 +632,7 @@ export async function registerSessionSpawnRoutes(
           childProjections,
         );
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to resolve session cohort: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to resolve session cohort");
       }
     },
   );
@@ -703,11 +663,7 @@ export async function registerSessionSpawnRoutes(
         );
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to deliver session report: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to deliver session report");
       }
     },
   );
@@ -725,11 +681,7 @@ export async function registerSessionSpawnRoutes(
           messages: requireSessionInbox(deps).read(request.params.sessionId, { all }),
         };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to read the inbox: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to read the inbox");
       }
     },
   );

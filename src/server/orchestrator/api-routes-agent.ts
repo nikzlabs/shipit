@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { sendServiceError } from "./api-route-errors.js";
 import type { ApiDeps } from "./api-routes.js";
 import type {
   PermissionMode,
@@ -19,7 +20,6 @@ import {
   listSpawnParameters,
   DEFAULT_SUB_AGENT_WAIT_MS,
   MAX_SUB_AGENT_WAIT_MS,
-  ServiceError,
 } from "./services/index.js";
 import { getErrorMessage } from "./validation.js";
 import { AgentTurnAdmissionError } from "./session-runner.js";
@@ -119,11 +119,7 @@ export async function registerAgentRoutes(
           reply.code(err.statusCode).send({ error: err.message, code: err.code, sessionId: err.sessionId });
           return;
         }
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Dispatch failed: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Dispatch failed");
       }
     },
   );
@@ -187,11 +183,7 @@ export async function registerAgentRoutes(
         );
         reply.send(result);
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Sub-agent spawn failed: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Sub-agent spawn failed");
       }
     },
   );
@@ -296,11 +288,7 @@ export async function registerAgentRoutes(
         );
         reply.send(withoutPrompt(card));
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Sub-agent result lookup failed: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Sub-agent result lookup failed");
       }
     },
   );

@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { sendServiceError } from "./api-route-errors.js";
 import { requestRestart, requestUpdate } from "./services/updates.js";
 import { applyReleaseChannel } from "./services/settings-apply.js";
 import {
@@ -8,7 +9,6 @@ import {
   type UpdateNoticeSource,
 } from "./services/update-notice.js";
 import { readChannelOutcome } from "./release-channel.js";
-import { ServiceError } from "./services/types.js";
 import { getErrorMessage } from "./validation.js";
 
 export async function registerUpdateRoutes(app: FastifyInstance, deps: UpdateNoticeSource): Promise<void> {
@@ -18,11 +18,7 @@ export async function registerUpdateRoutes(app: FastifyInstance, deps: UpdateNot
       // the daily one are the same act (docs/304).
       return await checkUpdatesAndRecord(updateNoticeDeps(deps));
     } catch (err) {
-      if (err instanceof ServiceError) {
-        reply.code(err.statusCode).send({ error: err.message });
-        return;
-      }
-      reply.code(500).send({ error: `Failed to check for updates: ${getErrorMessage(err)}` });
+      sendServiceError(reply, err, "Failed to check for updates");
     }
   });
 
@@ -66,11 +62,7 @@ export async function registerUpdateRoutes(app: FastifyInstance, deps: UpdateNot
       }
       return status;
     } catch (err) {
-      if (err instanceof ServiceError) {
-        reply.code(err.statusCode).send({ error: err.message });
-        return;
-      }
-      reply.code(500).send({ error: `Failed to set channel: ${getErrorMessage(err)}` });
+      sendServiceError(reply, err, "Failed to set channel");
     }
   });
 
@@ -79,11 +71,7 @@ export async function registerUpdateRoutes(app: FastifyInstance, deps: UpdateNot
       await requestUpdate();
       return { status: "update_requested" };
     } catch (err) {
-      if (err instanceof ServiceError) {
-        reply.code(err.statusCode).send({ error: err.message });
-        return;
-      }
-      reply.code(500).send({ error: `Failed to apply update: ${getErrorMessage(err)}` });
+      sendServiceError(reply, err, "Failed to apply update");
     }
   });
 
@@ -92,11 +80,7 @@ export async function registerUpdateRoutes(app: FastifyInstance, deps: UpdateNot
       await requestRestart();
       return { status: "restart_requested" };
     } catch (err) {
-      if (err instanceof ServiceError) {
-        reply.code(err.statusCode).send({ error: err.message });
-        return;
-      }
-      reply.code(500).send({ error: `Failed to request restart: ${getErrorMessage(err)}` });
+      sendServiceError(reply, err, "Failed to request restart");
     }
   });
 }

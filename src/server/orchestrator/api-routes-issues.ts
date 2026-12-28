@@ -1,6 +1,7 @@
 import { randomUUID, createHash } from "node:crypto";
 import fs from "node:fs";
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { sendServiceError } from "./api-route-errors.js";
 import type { ApiDeps } from "./api-routes.js";
 import {
   listTrackers,
@@ -147,7 +148,7 @@ function parseLinkRequests(relations: unknown, links: unknown): LinkRequests | s
 }
 
 // A clone creates its directory before checkout finishes; diskTier tracks readiness.
-function areDeclarationsPending(
+export function areDeclarationsPending(
   sessionManager: SessionManager,
   sessionId: string | undefined,
 ): boolean {
@@ -230,11 +231,7 @@ export async function registerIssueRoutes(
           includeDone,
         });
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to list issues: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to list issues");
       }
     },
   );
@@ -247,11 +244,7 @@ export async function registerIssueRoutes(
       try {
         return await listLabelsForTracker(credentialStore, trackerId, trackerFetchImpl, github);
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to list labels: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to list labels");
       }
     },
   );
@@ -271,11 +264,7 @@ export async function registerIssueRoutes(
         );
         return { ...result, ...(await docsForIssue(request.query.sessionId, result.issue, github)) };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to read issue: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to read issue");
       }
     },
   );
@@ -341,11 +330,7 @@ export async function registerIssueRoutes(
           github,
         );
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to read comments: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to read comments");
       }
     },
   );
@@ -362,11 +347,7 @@ export async function registerIssueRoutes(
       try {
         return await addIssueCommentForTracker(credentialStore, tracker, id, body, trackerFetchImpl, github);
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to post comment: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to post comment");
       }
     },
   );
@@ -383,11 +364,7 @@ export async function registerIssueRoutes(
       try {
         return await userSetIssueStatus(credentialStore, tracker, id, status, trackerFetchImpl, github);
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to set status: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to set status");
       }
     },
   );
@@ -404,11 +381,7 @@ export async function registerIssueRoutes(
       try {
         return await userSetIssuePriority(credentialStore, tracker, id, priority, trackerFetchImpl, github);
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to set priority: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to set priority");
       }
     },
   );
@@ -425,11 +398,7 @@ export async function registerIssueRoutes(
       try {
         return await userSetIssueLabels(credentialStore, tracker, id, labels, trackerFetchImpl, github);
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to set labels: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to set labels");
       }
     },
   );
@@ -469,11 +438,7 @@ export async function registerIssueRoutes(
         emitIssueReadCard(request.params.id, trackerId, result.issue);
         return { ...result, ...(await docsForIssue(request.params.id, result.issue, github)) };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to read issue: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to read issue");
       }
     },
   );
@@ -506,11 +471,7 @@ export async function registerIssueRoutes(
           limit,
         });
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to list issues: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to list issues");
       }
     },
   );
@@ -528,11 +489,7 @@ export async function registerIssueRoutes(
       try {
         return await listLabelsForTracker(credentialStore, trackerId, trackerFetchImpl, github);
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to list labels: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to list labels");
       }
     },
   );
@@ -550,11 +507,7 @@ export async function registerIssueRoutes(
       try {
         return await listStatusesForTracker(credentialStore, trackerId, trackerFetchImpl, github);
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to list statuses: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to list statuses");
       }
     },
   );
@@ -578,11 +531,7 @@ export async function registerIssueRoutes(
           github,
         );
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to read comments: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to read comments");
       }
     },
   );
@@ -591,11 +540,7 @@ export async function registerIssueRoutes(
     try {
       return await connectLinear(credentialStore, request.body?.token ?? "", trackerFetchImpl);
     } catch (err) {
-      if (err instanceof ServiceError) {
-        reply.code(err.statusCode).send({ error: err.message });
-        return;
-      }
-      reply.code(500).send({ error: `Failed to connect Linear: ${getErrorMessage(err)}` });
+      sendServiceError(reply, err, "Failed to connect Linear");
     }
   });
 
@@ -603,11 +548,7 @@ export async function registerIssueRoutes(
     try {
       return { teams: await getLinearTeams(credentialStore, trackerFetchImpl) };
     } catch (err) {
-      if (err instanceof ServiceError) {
-        reply.code(err.statusCode).send({ error: err.message });
-        return;
-      }
-      reply.code(500).send({ error: `Failed to list Linear teams: ${getErrorMessage(err)}` });
+      sendServiceError(reply, err, "Failed to list Linear teams");
     }
   });
 
@@ -655,14 +596,6 @@ export async function registerIssueRoutes(
       );
     }
     return null;
-  }
-
-  function sendServiceError(reply: FastifyReply, err: unknown, fallback: string): void {
-    if (err instanceof ServiceError) {
-      reply.code(err.statusCode).send({ error: err.message });
-      return;
-    }
-    reply.code(500).send({ error: `${fallback}: ${getErrorMessage(err)}` });
   }
 
   // Deduplicate content across turn retries: resumed CLI calls have no stable tool ID.

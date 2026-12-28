@@ -1,5 +1,6 @@
 import { loginIntegrationForService, nativeServiceForHarness } from "../shared/catalogue/index.js";
 import type { FastifyInstance } from "fastify";
+import { sendServiceError } from "./api-route-errors.js";
 import { releaseResidentForCredentialChange } from "./resident-spawn-guard.js";
 import type { AgentId, CredentialBillingMode, CredentialRoute } from "../shared/types.js";
 import { limitsModeKey } from "../shared/types/usage-limits-types.js";
@@ -33,7 +34,6 @@ import {
   adoptVoiceKeyAsCredential,
   deleteCredentialRoute,
   pickDeclaredSettings,
-  ServiceError,
 } from "./services/index.js";
 import {
   isAgentSecretsCapable,
@@ -123,11 +123,7 @@ export async function registerBootstrapRoutes(
         }
         return identity;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to set git identity: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to set git identity");
       }
     },
   );
@@ -181,11 +177,7 @@ export async function registerBootstrapRoutes(
         }
         return settings;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to save settings: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to save settings");
       }
     },
   );
@@ -196,11 +188,7 @@ export async function registerBootstrapRoutes(
       try {
         return setAgent(deps.agentRegistry, request.body.agentId);
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to set agent: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to set agent");
       }
     },
   );
@@ -218,11 +206,7 @@ export async function registerBootstrapRoutes(
         deps.sseBroadcast("credential_routes", { routes: listCredentialRoutes(deps.credentialStore) });
         return { agentId: result.agentId, key: result.key, success: true, agents: result.agents };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to set agent env: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to set agent env");
       }
     },
   );
@@ -241,11 +225,7 @@ export async function registerBootstrapRoutes(
         deps.sseBroadcast("credential_routes", { routes: result.routes });
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to save credential: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to save credential");
       }
     },
   );
@@ -262,11 +242,7 @@ export async function registerBootstrapRoutes(
         deps.sseBroadcast("credential_routes", { routes: result.routes });
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to add the voice key as a model provider: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to add the voice key as a model provider");
       }
     },
   );
@@ -289,11 +265,7 @@ export async function registerBootstrapRoutes(
         }
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to update credential: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to update credential");
       }
     },
   );
@@ -309,11 +281,7 @@ export async function registerBootstrapRoutes(
         deps.sseBroadcast("credential_routes", { routes: result.routes });
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to remove credential: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to remove credential");
       }
     },
   );
@@ -334,11 +302,7 @@ export async function registerBootstrapRoutes(
         }
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to reorder credentials: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to reorder credentials");
       }
     },
   );
@@ -355,11 +319,7 @@ export async function registerBootstrapRoutes(
         deps.sseBroadcast("provider_accounts", { accounts: result.accounts });
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to create provider account: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to create provider account");
       }
     },
   );
@@ -380,11 +340,7 @@ export async function registerBootstrapRoutes(
         }
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to rename provider account: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to rename provider account");
       }
     },
   );
@@ -404,11 +360,7 @@ export async function registerBootstrapRoutes(
         }
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to reorder provider accounts: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to reorder provider accounts");
       }
     },
   );
@@ -442,11 +394,7 @@ export async function registerBootstrapRoutes(
         deps.sseBroadcast("agent_list", seedAndBuildAgentListPayload(deps.agentRegistry, deps.credentialStore, deps.providerAccountManager));
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to disconnect provider account: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to disconnect provider account");
       }
     },
   );
@@ -468,11 +416,7 @@ export async function registerBootstrapRoutes(
         deps.sseBroadcast("credential_routes", { routes: listCredentialRoutes(deps.credentialStore) });
         return { agents: payload.agents, accounts };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to clear provider accounts: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to clear provider accounts");
       }
     },
   );
@@ -489,11 +433,7 @@ export async function registerBootstrapRoutes(
         deps.sseBroadcast("provider_accounts", { accounts: result.accounts });
         reply.code(202).send({ success: true, account: result.account });
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to start account login: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to start account login");
       }
     },
   );
@@ -517,11 +457,7 @@ export async function registerBootstrapRoutes(
         deps.sseBroadcast("agent_list", seedAndBuildAgentListPayload(deps.agentRegistry, deps.credentialStore, deps.providerAccountManager));
         return { success: true, account: result.account };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to cancel account login: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to cancel account login");
       }
     },
   );
@@ -538,11 +474,7 @@ export async function registerBootstrapRoutes(
         );
         return { success: true };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to submit account login code: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to submit account login code");
       }
     },
   );
@@ -559,11 +491,7 @@ export async function registerBootstrapRoutes(
         deps.sseBroadcast("credential_routes", { routes: listCredentialRoutes(deps.credentialStore) });
         return { success: true };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to set API key: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to set API key");
       }
     },
   );
@@ -589,11 +517,7 @@ export async function registerBootstrapRoutes(
         deps.sseBroadcast("credential_routes", { routes: listCredentialRoutes(deps.credentialStore) });
         return { success: true, agents: payload.agents };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to sign out of Claude: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to sign out of Claude");
       }
     },
   );
@@ -618,11 +542,7 @@ export async function registerBootstrapRoutes(
         deps.sseBroadcast("credential_routes", { routes: listCredentialRoutes(deps.credentialStore) });
         return { success: true, agents: payload.agents };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to sign out of Codex: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to sign out of Codex");
       }
     },
   );

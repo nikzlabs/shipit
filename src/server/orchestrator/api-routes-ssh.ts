@@ -14,6 +14,7 @@
  */
 
 import type { FastifyInstance } from "fastify";
+import { sendServiceError } from "./api-route-errors.js";
 import type { ApiDeps } from "./api-routes.js";
 import { ServiceError } from "./services/index.js";
 import { requireSaved } from "./services/require-saved.js";
@@ -157,11 +158,7 @@ export async function registerSshRoutes(app: FastifyInstance, deps: ApiDeps): Pr
         broadcast();
         return { host };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to add SSH host: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to add SSH host");
       }
     },
   );
@@ -192,11 +189,7 @@ export async function registerSshRoutes(app: FastifyInstance, deps: ApiDeps): Pr
       requireSaved(outcome);
       return { host };
     } catch (err) {
-      if (err instanceof ServiceError) {
-        reply.code(err.statusCode).send({ error: err.message });
-        return;
-      }
-      reply.code(500).send({ error: `Failed to update SSH host: ${getErrorMessage(err)}` });
+      sendServiceError(reply, err, "Failed to update SSH host");
     }
   });
 
@@ -302,11 +295,7 @@ export async function registerSshRoutes(app: FastifyInstance, deps: ApiDeps): Pr
           ...(typeof bind === "string" ? { bind } : {}),
         });
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `SSH signing failed: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "SSH signing failed");
       }
     },
   );

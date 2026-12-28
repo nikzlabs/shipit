@@ -1,12 +1,11 @@
 import type { FastifyInstance } from "fastify";
+import { sendServiceError } from "./api-route-errors.js";
 import type { ApiDeps } from "./api-routes.js";
 import {
   getSettingForAgent,
   listSettingsForAgent,
-  ServiceError,
   type SettingsReadDeps,
 } from "./services/index.js";
-import { getErrorMessage } from "./validation.js";
 import { proposeSettingChange } from "./services/settings-propose.js";
 import { settingsProposalDeps } from "./services/settings-proposal-deps.js";
 import type { SettingsOperationKind } from "./services/settings-operations.js";
@@ -47,11 +46,7 @@ export async function registerAgentSettingsRoutes(
           ...(request.query.full === "1" ? { full: true } : {}),
         });
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to list settings: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to list settings");
       }
     },
   );
@@ -93,11 +88,7 @@ export async function registerAgentSettingsRoutes(
         });
         return { card };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to propose a settings change: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to propose a settings change");
       }
     },
   );
@@ -114,11 +105,7 @@ export async function registerAgentSettingsRoutes(
       try {
         return await getSettingForAgent(readDeps(), request.params.id, key);
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to read setting: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to read setting");
       }
     },
   );

@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { sendServiceError } from "./api-route-errors.js";
 import type { ApiDeps } from "./api-routes.js";
 import { resolveSessionDir } from "./api-routes.js";
 
@@ -12,9 +13,7 @@ import {
   deleteReviewComment,
   deleteDraftReview,
   sendReview,
-  ServiceError,
 } from "./services/index.js";
-import { getErrorMessage } from "./validation.js";
 
 export async function registerReviewRoutes(
   app: FastifyInstance,
@@ -74,11 +73,7 @@ export async function registerReviewRoutes(
       try {
         return await ensureDraftReview(deps.reviewStore!, sessionId, filePath, dir);
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to ensure draft: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to ensure draft");
       }
     },
   );
@@ -118,11 +113,7 @@ export async function registerReviewRoutes(
         );
         return comment;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to add comment: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to add comment");
       }
     },
   );
@@ -142,11 +133,7 @@ export async function registerReviewRoutes(
         );
         return { ok: true };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to update comment: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to update comment");
       }
     },
   );
@@ -164,11 +151,7 @@ export async function registerReviewRoutes(
         );
         return { ok: true };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to delete comment: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to delete comment");
       }
     },
   );
@@ -189,11 +172,7 @@ export async function registerReviewRoutes(
       try {
         return await sendReview(deps.reviewStore!, request.params.reviewId, dir, note);
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to send review: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to send review");
       }
     },
   );
@@ -207,11 +186,7 @@ export async function registerReviewRoutes(
         deleteDraftReview(deps.reviewStore!, request.params.reviewId);
         return { ok: true };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to delete review: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to delete review");
       }
     },
   );

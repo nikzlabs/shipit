@@ -1,3 +1,4 @@
+import { sendServiceError } from "./api-route-errors.js";
 import { etagFor, matchesIfNoneMatch } from "./http-etag.js";
 import path from "node:path";
 import { knownAgentId } from "../shared/catalogue/index.js";
@@ -186,11 +187,7 @@ export async function registerFileRoutes(
         await commitManualEdit(deps, request.params.id, dir, filePath);
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `File save failed: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "File save failed");
       }
     },
   );
@@ -301,17 +298,9 @@ export async function registerFileRoutes(
   app.post<{ Params: { id: string } }>(
     "/api/sessions/:id/files/uploads",
     async (request, reply) => {
-      const session = sessionManager.get(request.params.id);
-      if (!session) {
-        reply.code(404).send({ error: "Session not found" });
-        return;
-      }
-      if (!session.workspaceDir) {
-        reply.code(404).send({ error: "Session has no workspace directory" });
-        return;
-      }
-
-      const uploadsDir = path.join(path.dirname(session.workspaceDir), "uploads");
+      const dir = resolveSessionDir(sessionManager, request.params.id, reply);
+      if (!dir) return;
+      const uploadsDir = path.join(path.dirname(dir), "uploads");
 
       // Roll back the batch on failure so retries cannot leave duplicate files.
       const results: UploadedFile[] = [];
@@ -347,11 +336,7 @@ export async function registerFileRoutes(
         return { files: results };
       } catch (err) {
         await rollback();
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Upload failed: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Upload failed");
       }
     },
   );
@@ -359,17 +344,9 @@ export async function registerFileRoutes(
   app.delete<{ Params: { id: string; filename: string } }>(
     "/api/sessions/:id/files/uploads/:filename",
     async (request, reply) => {
-      const session = sessionManager.get(request.params.id);
-      if (!session) {
-        reply.code(404).send({ error: "Session not found" });
-        return;
-      }
-      if (!session.workspaceDir) {
-        reply.code(404).send({ error: "Session has no workspace directory" });
-        return;
-      }
-
-      const uploadsDir = path.join(path.dirname(session.workspaceDir), "uploads");
+      const dir = resolveSessionDir(sessionManager, request.params.id, reply);
+      if (!dir) return;
+      const uploadsDir = path.join(path.dirname(dir), "uploads");
       try {
         const deleted = await deleteUpload(uploadsDir, request.params.filename);
         if (!deleted) {
@@ -378,11 +355,7 @@ export async function registerFileRoutes(
         }
         return { deleted: true };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Delete failed: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Delete failed");
       }
     },
   );
@@ -390,17 +363,9 @@ export async function registerFileRoutes(
   app.get<{ Params: { id: string } }>(
     "/api/sessions/:id/files/uploads",
     async (request, reply) => {
-      const session = sessionManager.get(request.params.id);
-      if (!session) {
-        reply.code(404).send({ error: "Session not found" });
-        return;
-      }
-      if (!session.workspaceDir) {
-        reply.code(404).send({ error: "Session has no workspace directory" });
-        return;
-      }
-
-      const uploadsDir = path.join(path.dirname(session.workspaceDir), "uploads");
+      const dir = resolveSessionDir(sessionManager, request.params.id, reply);
+      if (!dir) return;
+      const uploadsDir = path.join(path.dirname(dir), "uploads");
       const files = await listUploads(uploadsDir);
       return { files };
     },

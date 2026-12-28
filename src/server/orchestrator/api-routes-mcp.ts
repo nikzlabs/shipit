@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import type { CredentialStore } from "./credential-store.js";
 import type { ServiceManager } from "./service-manager.js";
 import type { SessionRunnerRegistry } from "./session-runner.js";
@@ -60,6 +60,12 @@ function isMcpTestCapable(runner: unknown): runner is McpTestCapableRunner {
     !!runner &&
     typeof (runner as McpTestCapableRunner).proxyMcpTest === "function"
   );
+}
+
+function serviceErrorBody(reply: FastifyReply, err: unknown): { error: string } {
+  if (!(err instanceof ServiceError)) throw err;
+  reply.code(err.statusCode);
+  return { error: err.message };
 }
 
 export function extractPlatformSourcesFromMcpConfig(config: unknown): string[] {
@@ -139,11 +145,7 @@ export async function registerMcpRoutes(
         }
         return { server: saved };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode);
-          return { error: err.message };
-        }
-        throw err;
+        return serviceErrorBody(reply, err);
       }
     },
   );
@@ -165,11 +167,7 @@ export async function registerMcpRoutes(
         }
         return { server: value.config };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode);
-          return { error: err.message };
-        }
-        throw err;
+        return serviceErrorBody(reply, err);
       }
     },
   );
@@ -185,11 +183,7 @@ export async function registerMcpRoutes(
         }
         return { deleted: true };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode);
-          return { error: err.message };
-        }
-        throw err;
+        return serviceErrorBody(reply, err);
       }
     },
   );
@@ -340,11 +334,7 @@ export async function registerMcpRoutes(
         });
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode);
-          return { error: err.message };
-        }
-        throw err;
+        return serviceErrorBody(reply, err);
       }
     },
   );
@@ -361,11 +351,7 @@ export async function registerMcpRoutes(
           ...(oauthFetchImpl !== undefined ? { fetchImpl: oauthFetchImpl } : {}),
         });
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode);
-          return { error: err.message };
-        }
-        throw err;
+        return serviceErrorBody(reply, err);
       }
     },
   );
@@ -392,11 +378,7 @@ export async function registerMcpRoutes(
         const signIn = listServerSignIns(credentialStore)[request.params.id];
         return { ok: true, message: `Connected to ${result.label}.`, ...(signIn ? { signIn } : {}) };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode);
-          return { error: err.message };
-        }
-        throw err;
+        return serviceErrorBody(reply, err);
       }
     },
   );
@@ -409,11 +391,7 @@ export async function registerMcpRoutes(
         await applyMcpServerDisconnect(applyDeps, request.params.id);
         return { disconnected: true };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode);
-          return { error: err.message };
-        }
-        throw err;
+        return serviceErrorBody(reply, err);
       }
     },
   );
@@ -447,11 +425,7 @@ export async function registerMcpRoutes(
           }),
         };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode);
-          return { error: err.message };
-        }
-        throw err;
+        return serviceErrorBody(reply, err);
       } finally {
         if (JSON.stringify(listServerSignIns(credentialStore)) !== before) announceMcpSignInChange(applyDeps);
       }
@@ -516,11 +490,7 @@ export async function registerMcpRoutes(
         refreshAgentEnvForAllSessions(serviceManagers);
         return { deleted: true };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode);
-          return { error: err.message };
-        }
-        throw err;
+        return serviceErrorBody(reply, err);
       }
     },
   );
