@@ -88,7 +88,7 @@ export function scheduleSpecProblem(
       try {
         resolveUserRole(params.role, { credentialStore: deps.credentialStore });
       } catch (err) {
-        return err instanceof Error ? err.message : String(err);
+        return getErrorMessage(err);
       }
     } else {
       const role = deps.credentialStore.getRole(params.role);

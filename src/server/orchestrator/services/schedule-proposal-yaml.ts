@@ -1,6 +1,7 @@
 import { parse as parseYaml } from "yaml";
 import type { ScheduleTiming, SessionCapabilities } from "../../shared/types.js";
-import { ServiceError } from "./types.js";
+import { getErrorMessage } from "../validation.js";
+import { refuse } from "./types.js";
 
 /**
  * The proposal YAML of `shipit schedule propose` (docs/324-scheduled-sessions plan.md → Making
@@ -41,11 +42,7 @@ const TARGET_HELP =
   "target must be { repo: <repository URL> }, sandbox, or { sandbox: { git, docker, network, "
   + "dangerousGitHubOps } } with true or false for each grant it names.";
 
-function refuse(message: string): never {
-  throw new ServiceError(400, message);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -130,7 +127,7 @@ export function parseScheduleProposal(text: string): ProposedSchedule {
   try {
     doc = parseYaml(text);
   } catch (err) {
-    refuse(`The proposal is not valid YAML: ${err instanceof Error ? err.message : String(err)}`);
+    refuse(`The proposal is not valid YAML: ${getErrorMessage(err)}`);
   }
   if (!isRecord(doc)) refuse(`The proposal must be a YAML mapping with the fields ${FIELDS.join(", ")}.`);
 

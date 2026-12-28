@@ -61,7 +61,7 @@ import {
   type ScheduleQueue,
   type ScheduleSpecDeps,
 } from "./schedules.js";
-import { ServiceError } from "./types.js";
+import { refuse, ServiceError } from "./types.js";
 
 /**
  * docs/324-scheduled-sessions reqs 8, 9 — the agent proposes a schedule or a change in chat, and
@@ -93,10 +93,6 @@ function claimDeps(deps: ScheduleProposalDeps): CardClaimDeps<"scheduleProposal"
     records: deps.proposals,
     getRunnerRegistry: deps.getRunnerRegistry,
   };
-}
-
-function refuse(message: string): never {
-  throw new ServiceError(400, message);
 }
 
 const same = (a: unknown, b: unknown) => isDeepStrictEqual(a, b);

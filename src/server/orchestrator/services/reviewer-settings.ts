@@ -1,4 +1,4 @@
-import type { AgentId, ReviewerPin, ReviewerSlot } from "../../shared/types/agent-types.js";
+import type { ReviewerPin, ReviewerSlot } from "../../shared/types/agent-types.js";
 import type { ModelSelection } from "../../shared/catalogue/types.js";
 import { getHarness, getModel, reasoningOptionsFor } from "../../shared/catalogue/index.js";
 import { harnessesForSelection } from "../non-turn-model.js";
@@ -7,7 +7,7 @@ import {
   type ServiceRoutingCredentialSource,
 } from "../service-routing.js";
 import {
-  REVIEWER_DEFAULT_EFFORT,
+  defaultEffortFor,
   resolveReviewerSlots,
   reviewerEffortSubstitutions,
   type ReviewerModelDeps,
@@ -67,7 +67,7 @@ export function resolveReviewerPinPatch(
   const kept =
     patch.reasoningEffort !== undefined
     && options.some((option) => option.value === patch.reasoningEffort);
-  const effort = kept ? patch.reasoningEffort : defaultReviewerEffort(runnable.harnessId, patch);
+  const effort = kept ? patch.reasoningEffort : defaultEffortFor(runnable.harnessId, patch);
   return { ...selectionOf(patch), ...(effort !== undefined ? { reasoningEffort: effort } : {}) };
 }
 
@@ -105,15 +105,9 @@ export function requireReviewerSlot(raw: string): ReviewerSlot {
   return raw;
 }
 
-function selectionOf(patch: ReviewerPinPatch) {
-  return { serviceId: patch.serviceId, billingMode: patch.billingMode, modelId: patch.modelId };
-}
-
-function defaultReviewerEffort(harnessId: AgentId, selection: ModelSelection): string | undefined {
-  const options = reasoningOptionsFor(harnessId, selection);
-  const authored = REVIEWER_DEFAULT_EFFORT[harnessId];
-  if (authored && options.some((option) => option.value === authored)) return authored;
-  return options[0]?.value;
+/** The three fields alone, as a new object: a wider value must not carry its others along. */
+export function selectionOf(from: ModelSelection): ModelSelection {
+  return { serviceId: from.serviceId, billingMode: from.billingMode, modelId: from.modelId };
 }
 
 function reviewerModelDeps(deps: ReviewerSettingsDeps): ReviewerModelDeps | undefined {

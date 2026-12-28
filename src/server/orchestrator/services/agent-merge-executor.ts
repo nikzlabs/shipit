@@ -134,8 +134,7 @@ export async function runOneRequest(
   if (!isStillGranted(deps, claim)) {
     return end(
       deps, claim,
-      `The permission to merge in ${target.owner}/${target.repo} was withdrawn, so ShipIt did not `
-      + `merge pull request #${claim.prNumber}.`,
+      withdrawnMessage(claim, target),
     );
   }
 
@@ -267,9 +266,7 @@ async function performMerge(
     }
 
     if (!isStillGranted(deps, claim)) {
-      const message = `The permission to merge in ${target.owner}/${target.repo} was withdrawn, so ShipIt `
-        + `did not merge pull request #${claim.prNumber}.`;
-      releaseUnmerged(deps, claim, message, "info");
+      releaseUnmerged(deps, claim, withdrawnMessage(claim, target), "info");
       return { result: "ended", reason: "the permission was withdrawn" };
     }
 
@@ -281,8 +278,7 @@ async function performMerge(
         // Recheck permission after the wrapper's GET, immediately before its PUT.
         () => (isStillGranted(deps, claim)
           ? null
-          : `The permission to merge in ${target.owner}/${target.repo} was withdrawn, so ShipIt `
-            + `did not merge pull request #${claim.prNumber}.`),
+          : withdrawnMessage(claim, target)),
       );
     } catch (err) {
       attempt = { outcome: "indeterminate", message: err instanceof Error ? err.message : String(err) };
@@ -394,6 +390,11 @@ function end(
   notice.announce();
   if (stored) tellAgentMergeEnded(deps.claims, claim.sessionId);
   return { result: "ended", reason: message };
+}
+
+function withdrawnMessage(claim: AgentMergeClaim, target: { owner: string; repo: string }): string {
+  return `The permission to merge in ${target.owner}/${target.repo} was withdrawn, so ShipIt did not `
+    + `merge pull request #${claim.prNumber}.`;
 }
 
 // A store that throws keeps the attempt's row, which reconciliation settles and reports.

@@ -10,15 +10,17 @@ export function listRepos(repoStore: RepoStore): RepoInfo[] {
   return repoStore.list();
 }
 
+function requireRepoUrl(url: string | undefined): string {
+  const trimmed = url?.trim();
+  if (!trimmed) throw new ServiceError(400, "Repository URL is required");
+  return trimmed;
+}
+
 export function addRepo(
   repoStore: RepoStore,
   url: string,
 ): RepoInfo {
-  if (!url?.trim()) {
-    throw new ServiceError(400, "Repository URL is required");
-  }
-
-  let normalized = url.trim();
+  let normalized = requireRepoUrl(url);
 
   if (/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(normalized)) {
     normalized = `https://github.com/${normalized}.git`;
@@ -41,10 +43,7 @@ export function setRepoTrusted(
   repoStore: RepoStore,
   url: string | undefined,
 ): void {
-  if (!url?.trim()) {
-    throw new ServiceError(400, "Repository URL is required");
-  }
-  const trimmed = url.trim();
+  const trimmed = requireRepoUrl(url);
   const key = canonicalRepoKey(trimmed);
   const known = repoStore.list().some((r) => canonicalRepoKey(r.url) === key);
   if (!known) {
@@ -85,10 +84,7 @@ export function setRepoHidden(
   url: string | undefined,
   hidden: boolean,
 ): void {
-  if (!url?.trim()) {
-    throw new ServiceError(400, "Repository URL is required");
-  }
-  const updated = repoStore.setHidden(url.trim(), hidden);
+  const updated = repoStore.setHidden(requireRepoUrl(url), hidden);
   if (!updated) {
     throw new ServiceError(404, "Repository not found");
   }
@@ -106,11 +102,9 @@ export function setRepoColorIndex(
   url: string | undefined,
   colorIndex: unknown,
 ): void {
-  if (!url?.trim()) {
-    throw new ServiceError(400, "Repository URL is required");
-  }
+  const trimmed = requireRepoUrl(url);
   assertValidRepoColorIndex(colorIndex);
-  const updated = repoStore.setColorIndex(url.trim(), colorIndex);
+  const updated = repoStore.setColorIndex(trimmed, colorIndex);
   if (!updated) {
     throw new ServiceError(404, "Repository not found");
   }
@@ -120,10 +114,7 @@ export function removeRepo(
   repoStore: RepoStore,
   url: string,
 ): boolean {
-  if (!url?.trim()) {
-    throw new ServiceError(400, "Repository URL is required");
-  }
-  const removed = repoStore.remove(url.trim());
+  const removed = repoStore.remove(requireRepoUrl(url));
   if (!removed) {
     throw new ServiceError(404, "Repository not found");
   }

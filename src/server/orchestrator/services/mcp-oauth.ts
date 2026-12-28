@@ -115,23 +115,15 @@ export class InMemoryOAuthStateStore {
 }
 
 function generateCodeVerifier(): string {
-  return base64UrlEncode(crypto.randomBytes(32));
+  return crypto.randomBytes(32).toString("base64url");
 }
 
 function deriveCodeChallenge(verifier: string): string {
-  return base64UrlEncode(crypto.createHash("sha256").update(verifier).digest());
+  return crypto.createHash("sha256").update(verifier).digest("base64url");
 }
 
 function generateState(): string {
-  return base64UrlEncode(crypto.randomBytes(24));
-}
-
-function base64UrlEncode(buf: Buffer): string {
-  return buf
-    .toString("base64")
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
+  return crypto.randomBytes(24).toString("base64url");
 }
 
 export interface StartOAuthFlowResult {
@@ -794,11 +786,7 @@ async function refreshOnce(opts: {
       label: "Refresh endpoint",
       tokenEndpoint,
       params: { grant_type: "refresh_token", refresh_token: current.refreshToken },
-      client: {
-        clientId: current.clientId,
-        ...(current.clientSecret !== undefined ? { clientSecret: current.clientSecret } : {}),
-        ...(current.tokenAuthMethod !== undefined ? { tokenAuthMethod: current.tokenAuthMethod } : {}),
-      },
+      client: clientOf(current),
       ...(current.server ? { resource: current.server.resource } : {}),
       timeoutMs: OAUTH_REFRESH_TIMEOUT_MS,
       ...(opts.fetchImpl !== undefined ? { fetchImpl: opts.fetchImpl } : {}),

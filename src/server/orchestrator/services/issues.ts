@@ -29,6 +29,7 @@ import {
 import { withAgentCommentPrefix } from "../../shared/agent-comment-prefix.js";
 import type { TrackerDestination } from "../../shared/declared-tracker.js";
 import { describeDeclaredNames } from "../../shared/issue-ref-resolution.js";
+import { getErrorMessage } from "../validation.js";
 import {
   addressedAsPluginRepo,
   pluginFeedbackTrackerId,
@@ -40,6 +41,7 @@ import { requireSaved } from "./require-saved.js";
 import {
   applyLinkChanges,
   describeLinkChanges,
+  fromTracker,
   hasLinkRequests,
   planLinkChanges,
   readLinks,
@@ -54,6 +56,12 @@ function isDuplicateStatus(name?: string): boolean {
 
 function undeclaredTrackerMessage(trackerId: string, registry: TrackerRegistry): string {
   return `\`${trackerId}\` is not a tracker this repository declares, and ShipIt has no implicit tracker to fall back to. ${describeDeclaredNames(registry.destinations())}`;
+}
+
+function trackerOr404(registry: TrackerRegistry, trackerId: string): Tracker {
+  const tracker = registry.get(trackerId as TrackerId);
+  if (!tracker) throw new ServiceError(404, undeclaredTrackerMessage(trackerId, registry));
+  return tracker;
 }
 
 export function listTrackerDestinations(
@@ -120,10 +128,7 @@ export async function listIssuesForTracker(
   options: IssueListQuery = {},
 ): Promise<ListIssuesResult> {
   const registry = buildTrackerRegistry(credentialStore, fetchImpl, github);
-  const tracker = registry.get(trackerId as TrackerId);
-  if (!tracker) {
-    throw new ServiceError(404, undeclaredTrackerMessage(trackerId, registry));
-  }
+  const tracker = trackerOr404(registry, trackerId);
   if (!tracker.isConfigured()) {
     return { tracker: tracker.info(), issues: [], total: 0 };
   }
@@ -149,7 +154,7 @@ export async function listIssuesForTracker(
       ...(availableStatuses.length > 0 ? { availableStatuses } : {}),
     };
   } catch (err) {
-    throw new ServiceError(502, err instanceof Error ? err.message : String(err));
+    throw new ServiceError(502, getErrorMessage(err));
   }
 }
 
@@ -160,18 +165,11 @@ export async function listLabelsForTracker(
   github?: GitHubTrackerContext,
 ): Promise<ListLabelsResult> {
   const registry = buildTrackerRegistry(credentialStore, fetchImpl, github);
-  const tracker = registry.get(trackerId as TrackerId);
-  if (!tracker) {
-    throw new ServiceError(404, undeclaredTrackerMessage(trackerId, registry));
-  }
+  const tracker = trackerOr404(registry, trackerId);
   if (!tracker.isConfigured()) {
     return { labels: [] };
   }
-  try {
-    return { labels: await tracker.listLabels() };
-  } catch (err) {
-    throw new ServiceError(502, err instanceof Error ? err.message : String(err));
-  }
+  return { labels: await fromTracker(() => tracker.listLabels()) };
 }
 
 export async function listStatusesForTracker(
@@ -181,18 +179,11 @@ export async function listStatusesForTracker(
   github?: GitHubTrackerContext,
 ): Promise<{ statuses: { name: string; type?: string; color?: string }[] }> {
   const registry = buildTrackerRegistry(credentialStore, fetchImpl, github);
-  const tracker = registry.get(trackerId as TrackerId);
-  if (!tracker) {
-    throw new ServiceError(404, undeclaredTrackerMessage(trackerId, registry));
-  }
+  const tracker = trackerOr404(registry, trackerId);
   if (!tracker.isConfigured()) {
     return { statuses: [] };
   }
-  try {
-    return { statuses: await tracker.listStatuses() };
-  } catch (err) {
-    throw new ServiceError(502, err instanceof Error ? err.message : String(err));
-  }
+  return { statuses: await fromTracker(() => tracker.listStatuses()) };
 }
 
 export function resolveConfiguredTracker(
@@ -208,8 +199,7 @@ export function resolveConfiguredTracker(
 }
 
 function resolveConfiguredTrackerIn(registry: TrackerRegistry, trackerId: string): Tracker {
-  const tracker = registry.get(trackerId as TrackerId);
-  if (!tracker) throw new ServiceError(404, undeclaredTrackerMessage(trackerId, registry));
+  const tracker = trackerOr404(registry, trackerId);
   if (!tracker.isConfigured()) {
     throw new ServiceError(409, `${tracker.label} is not connected. Connect it in Settings → Integrations.`);
   }
@@ -228,22 +218,11 @@ export async function getIssueForTracker(
     throw new ServiceError(400, "An issue id is required");
   }
   const registry = buildTrackerRegistry(credentialStore, fetchImpl, github);
-  const tracker = registry.get(trackerId as TrackerId);
-  if (!tracker) {
-    throw new ServiceError(404, undeclaredTrackerMessage(trackerId, registry));
-  }
+  const tracker = trackerOr404(registry, trackerId);
   if (!tracker.isConfigured()) {
     throw new ServiceError(400, `${tracker.label} is not configured`);
   }
-  let issue: TrackerIssue | null;
-  try {
-    issue = await tracker.getIssue(id);
-  } catch (err) {
-    throw new ServiceError(502, err instanceof Error ? err.message : String(err));
-  }
-  if (!issue) {
-    throw new ServiceError(404, `Issue not found: ${id}`);
-  }
+  let issue = await loadIssueOr404(tracker, id);
   if (opts.withLinks) issue = { ...issue, ...(await readLinks(registry, tracker, id)) };
   return { tracker: tracker.info(), issue };
 }
@@ -259,18 +238,11 @@ export async function listIssueCommentsForTracker(
     throw new ServiceError(400, "An issue id is required");
   }
   const registry = buildTrackerRegistry(credentialStore, fetchImpl, github);
-  const tracker = registry.get(trackerId as TrackerId);
-  if (!tracker) {
-    throw new ServiceError(404, undeclaredTrackerMessage(trackerId, registry));
-  }
+  const tracker = trackerOr404(registry, trackerId);
   if (!tracker.isConfigured()) {
     throw new ServiceError(400, `${tracker.label} is not configured`);
   }
-  try {
-    return { comments: await tracker.listComments(id) };
-  } catch (err) {
-    throw new ServiceError(502, err instanceof Error ? err.message : String(err));
-  }
+  return { comments: await fromTracker(() => tracker.listComments(id)) };
 }
 
 /** Direct UI writes return the changed item without an agent provenance card or undo. */
@@ -285,11 +257,7 @@ export async function addIssueCommentForTracker(
   if (!id.trim()) throw new ServiceError(400, "An issue id is required");
   if (!body.trim()) throw new ServiceError(400, "A comment body is required");
   const tracker = resolveConfiguredTracker(credentialStore, trackerId, fetchImpl, github);
-  try {
-    return { comment: await tracker.addComment(id, body) };
-  } catch (err) {
-    throw new ServiceError(502, err instanceof Error ? err.message : String(err));
-  }
+  return { comment: await fromTracker(() => tracker.addComment(id, body)) };
 }
 
 export async function userSetIssueStatus(
@@ -403,7 +371,7 @@ function toResolutionServiceError(err: unknown, opts?: { labelHint?: boolean }):
         : "";
     throw new ServiceError(422, `${err.message}${list}${hint}`);
   }
-  throw new ServiceError(502, err instanceof Error ? err.message : String(err));
+  throw new ServiceError(502, getErrorMessage(err));
 }
 
 function describeAttrs(issue: TrackerIssue): string {
@@ -417,12 +385,7 @@ function describeAttrs(issue: TrackerIssue): string {
 }
 
 export async function loadIssueOr404(tracker: Tracker, id: string): Promise<TrackerIssue> {
-  let issue: TrackerIssue | null;
-  try {
-    issue = await tracker.getIssue(id);
-  } catch (err) {
-    throw new ServiceError(502, err instanceof Error ? err.message : String(err));
-  }
+  const issue = await fromTracker(() => tracker.getIssue(id));
   if (!issue) throw new ServiceError(404, `Issue not found: ${id}`);
   return issue;
 }
@@ -438,12 +401,7 @@ export async function createLabelForTracker(
   const trimmed = name.trim();
   if (!trimmed) throw new ServiceError(400, "A label name is required");
   const tracker = resolveConfiguredTracker(credentialStore, trackerId, fetchImpl, github);
-  let existing: IssueLabel[];
-  try {
-    existing = await tracker.listLabels();
-  } catch (err) {
-    throw new ServiceError(502, err instanceof Error ? err.message : String(err));
-  }
+  const existing = await fromTracker(() => tracker.listLabels());
   const clash = existing.find((l) => l.name.toLowerCase() === trimmed.toLowerCase());
   if (clash) {
     // Creation must not modify an existing label used by other issues.
@@ -485,12 +443,7 @@ export async function updateLabelForTracker(
   }
   const tracker = resolveConfiguredTracker(credentialStore, trackerId, fetchImpl, github);
 
-  let target: (IssueLabel & { id: string; description?: string }) | null;
-  try {
-    target = await tracker.findLabel(trimmed);
-  } catch (err) {
-    throw new ServiceError(502, err instanceof Error ? err.message : String(err));
-  }
+  const target = await fromTracker(() => tracker.findLabel(trimmed));
   if (!target) {
     let options: string[] = [];
     try {
@@ -504,12 +457,7 @@ export async function updateLabelForTracker(
 
   // A casing-only rename is not a collision with another label.
   if (newName && newName.toLowerCase() !== target.name.toLowerCase()) {
-    let clash: (IssueLabel & { id: string }) | null;
-    try {
-      clash = await tracker.findLabel(newName);
-    } catch (err) {
-      throw new ServiceError(502, err instanceof Error ? err.message : String(err));
-    }
+    const clash = await fromTracker(() => tracker.findLabel(newName));
     if (clash) {
       throw new ServiceError(
         409,
@@ -541,13 +489,10 @@ export async function updateLabelForTracker(
     toResolutionServiceError(err);
   }
 
-  const parts: string[] = [];
-  if (renamed) parts.push(`renamed "${target.name}" → "${updated!.name}"`);
-  if (recolored) parts.push(`color → ${updated!.color ?? patch.color}`);
-  if (redescribed) parts.push(patch.description ? "description updated" : "description cleared");
   const attrParts: string[] = [];
   if (recolored) attrParts.push(`color → ${updated!.color ?? patch.color}`);
   if (redescribed) attrParts.push(patch.description ? "description updated" : "description cleared");
+  const parts = [...(renamed ? [`renamed "${target.name}" → "${updated!.name}"`] : []), ...attrParts];
   return {
     label: { name: updated!.name, ...(updated!.color ? { color: updated!.color } : {}) },
     summary: `edited label ${parts.join(", ")}`,
@@ -567,12 +512,7 @@ export async function updateLabelForTracker(
 }
 
 async function createMissingLabels(tracker: Tracker, names: string[]): Promise<LabelCreation[]> {
-  let existing: IssueLabel[];
-  try {
-    existing = await tracker.listLabels();
-  } catch (err) {
-    throw new ServiceError(502, err instanceof Error ? err.message : String(err));
-  }
+  const existing = await fromTracker(() => tracker.listLabels());
   const known = new Set(existing.map((l) => l.name.toLowerCase()));
   const creations: LabelCreation[] = [];
   for (const raw of names) {
@@ -971,7 +911,7 @@ export async function connectLinear(
   try {
     teams = await listLinearTeams(trimmed, fetchImpl);
   } catch (err) {
-    throw new ServiceError(400, `Could not validate Linear token: ${err instanceof Error ? err.message : String(err)}`);
+    throw new ServiceError(400, `Could not validate Linear token: ${getErrorMessage(err)}`);
   }
   requireSaved(credentialStore.transact(() => credentialStore.setLinearToken(trimmed)).outcome);
   return { teams };
@@ -983,11 +923,7 @@ export async function getLinearTeams(
 ): Promise<{ id: string; key: string; name: string }[]> {
   const token = credentialStore.getLinearToken();
   if (!token) throw new ServiceError(400, "Connect Linear first");
-  try {
-    return await listLinearTeams(token, fetchImpl);
-  } catch (err) {
-    throw new ServiceError(502, err instanceof Error ? err.message : String(err));
-  }
+  return fromTracker(() => listLinearTeams(token, fetchImpl));
 }
 
 export function disconnectLinear(credentialStore: CredentialStore): void {

@@ -1,7 +1,8 @@
 import { parse as parseYaml } from "yaml";
 import type { IssueRuleEvent } from "../../shared/types.js";
-import { MAX_PROPOSAL_CHARS } from "./schedule-proposal-yaml.js";
-import { ServiceError } from "./types.js";
+import { getErrorMessage } from "../validation.js";
+import { isRecord, MAX_PROPOSAL_CHARS } from "./schedule-proposal-yaml.js";
+import { refuse } from "./types.js";
 
 /** What the YAML of `shipit issue rule propose` gives. A field that is absent does not change on `--id`. */
 export interface ProposedIssueRule {
@@ -19,14 +20,6 @@ export interface ProposedIssueRule {
 const FIELDS = ["name", "event", "filters", "trackers", "accounts", "start", "enabled"] as const;
 const EVENT_HELP =
   "event must be comment, { labelAdded: <label> }, { labelRemoved: <label> } or { status: <new status> }.";
-
-function refuse(message: string): never {
-  throw new ServiceError(400, message);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function onlyKeys(value: Record<string, unknown>, allowed: readonly string[], where: string): void {
   const unknown = Object.keys(value).find((key) => !allowed.includes(key));
@@ -90,7 +83,7 @@ export function parseIssueRuleProposal(text: string): ProposedIssueRule {
   try {
     doc = parseYaml(text);
   } catch (err) {
-    refuse(`The proposal is not valid YAML: ${err instanceof Error ? err.message : String(err)}`);
+    refuse(`The proposal is not valid YAML: ${getErrorMessage(err)}`);
   }
   if (!isRecord(doc)) refuse(`The proposal must be a YAML mapping with the fields ${FIELDS.join(", ")}.`);
   onlyKeys(doc, FIELDS, "the proposal");
