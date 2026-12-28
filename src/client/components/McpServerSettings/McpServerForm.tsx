@@ -5,6 +5,7 @@ import { settingCopy } from "../Settings/setting-copy.js";
 import { inputClass } from "./shared.js";
 import { McpTypeSelector } from "./McpTypeSelector.js";
 import { KvEditor } from "./KvEditor.js";
+import { ViaShipItField } from "./ViaShipItField.js";
 import type { FormState } from "./utils/payload.js";
 
 /**
@@ -94,22 +95,27 @@ export function McpServerForm({
           </McpField>
         </>
       ) : (
-        <McpField settingKey="mcp.servers[].url">
-          <input
-            className={inputClass}
-            value={form.url}
-            placeholder="https://mcp.sentry.dev/mcp"
-            onChange={(e) => onUpdate({ url: e.target.value })}
-          />
-        </McpField>
+        <>
+          <McpField settingKey="mcp.servers[].url">
+            <input
+              className={inputClass}
+              value={form.url}
+              placeholder={form.viaShipIt ? "http://100.101.102.103:8080/mcp" : "https://mcp.sentry.dev/mcp"}
+              onChange={(e) => onUpdate({ url: e.target.value })}
+            />
+          </McpField>
+          <ViaShipItField form={form} onUpdate={onUpdate} />
+        </>
       )}
 
-      <KvEditor
-        type={form.type}
-        editingId={form.editingId}
-        kv={form.kv}
-        onChange={(kv) => onUpdate({ kv })}
-      />
+      {!(form.type === "http" && form.viaShipIt) && (
+        <KvEditor
+          type={form.type}
+          editingId={form.editingId}
+          kv={form.kv}
+          onChange={(kv) => onUpdate({ kv })}
+        />
+      )}
 
       {formError && <p className="text-xs text-(--color-error)">{formError}</p>}
 

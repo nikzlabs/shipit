@@ -33,6 +33,7 @@ import { getErrorMessage } from "../validation.js";
 import { disconnectServer } from "./mcp-oauth.js";
 import {
   addMcpServer,
+  renewMcpRelayKey,
   removeMcpServer,
   setMcpServerEnabled,
   updateMcpServer,
@@ -718,6 +719,15 @@ export async function applyMcpServerUpdate(
     refreshAfterMcpWrite(deps);
     return { value, outcome };
   });
+}
+
+/** docs/358 — nothing in a session changes: the key is read for each call. */
+export async function applyMcpRelayKeyRenewal(
+  deps: Pick<McpApplyDeps, "credentialStore">,
+  id: string,
+): Promise<McpWriteResult<string>> {
+  return withConflictDomains([mcpServerDomain(id)], () =>
+    deps.credentialStore.transact(() => renewMcpRelayKey(deps.credentialStore, id)));
 }
 
 /** A server's `enabled` flag on its own; see {@link setMcpServerEnabled}. */

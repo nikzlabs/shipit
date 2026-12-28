@@ -16,6 +16,8 @@ import {
   McpError,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
+import { relayedMcpServerName } from "../shared/service-mcp.js";
+import { untimedFetch, withRequestsEndedAfter } from "./mcp-service-fetch.js";
 
 // McpError carries a plain number; ErrorCode is an enum. The SDK raises both of
 // these itself, so neither is an answer from the service.
@@ -55,6 +57,8 @@ export function createServiceProxy(
   log: (line: string) => void = (line) => process.stderr.write(`[mcp-service-proxy] ${line}\n`),
 ): ServiceProxy {
   const service = new URL(url).hostname;
+  // docs/358 — then `url` is this session's worker, and ShipIt calls the server.
+  const relayedServer = relayedMcpServerName(url);
   // Low-level Server accepts JSON Schema without a direct zod dependency.
   // eslint-disable-next-line @typescript-eslint/no-deprecated
   const server = new Server(
@@ -120,7 +124,10 @@ export function createServiceProxy(
     try {
       // The SDK's timeout covers `initialize` only, not the notification it posts after.
       await within(
-        c.connect(new StreamableHTTPClientTransport(new URL(url)), { timeout: timing.connectTimeoutMs }),
+        withRequestsEndedAfter(() => c.connect(new StreamableHTTPClientTransport(
+          new URL(url),
+          relayedServer !== undefined ? { fetch: (input, init) => untimedFetch(input, init) } : undefined,
+        ), { timeout: timing.connectTimeoutMs })),
         timing.connectTimeoutMs,
       );
       return c;
@@ -136,7 +143,8 @@ export function createServiceProxy(
     const all: Tool[] = [];
     let cursor: string | undefined;
     do {
-      const page = await c.listTools(cursor ? { cursor } : undefined, { timeout: timing.connectTimeoutMs });
+      const from = cursor ? { cursor } : undefined;
+      const page = await withRequestsEndedAfter(() => c.listTools(from, { timeout: timing.connectTimeoutMs }));
       all.push(...page.tools);
       cursor = page.nextCursor;
       if (c !== client) break;
@@ -182,7 +190,11 @@ export function createServiceProxy(
   const unreachable = (detail: string): CallToolResult => ({
     content: [{
       type: "text",
-      text: `The \`${service}\` service did not answer at ${url} (${detail}). It may be starting, `
+      text: relayedServer !== undefined
+        ? `ShipIt got no usable answer from the MCP server \`${relayedServer}\` (${detail}). The call may have `
+          + "reached it, so check before you repeat one that writes. The user can test the server under Settings › "
+          + "Integrations › MCP servers."
+        : `The \`${service}\` service did not answer at ${url} (${detail}). It may be starting, `
         + "restarting or stopped: `shipit service list` shows its state. Call the tool again when it runs.",
     }],
     isError: true,
@@ -200,11 +212,11 @@ export function createServiceProxy(
     if (!c) return unreachable("no connection");
     calls.set(c, (calls.get(c) ?? 0) + 1);
     try {
-      return await c.request(
+      return await withRequestsEndedAfter(() => c.request(
         { method: "tools/call", params: req.params },
         CallToolResultSchema,
         { signal: extra.signal, timeout: timing.callTimeoutMs },
-      );
+      ));
     } catch (err) {
       if (extra.signal.aborted) throw err;
       // The service answered with an error, so the connection is fine.

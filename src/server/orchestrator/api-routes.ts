@@ -59,6 +59,7 @@ import { registerPreviewRoutes } from "./api-routes-preview.js";
 import { registerGitHubRoutes } from "./api-routes-github.js";
 import { registerSecretsRoutes } from "./api-routes-secrets.js";
 import { registerMcpRoutes } from "./api-routes-mcp.js";
+import { repositoryAddress } from "./git-utils.js";
 import { registerReviewRoutes } from "./api-routes-reviews.js";
 import { registerUpdateRoutes } from "./api-routes-updates.js";
 import { registerAgentRoutes } from "./api-routes-agent.js";
@@ -357,6 +358,10 @@ export async function registerApiRoutes(
     serviceManagers: deps.serviceManagers ?? new Map<string, ServiceManager>(),
     sseBroadcast: deps.sseBroadcast,
     workerTokenFor: (sessionId) => deps.containerManager?.get(sessionId)?.workerToken,
+    repositoryFor: (sessionId) => {
+      const remoteUrl = deps.sessionManager.get(sessionId)?.remoteUrl;
+      return remoteUrl ? repositoryAddress(remoteUrl) : undefined;
+    },
     ...(deps.mcpOAuthFetchImpl !== undefined
       ? { oauthFetchImpl: deps.mcpOAuthFetchImpl }
       : {}),

@@ -15,6 +15,7 @@ import {
   ownerRepoFromRepoId,
   parseGitHubRemote,
   repoId,
+  repositoryAddress,
   repoUrlToHash,
   syncLocalDefaultBranchToOrigin,
   pushToOrigin,
@@ -181,6 +182,17 @@ describe("repoId", () => {
     expect(repoId("https://github.com/acme/shipit")).not.toBe(
       repoId("https://github.com/other/shipit"),
     );
+  });
+});
+
+describe("repositoryAddress", () => {
+  it("gives every spelling of a GitHub repository one address, and no login of another one", () => {
+    for (const url of [
+      "git@github.com:Acme/ShipIt.git", "ssh://git@github.com/acme/shipit", "https://x:token@github.com/Acme/ShipIt.git",
+    ]) expect(repositoryAddress(url)).toBe("https://github.com/acme/shipit");
+    expect(repositoryAddress("https://user:token@git.example/Team/Repo.git")).toBe("https://git.example/Team/Repo");
+    expect(repositoryAddress("git@git.example:Team/API.git")).toBe("git@git.example:Team/API");
+    expect(repositoryAddress("ssh://alice:pw@git.example/~/api.git")).toBe("ssh://alice@git.example/~/api");
   });
 });
 

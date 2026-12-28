@@ -108,7 +108,8 @@ export function mcpHostsFromCredentialStore(store: CredentialStore): string[] {
   const hosts = new Set<string>();
 
   for (const cfg of Object.values(store.getAllMcpServers())) {
-    if (cfg.type === "http") {
+    // The orchestrator calls a `viaShipIt` server, so no session needs its host.
+    if (cfg.type === "http" && !cfg.viaShipIt) {
       const h = hostFromUrl(cfg.url);
       if (h) hosts.add(h);
     }

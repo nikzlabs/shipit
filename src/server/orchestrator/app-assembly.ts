@@ -4,6 +4,7 @@ import fastifyMultipart from "@fastify/multipart";
 import fastifyStatic from "@fastify/static";
 import { registerOriginGuard, type OriginPolicy } from "./api-origin-guard.js";
 import { registerFrameGuard } from "./frame-guard.js";
+import { registerRelayRefusal } from "./mcp-relay-mark.js";
 import { framePolicyFor } from "../shared/frame-policy.js";
 import type { RuntimeMode } from "../shared/types.js";
 
@@ -22,6 +23,7 @@ export async function createOrchestratorApp(
     },
   });
 
+  registerRelayRefusal(app);
   // The origin guard must precede the container guard and preview proxy.
   registerOriginGuard(app, originPolicy);
 

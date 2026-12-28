@@ -705,6 +705,8 @@ const GOLDEN_CONTAINER_ROUTES = [
   "POST /api/sessions/:sessionId/restart-after-turn",
   // docs/344-mcp-server-sign-in — the session's MCP bridge reads the token of a server the session has.
   "POST /api/sessions/:sessionId/mcp/access-token",
+  // docs/358-private-mcp-servers — names a server; the address, key and caller come from ShipIt.
+  "POST /api/sessions/:sessionId/mcp/relay/:server",
   // docs/324-agent-requested-compaction — records a compaction of the agent's own context.
   "POST /api/sessions/:sessionId/compact-after-turn",
   "POST /api/sessions/:id/branch/reset-to-base",

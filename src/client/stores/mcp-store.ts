@@ -66,6 +66,10 @@ interface McpState {
    * `mcp__<name>__*` keys to raw values (stored server-side, never echoed).
    */
   addServer: (config: McpServerConfig, secrets?: Record<string, string>) => Promise<void>;
+  /** docs/358 — keys ShipIt just made, by server name, until the user has taken them. Never read back. */
+  newRelayKeys: Record<string, string>;
+  renewRelayKey: (id: string) => Promise<void>;
+  forgetRelayKey: (id: string) => void;
   updateServer: (
     id: string,
     config: McpServerConfig,
@@ -105,6 +109,7 @@ const initialState = {
   servers: [],
   signIns: {},
   statuses: {},
+  newRelayKeys: {},
   loading: false,
   error: null,
   oauthProviders: [],
@@ -137,17 +142,45 @@ export const useMcpStore = create<McpState>((set, get) => ({
   addServer: async (config, secrets) => {
     set({ error: null });
     try {
-      const { server } = await requestJson<{ server: McpServerConfig }>(
+      const { server, relayKey } = await requestJson<{ server: McpServerConfig; relayKey?: string }>(
         "POST",
         "/api/mcp-servers",
         { config, secrets },
       );
-      set((s) => ({ servers: [...s.servers, server].sort((a, b) => a.name.localeCompare(b.name)) }));
+      set((s) => ({
+        servers: [...s.servers, server].sort((a, b) => a.name.localeCompare(b.name)),
+        ...(relayKey !== undefined ? { newRelayKeys: { ...s.newRelayKeys, [server.name]: relayKey } } : {}),
+      }));
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       set({ error: message });
       throw err;
     }
+  },
+
+  renewRelayKey: async (id) => {
+    // The answers of two renewals can arrive in either order, and only the later key is in use.
+    if (renewingRelayKeys.has(id)) return;
+    renewingRelayKeys.add(id);
+    set({ error: null });
+    try {
+      const { relayKey } = await requestJson<{ relayKey: string }>(
+        "POST",
+        `/api/mcp-servers/${encodeURIComponent(id)}/relay-key`,
+      );
+      set((s) => ({ newRelayKeys: { ...s.newRelayKeys, [id]: relayKey } }));
+      get().clearStatus(id);
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : String(err) });
+    } finally {
+      renewingRelayKeys.delete(id);
+    }
+  },
+
+  forgetRelayKey: (id) => {
+    set((s) => ({
+      newRelayKeys: Object.fromEntries(Object.entries(s.newRelayKeys).filter(([name]) => name !== id)),
+    }));
   },
 
   updateServer: async (id, config, secrets) => {
@@ -163,6 +196,9 @@ export const useMcpStore = create<McpState>((set, get) => ({
           .filter((srv) => srv.name !== id)
           .concat(server)
           .sort((a, b) => a.name.localeCompare(b.name)),
+        newRelayKeys: Object.fromEntries(
+          Object.entries(s.newRelayKeys).map(([name, key]) => [name === id ? server.name : name, key]),
+        ),
       }));
       // An edit can end a sign-in, and a rename moves it.
       if (get().signIns[id]) await get().fetchServers();
@@ -184,6 +220,7 @@ export const useMcpStore = create<McpState>((set, get) => ({
           servers: s.servers.filter((srv) => srv.name !== id),
           statuses: without(s.statuses),
           signIns: without(s.signIns),
+          newRelayKeys: without(s.newRelayKeys),
         };
       });
     } catch (err) {
@@ -329,6 +366,7 @@ export const useMcpStore = create<McpState>((set, get) => ({
 }));
 
 let latestServerRead = 0;
+const renewingRelayKeys = new Set<string>();
 
 const SIGN_IN_CHANNEL = "shipit-mcp-oauth";
 // How long the server keeps a started sign-in.

@@ -28,6 +28,8 @@ export interface FormState {
   npmPackage: string;
   kv: KvRow[];
   enabled: boolean;
+  /** docs/358-private-mcp-servers. Fixed once the server exists. */
+  viaShipIt: boolean;
 }
 
 export const EMPTY_FORM: FormState = {
@@ -40,6 +42,7 @@ export const EMPTY_FORM: FormState = {
   npmPackage: "",
   kv: [],
   enabled: true,
+  viaShipIt: false,
 };
 
 /**
@@ -139,6 +142,7 @@ export function buildPayload(form: FormState): {
     url: form.url.trim(),
     enabled: form.enabled,
   };
+  if (form.viaShipIt) return { config: { ...config, viaShipIt: true }, secrets: {} };
   if (Object.keys(placeholders).length > 0) config.headers = placeholders;
   return { config, secrets };
 }
@@ -161,5 +165,20 @@ export function formFromServer(server: McpServerConfig): FormState {
       originalValue: expression,
     })),
     enabled: server.enabled,
+    viaShipIt: isViaShipIt(server),
   };
+}
+
+export function isViaShipIt(server: McpServerConfig): boolean {
+  return server.type === "http" && server.viaShipIt === true;
+}
+
+/** Plain http to an address that is not a tailnet's, which encrypts by itself. */
+export function sendsKeyUnencrypted(url: string): boolean {
+  const parsed = URL.canParse(url.trim()) ? new URL(url.trim()) : null;
+  if (parsed?.protocol !== "http:") return false;
+  const [a, b] = parsed.hostname.split(".").map(Number);
+  const isTailnetIp = a === 100 && b >= 64 && b <= 127;
+  const isTailnetV6 = parsed.hostname.startsWith("[fd7a:115c:a1e0:");
+  return !isTailnetIp && !isTailnetV6 && !parsed.hostname.endsWith(".ts.net");
 }

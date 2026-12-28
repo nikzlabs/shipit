@@ -82,6 +82,45 @@ export function registerAgentOpsRoutes(
     }),
   );
 
+  // docs/358-private-mcp-servers — asked by `mcp-service-proxy.ts`. The body goes on unread, and the
+  // answer as it arrives: a tool call can take minutes and report on the way.
+  void app.register((scope, _opts, done) => {
+    scope.removeAllContentTypeParsers();
+    scope.addContentTypeParser("*", { parseAs: "buffer" }, (_request, body, parsed) => { parsed(null, body); });
+    scope.post<{ Params: { server: string }; Body: Buffer | undefined }>(
+      "/agent-ops/mcp/relay/:server",
+      async (request, reply) => {
+        const client = getClient();
+        if ("error" in client) return reply.code(500).send({ error: `agent-ops misconfigured: ${client.error}` });
+        const headers: Record<string, string> = {};
+        for (const name of ["content-type", "accept", "mcp-protocol-version"]) {
+          const value = request.headers[name];
+          if (typeof value === "string") headers[name] = value;
+        }
+        if (deps.workerToken !== undefined) headers[WORKER_AUTH_HEADER] = deps.workerToken;
+        const left = new AbortController();
+        reply.raw.once("close", () => left.abort());
+        try {
+          const response = await client.forward(
+            `/mcp/relay/${encodeURIComponent(request.params.server)}`,
+            request.body ?? Buffer.alloc(0),
+            headers,
+            left.signal,
+          );
+          reply.code(response.statusCode ?? 502);
+          const contentType = response.headers["content-type"];
+          if (contentType !== undefined) reply.header("content-type", contentType);
+          return await reply.send(response);
+        } catch (err) {
+          return reply.code(502).send({ error: getErrorMessage(err) });
+        }
+      },
+    );
+    // The client asks for a stream of its own; 405 says that there is none.
+    scope.get("/agent-ops/mcp/relay/:server", async (_request, reply) => reply.code(405).send());
+    done();
+  });
+
   app.post(
     "/agent-ops/bug/report",
     async (request, reply) => relay("POST", "/bug-report", request.body ?? {}, reply),

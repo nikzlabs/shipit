@@ -16,6 +16,10 @@ export interface OrchestratorResponse {
 
 // For each attempt. The numbers are those of fetch, the transport before this one.
 const CONNECT_TIMEOUT_MS = 10_000;
+/** The stand-in gives up after 5 s (`mcp-service-proxy.ts`), and another address must be tried by then. */
+const FORWARD_CONNECT_TIMEOUT_MS = 1_000;
+/** Tried first by the next forwarded request, so an old address costs the wait only once. */
+let lastForwardedTo: string | undefined;
 const DEFAULT_TIMEOUT_MS = 300_000;
 
 class AttemptFailed extends Error {
@@ -103,6 +107,66 @@ export class OrchestratorClient {
           : "Could not reach orchestrator",
       },
     };
+  }
+
+  /**
+   * docs/358-private-mcp-servers — a `POST` whose answer is read as it arrives. Rejects only when
+   * no orchestrator answered; the same rule as `request` decides whether another host is tried.
+   */
+  async forward(
+    suffix: string,
+    payload: Buffer,
+    headers: Record<string, string>,
+    signal: AbortSignal,
+  ): Promise<http.IncomingMessage> {
+    const failures: string[] = [];
+    const first = this.baseUrls.filter((baseUrl) => baseUrl === lastForwardedTo);
+    for (const baseUrl of new Set([...first, ...this.baseUrls])) {
+      try {
+        const response = await this.open(this.url(baseUrl, suffix), payload, headers, signal);
+        lastForwardedTo = baseUrl;
+        return response;
+      } catch (err) {
+        failures.push(`${baseUrl}: ${getErrorMessage(err)}`);
+        if (signal.aborted || (err instanceof AttemptFailed && err.connected)) break;
+      }
+    }
+    throw new Error(`Could not reach orchestrator (${failures.join("; ")})`);
+  }
+
+  private open(
+    url: string,
+    payload: Buffer,
+    headers: Record<string, string>,
+    signal: AbortSignal,
+  ): Promise<http.IncomingMessage> {
+    return new Promise((resolve, reject) => {
+      const u = new URL(url);
+      let connected = false;
+      const req = (u.protocol === "https:" ? https : http).request(
+        u,
+        { method: "POST", headers: { ...headers, "content-length": payload.length }, agent: false, signal },
+        (res) => {
+          // The reader sees a broken stream end; without this it would end the worker.
+          res.on("error", () => undefined);
+          resolve(res);
+        },
+      );
+      const connectTimer = setTimeout(() => {
+        req.destroy(new Error(`no connection after ${FORWARD_CONNECT_TIMEOUT_MS} ms`));
+      }, FORWARD_CONNECT_TIMEOUT_MS);
+      req.on("socket", (socket) => {
+        socket.once("connect", () => {
+          connected = true;
+          clearTimeout(connectTimer);
+        });
+      });
+      req.on("error", (err) => {
+        clearTimeout(connectTimer);
+        reject(new AttemptFailed(getErrorMessage(err), connected));
+      });
+      req.end(payload);
+    });
   }
 
   private send(

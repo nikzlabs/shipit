@@ -547,7 +547,9 @@ the session's private network.
 
 - **It is not an account MCP server.** It uses none of the account's
   `mcp.servers` slots, and the sessions of other projects do not get it. If an
-  account server has the same name, this project's sessions get this one.
+  account server has the same name, this project's sessions get this one, unless
+  the account's is one that ShipIt calls itself ("Reach it through ShipIt"): that
+  one keeps its name, and this one is not given.
 - **The name wins over a plugin's.** A plugin's MCP server takes the plugin's
   name; if this project declares that name too, the project's server is given
   and the plugin's card reports its own as not given

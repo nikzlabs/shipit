@@ -414,6 +414,22 @@ export const INTEGRATIONS_SETTINGS = {
     propose: { kind: "no", reason: "unsafe_to_display" },
   }),
 
+  "mcp.servers[].viaShipIt": defineSetting({
+    key: "mcp.servers[].viaShipIt",
+    tab: "integrations",
+    scope: "global",
+    address: MCP_ADDRESS,
+    label: "Reach it through ShipIt",
+    description:
+      "For a server on your private network, which a session cannot reach. ShipIt calls it for the "
+      + "agent of every session, with a key that no session sees. Chosen when the server is added.",
+    type: bool({ default: false }),
+    store: { kind: "bespoke", ownedBy: "credential-store MCP servers (/api/mcp-servers)" },
+    emits: plain(),
+    // Fixed once the server exists; a new server's card shows it (`services/settings-operations.ts`).
+    propose: { kind: "no", reason: "unsafe_to_display" },
+  }),
+
   "mcp.servers[].env": defineSetting({
     key: "mcp.servers[].env",
     tab: "integrations",
@@ -515,6 +531,7 @@ export const MCP_SERVER_FIELD_SETTINGS: {
   npmPackage: "mcp.servers[].npmPackage",
   url: "mcp.servers[].url",
   headers: "mcp.servers[].headers",
+  viaShipIt: "mcp.servers[].viaShipIt",
 };
 
 /**

@@ -348,6 +348,10 @@ EOF
 
 - **stdio** takes `command`, `args` (a list), `npmPackage` and `env`. **http**
   takes `url` and `headers`. Either may add `"enabled": false`.
+- **A server that only the user's private network can reach** is an http one with
+  `"viaShipIt": true` and no `headers`: ShipIt itself then calls it for every
+  session. After Apply the user presses **New key** on its row and enters that key
+  on the server (`wiki/plugins-and-skills.md` → *MCP servers*).
 - **`env` and `headers` are NAMES, never values.** The card shows each name, and
   after Apply the user types its value under Settings › Integrations › MCP
   servers, with **Edit** on the server. The server cannot work until they do,

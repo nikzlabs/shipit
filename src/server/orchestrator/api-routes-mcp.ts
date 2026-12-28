@@ -24,9 +24,17 @@ import {
 } from "./services/index.js";
 import {
   announceMcpSignInChange,
+  applyMcpRelayKeyRenewal,
   applyMcpServerDisconnect,
   type McpApplyDeps,
 } from "./services/settings-apply.js";
+import {
+  MAX_RELAY_CALLS_PER_SESSION,
+  relayTarget,
+  sendToRelayedServer,
+  testRelayedServer,
+  type RelayNetwork,
+} from "./services/mcp-relay.js";
 import type { McpHttpServerConfig } from "../shared/types/mcp-types.js";
 import {
   isAgentSecretsCapable,
@@ -46,6 +54,9 @@ export interface McpRoutesDeps {
   sseBroadcast: (event: string, data: unknown) => void;
   /** The secret that only this session's container and the orchestrator hold. */
   workerTokenFor: (sessionId: string) => string | undefined;
+  /** docs/358 — what the server is told about the caller. */
+  repositoryFor?: (sessionId: string) => string | undefined;
+  relayNetwork?: RelayNetwork;
   oauthStateStore?: InMemoryOAuthStateStore;
   oauthRedirectUri?: string;
   oauthFetchImpl?: typeof fetch;
@@ -143,7 +154,9 @@ export async function registerMcpRoutes(
           reply.code(500);
           return { error: outcome.detail ?? "Failed to save the MCP server", outcome };
         }
-        return { server: saved };
+        const relayKey = credentialStore.getMcpRelayKey(saved.name);
+        // Shown this once: no read returns it.
+        return { server: saved, ...(relayKey !== undefined ? { relayKey } : {}) };
       } catch (err) {
         return serviceErrorBody(reply, err);
       }
@@ -166,6 +179,22 @@ export async function registerMcpRoutes(
           return { error: outcome.detail ?? "Failed to save the MCP server", outcome };
         }
         return { server: value.config };
+      } catch (err) {
+        return serviceErrorBody(reply, err);
+      }
+    },
+  );
+
+  app.post<{ Params: { id: string } }>(
+    "/api/mcp-servers/:id/relay-key",
+    async (request, reply) => {
+      try {
+        const { value: relayKey, outcome } = await applyMcpRelayKeyRenewal(applyDeps, request.params.id);
+        if (outcome.status !== "applied") {
+          reply.code(500);
+          return { error: outcome.detail ?? "Failed to save the new key" };
+        }
+        return { relayKey };
       } catch (err) {
         return serviceErrorBody(reply, err);
       }
@@ -195,6 +224,10 @@ export async function registerMcpRoutes(
       if (!server) {
         reply.code(404);
         return { error: `MCP server "${request.params.id}" not found` };
+      }
+
+      if (server.type === "http" && server.viaShipIt) {
+        return testRelayedServer(credentialStore, server, deps.relayNetwork);
       }
 
       // User-supplied MCP commands must run inside a session container.
@@ -342,6 +375,11 @@ export async function registerMcpRoutes(
   app.post<{ Params: { id: string } }>(
     "/api/mcp-servers/:id/sign-in",
     async (request, reply) => {
+      const server = credentialStore.getMcpServer(request.params.id);
+      if (server?.type === "http" && server.viaShipIt) {
+        reply.code(400);
+        return { error: "ShipIt calls this server with a key of its own, so there is nothing to sign in to" };
+      }
       try {
         return await startServerOAuthFlow({
           serverName: request.params.id,
@@ -431,6 +469,52 @@ export async function registerMcpRoutes(
       }
     },
   );
+
+  // docs/358-private-mcp-servers — a context of its own, for the body as the session sent it.
+  await app.register(async (scope) => {
+    scope.removeAllContentTypeParsers();
+    scope.addContentTypeParser("*", { parseAs: "buffer" }, (_request, body, done) => { done(null, body); });
+    const running = new Map<string, number>();
+    scope.post<{ Params: { sessionId: string; server: string }; Body: Buffer | undefined }>(
+      "/api/sessions/:sessionId/mcp/relay/:server",
+      { config: { containerAccessible: true } },
+      async (request, reply) => {
+        const { sessionId, server } = request.params;
+        if (!tokensMatch(deps.workerTokenFor(sessionId), request.headers[WORKER_AUTH_HEADER])) {
+          return reply.code(403).send({ error: "This endpoint is for session containers." });
+        }
+        const calls = running.get(sessionId) ?? 0;
+        if (calls >= MAX_RELAY_CALLS_PER_SESSION) {
+          return reply.code(429).send({ error: "Too many calls to MCP servers through ShipIt at the same time in this session" });
+        }
+        running.set(sessionId, calls + 1);
+        const left = new AbortController();
+        reply.raw.once("close", () => {
+          left.abort();
+          const rest = (running.get(sessionId) ?? 1) - 1;
+          if (rest > 0) running.set(sessionId, rest);
+          else running.delete(sessionId);
+        });
+        try {
+          const response = await sendToRelayedServer({
+            target: relayTarget(credentialStore, server),
+            headers: request.headers,
+            body: request.body ?? Buffer.alloc(0),
+            caller: { sessionId, repository: deps.repositoryFor?.(sessionId) },
+            signal: left.signal,
+            network: deps.relayNetwork,
+          });
+          reply.code(response.statusCode ?? 502);
+          const contentType = response.headers["content-type"];
+          if (contentType !== undefined) reply.header("content-type", contentType);
+          return await reply.send(response);
+        } catch (err) {
+          if (!(err instanceof ServiceError)) throw err;
+          return reply.code(err.statusCode).send({ error: err.message });
+        }
+      },
+    );
+  });
 
   app.get<{ Querystring: {
     code?: string; state?: string; iss?: string; error?: string; error_description?: string;

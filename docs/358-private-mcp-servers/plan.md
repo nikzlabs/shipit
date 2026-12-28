@@ -6,8 +6,8 @@ description: An option on an account MCP server that makes ShipIt pass the agent
 
 # MCP servers on the user's private network — design
 
-Implements [requirements.md](./requirements.md). Nothing is built. Statements about existing code were read in the source
-on 2026-12-28 and not run.
+Implements [requirements.md](./requirements.md). Built, except where a line says otherwise. **Not tested:** whether the orchestrator's
+container reaches a tailnet address ("To test first").
 
 ## The setting
 
@@ -27,7 +27,7 @@ The server must check the key before it trusts the identity headers. Otherwise a
 claim to be ShipIt (req 5). ShipIt cannot see whether the server checks it; the form says so.
 
 **Its name wins.** Today a server of a project or a plugin replaces an account server with the same name
-(`mcp-config-controller.ts`). For such a server it is the other way round: the project's server is not given, and ShipIt reports that. A
+(`mcp-config-controller.ts`). For such a server it is the other way round: the project's server is not given (`resolveServiceMcp`). A
 repository can then neither hide the server (req 7) nor put its own tools in its place.
 
 **The way to the server should be encrypted,** because the key and the identity travel on it: https, or a tailnet address, which is encrypted
@@ -44,7 +44,8 @@ agent → stand-in (in the session) → session worker → orchestrator → the 
 
 1. **The stand-in** is `mcp-service-proxy.ts`, which ShipIt already starts for servers on a project's own services
    (docs/327). It answers the agent at once, connects when the server answers, and reads the tool list again after a
-   restart. It gets the worker's own address instead of the server's.
+   restart. It gets the worker's own address instead of the server's. When a call is cancelled or ends, it closes the
+   request, so the server and the session's limit are free again.
 2. **The worker** passes the request to the orchestrator over a new streaming relay. The relay it has for the `shipit`
    command collects whole JSON answers, drops response headers and ends after five minutes, so it does not fit. The new one keeps its
    two rules: try the other known addresses of the orchestrator, and never repeat a `POST` that was connected
@@ -97,11 +98,13 @@ which knows the session and the repository.
 
 ## When a change takes effect
 
-A running agent keeps the MCP servers it started with. ShipIt already ends such a process before its next turn when a sign-in or
-a service's server changed (`resident-spawn-guard.ts`); this option joins that check. Turning a server off works at once,
-because the route checks it on every call.
+These servers join the list that docs/327 gives a session (`resolveServiceMcp`), with the stand-in's address in place of a
+service's. So the rules there hold: the worker reports what a running agent holds, also after a restart of ShipIt, and an agent whose list
+changed gets a new process before its next turn. One rule differs: a change of only these servers waits while the agent has
+background work, because it reaches every session at once. As in docs/327, a running agent keeps its list while `shipit.yaml` cannot be read. Turning a server off works at once, because the route
+checks it on every call.
 
-Local mode has no session worker. The option is not available there, and the server is reported as failed with that reason.
+Local mode has no session worker. The option is not offered or accepted there, and a server that has it is reported as failed.
 
 ## Which sessions
 
@@ -110,16 +113,19 @@ ShipIt keeps no list of repositories for this.
 
 ## To test first
 
-Whether the orchestrator's container reaches a tailnet address, by IP and by MagicDNS name. This was **not tested**: a session
-cannot do it. The test button of the server does it, once the option exists: it must run in the orchestrator for such a
-server, not in a session container as today. If it fails on a supported install, the alternative is that the server
-connects to ShipIt and waits for calls there.
+Whether the orchestrator's container reaches a tailnet address, by IP and by MagicDNS name. A session cannot check it. The
+**Test** button on the server's row does, because for such a server it runs in the orchestrator. If it fails on a supported
+install, the alternative is that the server connects to ShipIt and waits for calls there.
 
-## Changes
+## Key files
 
-- `mcp-types.ts`, the credential store with the separate keys, the settings catalogue and the settings form: the option.
-- `session-agent-run-params.ts`: such a server goes to the worker as a stand-in entry, without its key; the rule for equal names.
-- The worker: the streaming relay from the stand-in to the orchestrator.
-- The orchestrator: the forwarding route, its limits, the address check, the refusal of marked requests, and the test button.
-- Tests: a foreign session, a Compose service, a forged identity header, a redirect, a refused address, a server address that leads back to ShipIt through a forwarder, also one that removes the header, a project server with the same name, no key in what the session gets, a server added or removed while an agent runs.
-- `SECURITY-MODEL.md`, and the wiki page on MCP servers.
+- `src/server/orchestrator/services/mcp-relay.ts` — the call to the server: address check, key, identity, limits, the test.
+- `src/server/orchestrator/mcp-relay-mark.ts` — the mark and its refusal; `preview-proxy.ts` repeats it for upgrades.
+- `src/server/orchestrator/api-routes-mcp.ts` — `/api/sessions/:sessionId/mcp/relay/:server`, the new key, the test button.
+- `src/server/orchestrator/services/mcp.ts` — the option's rules; `credential-store.ts` keeps the keys in `mcpRelayKeys`, and
+  writes a server and its key in one step.
+- `src/server/orchestrator/service-mcp.ts` — the list a session gets, and the names that a project or plugin cannot take.
+- `src/server/session/agent-ops-routes.ts`, `orchestrator-client.ts` — the streaming way from the session to the orchestrator.
+- `src/server/session/mcp-service-fetch.ts` — the stand-in's requests to such a server: no time limit of their own, and closed with the call.
+- `src/client/components/McpServerSettings/` — the option, the key shown once, the row.
+- `src/server/orchestrator/integration_tests/mcp-relay.test.ts` — the whole way, and the boundaries.

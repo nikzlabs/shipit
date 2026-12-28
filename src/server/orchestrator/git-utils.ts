@@ -97,6 +97,15 @@ export function repoId(url: string): string | null {
   return repoIdFromOwnerRepo(match[1], match[2].replace(/\.git$/i, ""));
 }
 
+/** One spelling per repository, for a reader outside ShipIt: a GitHub one is always its https address. */
+export function repositoryAddress(remoteUrl: string): string {
+  const github = repoId(remoteUrl);
+  if (github) return `https://github.com/${github.slice("github:".length)}`;
+  // On another host the letter case and an SSH login can tell two repositories apart.
+  const clean = stripRemoteUrlCredentials(remoteUrl);
+  return /^https?:/i.test(clean) ? canonicalRepoKey(clean) : clean.replace(/\/+$/, "").replace(/\.git$/i, "");
+}
+
 export function repoIdFromOwnerRepo(owner: string, repo: string): string | null {
   const o = (owner ?? "").trim();
   const r = (repo ?? "").trim();

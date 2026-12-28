@@ -1010,6 +1010,17 @@ describe("creating an MCP server", () => {
       .toBe('"https://mcp.linear.app/mcp"');
   });
 
+  it("says that ShipIt itself will call a server on the private network (docs/358)", async () => {
+    const url = "http://100.101.102.103:8080/mcp";
+    const card = await propose(create("planner", { type: "http", url, viaShipIt: true }));
+    expect(card.alsoChanges?.find((side) => side.key === "mcp.servers[].viaShipIt")?.to)
+      .toContain("ShipIt itself calls this address");
+    expect(await refusal(create("other", { type: "http", url, viaShipIt: true, headers: ["Authorization"] })))
+      .toContain("takes no headers");
+    expect(await refusal(create("other", { type: "stdio", command: "npx", viaShipIt: true })))
+      .toContain('has no field "viaShipIt"');
+  });
+
   it("refuses a secret value: env and headers are names", async () => {
     const message = await refusal(create("github", {
       type: "stdio",

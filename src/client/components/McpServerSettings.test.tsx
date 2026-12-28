@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { McpServerSettings } from "./McpServerSettings.js";
 import { useMcpStore } from "../stores/mcp-store.js";
+import { useUiStore } from "../stores/ui-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import type { McpServerConfig } from "../../server/shared/types.js";
 
@@ -450,5 +451,88 @@ describe("McpServerSettings (docs/088)", () => {
     const row = screen.getByTestId("mcp-server-notion");
     expect(within(row).getByText(/via Notion connection/)).toBeInTheDocument();
     expect(within(row).queryByRole("button", { name: "Edit notion" })).toBeNull();
+  });
+});
+
+describe("a server that ShipIt calls (docs/358-private-mcp-servers)", () => {
+  const planner: McpServerConfig = {
+    name: "planner", type: "http", url: "http://100.101.102.103:8080/mcp", viaShipIt: true, enabled: true,
+  };
+
+  beforeEach(() => {
+    useMcpStore.getState().reset();
+  });
+
+  afterEach(() => {
+    cleanup();
+    globalThis.fetch = originalFetch;
+  });
+
+  it("is added without headers, and shows its key until the user is done", async () => {
+    const fake = fakeServers([]);
+    fake.on("POST", /^\/api\/mcp-servers$/, () => ({ server: planner, relayKey: "made-by-shipit" }));
+    renderPanel();
+    fireEvent.click(await screen.findByTestId("mcp-add-server"));
+    fireEvent.change(screen.getByPlaceholderText("sentry"), { target: { value: "planner" } });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "http" } });
+    expect(screen.getByText("+ Add header")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Reach it through ShipIt/ }));
+    expect(screen.queryByText("+ Add header")).toBeNull();
+    const url = screen.getByPlaceholderText("http://100.101.102.103:8080/mcp");
+    fireEvent.change(url, { target: { value: "http://192.168.1.20/mcp" } });
+    expect(screen.getByText(/sent unencrypted/)).toBeInTheDocument();
+    fireEvent.change(url, { target: { value: planner.url } });
+    expect(screen.queryByText(/sent unencrypted/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save MCP server" }));
+
+    expect(await screen.findByLabelText("Key for planner")).toHaveValue("made-by-shipit");
+    expect(fake.calls.find((c) => c.method === "POST")?.body).toEqual({ config: planner, secrets: {} });
+    fireEvent.click(screen.getByRole("button", { name: "Hide the key for planner" }));
+    expect(screen.queryByLabelText("Key for planner")).toBeNull();
+  });
+
+  it("can be tested without a session, given a new key, and not signed in to", async () => {
+    const fake = fakeServers([planner]);
+    fake.on("POST", /\/planner\/test$/, () => ({ ok: true, tools: [{ name: "echo" }] }));
+    fake.on("POST", /\/planner\/relay-key$/, () => ({ relayKey: "second" }));
+    renderPanel();
+    const row = within(await screen.findByTestId("mcp-server-planner"));
+    expect(row.queryByRole("button", { name: "Connect planner" })).toBeNull();
+    fireEvent.click(row.getByRole("button", { name: "Test" }));
+    expect(await row.findByText(/1 tool\(s\): echo/)).toBeInTheDocument();
+    fireEvent.click(row.getByRole("button", { name: "New key for planner" }));
+    expect(await row.findByLabelText("Key for planner")).toHaveValue("second");
+    expect(row.queryByText(/1 tool\(s\): echo/)).toBeNull();
+  });
+
+  it("keeps showing a new key after a rename", async () => {
+    const fake = fakeServers([planner]);
+    fake.on("PUT", /planner$/, () => ({ server: { ...planner, name: "plans" } }));
+    useMcpStore.setState({ servers: [planner], newRelayKeys: { planner: "second" } });
+    await useMcpStore.getState().updateServer("planner", { ...planner, name: "plans" });
+    expect(useMcpStore.getState().newRelayKeys).toEqual({ plans: "second" });
+  });
+
+  it("is not offered in local mode", async () => {
+    fakeServers([]);
+    useUiStore.setState({ runtimeMode: "local" });
+    try {
+      renderPanel();
+      fireEvent.click(await screen.findByTestId("mcp-add-server"));
+      fireEvent.change(screen.getByRole("combobox"), { target: { value: "http" } });
+      expect(screen.queryByRole("checkbox", { name: /Reach it through ShipIt/ })).toBeNull();
+    } finally {
+      useUiStore.setState({ runtimeMode: "containerized" });
+    }
+  });
+
+  it("keeps the choice fixed in an edit, and in the saved server", async () => {
+    const fake = fakeServers([planner]);
+    fake.on("PUT", /planner$/, () => ({ server: planner }));
+    renderPanel();
+    await openEditor("planner");
+    expect(screen.getByRole("checkbox", { name: /Reach it through ShipIt/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Save MCP server" }));
+    expect((await savedBody(fake)).config).toEqual(planner);
   });
 });

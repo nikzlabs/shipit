@@ -9,6 +9,7 @@ import { localAgentOpsSpawnEnv } from "./local-agent-ops.js";
 import type { McpServerConfig } from "../shared/types/mcp-types.js";
 import { serverOAuthSource } from "./mcp-oauth-providers.js";
 import { withHeldCredentials } from "../shared/held-credentials.js";
+import { relayedMcpServerName } from "../shared/service-mcp.js";
 import { getErrorMessage } from "../shared/utils.js";
 
 // Local mode has no session worker to serve the internal MCP bridge's requests.
@@ -67,6 +68,10 @@ export function applyLocalMcp(agent: AgentProcess, deps: LocalAgentMcpDeps): Age
     const opsEnv = deps.sessionId ? localAgentOpsSpawnEnv(deps.sessionId) : {};
     // Secrets must be available both when resolving config placeholders and when spawning.
     withHeldCredentials(localMcpSpawnEnv(deps.credentialStore), () => withTemporaryEnv(opsEnv, () => {
+      for (const { name, url } of params.serviceMcpServers ?? []) {
+        if (relayedMcpServerName(url) === undefined) continue;
+        deps.onServerFailed?.(name, "local mode has no session worker, so ShipIt cannot pass calls on to this server");
+      }
       let write: AgentMcpWriteResult = {};
       try {
         write = agent.writeMcpConfig({

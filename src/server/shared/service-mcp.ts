@@ -31,6 +31,21 @@ export function parseServiceMcpPath(raw: unknown, label: string): string | { err
   return raw.trim();
 }
 
+/** The session worker's port inside every session container. */
+export const WORKER_PORT = 9100;
+const RELAY_PATH = "/agent-ops/mcp/relay/";
+
+/** docs/358-private-mcp-servers — the stand-in for a server that ShipIt calls asks its session's own worker. */
+export function relayedMcpUrl(name: string): string {
+  return `http://127.0.0.1:${WORKER_PORT}${RELAY_PATH}${encodeURIComponent(name)}`;
+}
+
+/** The server's name when the URL is one of {@link relayedMcpUrl}. */
+export function relayedMcpServerName(url: string): string | undefined {
+  const prefix = new RegExp(String.raw`^http://127\.0\.0\.1:\d+${RELAY_PATH}`);
+  return prefix.test(url) ? decodeURIComponent(url.replace(prefix, "")) : undefined;
+}
+
 export function serviceMcpUrl(service: string, port: number, path: string): string {
   return `http://${service}:${port}${path}`;
 }

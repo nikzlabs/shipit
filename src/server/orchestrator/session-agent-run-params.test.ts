@@ -236,6 +236,22 @@ describe("buildAgentRunParams — docs/327 MCP servers on Compose services", () 
     expect(serviceMcpSpawnKey("s1")).toBe(serviceMcpSetKey([verseshot]));
   });
 
+  it("gives a server that ShipIt calls without its address, also while shipit.yaml cannot be read (docs/358)", async () => {
+    forgetServiceMcpSpawn("s1");
+    const planner: McpServerConfig = {
+      name: "planner", type: "http", url: "http://100.64.0.1/mcp", viaShipIt: true, enabled: true,
+    };
+    const params = await setup(makeSession(), undefined, undefined, {
+      accountMcp: { linear: account("linear"), planner },
+    }).run();
+
+    const relayed = [{ name: "planner", url: "http://127.0.0.1:9100/agent-ops/mcp/relay/planner" }];
+    expect(params.serviceMcpServers).toEqual(relayed);
+    expect(params.mcpServers?.map((s) => s.name)).toEqual(["linear"]);
+    expect(JSON.stringify(params)).not.toContain("100.64.0.1");
+    expect(serviceMcpSpawnKey("s1")).toBe(serviceMcpSetKey(relayed));
+  });
+
   it("names the signed-in servers, and records the sign-ins the process starts with (docs/344)", async () => {
     forgetMcpSignInSpawn("s1");
     const { run } = setup(makeSession(), undefined, undefined, {

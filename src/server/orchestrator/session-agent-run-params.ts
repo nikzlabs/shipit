@@ -14,7 +14,7 @@ import { recordStatusCardSpawn } from "./session-status-spawn-record.js";
 import { codeModeFor, codeModePerConversation } from "./code-mode.js";
 import { autoMemoryFor } from "./claude-memory.js";
 import { autoCompactWindowFor } from "./claude-compact-window.js";
-import { recordServiceMcpSpawn, type SessionServiceMcp } from "./service-mcp.js";
+import { recordServiceMcpSpawn, relayedMcpServers, type SessionServiceMcp } from "./service-mcp.js";
 import { mcpSignInKey, recordMcpSignInSpawn } from "./mcp-sign-in-spawn-record.js";
 import { boundOAuthSource } from "./services/mcp-oauth.js";
 import { boundStoredReplay } from "./services/replay.js";
@@ -59,10 +59,13 @@ export async function buildAgentRunParams(
 
   // Finish DB reads before the first await; shutdown can close the connection during it.
   const agentInstructionsEnabled = deps.credentialStore.getAgentSystemInstructionsEnabled();
-  const serviceMcpServers = args.serviceMcp?.servers ?? [];
   const serviceMcpCandidates = args.serviceMcp?.candidates ?? [];
-  const mcpServers = Object.values(deps.credentialStore.getAllMcpServers()).filter(
-    (s) => s.enabled,
+  const accountMcpServers = deps.credentialStore.getAllMcpServers();
+  // docs/358 — those that ShipIt calls do not depend on shipit.yaml, without which `serviceMcp` is null.
+  const relayed = relayedMcpServers(accountMcpServers);
+  const serviceMcpServers = args.serviceMcp?.servers ?? relayed;
+  const mcpServers = Object.values(accountMcpServers).filter(
+    (s) => s.enabled && !relayed.some((r) => r.name === s.name),
   );
   const signedInMcpServers = mcpServers
     .filter((s) => boundOAuthSource(deps.credentialStore, s) !== undefined)

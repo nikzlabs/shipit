@@ -21,6 +21,7 @@ import {
   type WebrtcRelayForPage,
 } from "../shared/preview-webrtc/bootstrap.js";
 import type { LogSource } from "../shared/types.js";
+import { isRelayedRequest, RELAY_REFUSED } from "./mcp-relay-mark.js";
 import { isTrustedRequestHost, readOriginPolicyFromEnv, type OriginPolicy } from "./api-origin-guard.js";
 import { appendAgentLog } from "./log-emit.js";
 import { markPreviewReachable } from "./preview-timing.js";
@@ -917,6 +918,11 @@ export function registerPreviewProxy(
     ) => {
       const subdomainParsed = parsePreviewSubdomain(req.headers.host);
       if (subdomainParsed) {
+        // Fastify's hooks do not see this upgrade.
+        if (isRelayedRequest(req.url, req.headers)) {
+          refuseUpgrade(socket, RELAY_REFUSED);
+          return;
+        }
         const { sessionId, port: originPort } = subdomainParsed;
         proxyPreviewUpgrade(sessionId, originPort, req, socket, head).catch((err: unknown) => {
           console.error("[preview-proxy] upgrade failed:", err);

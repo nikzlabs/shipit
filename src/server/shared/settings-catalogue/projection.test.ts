@@ -30,6 +30,7 @@ const MCP_FIXTURE: Record<string, unknown> = {
   // is for ShipIt's own secret scanner, which cannot tell a fixture from a real
   // credential URL and would otherwise refuse the commit.
   "mcp.servers[].url": `https://svc:${TOKEN}@mcp.example.com/v1/${TOKEN}?api_key=${TOKEN}#${TOKEN}`, // gitleaks:allow
+  "mcp.servers[].viaShipIt": true,
   "mcp.servers[].env": { SENTRY_AUTH_TOKEN: TOKEN, PATH: "/usr/bin" },
   "mcp.servers[].headers": { Authorization: `Bearer ${TOKEN}` },
   "mcp.servers[].connection": { connected: true, needsReconnect: false, issuer: `https://login.example.com/${TOKEN}` },

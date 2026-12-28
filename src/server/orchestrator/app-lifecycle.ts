@@ -1,4 +1,5 @@
 import { pinPreviewRelayImage, removePreviewRelay } from "./preview-relay.js";
+import { relayedMcpServers } from "./service-mcp.js";
 import { initLocalBlock, assertLoopbackOnlyWithoutBlock } from "./local-block.js";
 import { createLocalPresentOps } from "./local-present.js";
 import type { LoginIntegrationId } from "../shared/catalogue/types.js";
@@ -337,7 +338,7 @@ interface RunnerFactoryDeps {
   chatHistoryManager?: InProgressPersister;
   localAgentFactory?: LocalAgentFactory;
   providerAccountManager?: ProviderAccountManager;
-  credentialStore?: LocalAgentMcpDeps["credentialStore"];
+  credentialStore?: LocalAgentMcpDeps["credentialStore"] & Pick<CredentialStore, "getAllMcpServers">;
   /** A scheduled run's notes folder to mount, while it and its schedule exist (docs/324). */
   runNotesDir?: (run: { scheduleId: string; runId: string }) => string | undefined;
 }
@@ -575,6 +576,7 @@ export function buildRunnerFactory(
       sessionDir: o.sessionDir,
       defaultAgentId: o.defaultAgentId,
       workerUrl,
+      ...(credentialStore ? { relayedMcp: () => relayedMcpServers(credentialStore.getAllMcpServers()) } : {}),
       ...(presentStore ? { presentStore } : {}),
       ...(chatHistoryManager ? { chatHistoryManager } : {}),
     });

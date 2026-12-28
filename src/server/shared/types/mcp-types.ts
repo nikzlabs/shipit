@@ -16,6 +16,11 @@ export interface McpHttpServerConfig {
   url: string;
   /** $secret: placeholders are substring-substituted, including within Bearer values. */
   headers?: Record<string, string>;
+  /**
+   * docs/358-private-mcp-servers — the orchestrator calls this server for the session, with a
+   * key of its own (`CredentialStore.getMcpRelayKey`). Set when the server is added, never later.
+   */
+  viaShipIt?: true;
   enabled: boolean;
 }
 
