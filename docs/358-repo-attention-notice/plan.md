@@ -56,7 +56,8 @@ two ways, both measured against a real HTTPS server:
   helper again and gets the same one, at more than 200 requests a second until ShipIt's timeout, so a
   refused secret looked like a timeout. The helper for the declared host now reports git's `erase` on
   stderr, and `runGit` stops the process there. That covers the cache fetch, the provisioning pull
-  and the push.
+  and the push. The diff viewer starts `git lfs smudge` itself (`orchestrator/git-lfs-blob.ts`) and
+  stops in the same way.
 
 The host in the server's answer decides the rest: github.com sends the user to the GitHub account;
 any other host is compared with the `lfs:` declaration on the ref the cache uses, then with the

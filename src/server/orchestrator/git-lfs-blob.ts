@@ -7,11 +7,13 @@ import { gitSpawnOverridesForTree } from "../shared/git-tree-uid.js";
 import {
   type GitRemoteCredential,
   type GitRemoteCredentialResolver,
+  LFS_PASSWORD_REFUSED,
   gitCredentialSpawnOverrides,
   resolveTreeRemoteCredential,
   sanitizeGitEnv,
   withPreemptiveAuthFallback,
 } from "../shared/git-remote-credential.js";
+import { RUN_OUTPUT_LIMIT } from "../shared/run-git.js";
 import { readTreeFile } from "../shared/session-tree.js";
 
 // Commit blobs remain LFS pointers after checkout. Resolve them for image diffs.
@@ -82,7 +84,7 @@ function smudgeLfsObject(
         env: credential
           ? { ...sanitizeGitEnv(process.env), ...cred.env, GIT_TERMINAL_PROMPT: "0" }
           : { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-        stdio: ["pipe", "pipe", "ignore"],
+        stdio: ["pipe", "pipe", "pipe"],
         ...gitSpawnOverridesForTree(workspaceDir),
       });
     } catch {
@@ -94,6 +96,15 @@ function smudgeLfsObject(
     proc.stdout.on("data", (c: Buffer) => {
       chunks.push(c);
       bytes += c.length;
+    });
+    let stderrTail = "";
+    let refused = false;
+    proc.stderr.on("data", (c: Buffer) => {
+      if (refused) return;
+      stderrTail = (stderrTail + c.toString()).slice(-RUN_OUTPUT_LIMIT);
+      if (!stderrTail.includes(LFS_PASSWORD_REFUSED)) return;
+      refused = true;
+      killProcessTree(proc, "SIGKILL", { label: "git lfs smudge" });
     });
     // `close` waits on any descendant still holding stdout, so killing the `git` wrapper
     // alone leaves this promise waiting on the runaway `git lfs` (planning#615).

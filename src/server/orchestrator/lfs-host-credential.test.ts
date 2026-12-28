@@ -8,6 +8,7 @@ import { GitManager } from "../shared/git.js";
 import { LfsUploadError } from "../shared/git-lfs-push.js";
 import { LFS_PASSWORD_REFUSED, configureLfsHostCredentialResolver } from "../shared/git-remote-credential.js";
 import { initGlobalGitConfig, setGitIdentity } from "./git-config.js";
+import { createLfsBlobResolver } from "./git-lfs-blob.js";
 import { createLfsHostCredentialResolver, parseLfsHostSecret } from "./lfs-host-credential.js";
 
 const run = (cmd: string, cwd: string): string =>
@@ -143,7 +144,7 @@ describe("createLfsHostCredentialResolver", () => {
 });
 
 // Real git + git-lfs against an HTTPS LFS server that requires Basic auth.
-describe("GitManager.push to a declared LFS host", () => {
+describe("transfers with a declared LFS host", () => {
   let root: string;
   let certDir: string;
   let server: https.Server;
@@ -268,6 +269,17 @@ describe("GitManager.push to a declared LFS host", () => {
     expect(seenCredentials.length).toBeLessThan(50);
     expect(stored.size).toBe(0);
   });
+
+  it("stops a diff's image download at the first refused password", async () => {
+    secret(`https://alice:wrong@127.0.0.1:${port}`);
+    const pointer = run("git cat-file -p HEAD:art.png", workDir);
+    fs.rmSync(path.join(workDir, ".git", "lfs", "objects"), { recursive: true, force: true });
+
+    expect(await createLfsBlobResolver(workDir)(pointer, "art.png", 1024)).toBeNull();
+
+    expect(seenCredentials).toContain("alice:wrong");
+    expect(seenCredentials.length).toBeLessThan(50);
+  }, 30_000);
 
   it("presents nothing when the secret names another host, and says why in the refusal", async () => {
     secret("https://alice:s3cret@lfs.elsewhere.example");

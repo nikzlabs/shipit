@@ -68,7 +68,7 @@ function envHelper(usernameVar: string, passwordVar: string): string {
 }
 
 // git-lfs 3.3 asks again forever when the server answers 401 to the helper's password.
-// Its `erase` is the only sign of that, so the helper reports it and runGit stops there.
+// Its `erase` is the only sign of that, so the helper reports it and the process that started git-lfs stops there.
 // The text goes through the environment: a trace of the helper's command must not contain it.
 export const LFS_PASSWORD_REFUSED = "The LFS server refused the username and password in the declared secret.";
 
