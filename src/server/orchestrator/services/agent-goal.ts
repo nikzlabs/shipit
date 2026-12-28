@@ -1,6 +1,7 @@
 import type { AgentGoal, AgentGoalCommand, AgentId, AgentProcess } from "../../shared/types/agent-types.js";
 import { getAgentCapabilities } from "../../shared/agent-registry.js";
 import type { SessionManager } from "../sessions.js";
+import { createKeyedQueue } from "./keyed-queue.js";
 
 export interface AgentGoalDeps {
   sessionManager: Pick<SessionManager, "setAgentGoal" | "get">;
@@ -25,24 +26,8 @@ export function recordGoalForThread(
   recordAgentGoal(deps, sessionId, goal);
 }
 
-const goalChains = new Map<string, Promise<unknown>>();
-
 /** One goal operation per session at a time, so a slow answer cannot overwrite a newer one. */
-export function runGoalExclusive<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
-  // The stored tail never rejects, so awaiting it cannot fail.
-  const previous = goalChains.get(sessionId) ?? Promise.resolve();
-  const next = (async () => {
-    await previous;
-    return fn();
-  })();
-  const tail = next.catch(() => undefined);
-  goalChains.set(sessionId, tail);
-  void (async () => {
-    await tail;
-    if (goalChains.get(sessionId) === tail) goalChains.delete(sessionId);
-  })();
-  return next;
-}
+export const runGoalExclusive = createKeyedQueue();
 
 /**
  * The agent to run a goal command on, without disturbing the session.

@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { DatabaseManager } from "../../shared/database.js";
+import { composeProjectName } from "../compose-stack-reaper.js";
 import { SessionManager } from "../sessions.js";
 import { ServiceError } from "./types.js";
 import {
   buildHostSessionView,
-  composeProjectForSession,
   containerNameForSession,
   queryHostSessions,
   sanitizeRemoteUrlForInventory,
@@ -84,7 +84,7 @@ describe("sessionIdPrefixFromContainerName", () => {
   it("round-trips the names ShipIt itself generates", () => {
     const id = "83292266-7445-4a1b-9c2d-000000000000";
     expect(sessionIdPrefixFromContainerName(containerNameForSession(id))).toBe(id.slice(0, 12));
-    expect(sessionIdPrefixFromContainerName(composeProjectForSession(id))).toBe(id.slice(0, 12));
+    expect(sessionIdPrefixFromContainerName(composeProjectName(id))).toBe(id.slice(0, 12));
   });
 });
 

@@ -191,25 +191,17 @@ export async function checkForUpdates(): Promise<UpdateStatus> {
     const current = currentCommit.trim();
     const currentVersion = await describeRef("HEAD", channel, gitOpts);
     const lastUpdateError = await readLastUpdateError();
+    const base = { currentCommit: current, channel, currentVersion, updateMode: getUpdateMode(), lastUpdateError };
+    const upToDate = {
+      ...base, available: false, latestCommit: current, behindBy: 0, commitMessages: [], isDowngrade: false,
+    };
 
     let targetRef: string;
     let latestVersion: string;
     if (channel === "stable") {
       const resolved = await resolveLatestStableTag(gitOpts);
       if (!resolved) {
-        return {
-          available: false,
-          currentCommit: current,
-          latestCommit: current,
-          behindBy: 0,
-          commitMessages: [],
-          channel,
-          currentVersion,
-          latestVersion: NO_STABLE_RELEASE,
-          isDowngrade: false,
-          updateMode: getUpdateMode(),
-          lastUpdateError,
-        };
+        return { ...upToDate, latestVersion: NO_STABLE_RELEASE };
       }
       targetRef = resolved.commit;
       latestVersion = resolved.tag;
@@ -226,20 +218,7 @@ export async function checkForUpdates(): Promise<UpdateStatus> {
     const releaseUrl = await resolveReleaseUrl(latestVersion, channel, gitOpts);
 
     if (current === latest) {
-      return {
-        available: false,
-        currentCommit: current,
-        latestCommit: latest,
-        behindBy: 0,
-        commitMessages: [],
-        channel,
-        currentVersion,
-        latestVersion,
-        isDowngrade: false,
-        releaseUrl,
-        updateMode: getUpdateMode(),
-        lastUpdateError,
-      };
+      return { ...upToDate, latestVersion, releaseUrl };
     }
 
     const { stdout: countStr } = await execFileAsync(
@@ -265,19 +244,15 @@ export async function checkForUpdates(): Promise<UpdateStatus> {
       : await resolveReleaseNotes(latestVersion, channel, gitOpts);
 
     return {
+      ...base,
       available: true,
-      currentCommit: current,
       latestCommit: latest,
       behindBy,
       commitMessages,
-      channel,
-      currentVersion,
       latestVersion,
       isDowngrade,
       releaseUrl,
       ...(releaseNotes ? { releaseNotes } : {}),
-      updateMode: getUpdateMode(),
-      lastUpdateError,
     };
   } catch (err) {
     if (err instanceof ServiceError) throw err;

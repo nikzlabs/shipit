@@ -56,6 +56,17 @@ async function resolveGitHubRemote(
   return parsed;
 }
 
+async function requireGitHubRemote(
+  git: GitManager,
+  githubAuthManager: GitHubAuthManager,
+  remoteUrl?: string,
+): Promise<{ owner: string; repo: string }> {
+  if (!githubAuthManager.authenticated) throw new ServiceError(401, "Not authenticated with GitHub");
+  const resolved = await resolveGitHubRemote(git, remoteUrl);
+  if ("error" in resolved) throw new ServiceError(400, resolved.error);
+  return resolved;
+}
+
 /** Include terminal PRs so a merged branch does not appear PR-less and cause duplicates. */
 async function findBranchPr(
   githubAuthManager: GitHubAuthManager,
@@ -524,10 +535,7 @@ export async function quickCreatePr(
   owner: string;
   repo: string;
 }> {
-  if (!githubAuthManager.authenticated) throw new ServiceError(401, "Not authenticated with GitHub");
-
-  const resolved = await resolveGitHubRemote(git, remoteUrl);
-  if ("error" in resolved) throw new ServiceError(400, resolved.error);
+  const resolved = await requireGitHubRemote(git, githubAuthManager, remoteUrl);
 
   const head = await git.getCurrentBranch();
 
@@ -554,24 +562,11 @@ export async function quickCreatePr(
   const unowned = await findUnownedPushRefusal(git, head, reArm?.sessionBranch);
   if (unowned) throw new ServiceError(409, unowned);
 
-  try {
+  await pushPrBranch(async () => {
     // A branch that is not the session's own has nothing new here: `findUnownedPushRefusal` passed it.
-    const foreign = await isForeignBranch(git, head, reArm?.sessionBranch);
-    if (!foreign && reArm?.forceWithLease) {
-      await git.forcePush("origin", head);
-    } else if (!foreign) {
-      await git.push("origin", head);
-    }
-  } catch (err) {
-    if (err instanceof SecretPushRefusedError) throw new ServiceError(422, err.message);
-    const msg = getErrorMessage(err);
-    if (isWorkflowScopeRefusal(err)) {
-      throw new ServiceError(403,
-        "Your GitHub token is missing the `workflow` scope, which is required because this branch modifies GitHub Actions workflow files.\n" +
-        "Please update your token at https://github.com/settings/tokens to include the `workflow` scope, then reconnect.");
-    }
-    throw new ServiceError(500, `Push failed: ${msg}`);
-  }
+    if (await isForeignBranch(git, head, reArm?.sessionBranch)) return;
+    await (reArm?.forceWithLease ? git.forcePush("origin", head) : git.push("origin", head));
+  });
 
   let baseBranch = reArm?.baseBranch?.trim();
   if (!baseBranch) {
@@ -621,9 +616,7 @@ export async function resolveSessionPr(
   githubAuthManager: GitHubAuthManager,
   remoteUrl?: string,
 ): Promise<{ owner: string; repo: string; head: string; pr: { number: number; url: string; base: string; title: string } | null }> {
-  if (!githubAuthManager.authenticated) throw new ServiceError(401, "Not authenticated with GitHub");
-  const resolved = await resolveGitHubRemote(git, remoteUrl);
-  if ("error" in resolved) throw new ServiceError(400, resolved.error);
+  const resolved = await requireGitHubRemote(git, githubAuthManager, remoteUrl);
   const head = await git.getCurrentBranch();
   const pr = await githubAuthManager.findPullRequest(resolved.owner, resolved.repo, head);
   return { owner: resolved.owner, repo: resolved.repo, head, pr };
@@ -644,6 +637,21 @@ async function applyPrLabels(
     return `Warning: could not apply label(s) ${normalized.join(", ")}: ${result.message ?? "unknown error"}. The PR was still created/updated.`;
   }
   return undefined;
+}
+
+async function pushPrBranch(push: () => Promise<unknown>): Promise<void> {
+  try {
+    await push();
+  } catch (err) {
+    if (err instanceof SecretPushRefusedError) throw new ServiceError(422, err.message);
+    const msg = getErrorMessage(err);
+    if (isWorkflowScopeRefusal(err)) {
+      throw new ServiceError(403,
+        "Your GitHub token is missing the `workflow` scope, which is required because this branch modifies GitHub Actions workflow files.\n" +
+        "Please update your token at https://github.com/settings/tokens to include the `workflow` scope, then reconnect.");
+    }
+    throw new ServiceError(500, `Push failed: ${msg}`);
+  }
 }
 
 async function removePrLabels(
@@ -701,49 +709,25 @@ export async function flushPendingTurnCommit(
   const { commitHash, conflictedFiles, rebaseInProgress, secretFindings, unreadable, hookFailure } =
     await git.autoCommit(summary);
   const secretBlocked = secretFindings.length > 0;
-  if (hookFailure) {
-    const message = formatCommitHookNotice(hookFailure);
+  const warn = (message: string): void => {
     if (deps.chatHistory && deps.sessionId) {
       if (runner) {
         emitNoticePostTurn((m) => runner.emitMessage(m), deps.chatHistory, deps.sessionId, message, "warn");
       } else {
+        // A late consult can outlive its runner; persist its notice without one.
         persistNoticeUnattached(deps.chatHistory, deps.sessionId, message, "warn");
       }
     } else {
       runner?.emitMessage({ type: "system_notice", sessionId: runner.sessionId, level: "warn", message });
     }
-  }
+  };
+  if (hookFailure) warn(formatCommitHookNotice(hookFailure));
   if (unreadable) {
-    const message = formatUnreadableWorkspaceNotice(unreadable, {
-      committed: commitHash !== null,
-      what: "This work",
-    });
-    // A late consult can outlive its runner; persist its notice without one.
-    if (deps.chatHistory && deps.sessionId) {
-      if (runner) {
-        emitNoticePostTurn((m) => runner.emitMessage(m), deps.chatHistory, deps.sessionId, message, "warn");
-      } else {
-        persistNoticeUnattached(deps.chatHistory, deps.sessionId, message, "warn");
-      }
-    } else {
-      runner?.emitMessage({ type: "system_notice", sessionId: runner.sessionId, level: "warn", message });
-    }
+    warn(formatUnreadableWorkspaceNotice(unreadable, { committed: commitHash !== null, what: "This work" }));
   }
-  if (secretBlocked && runner) {
-    const message = formatSecretScanNotice(secretFindings);
-    if (deps.chatHistory) {
-      emitNoticePostTurn((m) => runner.emitMessage(m), deps.chatHistory, runner.sessionId, message, "warn");
-    } else {
-      runner.emitMessage({ type: "system_notice", sessionId: runner.sessionId, level: "warn", message });
-    }
-  }
+  if (secretBlocked && runner) warn(formatSecretScanNotice(secretFindings));
   if ((conflictedFiles.length > 0 || rebaseInProgress) && runner) {
-    const message = formatUnresolvedConflictNotice({ conflictedFiles, rebaseInProgress });
-    if (deps.chatHistory) {
-      emitNoticePostTurn((m) => runner.emitMessage(m), deps.chatHistory, runner.sessionId, message, "warn");
-    } else {
-      runner.emitMessage({ type: "system_notice", sessionId: runner.sessionId, level: "warn", message });
-    }
+    warn(formatUnresolvedConflictNotice({ conflictedFiles, rebaseInProgress }));
   }
   const unreadableBlocked = unreadable?.kind === "blocked";
 
@@ -804,10 +788,7 @@ export async function agentCreatePr(
   /** The branch's merged PR that the new PR replaces. */
   supersededMergedPr?: SupersededMergedPr;
 }> {
-  if (!githubAuthManager.authenticated) throw new ServiceError(401, "Not authenticated with GitHub");
-
-  const resolved = await resolveGitHubRemote(git, options.remoteUrl);
-  if ("error" in resolved) throw new ServiceError(400, resolved.error);
+  const resolved = await requireGitHubRemote(git, githubAuthManager, options.remoteUrl);
 
   // Mid-turn PR creation must include edits not yet committed by post-turn work.
   const flush = await flushPendingTurnCommit(git, {
@@ -881,18 +862,7 @@ export async function agentCreatePr(
     };
 
     if (existingPr.state === "open") {
-      try {
-        if (!foreign) await git.push("origin", head);
-      } catch (err) {
-        if (err instanceof SecretPushRefusedError) throw new ServiceError(422, err.message);
-        const msg = getErrorMessage(err);
-        if (isWorkflowScopeRefusal(err)) {
-          throw new ServiceError(403,
-            "Your GitHub token is missing the `workflow` scope, which is required because this branch modifies GitHub Actions workflow files.\n" +
-            "Please update your token at https://github.com/settings/tokens to include the `workflow` scope, then reconnect.");
-        }
-        throw new ServiceError(500, `Push failed: ${msg}`);
-      }
+      if (!foreign) await pushPrBranch(() => git.push("origin", head));
       dropPendingAutoPush();
       return await returnExistingPr("open");
     }
@@ -925,21 +895,8 @@ export async function agentCreatePr(
   }
 
   // The remote branch can retain old commits after a merged session returns to base.
-  try {
-    if (!foreign && reArmedPastDeadPr) {
-      await git.forcePush("origin", head);
-    } else if (!foreign) {
-      await git.push("origin", head);
-    }
-  } catch (err) {
-    if (err instanceof SecretPushRefusedError) throw new ServiceError(422, err.message);
-    const msg = getErrorMessage(err);
-    if (isWorkflowScopeRefusal(err)) {
-      throw new ServiceError(403,
-        "Your GitHub token is missing the `workflow` scope, which is required because this branch modifies GitHub Actions workflow files.\n" +
-        "Please update your token at https://github.com/settings/tokens to include the `workflow` scope, then reconnect.");
-    }
-    throw new ServiceError(500, `Push failed: ${msg}`);
+  if (!foreign) {
+    await pushPrBranch(() => (reArmedPastDeadPr ? git.forcePush("origin", head) : git.push("origin", head)));
   }
   dropPendingAutoPush();
 
@@ -1107,9 +1064,7 @@ export async function markPrDraft(
   githubAuthManager: GitHubAuthManager,
   options: { number: number; remoteUrl?: string },
 ): Promise<{ number: number; message: string }> {
-  if (!githubAuthManager.authenticated) throw new ServiceError(401, "Not authenticated with GitHub");
-  const remote = await resolveGitHubRemote(git, options.remoteUrl);
-  if ("error" in remote) throw new ServiceError(400, remote.error);
+  const remote = await requireGitHubRemote(git, githubAuthManager, options.remoteUrl);
   const result = await githubAuthManager.convertPullRequestToDraft(remote.owner, remote.repo, options.number);
   if (!result.success) throw new ServiceError(500, result.message);
   return { number: options.number, message: result.message };
@@ -1143,9 +1098,7 @@ export async function reopenPullRequest(
   if (typeof options.number !== "number") {
     throw new ServiceError(400, "PR number is required to reopen");
   }
-  if (!githubAuthManager.authenticated) throw new ServiceError(401, "Not authenticated with GitHub");
-  const remote = await resolveGitHubRemote(git, options.remoteUrl);
-  if ("error" in remote) throw new ServiceError(400, remote.error);
+  const remote = await requireGitHubRemote(git, githubAuthManager, options.remoteUrl);
   const result = await githubAuthManager.updatePullRequest(
     remote.owner, remote.repo, options.number, { state: "open" },
   );
@@ -1165,9 +1118,7 @@ export async function viewPullRequest(
   githubAuthManager: GitHubAuthManager,
   options: { number?: number; remoteUrl?: string; comments?: boolean } = {},
 ): Promise<PullRequestView | null> {
-  if (!githubAuthManager.authenticated) throw new ServiceError(401, "Not authenticated with GitHub");
-  const remote = await resolveGitHubRemote(git, options.remoteUrl);
-  if ("error" in remote) throw new ServiceError(400, remote.error);
+  const remote = await requireGitHubRemote(git, githubAuthManager, options.remoteUrl);
 
   let prNumber = options.number;
   if (typeof prNumber !== "number") {
@@ -1195,9 +1146,7 @@ export async function listPullRequests(
   githubAuthManager: GitHubAuthManager,
   options: { state?: PrListState; limit?: number; remoteUrl?: string } = {},
 ): Promise<ListedPullRequest[]> {
-  if (!githubAuthManager.authenticated) throw new ServiceError(401, "Not authenticated with GitHub");
-  const remote = await resolveGitHubRemote(git, options.remoteUrl);
-  if ("error" in remote) throw new ServiceError(400, remote.error);
+  const remote = await requireGitHubRemote(git, githubAuthManager, options.remoteUrl);
   const read = await githubAuthManager.listPullRequests(
     remote.owner, remote.repo, options.state ?? "open", options.limit,
   );
@@ -1270,9 +1219,7 @@ export async function listWorkflowRuns(
   githubAuthManager: GitHubAuthManager,
   options: { workflow?: string; branch?: string; status?: string; limit?: number; remoteUrl?: string } = {},
 ): Promise<WorkflowRunSummary[]> {
-  if (!githubAuthManager.authenticated) throw new ServiceError(401, "Not authenticated with GitHub");
-  const remote = await resolveGitHubRemote(git, options.remoteUrl);
-  if ("error" in remote) throw new ServiceError(400, remote.error);
+  const remote = await requireGitHubRemote(git, githubAuthManager, options.remoteUrl);
 
   const workflowFile = options.workflow
     ? await resolveWorkflowFile(githubAuthManager, remote.owner, remote.repo, options.workflow)
@@ -1291,9 +1238,7 @@ export async function viewWorkflowRun(
   githubAuthManager: GitHubAuthManager,
   options: { runId?: number; log?: boolean; logFailed?: boolean; remoteUrl?: string } = {},
 ): Promise<{ run: WorkflowRunSummary; jobs: WorkflowJobSummary[]; logs: string } | null> {
-  if (!githubAuthManager.authenticated) throw new ServiceError(401, "Not authenticated with GitHub");
-  const remote = await resolveGitHubRemote(git, options.remoteUrl);
-  if ("error" in remote) throw new ServiceError(400, remote.error);
+  const remote = await requireGitHubRemote(git, githubAuthManager, options.remoteUrl);
 
   let runId = options.runId;
   if (typeof runId !== "number") {
@@ -1325,9 +1270,7 @@ export async function rerunWorkflowRun(
   githubAuthManager: GitHubAuthManager,
   options: { runId?: number; onlyFailed?: boolean; remoteUrl?: string } = {},
 ): Promise<{ run: WorkflowRunSummary; onlyFailed: boolean }> {
-  if (!githubAuthManager.authenticated) throw new ServiceError(401, "Not authenticated with GitHub");
-  const remote = await resolveGitHubRemote(git, options.remoteUrl);
-  if ("error" in remote) throw new ServiceError(400, remote.error);
+  const remote = await requireGitHubRemote(git, githubAuthManager, options.remoteUrl);
 
   // Require an actual branch, with no fallback for detached HEAD.
   const branch = await git.currentBranchOrNull();
@@ -1403,9 +1346,7 @@ export async function listWorkflows(
   githubAuthManager: GitHubAuthManager,
   options: { remoteUrl?: string } = {},
 ): Promise<WorkflowSummary[]> {
-  if (!githubAuthManager.authenticated) throw new ServiceError(401, "Not authenticated with GitHub");
-  const remote = await resolveGitHubRemote(git, options.remoteUrl);
-  if ("error" in remote) throw new ServiceError(400, remote.error);
+  const remote = await requireGitHubRemote(git, githubAuthManager, options.remoteUrl);
   return githubAuthManager.listWorkflows(remote.owner, remote.repo);
 }
 

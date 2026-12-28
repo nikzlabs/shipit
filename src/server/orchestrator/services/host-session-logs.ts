@@ -274,15 +274,24 @@ export function parseTimeBound(raw: string, flag: string, nowMs: number): number
   return parsed;
 }
 
-function normalizeLines(lines: number | undefined): number {
-  if (lines === undefined) return DEFAULT_LOG_LINES;
-  if (!Number.isFinite(lines) || !Number.isInteger(lines) || lines <= 0) {
-    throw new ServiceError(
-      400,
-      `Invalid --lines value: must be a positive integer, got ${lines}.`,
-    );
+export function normalizeCount(value: number | undefined, flag: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new ServiceError(400, `Invalid ${flag} value: must be a positive integer, got ${value}.`);
   }
-  return Math.min(lines, MAX_LOG_LINES);
+  return value;
+}
+
+export function parseTimeWindow(
+  query: { since?: string; until?: string; nowMs?: number },
+): { sinceMs: number | undefined; untilMs: number | undefined } {
+  const nowMs = query.nowMs ?? Date.now();
+  const sinceMs = query.since !== undefined ? parseTimeBound(query.since, "--since", nowMs) : undefined;
+  const untilMs = query.until !== undefined ? parseTimeBound(query.until, "--until", nowMs) : undefined;
+  if (sinceMs !== undefined && untilMs !== undefined && sinceMs > untilMs) {
+    throw new ServiceError(400, "--since is after --until: the window is empty.");
+  }
+  return { sinceMs, untilMs };
 }
 
 export function queryHostSessionLogs(
@@ -292,13 +301,8 @@ export function queryHostSessionLogs(
   query: HostSessionLogQuery = {},
 ): HostSessionLogResult {
   const session = resolveHostSessionTarget(sessionManager, target);
-  const nowMs = query.nowMs ?? Date.now();
-  const sinceMs = query.since !== undefined ? parseTimeBound(query.since, "--since", nowMs) : undefined;
-  const untilMs = query.until !== undefined ? parseTimeBound(query.until, "--until", nowMs) : undefined;
-  if (sinceMs !== undefined && untilMs !== undefined && sinceMs > untilMs) {
-    throw new ServiceError(400, "--since is after --until: the window is empty.");
-  }
-  const lines = normalizeLines(query.lines);
+  const { sinceMs, untilMs } = parseTimeWindow(query);
+  const lines = Math.min(normalizeCount(query.lines, "--lines") ?? DEFAULT_LOG_LINES, MAX_LOG_LINES);
 
   const matched: HostSessionLogEntry[] = [];
   let withheldTotal = 0;

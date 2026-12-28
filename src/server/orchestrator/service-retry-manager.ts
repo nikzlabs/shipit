@@ -32,26 +32,23 @@ export class ServiceRetryManager {
     this.runRetryNow = opts.runRetryNow;
   }
 
+  private arm(name: string, attempts: Map<string, number>, describe: (retry: number) => string): void {
+    const attempt = attempts.get(name) ?? 0;
+    const delay = RETRY_BACKOFF_MS[Math.min(attempt, RETRY_BACKOFF_MS.length - 1)];
+    attempts.set(name, attempt + 1);
+    console.log(`[compose:${this.sessionId}] ${name} ${describe(attempt + 1)} in ${delay}ms`);
+    this.updateServiceStatus(name, "starting");
+    this.retryTimers.set(name, setTimeout(() => {
+      this.retryTimers.delete(name);
+      void this.runRetryNow(name);
+    }, delay));
+  }
+
   scheduleRetryWhileInstalling(name: string, exitCode: number): void {
     if (this.isDisposed()) return;
     if (this.retryTimers.has(name)) return;
 
-    const attempt = this.retryAttempts.get(name) ?? 0;
-    const delayIdx = Math.min(attempt, RETRY_BACKOFF_MS.length - 1);
-    const delay = RETRY_BACKOFF_MS[delayIdx];
-    this.retryAttempts.set(name, attempt + 1);
-
-    console.log(
-      `[compose:${this.sessionId}] ${name} exited ${exitCode} while install in progress — retry #${attempt + 1} in ${delay}ms`,
-    );
-
-    this.updateServiceStatus(name, "starting");
-
-    const timer = setTimeout(() => {
-      this.retryTimers.delete(name);
-      void this.runRetryNow(name);
-    }, delay);
-    this.retryTimers.set(name, timer);
+    this.arm(name, this.retryAttempts, (retry) => `exited ${exitCode} while install in progress — retry #${retry}`);
   }
 
   // The caller must confirm State.OOMKilled; exit 137 alone is insufficient.
@@ -70,21 +67,7 @@ export class ServiceRetryManager {
       return;
     }
 
-    const delayIdx = Math.min(attempt, RETRY_BACKOFF_MS.length - 1);
-    const delay = RETRY_BACKOFF_MS[delayIdx];
-    this.oomRetryAttempts.set(name, attempt + 1);
-
-    console.log(
-      `[compose:${this.sessionId}] ${name} OOMKilled — retry #${attempt + 1}/${MAX_OOM_AUTO_RETRIES} in ${delay}ms`,
-    );
-
-    this.updateServiceStatus(name, "starting");
-
-    const timer = setTimeout(() => {
-      this.retryTimers.delete(name);
-      void this.runRetryNow(name);
-    }, delay);
-    this.retryTimers.set(name, timer);
+    this.arm(name, this.oomRetryAttempts, (retry) => `OOMKilled — retry #${retry}/${MAX_OOM_AUTO_RETRIES}`);
   }
 
   schedulePostGateRetry(name: string): boolean {
@@ -100,21 +83,11 @@ export class ServiceRetryManager {
       return false;
     }
 
-    const delayIdx = Math.min(attempt, RETRY_BACKOFF_MS.length - 1);
-    const delay = RETRY_BACKOFF_MS[delayIdx];
-    this.postGateRetryAttempts.set(name, attempt + 1);
-
-    console.log(
-      `[compose:${this.sessionId}] ${name} crashed just after install gate opened — retry #${attempt + 1}/${MAX_POST_GATE_RETRIES} in ${delay}ms`,
+    this.arm(
+      name,
+      this.postGateRetryAttempts,
+      (retry) => `crashed just after install gate opened — retry #${retry}/${MAX_POST_GATE_RETRIES}`,
     );
-
-    this.updateServiceStatus(name, "starting");
-
-    const timer = setTimeout(() => {
-      this.retryTimers.delete(name);
-      void this.runRetryNow(name);
-    }, delay);
-    this.retryTimers.set(name, timer);
     return true;
   }
 

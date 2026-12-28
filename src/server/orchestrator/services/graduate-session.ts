@@ -86,11 +86,7 @@ export function applySessionSelection(
 
 /** Requires an existing session and workspace. AI naming completes in the background. */
 export function graduateSession(deps: GraduateSessionDeps, opts: GraduateSessionOpts): void {
-  const {
-    sessionManager, runnerRegistry, repoStore, createGitManager, prStatusPoller, sseBroadcast,
-    ensureAgentTokenFresh, providerAccountManager, credentialsDir,
-    credentialStore, chatHistoryManager, usageManager, fetchImpl,
-  } = deps;
+  const { sessionManager, repoStore, sseBroadcast } = deps;
   const { sessionId, userText, agentId, explicitTitle, explicitBranch, skipBranchRename, model, serviceId, billingMode, reasoning, parentSessionId, spawnedByTurn, rootSessionId, originRoleName } = opts;
 
   sessionManager.setWarm(sessionId, false);
@@ -111,19 +107,7 @@ export function graduateSession(deps: GraduateSessionDeps, opts: GraduateSession
   const session = sessionManager.get(sessionId);
   const shouldAutoName = !explicitTitle && !explicitBranch && session?.workspaceDir;
   if (shouldAutoName) {
-    scheduleSessionNaming(
-      {
-        sessionManager, runnerRegistry, createGitManager, prStatusPoller, sseBroadcast,
-        ...(ensureAgentTokenFresh ? { ensureAgentTokenFresh } : {}),
-        ...(providerAccountManager ? { providerAccountManager } : {}),
-        ...(credentialsDir ? { credentialsDir } : {}),
-        ...(credentialStore ? { credentialStore } : {}),
-        ...(chatHistoryManager ? { chatHistoryManager } : {}),
-        ...(usageManager ? { usageManager } : {}),
-        ...(fetchImpl ? { fetchImpl } : {}),
-      },
-      { sessionId, userText, agentId, skipBranchRename: skipBranchRename ?? false },
-    );
+    scheduleSessionNaming(deps, { sessionId, userText, agentId, skipBranchRename: skipBranchRename ?? false });
   } else {
     sessionManager.setBranchRenamed(sessionId, true);
   }
@@ -133,21 +117,6 @@ export function graduateSession(deps: GraduateSessionDeps, opts: GraduateSession
   sseBroadcast("session_list", { sessions: sessionManager.list() });
 }
 
-interface ScheduleSessionNamingDeps {
-  sessionManager: SessionManager;
-  runnerRegistry: SessionRunnerRegistry;
-  createGitManager: (dir: string) => GitManager;
-  prStatusPoller?: PrStatusPoller;
-  sseBroadcast: (event: string, data: unknown) => void;
-  ensureAgentTokenFresh?: (agentId: AgentId, accountId?: string) => Promise<boolean>;
-  providerAccountManager?: ProviderAccountManager;
-  credentialsDir?: string;
-  credentialStore?: CredentialStore;
-  chatHistoryManager?: NonTurnFailurePersister;
-  usageManager?: UsageManager;
-  fetchImpl?: typeof fetch;
-}
-
 interface ScheduleSessionNamingOpts {
   sessionId: string;
   userText: string;
@@ -155,7 +124,7 @@ interface ScheduleSessionNamingOpts {
   skipBranchRename: boolean;
 }
 
-function scheduleSessionNaming(deps: ScheduleSessionNamingDeps, opts: ScheduleSessionNamingOpts): void {
+function scheduleSessionNaming(deps: GraduateSessionDeps, opts: ScheduleSessionNamingOpts): void {
   const {
     sessionManager, runnerRegistry, createGitManager, prStatusPoller, sseBroadcast,
     ensureAgentTokenFresh, providerAccountManager, credentialsDir,

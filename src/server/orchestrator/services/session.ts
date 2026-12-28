@@ -215,58 +215,13 @@ async function unarchiveSessionImpl(
       return { session: restored, sessions: sessionManager.list() };
     }
 
-    const cacheDir = getBareCacheDir(session.remoteUrl);
-
-    restartDiskIdleClockBeforeCacheUse(sessionManager, sessionId);
-    const { git: cacheGit, recovered } = await ensureBareCache(
-      cacheDir,
-      session.remoteUrl,
-      createRepoGit,
+    const cacheGit = await recloneWorkspaceFromCache(
+      { sessionManager, createRepoGit, getBareCacheDir, githubAuthManager, repoStore },
+      sessionId, session.workspaceDir, session.remoteUrl, "unarchiveSession",
     );
-    if (recovered) {
-      repoStore.add(session.remoteUrl);
-      repoStore.setReady(session.remoteUrl);
-    }
-
-    if (githubAuthManager.authenticated) {
-      await cacheGit.setRemoteUrl(session.remoteUrl);
-    }
-
-    await fs.rm(session.workspaceDir, { recursive: true, force: true });
-
-    // Bypass the cache TTL so the new branch uses current upstream if available.
-    try {
-      await cacheGit.fetchCache(0);
-    } catch (fetchErr) {
-      console.warn(
-        `[unarchiveSession] fetchCache failed for ${session.remoteUrl}; restoring from stale cache:`,
-        fetchErr,
-      );
-    }
-
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        await cacheGit.cloneFromCache(session.workspaceDir, session.remoteUrl);
-        break;
-      } catch (cloneErr) {
-        if (attempt < 2) {
-          await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
-        } else {
-          throw cloneErr;
-        }
-      }
-    }
 
     const newBranch = generateBranchPrefix();
-    let startPoint: string | undefined;
-    try {
-      const defaultBranch = await cacheGit.getDefaultBranch();
-      if (defaultBranch && !defaultBranch.includes("(")) {
-        startPoint = `origin/${defaultBranch}`;
-      }
-    } catch {
-      // Let git use HEAD.
-    }
+    const startPoint = await defaultStartPoint(cacheGit);
 
     const branchArgs = ["checkout", "-b", newBranch];
     if (startPoint) branchArgs.push(startPoint);
@@ -296,6 +251,69 @@ async function unarchiveSessionImpl(
 // a restore of a long-idle session would otherwise clone from a cache the janitor is free to delete.
 function restartDiskIdleClockBeforeCacheUse(sessionManager: SessionManager, sessionId: string): void {
   sessionManager.setLastViewedAt(sessionId);
+}
+
+async function recloneWorkspaceFromCache(
+  deps: {
+    sessionManager: SessionManager;
+    createRepoGit: (dir: string) => RepoGit;
+    getBareCacheDir: (url: string) => string;
+    githubAuthManager: GitHubAuthManager;
+    repoStore: RepoStore;
+  },
+  sessionId: string,
+  workspaceDir: string,
+  remoteUrl: string,
+  logPrefix: string,
+): Promise<RepoGit> {
+  const { sessionManager, createRepoGit, getBareCacheDir, githubAuthManager, repoStore } = deps;
+  const cacheDir = getBareCacheDir(remoteUrl);
+  restartDiskIdleClockBeforeCacheUse(sessionManager, sessionId);
+  const { git: cacheGit, recovered } = await ensureBareCache(cacheDir, remoteUrl, createRepoGit);
+  if (recovered) {
+    repoStore.add(remoteUrl);
+    repoStore.setReady(remoteUrl);
+  }
+  if (githubAuthManager.authenticated) {
+    await cacheGit.setRemoteUrl(remoteUrl);
+  }
+
+  await fs.rm(workspaceDir, { recursive: true, force: true });
+
+  // Bypass the cache TTL to clone the current upstream; a stale cache is the fallback.
+  try {
+    await cacheGit.fetchCache(0);
+  } catch (fetchErr) {
+    console.warn(
+      `[${logPrefix}] fetchCache failed for ${remoteUrl}; restoring from stale cache:`,
+      fetchErr,
+    );
+  }
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await cacheGit.cloneFromCache(workspaceDir, remoteUrl);
+      break;
+    } catch (cloneErr) {
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+      } else {
+        throw cloneErr;
+      }
+    }
+  }
+  return cacheGit;
+}
+
+/** Undefined lets git use HEAD. */
+async function defaultStartPoint(cacheGit: RepoGit): Promise<string | undefined> {
+  try {
+    const defaultBranch = await cacheGit.getDefaultBranch();
+    if (defaultBranch && !defaultBranch.includes("(")) return `origin/${defaultBranch}`;
+  } catch {
+    // Same as an unknown default branch.
+  }
+  return undefined;
 }
 
 // Concurrent activations must share a restore so one cannot remove the other's clone.
@@ -369,54 +387,18 @@ async function restoreSessionWorkspaceImpl(
     return false;
   }
 
-  const cacheDir = getBareCacheDir(session.remoteUrl);
-  restartDiskIdleClockBeforeCacheUse(sessionManager, sessionId);
-  const { git: cacheGit, recovered } = await ensureBareCache(cacheDir, session.remoteUrl, createRepoGit);
-  if (recovered) {
-    repoStore.add(session.remoteUrl);
-    repoStore.setReady(session.remoteUrl);
-  }
-  if (githubAuthManager.authenticated) {
-    await cacheGit.setRemoteUrl(session.remoteUrl);
-  }
-
-  await fs.rm(session.workspaceDir, { recursive: true, force: true });
-
-  // Fetch pushed session branches before the local clone; stale cache is a fallback.
-  try {
-    await cacheGit.fetchCache(0);
-  } catch (fetchErr) {
-    console.warn(
-      `[restoreSessionWorkspace] fetchCache failed for ${session.remoteUrl}; restoring from stale cache:`,
-      fetchErr,
-    );
-  }
-
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      await cacheGit.cloneFromCache(session.workspaceDir, session.remoteUrl);
-      break;
-    } catch (cloneErr) {
-      if (attempt < 2) {
-        await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
-      } else {
-        throw cloneErr;
-      }
-    }
-  }
+  // The fetch in here brings the session's pushed branch into the cache before the local clone.
+  const cacheGit = await recloneWorkspaceFromCache(
+    { sessionManager, createRepoGit, getBareCacheDir, githubAuthManager, repoStore },
+    sessionId, session.workspaceDir, session.remoteUrl, "restoreSessionWorkspace",
+  );
 
   if (session.branch) {
     const wsGit = safeSimpleGit(session.workspaceDir);
     try {
       await wsGit.raw(["checkout", session.branch]);
     } catch {
-      let startPoint: string | undefined;
-      try {
-        const defaultBranch = await cacheGit.getDefaultBranch();
-        if (defaultBranch && !defaultBranch.includes("(")) startPoint = `origin/${defaultBranch}`;
-      } catch {
-        // Fall back to letting git use HEAD.
-      }
+      const startPoint = await defaultStartPoint(cacheGit);
       const branchArgs = ["checkout", "-B", session.branch];
       if (startPoint) branchArgs.push(startPoint);
       await wsGit.raw(branchArgs);

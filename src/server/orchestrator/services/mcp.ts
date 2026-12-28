@@ -127,10 +127,13 @@ function validateMcpSecrets(
   return out;
 }
 
-function countEnabled(credentialStore: CredentialStore, excludeName?: string): number {
-  return Object.values(credentialStore.getAllMcpServers()).filter(
+function requireEnabledCapacity(credentialStore: CredentialStore, excludeName?: string): void {
+  const enabled = Object.values(credentialStore.getAllMcpServers()).filter(
     (s) => s.enabled && s.name !== excludeName,
   ).length;
+  if (enabled + 1 > MAX_ENABLED_MCP_SERVERS) {
+    throw new ServiceError(400, `Cannot enable more than ${MAX_ENABLED_MCP_SERVERS} MCP servers at once`);
+  }
 }
 
 export function addMcpServer(
@@ -143,12 +146,7 @@ export function addMcpServer(
     throw new ServiceError(409, `An MCP server named "${config.name}" already exists`);
   }
   const secrets = validateMcpSecrets(config.name, rawSecrets);
-  if (config.enabled && countEnabled(credentialStore) + 1 > MAX_ENABLED_MCP_SERVERS) {
-    throw new ServiceError(
-      400,
-      `Cannot enable more than ${MAX_ENABLED_MCP_SERVERS} MCP servers at once`,
-    );
-  }
+  if (config.enabled) requireEnabledCapacity(credentialStore);
   credentialStore.deleteMcpOAuthTokens(serverOAuthSource(config.name));
   credentialStore.setMcpServer(config.name, config);
   for (const [k, v] of Object.entries(secrets)) {
@@ -286,12 +284,7 @@ export function updateMcpServer(
   const config = isRename ? renameOwnReferences(validated, id) : validated;
   const secrets = validateMcpSecrets(config.name, rawSecrets);
 
-  if (config.enabled && countEnabled(credentialStore, id) + 1 > MAX_ENABLED_MCP_SERVERS) {
-    throw new ServiceError(
-      400,
-      `Cannot enable more than ${MAX_ENABLED_MCP_SERVERS} MCP servers at once`,
-    );
-  }
+  if (config.enabled) requireEnabledCapacity(credentialStore, id);
 
   const { keep, cleared } = reconcileSecrets(credentialStore, id, config, secrets);
   reconcileSignIn(credentialStore, id, config);
@@ -320,12 +313,7 @@ export function setMcpServerEnabled(
   if (!existing) {
     throw new ServiceError(404, `MCP server "${id}" not found`);
   }
-  if (enabled && countEnabled(credentialStore, id) + 1 > MAX_ENABLED_MCP_SERVERS) {
-    throw new ServiceError(
-      400,
-      `Cannot enable more than ${MAX_ENABLED_MCP_SERVERS} MCP servers at once`,
-    );
-  }
+  if (enabled) requireEnabledCapacity(credentialStore, id);
   const config: McpServerConfig = { ...existing, enabled };
   credentialStore.setMcpServer(id, config);
   return config;

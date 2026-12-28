@@ -5,6 +5,7 @@ import type { QueuedMessage, SessionRunnerRegistry, SessionRunnerInterface } fro
 import { egressContainmentDiffers, type ServiceManager } from "../service-manager.js";
 import type { SessionOomCircuitBreaker } from "../oom-circuit-breaker.js";
 import type { SessionLoopDetector } from "../loop-detector.js";
+import { getErrorMessage } from "../validation.js";
 import { ServiceError } from "./types.js";
 import {
   runPostInterruptCommit,
@@ -158,6 +159,50 @@ async function commitBeforeDispose(
   }
 }
 
+function emitPhase(
+  runner: RecoveryRunner | undefined,
+  sessionId: string,
+  phase: RescuePhase,
+  extra: { reason?: string; message?: string } = {},
+): void {
+  runner?.emitMessage({ type: "container_restarting", sessionId, phase, ...extra });
+}
+
+/** Silent while the container still starts: the client keeps polling until it is ready. */
+function emitFinalPhase(
+  runner: RecoveryRunner | undefined,
+  sessionId: string,
+  state: RestartContainerResult["newContainerState"],
+  error: string | null,
+): void {
+  if (state === "running") emitPhase(runner, sessionId, "ready");
+  else if (state === "missing") {
+    emitPhase(runner, sessionId, "failed", {
+      reason: "create_failed",
+      ...(error !== null ? { message: error } : {}),
+    });
+  }
+}
+
+async function killWedgedAgent(
+  runner: RecoveryRunner | undefined,
+  sessionId: string,
+  when: string,
+): Promise<void> {
+  if (!runner?.killAgentOnWorker) return;
+  try {
+    await runner.killAgentOnWorker({ timeoutMs: RECOVERY_WORKER_TIMEOUT_MS });
+  } catch (err) {
+    runner.emitMessage({
+      type: "session_status",
+      sessionId,
+      running: runner.running,
+      queueLength: runner.queueLength,
+      lastInterruptError: `Could not kill the wedged agent ${when}: ${getErrorMessage(err)}`,
+    });
+  }
+}
+
 export function restartContainer(
   ...args: Parameters<typeof replaceContainer>
 ): ReturnType<typeof replaceContainer> {
@@ -188,14 +233,7 @@ async function replaceContainer(
 
   const runner: RecoveryRunner | undefined = deps.runnerRegistry.get(sessionId);
 
-  const emit = (phase: RescuePhase, extra: { reason?: string; message?: string } = {}) => {
-    runner?.emitMessage({
-      type: "container_restarting",
-      sessionId,
-      phase,
-      ...extra,
-    });
-  };
+  const emit = (phase: RescuePhase): void => emitPhase(runner, sessionId, phase);
 
   emit("stopping_stack");
   if (runner?.serviceManager) {
@@ -206,20 +244,7 @@ async function replaceContainer(
     }
   }
 
-  if (runner?.killAgentOnWorker) {
-    try {
-      await runner.killAgentOnWorker({ timeoutMs: RECOVERY_WORKER_TIMEOUT_MS });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      runner.emitMessage({
-        type: "session_status",
-        sessionId,
-        running: runner.running,
-        queueLength: runner.queueLength,
-        lastInterruptError: `Could not kill the wedged agent before destroying the container: ${msg}`,
-      });
-    }
-  }
+  await killWedgedAgent(runner, sessionId, "before destroying the container");
 
   await commitBeforeDispose(deps, runner);
 
@@ -228,28 +253,18 @@ async function replaceContainer(
   emit("destroying_container");
   const existing = deps.containerManager.get(sessionId);
   const noContainer = !existing;
-  if (existing) {
-    try {
-      await withTimeout(
-        // Preview origins remain valid across the immediate replacement.
-        deps.containerManager.destroy(sessionId, { replacementFollows: true }),
-        DESTROY_CONTAINER_TIMEOUT_MS,
-      );
-    } catch (err) {
-      console.warn(`[rescue] destroy container failed for ${sessionId}:`, err);
-    }
-  } else {
-    // A create still in preflight has no record; destroy must cancel it too.
-    try {
-      await withTimeout(
-        deps.containerManager.destroy(sessionId, { replacementFollows: true }),
-        DESTROY_CONTAINER_TIMEOUT_MS,
-      );
-    } catch (err) {
-      console.warn(`[rescue] cancelling an in-flight create failed for ${sessionId}:`, err);
-    }
-    deps.containerManager.clearCreateError(sessionId);
+  // Without a record too: a create still in preflight has none, and destroy must cancel it.
+  try {
+    await withTimeout(
+      // Preview origins remain valid across the immediate replacement.
+      deps.containerManager.destroy(sessionId, { replacementFollows: true }),
+      DESTROY_CONTAINER_TIMEOUT_MS,
+    );
+  } catch (err) {
+    const failed = existing ? "destroy container" : "cancelling an in-flight create";
+    console.warn(`[rescue] ${failed} failed for ${sessionId}:`, err);
   }
+  if (!existing) deps.containerManager.clearCreateError(sessionId);
 
   // Remove untracked Compose children before the replacement starts its stack.
   try {
@@ -274,25 +289,8 @@ async function replaceContainer(
   );
 
   const newRunner: RecoveryRunner | undefined = deps.runnerRegistry.get(sessionId);
-  const finalEmit = (phase: RescuePhase, extra: { reason?: string; message?: string } = {}) => {
-    newRunner?.emitMessage({
-      type: "container_restarting",
-      sessionId,
-      phase,
-      ...extra,
-    });
-  };
-  if (newContainerState === "running") {
-    finalEmit("starting_stack");
-    finalEmit("ready");
-  } else if (newContainerState === "starting" || newContainerState === "pending") {
-    finalEmit("starting_stack");
-  } else {
-    finalEmit("failed", {
-      reason: "create_failed",
-      ...(error !== null ? { message: error } : {}),
-    });
-  }
+  if (newContainerState !== "missing") emitPhase(newRunner, sessionId, "starting_stack");
+  emitFinalPhase(newRunner, sessionId, newContainerState, error);
 
   return { ok: true, noContainer, newContainerState, error };
 }
@@ -374,31 +372,11 @@ async function replaceAgent(
 
   const runner: RecoveryRunner | undefined = deps.runnerRegistry.get(sessionId);
 
-  const emit = (phase: RescuePhase, extra: { reason?: string; message?: string } = {}) => {
-    runner?.emitMessage({
-      type: "container_restarting",
-      sessionId,
-      phase,
-      ...extra,
-    });
-  };
+  const emit = (phase: RescuePhase): void => emitPhase(runner, sessionId, phase);
 
   emit("restarting_agent");
 
-  if (runner?.killAgentOnWorker) {
-    try {
-      await runner.killAgentOnWorker({ timeoutMs: RECOVERY_WORKER_TIMEOUT_MS });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      runner.emitMessage({
-        type: "session_status",
-        sessionId,
-        running: runner.running,
-        queueLength: runner.queueLength,
-        lastInterruptError: `Could not kill the wedged agent before restarting: ${msg}`,
-      });
-    }
-  }
+  await killWedgedAgent(runner, sessionId, "before restarting");
 
   await commitBeforeDispose(deps, runner);
 
@@ -415,27 +393,17 @@ async function replaceAgent(
   emit("destroying_container");
   const existing = deps.containerManager.get(sessionId);
   const noContainer = !existing;
-  if (existing) {
-    try {
-      await withTimeout(
-        deps.containerManager.destroyAgentContainer(sessionId),
-        DESTROY_CONTAINER_TIMEOUT_MS,
-      );
-    } catch (err) {
-      console.warn(`[restart-agent] destroy container failed for ${sessionId}:`, err);
-    }
-  } else {
-    // Cancel an unpublished create while preserving Compose containers.
-    try {
-      await withTimeout(
-        deps.containerManager.destroyAgentContainer(sessionId),
-        DESTROY_CONTAINER_TIMEOUT_MS,
-      );
-    } catch (err) {
-      console.warn(`[restart-agent] cancelling an in-flight create failed for ${sessionId}:`, err);
-    }
-    deps.containerManager.clearCreateError(sessionId);
+  // Without a record too: this cancels an unpublished create while preserving Compose containers.
+  try {
+    await withTimeout(
+      deps.containerManager.destroyAgentContainer(sessionId),
+      DESTROY_CONTAINER_TIMEOUT_MS,
+    );
+  } catch (err) {
+    const failed = existing ? "destroy container" : "cancelling an in-flight create";
+    console.warn(`[restart-agent] ${failed} failed for ${sessionId}:`, err);
   }
+  if (!existing) deps.containerManager.clearCreateError(sessionId);
 
   // reapOrphans would remove the Compose containers this restart preserves.
   emit("creating_container");
@@ -467,25 +435,7 @@ async function replaceAgent(
     Date.now() + RESTART_READY_TIMEOUT_MS,
   );
 
-  const newRunner: RecoveryRunner | undefined = deps.runnerRegistry.get(sessionId);
-  const finalEmit = (phase: RescuePhase, extra: { reason?: string; message?: string } = {}) => {
-    newRunner?.emitMessage({
-      type: "container_restarting",
-      sessionId,
-      phase,
-      ...extra,
-    });
-  };
-  if (newContainerState === "running") {
-    finalEmit("ready");
-  } else if (newContainerState === "starting" || newContainerState === "pending") {
-    // The client keeps polling until the replacement is ready.
-  } else {
-    finalEmit("failed", {
-      reason: "create_failed",
-      ...(error !== null ? { message: error } : {}),
-    });
-  }
+  emitFinalPhase(deps.runnerRegistry.get(sessionId), sessionId, newContainerState, error);
 
   return { ok: true, noContainer, newContainerState, error, ...(held ? { held } : {}) };
 }
@@ -496,7 +446,9 @@ async function waitForContainerReady(
   deadlineMs: number,
 ): Promise<{ newContainerState: RestartContainerResult["newContainerState"]; error: string | null }> {
   let newContainerState: RestartContainerResult["newContainerState"] = "pending";
-  while (Date.now() < deadlineMs) {
+  for (;;) {
+    // Read before the look, so that a change during the last sleep is still seen.
+    const lastLook = Date.now() >= deadlineMs;
     const sc = containerManager.get(sessionId);
     if (sc?.status === "running") {
       return { newContainerState: "running", error: null };
@@ -508,21 +460,9 @@ async function waitForContainerReady(
     if (sc?.status === "starting") {
       newContainerState = "starting";
     }
+    if (lastLook) return { newContainerState, error: null };
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
-  // Include transitions during the final sleep.
-  const sc = containerManager.get(sessionId);
-  if (sc?.status === "running") {
-    return { newContainerState: "running", error: null };
-  }
-  if (sc?.status === "starting") {
-    newContainerState = "starting";
-  }
-  const errRecord = containerManager.getLastCreateError(sessionId);
-  if (errRecord) {
-    return { newContainerState: "missing", error: errRecord.error };
-  }
-  return { newContainerState, error: null };
 }
 
 async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | undefined> {

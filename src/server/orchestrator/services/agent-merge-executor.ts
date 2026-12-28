@@ -150,8 +150,8 @@ export async function runOneRequest(
   );
   if (observation.kind === "unreadable") {
     // Bound consecutive read failures; a process restart resets the count.
-    const failures = (unreadableCounts.get(unreadableKey(claim)) ?? 0) + 1;
-    unreadableCounts.set(unreadableKey(claim), failures);
+    const failures = (unreadableCounts.get(requestKey(claim)) ?? 0) + 1;
+    unreadableCounts.set(requestKey(claim), failures);
     if (failures < UNREADABLE_LIMIT) return { result: "waiting", reason: observation.reason };
     return end(
       deps, claim,
@@ -160,7 +160,7 @@ export async function runOneRequest(
       + "still has access to this repository, then ask again.",
     );
   }
-  unreadableCounts.delete(unreadableKey(claim));
+  unreadableCounts.delete(requestKey(claim));
 
   if (observation.headRefOid !== claim.expectedSha) {
     // A rebase that took the session during the read moves the request when it pushes (docs/343-agent-merge-cancel-notice req 3).
@@ -425,7 +425,7 @@ function isStillGranted(deps: AgentMergeExecutorDeps, claim: AgentMergeClaim): b
 function reportStuckAttempts(deps: AgentMergeExecutorDeps, before: AgentMergeClaim[]): void {
   for (const claim of before) {
     if (claim.origin !== "auto") continue;
-    const key = unreadableKey(claim);
+    const key = requestKey(claim);
     const still = deps.claims.get(claim.sessionId);
     if (still?.expectedSha !== claim.expectedSha) {
       stuckAttempts.delete(key);
@@ -452,20 +452,20 @@ const UNREADABLE_LIMIT = 15;
 
 /** The request is gone: an equal later one starts with no failures counted. */
 export function forgetMergeRequest(claim: AgentMergeClaim): void {
-  unreadableCounts.delete(unreadableKey(claim));
+  unreadableCounts.delete(requestKey(claim));
   notYetRefusals.delete(claim.sessionId);
 }
 
-function unreadableKey(claim: AgentMergeClaim): string {
+/** A request armed again gets a new `armId`, so it starts over even at the same commit. */
+function requestKey(claim: AgentMergeClaim): string {
   return `${claim.sessionId}@${claim.expectedSha}@${claim.armId}`;
 }
 
 // Keep waiting, but say so once: branch protection can name a check that never runs.
-// Keyed by the row's creation too, so a request armed again at the same commit starts over.
 const notYetRefusals = new Map<string, { request: string; count: number }>();
 
 function noteNotYetRefusal(deps: AgentMergeExecutorDeps, claim: AgentMergeClaim, message: string): void {
-  const request = `${claim.expectedSha}@${claim.createdAt}`;
+  const request = requestKey(claim);
   const prev = notYetRefusals.get(claim.sessionId);
   const count = prev?.request === request ? prev.count + 1 : 1;
   notYetRefusals.set(claim.sessionId, { request, count });
@@ -566,7 +566,7 @@ interface WaitState {
 const waits = new Map<string, WaitState>();
 
 function waitState(claim: AgentMergeClaim): WaitState {
-  const request = `${claim.prNumber}@${claim.expectedSha}@${claim.createdAt}`;
+  const request = requestKey(claim);
   let state = waits.get(claim.sessionId);
   if (state?.request !== request) {
     state = { request, logged: null, heldSince: null, heldByTurn: null, announced: false };

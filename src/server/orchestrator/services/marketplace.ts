@@ -23,28 +23,27 @@ export const INSTALL_MARKER_FILENAME = ".shipit-installed.json";
 
 const FRONTMATTER_RE = /^---\s*\n([\s\S]*?)\n---/;
 
-// Shared with post-turn commits so their staging cannot race an install commit.
-const _workspaceMutex = new Map<string, Promise<unknown>>();
-
-export function withWorkspaceLock<T>(
-  workspaceDir: string,
-  fn: () => Promise<T>,
-): Promise<T> {
-  const prior = _workspaceMutex.get(workspaceDir);
-  const chained = async (): Promise<T> => {
-    if (prior) {
-      try { await prior; } catch { /* prior failure must not block the next op */ }
-    }
-    return fn();
+/** One operation at a time per key; a failed one does not block the next. */
+function createKeyedLock(): <T>(key: string, fn: () => Promise<T>) => Promise<T> {
+  const tails = new Map<string, Promise<unknown>>();
+  return <T>(key: string, fn: () => Promise<T>): Promise<T> => {
+    const prior = tails.get(key);
+    const chained = async (): Promise<T> => {
+      if (prior) {
+        try { await prior; } catch { /* prior failure must not block the next op */ }
+      }
+      return fn();
+    };
+    const run = chained().finally(() => {
+      if (tails.get(key) === run) tails.delete(key);
+    });
+    tails.set(key, run);
+    return run;
   };
-  const run = chained().finally(() => {
-    if (_workspaceMutex.get(workspaceDir) === run) {
-      _workspaceMutex.delete(workspaceDir);
-    }
-  });
-  _workspaceMutex.set(workspaceDir, run);
-  return run;
 }
+
+// Shared with post-turn commits so their staging cannot race an install commit.
+export const withWorkspaceLock = createKeyedLock();
 
 export function getCatalogCacheRoot(stateDir: string): string {
   return path.join(stateDir, "marketplace-cache");
@@ -129,22 +128,7 @@ async function ensureCatalogClonedLocked(
 }
 
 // Serialize rebuilds so one caller cannot sweep another's staging directory.
-const _catalogMutex = new Map<string, Promise<unknown>>();
-
-function withCatalogLock<T>(cacheDir: string, fn: () => Promise<T>): Promise<T> {
-  const prior = _catalogMutex.get(cacheDir);
-  const chained = async (): Promise<T> => {
-    if (prior) {
-      try { await prior; } catch { /* prior failure must not block the next op */ }
-    }
-    return fn();
-  };
-  const run = chained().finally(() => {
-    if (_catalogMutex.get(cacheDir) === run) _catalogMutex.delete(cacheDir);
-  });
-  _catalogMutex.set(cacheDir, run);
-  return run;
-}
+const withCatalogLock = createKeyedLock();
 
 async function catalogIsReadable(cacheDir: string): Promise<boolean> {
   try {

@@ -30,7 +30,7 @@ function guardPlaceholder(baseUrl: string, path: string): Promise<never> | null 
 export interface WorkerHttpOpts {
   /** Socket timeout; defaults to 10 seconds. Zero disables it. */
   timeoutMs?: number;
-  /** POST requests only; abort rejects with WorkerAbortedError. */
+  /** Abort rejects with WorkerAbortedError. */
   signal?: AbortSignal;
 }
 
@@ -78,7 +78,13 @@ function attachWorkerResponseHandler(
   res.on("error", reject);
 }
 
-export async function workerPost(baseUrl: string, path: string, body?: unknown, opts?: WorkerHttpOpts): Promise<unknown> {
+async function workerRequest(
+  method: "POST" | "PUT" | "GET",
+  baseUrl: string,
+  path: string,
+  body: unknown,
+  opts?: WorkerHttpOpts,
+): Promise<unknown> {
   const unavailable = guardPlaceholder(baseUrl, path);
   if (unavailable) return unavailable;
   return new Promise((resolve, reject) => {
@@ -96,7 +102,7 @@ export async function workerPost(baseUrl: string, path: string, body?: unknown, 
         hostname: url.hostname,
         port: url.port,
         path: url.pathname,
-        method: "POST",
+        method,
         headers,
         ...(timeoutMs > 0 ? { timeout: timeoutMs } : {}),
       },
@@ -128,6 +134,10 @@ export async function workerPost(baseUrl: string, path: string, body?: unknown, 
   });
 }
 
+export async function workerPost(baseUrl: string, path: string, body?: unknown, opts?: WorkerHttpOpts): Promise<unknown> {
+  return workerRequest("POST", baseUrl, path, body, opts);
+}
+
 export async function workerInstall(
   baseUrl: string,
   commands: string[],
@@ -151,40 +161,7 @@ export async function workerPostMessage(
 }
 
 export async function workerPut(baseUrl: string, path: string, body?: unknown, opts?: WorkerHttpOpts): Promise<unknown> {
-  const unavailable = guardPlaceholder(baseUrl, path);
-  if (unavailable) return unavailable;
-  return new Promise((resolve, reject) => {
-    const url = new URL(path, baseUrl);
-    const payload = body !== undefined ? JSON.stringify(body) : undefined;
-    const headers: Record<string, string | number> = { ...workerAuthHeaders(baseUrl) };
-    if (payload) {
-      headers["Content-Type"] = "application/json";
-      headers["Content-Length"] = Buffer.byteLength(payload);
-    }
-
-    const timeoutMs = resolveTimeout(opts);
-    const req = http.request(
-      {
-        hostname: url.hostname,
-        port: url.port,
-        path: url.pathname,
-        method: "PUT",
-        headers,
-        ...(timeoutMs > 0 ? { timeout: timeoutMs } : {}),
-      },
-      (res) => attachWorkerResponseHandler(res, resolve, reject),
-    );
-
-    if (timeoutMs > 0) {
-      req.on("timeout", () => {
-        req.destroy(new WorkerTimeoutError(path, timeoutMs));
-      });
-    }
-
-    req.on("error", reject);
-    if (payload) req.write(payload);
-    req.end();
-  });
+  return workerRequest("PUT", baseUrl, path, body, opts);
 }
 
 /** Replace the worker's full agent-secret set. Only `projectNames` enter the session's environment. */
@@ -197,31 +174,5 @@ export async function workerPushAgentSecrets(
 }
 
 export async function workerGet(baseUrl: string, path: string, opts?: WorkerHttpOpts): Promise<unknown> {
-  const unavailable = guardPlaceholder(baseUrl, path);
-  if (unavailable) return unavailable;
-  return new Promise((resolve, reject) => {
-    const url = new URL(path, baseUrl);
-
-    const timeoutMs = resolveTimeout(opts);
-    const req = http.request(
-      {
-        hostname: url.hostname,
-        port: url.port,
-        path: url.pathname,
-        method: "GET",
-        headers: workerAuthHeaders(baseUrl),
-        ...(timeoutMs > 0 ? { timeout: timeoutMs } : {}),
-      },
-      (res) => attachWorkerResponseHandler(res, resolve, reject),
-    );
-
-    if (timeoutMs > 0) {
-      req.on("timeout", () => {
-        req.destroy(new WorkerTimeoutError(path, timeoutMs));
-      });
-    }
-
-    req.on("error", reject);
-    req.end();
-  });
+  return workerRequest("GET", baseUrl, path, undefined, opts);
 }

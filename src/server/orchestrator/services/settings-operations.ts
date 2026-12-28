@@ -442,6 +442,11 @@ function roleWrite(role: AgentRole, patch: Partial<AgentRole>): Record<string, u
 
 type RolePatch = (role: AgentRole, value: unknown, deps: SettingsOperationDeps) => Partial<AgentRole>;
 
+function missingRoleRefusal(deps: SettingsOperationDeps, target: SettingsOperationTarget): Rendered {
+  const known = namesForMessage(deps.credentialStore?.getRoles().map((r) => r.name) ?? []);
+  return renderLine(`No role named "${echoSupplied(target.item ?? "")}" — roles on this install: ${known}.`);
+}
+
 /**
  * Refuse what the write would refuse, BEFORE the card is posted.
  *
@@ -455,10 +460,7 @@ type RolePatch = (role: AgentRole, value: unknown, deps: SettingsOperationDeps) 
 function rolePreflight(patch: RolePatch): NonNullable<SettingsOperation["preflight"]> {
   return (deps, target, value) => {
     const role = storedRole(deps, target.item);
-    if (!role) {
-      const known = namesForMessage(deps.credentialStore?.getRoles().map((r) => r.name) ?? []);
-      return renderLine(`No role named "${echoSupplied(target.item ?? "")}" — roles on this install: ${known}.`);
-    }
+    if (!role) return missingRoleRefusal(deps, target);
     let params: AgentRole["params"];
     try {
       params = { ...role, ...patch(role, value, deps) }.params;
@@ -1356,10 +1358,7 @@ const roleNameOperation: SettingsOperation = savingOperation(
   {
     preflight: (deps, target, value) => {
       const role = storedRole(deps, target.item);
-      if (!role) {
-        const known = namesForMessage(deps.credentialStore?.getRoles().map((r) => r.name) ?? []);
-        return renderLine(`No role named "${echoSupplied(target.item ?? "")}" — roles on this install: ${known}.`);
-      }
+      if (!role) return missingRoleRefusal(deps, target);
       const next = asText(value);
       if (role.name === RESERVED_ROLE_NAME) {
         return renderOwn(`The "${RESERVED_ROLE_NAME}" role cannot be renamed: "review this" has to keep resolving `

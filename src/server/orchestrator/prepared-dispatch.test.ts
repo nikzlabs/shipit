@@ -81,9 +81,8 @@ describe("PreparedDispatch brand (docs/240 Fix A)", () => {
     }
   });
 
-  // docs/303 — `toQueuedMessage` is hand-written, so a field added to the options but not
-  // to it survives every dispatch except a queued one, which is the hard case to notice.
-  it("carries silent through the HAND-WRITTEN queued conversion", () => {
+  // docs/303
+  it("carries silent through the queued conversion", () => {
     const queued = toQueuedMessage(prepareDispatch({ ...FULL_INIT, silent: true }));
     expect(queued.silent).toBe(true);
 

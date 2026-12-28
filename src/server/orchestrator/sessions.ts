@@ -169,6 +169,12 @@ function sameShownGoal(a: AgentGoal | null, b: AgentGoal | null): boolean {
   return a.objective === b.objective && a.status === b.status && a.tokenBudget === b.tokenBudget;
 }
 
+/** Nullable text columns that are read one at a time. */
+type TextColumn =
+  | "agent_goal" | "branch" | "issue_claim" | "merge_issue_effects" | "pending_agent_notice" | "pending_compaction"
+  | "pending_compaction_notice" | "pending_restart_note" | "pending_user_restart" | "pr_status" | "published_branch"
+  | "quota_resume" | "remote_url" | "role_name" | "schedule_notes_grants";
+
 export const MAX_MERGED_SESSIONS_PER_REPO = 5;
 
 function parseStringList(json: string | null): string[] {
@@ -181,7 +187,9 @@ function parseStringList(json: string | null): string[] {
   }
 }
 
-function safeParseCapabilities(json: string): unknown {
+/** Absent and corrupt JSON both read as undefined. The shape is not checked. */
+function parseJson(json: string | null | undefined): unknown {
+  if (!json) return undefined;
   try {
     return JSON.parse(json);
   } catch {
@@ -217,24 +225,6 @@ export function assertDiskLadderOrdering(t: DiskLadderThresholds): void {
       + `lightAfterMs=${t.lightAfterMs}ms, evictMergedAfterMs=${t.evictMergedAfterMs}ms, `
       + `evictUnmergedAfterMs=${t.evictUnmergedAfterMs}ms`,
     );
-  }
-}
-
-function parseQuotaResume(json: string | null): SessionQuotaResume | undefined {
-  if (!json) return undefined;
-  try {
-    return JSON.parse(json) as SessionQuotaResume;
-  } catch {
-    return undefined;
-  }
-}
-
-function parseIssueClaim(json: string | null): SessionIssueClaim | undefined {
-  if (!json) return undefined;
-  try {
-    return JSON.parse(json) as SessionIssueClaim;
-  } catch {
-    return undefined;
   }
 }
 
@@ -440,9 +430,7 @@ export class SessionManager {
     if (row.kind === "ops") info.kind = "ops";
     if (row.kind === "sandbox") {
       info.kind = "sandbox";
-      info.capabilities = normalizeCapabilities(
-        row.capabilities ? safeParseCapabilities(row.capabilities) : undefined,
-      );
+      info.capabilities = normalizeCapabilities(parseJson(row.capabilities));
     }
     const sshHosts = parseStringList(row.ssh_hosts);
     if (sshHosts.length > 0) info.sshHosts = sshHosts;
@@ -477,34 +465,15 @@ export class SessionManager {
     if (row.pinned_at) info.pinnedAt = row.pinned_at;
     if (row.keep_preview_running) info.keepPreviewRunning = true;
     if (row.muted_at) info.mutedAt = row.muted_at;
-    if (row.merge_watch) {
-      try {
-        info.mergeWatch = JSON.parse(row.merge_watch) as SessionInfo["mergeWatch"];
-      } catch {
-        // Ignore corrupt JSON.
-      }
-    }
-    if (row.self_merge_watch) {
-      try {
-        info.selfMergeWatch = JSON.parse(row.self_merge_watch) as SessionInfo["selfMergeWatch"];
-      } catch {
-        // Ignore corrupt JSON.
-      }
-    }
-    if (row.previous_merged_pr) {
-      try {
-        info.previousMergedPr = JSON.parse(row.previous_merged_pr) as SessionInfo["previousMergedPr"];
-      } catch {
-        // Ignore corrupt JSON.
-      }
-    }
-    if (row.secret_block) {
-      try {
-        info.secretBlock = JSON.parse(row.secret_block) as SessionInfo["secretBlock"];
-      } catch {
-        // The next auto-commit rescans and restores the block if needed.
-      }
-    }
+    const mergeWatch = parseJson(row.merge_watch) as SessionMergeWatch | undefined;
+    if (mergeWatch) info.mergeWatch = mergeWatch;
+    const selfMergeWatch = parseJson(row.self_merge_watch) as SessionMergeWatch | undefined;
+    if (selfMergeWatch) info.selfMergeWatch = selfMergeWatch;
+    const previousMergedPr = parseJson(row.previous_merged_pr) as SessionInfo["previousMergedPr"];
+    if (previousMergedPr) info.previousMergedPr = previousMergedPr;
+    const secretBlock = parseJson(row.secret_block) as SessionSecretBlock | undefined;
+    // Corrupt JSON reads as no block: the next auto-commit rescans and restores it if needed.
+    if (secretBlock) info.secretBlock = secretBlock;
     if (row.workspace_block) info.workspaceBlock = row.workspace_block as WorkspaceBlockKind;
     if (row.merged_head_sha) info.mergedHeadSha = row.merged_head_sha;
     if (row.merge_continue_declined_anchor) {
@@ -532,7 +501,7 @@ export class SessionManager {
     if (row.run_stopped_at) info.runStoppedAt = row.run_stopped_at;
     const outcome = LAST_TURN_OUTCOMES.find((o) => o === row.last_turn_outcome);
     if (outcome) info.lastTurnOutcome = outcome;
-    const resume = parseQuotaResume(row.quota_resume);
+    const resume = parseJson(row.quota_resume) as SessionQuotaResume | undefined;
     // A newer turn supersedes the entry at once, though the manager drops it only at its sweep.
     if (resume?.cause === "transient" && resume.notBefore && resume.lastUsedAt === row.last_used_at) {
       info.transientRetryAt = resume.notBefore;
@@ -572,6 +541,13 @@ export class SessionManager {
       .prepare("SELECT id FROM sessions WHERE user_archived = 0")
       .all() as { id: string }[];
     return rows.map((r) => r.id);
+  }
+
+  /** Undefined when there is no such session. */
+  private column(id: string, name: TextColumn): string | null | undefined {
+    const row = this.db.prepare(`SELECT ${name} AS value FROM sessions WHERE id = ?`).get(id) as
+      { value: string | null } | undefined;
+    return row?.value;
   }
 
   get(id: string): SessionInfo | undefined {
@@ -675,9 +651,7 @@ export class SessionManager {
   }
 
   agentGoalChecked(id: string): boolean {
-    const row = this.db.prepare("SELECT agent_goal FROM sessions WHERE id = ?").get(id) as
-      { agent_goal: string | null } | undefined;
-    return typeof row?.agent_goal === "string";
+    return typeof this.column(id, "agent_goal") === "string";
   }
 
   setConversationReplay(id: string, replay: string): void {
@@ -691,10 +665,7 @@ export class SessionManager {
 
   appendPendingAgentNotice(id: string, notice: string): void {
     this.db.transaction(() => {
-      const row = this.db.prepare(
-        "SELECT pending_agent_notice FROM sessions WHERE id = ?",
-      ).get(id) as { pending_agent_notice: string | null } | undefined;
-      const existing = row?.pending_agent_notice ?? "";
+      const existing = this.column(id, "pending_agent_notice") ?? "";
       if (existing.includes(notice)) return;
       const combined = existing ? `${existing}\n\n${notice}` : notice;
       this.db.prepare("UPDATE sessions SET pending_agent_notice = ? WHERE id = ?").run(combined, id);
@@ -704,10 +675,7 @@ export class SessionManager {
   /** docs/007 req 3 — an undone code rewind takes back its line if no turn has read it yet. */
   removePendingAgentNotice(id: string, notice: string): void {
     this.db.transaction(() => {
-      const row = this.db.prepare(
-        "SELECT pending_agent_notice FROM sessions WHERE id = ?",
-      ).get(id) as { pending_agent_notice: string | null } | undefined;
-      const existing = row?.pending_agent_notice;
+      const existing = this.column(id, "pending_agent_notice");
       if (!existing?.includes(notice)) return;
       const remaining = existing.split("\n\n").filter((part) => part !== notice).join("\n\n");
       this.db.prepare("UPDATE sessions SET pending_agent_notice = ? WHERE id = ?").run(remaining || null, id);
@@ -720,10 +688,7 @@ export class SessionManager {
   }
 
   getPendingRestartNote(id: string): string | undefined {
-    const row = this.db.prepare(
-      "SELECT pending_restart_note FROM sessions WHERE id = ?",
-    ).get(id) as { pending_restart_note: string | null } | undefined;
-    return row?.pending_restart_note ?? undefined;
+    return this.column(id, "pending_restart_note") ?? undefined;
   }
 
   // docs/242-stale-session-container-indicator req 9 — the user's "Restart after turn", stored
@@ -733,10 +698,7 @@ export class SessionManager {
   }
 
   getPendingUserRestart(id: string): string | undefined {
-    const row = this.db.prepare(
-      "SELECT pending_user_restart FROM sessions WHERE id = ?",
-    ).get(id) as { pending_user_restart: string | null } | undefined;
-    return row?.pending_user_restart ?? undefined;
+    return this.column(id, "pending_user_restart") ?? undefined;
   }
 
   clearPendingUserRestart(id: string): void {
@@ -756,9 +718,7 @@ export class SessionManager {
   }
 
   getIssueClaim(id: string): SessionIssueClaim | undefined {
-    const row = this.db.prepare("SELECT issue_claim FROM sessions WHERE id = ?").get(id) as
-      { issue_claim: string | null } | undefined;
-    return parseIssueClaim(row?.issue_claim ?? null);
+    return parseJson(this.column(id, "issue_claim")) as SessionIssueClaim | undefined;
   }
 
   /** Newest session first. */
@@ -767,7 +727,7 @@ export class SessionManager {
       "SELECT id, user_archived, issue_claim FROM sessions WHERE issue_claim IS NOT NULL ORDER BY created_at DESC, rowid DESC",
     ).all() as { id: string; user_archived: number; issue_claim: string }[];
     return rows.flatMap((row) => {
-      const claim = parseIssueClaim(row.issue_claim);
+      const claim = parseJson(row.issue_claim) as SessionIssueClaim | undefined;
       return claim ? [{ sessionId: row.id, userArchived: row.user_archived === 1, claim }] : [];
     });
   }
@@ -779,10 +739,7 @@ export class SessionManager {
   }
 
   getQuotaResume(id: string): SessionQuotaResume | undefined {
-    const row = this.db.prepare(
-      "SELECT quota_resume FROM sessions WHERE id = ?",
-    ).get(id) as { quota_resume: string | null } | undefined;
-    return parseQuotaResume(row?.quota_resume ?? null);
+    return parseJson(this.column(id, "quota_resume")) as SessionQuotaResume | undefined;
   }
 
   listQuotaResumes(): { sessionId: string; resume: SessionQuotaResume }[] {
@@ -790,7 +747,7 @@ export class SessionManager {
       "SELECT id, quota_resume FROM sessions WHERE quota_resume IS NOT NULL",
     ).all() as { id: string; quota_resume: string }[];
     return rows.flatMap((row) => {
-      const resume = parseQuotaResume(row.quota_resume);
+      const resume = parseJson(row.quota_resume) as SessionQuotaResume | undefined;
       return resume ? [{ sessionId: row.id, resume }] : [];
     });
   }
@@ -802,12 +759,10 @@ export class SessionManager {
   }
 
   getPendingCompaction(id: string): PendingCompaction | undefined {
-    const row = this.db.prepare(
-      "SELECT pending_compaction FROM sessions WHERE id = ?",
-    ).get(id) as { pending_compaction: string | null } | undefined;
-    if (!row?.pending_compaction) return undefined;
+    const json = this.column(id, "pending_compaction");
+    if (!json) return undefined;
     try {
-      const parsed = JSON.parse(row.pending_compaction) as Record<string, unknown>;
+      const parsed = JSON.parse(json) as Record<string, unknown>;
       return {
         ...(typeof parsed.instructions === "string" ? { instructions: parsed.instructions } : {}),
         ...(typeof parsed.note === "string" ? { note: parsed.note } : {}),
@@ -832,10 +787,7 @@ export class SessionManager {
    */
   appendPendingCompactionNotice(id: string, notice: string): void {
     this.db.transaction(() => {
-      const row = this.db.prepare(
-        "SELECT pending_compaction_notice FROM sessions WHERE id = ?",
-      ).get(id) as { pending_compaction_notice: string | null } | undefined;
-      const existing = row?.pending_compaction_notice ?? "";
+      const existing = this.column(id, "pending_compaction_notice") ?? "";
       if (existing.includes(notice)) return;
       const combined = existing ? `${existing}\n\n${notice}` : notice;
       this.db.prepare("UPDATE sessions SET pending_compaction_notice = ? WHERE id = ?").run(combined, id);
@@ -882,12 +834,10 @@ export class SessionManager {
   // This URL is later written into agent-readable clone configs.
   setRemoteUrl(id: string, remoteUrl: string | undefined): void {
     const stored = remoteUrl === undefined ? null : stripRemoteUrlCredentials(remoteUrl);
-    const previous = this.db
-      .prepare("SELECT remote_url FROM sessions WHERE id = ?")
-      .get(id) as { remote_url: string | null } | undefined;
+    const previous = this.column(id, "remote_url");
     this.db.prepare("UPDATE sessions SET remote_url = ? WHERE id = ?").run(stored, id);
     // Equivalent URL spellings keep provenance; a different repository invalidates it.
-    if (previous !== undefined && repoId(previous.remote_url ?? "") !== repoId(stored ?? "")) {
+    if (previous !== undefined && repoId(previous ?? "") !== repoId(stored ?? "")) {
       this.clearPrProvenance(id);
     }
   }
@@ -947,14 +897,7 @@ export class SessionManager {
   }
 
   publishedBranch(id: string): PublishedBranch | undefined {
-    const row = this.db.prepare("SELECT published_branch AS json FROM sessions WHERE id = ?")
-      .get(id) as { json: string | null } | undefined;
-    if (!row?.json) return undefined;
-    try {
-      return JSON.parse(row.json) as PublishedBranch;
-    } catch {
-      return undefined;
-    }
+    return parseJson(this.column(id, "published_branch")) as PublishedBranch | undefined;
   }
 
   forgetPublishedBranch(id: string): void {
@@ -1133,13 +1076,11 @@ export class SessionManager {
   }
 
   setBranch(id: string, branch: string): void {
-    const previous = this.db
-      .prepare("SELECT branch FROM sessions WHERE id = ?")
-      .get(id) as { branch: string | null } | undefined;
+    const previous = this.column(id, "branch");
     this.db.prepare(
       "UPDATE sessions SET branch = ? WHERE id = ?",
     ).run(branch, id);
-    if (previous !== undefined && previous.branch !== branch) this.clearPrProvenance(id);
+    if (previous !== undefined && previous !== branch) this.clearPrProvenance(id);
   }
 
   setDiskTier(id: string, tier: "hot" | "light" | "evicted"): void {
@@ -1382,10 +1323,9 @@ export class SessionManager {
   /** Req 30 — one approval covers one schedule, so a grant is per schedule id. */
   grantScheduleNotes(id: string, scheduleId: string): void {
     this.db.transaction(() => {
-      const row = this.db.prepare("SELECT schedule_notes_grants FROM sessions WHERE id = ?").get(id) as
-        { schedule_notes_grants: string | null } | undefined;
-      if (!row) return;
-      const grants = parseStringList(row.schedule_notes_grants);
+      const stored = this.column(id, "schedule_notes_grants");
+      if (stored === undefined) return;
+      const grants = parseStringList(stored);
       if (grants.includes(scheduleId)) return;
       this.db.prepare("UPDATE sessions SET schedule_notes_grants = ? WHERE id = ?")
         .run(JSON.stringify([...grants, scheduleId]), id);
@@ -1490,10 +1430,7 @@ export class SessionManager {
   }
 
   roleExplicitlyCleared(id: string): boolean {
-    const row = this.db
-      .prepare("SELECT role_name FROM sessions WHERE id = ?")
-      .get(id) as { role_name: string | null } | undefined;
-    return row?.role_name === "";
+    return this.column(id, "role_name") === "";
   }
 
   countDetachedSpawnedInTurn(spawnedByTurn: string): number {
@@ -1540,13 +1477,7 @@ export class SessionManager {
   }
 
   getPrStatus(id: string): PrStatusSummary | null {
-    const row = this.db.prepare("SELECT pr_status FROM sessions WHERE id = ?").get(id) as { pr_status: string | null } | undefined;
-    if (!row?.pr_status) return null;
-    try {
-      return JSON.parse(row.pr_status) as PrStatusSummary;
-    } catch {
-      return null;
-    }
+    return (parseJson(this.column(id, "pr_status")) as PrStatusSummary | undefined) ?? null;
   }
 
   setPrStatus(id: string, status: PrStatusSummary | null): void {
@@ -1567,18 +1498,12 @@ export class SessionManager {
   }
 
   hasAppliedMergeIssueEffect(id: string, key: string): boolean {
-    const row = this.db
-      .prepare("SELECT merge_issue_effects FROM sessions WHERE id = ?")
-      .get(id) as { merge_issue_effects: string | null } | undefined;
-    return parseStringList(row?.merge_issue_effects ?? null).includes(key);
+    return parseStringList(this.column(id, "merge_issue_effects") ?? null).includes(key);
   }
 
   // Mark only after the external effect succeeds so failures remain retryable.
   markAppliedMergeIssueEffect(id: string, key: string): void {
-    const row = this.db
-      .prepare("SELECT merge_issue_effects FROM sessions WHERE id = ?")
-      .get(id) as { merge_issue_effects: string | null } | undefined;
-    const keys = parseStringList(row?.merge_issue_effects ?? null);
+    const keys = parseStringList(this.column(id, "merge_issue_effects") ?? null);
     if (keys.includes(key)) return;
     keys.push(key);
     this.db

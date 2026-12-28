@@ -1,6 +1,8 @@
 import type Docker from "dockerode";
 import type { EventEmitter } from "node:events";
 
+import { getErrorMessage } from "../shared/utils.js";
+import { withTimeout } from "./promise-timeout.js";
 import type { SessionContainerManagerEvents } from "./session-container.js";
 import { composeProjectName } from "./compose-stack-reaper.js";
 import { listAllComposeProjects } from "./compose-container-listing.js";
@@ -28,16 +30,7 @@ export const BACKSTOP_LISTING_TIMEOUT_MS = 30_000;
 /** A heal is one network inspect and at most one connect; it must not outlive a sweep. */
 const HEAL_TIMEOUT_MS = 15_000;
 
-function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const limit = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(`the listing did not answer within ${ms}ms`)), ms);
-    timer.unref?.();
-  });
-  return Promise.race([work, limit]).finally(() => {
-    if (timer) clearTimeout(timer);
-  });
-}
+const listingTimeoutMessage = (ms: number): string => `the listing did not answer within ${ms}ms`;
 
 export interface ServiceEventRouterDeps {
   docker: Docker;
@@ -108,9 +101,9 @@ export class ServiceEventRouter {
     if (!mgr) return;
     this.healInFlight.add(sessionId);
     try {
-      await withTimeout(mgr.healNetwork(), HEAL_TIMEOUT_MS);
+      await withTimeout(mgr.healNetwork(), HEAL_TIMEOUT_MS, listingTimeoutMessage(HEAL_TIMEOUT_MS));
     } catch (err) {
-      console.warn(`[service-events] network heal for ${sessionId} failed:`, message(err));
+      console.warn(`[service-events] network heal for ${sessionId} failed:`, getErrorMessage(err));
     } finally {
       this.healInFlight.delete(sessionId);
     }
@@ -189,24 +182,21 @@ export class ServiceEventRouter {
     }
     const mgr = this.deps.serviceManagers.get(sessionId);
     if (!mgr) return;
-    this.refreshInFlight.add(sessionId);
-    try {
-      await mgr.refreshServices(listed, takenAt);
-    } catch (err) {
-      console.warn(`[service-events] refresh of ${sessionId} after ${why} failed:`, message(err));
-    } finally {
-      this.refreshInFlight.delete(sessionId);
-    }
-    while (this.refreshQueued.delete(sessionId)) {
+    let what = `refresh of ${sessionId} after ${why}`;
+    do {
       this.refreshInFlight.add(sessionId);
       try {
-        await mgr.refreshServices();
+        await mgr.refreshServices(listed, takenAt);
       } catch (err) {
-        console.warn(`[service-events] coalesced refresh of ${sessionId} failed:`, message(err));
+        console.warn(`[service-events] ${what} failed:`, getErrorMessage(err));
       } finally {
         this.refreshInFlight.delete(sessionId);
       }
-    }
+      // A queued refresh takes its own listing; the slice is older than the event that queued it.
+      listed = undefined;
+      takenAt = undefined;
+      what = `coalesced refresh of ${sessionId}`;
+    } while (this.refreshQueued.delete(sessionId));
   }
 
   /**
@@ -230,13 +220,14 @@ export class ServiceEventRouter {
         byProject = await withTimeout(
           listAllComposeProjects(this.deps.docker, this.stackFilters),
           BACKSTOP_LISTING_TIMEOUT_MS,
+          listingTimeoutMessage(BACKSTOP_LISTING_TIMEOUT_MS),
         );
       } catch (err) {
         // Report the failure rather than making each session repeat it. Every session must still
         // reach its OWN docker-unreachable grace, or a stack that died while nobody watched keeps
         // publishing `running` for ever — but a listing per session, each awaited in turn and each
         // able to hang to its own timeout, would take a hundred sessions the better part of an hour.
-        console.warn(`[service-events] ${why}: listing Compose projects failed:`, message(err));
+        console.warn(`[service-events] ${why}: listing Compose projects failed:`, getErrorMessage(err));
         for (const sessionId of sessionIds) {
           this.deps.serviceManagers.get(sessionId)?.noteListingFailed();
         }
@@ -248,8 +239,9 @@ export class ServiceEventRouter {
         await Promise.allSettled(sessionIds.map((sessionId) => withTimeout(
           this.refresh(sessionId, why, listed.get(composeProjectName(sessionId)) ?? [], takenAt),
           BACKSTOP_LISTING_TIMEOUT_MS,
+          listingTimeoutMessage(BACKSTOP_LISTING_TIMEOUT_MS),
         ).catch((err: unknown) => {
-          console.warn(`[service-events] ${why}: reconciling ${sessionId} did not finish:`, message(err));
+          console.warn(`[service-events] ${why}: reconciling ${sessionId} did not finish:`, getErrorMessage(err));
         })));
       }
     } finally {
@@ -260,8 +252,4 @@ export class ServiceEventRouter {
       await this.runBackstop(`${why} (re-requested)`);
     }
   }
-}
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
