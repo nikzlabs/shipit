@@ -44,7 +44,6 @@ import { retireResident } from "./resident-spawn-guard.js";
 import { deliverWaitingMessages, trySteerDispatch, userMessageWaits } from "./dispatch-steering.js";
 import { resetVoiceNoteTurnState } from "./voice/voice-note-router.js";
 import {
-  createCommittedBodyIds,
   clearCommittedBodyIds,
   type CommittedBodyIds,
 } from "./transcript-projection.js";
@@ -55,17 +54,16 @@ import {
   type PreparedDispatch,
 } from "./prepared-dispatch.js";
 import { takeRunnableQueuedTurn } from "./queue-drain.js";
-import { nextSendOrder, queueEntryId, queueSnapshot } from "./queue-identity.js";
+import { nextSendOrder, queueEntryId } from "./queue-identity.js";
+import { TurnAccumulator } from "./turn-accumulator.js";
 import { returnLateEntry, sentBeforeStop } from "./queue-return.js";
 import {
   forgetHeldEntries,
   holdTurn,
-  withoutHeldEntries,
 } from "./held-turns.js";
 import {
   createTurnSettlement,
   settleDispatchSetupFailure,
-  settleDroppedQueueEntries,
   settleWhenRunnerLetsGo,
   turnRefused,
   TURN_STEERED,
@@ -133,7 +131,7 @@ export interface SteeredMessage {
   clientRequestId?: string;
   /** planning#691 — see `requeueInSendOrder`. */
   sendOrder?: number;
-  /** docs/330-stop-returns-queued-messages — see `QueuedMessage.steeredDispatch`. */
+  /** docs/330-stop-returns-queued-messages — see `AgentDispatchOptions.steeredDispatch`. */
   steeredDispatch?: boolean;
 }
 
@@ -141,43 +139,6 @@ export interface SteeredMessage {
 export interface RecordedChatCard {
   afterGroupIndex: number;
   message: PersistedMessage;
-}
-
-export interface QueuedMessage {
-  text: string;
-  agentInterface?: AgentInterfaceProvenance;
-  messageOrigin?: SessionMessageOrigin;
-  /** Interactive entries already have a client bubble; dispatched entries need the full executor. */
-  execution: "interactive" | "dispatched";
-  activity?: string;
-  images?: ImageAttachment[];
-  files?: FileContextRef[];
-  uploads?: UploadRef[];
-  permissionMode?: PermissionMode;
-  postTurn?: "commit-push" | "none";
-  automatic?: boolean;
-  ciAutoFix?: boolean;
-  heldId?: number;
-  onTurnComplete?: (outcome: TurnOutcome) => void;
-  deliveryId?: string;
-  dictated?: boolean;
-  resetMergedBranch?: boolean;
-  compactContext?: boolean;
-  silent?: boolean;
-  bestEffortSteer?: boolean;
-  unattended?: boolean;
-  promptShown?: boolean;
-  /** planning#691 — the bubble's id; see `queueEntryId`. */
-  clientRequestId?: string;
-  /** planning#691 — see `requeueInSendOrder`. Not saved with a held turn: it is per process. */
-  sendOrder?: number;
-  /**
-   * docs/330-stop-returns-queued-messages — a dispatch that was steered and put back. It is
-   * `interactive` because its bubble exists, but it is not a message that the user sent.
-   */
-  steeredDispatch?: boolean;
-  /** The uploads of a steer that was put back; its `images` and `files` hold their content. */
-  uploadPaths?: string[];
 }
 
 export interface AgentDispatchOptions {
@@ -237,13 +198,22 @@ export interface AgentDispatchOptions {
   /**
    * planning#691 — when ShipIt accepted the message. Taken at the dispatch when absent, and
    * kept across a drain, so that a Stop can tell what was sent before it (docs/330).
+   * Not saved with a held turn: it is per process.
    */
   sendOrder?: number;
-  /** docs/330-stop-returns-queued-messages — see `QueuedMessage.steeredDispatch`. */
+  /**
+   * docs/330-stop-returns-queued-messages — a dispatch that was steered and put back. It is
+   * `interactive` because its bubble exists, but it is not a message that the user sent.
+   */
   steeredDispatch?: boolean;
-  /** See `QueuedMessage.uploadPaths`. */
+  /** The uploads of a steer that was put back; its `images` and `files` hold their content. */
   uploadPaths?: string[];
 }
+
+export type QueuedMessage = Omit<AgentDispatchOptions, "execution"> & {
+  /** Interactive entries already have a client bubble; dispatched entries need the full executor. */
+  execution: "interactive" | "dispatched";
+};
 
 export const REPOSITORY_UNTRUSTED_CODE = "repository_untrusted" as const;
 export const REPOSITORY_UNTRUSTED_MESSAGE =
@@ -443,32 +413,7 @@ export function dispatchOnRunner(
 
 export function toQueuedMessage(opts: PreparedDispatch): QueuedMessage {
   // The dispatched executor preserves all options; defaulting to interactive would lose them.
-  const queued: QueuedMessage = { text: opts.text, execution: opts.execution ?? "dispatched" };
-  if (opts.agentInterface !== undefined) queued.agentInterface = opts.agentInterface;
-  if (opts.messageOrigin !== undefined) queued.messageOrigin = opts.messageOrigin;
-  if (opts.activity !== undefined) queued.activity = opts.activity;
-  if (opts.images !== undefined) queued.images = opts.images;
-  if (opts.files !== undefined) queued.files = opts.files;
-  if (opts.uploads !== undefined) queued.uploads = opts.uploads;
-  if (opts.permissionMode !== undefined) queued.permissionMode = opts.permissionMode;
-  if (opts.postTurn !== undefined) queued.postTurn = opts.postTurn;
-  if (opts.automatic !== undefined) queued.automatic = opts.automatic;
-  if (opts.ciAutoFix !== undefined) queued.ciAutoFix = opts.ciAutoFix;
-  if (opts.heldId !== undefined) queued.heldId = opts.heldId;
-  if (opts.onTurnComplete !== undefined) queued.onTurnComplete = opts.onTurnComplete;
-  if (opts.deliveryId !== undefined) queued.deliveryId = opts.deliveryId;
-  if (opts.dictated !== undefined) queued.dictated = opts.dictated;
-  if (opts.resetMergedBranch !== undefined) queued.resetMergedBranch = opts.resetMergedBranch;
-  if (opts.compactContext !== undefined) queued.compactContext = opts.compactContext;
-  if (opts.silent !== undefined) queued.silent = opts.silent;
-  if (opts.bestEffortSteer !== undefined) queued.bestEffortSteer = opts.bestEffortSteer;
-  if (opts.unattended !== undefined) queued.unattended = opts.unattended;
-  if (opts.promptShown !== undefined) queued.promptShown = opts.promptShown;
-  if (opts.clientRequestId !== undefined) queued.clientRequestId = opts.clientRequestId;
-  if (opts.sendOrder !== undefined) queued.sendOrder = opts.sendOrder;
-  if (opts.steeredDispatch !== undefined) queued.steeredDispatch = opts.steeredDispatch;
-  if (opts.uploadPaths !== undefined) queued.uploadPaths = opts.uploadPaths;
-  return queued;
+  return { ...opts, execution: opts.execution ?? "dispatched" };
 }
 
 /** docs/322 — the "agent waits for the user's answer" mark, and the turns it holds. */
@@ -905,24 +850,10 @@ export class SessionRunner extends EventEmitter<SessionRunnerEvents> implements 
   private _appliedPermissionMode: PermissionMode | undefined = undefined;
   private _appliedSpawnIdentity: string | undefined = undefined;
   private _residentRoute: { kind: ProviderRouteKind; id: string } | undefined = undefined;
-  private _accumulatedText = "";
-  private _accumulatedToolUse: ClaudeContentBlockToolUse[] = [];
-  private _turnSummary = "";
-  private _chatMessageGroups: ChatMessageGroup[] = [];
-  private _needsNewMessageGroup = true;
-  private _steeredMessages: SteeredMessage[] = [];
-  private _recordedCards: RecordedChatCard[] = [];
-  private _statusUpdated = false;
-  private _awaitingUserAnswer = false;
-  private _messageQueue: QueuedMessage[] = [];
+  private turn = new TurnAccumulator();
   activeDeliveryId: string | undefined;
   private _terminalOutputBuffer = "";
   private static readonly MAX_TERMINAL_BUFFER = 10_000;
-  private _turnEventBuffer: WsServerMessage[] = [];
-  private static readonly MAX_TURN_BUFFER = 1000;
-  private static readonly MAX_QUEUE_SIZE = 50;
-  lastPersistedBufferIndex = 0;
-  readonly committedBodyIds = createCommittedBodyIds();
   private _viewerCount = 0;
   private _detectedPorts: number[] = [];
   private _disposed = false;
@@ -1016,24 +947,27 @@ export class SessionRunner extends EventEmitter<SessionRunnerEvents> implements 
   set appliedSpawnIdentity(v: string | undefined) { this._appliedSpawnIdentity = v; }
   get residentRoute(): { kind: ProviderRouteKind; id: string } | undefined { return this._residentRoute; }
   set residentRoute(v: { kind: ProviderRouteKind; id: string } | undefined) { this._residentRoute = v; }
-  get accumulatedText(): string { return this._accumulatedText; }
-  set accumulatedText(s: string) { this._accumulatedText = s; }
-  get accumulatedToolUse(): ClaudeContentBlockToolUse[] { return this._accumulatedToolUse; }
-  set accumulatedToolUse(blocks: ClaudeContentBlockToolUse[]) { this._accumulatedToolUse = blocks; }
-  get turnSummary(): string { return this._turnSummary; }
-  set turnSummary(s: string) { this._turnSummary = s; }
-  get chatMessageGroups(): ChatMessageGroup[] { return this._chatMessageGroups; }
-  set chatMessageGroups(groups: ChatMessageGroup[]) { this._chatMessageGroups = groups; }
-  get needsNewMessageGroup(): boolean { return this._needsNewMessageGroup; }
-  set needsNewMessageGroup(v: boolean) { this._needsNewMessageGroup = v; }
-  get steeredMessages(): SteeredMessage[] { return this._steeredMessages; }
-  set steeredMessages(m: SteeredMessage[]) { this._steeredMessages = m; }
-  get recordedCards(): RecordedChatCard[] { return this._recordedCards; }
-  set recordedCards(m: RecordedChatCard[]) { this._recordedCards = m; }
-  get statusUpdated(): boolean { return this._statusUpdated; }
-  set statusUpdated(v: boolean) { this._statusUpdated = v; }
-  get awaitingUserAnswer(): boolean { return this._awaitingUserAnswer; }
-  set awaitingUserAnswer(v: boolean) { this._awaitingUserAnswer = v; }
+  get accumulatedText(): string { return this.turn.accumulatedText; }
+  set accumulatedText(s: string) { this.turn.accumulatedText = s; }
+  get accumulatedToolUse(): ClaudeContentBlockToolUse[] { return this.turn.accumulatedToolUse; }
+  set accumulatedToolUse(blocks: ClaudeContentBlockToolUse[]) { this.turn.accumulatedToolUse = blocks; }
+  get turnSummary(): string { return this.turn.turnSummary; }
+  set turnSummary(s: string) { this.turn.turnSummary = s; }
+  get chatMessageGroups(): ChatMessageGroup[] { return this.turn.chatMessageGroups; }
+  set chatMessageGroups(groups: ChatMessageGroup[]) { this.turn.chatMessageGroups = groups; }
+  get needsNewMessageGroup(): boolean { return this.turn.needsNewMessageGroup; }
+  set needsNewMessageGroup(v: boolean) { this.turn.needsNewMessageGroup = v; }
+  get steeredMessages(): SteeredMessage[] { return this.turn.steeredMessages; }
+  set steeredMessages(m: SteeredMessage[]) { this.turn.steeredMessages = m; }
+  get recordedCards(): RecordedChatCard[] { return this.turn.recordedCards; }
+  set recordedCards(m: RecordedChatCard[]) { this.turn.recordedCards = m; }
+  get statusUpdated(): boolean { return this.turn.statusUpdated; }
+  set statusUpdated(v: boolean) { this.turn.statusUpdated = v; }
+  get lastPersistedBufferIndex(): number { return this.turn.lastPersistedBufferIndex; }
+  set lastPersistedBufferIndex(v: number) { this.turn.lastPersistedBufferIndex = v; }
+  get committedBodyIds(): CommittedBodyIds { return this.turn.committedBodyIds; }
+  get awaitingUserAnswer(): boolean { return this.turn.awaitingUserAnswer; }
+  set awaitingUserAnswer(v: boolean) { this.turn.awaitingUserAnswer = v; }
   get agentId(): AgentId { return this._agentId; }
   set agentId(id: AgentId) { this._agentId = id; }
 
@@ -1108,28 +1042,20 @@ export class SessionRunner extends EventEmitter<SessionRunnerEvents> implements 
     }
   }
 
-  get messageQueue(): QueuedMessage[] { return this._messageQueue; }
-  get queueLength(): number { return this._messageQueue.length; }
-  enqueue(msg: QueuedMessage): number {
-    if (this._messageQueue.length >= SessionRunner.MAX_QUEUE_SIZE) {
-      throw new Error(`Message queue is full (max ${SessionRunner.MAX_QUEUE_SIZE})`);
-    }
-    msg.sendOrder ??= nextSendOrder();
-    this._messageQueue.push(msg);
-    return this._messageQueue.length;
-  }
-  dequeue(): QueuedMessage | undefined { return this._messageQueue.shift(); }
+  get messageQueue(): QueuedMessage[] { return this.turn.messageQueue; }
+  get queueLength(): number { return this.turn.queueLength; }
+  enqueue(msg: QueuedMessage): number { return this.turn.enqueue(msg); }
+  dequeue(): QueuedMessage | undefined { return this.turn.dequeue(); }
   hasDelivery(deliveryId: string): boolean {
     if (this.activeDeliveryId === deliveryId) return true;
-    return this._messageQueue.some((m) => m.deliveryId === deliveryId);
+    return this.turn.messageQueue.some((m) => m.deliveryId === deliveryId);
   }
   clearQueue(): void {
-    forgetHeldEntries(this.answerHoldStore, this._messageQueue);
-    settleDroppedQueueEntries(this._messageQueue, "queue cleared");
-    this._messageQueue.length = 0;
+    forgetHeldEntries(this.answerHoldStore, this.turn.messageQueue);
+    this.turn.clearQueue();
   }
   getQueueSnapshot(): WsQueueRow[] {
-    return queueSnapshot(this._messageQueue);
+    return this.turn.getQueueSnapshot();
   }
 
   appendTerminalOutput(data: string): void {
@@ -1141,22 +1067,10 @@ export class SessionRunner extends EventEmitter<SessionRunnerEvents> implements 
   getTerminalOutputBuffer(): string { return this._terminalOutputBuffer; }
   clearTerminalOutputBuffer(): void { this._terminalOutputBuffer = ""; }
 
-  getTurnEventBuffer(): WsServerMessage[] { return [...this._turnEventBuffer]; }
-  clearTurnEventBuffer(): void { this._turnEventBuffer = []; this.lastPersistedBufferIndex = 0; }
+  getTurnEventBuffer(): WsServerMessage[] { return this.turn.getTurnEventBuffer(); }
+  clearTurnEventBuffer(): void { this.turn.clearTurnEventBuffer(); }
   emitMessage(msg: WsServerMessage): void {
-    if (this._turnEventBuffer.length < SessionRunner.MAX_TURN_BUFFER) {
-      this._turnEventBuffer.push(msg);
-    } else if (this._turnEventBuffer.length === SessionRunner.MAX_TURN_BUFFER) {
-      const keep = 10;
-      const recent = this._turnEventBuffer.length - keep;
-      this._turnEventBuffer = [
-        ...this._turnEventBuffer.slice(0, keep),
-        ...this._turnEventBuffer.slice(recent),
-        msg,
-      ];
-      const saved = this.lastPersistedBufferIndex;
-      this.lastPersistedBufferIndex = Math.min(saved, keep) + Math.max(0, saved - recent);
-    }
+    this.turn.pushTurnEvent(msg);
     this.emit("message", msg);
   }
 
@@ -1215,7 +1129,7 @@ export class SessionRunner extends EventEmitter<SessionRunnerEvents> implements 
   }
 
   onAgentFinished(): void {
-    if (!this._isRunning && this._messageQueue.length === 0) {
+    if (!this._isRunning && this.turn.queueLength === 0) {
       this.emit("idle");
     }
   }
@@ -1252,9 +1166,7 @@ export class SessionRunner extends EventEmitter<SessionRunnerEvents> implements 
     }
     this._subAgentHandles.clear();
     if (this.agent) { this.agent.kill(); this.agent = null; }
-    settleDroppedQueueEntries(withoutHeldEntries(this._messageQueue), "runner disposed");
-    this._messageQueue.length = 0;
-    this._turnEventBuffer = [];
+    this.turn.reset();
     this._isRunning = false;
     this._isStreamingActive = false;
     this._backgroundTasks.clear();

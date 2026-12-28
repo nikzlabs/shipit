@@ -95,7 +95,7 @@ export function isUntrustedContainerIp(ip: string): boolean {
   return false;
 }
 
-function parseCidr(cidr: string): { base: number; mask: number } | null {
+export function parseCidr(cidr: string): { base: number; mask: number } | null {
   const [addr, bitsRaw] = cidr.split("/");
   const base = addr ? ipv4ToInt(addr) : null;
   const bits = Number.parseInt(bitsRaw ?? "", 10);
@@ -105,7 +105,7 @@ function parseCidr(cidr: string): { base: number; mask: number } | null {
   return { base, mask };
 }
 
-function ipv4ToInt(ip: string): number | null {
+export function ipv4ToInt(ip: string): number | null {
   const parts = ip.split(".");
   if (parts.length !== 4) return null;
   let value = 0;
