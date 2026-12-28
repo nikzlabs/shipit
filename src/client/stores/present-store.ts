@@ -39,6 +39,17 @@ export interface Presentation {
 
 type PresentationMeta = Omit<Presentation, "content">;
 
+type ListChange = (list: PresentationMeta[]) => PresentationMeta[];
+
+/** What the socket changed since the last history request started; its response can be older. */
+let changesSinceHistoryRequest: ListChange[] | null = null;
+
+function withPresented(list: PresentationMeta[], p: PresentationMeta): PresentationMeta[] {
+  const prior = list.find((q) => q.presentId === p.presentId);
+  if (!prior) return [...list, p];
+  return p.createdAt < prior.createdAt ? list : list.map((q) => (q === prior ? p : q));
+}
+
 /**
  * A place inside a presented artifact that a `shipit-present:` pointer asked to
  * be shown (docs/258 req 9). Held in the store rather than passed as a prop
@@ -66,6 +77,11 @@ interface PresentState {
   addOrReplace: (p: PresentationMeta) => void;
 
   hydrate: (presentations: PresentationMeta[]) => void;
+
+  /** Call when the history request starts; `hydrateFromHistory` then keeps what arrives meanwhile. */
+  beginHistoryRequest: () => void;
+
+  hydrateFromHistory: (presentations: PresentationMeta[]) => void;
 
   setContent: (presentId: string, content: string) => void;
 
@@ -114,10 +130,11 @@ function toEntry(p: PresentationMeta, content?: string): Presentation {
   };
 }
 
-export const usePresentStore = create<PresentState>((set) => ({
+export const usePresentStore = create<PresentState>((set, get) => ({
   ...initialState,
 
-  addOrReplace: (p) =>
+  addOrReplace: (p) => {
+    changesSinceHistoryRequest?.push((list) => withPresented(list, p));
     set((s) => {
 
       const idx = s.presentations.findIndex((q) => q.presentId === p.presentId);
@@ -145,9 +162,11 @@ export const usePresentStore = create<PresentState>((set) => ({
         activePresentIndex: presentations.length - 1,
         unseenCount: s.unseenCount + 1,
       };
-    }),
+    });
+  },
 
-  hydrate: (presentations) =>
+  hydrate: (presentations) => {
+    changesSinceHistoryRequest?.push(() => presentations);
     set((s) => {
 
       const prior = new Map(s.presentations.map((p) => [p.presentId, p]));
@@ -171,7 +190,16 @@ export const usePresentStore = create<PresentState>((set) => ({
             : Math.max(0, Math.min(s.activePresentIndex, entries.length - 1));
       }
       return { presentations: entries, activePresentIndex };
-    }),
+    });
+  },
+
+  beginHistoryRequest: () => { changesSinceHistoryRequest = []; },
+
+  hydrateFromHistory: (presentations) => {
+    const changes = changesSinceHistoryRequest ?? [];
+    changesSinceHistoryRequest = null;
+    get().hydrate(changes.reduce((list, change) => change(list), presentations));
+  },
 
   setContent: (presentId, content) =>
     set((s) => {
@@ -182,7 +210,9 @@ export const usePresentStore = create<PresentState>((set) => ({
       return { presentations: next };
     }),
 
-  clear: (presentId) =>
+  clear: (presentId) => {
+    changesSinceHistoryRequest?.push((list) =>
+      (presentId === undefined ? [] : list.filter((p) => p.presentId !== presentId)));
     set((s) => {
       if (presentId === undefined) {
         const sessionId = useSessionStore.getState().sessionId;
@@ -211,7 +241,8 @@ export const usePresentStore = create<PresentState>((set) => ({
         galleryOpen: s.galleryOpen && next.length > 1,
         linkTarget: s.linkTarget?.presentId === presentId ? null : s.linkTarget,
       };
-    }),
+    });
+  },
 
   setActiveIndex: (index) =>
     set((s) => {

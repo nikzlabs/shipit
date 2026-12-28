@@ -207,6 +207,15 @@ describe("ScheduleEditor — editing one parameter", () => {
 
     expect(await screen.findByText("deploy@prod.example")).toBeInTheDocument();
     expect(screen.getByText("deploy@prod.example:2222")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Prod, deploy@prod.example" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Staging, deploy@prod.example:2222" })).toBeInTheDocument();
+  });
+
+  it("names a destination that was removed from the registry", async () => {
+    const params: SessionStartParams = { sshHosts: ["host-gone"] };
+    render(<ScheduleEditor schedule={schedule({ spec: { target: { kind: "repo", repoUrl: REPO }, params, prompt: "p" } })} onClose={vi.fn()} />);
+
+    expect(await screen.findByRole("checkbox", { name: "host-gone, No longer in Settings → Integrations" })).toBeChecked();
   });
 
   it("does not call a saved SSH destination removed when the list cannot be loaded", async () => {

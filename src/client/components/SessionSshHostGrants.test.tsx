@@ -58,8 +58,8 @@ describe("SessionSshHostGrants (docs/305 req 6)", () => {
     render(<SessionSshHostGrants sessionId="s1" open />);
 
     await waitFor(() => expect(screen.getByTestId("session-ssh-hosts")).toBeTruthy());
-    expect(screen.getByRole("checkbox", { name: "prod" }).getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByRole("checkbox", { name: "staging" }).getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByRole("checkbox", { name: "prod, deploy@prod.example.com" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("checkbox", { name: "staging, deploy@staging.example.com" }).getAttribute("aria-checked")).toBe("false");
     expect(screen.getByText("deploy@prod.example.com")).toBeTruthy();
   });
 
@@ -67,6 +67,7 @@ describe("SessionSshHostGrants (docs/305 req 6)", () => {
     stubFetch({ sessionId: "s1", hosts: [host("a", "prod", { port: 2222 })], granted: [] });
     render(<SessionSshHostGrants sessionId="s1" open />);
     await waitFor(() => expect(screen.getByText("deploy@prod.example.com:2222")).toBeTruthy());
+    expect(screen.getByRole("checkbox", { name: "prod, deploy@prod.example.com:2222" })).toBeTruthy();
   });
 
   it("PUTs the whole grant set when a destination is toggled", async () => {
@@ -75,10 +76,10 @@ describe("SessionSshHostGrants (docs/305 req 6)", () => {
     render(<SessionSshHostGrants sessionId="s1" open />);
     await waitFor(() => expect(screen.getByTestId("session-ssh-hosts")).toBeTruthy());
 
-    await userEvent.click(screen.getByRole("checkbox", { name: "staging" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "staging, deploy@staging.example.com" }));
     await waitFor(() => expect(puts).toEqual([["a", "b"]]));
 
-    await userEvent.click(screen.getByRole("checkbox", { name: "prod" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "prod, deploy@prod.example.com" }));
     await waitFor(() => expect(puts[1]).toEqual(["b"]));
   });
 
@@ -93,11 +94,11 @@ describe("SessionSshHostGrants (docs/305 req 6)", () => {
     render(<SessionSshHostGrants sessionId="s1" open />);
     await waitFor(() => expect(screen.getByTestId("session-ssh-hosts")).toBeTruthy());
 
-    await userEvent.click(screen.getByRole("checkbox", { name: "prod" }));
-    expect(screen.getByRole("checkbox", { name: "prod" }).getAttribute("aria-checked")).toBe("true");
+    await userEvent.click(screen.getByRole("checkbox", { name: "prod, deploy@prod.example.com" }));
+    expect(screen.getByRole("checkbox", { name: "prod, deploy@prod.example.com" }).getAttribute("aria-checked")).toBe("true");
     refuse({ ok: false, status: 500, json: async () => ({}) } as Response);
     await waitFor(() =>
-      expect(screen.getByRole("checkbox", { name: "prod" }).getAttribute("aria-checked")).toBe("false"));
+      expect(screen.getByRole("checkbox", { name: "prod, deploy@prod.example.com" }).getAttribute("aria-checked")).toBe("false"));
   });
 
   it("renders nothing when the registry is empty, rather than an empty heading", async () => {
