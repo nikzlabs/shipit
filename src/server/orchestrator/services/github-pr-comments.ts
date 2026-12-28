@@ -118,7 +118,7 @@ export async function submitReviewComments(
 
   const resolved = await resolveGitHubRemote(git, remoteUrl);
   const head = await git.getCurrentBranch();
-  const pr = await githubAuthManager.findPullRequest(resolved.owner, resolved.repo, head);
+  const pr = await githubAuthManager.findPullRequest(resolved.owner, resolved.repo, head, { throwOnRefusal: true });
   if (!pr) {
     throw new ServiceError(404, "No active PR for current branch");
   }

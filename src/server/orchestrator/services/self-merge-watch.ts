@@ -38,7 +38,7 @@ export async function armSelfMergeWatch(
 
   const git = deps.createGitManager(session.workspaceDir);
   // The persisted PR snapshot can still name the previous, merged PR.
-  const { pr } = await resolveSessionPr(git, deps.githubAuthManager, session.remoteUrl);
+  const { pr } = await resolveSessionPr(git, deps.githubAuthManager, session.remoteUrl, { throwOnRefusal: true });
   if (!pr) {
     throw new ServiceError(
       400,

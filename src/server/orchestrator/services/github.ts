@@ -2,7 +2,7 @@ import path from "node:path";
 import { SecretPushRefusedError, type GitManager } from "../../shared/git.js";
 import type { GitHubAuthManager } from "../github-auth.js";
 import type { WorkflowRunSummary, WorkflowJobSummary, WorkflowSummary } from "../github-auth-actions.js";
-import type { PullRequestDetail, PrConversation, PrListState, ListedPullRequest } from "../github-auth-prs.js";
+import type { PullRequestDetail, PrConversation, PrListState, ListedPullRequest, PrLookupOptions } from "../github-auth-prs.js";
 import type { ChatHistoryManager, PersistedMessage } from "../chat-history.js";
 import type { AutoMergeManagedReason, AutoMergeState, PrAutoMergeError } from "../../shared/types/github-types.js";
 import type { PrStatusPoller } from "../pr-status-poller.js";
@@ -629,10 +629,11 @@ export async function resolveSessionPr(
   git: GitManager,
   githubAuthManager: GitHubAuthManager,
   remoteUrl?: string,
+  opts?: PrLookupOptions,
 ): Promise<{ owner: string; repo: string; head: string; pr: { number: number; url: string; base: string; title: string } | null }> {
   const resolved = await requireGitHubRemote(git, githubAuthManager, remoteUrl);
   const head = await git.getCurrentBranch();
-  const pr = await githubAuthManager.findPullRequest(resolved.owner, resolved.repo, head);
+  const pr = await githubAuthManager.findPullRequest(resolved.owner, resolved.repo, head, opts);
   return { owner: resolved.owner, repo: resolved.repo, head, pr };
 }
 
@@ -1032,7 +1033,9 @@ export async function commentOnPullRequest(
     ? given.trim()
     : withAgentCommentPrefix(options.agentPrefix, given);
 
-  const resolved = await resolveSessionPr(git, githubAuthManager, options.remoteUrl);
+  const resolved = await resolveSessionPr(git, githubAuthManager, options.remoteUrl, {
+    throwOnRefusal: options.number === undefined,
+  });
   let prNumber = options.number;
   if (typeof prNumber !== "number") {
     if (!resolved.pr) throw new ServiceError(404, "No open PR for the current branch");
