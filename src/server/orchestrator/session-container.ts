@@ -20,8 +20,10 @@ import {
   getSessionByContainerIp,
   containerAddresses,
   type DiscoveryDeps,
+  type SessionInfoResolver,
 } from "./container-discovery.js";
 import { ipv4ToInt, parseCidr } from "./api-container-guard.js";
+import { dockerStatusCode } from "./docker-status-code.js";
 import { AgentAddressReleases } from "./agent-address-release.js";
 import { reapSessionEgressSidecars } from "./egress-orphan-reaper.js";
 import {
@@ -68,7 +70,7 @@ import {
 } from "./egress-firewall-install.js";
 import { localBlockActive, hostAddresses as readHostAddresses } from "./local-block.js";
 import type { EgressContainment } from "./service-manager.js";
-import { extractNetworkGateways, extractNetworkSubnets } from "./egress-firewall.js";
+import { extractNetworkGateways, extractNetworkSubnets, isIsolatedNetwork } from "./egress-firewall.js";
 import {
   containComposeServices as applyComposeServiceEgress,
   detachStoppedServices,
@@ -295,8 +297,6 @@ async function queueRun<T>(runs: Map<string, Promise<unknown>>, sessionId: strin
 }
 
 type ContainerConfigOpts = Omit<Parameters<typeof buildContainerConfig>[1], "uploadsDir" | "scratchDir">;
-
-type SessionInfoResolver = Parameters<typeof rediscoverContainers>[2];
 
 export class SessionContainerManager extends EventEmitter<SessionContainerManagerEvents> {
   private docker: Docker;
@@ -591,9 +591,8 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
       try {
         info = await this.docker.getNetwork(`shipit-session-${sessionId}`).inspect();
       } catch { /* no session network: nothing ShipIt contains */ continue; }
-      const current = info.Internal && info.Options?.["com.docker.network.bridge.inhibit_ipv4"] === "true";
       // Decided once: a failed refresh has already removed the old resolvers.
-      let stale: boolean | undefined = current ? undefined : true;
+      let stale: boolean | undefined = isIsolatedNetwork(info) ? undefined : true;
       await retry(`[${sessionId}] Compose services`, async () => {
         stale ??= await hasComposeResolverOnClientPorts(this.docker, sessionId);
         if (stale) await this.containComposeServices(sessionId, [], true);
@@ -689,8 +688,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
         try { await network.disconnect({ Container: containerId, Force: true }); } catch { /* already detached */ }
       }
       try { await network.remove(); } catch (error) {
-        const code = error && typeof error === "object" && "statusCode" in error ? Number(error.statusCode) : 0;
-        if (code !== 404) throw error;
+        if (dockerStatusCode(error) !== 404) throw error;
       }
     } finally {
       endRelease();

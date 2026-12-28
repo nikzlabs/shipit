@@ -4,15 +4,15 @@ import fs from "node:fs/promises";
 import type { Dirent } from "node:fs";
 import type { RepoStore } from "./repo-store.js";
 import { repoUrlToHash } from "./git-utils.js";
-import { REPO_MEMORY_SUBDIR } from "./session-credentials.js";
-import { perSessionCredentialsRoot } from "./session-credentials-scaffold.js";
+import { REPO_MEMORY_SUBDIR, sessionCredentialsRoot } from "./session-credentials.js";
 import { isShipItOwnSession } from "./shipit-own-sessions.js";
 import { OVERLAY_BASE_SUBDIR } from "./overlay-volume.js";
 import { readBasePointerByHash, withScopeLock } from "./overlay-base.js";
 import { liveOverlayBaseClaims, overlayBaseGenKey } from "./overlay-base-claims.js";
 import { livePluginBaseClaims } from "./plugin-dep-store.js";
 import { retiredSharedPnpmStoreRoot } from "./overlay-session.js";
-import { getMessage, sleep, defaultRunDocker } from "./disk-utils.js";
+import { sleep, defaultRunDocker } from "./disk-utils.js";
+import { getErrorMessage } from "../shared/utils.js";
 
 const DEFAULT_CACHE_DAYS = 30;
 const DEFAULT_LFS_OBJECT_DAYS = 14;
@@ -90,7 +90,7 @@ export async function runSteadyStateReclaim(
     } catch (err) {
       // Missing liveness must not be treated as proof that no plugin uses a base.
       pluginLiveFailed = true;
-      console.warn("[disk-janitor] could not resolve live plugin dependency artifacts:", getMessage(err));
+      console.warn("[disk-janitor] could not resolve live plugin dependency artifacts:", getErrorMessage(err));
     }
   }
 
@@ -106,7 +106,7 @@ export async function runSteadyStateReclaim(
         );
       }
     } catch (err) {
-      console.warn("[disk-janitor] cache sweep failed:", getMessage(err));
+      console.warn("[disk-janitor] cache sweep failed:", getErrorMessage(err));
     }
   }
 
@@ -119,14 +119,14 @@ export async function runSteadyStateReclaim(
         paceMs,
       );
     } catch (err) {
-      console.warn("[disk-janitor] overlay-base sweep failed:", getMessage(err));
+      console.warn("[disk-janitor] overlay-base sweep failed:", getErrorMessage(err));
     }
   }
 
   try {
     result.pnpmStoresRemoved = await sweepRetiredPnpmStores(deps.stateDir, cacheDays, paceMs);
   } catch (err) {
-    console.warn("[disk-janitor] pnpm-store sweep failed:", getMessage(err));
+    console.warn("[disk-janitor] pnpm-store sweep failed:", getErrorMessage(err));
   }
 
   if (deps.credentialsDir) {
@@ -135,7 +135,7 @@ export async function runSteadyStateReclaim(
         path.join(deps.credentialsDir, REPO_MEMORY_SUBDIR), liveRepos, paceMs, "repo-memory",
       );
     } catch (err) {
-      console.warn("[disk-janitor] repo-memory sweep failed:", getMessage(err));
+      console.warn("[disk-janitor] repo-memory sweep failed:", getErrorMessage(err));
     }
   }
 
@@ -145,7 +145,7 @@ export async function runSteadyStateReclaim(
     result.lfsObjectsRemoved = lfs.removed;
     result.lfsBytesFreed = lfs.bytesFreed;
   } catch (err) {
-    console.warn("[disk-janitor] cache LFS object sweep failed:", getMessage(err));
+    console.warn("[disk-janitor] cache LFS object sweep failed:", getErrorMessage(err));
   }
 
   if (deps.sessionsRoot && deps.sessionIds) {
@@ -154,7 +154,7 @@ export async function runSteadyStateReclaim(
         deps.sessionsRoot, deps.sessionIds(), paceMs,
       );
     } catch (err) {
-      console.warn("[disk-janitor] orphan session-dir sweep failed:", getMessage(err));
+      console.warn("[disk-janitor] orphan session-dir sweep failed:", getErrorMessage(err));
     }
   }
 
@@ -164,7 +164,7 @@ export async function runSteadyStateReclaim(
         deps.credentialsDir, deps.isSessionEvicted, paceMs,
       );
     } catch (err) {
-      console.warn("[disk-janitor] evicted agent-cache sweep failed:", getMessage(err));
+      console.warn("[disk-janitor] evicted agent-cache sweep failed:", getErrorMessage(err));
     }
   }
 
@@ -212,7 +212,7 @@ async function sweepOrphanSessionDirs(
       removed += 1;
       console.log(`[disk-janitor] removed orphan session dir ${full}`);
     } catch (err) {
-      console.warn(`[disk-janitor] failed to remove ${full}:`, getMessage(err));
+      console.warn(`[disk-janitor] failed to remove ${full}:`, getErrorMessage(err));
     }
   }
   return removed;
@@ -223,7 +223,7 @@ async function sweepEvictedAgentCaches(
   isSessionEvicted: (sessionId: string) => boolean,
   paceMs: number,
 ): Promise<number> {
-  const root = perSessionCredentialsRoot(credentialsDir);
+  const root = sessionCredentialsRoot(credentialsDir);
   let entries: string[];
   try {
     entries = await fs.readdir(root);
@@ -249,7 +249,7 @@ async function sweepEvictedAgentCaches(
         await fs.rm(full, { recursive: true, force: true });
         removed += 1;
       } catch (err) {
-        console.warn(`[disk-janitor] failed to remove ${full}:`, getMessage(err));
+        console.warn(`[disk-janitor] failed to remove ${full}:`, getErrorMessage(err));
       }
     }
   }
@@ -382,7 +382,7 @@ async function sweepUnusedRepoDirs(
       removed += 1;
       console.log(`[disk-janitor] removed orphan ${label} ${full}`);
     } catch (err) {
-      console.warn(`[disk-janitor] failed to remove ${full}:`, getMessage(err));
+      console.warn(`[disk-janitor] failed to remove ${full}:`, getErrorMessage(err));
     }
   }
   return removed;
@@ -458,7 +458,7 @@ async function sweepOrphanedOverlayBases(
           gone += 1;
           console.log(`[disk-janitor] removed ${candidate.label} ${candidate.path}`);
         } catch (err) {
-          console.warn(`[disk-janitor] failed to remove ${candidate.path}:`, getMessage(err));
+          console.warn(`[disk-janitor] failed to remove ${candidate.path}:`, getErrorMessage(err));
         }
       }
       return gone;
@@ -552,7 +552,7 @@ async function inspectTolerantOfVanished(
     console.warn(
       `[disk-janitor] batched docker ${kind} inspect failed (overlay live-mount check),` +
       " re-reading individually:",
-      getMessage(err),
+      getErrorMessage(err),
     );
   }
   const lines: string[] = [];
@@ -561,7 +561,7 @@ async function inspectTolerantOfVanished(
     try {
       lines.push(await runDocker([...baseArgs, name]));
     } catch (err) {
-      const message = getMessage(err);
+      const message = getErrorMessage(err);
       if (DOCKER_VANISHED_RE.test(message)) continue;
       console.warn(`[disk-janitor] docker ${kind} inspect failed for ${name}:`, message);
       complete = false;
@@ -580,7 +580,7 @@ async function liveMountedOverlayBaseGenerations(
   try {
     psOut = await runDocker(["ps", "-q"]);
   } catch (err) {
-    console.warn("[disk-janitor] docker ps failed (overlay live-mount check):", getMessage(err));
+    console.warn("[disk-janitor] docker ps failed (overlay live-mount check):", getErrorMessage(err));
     return { keys, complete: false };
   }
   const ids = psOut.split("\n").map((s) => s.trim()).filter(Boolean);
@@ -650,7 +650,7 @@ async function sweepRetiredPnpmStores(
       removed += 1;
       console.log(`[disk-janitor] removed retired shared pnpm store ${full}`);
     } catch (err) {
-      console.warn(`[disk-janitor] failed to remove ${full}:`, getMessage(err));
+      console.warn(`[disk-janitor] failed to remove ${full}:`, getErrorMessage(err));
     }
   }
   return removed;

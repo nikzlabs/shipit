@@ -1,4 +1,5 @@
 import type { DatabaseManager } from "../shared/database.js";
+import { DecisionRecordTable } from "./decision-record-table.js";
 import type { IssueRule, IssueRuleAccount, IssueRuleTracker, ScheduleProposalPhase } from "../shared/types.js";
 
 /** What Confirm saves: the whole rule, with every name already resolved. */
@@ -44,11 +45,9 @@ function fromRow(row: Row): IssueRuleProposalRecord {
   };
 }
 
-export class IssueRuleProposalStore {
-  private readonly db;
-
+export class IssueRuleProposalStore extends DecisionRecordTable<ScheduleProposalPhase, Row, IssueRuleProposalRecord> {
   constructor(dbm: Pick<DatabaseManager, "db">) {
-    this.db = dbm.db;
+    super(dbm, "issue_rule_proposals", fromRow, ["pending"]);
   }
 
   create(record: IssueRuleProposalRecord): void {
@@ -59,47 +58,5 @@ export class IssueRuleProposalStore {
       record.cardId, record.sessionId, record.repoUrl, record.ruleId ?? null, record.baseUpdatedAt ?? null,
       JSON.stringify(record.proposal), record.phase, record.createdAt,
     );
-  }
-
-  get(cardId: string): IssueRuleProposalRecord | null {
-    const row = this.db.prepare("SELECT * FROM issue_rule_proposals WHERE card_id = ?").get(cardId) as Row | undefined;
-    return row ? fromRow(row) : null;
-  }
-
-  transaction<T>(fn: () => T): T {
-    return this.db.transaction(fn)();
-  }
-
-  setPhase(sessionId: string, cardId: string, phase: ScheduleProposalPhase, resolvedAt?: string): boolean {
-    return this.db.prepare(
-      "UPDATE issue_rule_proposals SET phase = ?, resolved_at = COALESCE(?, resolved_at) WHERE card_id = ? AND session_id = ?",
-    ).run(phase, resolvedAt ?? null, cardId, sessionId).changes > 0;
-  }
-
-  claimPhase(
-    sessionId: string,
-    cardId: string,
-    from: ScheduleProposalPhase,
-    to: ScheduleProposalPhase,
-    resolvedAt?: string,
-  ): boolean {
-    return this.db.prepare(
-      "UPDATE issue_rule_proposals SET phase = ?, resolved_at = COALESCE(?, resolved_at) "
-        + "WHERE card_id = ? AND session_id = ? AND phase = ?",
-    ).run(to, resolvedAt ?? null, cardId, sessionId, from).changes > 0;
-  }
-
-  listUnnotifiedResolved(sessionId: string): IssueRuleProposalRecord[] {
-    return (this.db.prepare(
-      `SELECT * FROM issue_rule_proposals WHERE session_id = ? AND agent_notified = 0 AND phase != 'pending'
-       ORDER BY created_at, rowid`,
-    ).all(sessionId) as Row[]).map(fromRow);
-  }
-
-  markAgentNotified(sessionId: string, cardIds: readonly string[]): void {
-    const stmt = this.db.prepare("UPDATE issue_rule_proposals SET agent_notified = 1 WHERE card_id = ? AND session_id = ?");
-    this.db.transaction(() => {
-      for (const cardId of cardIds) stmt.run(cardId, sessionId);
-    })();
   }
 }

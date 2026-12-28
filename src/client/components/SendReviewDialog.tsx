@@ -11,9 +11,8 @@ import {
 } from "./ui/dialog.js";
 import { Button } from "./ui/button.js";
 import { ICON_SIZE } from "../design-tokens.js";
+import { MAX_REVIEW_NOTE_LENGTH } from "../../server/shared/types.js";
 import type { FileReviewControls } from "../hooks/use-file-review-controls.js";
-
-export const MAX_NOTE_LENGTH = 4000;
 
 export function SendReviewDialog({
   open,
@@ -74,7 +73,7 @@ export function SendReviewDialog({
                 }
               }}
               rows={4}
-              maxLength={MAX_NOTE_LENGTH}
+              maxLength={MAX_REVIEW_NOTE_LENGTH}
               autoFocus
               placeholder="Anything the comments don't say — priorities, constraints, why you're asking, what to leave alone…"
               className="w-full resize-y rounded-lg border border-(--color-border-secondary) bg-(--color-bg-primary) px-3 py-2 text-sm text-(--color-text-primary) placeholder:text-(--color-text-tertiary) focus:outline-none focus:border-(--color-border-focus)"

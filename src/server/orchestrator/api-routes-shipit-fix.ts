@@ -1,5 +1,5 @@
 import type { ApiDeps } from "./api-routes.js";
-import type { WsSessionSpawned } from "../shared/types.js";
+import type { ShipitFixMeta } from "../shared/types.js";
 import { ensureBareCache } from "./repo-git.js";
 import { parseGitHubRemote } from "./git-utils.js";
 import {
@@ -9,8 +9,6 @@ import {
   grantRepoTrust,
   buildShipitFixPrompt,
 } from "./services/index.js";
-
-export type ShipitFixMeta = NonNullable<WsSessionSpawned["shipitFix"]>;
 
 export interface ShipitFixSpawnBody {
   prompt?: string;

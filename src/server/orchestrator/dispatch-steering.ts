@@ -5,7 +5,7 @@ import type {
   QueuedMessage,
   SystemTurnDeps,
 } from "./session-runner.js";
-import type { FileAttachment, FileContextRef, ImageAttachment, UploadRef } from "../shared/types.js";
+import type { AgentProcess, FileAttachment, FileContextRef, ImageAttachment, PermissionMode, UploadRef } from "../shared/types.js";
 import { formatAgentInterfacePrompt } from "../shared/agent-interface-sdk/protocol.js";
 import { formatSessionMessagePrompt } from "./session-message-origin.js";
 import { currentTurnAttempt, setSteerRefused, steerRefused, turnTakesMessages } from "./turn-stop-request.js";
@@ -107,6 +107,21 @@ export function isSteerableDispatch(opts: AgentDispatchOptions): boolean {
   return !opts.onTurnComplete && attachments === 0 && (wrapped || !mayBeHarnessCommand(opts.text));
 }
 
+/**
+ * A resident CLI retains its spawn-time permission mode until explicitly updated. An undefined
+ * mode also matters: it restores the CLI's default.
+ */
+export function syncPermissionMode(
+  runner: Pick<SessionRunnerInterface, "appliedPermissionMode">,
+  agent: Pick<AgentProcess, "setPermissionMode">,
+  mode: PermissionMode | undefined,
+): void {
+  if (runner.appliedPermissionMode !== mode && agent.setPermissionMode) {
+    agent.setPermissionMode(mode);
+    runner.appliedPermissionMode = mode;
+  }
+}
+
 /** Returns false when the caller must enqueue the message. */
 export function trySteerDispatch(
   runner: SessionRunnerInterface,
@@ -131,11 +146,7 @@ export function trySteerDispatch(
   const agent = runner.getAgent();
   if (!agent) return false;
 
-  // A resident CLI retains its spawn-time permission mode until explicitly updated.
-  if (runner.appliedPermissionMode !== opts.permissionMode && agent.setPermissionMode) {
-    agent.setPermissionMode(opts.permissionMode);
-    runner.appliedPermissionMode = opts.permissionMode;
-  }
+  syncPermissionMode(runner, agent, opts.permissionMode);
 
   const surfacedText = opts.agentInterface
     ? formatAgentInterfacePrompt(opts.text, opts.agentInterface)
@@ -249,10 +260,7 @@ export async function deliverWaitingMessages(
 
       runner.messageQueue.splice(index, 1);
       try {
-        if (runner.appliedPermissionMode !== entry.permissionMode && agent.setPermissionMode) {
-          agent.setPermissionMode(entry.permissionMode);
-          runner.appliedPermissionMode = entry.permissionMode;
-        }
+        syncPermissionMode(runner, agent, entry.permissionMode);
         agent.sendUserMessage(prepared.prompt);
       } catch (err) {
         // Not written: the entry is still the user's next message.

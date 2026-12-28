@@ -5,7 +5,8 @@ import { ArrowClockwiseIcon, WarningIcon } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../design-tokens.js";
 import { Button } from "./ui/button.js";
 import { formatRelativeDate } from "../utils/dates.js";
-import { ShipitSourceStatusCard, type SourceStatus } from "./ShipitSourceStatusCard.js";
+import { ShipitSourceStatusCard } from "./ShipitSourceStatusCard.js";
+import type { ShipitSourceStatus } from "../../server/orchestrator/services/shipit-source.js";
 import { useSessionStore } from "../stores/session-store.js";
 import type { HostOverview, HostContainerInfo } from "../../server/shared/types.js";
 
@@ -57,7 +58,7 @@ export function HostPanel({ isActiveTab }: HostPanelProps) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const sessionId = useSessionStore((s) => s.sessionId);
-  const [source, setSource] = useState<SourceStatus | null>(null);
+  const [source, setSource] = useState<ShipitSourceStatus | null>(null);
   const [sourceError, setSourceError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -80,7 +81,7 @@ export function HostPanel({ isActiveTab }: HostPanelProps) {
     try {
       const res = await fetch(`/api/sessions/${sessionId}/source/status`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = (await res.json()) as SourceStatus;
+      const json = (await res.json()) as ShipitSourceStatus;
       setSource(json);
       setSourceError(null);
     } catch (err) {

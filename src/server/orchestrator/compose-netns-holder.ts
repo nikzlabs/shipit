@@ -5,6 +5,7 @@ import { dockerStatusCode } from "./docker-status-code.js";
 import { NO_HOST_ADDRESS_OPTION } from "./egress-firewall.js";
 import { EGRESS_RESOLVER_LABEL } from "./egress-dns-install.js";
 import { netnsParentId, reapParentlessEgressSidecars } from "./egress-orphan-reaper.js";
+import { isRecord } from "../shared/utils.js";
 
 /**
  * A container ShipIt owns that holds one service's network namespace (docs/263-compose-service-egress).
@@ -38,17 +39,13 @@ export interface ServiceNamespaceLease {
 
 type Definition = Record<string, unknown>;
 
-function isMapping(value: unknown): value is Definition {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
 function strings(value: unknown): string[] {
   if (typeof value === "string") return [value];
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
 }
 
 function pairs(value: unknown): [string, string][] {
-  if (isMapping(value)) return Object.entries(value).map(([key, entry]) => [key, String(entry)]);
+  if (isRecord(value)) return Object.entries(value).map(([key, entry]) => [key, String(entry)]);
   return strings(value).map((entry) => {
     const at = entry.search(/[=:]/);
     return at < 0 ? [entry, ""] : [entry.slice(0, at), entry.slice(at + 1)];
@@ -56,7 +53,7 @@ function pairs(value: unknown): [string, string][] {
 }
 
 function runsOneContainer(svc: Definition): boolean {
-  const replicas = isMapping(svc.deploy) ? svc.deploy.replicas : undefined;
+  const replicas = isRecord(svc.deploy) ? svc.deploy.replicas : undefined;
   return [svc.scale, replicas].every((count) => count === undefined || count === null || Number(count) === 1);
 }
 
@@ -79,7 +76,7 @@ export function takeServiceNamespaces(
   linking: Iterable<unknown> = [],
 ): ServiceNamespaceSpec[] {
   const specs = new Map<string, ServiceNamespaceSpec>();
-  const links = [...linking, ...definitions.values()].filter(isMapping).flatMap(linkTargets);
+  const links = [...linking, ...definitions.values()].filter(isRecord).flatMap(linkTargets);
   for (const [service, svc] of definitions) {
     if (svc.network_mode !== undefined && svc.network_mode !== null) continue;
     if (!runsOneContainer(svc)) continue;
@@ -116,7 +113,7 @@ export function startClosure(names: Iterable<string>, definitions: ReadonlyMap<s
     if (reached.has(name)) continue;
     reached.add(name);
     const depends = definitions.get(name)?.depends_on;
-    queue.push(...(isMapping(depends) ? Object.keys(depends) : strings(depends)));
+    queue.push(...(isRecord(depends) ? Object.keys(depends) : strings(depends)));
   }
   return reached;
 }

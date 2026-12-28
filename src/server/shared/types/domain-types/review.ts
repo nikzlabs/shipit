@@ -33,6 +33,8 @@ export interface AiReviewCard {
   createdAt: string;
 }
 
+export const MAX_REVIEW_NOTE_LENGTH = 4000;
+
 export interface FileReview {
   id: string;
   sessionId: string;

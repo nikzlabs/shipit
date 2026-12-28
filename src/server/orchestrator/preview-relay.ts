@@ -11,9 +11,9 @@ import type { WebrtcRelayForPage } from "../shared/preview-webrtc/bootstrap.js";
 import { getErrorMessage } from "../shared/utils.js";
 import { registerUntrustedContainerNetwork, unregisterUntrustedContainerNetwork } from "./api-container-guard.js";
 import { COMPOSE_NETNS_HOLDER_LABEL } from "./compose-netns-holder.js";
-import { statusCodeOf } from "./compose-service-egress.js";
-import { COMPOSE_PROJECT_LABEL, PARENT_SESSION_LABEL, composeProjectName } from "./compose-stack-reaper.js";
-import { isValidIp } from "./egress-firewall.js";
+import { COMPOSE_ONEOFF_LABEL, COMPOSE_PROJECT_LABEL, PARENT_SESSION_LABEL, composeProjectName } from "./compose-stack-reaper.js";
+import { dockerStatusCode } from "./docker-status-code.js";
+import { isIsolatedNetwork, isValidIp } from "./egress-firewall.js";
 import { netnsParentId } from "./egress-orphan-reaper.js";
 import { localBlockActive } from "./local-block.js";
 import { attachStdio } from "./plugin-cli-run.js";
@@ -46,7 +46,6 @@ const DOCKER_TIMEOUT_MS = 30_000;
 const STABLE_MS = 5 * 60_000;
 
 const SERVICE_NAME_LABEL = "shipit-service-name";
-const ONE_OFF_LABEL = "com.docker.compose.oneoff";
 
 interface PreviewRelaySession {
   /** The services the project marks with `x-shipit-webrtc: true`. */
@@ -398,12 +397,10 @@ export class PreviewRelay {
     try {
       info = await this.inspectNetwork(networkName);
     } catch (err) {
-      if (statusCodeOf(err) === 404) return undefined;
+      if (dockerStatusCode(err) === 404) return undefined;
       throw err;
     }
-    const closed = info.Internal && !info.EnableIPv6
-      && info.Options?.["com.docker.network.bridge.inhibit_ipv4"] === "true";
-    if (!closed) {
+    if (!isIsolatedNetwork(info) || info.EnableIPv6) {
       this.note([sessionId], "Live video does not work: this session's network has a way out, so the relay does not join it.");
       return undefined;
     }
@@ -425,7 +422,7 @@ export class PreviewRelay {
     };
     const servers = containers
       // `docker compose run` gives a helper container its service's labels.
-      .filter((c) => services.has(c.Labels?.[SERVICE_NAME_LABEL] ?? "") && c.Labels?.[ONE_OFF_LABEL] !== "True")
+      .filter((c) => services.has(c.Labels?.[SERVICE_NAME_LABEL] ?? "") && c.Labels?.[COMPOSE_ONEOFF_LABEL] !== "True")
       .map((c) => addressOf(networkOwner(c)))
       .filter((a): a is string => a !== undefined)
       .sort();
@@ -533,7 +530,7 @@ export class PreviewRelay {
     try {
       return relay.id in ((await this.inspectNetwork(session.networkId)).Containers ?? {});
     } catch (err) {
-      if (statusCodeOf(err) === 404) return false;
+      if (dockerStatusCode(err) === 404) return false;
       throw err;
     }
   }
@@ -746,7 +743,7 @@ export async function removePreviewRelay(docker: Docker, stackName: string | und
     try {
       await within(removal, DOCKER_TIMEOUT_MS, "removing the relay");
     } catch (err) {
-      if (statusCodeOf(err) !== 404) throw err;
+      if (dockerStatusCode(err) !== 404) throw err;
     }
   };
   const containers = await within(docker.listContainers({ all: true, filters }), DOCKER_TIMEOUT_MS, "looking for a relay");

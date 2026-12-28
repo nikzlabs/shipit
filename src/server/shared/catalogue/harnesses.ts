@@ -8,7 +8,18 @@ import {
   OPENCODE_TOOL_NAMES,
   OPENCODE2_TOOL_NAMES,
 } from "../agent-tool-names.js";
+import type { AgentId } from "../types/agent-types.js";
 import type { HarnessDef } from "./types.js";
+
+/** What messages and cards call a harness; Claude's own `name` is longer. */
+export const HARNESS_SHORT_NAMES: Record<AgentId, string> = {
+  claude: "Claude",
+  codex: "Codex",
+  opencode: "OpenCode",
+  opencode2: "OpenCode 2",
+  grok: "Grok Build",
+  antigravity: "Antigravity",
+};
 
 export const HARNESSES = [
   {

@@ -17,9 +17,9 @@ import { SESSION_SCRATCH_SUBDIR, SESSION_WORKSPACE_SUBDIR } from "./session-stat
 import {
   REGENERABLE_SESSION_SUBDIRS,
   reclaimRegenerableSessionDirs,
-  getMessage,
   sleep,
 } from "./disk-utils.js";
+import { getErrorMessage } from "../shared/utils.js";
 import { persistNoticeUnattached } from "./chat-card-persistence.js";
 
 const SESSION_UPLOADS_SUBDIR = "uploads";
@@ -140,7 +140,7 @@ async function removeEntries(dir: string, names: string[]): Promise<string | nul
     try {
       await fs.rm(path.join(dir, name), { recursive: true, force: true });
     } catch (err) {
-      return getMessage(err);
+      return getErrorMessage(err);
     }
   }
   return null;
@@ -289,12 +289,12 @@ async function deleteDueSession(
     try {
       persistNoticeUnattached(deps.chatHistory, id, formatDataRetentionNotice(facts));
     } catch (err) {
-      console.warn(`[data-retention] transcript notice failed for ${id}:`, getMessage(err));
+      console.warn(`[data-retention] transcript notice failed for ${id}:`, getErrorMessage(err));
     }
     try {
       deps.sessionManager.appendPendingAgentNotice(id, formatDataRetentionAgentNotice(facts));
     } catch (err) {
-      console.warn(`[data-retention] agent notice failed for ${id}:`, getMessage(err));
+      console.warn(`[data-retention] agent notice failed for ${id}:`, getErrorMessage(err));
     }
   }
 
@@ -339,7 +339,7 @@ export async function sweepRetainedSessionData(
       await sleep(paceMs);
       await deleteDueSession(listed.id, deps, now, result);
     } catch (err) {
-      console.warn(`[data-retention] sweep failed for ${listed.id}:`, getMessage(err));
+      console.warn(`[data-retention] sweep failed for ${listed.id}:`, getErrorMessage(err));
     }
   }
 

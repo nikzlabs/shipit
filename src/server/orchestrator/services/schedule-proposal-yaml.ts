@@ -1,5 +1,6 @@
 import { parse as parseYaml } from "yaml";
 import type { ScheduleTiming, SessionCapabilities } from "../../shared/types.js";
+import { isRecord } from "../../shared/utils.js";
 import { getErrorMessage } from "../validation.js";
 import { refuse } from "./types.js";
 
@@ -41,10 +42,6 @@ const WHEN_HELP =
 const TARGET_HELP =
   "target must be { repo: <repository URL> }, sandbox, or { sandbox: { git, docker, network, "
   + "dangerousGitHubOps } } with true or false for each grant it names.";
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function weekdayOf(word: string): number | null {
   const index = WEEKDAYS.findIndex((day) => day === word || day.slice(0, 3) === word);

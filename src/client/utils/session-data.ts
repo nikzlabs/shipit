@@ -22,7 +22,7 @@ import { usePermissionStore, type PermissionCardState } from "../stores/permissi
 import { useIssueWriteStore } from "../stores/issue-write-store.js";
 import { usePresentStore } from "../stores/present-store.js";
 import { backgroundTaskLabel } from "../hooks/message-handlers/background-tasks.js";
-import type { IssueWriteCard } from "../../server/shared/types.js";
+import type { IssueWriteCard, RewindAtGapAction } from "../../server/shared/types.js";
 
 interface PreviewStatusResponse {
   known: boolean;
@@ -61,7 +61,7 @@ interface HistoryResponse {
   cumulativeOutputTokens?: number;
   rewindSnapshot?: {
     sessionId: string;
-    action: "chat" | "code" | "both" | "fork";
+    action: RewindAtGapAction;
     expiresAt: number;
   } | null;
 

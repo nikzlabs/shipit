@@ -1,6 +1,6 @@
 import type Docker from "dockerode";
 import { registerUntrustedContainerNetwork } from "./api-container-guard.js";
-import { statusCodeOf } from "./compose-service-egress.js";
+import { dockerStatusCode } from "./docker-status-code.js";
 
 // Register every subnet before containers join: unknown source IPs are trusted by the API guard.
 export async function ensureUntrustedPluginNetwork(
@@ -15,7 +15,7 @@ export async function ensureUntrustedPluginNetwork(
       // The guard cannot match IPv6 CIDRs.
       await docker.createNetwork({ Name: name, Driver: "bridge", EnableIPv6: false });
     } catch (err) {
-      if (statusCodeOf(err) !== 409) throw err;
+      if (dockerStatusCode(err) !== 409) throw err;
     }
     info = await docker.getNetwork(name).inspect();
   }

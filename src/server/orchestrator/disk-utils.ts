@@ -47,7 +47,14 @@ export function resolveDiskWatermarks(inputs: {
   };
 }
 
-export { getErrorMessage as getMessage };
+export async function pathExists(p: string): Promise<boolean> {
+  try {
+    await fs.access(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 // Delete only these children; uploads and other durable siblings must survive.
 export const REGENERABLE_SESSION_SUBDIRS = [

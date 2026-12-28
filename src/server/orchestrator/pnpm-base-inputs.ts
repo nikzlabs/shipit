@@ -9,8 +9,8 @@ import {
   MIN_VERIFIED_BASE_PNPM_MAJOR,
   type DeclaredPnpm,
 } from "../shared/pnpm-repo.js";
-import { getErrorMessage } from "../shared/utils.js";
-import { isRecord, parsePnpmLock, PnpmLockParseError, type ParsedPnpmLock } from "./pnpm-lockfile.js";
+import { getErrorMessage, isRecord } from "../shared/utils.js";
+import { parsePnpmLock, PnpmLockParseError, type ParsedPnpmLock } from "./pnpm-lockfile.js";
 
 /**
  * The immutable input snapshot the verified pnpm base is built from, and the single

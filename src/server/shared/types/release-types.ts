@@ -17,8 +17,6 @@ export type ReleasePhase =
   | "failed"
   | "cancelled";
 
-export type ReleaseChecksSummary = ChecksSummary;
-
 export interface PublishedReleaseInfo {
   name: string;
   body: string;
@@ -43,7 +41,7 @@ export interface ReleaseStatusSummary {
   notesDraftPath?: string;
   commitSha?: string;
   alreadyReleased?: boolean;
-  checks?: ReleaseChecksSummary;
+  checks?: ChecksSummary;
   release?: PublishedReleaseInfo;
   errorMessage?: string;
   prNumber?: number;

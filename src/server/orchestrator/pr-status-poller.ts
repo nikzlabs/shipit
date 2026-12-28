@@ -813,7 +813,7 @@ export class PrStatusPoller {
             if (until !== undefined) summary.checks.graceUntil = until;
           }
         } else {
-          this.graceTracker.clearForSession(session.id);
+          this.graceTracker.untrack(session.id);
         }
 
         // Match the local diff dialog while GitHub's diff indexing catches up.

@@ -16,6 +16,7 @@ import type {
   PluginInfo,
   SkillRef,
 } from "../../shared/types.js";
+import { pathExists } from "../disk-utils.js";
 import type { MarketplaceStore } from "../marketplace-store.js";
 import { ServiceError } from "./types.js";
 
@@ -250,15 +251,6 @@ function sourceToGitUrl(source: MarketplaceSource): string {
 function sourceToRef(source: MarketplaceSource): string | undefined {
   if (source.kind === "github" || source.kind === "git") return source.ref;
   return undefined;
-}
-
-async function pathExists(p: string): Promise<boolean> {
-  try {
-    await fs.access(p);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export function listMarketplaces(

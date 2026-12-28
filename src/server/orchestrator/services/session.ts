@@ -15,6 +15,7 @@ import type { RepoStore } from "../repo-store.js";
 import type { GitHubAuthManager } from "../github-auth.js";
 import { generateBranchPrefix, syncLocalDefaultBranchToOrigin } from "../git-utils.js";
 import { chownToSessionWorker, handWorkspaceBackToWorker } from "../session-worker-uid.js";
+import { withTimeout } from "../promise-timeout.js";
 import { sessionStateDirForWorkspace } from "../session-state-dir.js";
 import { materializeLfsWithWarning } from "../git-lfs.js";
 import { reclaimRegenerableSessionDirs, reclaimBlockedSessionCaches } from "../disk-utils.js";
@@ -111,7 +112,7 @@ async function checkoutIsReplaceable(
     return false;
   }
   try {
-    const durability = await withTimeout(
+    const durability = await bounded(
       ensureCheckoutDurable(createGitManager(dir), "Auto-commit before restoring the session", session.branch),
       DURABILITY_TIMEOUT_MS,
     );
@@ -570,18 +571,8 @@ async function checkoutState(
  */
 const DURABILITY_TIMEOUT_MS = 20_000;
 
-// Bounds the wait without cancelling the work.
-// The loser is left with a handler so a later rejection is not unhandled.
-function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expiry = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(`timed out after ${ms}ms`)), ms);
-    timer.unref?.();
-  });
-  work.catch(() => undefined);
-  return Promise.race([work, expiry]).finally(() => {
-    if (timer) clearTimeout(timer);
-  });
+function bounded<T>(work: Promise<T>, ms: number): Promise<T> {
+  return withTimeout(work, ms, `timed out after ${ms}ms`);
 }
 
 function retained(session: SessionInfo, message: string): CheckoutRetained {
@@ -628,7 +619,7 @@ async function retainOrReclaimCheckout(
 
   let durability: CheckoutDurability;
   try {
-    durability = await withTimeout(
+    durability = await bounded(
       ensureCheckoutDurable(createGitManager(dir), "Auto-commit before archiving", session.branch),
       DURABILITY_TIMEOUT_MS,
     );
@@ -758,7 +749,7 @@ async function tearDownAndArchive(
   // Without a runner, no dispose hook stops the services or removes the named volumes.
   if (!runnerWasAlive) {
     try {
-      if (stopRetainedStack) await withTimeout(stopRetainedStack(sessionId), RETAINED_STACK_TIMEOUT_MS);
+      if (stopRetainedStack) await bounded(stopRetainedStack(sessionId), RETAINED_STACK_TIMEOUT_MS);
     } catch (err) {
       console.warn(`[server] archive: failed to stop the services of ${sessionId}:`, String(err));
     }
@@ -891,7 +882,7 @@ export async function discardWarmSession(deps: DiscardWarmSessionDeps, sessionId
     // The stop begins first: destroying the container also removes the services, without their
     // stop hooks. With a runner too: it then waits for the stop that the dispose hook began.
     const servicesStopped = deps.stopRetainedStack
-      ? withTimeout(deps.stopRetainedStack(sessionId), RETAINED_STACK_TIMEOUT_MS)
+      ? bounded(deps.stopRetainedStack(sessionId), RETAINED_STACK_TIMEOUT_MS)
       : Promise.resolve();
     // Without a container too: this cancels a standby that is still being created.
     const destroyed = deps.containerManager?.destroy(sessionId);
