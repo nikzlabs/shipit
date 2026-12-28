@@ -62,7 +62,7 @@ export class OAuthBridge {
     try {
       if ("method" in message && message.method === "initialize") {
         this.initialize = message;
-        this.upstream = await this.open((m) => this.toAgent(m));
+        this.upstream = await this.open("id" in message ? message.id : undefined, (m) => this.toAgent(m));
       }
       if ("method" in message && message.method === "notifications/initialized") this.initialized = message;
       const used = this.upstream;
@@ -90,11 +90,13 @@ export class OAuthBridge {
     void this.opts.agent.send(message).catch(() => undefined);
   }
 
-  private async open(deliver: (message: JSONRPCMessage) => void): Promise<StreamableHTTPClientTransport> {
+  private async open(
+    initializeId: string | number | undefined,
+    deliver: (message: JSONRPCMessage) => void,
+  ): Promise<StreamableHTTPClientTransport> {
     const transport = new StreamableHTTPClientTransport(new URL(this.opts.url), {
       fetch: (url, init) => this.fetchWithToken(url, init),
     });
-    const initializeId = this.initialize && "id" in this.initialize ? this.initialize.id : undefined;
     transport.onmessage = (message) => {
       if ("result" in message && message.id === initializeId) {
         const version = (message.result as { protocolVersion?: unknown }).protocolVersion;
@@ -117,16 +119,9 @@ export class OAuthBridge {
       const id = `shipit-reopen-${++this.reopenId}`;
       let answered: (message: JSONRPCMessage) => void = () => undefined;
       const answer = new Promise<JSONRPCMessage>((resolve) => { answered = resolve; });
-      const transport = await this.open((message) => {
-        if ("id" in message && message.id === id && !("method" in message)) {
-          if ("result" in message) {
-            const version = (message.result as { protocolVersion?: unknown }).protocolVersion;
-            if (typeof version === "string") transport.setProtocolVersion(version);
-          }
-          answered(message);
-        } else {
-          this.toAgent(message);
-        }
+      const transport = await this.open(id, (message) => {
+        if ("id" in message && message.id === id && !("method" in message)) answered(message);
+        else this.toAgent(message);
       });
       const handshake = async (): Promise<void> => {
         await transport.send({ ...initialize, id });

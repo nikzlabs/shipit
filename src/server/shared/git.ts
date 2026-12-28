@@ -364,6 +364,10 @@ export class GitManager {
   }
 
   async autoCommit(summary: string): Promise<AutoCommitResult> {
+    const nothing: AutoCommitResult = {
+      commitHash: null, conflictedFiles: [], rebaseInProgress: false,
+      secretFindings: [], unreadable: null, hookFailure: null,
+    };
     ensureWorkspaceGitExcluded(this.workspaceDir);
     this.resetStderr();
     const status = await this.git.status();
@@ -388,18 +392,10 @@ export class GitManager {
         rebaseInProgress ? "rebase in progress;" : "",
         conflictedFiles.length > 0 ? `unmerged paths: ${conflictedFiles.join(", ")}` : "",
       );
-      return {
-        commitHash: null, conflictedFiles, rebaseInProgress,
-        secretFindings: [], unreadable: omitted, hookFailure: null,
-      };
+      return { ...nothing, conflictedFiles, rebaseInProgress, unreadable: omitted };
     }
 
-    if (status.isClean()) {
-      return {
-        commitHash: null, conflictedFiles: [], rebaseInProgress: false,
-        secretFindings: [], unreadable: omitted, hookFailure: null,
-      };
-    }
+    if (status.isClean()) return { ...nothing, unreadable: omitted };
 
     try {
       await this.git.add("-A");
@@ -412,14 +408,7 @@ export class GitManager {
         `[git] autoCommit staged NOTHING — cannot read ${blocked.detail}. `
         + "The whole turn is uncommitted and still in the working tree.",
       );
-      return {
-        commitHash: null,
-        conflictedFiles: [],
-        rebaseInProgress: false,
-        secretFindings: [],
-        unreadable: blocked,
-        hookFailure: null,
-      };
+      return { ...nothing, unreadable: blocked };
     }
 
     // Staging can expose a path that status did not see.
@@ -434,15 +423,8 @@ export class GitManager {
         secretFindings.map((f) => `${f.rule} in ${f.file}`).join(", "),
       );
       // Unstage while preserving the work for correction.
-      try {
-        await this.git.reset(["--mixed"]);
-      } catch {
-        // An unborn HEAD has nothing to reset to.
-      }
-      return {
-        commitHash: null, conflictedFiles: [], rebaseInProgress: false,
-        secretFindings, unreadable, hookFailure: null,
-      };
+      await this.unstageAll();
+      return { ...nothing, secretFindings, unreadable };
     }
 
     const message = redactSecretsInText(summary || "Claude turn");
@@ -458,21 +440,21 @@ export class GitManager {
       const recovered = await this.recoverFromFailedHook(message, hooked);
       if (recovered.kind === "secrets") {
         return {
-          commitHash: null, conflictedFiles: [], rebaseInProgress: false,
-          secretFindings: recovered.findings, unreadable, hookFailure: { ...hookFailure, commit: "none" },
+          ...nothing, secretFindings: recovered.findings, unreadable, hookFailure: { ...hookFailure, commit: "none" },
         };
       }
       hash = recovered.hash;
     }
     console.log("[git] Committed:", hash, message, "on branch:", status.current ?? "(detached)");
-    return {
-      commitHash: hash,
-      conflictedFiles: [],
-      rebaseInProgress: false,
-      secretFindings: [],
-      unreadable,
-      hookFailure,
-    };
+    return { ...nothing, commitHash: hash, unreadable, hookFailure };
+  }
+
+  private async unstageAll(): Promise<void> {
+    try {
+      await this.git.reset(["--mixed"]);
+    } catch {
+      // An unborn HEAD has nothing to reset to.
+    }
   }
 
   /**
@@ -510,11 +492,7 @@ export class GitManager {
         "[git] autoCommit refused — likely secret(s) written by a failing project hook:",
         findings.map((f) => `${f.rule} in ${f.file}`).join(", "),
       );
-      try {
-        await this.git.reset(["--mixed"]);
-      } catch {
-        // An unborn HEAD has nothing to reset to.
-      }
+      await this.unstageAll();
       return { kind: "secrets", findings };
     }
     if (empty) {
@@ -902,12 +880,7 @@ export class GitManager {
     baseBranch: string,
   ): Promise<"progressed" | "base-not-contained" | "no-new-work" | "base-unknown"> {
     const baseRef = `origin/${baseBranch}`;
-    let baseTip: string;
-    try {
-      baseTip = (await this.git.revparse(["--verify", baseRef])).trim();
-    } catch {
-      return "base-unknown";
-    }
+    const baseTip = await this.getRefHash(baseRef);
     if (!baseTip) return "base-unknown";
 
     const mb = await this.mergeBase(baseRef, "HEAD");
@@ -919,15 +892,8 @@ export class GitManager {
 
   // Caller must fetch: this compares local remote-tracking refs only.
   async headIsAtBase(baseBranch: string): Promise<boolean> {
-    const baseRef = `origin/${baseBranch}`;
-    try {
-      const baseTip = (await this.git.revparse(["--verify", baseRef])).trim();
-      if (!baseTip) return false;
-      const head = (await this.git.revparse(["--verify", "HEAD"])).trim();
-      return head !== "" && head === baseTip;
-    } catch {
-      return false;
-    }
+    const baseTip = await this.getRefHash(`origin/${baseBranch}`);
+    return baseTip !== null && baseTip === (await this.getHeadHash());
   }
 
   /** Local branches that origin also has, with commits that no branch of origin holds. */
@@ -1005,12 +971,7 @@ export class GitManager {
       // Older clones may lack origin/HEAD; probe known branches.
     }
     for (const candidate of ["main", "master"]) {
-      try {
-        await this.git.revparse(["--verify", `origin/${candidate}`]);
-        return candidate;
-      } catch {
-        // Try the next candidate.
-      }
+      if (await this.getRefHash(`origin/${candidate}`)) return candidate;
     }
     return "main";
   }
@@ -1022,12 +983,7 @@ export class GitManager {
       ...(baseBranch !== "master" ? ["origin/master", "master"] : []),
     ];
     for (const ref of refs) {
-      try {
-        await this.git.revparse(["--verify", ref]);
-        return ref;
-      } catch {
-        // Try the next ref.
-      }
+      if (await this.getRefHash(ref)) return ref;
     }
     return null;
   }
@@ -1149,25 +1105,29 @@ export class GitManager {
     }
   }
 
+  private async rebaseConflicts(what: string): Promise<RebaseResult | null> {
+    const { conflicted } = await this.git.status();
+    if (conflicted.length === 0) return null;
+    const dir = await this.git.revparse(["--show-toplevel"]);
+    const conflicts = conflicted.map((file) => ({
+      path: file,
+      content: readConflictedFile(dir.trim(), file),
+    }));
+    console.log(
+      `[git] ${what} stopped with ${conflicts.length} conflicted file(s):`,
+      conflicted.join(", "),
+    );
+    return { status: "conflicts", conflicts };
+  }
+
   async rebase(onto: string): Promise<RebaseResult> {
     try {
       await this.git.rebase([onto]);
       console.log("[git] Rebased onto", onto);
       return { status: "clean" };
     } catch (err: unknown) {
-      const status = await this.git.status();
-      if (status.conflicted.length > 0) {
-        const dir = await this.git.revparse(["--show-toplevel"]);
-        const conflicts = status.conflicted.map((file) => ({
-          path: file,
-          content: readConflictedFile(dir.trim(), file),
-        }));
-        console.log(
-          `[git] Rebase onto ${onto} stopped with ${conflicts.length} conflicted file(s):`,
-          status.conflicted.join(", "),
-        );
-        return { status: "conflicts", conflicts };
-      }
+      const stopped = await this.rebaseConflicts(`Rebase onto ${onto}`);
+      if (stopped) return stopped;
       try {
         await this.git.rebase(["--abort"]);
       } catch {
@@ -1183,19 +1143,8 @@ export class GitManager {
       console.log("[git] Rebase continued successfully");
       return { status: "clean" };
     } catch (err: unknown) {
-      const status = await this.git.status();
-      if (status.conflicted.length > 0) {
-        const dir = await this.git.revparse(["--show-toplevel"]);
-        const conflicts = status.conflicted.map((file) => ({
-          path: file,
-          content: readConflictedFile(dir.trim(), file),
-        }));
-        console.log(
-          `[git] Rebase continue stopped with ${conflicts.length} conflicted file(s):`,
-          status.conflicted.join(", "),
-        );
-        return { status: "conflicts", conflicts };
-      }
+      const stopped = await this.rebaseConflicts("Rebase continue");
+      if (stopped) return stopped;
       throw err;
     }
   }
@@ -1540,11 +1489,7 @@ export class GitManager {
         "[git] commitPaths refused — likely secret(s) in staged diff:",
         secretFindings.map((f) => `${f.rule} in ${f.file}`).join(", "),
       );
-      try {
-        await this.git.reset(["--mixed"]);
-      } catch {
-        // An unborn HEAD has nothing to reset to.
-      }
+      await this.unstageAll();
       return null;
     }
     const safeMessage = redactSecretsInText(message);

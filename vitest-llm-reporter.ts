@@ -1,6 +1,7 @@
 import type { TestModule, TestCase, TestRunEndReason } from "vitest/reporters";
 import type { SerializedError, TestError } from "@vitest/utils";
 import { readFileSync } from "node:fs";
+import { stripAnsi } from "./src/server/shared/strip-ansi.js";
 
 function collectTests(
   mod: TestModule,
@@ -19,13 +20,6 @@ function collectTests(
     }
   }
   return { passed, failed, skipped };
-}
-
-// eslint-disable-next-line no-control-regex
-const ANSI_RE = /\x1b\[[0-9;]*m/g;
-
-function stripAnsi(str: string): string {
-  return str.replace(ANSI_RE, "");
 }
 
 function getCodeContext(

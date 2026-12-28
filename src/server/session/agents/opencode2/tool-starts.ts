@@ -2,6 +2,7 @@
 // invisible until then. The turn's server announces it as it starts; this reads that.
 
 import type { FetchFn, Opencode2Server } from "./server.js";
+import { openEventStream } from "../opencode/event-stream.js";
 
 export interface Opencode2ToolStart {
   id: string;
@@ -18,7 +19,6 @@ const EVENT_TYPES = [
   // A subagent call's progress names its child session.
   "session.tool.progress",
 ] as const;
-const CONNECT_TIMEOUT_MS = 2_000;
 const MAX_HELD = 100;
 
 interface StreamEvent {
@@ -70,15 +70,14 @@ export class Opencode2ToolStarts {
     const controller = new AbortController();
     this.controller = controller;
     const query = EVENT_TYPES.map((type) => `types=${encodeURIComponent(type)}`).join("&");
-    let connected = (): void => {};
-    const ready = new Promise<void>((resolve) => { connected = resolve; });
-    const timer = setTimeout(connected, CONNECT_TIMEOUT_MS);
-    void this.read(server, `/api/event?${query}`, controller, connected).finally(() => {
-      clearTimeout(timer);
-      connected();
+    await openEventStream({
+      url: `${server.url}/api/event?${query}`,
+      authorization: server.authorization,
+      fetchFn: this.fetchFn,
+      controller,
+      onData: (payload) => this.handle(payload),
+      log: this.log,
     });
-    await ready;
-    clearTimeout(timer);
   }
 
   setSession(sessionId: string): void {
@@ -121,42 +120,6 @@ export class Opencode2ToolStarts {
   close(): void {
     this.controller?.abort();
     this.controller = null;
-  }
-
-  private async read(server: Opencode2Server, path: string, controller: AbortController, connected: () => void): Promise<void> {
-    try {
-      const res = await this.fetchFn(`${server.url}${path}`, {
-        headers: { Authorization: server.authorization, Accept: "text/event-stream" },
-        signal: controller.signal,
-      });
-      if (!res.ok || !res.body) {
-        if (!res.ok) this.log(`the tool-start stream returned HTTP ${String(res.status)}`);
-        return;
-      }
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let data: string[] = [];
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) return;
-        connected();
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-        for (const raw of lines) {
-          const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
-          if (line === "") {
-            if (data.length > 0) this.handle(data.join("\n"));
-            data = [];
-          } else if (line.startsWith("data:")) {
-            data.push(line.slice(line.startsWith("data: ") ? 6 : 5));
-          }
-        }
-      }
-    } catch (err) {
-      if (!controller.signal.aborted) this.log(`the tool-start stream failed: ${err instanceof Error ? err.message : String(err)}`);
-    }
   }
 
   private handle(payload: string): void {

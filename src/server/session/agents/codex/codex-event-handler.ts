@@ -383,17 +383,14 @@ export class CodexEventHandler {
       }
 
       case "commandExecution": {
-        if (phase === "started") {
-          this.emitToolUseOnce(id, "shell", { command: unwrapShellCommand(item.command ?? ""), cwd: item.cwd }, parentToolUseId);
-        } else {
-          this.emitToolUseOnce(id, "shell", { command: unwrapShellCommand(item.command ?? ""), cwd: item.cwd }, parentToolUseId);
-          const out = item.aggregatedOutput ?? "";
-          const exit = item.exitCode;
-          const failed = exit !== null && exit !== undefined && exit !== 0;
-          const content = failed ? `${out}\n[exit code: ${exit}]` : out;
-          this.emitToolResult(id, content, parentToolUseId);
-          if (failed) this.checkBubblewrap(out, parentToolUseId);
-        }
+        this.emitToolUseOnce(id, "shell", { command: unwrapShellCommand(item.command ?? ""), cwd: item.cwd }, parentToolUseId);
+        if (phase === "started") return;
+        const out = item.aggregatedOutput ?? "";
+        const exit = item.exitCode;
+        const failed = exit !== null && exit !== undefined && exit !== 0;
+        const content = failed ? `${out}\n[exit code: ${exit}]` : out;
+        this.emitToolResult(id, content, parentToolUseId);
+        if (failed) this.checkBubblewrap(out, parentToolUseId);
         return;
       }
 
@@ -439,73 +436,51 @@ export class CodexEventHandler {
         const toolName = item.type === "mcpToolCall"
           ? normalizeMcpToolName(item.server, item.tool)
           : item.tool ?? "tool";
-        if (phase === "started") {
-          this.emitToolUseOnce(id, toolName, input, parentToolUseId);
-        } else {
-          this.emitToolUseOnce(id, toolName, input, parentToolUseId);
-          const payload = item.result ?? item.error ?? "";
-          const text = typeof payload === "string" ? payload : JSON.stringify(payload);
-          this.emitToolResult(id, text, parentToolUseId);
-          if (item.error !== undefined && item.error !== null) this.checkBubblewrap(text, parentToolUseId);
-        }
-        break;
+        this.emitToolUseOnce(id, toolName, input, parentToolUseId);
+        if (phase === "started") return;
+        const payload = item.result ?? item.error ?? "";
+        const text = typeof payload === "string" ? payload : JSON.stringify(payload);
+        this.emitToolResult(id, text, parentToolUseId);
+        if (item.error !== undefined && item.error !== null) this.checkBubblewrap(text, parentToolUseId);
+        return;
       }
 
       case "webSearch": {
         const normalized = normalizeWebSearchItem(item);
-        if (phase === "started") {
-          this.emitToolUseOnce(id, normalized.name, normalized.input, parentToolUseId);
-        } else {
-          this.emitToolUseOnce(id, normalized.name, normalized.input, parentToolUseId);
-          const payload = item.result ?? item.error;
-          this.emitToolResult(
-            id,
-            typeof payload === "string" && payload.length > 0
-              ? payload
-              : normalized.summary,
-            parentToolUseId,
-          );
-        }
-        break;
+        this.emitToolUseOnce(id, normalized.name, normalized.input, parentToolUseId);
+        if (phase === "started") return;
+        const payload = item.result ?? item.error;
+        this.emitToolResult(
+          id,
+          typeof payload === "string" && payload.length > 0
+            ? payload
+            : normalized.summary,
+          parentToolUseId,
+        );
+        return;
       }
 
       case "collabAgentToolCall":
       case "collabToolCall": {
-        if (phase === "started") {
-          if (item.tool === "spawnAgent" || item.tool === "spawn_agent") {
-            const childThreadIds = item.receiverThreadIds ?? [item.receiverThreadId ?? item.newThreadId].filter((v): v is string => !!v);
-            for (const childThreadId of childThreadIds) this.childThreadParents.set(childThreadId, id);
-            this.openSubagentSpawns.add(id);
-            this.emitToolUseOnce(id, "Agent", {
-              agent: childThreadIds[0],
-              subagent_type: "Codex",
-              description: summarizeCodexSubagentPrompt(item.prompt),
-              prompt: item.prompt,
-            });
-            return;
-          }
-          this.emitToolUseOnce(id, item.tool ?? "collab", { agent: item.receiverThreadId ?? item.newThreadId, prompt: item.prompt });
+        const isSpawn = item.tool === "spawnAgent" || item.tool === "spawn_agent";
+        if (isSpawn) {
+          const childThreadIds = item.receiverThreadIds ?? [item.receiverThreadId ?? item.newThreadId].filter((v): v is string => !!v);
+          for (const childThreadId of childThreadIds) this.childThreadParents.set(childThreadId, id);
+          this.openSubagentSpawns.add(id);
+          this.emitToolUseOnce(id, "Agent", {
+            agent: childThreadIds[0],
+            subagent_type: "Codex",
+            description: summarizeCodexSubagentPrompt(item.prompt),
+            prompt: item.prompt,
+          });
         } else {
-          if (item.tool === "spawnAgent" || item.tool === "spawn_agent") {
-            const childThreadIds = item.receiverThreadIds ?? [item.receiverThreadId ?? item.newThreadId].filter((v): v is string => !!v);
-            for (const childThreadId of childThreadIds) this.childThreadParents.set(childThreadId, id);
-            this.openSubagentSpawns.add(id);
-            this.emitToolUseOnce(id, "Agent", {
-              agent: childThreadIds[0],
-              subagent_type: "Codex",
-              description: summarizeCodexSubagentPrompt(item.prompt),
-              prompt: item.prompt,
-            });
-          } else {
-            this.emitToolUseOnce(id, item.tool ?? "collab", { agent: item.receiverThreadId ?? item.newThreadId, prompt: item.prompt });
-          }
-          // Spawn completion means accepted; wait for the child's final message to complete its card.
-          if (item.tool !== "spawnAgent" && item.tool !== "spawn_agent") {
-            this.emitToolResult(id, item.agentStatus ?? item.status ?? "done");
-          }
-          this.captureCollabAgentResults(item);
+          this.emitToolUseOnce(id, item.tool ?? "collab", { agent: item.receiverThreadId ?? item.newThreadId, prompt: item.prompt });
         }
-        break;
+        if (phase === "started") return;
+        // Spawn completion means accepted; wait for the child's final message to complete its card.
+        if (!isSpawn) this.emitToolResult(id, item.agentStatus ?? item.status ?? "done");
+        this.captureCollabAgentResults(item);
+        return;
       }
 
       case "subAgentActivity": {

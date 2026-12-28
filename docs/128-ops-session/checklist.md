@@ -42,7 +42,7 @@
 ## Docs & packaging
 
 - [x] `src/server/shipit-docs/ops-session.md` — agent-facing read-only contract.
-- [x] `docker/ops-session/docker-compose.proxy.yml` — canonical hardened proxy reference.
+- [x] `src/server/orchestrator/templates-ops.ts` — canonical hardened proxy definition.
 - [x] Embedded prompts: investigate-loop, diagnose-stuck-session, daily-health,
       verify-ops-access (live PASS/FAIL self-check covering Docker proxy, journal
       mounts, read-only enforcement, and the negative boundaries).

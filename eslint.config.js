@@ -129,7 +129,7 @@ export default tseslint.config(
           paths: [{
             name: "react",
             importNames: ["useEffect"],
-            message: "useEffect is restricted. Prefer event handlers, derived state, useMemo, or key props. If useEffect is genuinely needed (external system sync, browser API subscription, cleanup), add eslint-disable-next-line with a justification.",
+            message: RESTRICTED_USEEFFECT.message,
           }, {
             name: "highlight.js",
             message: "Import { highlightCode, languageFromPath } from src/client/syntax-highlight.ts instead. The root highlight.js entry bundles all 192 language grammars.",

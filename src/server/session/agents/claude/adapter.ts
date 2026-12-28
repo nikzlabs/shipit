@@ -45,7 +45,7 @@ import type { AgentHomeResolver } from "../../../shared/agent-home.js";
 import { resolveAgentHome } from "../../../shared/agent-home.js";
 import type { McpServerStatus } from "../../../shared/types/mcp-types.js";
 import type { SubscriptionLimitsWindow } from "../../../shared/types/usage-limits-types.js";
-import { resolveMcpServer } from "../../mcp-resolve.js";
+import { resolveMcpServer, resolveMcpServers } from "../../mcp-resolve.js";
 import { shipitToolSpec } from "../../mcp-tool-spec.js";
 import {
   PLAYWRIGHT_MCP_ARGS,
@@ -687,16 +687,7 @@ export class ClaudeAdapter
     }
 
     // Report failures now; only the CLI's connection report can establish "loaded".
-    for (const server of ctx.servers) {
-      const { resolved, missing } = resolveMcpServer(server);
-      if (resolved) {
-        mcpServers[server.name] = resolved;
-      } else {
-        const reason = `missing secret: ${missing.join(", ")}`;
-        console.warn(`[mcp] dropping server "${server.name}": ${reason}`);
-        ctx.onServerFailed(server.name, reason);
-      }
-    }
+    for (const { server, resolved } of resolveMcpServers(ctx)) mcpServers[server.name] = resolved;
 
     fs.writeFileSync(configPath, JSON.stringify({ mcpServers }, null, 2));
     return {

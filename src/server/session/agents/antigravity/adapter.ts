@@ -31,7 +31,7 @@ import {
   hideHarnessCredentialsFromShell,
   scrubHarnessEnvCredentials,
 } from "../../../shared/spawn-routing.js";
-import { resolveMcpServer } from "../../mcp-resolve.js";
+import { resolveMcpServers } from "../../mcp-resolve.js";
 import { PLAYWRIGHT_MCP_ARGS, PLAYWRIGHT_MCP_COMMAND } from "../playwright-mcp.js";
 import { antigravityInstructionMessages } from "./instructions.js";
 import { antigravityToolArguments } from "./tool-arguments.js";
@@ -570,24 +570,10 @@ export class AntigravityAdapter
       };
     }
 
-    for (const server of ctx.servers) {
-      const { resolved, missing } = resolveMcpServer(server);
-      if (resolved) {
-        const r = resolved as {
-          command?: string;
-          args?: string[];
-          env?: Record<string, string>;
-          url?: string;
-          headers?: Record<string, string>;
-        };
-        servers[server.name] = r.url
-          ? { serverUrl: r.url, ...(r.headers ? { headers: r.headers } : {}) }
-          : { command: r.command ?? "", args: r.args ?? [], ...(r.env ? { env: r.env } : {}) };
-      } else {
-        const reason = `missing secret: ${missing.join(", ")}`;
-        console.warn(`[mcp] dropping server "${server.name}": ${reason}`);
-        ctx.onServerFailed(server.name, reason);
-      }
+    for (const { server, resolved } of resolveMcpServers(ctx)) {
+      servers[server.name] = resolved.url
+        ? { serverUrl: resolved.url, ...(resolved.headers ? { headers: resolved.headers } : {}) }
+        : { command: resolved.command ?? "", args: resolved.args ?? [], ...(resolved.env ? { env: resolved.env } : {}) };
     }
 
     this.pendingMcpServers = servers;

@@ -549,16 +549,16 @@ export function resolveSpawnShaping(
   };
 }
 
+function modesWhere(
+  matches: (mode: BillingModeDef) => boolean,
+): { serviceId: ServiceId; billingMode: BillingMode }[] {
+  return servicesLive().flatMap((service) =>
+    service.modes.filter(matches).map((mode) => ({ serviceId: service.id, billingMode: mode.kind })),
+  );
+}
+
 export function modesOfferingModel(modelId: string): { serviceId: ServiceId; billingMode: BillingMode }[] {
-  const out: { serviceId: ServiceId; billingMode: BillingMode }[] = [];
-  for (const service of servicesLive()) {
-    for (const mode of service.modes) {
-      if (mode.models.some((m) => m.id === modelId)) {
-        out.push({ serviceId: service.id, billingMode: mode.kind });
-      }
-    }
-  }
-  return out;
+  return modesWhere((mode) => mode.models.some((m) => m.id === modelId));
 }
 
 // Prefer the legacy session's native service, then catalogue order.
@@ -577,15 +577,7 @@ export function resolveModelSelection(
 }
 
 function modesRetiringModel(modelId: string): { serviceId: ServiceId; billingMode: BillingMode }[] {
-  const out: { serviceId: ServiceId; billingMode: BillingMode }[] = [];
-  for (const service of servicesLive()) {
-    for (const mode of service.modes) {
-      if (mode.retired.some((r) => r.id === modelId)) {
-        out.push({ serviceId: service.id, billingMode: mode.kind });
-      }
-    }
-  }
-  return out;
+  return modesWhere((mode) => mode.retired.some((r) => r.id === modelId));
 }
 
 // Never cross services or billing modes: that could change credentials or incur metered charges.
@@ -644,42 +636,32 @@ export function sameCredentialOwner(
   return a.serviceId === b.serviceId && a.billingMode === b.billingMode;
 }
 
-export function catalogueModelLabels(): Record<string, string> {
-  const out: Record<string, string> = {};
+/** The first row of each model id that has a value wins. */
+function firstPerModelId<T>(pick: (model: ModelDef) => T | undefined): Record<string, T> {
+  const out: Record<string, T> = {};
   for (const service of servicesLive()) {
     for (const mode of service.modes) {
       for (const model of mode.models) {
-        if (!(model.id in out)) out[model.id] = model.label;
+        const value = pick(model);
+        if (value !== undefined && !(model.id in out)) out[model.id] = value;
       }
     }
   }
   return out;
+}
+
+export function catalogueModelLabels(): Record<string, string> {
+  return firstPerModelId((model) => model.label);
 }
 
 /** Row ids whose vendor id differs, keyed like {@link catalogueContextWindows}. */
 export function catalogueApiIds(): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const service of servicesLive()) {
-    for (const mode of service.modes) {
-      for (const model of mode.models) {
-        if (model.apiId !== undefined && !(model.id in out)) out[model.id] = model.apiId;
-      }
-    }
-  }
-  return out;
+  return firstPerModelId((model) => model.apiId);
 }
 
 /** Ignores per-harness overrides; use contextWindowFor when the harness is known. */
 export function catalogueContextWindows(): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const service of servicesLive()) {
-    for (const mode of service.modes) {
-      for (const model of mode.models) {
-        if (!(model.id in out)) out[model.id] = model.contextWindow.default;
-      }
-    }
-  }
-  return out;
+  return firstPerModelId((model) => model.contextWindow.default);
 }
 
 export function contextWindowFor(

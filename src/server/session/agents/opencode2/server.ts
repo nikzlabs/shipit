@@ -181,6 +181,29 @@ interface MessageListResponse {
   cursor?: { next?: string | null };
 }
 
+/** Messages after the newest one that is a boundary, oldest first, and that boundary. */
+async function readBackTo(
+  server: Opencode2Server,
+  sessionId: string,
+  fetchFn: FetchFn,
+  isBoundary: (message: Opencode2Message) => boolean,
+): Promise<{ messages: Opencode2Message[]; boundary?: Opencode2Message }> {
+  const messages: Opencode2Message[] = [];
+  const base = `/api/session/${encodeURIComponent(sessionId)}/message`;
+  let path = `${base}?order=desc&limit=${String(MESSAGE_PAGE_LIMIT)}`;
+  for (let page = 0; page < MESSAGE_PAGE_MAX; page++) {
+    const body = await request<MessageListResponse>(server, path, fetchFn);
+    for (const message of body.data ?? []) {
+      if (isBoundary(message)) return { messages: messages.reverse(), boundary: message };
+      messages.push(message);
+    }
+    const next = body.cursor?.next;
+    if (!next) break;
+    path = `${base}?limit=${String(MESSAGE_PAGE_LIMIT)}&cursor=${encodeURIComponent(next)}`;
+  }
+  return { messages: messages.reverse() };
+}
+
 /**
  * The newest turn's messages after its user message, oldest first.
  * `steerIds` are user messages steered into this turn, which do not start one.
@@ -191,20 +214,10 @@ export async function readTurnMessages(
   fetchFn: FetchFn,
   steerIds: ReadonlySet<string> = new Set(),
 ): Promise<Opencode2Message[]> {
-  const messages: Opencode2Message[] = [];
-  const base = `/api/session/${encodeURIComponent(sessionId)}/message`;
-  let path = `${base}?order=desc&limit=${String(MESSAGE_PAGE_LIMIT)}`;
-  for (let page = 0; page < MESSAGE_PAGE_MAX; page++) {
-    const body = await request<MessageListResponse>(server, path, fetchFn);
-    for (const message of body.data ?? []) {
-      if (message.type === "user" && !steerIds.has(message.id ?? "")) return messages.reverse();
-      messages.push(message);
-    }
-    const next = body.cursor?.next;
-    if (!next) break;
-    path = `${base}?limit=${String(MESSAGE_PAGE_LIMIT)}&cursor=${encodeURIComponent(next)}`;
-  }
-  return messages.reverse();
+  const { messages } = await readBackTo(
+    server, sessionId, fetchFn, (message) => message.type === "user" && !steerIds.has(message.id ?? ""),
+  );
+  return messages;
 }
 
 /**
@@ -217,22 +230,12 @@ export async function readMessagesAfter(
   fetchFn: FetchFn,
   afterId: string | undefined,
 ): Promise<{ messages: Opencode2Message[]; boundaryId?: string }> {
-  const messages: Opencode2Message[] = [];
-  const base = `/api/session/${encodeURIComponent(sessionId)}/message`;
-  let path = `${base}?order=desc&limit=${String(MESSAGE_PAGE_LIMIT)}`;
-  for (let page = 0; page < MESSAGE_PAGE_MAX; page++) {
-    const body = await request<MessageListResponse>(server, path, fetchFn);
-    for (const message of body.data ?? []) {
-      if (afterId !== undefined ? message.id === afterId : message.type === "user") {
-        return { messages: messages.reverse(), boundaryId: message.id };
-      }
-      messages.push(message);
-    }
-    const next = body.cursor?.next;
-    if (!next) break;
-    path = `${base}?limit=${String(MESSAGE_PAGE_LIMIT)}&cursor=${encodeURIComponent(next)}`;
-  }
-  return { messages: messages.reverse(), ...(afterId !== undefined ? { boundaryId: afterId } : {}) };
+  const { messages, boundary } = await readBackTo(
+    server, sessionId, fetchFn,
+    (message) => (afterId !== undefined ? message.id === afterId : message.type === "user"),
+  );
+  if (boundary) return { messages, boundaryId: boundary.id };
+  return { messages, ...(afterId !== undefined ? { boundaryId: afterId } : {}) };
 }
 
 /** Every model call of the newest turn, oldest first. */

@@ -55,7 +55,7 @@ function linkBuilds(target: string, bakedDir: string, linked: string[]): void {
   for (const build of builds) {
     const link = path.join(target, build);
     const source = path.join(bakedDir, build);
-    const existing = lstatOrNull(link);
+    const existing = fs.lstatSync(link, { throwIfNoEntry: false });
     // A real directory is the project's own install of that build; leave it.
     if (existing && !existing.isSymbolicLink()) continue;
     if (existing && fs.readlinkSync(link) === source) continue;
@@ -67,13 +67,5 @@ function linkBuilds(target: string, bakedDir: string, linked: string[]): void {
   const bakedLinks = path.join(bakedDir, LINKS_DIR);
   for (const name of fs.existsSync(bakedLinks) ? fs.readdirSync(bakedLinks) : []) {
     fs.copyFileSync(path.join(bakedLinks, name), path.join(target, LINKS_DIR, name));
-  }
-}
-
-function lstatOrNull(p: string): fs.Stats | null {
-  try {
-    return fs.lstatSync(p);
-  } catch {
-    return null;
   }
 }
