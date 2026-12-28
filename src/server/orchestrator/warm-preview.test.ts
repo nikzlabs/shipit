@@ -183,10 +183,9 @@ describe("preStartWarmPreview", () => {
   });
 
   it("registers before it awaits anything, so a claim cannot build a rival", async () => {
-    let registeredDuringStart = false;
-    startImpl = async () => { registeredDuringStart = serviceManagers.has(SESSION); };
-    await run();
-    expect(registeredDuringStart).toBe(true);
+    const started = run();
+    expect(serviceManagers.has(SESSION)).toBe(true);
+    await started;
   });
 
   it("abandons a queued start whose manager changed hands", async () => {

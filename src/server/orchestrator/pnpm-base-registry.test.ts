@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -235,7 +235,22 @@ describe("stageVerifiedRegistry", () => {
     expect(reg.urls.some((u) => u.includes("%2fnode"))).toBe(false);
   });
 
-  it("refuses a tarball past the per-package cap before buffering the whole body", async () => {
+  it("refuses a tarball that declares a length past the per-package cap before buffering its body", async () => {
+    const reg = fakeRegistry([LEFT_PAD]);
+    const arrayBuffer = vi.fn();
+    const packument = reg.fetchImpl;
+    reg.fetchImpl = async (url, init) => {
+      if (!url.endsWith(".tgz")) return packument(url, init);
+      const res = new Response(null, { headers: { "content-length": "5" } });
+      return Object.assign(res, { arrayBuffer });
+    };
+    const result = await stage(reg, [requestFor(LEFT_PAD)], { maxTarballBytes: 4 });
+    expect(result).toMatchObject({ ok: false, failedPackage: "left-pad@1.3.0" });
+    expect("detail" in result ? result.detail : "").toContain("declares 5 bytes, past the 4-byte per-package cap");
+    expect(arrayBuffer).not.toHaveBeenCalled();
+  });
+
+  it("refuses a tarball that declares no length once its body is past the per-package cap", async () => {
     const reg = fakeRegistry([LEFT_PAD]);
     const result = await stage(reg, [requestFor(LEFT_PAD)], { maxTarballBytes: 4 });
     expect(result).toMatchObject({ ok: false, failedPackage: "left-pad@1.3.0" });

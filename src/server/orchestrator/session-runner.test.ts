@@ -54,14 +54,6 @@ describe("SessionRunner", () => {
     vi.restoreAllMocks();
   });
 
-  it("tracks running state", () => {
-    const runner = newRunner();
-    expect(runner.running).toBe(false);
-    runner.running = true;
-    expect(runner.running).toBe(true);
-    runner.dispose({ force: true });
-  });
-
   it("ends a sub-agent run at once when the adapter finds no credential in run()", async () => {
     const runner = newRunner();
     const agent = Object.assign(new EventEmitter(), {
@@ -952,7 +944,6 @@ describe("sessionHasLiveAgent", () => {
     runner.setAgent(new EventEmitter() as never);
     runner.running = false;
 
-    expect(runner.running).toBe(false);
     expect(sessionHasLiveAgent(registry, "s1")).toBe(true);
 
     runner.setAgent(null);

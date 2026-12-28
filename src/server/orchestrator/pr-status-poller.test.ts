@@ -3,7 +3,6 @@ import { PrStatusPoller } from "./pr-status-poller.js";
 import { PR_STATUS_POLL_INTERVAL_MS, PR_STATUS_SLOW_INTERVAL_MS } from "./pr-polling-supervisor.js";
 import {
   buildPrStatusQuery,
-  extractBaseSha,
   extractFailedCheckRuns,
   extractFocusedPrNodes,
   extractHeadSha,
@@ -640,6 +639,21 @@ describe("PrStatusPoller", () => {
     }));
   });
 
+  it("hands the PR's head and base commits to the conflict resolver", async () => {
+    await startPoller({
+      data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode({
+        baseRefOid: "base456", commits: { nodes: [{ commit: { oid: "head456", statusCheckRollup: null } }] },
+      })] } } },
+    });
+    const handleTransition = vi.fn(async () => {});
+    poller.autoConflictResolveManager = {
+      handleTransition, get: () => undefined, delete: vi.fn(),
+    } as unknown as typeof poller.autoConflictResolveManager;
+
+    await vi.advanceTimersByTimeAsync(PR_STATUS_SLOW_INTERVAL_MS);
+    expect(handleTransition).toHaveBeenCalledWith("s1", expect.anything(), "main", "head456", "base456");
+  });
+
   it("only broadcasts when status changes", async () => {
     const graphqlResult = {
       data: {
@@ -654,7 +668,8 @@ describe("PrStatusPoller", () => {
     await startPoller(graphqlResult);
     expect(sseBroadcast).toHaveBeenCalledTimes(1);
 
-    await vi.advanceTimersByTimeAsync(PR_STATUS_POLL_INTERVAL_MS);
+    await vi.advanceTimersByTimeAsync(PR_STATUS_SLOW_INTERVAL_MS);
+    expect(githubAuth.graphqlQuery).toHaveBeenCalledTimes(2);
     expect(sseBroadcast).toHaveBeenCalledTimes(1);
   });
 
@@ -1336,24 +1351,15 @@ describe("PrStatusPoller", () => {
   });
 
   it("does NOT re-fire the merge callback after trackSession re-attaches an already-merged session (docs/194)", async () => {
-    const applied = new Set<string>();
-    let effectRuns = 0;
-    const onMergedPr = vi.fn(async (info: { sessionId: string; prNumber: number }) => {
-      const key = `${info.sessionId}:${info.prNumber}`;
-      if (applied.has(key)) return;
-      applied.add(key);
-      effectRuns++;
-    });
+    const onMergedPr = vi.fn().mockResolvedValue(undefined);
 
     await openThenVanish(restPr({ body: "Closes SHI-9" }), { onMergedPr });
-    expect(effectRuns).toBe(1);
-    const callsAfterMerge = onMergedPr.mock.calls.length;
+    expect(onMergedPr).toHaveBeenCalledTimes(1);
 
     poller.trackSession("s1", "https://github.com/owner/repo");
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(onMergedPr.mock.calls.length).toBe(callsAfterMerge);
-    expect(effectRuns).toBe(1);
+    expect(onMergedPr).toHaveBeenCalledTimes(1);
   });
 
   it("fires onPrTerminalState with outcome 'merged' when a PR merges (docs/196)", async () => {
@@ -1791,8 +1797,8 @@ describe("PrStatusPoller", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(githubAuth.findPullRequestAnyState).toHaveBeenCalledTimes(1);
 
-    await vi.advanceTimersByTimeAsync(PR_STATUS_POLL_INTERVAL_MS);
-    await vi.advanceTimersByTimeAsync(PR_STATUS_POLL_INTERVAL_MS);
+    await vi.advanceTimersByTimeAsync(PR_STATUS_SLOW_INTERVAL_MS);
+    expect(vi.mocked(githubAuth.graphqlQuery).mock.calls.length).toBeGreaterThan(1);
     expect(githubAuth.findPullRequestAnyState).toHaveBeenCalledTimes(1);
   });
 
@@ -2011,7 +2017,7 @@ describe("PrStatusPoller", () => {
 
     poller.untrackSession("s1");
 
-    await vi.advanceTimersByTimeAsync(10000);
+    await vi.advanceTimersByTimeAsync(PR_STATUS_SLOW_INTERVAL_MS);
     expect(githubAuth.graphqlQuery).toHaveBeenCalledTimes(1);
   });
 
@@ -2075,13 +2081,6 @@ describe("extractHeadSha", () => {
   it("returns undefined when no commits", () => {
     const node = makeGraphQLPrNode({ commits: { nodes: [] } });
     expect(extractHeadSha(node as never)).toBeUndefined();
-  });
-});
-
-describe("extractBaseSha", () => {
-  it("returns baseRefOid from the PR node", () => {
-    const node = makeGraphQLPrNode({ baseRefOid: "base456" });
-    expect(extractBaseSha(node as never)).toBe("base456");
   });
 });
 
@@ -2819,7 +2818,7 @@ describe("PrStatusPoller — GitHub rate-limit handling", () => {
     expect(rateLimitedCalls).toHaveLength(1);
     expect(rateLimitedCalls[0][1]).toMatchObject({ resetAt: expect.any(Number) });
 
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(PR_STATUS_POLL_INTERVAL_MS);
     const stillOnceRateLimited = sseBroadcast.mock.calls.filter(([event]) => event === "gh_rate_limited");
     expect(stillOnceRateLimited).toHaveLength(1);
   });
@@ -3012,10 +3011,12 @@ describe("PrStatusPoller — a branch left ahead of its remote", () => {
     const registry = makeFakeRegistry();
     registry.setViewers("s1", 1);
     registry.setBusy("s1", false);
+    // A pending check keeps the 15 s cadence, so the second tick falls inside the back-off.
+    const githubAuth = makeGitHubAuth({
+      data: { repository: { pullRequests: { nodes: [nodeWithChecks("PENDING", [])] } } },
+    });
     const poller = new PrStatusPoller({
-      githubAuth: makeGitHubAuth({
-        data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
-      }),
+      githubAuth,
       sessionManager,
       sseBroadcast: vi.fn(),
       runnerRegistry: registry,
@@ -3028,6 +3029,7 @@ describe("PrStatusPoller — a branch left ahead of its remote", () => {
     await vi.advanceTimersByTimeAsync(PR_STATUS_POLL_INTERVAL_MS);
     await vi.advanceTimersByTimeAsync(0);
 
+    expect(githubAuth.graphqlQuery).toHaveBeenCalledTimes(2);
     expect(scheduleAutoPush).toHaveBeenCalledTimes(1);
     poller.destroy();
     vi.useRealTimers();

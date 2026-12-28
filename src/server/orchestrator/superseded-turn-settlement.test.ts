@@ -173,7 +173,7 @@ describe("a superseded turn settles (planning#318)", () => {
     runner.dispose({ force: true });
   });
 
-  it("still settles as `no-result` when the turn genuinely never ran", async () => {
+  it("settles as `errored` when the turn and its retry both exit without a result", async () => {
     const { runner, agents } = makeRunnerWithDeps();
     const outcomes: TurnOutcome[] = [];
 

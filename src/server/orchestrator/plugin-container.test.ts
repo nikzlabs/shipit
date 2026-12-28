@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import type Docker from "dockerode";
 import {
   ensureUntrustedPluginNetwork,
@@ -100,9 +100,13 @@ describe("registerExistingPluginNetworks", () => {
   it("warns rather than throwing on a subnet it cannot deny", async () => {
     const { docker, created } = fakeDocker(["fd00:dead:beef::/64"]);
     created.push("shipit-plugin-cli");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    await expect(registerExistingPluginNetworks(docker, ["shipit-plugin-cli"]))
-      .resolves.toBeUndefined();
+    await registerExistingPluginNetworks(docker, ["shipit-plugin-cli"]);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(/network shipit-plugin-cli .*fd00:dead:beef::\/64/),
+    );
+    warn.mockRestore();
   });
 });
 
@@ -122,7 +126,14 @@ describe("waitForContainerExit", () => {
       kill: async () => { killed = true; },
     } as unknown as Docker.Container;
 
-    expect(await waitForContainerExit(container, 1)).toBe("timeout");
+    vi.useFakeTimers();
+    try {
+      const exit = waitForContainerExit(container, 1);
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(await exit).toBe("timeout");
+    } finally {
+      vi.useRealTimers();
+    }
     expect(killed).toBe(true);
-  }, 20_000);
+  });
 });

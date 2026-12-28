@@ -270,8 +270,7 @@ describe("generateSessionName", () => {
 
     const mod = await import("./session-namer.js");
     const result = await mod.generateSessionName("x", { harnessId: "claude" });
-    expect(result.name?.slug.length).toBeLessThanOrEqual(40);
-    expect(result.name?.slug).toMatch(/^[a-z0-9-]+$/);
+    expect(result.name?.slug).toBe("addloginwithspecialchars-and-a-very-long");
   });
 
   it("initializes a cold Codex config root before spawning the naming CLI", async () => {
@@ -379,7 +378,7 @@ describe("generateSessionName", () => {
 
     const mod = await import("./session-namer.js");
     const result = await mod.generateSessionName("x", { harnessId: "claude" });
-    expect(result.name?.title.length).toBeLessThanOrEqual(60);
+    expect(result.name?.title).toBe("A".repeat(60));
   });
   it("skips naming for a harness this deployment did not install", async () => {
     vi.doMock("../shared/installed-harnesses.js", () => ({

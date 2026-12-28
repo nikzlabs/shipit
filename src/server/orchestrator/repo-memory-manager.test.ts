@@ -6,7 +6,6 @@ import {
   repoMemoryDir,
   provisionRepoMemory,
   syncMemoryBack,
-  REPO_MEMORY_SUBDIR,
 } from "./repo-memory-manager.js";
 import { perSessionCredentialsDir } from "./session-credentials-scaffold.js";
 
@@ -24,10 +23,6 @@ describe("per-repo Claude memory sharing (docs/155)", () => {
   });
   afterEach(() => {
     fs.rmSync(root, { recursive: true, force: true });
-  });
-
-  it("repoMemoryDir resolves under the repo-memory subdir keyed by hash", () => {
-    expect(repoMemoryDir(root, repoHash)).toBe(path.join(root, REPO_MEMORY_SUBDIR, repoHash));
   });
 
   it("provisionRepoMemory copies shared files into the session memory subtree", () => {

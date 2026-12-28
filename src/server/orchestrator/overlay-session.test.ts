@@ -941,7 +941,7 @@ describe("preStampInstallMarker (docs/183 base-hit pre-stamp)", () => {
     expect(ok).toBe(false);
   });
 
-  it("content path still requires command + runtime agreement (docs/198)", async () => {
+  it("content path still requires command agreement (docs/198)", async () => {
     const { dir } = await gitWorkspace();
     const depsHash = writeNpmDepFiles(dir);
     const ok = await stamp(
@@ -949,6 +949,18 @@ describe("preStampInstallMarker (docs/183 base-hit pre-stamp)", () => {
       pointer("f".repeat(40), 3, { runtimeKey: WORKER_RT, installCommands: ["pnpm install"], depsHash }),
     );
     expect(ok).toBe(false);
+  });
+
+  it("declines when two dep dirs' bases were built for different runtimes", async () => {
+    const { dir, head } = await gitWorkspace();
+    const marker = { runtimeKey: WORKER_RT, installCommands: ["npm install"] };
+    const ok = await stamp(dir, pointer(head, 3, marker), {
+      specs: [spec("h1", 3), spec("h2", 3)],
+      readPointer: (_stateDir, scopeHash) =>
+        pointer(head, 3, scopeHash === "h1" ? marker : { ...marker, runtimeKey: "img|arm64" }),
+    });
+    expect(ok).toBe(false);
+    expect(fs.existsSync(markerPathFor(dir))).toBe(false);
   });
 
   // A killed install leaves its partial tree in the session's upper with no marker; stamping over

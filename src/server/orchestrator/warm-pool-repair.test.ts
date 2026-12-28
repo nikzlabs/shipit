@@ -102,6 +102,44 @@ describe("repairWarmPreview", () => {
   });
 });
 
+describe("ensureStandbyForWarmSession", () => {
+  let trusted: boolean;
+  const order: string[] = [];
+
+  beforeEach(() => {
+    order.length = 0;
+    workerInstall.mockReset().mockImplementation(async () => { order.push("install"); return { skipped: true }; });
+    vi.spyOn(console, "log").mockImplementation(() => {});
+  });
+
+  async function warm() {
+    await createWarmPool({
+      repoStore: { isTrusted: () => trusted } as unknown as RepoStore,
+      containerManager: {
+        teardownEpoch: () => 0,
+        prepareOverlaySpecs: async () => [],
+        preparePnpmStore: () => undefined,
+        buildConfigForWorkspace: () => ({}),
+        createStandby: async () => { order.push("standby"); return { workerUrl: "http://worker:1" }; },
+      } as unknown as SessionContainerManager,
+      getDepCacheDir: () => "/dep-cache",
+      preStartPreview: async () => { order.push("preview"); },
+    } as unknown as WarmPoolDeps).ensureStandbyForWarmSession({ ...TARGET, sessionDir: "/sessions/warm-1" });
+  }
+
+  it("installs, then starts the preview, for a trusted repository", async () => {
+    trusted = true;
+    await warm();
+    expect(order).toEqual(["standby", "install", "preview"]);
+  });
+
+  it("runs none of an untrusted repository's commands", async () => {
+    trusted = false;
+    await warm();
+    expect(order).toEqual(["standby"]);
+  });
+});
+
 /** The sweep keeps a recent repo's warm clone on the default branch (docs/288 req 13). */
 describe("refreshWarmSession", () => {
   let lastUsedAt: string | undefined;

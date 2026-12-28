@@ -128,9 +128,10 @@ describe("packageBinTargets — the set pnpm links executables from", () => {
     const root = tmp("seed-escape-");
     const dir = pkg(root, "seven", { bin: { evil: "../../../../etc/passwd", ok: "cli.js" } }, { "cli.js": "c" });
     // And a `directories.bin` that escapes contributes nothing either.
-    pkg(root, "eight", { directories: { bin: "../.." } }, {});
+    const escaping = pkg(root, "eight", { directories: { bin: "../.." } }, {});
 
     expect(packageBinTargets(dir)).toEqual(["cli.js"]);
+    expect(packageBinTargets(escaping)).toEqual([]);
   });
 
   it("skips a target that is missing, a directory, or a symlink", () => {

@@ -13,7 +13,6 @@ import type { SessionInfo } from "../shared/types.js";
 import { ChatHistoryManager } from "./chat-history.js";
 import { UsageManager } from "./usage.js";
 import { deleteSession } from "./services/session.js";
-import { selectionExists } from "../shared/catalogue/index.js";
 
 function seedProviderRoute(
   dbManager: DatabaseManager,
@@ -150,12 +149,14 @@ describe("SessionManager", () => {
   it("updates lastUsedAt and title when tracking an existing session", () => {
     const mgr = new SessionManager(dbManager);
     const original = mgr.track("sess-1", "Original title");
+    const aged = "2020-01-01T00:00:00.000Z";
+    dbManager.db.prepare("UPDATE sessions SET last_used_at = ? WHERE id = ?").run(aged, "sess-1");
 
     const updated = mgr.track("sess-1", "Updated title");
     expect(updated.id).toBe("sess-1");
     expect(updated.title).toBe("Updated title");
     expect(updated.createdAt).toBe(original.createdAt);
-    expect(updated.lastUsedAt).toBeTruthy();
+    expect(updated.lastUsedAt > aged).toBe(true);
   });
 
   it("uses default title when none provided", () => {
@@ -173,13 +174,12 @@ describe("SessionManager", () => {
 
   it("lists sessions sorted by lastUsedAt (most recent first)", () => {
     const mgr = new SessionManager(dbManager);
-    mgr.track("old", "Old session");
-    mgr.track("new", "New session");
+    mgr.track("recent");
+    mgr.track("stale");
+    dbManager.db.prepare("UPDATE sessions SET last_used_at = ? WHERE id = ?")
+      .run("2020-01-01T00:00:00.000Z", "stale");
 
-    const list = mgr.list();
-    expect(list).toHaveLength(2);
-    expect(list[0].id).toBe("new");
-    expect(list[1].id).toBe("old");
+    expect(mgr.list().map((s) => s.id)).toEqual(["recent", "stale"]);
   });
 
   it("deletes a session by id", () => {
@@ -321,14 +321,6 @@ describe("SessionManager", () => {
   it("returns null when renaming a non-existent session", () => {
     const mgr = new SessionManager(dbManager);
     expect(mgr.rename("nonexistent", "New name")).toBeNull();
-  });
-
-  it("list() returns independent copies", () => {
-    const mgr = new SessionManager(dbManager);
-    mgr.track("sess-1");
-    const list = mgr.list();
-    list.push({ id: "fake", title: "fake", createdAt: "", lastUsedAt: "", remoteUrl: "" });
-    expect(mgr.list()).toHaveLength(1);
   });
 
   describe("markStarted", () => {
@@ -500,6 +492,7 @@ describe("SessionManager", () => {
 
       expect(mgr.markClosed("sess-1")).toBe(true);
       expect(mgr.get("sess-1")?.closedAt).toBeTruthy();
+      expect(isTerminalPrResolved(mgr.get("sess-1")!)).toBe(true);
     });
 
     it("does not downgrade an already-merged session to closed", () => {
@@ -1376,9 +1369,9 @@ describe("SessionManager — model selection (docs/252)", () => {
     expect(session?.billingMode).toBe("sub");
   });
 
-  it("honours a preferred service so a first-party id never lands on a gateway", () => {
-    mgr.setModel("s1", "claude-opus-5", "anthropic");
-    expect(mgr.get("s1")?.serviceId).toBe("anthropic");
+  it("honours a preferred service over the model's first-party one", () => {
+    mgr.setModel("s1", "claude-opus-5", "opencode");
+    expect(mgr.get("s1")).toMatchObject({ serviceId: "opencode", billingMode: "key" });
   });
 
   it("persists a model the catalogue cannot place WITHOUT inventing a service", () => {
@@ -1400,23 +1393,6 @@ describe("SessionManager — model selection (docs/252)", () => {
     expect(session?.serviceId).toBeUndefined();
     expect(session?.billingMode).toBeUndefined();
     expect(session?.providerRouteId).toBeUndefined();
-  });
-
-  it("never stores a triple naming a row the catalogue does not contain", () => {
-    for (const model of ["claude-opus-5", "sonnet", "opus", "claude-opus-4-8", "gpt-5.6-sol"]) {
-      mgr.setModel("s1", model);
-      const session = mgr.get("s1");
-      if (session?.serviceId && session.billingMode) {
-        expect(
-          selectionExists({
-            serviceId: session.serviceId,
-            billingMode: session.billingMode,
-            modelId: session.model ?? "",
-          }),
-          model,
-        ).toBe(true);
-      }
-    }
   });
 
   it("bills by the route, and leaves an unclassified one to the selection", () => {

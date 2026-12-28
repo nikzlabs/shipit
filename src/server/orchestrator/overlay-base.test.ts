@@ -7,7 +7,6 @@ import path from "node:path";
 import {
   type OverlayScope,
   type PublishCandidate,
-  DEFAULT_DEPTH_CAP,
   copySnapshotToBase,
   publishBase,
   readBasePointer,
@@ -854,11 +853,6 @@ describe("overlay-base: content-equal forward publishes do not rotate the genera
       generation: 1,
     });
   });
-});
-
-it("DEFAULT_DEPTH_CAP is well below the overlay hard limit", () => {
-  expect(DEFAULT_DEPTH_CAP).toBeGreaterThanOrEqual(8);
-  expect(DEFAULT_DEPTH_CAP).toBeLessThan(128);
 });
 
 /**

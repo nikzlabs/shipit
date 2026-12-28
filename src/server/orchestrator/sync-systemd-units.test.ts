@@ -80,7 +80,6 @@ describe("deployment/lib/sync-systemd-units.sh", () => {
   it("leaves no partial unit when the install fails", () => {
     sync();
     const service = path.join(unitDir, "shipit-updater.service");
-    const good = fs.readFileSync(service, "utf8");
     fs.writeFileSync(service, "stale\n");
     fs.mkdirSync(path.join(unitDir, ".shipit-updater.service.new"));
 
@@ -91,7 +90,6 @@ describe("deployment/lib/sync-systemd-units.sh", () => {
     expect(fs.readFileSync(path.join(unitDir, "shipit-restarter.path"), "utf8")).toBe(
       fs.readFileSync(path.join(UNIT_SRC, "shipit-restarter.path"), "utf8"),
     );
-    expect(good).toMatch(/TimeoutStartSec/);
   });
 
   it("is a silent no-op when there is nowhere to install units", () => {

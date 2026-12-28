@@ -409,9 +409,9 @@ describe("reattachInFlightTurns", () => {
     const h = makeHarness([{ sessionId: "s1", workerUrl: w.url, workerBuildId: "old-build" }]);
     const sweep = reattachInFlightTurns({
       ...h.deps,
-      confirmDelayMs: 50,
+      confirmDelayMs: 300,
     });
-    await new Promise((r) => setTimeout(r, 20));
+    await vi.waitFor(() => expect(w.probes()).toBe(1), { interval: 5 });
     await w.close();
 
     expect(await sweep).toBe(0);

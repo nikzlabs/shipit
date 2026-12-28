@@ -198,9 +198,13 @@ describe("session token publisher (docs/153 mid-turn publication)", () => {
     writeToken(accountSourceFile("acct-b"), 1_000);
     writeToken(sessionFile(), 1_000);
 
+    const watchFile = vi.spyOn(fs, "watchFile");
     startTokenWriteBackWatch({ credentialsDir: tmpDir, sessionId: "s1", agentId: "claude", ...FAST });
+    const armed = watchFile.mock.calls.length;
+    expect(armed).toBeGreaterThan(0);
     startTokenWriteBackWatch({ credentialsDir: tmpDir, sessionId: "s1", agentId: "claude", ...FAST });
-    expect(hasTokenWriteBackWatch("s1")).toBe(true);
+    expect(watchFile).toHaveBeenCalledTimes(armed);
+    watchFile.mockRestore();
     writeToken(sessionFile(), 2_000_000_000_000);
     await vi.waitUntil(() => readExpiry(sourceFile()) === 2_000_000_000_000, WAIT);
 

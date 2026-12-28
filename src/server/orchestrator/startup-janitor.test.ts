@@ -178,12 +178,12 @@ describe("runDiskJanitor", () => {
     expect(result.orphanVolumesRemoved).toBe(1);
   });
 
-  it("orphan volume sweep ignores rm failures (volume reattached / already gone)", async () => {
+  it("orphan volume sweep goes on after an rm failure (volume reattached / already gone)", async () => {
     const runDocker = (args: string[]): Promise<string> => {
       if (args[0] === "volume" && args[1] === "ls") {
-        return Promise.resolve("shipit-abc123def456_node_modules");
+        return Promise.resolve("shipit-abc123def456_node_modules\nshipit-def456abc123_node_modules");
       }
-      if (args[0] === "volume" && args[1] === "rm") {
+      if (args[0] === "volume" && args[1] === "rm" && args[2] === "shipit-abc123def456_node_modules") {
         return Promise.reject(new Error("volume is in use"));
       }
       return Promise.resolve("");
@@ -196,7 +196,7 @@ describe("runDiskJanitor", () => {
       runDocker,
     });
 
-    expect(result.orphanVolumesRemoved).toBe(0);
+    expect(result.orphanVolumesRemoved).toBe(1);
   });
 
   it("paces between destructive removals when paceMs is set (still removes all)", async () => {
@@ -636,12 +636,12 @@ describe("runDiskJanitor", () => {
     });
   });
 
-  it("orphan network sweep ignores rm failures (network reattached / already gone)", async () => {
+  it("orphan network sweep goes on after an rm failure (network reattached / already gone)", async () => {
     const runDocker = (args: string[]): Promise<string> => {
       if (args[0] === "network" && args[1] === "ls") {
-        return Promise.resolve("shipit-session-abc123def456");
+        return Promise.resolve("shipit-session-abc123def456\nshipit-session-def456abc123");
       }
-      if (args[0] === "network" && args[1] === "rm") {
+      if (args[0] === "network" && args[1] === "rm" && args[2] === "shipit-session-abc123def456") {
         return Promise.reject(new Error("network has active endpoints"));
       }
       return Promise.resolve("");
@@ -654,7 +654,7 @@ describe("runDiskJanitor", () => {
       runDocker,
     });
 
-    expect(result.orphanNetworksRemoved).toBe(0);
+    expect(result.orphanNetworksRemoved).toBe(1);
   });
 
   it("sweeps archived workspaces older than coldArtifactRetentionDays", async () => {
@@ -936,7 +936,7 @@ describe("runDiskJanitor", () => {
     } as unknown as Parameters<typeof runDiskJanitor>[0]["githubAuthManager"];
   }
 
-  function buildRepoGitFactory(opts: { deleteFails?: boolean } = {}) {
+  function buildRepoGitFactory(opts: { deleteFailsFor?: string } = {}) {
     const deleted: string[] = [];
     const expectedShas: (string | undefined)[] = [];
     const setRemoteUrlCalls: string[] = [];
@@ -945,7 +945,7 @@ describe("runDiskJanitor", () => {
       credentials.push(credential);
       return {
         deleteBranch: (branch: string, expectedSha?: string) => {
-          if (opts.deleteFails) return Promise.reject(new Error("push denied"));
+          if (branch === opts.deleteFailsFor) return Promise.reject(new Error("push denied"));
           expectedShas.push(expectedSha);
           deleted.push(branch);
           return Promise.resolve();
@@ -1062,7 +1062,9 @@ describe("runDiskJanitor", () => {
   });
 
   it("no-ops when GitHub auth is unauthenticated", async () => {
-    repoStore.add("https://github.com/example/repo.git");
+    const repoUrl = "https://github.com/example/repo.git";
+    repoStore.add(repoUrl);
+    fs.mkdirSync(path.join(tmpDir, "repo-cache", repoUrlToHash(repoUrl)), { recursive: true });
 
     const githubAuthManager = buildGitHubStub(
       { "example/repo": [{ name: "old-merged", states: ["MERGED"] }] },
@@ -1141,11 +1143,12 @@ describe("runDiskJanitor", () => {
         { name: "merged-2", states: ["MERGED"] },
       ],
     });
-    const { factory } = buildRepoGitFactory({ deleteFails: true });
+    const { factory, deleted } = buildRepoGitFactory({ deleteFailsFor: "shipit/merged-1" });
 
     const result = await sweepBranches(githubAuthManager, factory);
 
-    expect(result.orphanBranchesRemoved).toBe(0);
+    expect(deleted).toEqual(["shipit/merged-2"]);
+    expect(result.orphanBranchesRemoved).toBe(1);
   });
 
   it("excludes archived sessions from the live-branch set (unarchive regenerates branch)", async () => {
@@ -1510,6 +1513,7 @@ describe("runDiskJanitor", () => {
   });
 
   it("credential-dir sweep is a no-op when credentialsDir is omitted", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const result = await runDiskJanitor({
       sessionManager,
       repoStore,
@@ -1518,6 +1522,8 @@ describe("runDiskJanitor", () => {
     });
 
     expect(result.credentialDirsRemoved).toBe(0);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it("reclaims an orphan `shipit-<id>_overlay` volume (existing orphan-volume sweep)", async () => {
@@ -1637,11 +1643,14 @@ describe("runDiskJanitor", () => {
   });
 
   it("skips the egress-sidecar sweep entirely when no Docker client is wired", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const result = await runDiskJanitor({
       sessionManager, repoStore, stateDir: tmpDir,
       runDocker: () => Promise.resolve(""),
     });
 
     expect(result.orphanEgressSidecarsRemoved).toBe(0);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 });

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -27,8 +27,8 @@ const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
 
 describe("resolveDurablePin", () => {
-  it("records the first resolution and reuses it", async () => {
-    const resolve = vi.fn(async () => SHA_A);
+  it("resolves an unmoved tag to its record, with no warning", async () => {
+    const resolve = async () => SHA_A;
     expect(await resolveDurablePin({ storePath, consumerKey: "proj", repo, resolve })).toEqual({ commit: SHA_A });
 
     const again = await resolveDurablePin({ storePath, consumerKey: "proj", repo, resolve });

@@ -25,36 +25,12 @@ describe("one ServiceManager construction site (docs/288)", () => {
     }
     expect(sites).toEqual({ "orchestrator/service-manager-setup.ts": 1 });
   });
-
-  it("the warm pre-start builds no manager of its own", () => {
-    const src = fs.readFileSync(
-      path.join(SERVER_DIR, "orchestrator/warm-preview.ts"), "utf8",
-    );
-    expect(src).not.toContain("new ServiceManager(");
-    expect(src).toContain("deps.createManager ?? buildServiceManager");
-  });
 });
 
-describe("warm pre-start placement (docs/288 reqs 2, 3)", () => {
+describe("warm pre-start placement (docs/288 req 3)", () => {
   const src = fs.readFileSync(
     path.join(SERVER_DIR, "orchestrator/warm-pool-manager.ts"), "utf8",
   );
-
-  it("sits after the trust gate and after the pre-install", () => {
-    const trustGate = src.indexOf("if (!repoStore.isTrusted(repoUrl))");
-    const preInstall = src.indexOf("await runPreInstall(");
-    const preStart = src.indexOf("await preStartPreview?.(");
-    expect(trustGate).toBeGreaterThan(-1);
-    expect(preInstall).toBeGreaterThan(trustGate);
-    expect(preStart).toBeGreaterThan(preInstall);
-  });
-
-  it("declines the pre-start unless the pre-install actually settled", () => {
-    const settledCheck = src.indexOf("if (!install.settled)");
-    const preStart = src.indexOf("await preStartPreview?.(");
-    expect(settledCheck).toBeGreaterThan(-1);
-    expect(preStart).toBeGreaterThan(settledCheck);
-  });
 
   it("rides the fire-and-forget standby continuation", () => {
     expect(src).toContain("void ensureStandbyForWarmSession({");

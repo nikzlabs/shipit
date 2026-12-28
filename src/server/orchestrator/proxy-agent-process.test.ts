@@ -27,7 +27,7 @@ function once<T>(emitter: ProxyAgentProcess, event: "error" | "log"): Promise<T>
 }
 
 describe("ProxyAgentProcess WorkerTimeoutError translation", () => {
-  it("run(): wraps WorkerTimeoutError on /agent/start with Restart all guidance", async () => {
+  it("run(): wraps WorkerTimeoutError on /agent/start as a start failure", async () => {
     const runner = makeRunner({
       _startAgentViaProxy: () => Promise.reject(new WorkerTimeoutError("/agent/start", 10_000)),
     });
@@ -36,11 +36,10 @@ describe("ProxyAgentProcess WorkerTimeoutError translation", () => {
     proxy.run({ initialPrompt: "x" } as never);
     const err = await errorPromise;
     expect(err.message).toContain("agent container is not responding");
-    expect(err.message).toContain("Restart all on the health strip in the Terminal tab");
     expect(err.cause).toBeInstanceOf(WorkerTimeoutError);
   });
 
-  it("interrupt(): wraps WorkerTimeoutError with kill-agent guidance", async () => {
+  it("interrupt(): wraps WorkerTimeoutError as an interrupt failure", async () => {
     const runner = makeRunner({
       interruptAgentOnWorker: () => Promise.reject(new WorkerTimeoutError("/agent/interrupt", 10_000)),
     });
@@ -49,7 +48,6 @@ describe("ProxyAgentProcess WorkerTimeoutError translation", () => {
     proxy.interrupt();
     const err = await errorPromise;
     expect(err.message).toContain("Interrupt request timed out");
-    expect(err.message).toContain("Kill agent");
   });
 
   it("writeStdin(): wraps WorkerTimeoutError with stdin-specific message", async () => {

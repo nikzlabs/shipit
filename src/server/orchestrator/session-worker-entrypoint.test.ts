@@ -78,6 +78,8 @@ interface RunResult {
   gosuDrop: string | undefined;
   gosuPreps: string[];
   gosuPrepDirs: string[];
+  /** The umask that the dropped command inherits. */
+  dropUmask: string | undefined;
   pluginDir: string;
   prepChowns: string[];
 }
@@ -124,7 +126,7 @@ function runEntrypoint(dirs: string[], workerUid: string, opts: RunOpts = {}): R
   writeFileSync(gosuLog, "");
   writeFileSync(
     join(bin, "gosu"),
-    '#!/bin/sh\nprintf "%s\\n" "$*" >> "$GOSU_LOG"\nshift\nexec "$@"\n',
+    '#!/bin/sh\nprintf "%s\\n" "$*" >> "$GOSU_LOG"\numask >> "$UMASK_LOG"\nshift\nexec "$@"\n',
     { mode: 0o755 },
   );
   if (!opts.hideSetfacl) {
@@ -213,11 +215,15 @@ function runEntrypoint(dirs: string[], workerUid: string, opts: RunOpts = {}): R
       .replace(GOSU_PREP, (line, dir: string) => line.replaceAll(dir, redirected.get(dir)!)),
   );
 
-  const run = spawnSync("sh", [script, "true"], {
+  const umaskLog = join(root, "umask.log");
+  writeFileSync(umaskLog, "");
+  // A runner whose own umask is 002 would hide a lost `umask` line.
+  const run = spawnSync("sh", ["-c", 'umask 022; exec sh "$1" true', "sh", script], {
     env: {
       PATH: `${bin}:${process.env.PATH ?? ""}`,
       CHOWN_LOG: chownLog,
       GOSU_LOG: gosuLog,
+      UMASK_LOG: umaskLog,
       GROUP_LOG: groupLog,
       USERMOD_MARKER: join(root, "usermod.marker"),
       USERMOD_FAILS: opts.usermodFails ? "1" : "0",
@@ -244,6 +250,7 @@ function runEntrypoint(dirs: string[], workerUid: string, opts: RunOpts = {}): R
     gosuDrop: gosu.at(-1),
     gosuPreps: gosu.slice(0, -1),
     gosuPrepDirs: gosuPrepared.map((d) => redirected.get(d)!),
+    dropUmask: readFileSync(umaskLog, "utf8").split("\n").filter(Boolean).at(-1),
     pluginDir: redirected.get("/plugins")!,
     prepChowns: prepared
       .filter((d) => d !== "/plugins" || !opts.pluginDir)
@@ -890,12 +897,7 @@ describe("host journal readability (#1917)", () => {
   });
 
   it("drops to a group-writable umask, so a shared cache stays shared", () => {
-    // The command stubs cannot observe the inherited umask.
-    const source = readFileSync(ENTRYPOINT, "utf8");
-    const umask = source.indexOf("\numask 002");
-    const drop = source.lastIndexOf("exec gosu");
-    expect(umask).toBeGreaterThan(-1);
-    expect(umask).toBeLessThan(drop);
+    expect(runEntrypoint([tempDir()], OWN_UID).dropUmask).toBe("0002");
   });
 
   it("leaves the legacy root runtime untouched", () => {

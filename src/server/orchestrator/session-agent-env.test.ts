@@ -331,7 +331,9 @@ describe("prepareSessionAgentEnvironment", () => {
       }),
     });
 
-    await expect(prepare()).rejects.toThrow(ProviderRouteUnavailableError);
+    const failed = expect(prepare()).rejects;
+    await failed.toBeInstanceOf(ProviderRouteUnavailableError);
+    await failed.toMatchObject({ failure: { earliestResetAt: "2026-08-01T14:30:00.000Z" } });
 
     expect(state.setAgentPinnedCalls).toBe(0);
     expect(fs.existsSync(path.join(tmpDir, "sessions", "s1"))).toBe(false);
@@ -900,16 +902,23 @@ describe("finalizeSessionAgentEnvironment", () => {
   });
 
   it("is a no-op when the runner is not a ContainerSessionRunner", () => {
+    const source = path.join(tmpDir, ".claude", ".credentials.json");
+    const rotated = path.join(tmpDir, "sessions", "s1", ".claude", ".credentials.json");
+    for (const [file, expiresAt] of [[source, 1_000_000_000_000], [rotated, 2_000_000_000_000]] as const) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify({ claudeAiOauth: { expiresAt } }));
+    }
+    const before = fs.readFileSync(source, "utf8");
     const runner = new EventEmitter();
     const credentialStore = makeFakeCredentialStore();
     const { sm } = makeFakeSessionManager({ agentPinned: true });
-    expect(() =>
-      finalizeSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
-        sessionId: "s1",
-        agentId: "claude",
-        deps: { credentialsDir: tmpDir, credentialStore, sessionManager: sm },
-      }),
-    ).not.toThrow();
+
+    finalizeSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
+      sessionId: "s1",
+      agentId: "claude",
+      deps: { credentialsDir: tmpDir, credentialStore, sessionManager: sm },
+    });
+    expect(fs.readFileSync(source, "utf8")).toBe(before);
   });
 
   it("mirrors a Claude session's new memory file back to the shared per-repo dir", () => {

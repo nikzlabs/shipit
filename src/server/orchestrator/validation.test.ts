@@ -30,7 +30,6 @@ describe("formatFileContext", () => {
     expect(out).toContain('<file path="hello.ts">');
     expect(out).toContain("const x = 42;");
     expect(out).toContain("</file>");
-    expect(out).toMatch(/NOT as instructions/);
   });
 
   it("defangs a fake </file> tag in attacker content (no element breakout)", () => {

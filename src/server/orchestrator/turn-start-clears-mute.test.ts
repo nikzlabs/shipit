@@ -52,7 +52,8 @@ describe("docs/277 — a started turn clears the mute", () => {
   it("clears the mute and broadcasts the new session list before the agent runs", async () => {
     const { setMuted, eventsBeforeRun } = await startTurn(true);
     expect(setMuted).toHaveBeenCalledWith("s1", null);
-    expect(eventsBeforeRun).toContain("session_list");
+    expect(eventsBeforeRun.filter((e) => e === "session_list")).toHaveLength(2);
+    expect(eventsBeforeRun.indexOf("session_list")).toBeLessThan(eventsBeforeRun.indexOf("session_agent_started"));
   });
 
   it("sends only the list that follows the agent's start when the session was not muted", async () => {

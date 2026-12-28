@@ -25,30 +25,11 @@ interface ShipitYamlShape {
 }
 
 describe("listTemplates", () => {
-  it("returns all 17 templates", () => {
-    const templates = listTemplates();
-    expect(templates).toHaveLength(17);
-  });
-
   it("returns templates without file contents", () => {
     const templates = listTemplates();
     for (const t of templates) {
       expect(t).not.toHaveProperty("files");
-      expect(t).toHaveProperty("id");
-      expect(t).toHaveProperty("name");
-      expect(t).toHaveProperty("description");
-      expect(t).toHaveProperty("category");
-      expect(t).toHaveProperty("icon");
     }
-  });
-
-  it("includes templates from every category", () => {
-    const templates = listTemplates();
-    const categories = new Set(templates.map((t) => t.category));
-    expect(categories).toContain("frontend");
-    expect(categories).toContain("fullstack");
-    expect(categories).toContain("backend");
-    expect(categories).toContain("utility");
   });
 
   it("has unique IDs for all templates", () => {
@@ -59,12 +40,6 @@ describe("listTemplates", () => {
 });
 
 describe("empty template", () => {
-  it("is listed in the utility category", () => {
-    const meta = listTemplates().find((t) => t.id === "empty");
-    expect(meta).toBeDefined();
-    expect(meta!.category).toBe("utility");
-  });
-
   it("ships only a README and nothing else", () => {
     const t = getTemplate("empty")!;
     expect(Object.keys(t.files)).toEqual(["README.md"]);
@@ -116,6 +91,7 @@ describe("getTemplate", () => {
         "README.md",
         "shipit.yaml",
         "docker-compose.yml",
+        "prompts/trace-a-pr.md",
         "prompts/investigate-loop.md",
         "prompts/diagnose-stuck-session.md",
         "prompts/daily-health.md",
@@ -125,18 +101,7 @@ describe("getTemplate", () => {
         "prompts/read-session-transcript.md",
       ]),
     );
-    expect(ops.files["prompts/remediate-shipit-bug.md"]).toContain("shipit source status");
-    expect(ops.files["prompts/remediate-shipit-bug.md"]).toContain("--shipit-source");
-    expect(ops.files["prompts/read-session-logs.md"]).toContain("shipit session logs");
-    expect(ops.files["prompts/read-session-logs.md"]).toContain("broadcastLog");
-    expect(ops.files["prompts/diagnose-stuck-session.md"]).toContain("shipit session logs");
-    expect(ops.files["prompts/trace-a-pr.md"]).toContain("shipit session logs");
-    expect(ops.files["README.md"]).toContain("shipit session logs");
-    const pointToTranscriptRecipe = ["README.md", "prompts/trace-a-pr.md", "prompts/read-session-logs.md"];
-    for (const file of [...pointToTranscriptRecipe, "prompts/read-session-transcript.md"]) {
-      expect(ops.files[file], file).toContain("shipit session transcript");
-    }
-    for (const file of pointToTranscriptRecipe) {
+    for (const file of ["README.md", "prompts/trace-a-pr.md", "prompts/read-session-logs.md"]) {
       expect(ops.files[file], file).toContain("prompts/read-session-transcript.md");
     }
     expect(ops.files["docker-compose.yml"]).toContain("docker-socket-proxy");

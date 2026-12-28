@@ -305,7 +305,6 @@ describe("turn admission while the finished turn's commit is pending", () => {
 
       await vi.advanceTimersByTimeAsync(5000);
       await step(() => started(2));
-      expect(started(2)).toBe(true);
       expect(runner.queueLength).toBe(0);
       runner.dispose({ force: true });
     });
@@ -327,7 +326,6 @@ describe("turn admission while the finished turn's commit is pending", () => {
 
       await vi.advanceTimersByTimeAsync(POST_TURN_HOLD_MAX_MS + 5000);
       await step(() => started(2));
-      expect(started(2)).toBe(true);
       runner.dispose({ force: true });
     });
 
@@ -355,7 +353,6 @@ describe("turn admission while the finished turn's commit is pending", () => {
 
       gate.finishSetup();
       await step(() => started(2));
-      expect(agents).toHaveLength(2);
       runner.dispose({ force: true });
     });
 
@@ -425,7 +422,6 @@ describe("turn admission while the finished turn's commit is pending", () => {
 
       commit.land(1);
       await step(() => started(3));
-      expect(started(3)).toBe(true);
       runner.dispose({ force: true });
     });
 

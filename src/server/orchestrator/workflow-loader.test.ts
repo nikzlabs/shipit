@@ -131,7 +131,10 @@ on:
 jobs: {}
 `;
     const parsed = parseWorkflowContent(yaml);
-    expect(parsed.events).toHaveLength(2);
+    expect(parsed.events).toEqual([
+      ev("push", { pathsInclude: ["src/**"] }),
+      ev("pull_request", { pathsIgnore: ["**.md"] }),
+    ]);
   });
 
   it("extracts branch filters alongside path filters", () => {

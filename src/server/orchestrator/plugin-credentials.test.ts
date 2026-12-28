@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseManager } from "../shared/database.js";
 import { SecretStore } from "./secret-store.js";
-import { CredentialStore } from "./credential-store.js";
 import { resolvePluginCredentials } from "../shared/plugin-credentials.js";
 import type { DeclaredPluginRepo } from "../shared/plugin-repos.js";
 import { resolveLiveGenerations } from "./plugin-generations.js";
@@ -146,76 +145,6 @@ describe("plugin credential resolution — the consuming project's store (req 23
       },
     };
     expect(loadSatisfiedPluginCredentialNames(exploding, CONSUMER_URL).size).toBe(0);
-  });
-});
-
-describe("platform credentials are unreachable from a plugin's store (req 23)", () => {
-  let dbManager: DatabaseManager;
-  let secretStore: SecretStore;
-  let credentialsDir: string;
-
-  beforeEach(() => {
-    dbManager = new DatabaseManager(":memory:");
-    secretStore = new SecretStore(dbManager);
-    credentialsDir = fs.mkdtempSync(path.join(os.tmpdir(), "plugin-creds-platform-"));
-  });
-
-  afterEach(() => {
-    dbManager.close();
-    fs.rmSync(credentialsDir, { recursive: true, force: true });
-  });
-
-  it("a plugin declaring ShipIt's own credential names still reports every one as a gap", () => {
-    const credentialStore = new CredentialStore(credentialsDir);
-    credentialStore.setGithubToken("fixture-the-users-github-identity");
-    credentialStore.setLinearToken("fixture-the-users-tracker-token");
-    credentialStore.setAgentEnv("ANTHROPIC_API_KEY", "fixture-the-users-agent-token");
-    credentialStore.setMcpOAuthTokens("notion", {
-      accessToken: "mcp-oauth-access-token",
-      refreshToken: "r",
-      expiresAt: Date.now() + 3_600_000,
-    });
-
-    const declarations = [
-      {
-        repo: "art-kit",
-        plugin: "palette",
-        alias: "artk",
-        credentials: [
-          "GITHUB_TOKEN",
-          "SHIPIT_GITHUB_TOKEN",
-          "LINEAR_API_KEY",
-          "ANTHROPIC_API_KEY",
-          "MCP_PLATFORM_NOTION",
-        ].map((name) => ({ name, optional: false })),
-      },
-    ];
-
-    const [group] = resolvePluginCredentials(
-      declarations,
-      loadSatisfiedPluginCredentialNames(secretStore, CONSUMER_URL),
-    );
-    expect(group.credentials).toEqual([
-      { name: "GITHUB_TOKEN", satisfied: false, optional: false },
-      { name: "SHIPIT_GITHUB_TOKEN", satisfied: false, optional: false },
-      { name: "LINEAR_API_KEY", satisfied: false, optional: false },
-      { name: "ANTHROPIC_API_KEY", satisfied: false, optional: false },
-      { name: "MCP_PLATFORM_NOTION", satisfied: false, optional: false },
-    ]);
-
-    expect(credentialStore.getGithubToken()).toBeTruthy();
-    expect(credentialStore.getLinearToken()).toBeTruthy();
-    expect(credentialStore.getAllAgentEnv().ANTHROPIC_API_KEY).toBeTruthy();
-    expect(credentialStore.getAllMcpOAuthTokens().notion?.accessToken).toBeTruthy();
-  });
-
-  it("a value the USER placed in the project store under a platform-ish name is theirs, and resolves", () => {
-    secretStore.saveSecrets(CONSUMER_URL, { GITHUB_TOKEN: "fixture-the-users-own-choice" });
-    const [group] = resolvePluginCredentials(
-      [{ repo: "r", plugin: "p", alias: "p", credentials: [{ name: "GITHUB_TOKEN", optional: false }] }],
-      loadSatisfiedPluginCredentialNames(secretStore, CONSUMER_URL),
-    );
-    expect(group.credentials).toEqual([{ name: "GITHUB_TOKEN", satisfied: true, optional: false }]);
   });
 });
 

@@ -342,7 +342,7 @@ describe("a project secret copy with a workspace volume", () => {
     const dir = setup(SECRET_STACK);
     fs.writeFileSync(path.join(dir, "tok.txt"), "s3cret");
     const { mgr, fake } = harness(dir, { extra: { workspaceVolume: "shipit-ws" } });
-    await mgr.start().catch(() => {});
+    await expect(mgr.start()).rejects.toThrow(/could not locate .* inside the workspace volume/);
     expect(fake.ups).toEqual([]);
   });
 });

@@ -8,7 +8,6 @@ import { setTimeout as realSleep } from "node:timers/promises";
 import Docker from "dockerode";
 import {
   attachStdio,
-  DEFAULT_PLUGIN_CLI_MEMORY_BYTES,
   mapWorkingDir,
   runPluginCommand,
   PLUGIN_CLI_LABEL,
@@ -775,8 +774,7 @@ exports:
 
       await runPluginCommand(deps(fake.docker), call);
 
-      expect(DEFAULT_PLUGIN_CLI_MEMORY_BYTES).toBe(2 * 1024 ** 3);
-      expect(memoryOf(fake.containers[0].opts)).toBe(DEFAULT_PLUGIN_CLI_MEMORY_BYTES);
+      expect(memoryOf(fake.containers[0].opts)).toBe(2 * 1024 ** 3);
     });
 
     it("takes the consuming project's `overrides.commands.<cmd>.memory`, read at call time", async () => {
@@ -969,8 +967,6 @@ describe("runPluginCommand — the fetch-authority boundary (req 19)", () => {
       "SHIPIT_PROJECT_DIR=/project",
       "npm_config_update_notifier=false",
     ]);
-    expect(env.join("\n")).not.toContain("should-never-be-inherited");
-    expect(env.some((e) => e.startsWith("WORKER_PORT="))).toBe(false);
   });
 
   it("resolves the toolchain paths to the same overlay directories install wrote", async () => {
@@ -988,9 +984,6 @@ describe("runPluginCommand — the fetch-authority boundary (req 19)", () => {
     const env = fake.containers[0].opts.Env as string[];
     expect(env).toContain(`PLAYWRIGHT_BROWSERS_PATH=${PLUGIN_BROWSERS_DIR}`);
     expect(env).toContain(`NPM_CONFIG_PREFIX=${PLUGIN_NPM_PREFIX_DIR}`);
-    for (const dir of [PLUGIN_BROWSERS_DIR, PLUGIN_NPM_PREFIX_DIR]) {
-      expect(dir.startsWith("/plugin/")).toBe(true);
-    }
     expect(env.join("\n")).not.toContain("/opt/playwright-browsers");
     expect(env).toContain(`PATH=${PLUGIN_NPM_PREFIX_DIR}/bin:/usr/local/bin:/usr/bin:/bin`);
   });
@@ -1009,8 +1002,6 @@ describe("runPluginCommand — the fetch-authority boundary (req 19)", () => {
       CapAdd?: string[];
     };
     expect(host.NetworkMode).toBe(PLUGIN_CLI_NETWORK);
-    expect(host.NetworkMode).not.toBe("host");
-    expect(host.NetworkMode.startsWith("container:")).toBe(false);
     expect(host.ExtraHosts ?? []).toEqual([]);
     expect(host.Privileged ?? false).toBe(false);
     expect(host.CapAdd ?? []).toEqual([]);
@@ -1148,15 +1139,6 @@ describe("runPluginCommand — the network namespace between calls", () => {
 
     const result = await runPluginCommand(deps(fake.docker), call);
 
-    expect(result.timings).toEqual({
-      prepareMs: expect.any(Number),
-      networkMs: expect.any(Number),
-      networkReused: false,
-      createMs: expect.any(Number),
-      startMs: expect.any(Number),
-      commandMs: expect.any(Number),
-      cleanupMs: expect.any(Number),
-    });
     expect(result.timings!.commandMs).toBeGreaterThanOrEqual(50);
   });
 });

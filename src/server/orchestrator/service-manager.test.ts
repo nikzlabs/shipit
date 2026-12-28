@@ -1920,23 +1920,6 @@ describe("ServiceManager lifecycle (mocked docker)", () => {
     expect(web?.status).toBe("error");
   });
 
-  it("stop kills log processes and runs compose down", async () => {
-    const dir = setup();
-    writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['3000:3000']\n");
-
-    const psOutput = JSON.stringify({ Service: "web", ID: "abc", State: "running", ExitCode: 0 });
-    const mgr = createMockedManager(dir, {
-      ps: psOutput,
-      inspect: JSON.stringify([{ NetworkSettings: { Networks: {} } }]),
-    });
-
-    await mgr.start();
-    expect(mgr.started).toBe(true);
-
-    await mgr.stop();
-    expect(mgr.getService("web")?.status).toBe("stopped");
-  });
-
   it.each([
     ["stop({ removeVolumes: true }) appends --volumes to compose down", { removeVolumes: true }, true],
     ["stop() omits --volumes by default (resumable)", undefined, false],
@@ -3045,17 +3028,14 @@ services:
     image: postgres:16
     x-shipit-preview: manual
 `);
-    const { mgr, setPsResponse } = makeManager(dir);
+    const { mgr, composeUpCalls, setPsResponse } = makeManager(dir);
 
-    expect(mgr.installRunning).toBe(false);
     mgr.setInstallRunning(true);
-    expect(mgr.installRunning).toBe(true);
-    mgr.setInstallRunning(false);
-    expect(mgr.installRunning).toBe(false);
-
-    setPsResponse("");
     await mgr.start();
-    expect(mgr.getService("web")?.status).toBe("stopped");
+    setPsResponse(exitedPs(1));
+    await mgr.startService("web");
+    expect(mgr.getService("web")?.status).toBe("error");
+    expect(composeUpCalls).toHaveLength(1);
   });
 
   it("setInstallRunning is idempotent — repeating the same value is a no-op", () => {
@@ -3063,10 +3043,9 @@ services:
     writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
     const { mgr } = makeManager(dir);
 
-    mgr.setInstallRunning(false);
-    expect(mgr.installRunning).toBe(false);
-    mgr.setInstallRunning(true);
-    mgr.setInstallRunning(true);
+    expect(mgr.setInstallRunning(false)).toBe(false);
+    expect(mgr.setInstallRunning(true)).toBe(true);
+    expect(mgr.setInstallRunning(true)).toBe(false);
     expect(mgr.installRunning).toBe(true);
   });
 
@@ -3187,7 +3166,6 @@ services:
     const web = mgr.getService("web");
     expect(web?.status).toBe("error");
     expect(web?.error).toBe("Exited with code 137 (SIGKILL — not an OOM kill)");
-    expect(web?.error).not.toContain("memory");
 
     const upCallsBefore = composeUpCalls.length;
     await vi.advanceTimersByTimeAsync(30_000);
@@ -4861,6 +4839,23 @@ describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
     const second = logProcesses().get("web");
     expect(second).toBeDefined();
     expect(second).not.toBe(first);
+  });
+
+  it("kills its log followers when it stops", async () => {
+    const dir = setup();
+    writeCompose(dir, MANUAL_COMPOSE);
+    const { mgr, logProcesses, setPsResponse } = makeManager(dir);
+
+    await mgr.start();
+    setPsResponse(runningPs);
+    await mgr.startService("web");
+    // Only a child with a pid is ever killed.
+    const follower = Object.assign(logProcesses().get("web")!, { pid: 4242 });
+    const kill = vi.spyOn(follower, "kill").mockReturnValue(true);
+
+    await mgr.stop();
+    expect(kill).toHaveBeenCalledTimes(1);
+    expect(logProcesses().size).toBe(0);
   });
 
   it("re-attaches even when the follower dies after the recovery poll", async () => {

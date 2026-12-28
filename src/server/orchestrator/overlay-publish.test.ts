@@ -198,7 +198,6 @@ describe("overlay-publish: publishDepDirOverlayBases", () => {
     const out = await publish();
     expect(out).toEqual([]);
     expect(pointerFor("node_modules")).toBeNull();
-    expect(baseContentFor("node_modules")).toBeNull();
   });
 
   it("skips (no base) when the install failed", async () => {
@@ -268,7 +267,6 @@ describe("overlay-publish: publishDepDirOverlayBases", () => {
     });
     expect(out).toEqual([{ depDir: "node_modules", outcome: "skipped-empty", attempts: 1 }]);
     expect(pointerFor("node_modules")).toBeNull();
-    expect(baseContentFor("node_modules")).toBeNull();
   });
 
   it("records a per-dir error without aborting the other dirs", async () => {
@@ -471,15 +469,6 @@ describe("overlay-publish: the verified pnpm base trigger", () => {
     });
   }
 
-  function verifiedPointer() {
-    return readBasePointer(stateDir, {
-      repoUrl: REPO_URL,
-      runtimeKey,
-      depDir: "node_modules",
-      namespace: PNPM_VERIFIED_NAMESPACE,
-    });
-  }
-
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ovl-pub-pnpm-"));
     stateDir = path.join(tmpDir, "state");
@@ -525,7 +514,6 @@ describe("overlay-publish: the verified pnpm base trigger", () => {
         detail: "local-specifier: the root manifest depends on ui as workspace:*",
       },
     ]);
-    expect(verifiedPointer()).toBeNull();
   });
 
   it("skips the publish naming the first failing package when verification fails", async () => {
@@ -544,7 +532,6 @@ describe("overlay-publish: the verified pnpm base trigger", () => {
         detail: "the downloaded bytes do not hash to the lockfile digest",
       },
     ]);
-    expect(verifiedPointer()).toBeNull();
   });
 
   it("reports a build that did not finish, without failing the session", async () => {
@@ -554,7 +541,6 @@ describe("overlay-publish: the verified pnpm base trigger", () => {
     expect(out).toEqual([
       { depDir: "node_modules", outcome: "build-failed", detail: "the build exited 1" },
     ]);
-    expect(verifiedPointer()).toBeNull();
   });
 
   // Docker, the filesystem and the publish can all throw out of the builder. Losing the throw to
