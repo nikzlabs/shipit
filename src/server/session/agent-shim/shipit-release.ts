@@ -2,19 +2,13 @@
 import {
   asString,
   fail,
-  parseFlags,
   success,
   type ShimIO,
 } from "./shim-common.js";
-import { REJECTED_HELP, formatError, type RunDeps } from "./shipit.js";
+import { parseKnownFlags, requireOk, type RunDeps } from "./shipit.js";
 
 function report(io: ShimIO, body: Record<string, unknown>, json: boolean, lines: string[]): void {
-  if (json) {
-    io.stdout(`${JSON.stringify(body)}\n`);
-    io.exit(0);
-    return;
-  }
-  success(io, lines.join("\n"));
+  success(io, json ? JSON.stringify(body) : lines.join("\n"));
 }
 
 /** A release takes no guess about a switch: a value on one is refused, even `=true`. */
@@ -25,13 +19,10 @@ function refuseSwitchValues(args: string[], io: ShimIO): void {
 
 export async function handleReleasePlan(args: string[], deps: RunDeps): Promise<void> {
   refuseSwitchValues(args, deps.io);
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit release plan", args, deps, {
     values: { "--version-source-path": "versionSourcePath" },
     booleans: { "--json": "json", "--prerelease": "prerelease" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit release plan: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   const payload: Record<string, unknown> = {};
   if (parsed.positional.length > 1) fail(deps.io, `Unexpected argument: ${parsed.positional[1]}`);
   if (parsed.positional[0] !== undefined) payload.bump = parsed.positional[0];
@@ -39,9 +30,7 @@ export async function handleReleasePlan(args: string[], deps: RunDeps): Promise<
   if (parsed.values.versionSourcePath) payload.versionSourcePath = parsed.values.versionSourcePath;
 
   const res = await deps.call("POST", "/agent-ops/release/plan", payload, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to plan release"), 1);
-  }
+  requireOk(res, deps, "Failed to plan release");
   const b = res.body;
   report(deps.io, b, parsed.booleans.has("json"), [
     `current:    ${asString(b.currentVersion)}`,
@@ -56,7 +45,7 @@ export async function handleReleasePlan(args: string[], deps: RunDeps): Promise<
 
 export async function handleReleasePrepare(args: string[], deps: RunDeps): Promise<void> {
   refuseSwitchValues(args, deps.io);
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit release prepare", args, deps, {
     values: {
       "--from": "from",
       "--release-branch": "releaseBranch",
@@ -72,9 +61,6 @@ export async function handleReleasePrepare(args: string[], deps: RunDeps): Promi
       "--allow-empty": "allowEmpty",
     },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit release prepare: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
 
   const payload: Record<string, unknown> = {};
   if (parsed.positional.length > 1) fail(deps.io, `Unexpected argument: ${parsed.positional[1]}`);
@@ -90,9 +76,7 @@ export async function handleReleasePrepare(args: string[], deps: RunDeps): Promi
   if (parsed.values.versionSourcePath) payload.versionSourcePath = parsed.values.versionSourcePath;
 
   const res = await deps.call("POST", "/agent-ops/release/prepare", payload, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to prepare release"), 1);
-  }
+  requireOk(res, deps, "Failed to prepare release");
   const b = res.body;
   const json = parsed.booleans.has("json");
   switch (b.kind) {

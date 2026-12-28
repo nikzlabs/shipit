@@ -5,6 +5,7 @@ import {
   fail,
   parseFlags,
   success,
+  type ParsedFlags,
   type ShimEnv,
   type ShimIO,
 } from "./shim-common.js";
@@ -610,6 +611,44 @@ export function formatError(
   const message = serverErrorMessage(res, fallback);
   const note = serverErrorNote(res.status);
   return note ? `${message}\n\n${note}` : message;
+}
+
+/** `command` is the name the refusal gives, such as "shipit issue view". */
+export function parseKnownFlags(
+  command: string,
+  args: string[],
+  deps: RunDeps,
+  spec: Parameters<typeof parseFlags>[1],
+): ParsedFlags {
+  const parsed = parseFlags(args, spec);
+  if (parsed.unsupported.length > 0) {
+    fail(deps.io, `Unsupported flag for ${command}: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
+  }
+  return parsed;
+}
+
+/** The body of a success, or null when `--json` printed it. */
+export async function requestOrPrint(
+  deps: RunDeps,
+  parsed: ParsedFlags,
+  method: "GET" | "POST",
+  path: string,
+  body: unknown,
+  failure: string,
+): Promise<Record<string, unknown> | null> {
+  const res = await deps.call(method, path, body, deps.env);
+  requireOk(res, deps, failure);
+  if (!parsed.booleans.has("json")) return res.body;
+  success(deps.io, JSON.stringify(res.body));
+  return null;
+}
+
+export function requireOk(
+  res: { status: number; body: Record<string, unknown> },
+  deps: RunDeps,
+  failure: string,
+): void {
+  if (res.status < 200 || res.status >= 300) fail(deps.io, formatError(res, failure), 1);
 }
 
 

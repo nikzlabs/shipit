@@ -14,6 +14,7 @@ import {
   parseFlags,
   readBodyFromFileOrStdin,
   success,
+  type ParsedFlags,
   type ShimEnv,
   type ShimIO,
 } from "./shim-common.js";
@@ -179,6 +180,27 @@ const RUN_VIEW_JSON_FIELDS = [...RUN_JSON_FIELDS, "jobs", "logs"];
 
 const WORKFLOW_JSON_FIELDS = ["id", "name", "path", "state", "url"];
 
+function parseKnownFlags(
+  command: string,
+  args: string[],
+  deps: RunDeps,
+  spec: Parameters<typeof parseFlags>[1],
+): ParsedFlags {
+  const parsed = parseFlags(args, spec);
+  if (parsed.unsupported.length > 0) {
+    fail(deps.io, `Unsupported flag for ${command}: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
+  }
+  return parsed;
+}
+
+function requireOk(
+  res: { status: number; body: Record<string, unknown> },
+  deps: RunDeps,
+  failure: string,
+): void {
+  if (res.status < 200 || res.status >= 300) fail(deps.io, formatError(res, failure), 1);
+}
+
 function jsonFields(
   raw: string,
   deps: RunDeps,
@@ -201,6 +223,16 @@ function jsonFields(
     );
   }
   return fields;
+}
+
+function requestedFields(
+  parsed: ParsedFlags,
+  deps: RunDeps,
+  command: string,
+  supported: string[],
+): string[] | undefined {
+  requireJsonForJq(deps, command, parsed);
+  return parsed.values.json !== undefined ? jsonFields(parsed.values.json, deps, command, supported) : undefined;
 }
 
 function existingPrNotice(body: Record<string, unknown>): string {
@@ -248,7 +280,7 @@ function safeBaseRef(value: unknown): string {
 }
 
 async function handlePrCreate(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("gh pr create", args, deps, {
     values: {
       "-t": "title", "--title": "title",
       "-b": "body", "--body": "body",
@@ -265,10 +297,6 @@ async function handlePrCreate(args: string[], deps: RunDeps): Promise<void> {
       "--web": "web", "-w": "web",
     },
   });
-
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for gh pr create: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   if (parsed.booleans.has("web")) {
     fail(deps.io, "ShipIt's gh shim does not support --web. The PR URL is printed on stdout.");
   }
@@ -298,7 +326,7 @@ async function handlePrCreate(args: string[], deps: RunDeps): Promise<void> {
 }
 
 async function handlePrEdit(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("gh pr edit", args, deps, {
     values: {
       "-t": "title", "--title": "title",
       "-b": "body", "--body": "body",
@@ -311,9 +339,6 @@ async function handlePrEdit(args: string[], deps: RunDeps): Promise<void> {
       "--remove-label": "removeLabel",
     },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for gh pr edit: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   const num = await resolvePrNumber(parsed.positional, deps, { repo: parsed.values.repo });
   const body = await resolveBody(parsed.values.body, parsed.values.bodyFile, deps, "gh pr edit");
   const addLabels = normalizeLabels(parsed.arrays.addLabel);
@@ -344,7 +369,7 @@ async function handlePrEdit(args: string[], deps: RunDeps): Promise<void> {
 }
 
 async function handlePrView(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("gh pr view", args, deps, {
     values: {
       "--json": "json",
       "--repo": "repo", "-R": "repo",
@@ -355,17 +380,10 @@ async function handlePrView(args: string[], deps: RunDeps): Promise<void> {
       "-c": "comments", "--comments": "comments",
     },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for gh pr view: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   if (parsed.booleans.has("web")) {
     fail(deps.io, "ShipIt's gh shim does not support --web.");
   }
-  requireJsonForJq(deps, "gh pr view", parsed);
-
-  const fields = parsed.values.json !== undefined
-    ? jsonFields(parsed.values.json, deps, "gh pr view", PR_VIEW_JSON_FIELDS)
-    : undefined;
+  const fields = requestedFields(parsed, deps, "gh pr view", PR_VIEW_JSON_FIELDS);
   const wantsComments = parsed.booleans.has("comments");
   // Fetch conversation data only when the output needs its extra round-trip.
   const wantsConversationJson = fields?.some((f) => PR_CONVERSATION_FIELDS.has(f)) === true;
@@ -532,7 +550,7 @@ function renderConversation(pr: Record<string, unknown>): string {
 }
 
 async function handlePrList(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("gh pr list", args, deps, {
     values: {
       "--state": "state",
       "--json": "json",
@@ -541,13 +559,7 @@ async function handlePrList(args: string[], deps: RunDeps): Promise<void> {
       ...JQ_FLAGS,
     },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for gh pr list: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
-  requireJsonForJq(deps, "gh pr list", parsed);
-  const fields = parsed.values.json !== undefined
-    ? jsonFields(parsed.values.json, deps, "gh pr list", PR_LIST_JSON_FIELDS)
-    : undefined;
+  const fields = requestedFields(parsed, deps, "gh pr list", PR_LIST_JSON_FIELDS);
 
   const state = parsed.values.state;
   if (state !== undefined && !PR_LIST_STATES.includes(state)) {
@@ -562,9 +574,7 @@ async function handlePrList(args: string[], deps: RunDeps): Promise<void> {
     limit: parseLimit(parsed.values.limit, deps, "gh pr list"),
   });
   const res = await deps.call("GET", `/agent-ops/pr/list${qs}`, undefined, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to list PRs"), 1);
-  }
+  requireOk(res, deps, "Failed to list PRs");
   const prs = (res.body.prs as Record<string, unknown>[] | undefined) ?? [];
   if (fields !== undefined) {
     emitJson(deps, "gh pr list", prs.map((pr) => filterJson(pr, fields)), parsed.values.jq);
@@ -581,14 +591,9 @@ async function handlePrList(args: string[], deps: RunDeps): Promise<void> {
 }
 
 async function handlePrStatus(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, { values: { "--repo": "repo", "-R": "repo" }, booleans: {} });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for gh pr status: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
+  const parsed = parseKnownFlags("gh pr status", args, deps, { values: { "--repo": "repo", "-R": "repo" }, booleans: {} });
   const res = await deps.call("GET", `/agent-ops/pr/status${targetQuery(deps, parsed.values.repo)}`, undefined, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to fetch PR status"), 1);
-  }
+  requireOk(res, deps, "Failed to fetch PR status");
   const pr = res.body.pr as Record<string, unknown> | null;
   if (!pr) {
     success(deps.io, "No PR for the current branch.");
@@ -603,16 +608,13 @@ async function handlePrStatus(args: string[], deps: RunDeps): Promise<void> {
 }
 
 async function handlePrComment(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("gh pr comment", args, deps, {
     values: {
       "-b": "body", "--body": "body",
       "--body-file": "bodyFile", "-F": "bodyFile",
       "--repo": "repo", "-R": "repo",
     },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for gh pr comment: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   const body = await resolveBody(parsed.values.body, parsed.values.bodyFile, deps, "gh pr comment");
   if (!body) fail(deps.io, "gh pr comment: -b/--body is required.");
   const num = await resolvePrNumber(parsed.positional, deps, { repo: parsed.values.repo });
@@ -625,12 +627,9 @@ async function handlePrComment(args: string[], deps: RunDeps): Promise<void> {
 }
 
 async function handlePrSimple(args: string[], deps: RunDeps, op: "ready" | "close" | "reopen"): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags(`gh pr ${op}`, args, deps, {
     values: { "--repo": "repo", "-R": "repo" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for gh pr ${op}: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   const num = await resolvePrNumber(parsed.positional, deps, { requiredFor: op === "reopen", repo: parsed.values.repo });
   const res = await deps.call("POST", `/agent-ops/pr/${num}/${op}`, targetBody(deps, parsed.values.repo), deps.env);
   if (res.status >= 200 && res.status < 300) {
@@ -645,7 +644,7 @@ async function handlePrSimple(args: string[], deps: RunDeps, op: "ready" | "clos
 const MERGE_NOT_YET_EXIT = 8;
 
 async function handlePrMerge(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("gh pr merge", args, deps, {
     values: { "--repo": "repo", "-R": "repo" },
     booleans: {
       "--merge": "merge",
@@ -656,9 +655,6 @@ async function handlePrMerge(args: string[], deps: RunDeps): Promise<void> {
       "-d": "deleteBranch", "--delete-branch": "deleteBranch",
     },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for gh pr merge: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   if (parsed.booleans.has("admin")) {
     fail(
       deps.io,
@@ -723,9 +719,7 @@ async function resolvePrNumber(
     fail(deps.io, "PR number is required.");
   }
   const res = await deps.call("GET", `/agent-ops/pr/status${targetQuery(deps, opts.repo)}`, undefined, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to look up the PR for the current branch"), 1);
-  }
+  requireOk(res, deps, "Failed to look up the PR for the current branch");
   const pr = res.body.pr as Record<string, unknown> | null;
   if (!pr || typeof pr.number !== "number") {
     fail(deps.io, "No open PR for the current branch — pass a PR number explicitly.");
@@ -753,7 +747,7 @@ function formatError(
 
 
 async function handleRunList(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("gh run list", args, deps, {
     values: {
       "-w": "workflow", "--workflow": "workflow",
       "-b": "branch", "--branch": "branch",
@@ -764,13 +758,7 @@ async function handleRunList(args: string[], deps: RunDeps): Promise<void> {
       ...JQ_FLAGS,
     },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for gh run list: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
-  requireJsonForJq(deps, "gh run list", parsed);
-  const fields = parsed.values.json !== undefined
-    ? jsonFields(parsed.values.json, deps, "gh run list", RUN_JSON_FIELDS)
-    : undefined;
+  const fields = requestedFields(parsed, deps, "gh run list", RUN_JSON_FIELDS);
   const qs = targetQuery(deps, parsed.values.repo, {
     workflow: parsed.values.workflow,
     branch: parsed.values.branch,
@@ -778,9 +766,7 @@ async function handleRunList(args: string[], deps: RunDeps): Promise<void> {
     limit: parseLimit(parsed.values.limit, deps, "gh run list"),
   });
   const res = await deps.call("GET", `/agent-ops/run/list${qs}`, undefined, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to list workflow runs"), 1);
-  }
+  requireOk(res, deps, "Failed to list workflow runs");
   const runs = (res.body.runs as Record<string, unknown>[] | undefined) ?? [];
   if (fields !== undefined) {
     emitJson(deps, "gh run list", runs.map((r) => filterJson(r, fields)), parsed.values.jq);
@@ -805,7 +791,7 @@ async function handleRunList(args: string[], deps: RunDeps): Promise<void> {
 }
 
 async function handleRunView(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("gh run view", args, deps, {
     values: {
       "--json": "json",
       "--repo": "repo", "-R": "repo",
@@ -817,16 +803,10 @@ async function handleRunView(args: string[], deps: RunDeps): Promise<void> {
       "-w": "web", "--web": "web",
     },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for gh run view: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   if (parsed.booleans.has("web")) {
     fail(deps.io, "ShipIt's gh shim does not support --web. The run details are printed on stdout.");
   }
-  requireJsonForJq(deps, "gh run view", parsed);
-  const fields = parsed.values.json !== undefined
-    ? jsonFields(parsed.values.json, deps, "gh run view", RUN_VIEW_JSON_FIELDS)
-    : undefined;
+  const fields = requestedFields(parsed, deps, "gh run view", RUN_VIEW_JSON_FIELDS);
   const wantsLog = parsed.booleans.has("log");
   const wantsLogFailed = parsed.booleans.has("logFailed");
   const qs = targetQuery(deps, parsed.values.repo, {
@@ -835,9 +815,7 @@ async function handleRunView(args: string[], deps: RunDeps): Promise<void> {
     logFailed: wantsLogFailed ? "true" : undefined,
   });
   const res = await deps.call("GET", `/agent-ops/run/view${qs}`, undefined, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to view workflow run"), 1);
-  }
+  requireOk(res, deps, "Failed to view workflow run");
   const run = res.body.run as Record<string, unknown> | null;
   if (!run) {
     fail(deps.io, "No workflow run found.", 1);
@@ -903,9 +881,7 @@ async function handleRunRerun(args: string[], deps: RunDeps): Promise<void> {
     ...targetBody(deps, parsed.values.repo),
   };
   const res = await deps.call("POST", "/agent-ops/run/rerun", payload, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to re-run the workflow run"), 1);
-  }
+  requireOk(res, deps, "Failed to re-run the workflow run");
   const run = (res.body.run as Record<string, unknown> | null) ?? {};
   const what = onlyFailed ? "Re-running failed jobs in" : "Re-running";
   const id = asString(run.databaseId) || raw || "";
@@ -918,7 +894,7 @@ async function handleRunRerun(args: string[], deps: RunDeps): Promise<void> {
 }
 
 async function handleWorkflowList(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("gh workflow list", args, deps, {
     values: {
       "--json": "json",
       "--repo": "repo", "-R": "repo",
@@ -927,18 +903,10 @@ async function handleWorkflowList(args: string[], deps: RunDeps): Promise<void> 
     },
     booleans: { "-a": "all", "--all": "all" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for gh workflow list: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
-  requireJsonForJq(deps, "gh workflow list", parsed);
-  const fields = parsed.values.json !== undefined
-    ? jsonFields(parsed.values.json, deps, "gh workflow list", WORKFLOW_JSON_FIELDS)
-    : undefined;
+  const fields = requestedFields(parsed, deps, "gh workflow list", WORKFLOW_JSON_FIELDS);
   const limit = parseLimit(parsed.values.limit, deps, "gh workflow list");
   const res = await deps.call("GET", `/agent-ops/workflow/list${targetQuery(deps, parsed.values.repo)}`, undefined, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to list workflows"), 1);
-  }
+  requireOk(res, deps, "Failed to list workflows");
   const all = (res.body.workflows as Record<string, unknown>[] | undefined) ?? [];
   const workflows = limit !== undefined ? all.slice(0, Number(limit)) : all;
   if (fields !== undefined) {
@@ -956,7 +924,7 @@ async function handleWorkflowList(args: string[], deps: RunDeps): Promise<void> 
 }
 
 async function handleWorkflowView(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("gh workflow view", args, deps, {
     values: {
       "--json": "json",
       "--repo": "repo", "-R": "repo",
@@ -967,13 +935,7 @@ async function handleWorkflowView(args: string[], deps: RunDeps): Promise<void> 
       "-y": "yaml", "--yaml": "yaml",
     },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for gh workflow view: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
-  requireJsonForJq(deps, "gh workflow view", parsed);
-  const fields = parsed.values.json !== undefined
-    ? jsonFields(parsed.values.json, deps, "gh workflow view", WORKFLOW_JSON_FIELDS)
-    : undefined;
+  const fields = requestedFields(parsed, deps, "gh workflow view", WORKFLOW_JSON_FIELDS);
   if (parsed.booleans.has("web")) {
     fail(deps.io, "ShipIt's gh shim does not support --web.");
   }
@@ -986,9 +948,7 @@ async function handleWorkflowView(args: string[], deps: RunDeps): Promise<void> 
   }
   const qs = targetQuery(deps, parsed.values.repo, { workflow: wf });
   const res = await deps.call("GET", `/agent-ops/workflow/view${qs}`, undefined, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to view workflow"), 1);
-  }
+  requireOk(res, deps, "Failed to view workflow");
   const workflow = res.body.workflow as Record<string, unknown> | null;
   if (!workflow) {
     fail(deps.io, `No workflow matching "${wf}" found.`, 1);

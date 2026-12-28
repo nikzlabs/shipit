@@ -1,5 +1,6 @@
 
 import type { ToolDescriptor } from "./types.js";
+import { postToWorker } from "./worker-call.js";
 import { MAX_BUG_REPORT_BODY_LENGTH, MAX_BUG_REPORT_TITLE_LENGTH } from "../../shared/bug-report-limits.js";
 
 const TOOL_DESCRIPTION = [
@@ -50,35 +51,14 @@ export const bugTool: ToolDescriptor = {
   inputSchema,
   async call(args, { workerUrl }) {
     const a = args as { title?: string; body?: string };
-    try {
-      const res = await fetch(`${workerUrl}/agent-ops/bug/report`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: a.title, body: a.body }),
-      });
-      const body = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        message?: string;
-      };
-      if (!res.ok) {
-        const reason = body.error || `bug-report service returned HTTP ${res.status}`;
-        return {
-          content: [{ type: "text", text: `report_shipit_bug failed: ${reason}` }],
-          isError: true,
-        };
-      }
-      const message =
-        body.message ??
-        "A redacted bug-report card has been posted in the chat for the user to review and confirm. Nothing has been filed yet. You will be told the outcome at the start of the user's next message — the issue number and URL if they confirm, or that it was declined if they cancel — so don't ask them how it was resolved.";
-      return { content: [{ type: "text", text: message }] };
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      return {
-        content: [
-          { type: "text", text: `report_shipit_bug could not reach the worker: ${reason}` },
-        ],
-        isError: true,
-      };
-    }
+    const res = await postToWorker<{ message?: string }>(
+      workerUrl, "/agent-ops/bug/report", "report_shipit_bug", { title: a.title, body: a.body }, "bug-report",
+    );
+    if ("content" in res) return res;
+    const { body } = res;
+    const message =
+      body.message ??
+      "A redacted bug-report card has been posted in the chat for the user to review and confirm. Nothing has been filed yet. You will be told the outcome at the start of the user's next message — the issue number and URL if they confirm, or that it was declined if they cancel — so don't ask them how it was resolved.";
+    return { content: [{ type: "text", text: message }] };
   },
 };

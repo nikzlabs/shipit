@@ -1,5 +1,6 @@
 
 import type { ToolDescriptor } from "./types.js";
+import { postToWorker } from "./worker-call.js";
 
 const TOOL_DESCRIPTION = [
   "Show the user a visual artifact — a diagram, chart, graph, mockup, wireframe,",
@@ -100,46 +101,24 @@ export const presentTool: ToolDescriptor = {
       title?: string;
       inline?: boolean;
     };
-    try {
-      const res = await fetch(`${workerUrl}/agent-ops/present/submit`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          file: a.file,
-          mimeType: a.mimeType,
-          title: a.title,
-          inline: a.inline === true,
-        }),
-      });
-      const body = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        status?: string;
-        viewUrl?: string;
-      };
-      if (!res.ok) {
-        const reason = body.error || `present service returned HTTP ${res.status}`;
-        return {
-          content: [{ type: "text", text: `present failed: ${reason}` }],
-          isError: true,
-        };
-      }
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify({
-              status: body.status ?? "presented",
-              ...(body.viewUrl !== undefined ? { viewUrl: body.viewUrl } : {}),
-            }),
-          },
-        ],
-      };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      return {
-        content: [{ type: "text", text: `present could not reach the worker: ${message}` }],
-        isError: true,
-      };
-    }
+    const res = await postToWorker<{ status?: string; viewUrl?: string }>(workerUrl, "/agent-ops/present/submit", "present", {
+      file: a.file,
+      mimeType: a.mimeType,
+      title: a.title,
+      inline: a.inline === true,
+    });
+    if ("content" in res) return res;
+    const { body } = res;
+    return {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({
+            status: body.status ?? "presented",
+            ...(body.viewUrl !== undefined ? { viewUrl: body.viewUrl } : {}),
+          }),
+        },
+      ],
+    };
   },
 };

@@ -1,7 +1,7 @@
 // docs/324-agent-requested-compaction — the agent compacts its own context after its turn.
 import { DEFAULT_COMPACTION_MIN_CONTEXT_TOKENS } from "../../shared/compaction-threshold.js";
-import { fail, parseFlags, success } from "./shim-common.js";
-import { formatError, REJECTED_HELP, type RunDeps } from "./shipit.js";
+import { fail, success } from "./shim-common.js";
+import { parseKnownFlags, requireOk, type RunDeps } from "./shipit.js";
 
 const DEFAULT_MINIMUM = DEFAULT_COMPACTION_MIN_CONTEXT_TOKENS.toLocaleString("en-US");
 
@@ -48,13 +48,10 @@ export async function handleCompact(args: string[], deps: RunDeps): Promise<void
     success(deps.io, COMPACT_USAGE);
     return;
   }
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit compact", args, deps, {
     values: { "--note": "note", "-n": "note" },
     booleans: { "--json": "json", "--user-asked": "userAsked" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit compact: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   const instructions = parsed.positional.join(" ").trim();
   const note = parsed.values.note?.trim();
   const userAsked = parsed.booleans.has("userAsked");
@@ -72,13 +69,10 @@ export async function handleCompact(args: string[], deps: RunDeps): Promise<void
     },
     deps.env,
   );
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to request the compaction"), 1);
-  }
+  requireOk(res, deps, "Failed to request the compaction");
 
   if (parsed.booleans.has("json")) {
-    deps.io.stdout(`${JSON.stringify(res.body)}\n`);
-    deps.io.exit(0);
+    success(deps.io, JSON.stringify(res.body));
     return;
   }
   const handBack = instructions ? "; after a compaction, it starts with your instructions, word for word" : "";

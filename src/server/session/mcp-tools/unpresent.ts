@@ -1,4 +1,5 @@
 import type { ToolDescriptor } from "./types.js";
+import { postToWorker } from "./worker-call.js";
 
 const TOOL_DESCRIPTION = [
   "Remove an artifact from ShipIt's Present tab — the counterpart of `present`.",
@@ -33,24 +34,9 @@ export const unpresentTool: ToolDescriptor = {
   inputSchema,
   async call(args, { workerUrl }) {
     const file = (args as { file?: unknown }).file;
-    try {
-      const res = await fetch(`${workerUrl}/agent-ops/present/remove`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ file }),
-      });
-      const body = (await res.json().catch(() => ({}))) as { error?: string; status?: string };
-      if (!res.ok) {
-        const reason = body.error || `present service returned HTTP ${res.status}`;
-        return { content: [{ type: "text", text: `unpresent failed: ${reason}` }], isError: true };
-      }
-      return { content: [{ type: "text", text: JSON.stringify({ status: body.status ?? "removed" }) }] };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      return {
-        content: [{ type: "text", text: `unpresent could not reach the worker: ${message}` }],
-        isError: true,
-      };
-    }
+    const res = await postToWorker<{ status?: string }>(workerUrl, "/agent-ops/present/remove", "unpresent", { file }, "present");
+    if ("content" in res) return res;
+    const { body } = res;
+    return { content: [{ type: "text", text: JSON.stringify({ status: body.status ?? "removed" }) }] };
   },
 };

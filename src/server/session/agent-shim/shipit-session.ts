@@ -7,7 +7,15 @@ import {
   readBodyFromFileOrStdin,
   success,
 } from "./shim-common.js";
-import { INLINE_PROMPT_FLAGS, REJECTED_HELP, formatError, type RunDeps } from "./shipit.js";
+import {
+  INLINE_PROMPT_FLAGS,
+  REJECTED_HELP,
+  formatError,
+  parseKnownFlags,
+  requestOrPrint,
+  requireOk,
+  type RunDeps,
+} from "./shipit.js";
 import { oneLine, visible } from "./shipit-session-transcript.js";
 
 const MAX_WAIT_TIMEOUT_SECS = 60 * 60;
@@ -192,8 +200,7 @@ export async function handleSessionCreate(args: string[], deps: RunDeps): Promis
   }
 
   if (parsed.booleans.has("json")) {
-    deps.io.stdout(`${JSON.stringify(res.body)}\n`);
-    deps.io.exit(0);
+    success(deps.io, JSON.stringify(res.body));
     return;
   }
 
@@ -273,9 +280,7 @@ async function runHostSessionQuery(
 }> {
   const qs = params.toString() ? `?${params.toString()}` : "";
   const res = await deps.call("GET", `/agent-ops/session/host-sessions${qs}`, undefined, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, label), 1);
-  }
+  requireOk(res, deps, label);
   const nextOffset = Number(res.body.nextOffset);
   return {
     sessions: (res.body.sessions as Record<string, unknown>[] | undefined) ?? [],
@@ -324,7 +329,7 @@ function parsePrNumber(raw: string): string | undefined {
 }
 
 export async function handleSessionFind(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit session find", args, deps, {
     values: {
       "--branch": "branch",
       "--pr": "pr",
@@ -341,9 +346,6 @@ export async function handleSessionFind(args: string[], deps: RunDeps): Promise<
       "--include-warm": "includeWarm",
     },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit session find: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
 
   const params = new URLSearchParams();
   if (parsed.values.branch) params.set("branch", parsed.values.branch);
@@ -370,8 +372,7 @@ export async function handleSessionFind(args: string[], deps: RunDeps): Promise<
 
   const result = await runHostSessionQuery(params, deps, "Failed to look up host sessions");
   if (parsed.booleans.has("json")) {
-    deps.io.stdout(`${JSON.stringify(result.sessions)}\n`);
-    deps.io.exit(0);
+    success(deps.io, JSON.stringify(result.sessions));
     return;
   }
   if (result.sessions.length === 0) {
@@ -387,7 +388,7 @@ export async function handleSessionFind(args: string[], deps: RunDeps): Promise<
 }
 
 export async function handleSessionLogs(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit session logs", args, deps, {
     values: {
       "--since": "since", "-S": "since",
       "--until": "until", "-U": "until",
@@ -396,9 +397,6 @@ export async function handleSessionLogs(args: string[], deps: RunDeps): Promise<
     },
     booleans: { "--json": "json" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit session logs: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
 
   const target = parsed.positional[0] ?? parsed.values.id;
   if (!target) {
@@ -414,32 +412,22 @@ export async function handleSessionLogs(args: string[], deps: RunDeps): Promise<
   if (parsed.values.until) params.set("until", parsed.values.until);
   if (parsed.values.lines) params.set("lines", parsed.values.lines);
 
-  const res = await deps.call(
-    "GET",
-    `/agent-ops/session/host-session-logs?${params.toString()}`,
-    undefined,
-    deps.env,
+  const body = await requestOrPrint(
+    deps, parsed, "GET", `/agent-ops/session/host-session-logs?${params.toString()}`,
+    undefined, "Failed to read session logs",
   );
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to read session logs"), 1);
-  }
+  if (!body) return;
 
-  if (parsed.booleans.has("json")) {
-    deps.io.stdout(`${JSON.stringify(res.body)}\n`);
-    deps.io.exit(0);
-    return;
-  }
-
-  const entries = (res.body.entries as Record<string, unknown>[] | undefined) ?? [];
+  const entries = (body.entries as Record<string, unknown>[] | undefined) ?? [];
   // Older servers return only withheldUnclassified.
-  const unclassified = Number(res.body.withheldUnclassified ?? 0);
-  const withheld = Number(res.body.withheldTotal ?? unclassified);
-  const byShape = (res.body.withheldByShape as { shape?: unknown; count?: unknown }[] | undefined) ?? [];
+  const unclassified = Number(body.withheldUnclassified ?? 0);
+  const withheld = Number(body.withheldTotal ?? unclassified);
+  const byShape = (body.withheldByShape as { shape?: unknown; count?: unknown }[] | undefined) ?? [];
   const header = [
-    `session:   ${oneLine(asString(res.body.title)) || "(untitled)"} (${asString(res.body.sessionId)})`,
-    `container: ${asString(res.body.containerName)}`,
-    `disk:      ${asString(res.body.diskTier)}${res.body.archived === true ? " (archived)" : ""}`,
-    `entries:   ${entries.length}${res.body.truncated === true ? ` of ${asString(res.body.total)} (oldest dropped — raise --lines)` : ""}`,
+    `session:   ${oneLine(asString(body.title)) || "(untitled)"} (${asString(body.sessionId)})`,
+    `container: ${asString(body.containerName)}`,
+    `disk:      ${asString(body.diskTier)}${body.archived === true ? " (archived)" : ""}`,
+    `entries:   ${entries.length}${body.truncated === true ? ` of ${asString(body.total)} (oldest dropped — raise --lines)` : ""}`,
   ];
   if (withheld > 0) {
     header.push(
@@ -455,7 +443,7 @@ export async function handleSessionLogs(args: string[], deps: RunDeps): Promise<
   if (entries.length === 0) {
     header.push(
       "",
-      res.body.logsRetained === true
+      body.logsRetained === true
         ? "No server-source log entries in this window. Widen it with --since, or drop --since entirely."
         : "This session has no durable logs on disk — they are removed when a session is archived, "
           + "deleted, or fully reset. Absence here is NOT evidence that nothing happened.",
@@ -468,7 +456,7 @@ export async function handleSessionLogs(args: string[], deps: RunDeps): Promise<
 }
 
 export async function handleSessionList(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit session list", args, deps, {
     values: { "--turn": "turn", "--limit": "limit", "--offset": "offset" },
     booleans: {
       "--json": "json",
@@ -477,9 +465,6 @@ export async function handleSessionList(args: string[], deps: RunDeps): Promise<
       "--include-warm": "includeWarm",
     },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit session list: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
 
   const hostOnlyFlags = [
     ...(parsed.booleans.has("includeWarm") ? ["--include-warm"] : []),
@@ -502,8 +487,7 @@ export async function handleSessionList(args: string[], deps: RunDeps): Promise<
     if (parsed.values.offset) params.set("offset", parsed.values.offset);
     const result = await runHostSessionQuery(params, deps, "Failed to list host sessions");
     if (parsed.booleans.has("json")) {
-      deps.io.stdout(`${JSON.stringify(result.sessions)}\n`);
-      deps.io.exit(0);
+      success(deps.io, JSON.stringify(result.sessions));
       return;
     }
     if (result.sessions.length === 0) {
@@ -527,13 +511,10 @@ export async function handleSessionList(args: string[], deps: RunDeps): Promise<
   const turn = parsed.values.turn;
   const qs = turn ? `?turn=${encodeURIComponent(turn)}` : "";
   const res = await deps.call("GET", `/agent-ops/session/list${qs}`, undefined, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to list spawned sessions"), 1);
-  }
+  requireOk(res, deps, "Failed to list spawned sessions");
   const children = (res.body.children as Record<string, unknown>[] | undefined) ?? [];
   if (parsed.booleans.has("json")) {
-    deps.io.stdout(`${JSON.stringify(children)}\n`);
-    deps.io.exit(0);
+    success(deps.io, JSON.stringify(children));
     return;
   }
   if (children.length === 0) {
@@ -545,13 +526,10 @@ export async function handleSessionList(args: string[], deps: RunDeps): Promise<
 }
 
 export async function handleSessionView(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit session view", args, deps, {
     values: {},
     booleans: { "--json": "json" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit session view: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   const id = parsed.positional[0];
   if (!id) {
     await handleSessionWhoami(args, deps);
@@ -567,16 +545,13 @@ export async function handleSessionView(args: string[], deps: RunDeps): Promise<
   if (res.status === 404) {
     fail(deps.io, `${CHILD_NOT_FOUND}\n${WHOAMI_HINT}`, 1);
   }
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to view spawned session"), 1);
-  }
+  requireOk(res, deps, "Failed to view spawned session");
   const child = res.body.child as Record<string, unknown> | null;
   if (!child) {
     fail(deps.io, "Spawned session not found.", 1);
   }
   if (parsed.booleans.has("json")) {
-    deps.io.stdout(`${JSON.stringify(child)}\n`);
-    deps.io.exit(0);
+    success(deps.io, JSON.stringify(child));
     return;
   }
   const lines = [
@@ -608,7 +583,7 @@ export async function handleSessionView(args: string[], deps: RunDeps): Promise<
 }
 
 export async function handleSessionMessage(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit session message", args, deps, {
     values: {
       "-m": "text", "--message": "text",
       "-p": "text", "--prompt": "text",
@@ -616,9 +591,6 @@ export async function handleSessionMessage(args: string[], deps: RunDeps): Promi
     },
     booleans: { "--json": "json" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit session message: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   const id = parsed.positional[0];
   if (!id) {
     fail(deps.io, "shipit session message: child session id is required.");
@@ -647,13 +619,10 @@ export async function handleSessionMessage(args: string[], deps: RunDeps): Promi
   if (res.status === 404) {
     fail(deps.io, `${CHILD_NOT_FOUND}\n${WHOAMI_HINT}`, 1);
   }
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to send message to spawned session"), 1);
-  }
+  requireOk(res, deps, "Failed to send message to spawned session");
 
   if (parsed.booleans.has("json")) {
-    deps.io.stdout(`${JSON.stringify(res.body)}\n`);
-    deps.io.exit(0);
+    success(deps.io, JSON.stringify(res.body));
     return;
   }
   const legacy = res.body.enqueued === true
@@ -804,13 +773,10 @@ function exitCodeForWait(outcome: WaitTerminal): number {
 }
 
 export async function handleSessionWait(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit session wait", args, deps, {
     values: { "--timeout": "timeout", "-T": "timeout" },
     booleans: { "--json": "json", "--any": "any", "--all": "all" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit session wait: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   const ids = parsed.positional;
   if (ids.length === 0) {
     fail(deps.io, "shipit session wait: child session id is required.");
@@ -969,13 +935,10 @@ function renderMultiWait(
 }
 
 export async function handleSessionNotifyOnMerge(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit session notify-on-merge", args, deps, {
     values: {},
     booleans: { "--json": "json", "--self": "self" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit session notify-on-merge: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
 
   if (parsed.booleans.has("self")) {
     if (parsed.positional[0]) {
@@ -1002,13 +965,10 @@ export async function handleSessionNotifyOnMerge(args: string[], deps: RunDeps):
   if (res.status === 404) {
     fail(deps.io, `${CHILD_NOT_FOUND}\n${WHOAMI_HINT}`, 1);
   }
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to register merge watch"), 1);
-  }
+  requireOk(res, deps, "Failed to register merge watch");
 
   if (parsed.booleans.has("json")) {
-    deps.io.stdout(`${JSON.stringify(res.body)}\n`);
-    deps.io.exit(0);
+    success(deps.io, JSON.stringify(res.body));
     return;
   }
   const already = res.body.alreadyArmed === true;
@@ -1030,12 +990,9 @@ export async function handleSessionNotifyOnMerge(args: string[], deps: RunDeps):
 
 async function armSelfMergeWatch(json: boolean, deps: RunDeps): Promise<void> {
   const res = await deps.call("POST", "/agent-ops/session/notify-on-merge-self", {}, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to arm self merge-watch"), 1);
-  }
+  requireOk(res, deps, "Failed to arm self merge-watch");
   if (json) {
-    deps.io.stdout(`${JSON.stringify(res.body)}\n`);
-    deps.io.exit(0);
+    success(deps.io, JSON.stringify(res.body));
     return;
   }
   const prNumber = res.body.prNumber as number | undefined;
@@ -1053,16 +1010,10 @@ export async function handleSessionContinueAfterRebase(
   args: string[],
   deps: RunDeps,
 ): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit session continue-after-rebase", args, deps, {
     values: { "--note": "note", "-n": "note" },
     booleans: { "--json": "json" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(
-      deps.io,
-      `Unsupported flag for shipit session continue-after-rebase: ${parsed.unsupported[0]}\n${REJECTED_HELP}`,
-    );
-  }
   if (parsed.positional[0]) {
     fail(
       deps.io,
@@ -1079,22 +1030,12 @@ export async function handleSessionContinueAfterRebase(
     );
   }
 
-  const res = await deps.call(
-    "POST",
-    "/agent-ops/session/continue-after-rebase",
-    { note },
-    deps.env,
+  const body = await requestOrPrint(
+    deps, parsed, "POST", "/agent-ops/session/continue-after-rebase",
+    { note }, "Failed to arm the post-rebase follow-up",
   );
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to arm the post-rebase follow-up"), 1);
-  }
-
-  if (parsed.booleans.has("json")) {
-    deps.io.stdout(`${JSON.stringify(res.body)}\n`);
-    deps.io.exit(0);
-    return;
-  }
-  const notes = res.body.notes as number | undefined;
+  if (!body) return;
+  const notes = body.notes as number | undefined;
   success(
     deps.io,
     `continue-after-rebase: armed\n`
@@ -1105,13 +1046,10 @@ export async function handleSessionContinueAfterRebase(
 }
 
 export async function handleSessionRestart(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit session restart", args, deps, {
     values: { "--note": "note", "-n": "note" },
     booleans: { "--json": "json" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit session restart: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
   if (parsed.positional[0]) {
     fail(
       deps.io,
@@ -1128,16 +1066,11 @@ export async function handleSessionRestart(args: string[], deps: RunDeps): Promi
     );
   }
 
-  const res = await deps.call("POST", "/agent-ops/session/restart", { note }, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to request the restart"), 1);
-  }
-
-  if (parsed.booleans.has("json")) {
-    deps.io.stdout(`${JSON.stringify(res.body)}\n`);
-    deps.io.exit(0);
-    return;
-  }
+  const body = await requestOrPrint(
+    deps, parsed, "POST", "/agent-ops/session/restart",
+    { note }, "Failed to request the restart",
+  );
+  if (!body) return;
   success(
     deps.io,
     "restart: requested (agent container)\n"
@@ -1152,13 +1085,10 @@ const REPORT_TARGETS = ["parent"];
 const MAX_REPORT_BODY_CHARS = 10_000;
 
 export async function handleSessionRename(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit session rename", args, deps, {
     values: { "--title": "title" },
     booleans: { "--json": "json" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit session rename: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
 
   const title = parsed.values.title;
   if (!title) {
@@ -1172,18 +1102,13 @@ export async function handleSessionRename(args: string[], deps: RunDeps): Promis
     );
   }
 
-  const res = await deps.call("POST", "/agent-ops/session/rename", { title }, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to rename this session"), 1);
-  }
-
-  if (parsed.booleans.has("json")) {
-    deps.io.stdout(`${JSON.stringify(res.body)}\n`);
-    deps.io.exit(0);
-    return;
-  }
-  const from = asString(res.body.previousTitle);
-  const to = asString(res.body.title);
+  const body = await requestOrPrint(
+    deps, parsed, "POST", "/agent-ops/session/rename",
+    { title }, "Failed to rename this session",
+  );
+  if (!body) return;
+  const from = asString(body.previousTitle);
+  const to = asString(body.title);
   success(
     deps.io,
     from && from !== to
@@ -1200,10 +1125,7 @@ export async function handleSessionRename(args: string[], deps: RunDeps): Promis
  * does not answer the card update the turn owes.
  */
 export async function handleSessionStatus(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, { values: {}, booleans: { "--json": "json" } });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit session status: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
+  const parsed = parseKnownFlags("shipit session status", args, deps, { values: {}, booleans: { "--json": "json" } });
   if (parsed.positional.length > 0) {
     fail(
       deps.io,
@@ -1212,37 +1134,26 @@ export async function handleSessionStatus(args: string[], deps: RunDeps): Promis
     );
   }
 
-  const res = await deps.call("GET", "/agent-ops/session/status", undefined, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to read this session's status card"), 1);
-  }
-  if (parsed.booleans.has("json")) {
-    deps.io.stdout(`${JSON.stringify(res.body)}\n`);
-    deps.io.exit(0);
-    return;
-  }
-  success(deps.io, asString(res.body.text) || "This session has no status card yet.");
+  const body = await requestOrPrint(
+    deps, parsed, "GET", "/agent-ops/session/status",
+    undefined, "Failed to read this session's status card",
+  );
+  if (!body) return;
+  success(deps.io, asString(body.text) || "This session has no status card yet.");
 }
 
 export async function handleSessionWhoami(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, { values: {}, booleans: { "--json": "json" } });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit session whoami: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
+  const parsed = parseKnownFlags("shipit session whoami", args, deps, { values: {}, booleans: { "--json": "json" } });
 
-  const res = await deps.call("GET", "/agent-ops/session/cohort", undefined, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to resolve this session"), 1);
-  }
-  if (parsed.booleans.has("json")) {
-    deps.io.stdout(`${JSON.stringify(res.body)}\n`);
-    deps.io.exit(0);
-    return;
-  }
+  const body = await requestOrPrint(
+    deps, parsed, "GET", "/agent-ops/session/cohort",
+    undefined, "Failed to resolve this session",
+  );
+  if (!body) return;
 
-  const self = (res.body.self ?? {}) as Record<string, unknown>;
-  const parent = res.body.parent as Record<string, unknown> | undefined;
-  const children = (res.body.children as Record<string, unknown>[] | undefined) ?? [];
+  const self = (body.self ?? {}) as Record<string, unknown>;
+  const parent = body.parent as Record<string, unknown> | undefined;
+  const children = (body.children as Record<string, unknown>[] | undefined) ?? [];
 
   const lines = [
     `session:  ${oneLine(asString(self.title))} (${asString(self.id)})`,
@@ -1254,8 +1165,8 @@ export async function handleSessionWhoami(args: string[], deps: RunDeps): Promis
       ? `parent:   ${oneLine(asString(parent.title))} (${asString(parent.id)})`
       : "parent:   (none — this session is top-level or was spawned --detached; `shipit session report` is unavailable)",
   );
-  if (res.body.rootSessionId && res.body.rootSessionId !== (parent?.id ?? "")) {
-    lines.push(`root:     ${asString(res.body.rootSessionId)}`);
+  if (body.rootSessionId && body.rootSessionId !== (parent?.id ?? "")) {
+    lines.push(`root:     ${asString(body.rootSessionId)}`);
   }
   lines.push("", `children: ${children.length === 0 ? "(none)" : ""}`);
   for (const c of children) lines.push(`  ${formatPeer(c)}`);
@@ -1272,7 +1183,7 @@ function formatPeer(peer: Record<string, unknown>): string {
 }
 
 export async function handleSessionReport(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, {
+  const parsed = parseKnownFlags("shipit session report", args, deps, {
     values: {
       "-b": "body", "--body": "body", "-m": "body", "--message": "body",
       "-F": "bodyFile", "--body-file": "bodyFile",
@@ -1282,9 +1193,6 @@ export async function handleSessionReport(args: string[], deps: RunDeps): Promis
     },
     booleans: { "--json": "json", "--cohort": "cohort" },
   });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit session report: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
 
   const body = parsed.values.bodyFile
     ? await readBodyFromFileOrStdin(parsed.values.bodyFile, deps.io, "shipit session report", "report body")
@@ -1329,9 +1237,7 @@ export async function handleSessionReport(args: string[], deps: RunDeps): Promis
   if (parsed.values.subject) payload.subject = parsed.values.subject;
 
   const res = await deps.call("POST", "/agent-ops/session/report", payload, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to deliver the report"), 1);
-  }
+  requireOk(res, deps, "Failed to deliver the report");
 
   const recipients = (res.body.recipients as Record<string, unknown>[] | undefined) ?? [];
   const deliveredCount = recipients.filter((r) => r.woken === true).length;
@@ -1358,10 +1264,7 @@ export async function handleSessionReport(args: string[], deps: RunDeps): Promis
 }
 
 export async function handleSessionInbox(args: string[], deps: RunDeps): Promise<void> {
-  const parsed = parseFlags(args, { values: {}, booleans: { "--json": "json", "--all": "all" } });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit session inbox: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
+  const parsed = parseKnownFlags("shipit session inbox", args, deps, { values: {}, booleans: { "--json": "json", "--all": "all" } });
   if (parsed.positional.length > 0) {
     fail(
       deps.io,
@@ -1371,17 +1274,13 @@ export async function handleSessionInbox(args: string[], deps: RunDeps): Promise
   }
   const all = parsed.booleans.has("all");
 
-  const res = await deps.call("POST", "/agent-ops/session/inbox", { all }, deps.env);
-  if (res.status < 200 || res.status >= 300) {
-    fail(deps.io, formatError(res, "Failed to read this session's inbox"), 1);
-  }
-  if (parsed.booleans.has("json")) {
-    deps.io.stdout(`${JSON.stringify(res.body)}\n`);
-    deps.io.exit(0);
-    return;
-  }
+  const body = await requestOrPrint(
+    deps, parsed, "POST", "/agent-ops/session/inbox",
+    { all }, "Failed to read this session's inbox",
+  );
+  if (!body) return;
 
-  const messages = (res.body.messages as Record<string, unknown>[] | undefined) ?? [];
+  const messages = (body.messages as Record<string, unknown>[] | undefined) ?? [];
   if (messages.length === 0) {
     success(
       deps.io,

@@ -1,6 +1,13 @@
 // docs/354-session-timers — a timer wakes this session, and the agent reads its note.
-import { asString, fail, parseFlags, readBodyFromFileOrStdin, success, type ParsedFlags } from "./shim-common.js";
-import { formatError, REJECTED_HELP, type RunDeps } from "./shipit.js";
+import {
+  asString,
+  fail,
+  parseFlags,
+  readBodyFromFileOrStdin,
+  success,
+  type ParsedFlags,
+} from "./shim-common.js";
+import { parseKnownFlags, requestOrPrint, type RunDeps } from "./shipit.js";
 
 export const TIMER_USAGE = `shipit timer — wake THIS session at a time, or after a while
 
@@ -40,28 +47,7 @@ interface TimerEntry {
 }
 
 function parsedFor(name: string, args: string[], deps: RunDeps, spec: Parameters<typeof parseFlags>[1]): ParsedFlags {
-  const parsed = parseFlags(args, { ...spec, booleans: { ...spec.booleans, "--json": "json" } });
-  if (parsed.unsupported.length > 0) {
-    fail(deps.io, `Unsupported flag for shipit timer ${name}: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
-  }
-  return parsed;
-}
-
-/** The body of a success, or null when `--json` printed it. */
-async function request(
-  deps: RunDeps,
-  parsed: ParsedFlags,
-  method: "GET" | "POST",
-  path: string,
-  body: unknown,
-  failure: string,
-): Promise<Record<string, unknown> | null> {
-  const res = await deps.call(method, path, body, deps.env);
-  if (res.status < 200 || res.status >= 300) fail(deps.io, formatError(res, failure), 1);
-  if (!parsed.booleans.has("json")) return res.body;
-  deps.io.stdout(`${JSON.stringify(res.body)}\n`);
-  deps.io.exit(0);
-  return null;
+  return parseKnownFlags(`shipit timer ${name}`, args, deps, { ...spec, booleans: { ...spec.booleans, "--json": "json" } });
 }
 
 async function handleSet(args: string[], deps: RunDeps): Promise<void> {
@@ -79,7 +65,7 @@ async function handleSet(args: string[], deps: RunDeps): Promise<void> {
   if (!note) {
     fail(deps.io, "shipit timer set: a note is required (--note-file -). When the timer is due, it is all that you get to continue from.");
   }
-  const body = await request(deps, parsed, "POST", "/agent-ops/timers", {
+  const body = await requestOrPrint(deps, parsed, "POST", "/agent-ops/timers", {
     ...(duration !== undefined ? { in: duration } : {}),
     ...(at !== undefined ? { at } : {}),
     ...(timeZone !== undefined ? { timeZone } : {}),
@@ -102,7 +88,7 @@ async function handleRead(args: string[], deps: RunDeps): Promise<void> {
     fail(deps.io, `shipit timer read: unexpected "${parsed.positional[0]}". It takes no id: it reads every note that is due.`);
   }
   const all = parsed.booleans.has("all");
-  const body = await request(deps, parsed, "POST", "/agent-ops/timers/read", { all }, "Failed to read the timers");
+  const body = await requestOrPrint(deps, parsed, "POST", "/agent-ops/timers/read", { all }, "Failed to read the timers");
   if (!body) return;
   if (typeof body.waiting === "number") {
     success(deps.io, `${body.waiting} timer note(s) wait until the user has replied. Do not read them again before that; ShipIt tells you.`);
@@ -125,7 +111,7 @@ async function handleRead(args: string[], deps: RunDeps): Promise<void> {
 
 async function handleList(args: string[], deps: RunDeps): Promise<void> {
   const parsed = parsedFor("list", args, deps, {});
-  const body = await request(deps, parsed, "GET", "/agent-ops/timers", undefined, "Failed to list the timers");
+  const body = await requestOrPrint(deps, parsed, "GET", "/agent-ops/timers", undefined, "Failed to list the timers");
   if (!body) return;
   const timers = (body.timers as TimerEntry[] | undefined) ?? [];
   if (timers.length === 0) {
@@ -146,7 +132,7 @@ async function handleCancel(args: string[], deps: RunDeps): Promise<void> {
   if (!id || parsed.positional.length > 1) {
     fail(deps.io, "shipit timer cancel: name one timer id. `shipit timer list` shows them.");
   }
-  const body = await request(
+  const body = await requestOrPrint(
     deps, parsed, "POST", `/agent-ops/timers/${encodeURIComponent(id)}/cancel`, {}, "Failed to cancel the timer",
   );
   if (body) success(deps.io, `timer ${id}: cancelled`);

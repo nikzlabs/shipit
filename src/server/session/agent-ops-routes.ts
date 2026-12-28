@@ -11,18 +11,21 @@ export interface AgentOpsDeps {
   workerToken?: string;
 }
 
-function prTargetQs(
-  target: { cwd?: string; repo?: string },
-  extra: Record<string, string> = {},
-): string {
+/** Skips an empty value. */
+function queryString(values: Record<string, string | undefined>): string {
   const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(extra)) {
+  for (const [key, value] of Object.entries(values)) {
     if (value) params.set(key, value);
   }
-  if (target.cwd) params.set("cwd", target.cwd);
-  if (target.repo) params.set("repo", target.repo);
   const qs = params.toString();
   return qs ? `?${qs}` : "";
+}
+
+function prTargetQs(
+  target: { cwd?: string; repo?: string },
+  extra: Record<string, string | undefined> = {},
+): string {
+  return queryString({ ...extra, cwd: target.cwd, repo: target.repo });
 }
 
 // Defer missing-environment errors until a shim call, rather than failing worker startup.
@@ -65,13 +68,13 @@ export function registerAgentOpsRoutes(
     return res.body ?? {};
   }
 
-  app.post<{ Body: { summary?: string; context?: unknown } }>(
+  app.post(
     "/agent-ops/voice/note",
     async (request, reply) => relay("POST", "/voice-note", request.body ?? {}, reply),
   );
 
   // docs/344-mcp-server-sign-in — asked by `mcp-oauth-bridge.ts` for each request it sends.
-  app.post<{ Body: { server?: string; url?: string; rejected?: string } }>(
+  app.post(
     "/agent-ops/mcp/access-token",
     async (request, reply) => relay("POST", "/mcp/access-token", request.body ?? {}, reply, {
       timeoutMs: 45_000,
@@ -79,19 +82,17 @@ export function registerAgentOpsRoutes(
     }),
   );
 
-  app.post<{ Body: { title?: string; body?: string } }>(
+  app.post(
     "/agent-ops/bug/report",
     async (request, reply) => relay("POST", "/bug-report", request.body ?? {}, reply),
   );
 
-  app.post<{ Body: { title?: string; actions?: unknown } }>(
+  app.post(
     "/agent-ops/propose-actions",
     async (request, reply) => relay("POST", "/propose-actions", request.body ?? {}, reply),
   );
 
-  app.post<{
-    Body: { status?: unknown; needsYou?: unknown; actions?: unknown; replaceActions?: unknown };
-  }>(
+  app.post(
     "/agent-ops/session-status",
     async (request, reply) => relay("POST", "/session-status", request.body ?? {}, reply),
   );
@@ -102,20 +103,17 @@ export function registerAgentOpsRoutes(
     async (_request, reply) => relay("GET", "/session-status", undefined, reply),
   );
 
-  app.post<{ Body: { repo?: string; title?: string; prompt?: string } }>(
+  app.post(
     "/agent-ops/propose-repo-session",
     async (request, reply) => relay("POST", "/propose-repo-session", request.body ?? {}, reply),
   );
 
-  app.post<{ Body: { sessionId?: string; message?: string } }>(
+  app.post(
     "/agent-ops/propose-session-message",
     async (request, reply) => relay("POST", "/propose-session-message", request.body ?? {}, reply),
   );
 
-  app.post<{ Body: {
-    title?: string; body?: string; base?: string; draft?: boolean; fill?: boolean;
-    labels?: string[]; cwd?: string; repo?: string;
-  } }>(
+  app.post(
     "/agent-ops/pr/create",
     async (request, reply) => relay("POST", "/pr/agent-create", request.body ?? {}, reply),
   );
@@ -128,10 +126,8 @@ export function registerAgentOpsRoutes(
   app.get<{ Querystring: { number?: string; cwd?: string; repo?: string; comments?: string } }>(
     "/agent-ops/pr/view",
     async (request, reply) => {
-      const extra: Record<string, string> = {};
-      if (request.query.number) extra.number = request.query.number;
-      if (request.query.comments === "true") extra.comments = "true";
-      const qs = prTargetQs(request.query, extra);
+      const { number, comments } = request.query;
+      const qs = prTargetQs(request.query, { number, comments: comments === "true" ? "true" : undefined });
       return relay("GET", `/pr/view${qs}`, undefined, reply);
     },
   );
@@ -140,44 +136,41 @@ export function registerAgentOpsRoutes(
     "/agent-ops/pr/list",
     async (request, reply) => {
       const { state, limit } = request.query;
-      const extra: Record<string, string> = {};
-      if (state) extra.state = state;
-      if (limit) extra.limit = limit;
-      return relay("GET", `/pr/list${prTargetQs(request.query, extra)}`, undefined, reply);
+      return relay("GET", `/pr/list${prTargetQs(request.query, { state, limit })}`, undefined, reply);
     },
   );
 
-  app.patch<{ Params: { number: string }; Body: { title?: string; body?: string; addLabels?: string[]; removeLabels?: string[]; cwd?: string; repo?: string } }>(
+  app.patch<{ Params: { number: string } }>(
     "/agent-ops/pr/:number",
     async (request, reply) =>
       relay("PATCH", `/pr/${encodeURIComponent(request.params.number)}`, request.body ?? {}, reply),
   );
 
-  app.post<{ Params: { number: string }; Body: { body: string; cwd?: string; repo?: string } }>(
+  app.post<{ Params: { number: string } }>(
     "/agent-ops/pr/:number/comment",
     async (request, reply) =>
       relay("POST", `/pr/${encodeURIComponent(request.params.number)}/comment`, request.body ?? {}, reply),
   );
 
-  app.post<{ Params: { number: string }; Body: { cwd?: string; repo?: string } }>(
+  app.post<{ Params: { number: string } }>(
     "/agent-ops/pr/:number/ready",
     async (request, reply) =>
       relay("POST", `/pr/${encodeURIComponent(request.params.number)}/ready`, request.body ?? {}, reply),
   );
 
-  app.post<{ Params: { number: string }; Body: { cwd?: string; repo?: string } }>(
+  app.post<{ Params: { number: string } }>(
     "/agent-ops/pr/:number/close",
     async (request, reply) =>
       relay("POST", `/pr/${encodeURIComponent(request.params.number)}/close`, request.body ?? {}, reply),
   );
 
-  app.post<{ Params: { number: string }; Body: { cwd?: string; repo?: string } }>(
+  app.post<{ Params: { number: string } }>(
     "/agent-ops/pr/:number/reopen",
     async (request, reply) =>
       relay("POST", `/pr/${encodeURIComponent(request.params.number)}/reopen`, request.body ?? {}, reply),
   );
 
-  app.post<{ Params: { number: string }; Body: { method?: string; auto?: boolean; cwd?: string; repo?: string } }>(
+  app.post<{ Params: { number: string } }>(
     "/agent-ops/pr/:number/merge",
     async (request, reply) =>
       relay("POST", `/pr/${encodeURIComponent(request.params.number)}/merge`, request.body ?? {}, reply),
@@ -187,12 +180,7 @@ export function registerAgentOpsRoutes(
     "/agent-ops/run/list",
     async (request, reply) => {
       const { workflow, branch, status, limit } = request.query;
-      const extra: Record<string, string> = {};
-      if (workflow) extra.workflow = workflow;
-      if (branch) extra.branch = branch;
-      if (status) extra.status = status;
-      if (limit) extra.limit = limit;
-      return relay("GET", `/actions/runs${prTargetQs(request.query, extra)}`, undefined, reply);
+      return relay("GET", `/actions/runs${prTargetQs(request.query, { workflow, branch, status, limit })}`, undefined, reply);
     },
   );
 
@@ -200,15 +188,11 @@ export function registerAgentOpsRoutes(
     "/agent-ops/run/view",
     async (request, reply) => {
       const { id, log, logFailed } = request.query;
-      const extra: Record<string, string> = {};
-      if (id) extra.id = id;
-      if (log) extra.log = log;
-      if (logFailed) extra.logFailed = logFailed;
-      return relay("GET", `/actions/runs/view${prTargetQs(request.query, extra)}`, undefined, reply);
+      return relay("GET", `/actions/runs/view${prTargetQs(request.query, { id, log, logFailed })}`, undefined, reply);
     },
   );
 
-  app.post<{ Body: { id?: string | number; failed?: boolean; cwd?: string; repo?: string } }>(
+  app.post(
     "/agent-ops/run/rerun",
     async (request, reply) => relay("POST", "/actions/runs/rerun", request.body ?? {}, reply),
   );
@@ -222,29 +206,22 @@ export function registerAgentOpsRoutes(
   app.get<{ Querystring: { workflow?: string; cwd?: string; repo?: string } }>(
     "/agent-ops/workflow/view",
     async (request, reply) => {
-      const extra: Record<string, string> = {};
-      if (request.query.workflow) extra.workflow = request.query.workflow;
-      return relay("GET", `/actions/workflows/view${prTargetQs(request.query, extra)}`, undefined, reply);
+      const { workflow } = request.query;
+      return relay("GET", `/actions/workflows/view${prTargetQs(request.query, { workflow })}`, undefined, reply);
     },
   );
 
-  app.post<{ Body: { bump?: string; prerelease?: boolean; versionSourcePath?: string; cwd?: string; repo?: string } }>(
+  app.post(
     "/agent-ops/release/plan",
     async (request, reply) => relay("POST", "/release/plan", request.body ?? {}, reply),
   );
 
-  app.post<{
-    Body: {
-      bump?: string; prerelease?: boolean; pick?: string[]; from?: string;
-      releaseBranch?: string; bootstrap?: boolean; confirm?: boolean;
-      versionSourcePath?: string; notes?: string; cwd?: string; repo?: string;
-    };
-  }>(
+  app.post(
     "/agent-ops/release/prepare",
     async (request, reply) => relay("POST", "/release/prepare", request.body ?? {}, reply),
   );
 
-  app.post<{ Body: { host?: string; protocol?: string } }>(
+  app.post(
     "/agent-ops/git/credential",
     async (request, reply) => relay("POST", "/git/credential", request.body ?? {}, reply),
   );
@@ -254,7 +231,7 @@ export function registerAgentOpsRoutes(
   app.get("/agent-ops/ssh/identities", async (_request, reply) =>
     relay("GET", "/ssh/identities", undefined, reply));
 
-  app.post<{ Body: { keyBlob?: string; data?: string; bind?: string } }>(
+  app.post(
     "/agent-ops/ssh/sign",
     async (request, reply) => relay("POST", "/ssh/sign", request.body ?? {}, reply),
   );
@@ -272,8 +249,7 @@ export function registerAgentOpsRoutes(
     "/agent-ops/plugin/status",
     async (request, reply) => {
       const repo = request.query?.repo?.trim();
-      const qs = repo ? `?${new URLSearchParams({ repo }).toString()}` : "";
-      return relay("GET", `/plugin/status${qs}`, undefined, reply);
+      return relay("GET", `/plugin/status${queryString({ repo })}`, undefined, reply);
     });
 
   app.post<{
@@ -311,11 +287,8 @@ export function registerAgentOpsRoutes(
   app.get<{ Querystring: { tracker?: string; id?: string } }>(
     "/agent-ops/issue/view",
     async (request, reply) => {
-      const params = new URLSearchParams();
-      if (request.query.tracker) params.set("tracker", request.query.tracker);
-      if (request.query.id) params.set("id", request.query.id);
-      const qs = params.toString() ? `?${params.toString()}` : "";
-      return relay("GET", `/issue/view${qs}`, undefined, reply);
+      const { tracker, id } = request.query;
+      return relay("GET", `/issue/view${queryString({ tracker, id })}`, undefined, reply);
     },
   );
 
@@ -341,83 +314,80 @@ export function registerAgentOpsRoutes(
   app.get<{ Querystring: { tracker?: string } }>(
     "/agent-ops/issue/labels",
     async (request, reply) => {
-      const qs = request.query.tracker ? `?tracker=${encodeURIComponent(request.query.tracker)}` : "";
-      return relay("GET", `/issue/labels${qs}`, undefined, reply);
+      const { tracker } = request.query;
+      return relay("GET", `/issue/labels${queryString({ tracker })}`, undefined, reply);
     },
   );
 
   app.get<{ Querystring: { tracker?: string } }>(
     "/agent-ops/issue/statuses",
     async (request, reply) => {
-      const qs = request.query.tracker ? `?tracker=${encodeURIComponent(request.query.tracker)}` : "";
-      return relay("GET", `/issue/statuses${qs}`, undefined, reply);
+      const { tracker } = request.query;
+      return relay("GET", `/issue/statuses${queryString({ tracker })}`, undefined, reply);
     },
   );
 
   app.get<{ Querystring: { tracker?: string; id?: string } }>(
     "/agent-ops/issue/comments",
     async (request, reply) => {
-      const params = new URLSearchParams();
-      if (request.query.tracker) params.set("tracker", request.query.tracker);
-      if (request.query.id) params.set("id", request.query.id);
-      const qs = params.toString() ? `?${params.toString()}` : "";
-      return relay("GET", `/issue/comments${qs}`, undefined, reply);
+      const { tracker, id } = request.query;
+      return relay("GET", `/issue/comments${queryString({ tracker, id })}`, undefined, reply);
     },
   );
 
-  app.post<{ Body: { tracker?: string; trackerName?: string; title?: string; body?: string; labels?: string[]; priority?: string; parent?: string | null; createMissingLabels?: boolean } }>(
+  app.post(
     "/agent-ops/issue/create",
     async (request, reply) => relay("POST", "/issue/create", request.body ?? {}, reply),
   );
 
-  app.post<{ Body: { tracker?: string; trackerName?: string; name?: string; color?: string; description?: string } }>(
+  app.post(
     "/agent-ops/issue/label/create",
     async (request, reply) => relay("POST", "/issue/label/create", request.body ?? {}, reply),
   );
 
-  app.post<{ Body: { tracker?: string; trackerName?: string; name?: string; newName?: string; color?: string; description?: string } }>(
+  app.post(
     "/agent-ops/issue/label/edit",
     async (request, reply) => relay("POST", "/issue/label/edit", request.body ?? {}, reply),
   );
 
-  app.post<{ Body: { tracker?: string; trackerName?: string; id?: string; body?: string } }>(
+  app.post(
     "/agent-ops/issue/comment",
     async (request, reply) => relay("POST", "/issue/comment", request.body ?? {}, reply),
   );
 
-  app.post<{ Body: { tracker?: string; trackerName?: string; id?: string; commentId?: string; body?: string } }>(
+  app.post(
     "/agent-ops/issue/comment/edit",
     async (request, reply) => relay("POST", "/issue/comment/edit", request.body ?? {}, reply),
   );
 
-  app.post<{ Body: { tracker?: string; trackerName?: string; id?: string; title?: string; body?: string; labels?: string[]; priority?: string; parent?: string | null; createMissingLabels?: boolean } }>(
+  app.post(
     "/agent-ops/issue/edit",
     async (request, reply) => relay("POST", "/issue/edit", request.body ?? {}, reply),
   );
 
-  app.post<{ Body: { tracker?: string; trackerName?: string; id?: string; status?: string } }>(
+  app.post(
     "/agent-ops/issue/status",
     async (request, reply) => relay("POST", "/issue/status", request.body ?? {}, reply),
   );
 
-  app.post<{ Body: { tracker?: string; trackerName?: string; id?: string; assignee?: string | null } }>(
+  app.post(
     "/agent-ops/issue/assign",
     async (request, reply) => relay("POST", "/issue/assign", request.body ?? {}, reply),
   );
 
-  app.post<{ Body: { tracker?: string; id?: string; takeOver?: boolean } }>(
+  app.post(
     "/agent-ops/issue/attach",
     async (request, reply) => relay("POST", "/issue/attach", request.body ?? {}, reply),
   );
 
-  app.post<{ Body: { tracker?: string; id?: string } }>(
+  app.post(
     "/agent-ops/issue/detach",
     async (request, reply) => relay("POST", "/issue/detach", request.body ?? {}, reply),
   );
 
   app.get("/agent-ops/issue/rule", async (_request, reply) => relay("GET", "/issue/rule", undefined, reply));
 
-  app.post<{ Body: { id?: string; text?: string } }>(
+  app.post(
     "/agent-ops/issue/rule/propose",
     async (request, reply) => relay("POST", "/issue/rule/propose", request.body ?? {}, reply),
   );
@@ -430,75 +400,52 @@ export function registerAgentOpsRoutes(
   app.get<{ Querystring: { path?: string } }>(
     "/agent-ops/source/tree",
     async (request, reply) => {
-      const path = request.query.path;
-      const qs = path ? `?path=${encodeURIComponent(path)}` : "";
-      return relay("GET", `/source/tree${qs}`, undefined, reply);
+      const { path } = request.query;
+      return relay("GET", `/source/tree${queryString({ path })}`, undefined, reply);
     },
   );
 
   app.get<{ Querystring: { q?: string; path?: string } }>(
     "/agent-ops/source/search",
     async (request, reply) => {
-      const params = new URLSearchParams();
-      if (request.query.q) params.set("q", request.query.q);
-      if (request.query.path) params.set("path", request.query.path);
-      const qs = params.toString() ? `?${params.toString()}` : "";
-      return relay("GET", `/source/search${qs}`, undefined, reply);
+      const { q, path } = request.query;
+      return relay("GET", `/source/search${queryString({ q, path })}`, undefined, reply);
     },
   );
 
   app.get<{ Querystring: { path?: string } }>(
     "/agent-ops/source/cat",
     async (request, reply) => {
-      const path = request.query.path;
-      const qs = path ? `?path=${encodeURIComponent(path)}` : "";
-      return relay("GET", `/source/cat${qs}`, undefined, reply);
+      const { path } = request.query;
+      return relay("GET", `/source/cat${queryString({ path })}`, undefined, reply);
     },
   );
 
   app.get<{ Querystring: { path?: string; limit?: string } }>(
     "/agent-ops/source/log",
     async (request, reply) => {
-      const params = new URLSearchParams();
-      if (request.query.path) params.set("path", request.query.path);
-      if (request.query.limit) params.set("limit", request.query.limit);
-      const qs = params.toString() ? `?${params.toString()}` : "";
-      return relay("GET", `/source/log${qs}`, undefined, reply);
+      const { path, limit } = request.query;
+      return relay("GET", `/source/log${queryString({ path, limit })}`, undefined, reply);
     },
   );
 
   app.get<{ Querystring: { path?: string } }>(
     "/agent-ops/source/blame",
     async (request, reply) => {
-      const path = request.query.path;
-      const qs = path ? `?path=${encodeURIComponent(path)}` : "";
-      return relay("GET", `/source/blame${qs}`, undefined, reply);
+      const { path } = request.query;
+      return relay("GET", `/source/blame${queryString({ path })}`, undefined, reply);
     },
   );
 
   app.get<{ Querystring: { commit?: string; path?: string } }>(
     "/agent-ops/source/show",
     async (request, reply) => {
-      const params = new URLSearchParams();
-      if (request.query.commit) params.set("commit", request.query.commit);
-      if (request.query.path) params.set("path", request.query.path);
-      const qs = params.toString() ? `?${params.toString()}` : "";
-      return relay("GET", `/source/show${qs}`, undefined, reply);
+      const { commit, path } = request.query;
+      return relay("GET", `/source/show${queryString({ commit, path })}`, undefined, reply);
     },
   );
 
-  app.post<{
-    Body: {
-      prompt?: string;
-      depth?: number;
-      role?: string;
-      agentId?: string;
-      serviceId?: string;
-      billingMode?: string;
-      modelId?: string;
-      reasoningEffort?: string;
-    };
-  }>(
+  app.post(
     "/agent-ops/agent/spawn",
     async (request, reply) => relay("POST", "/agent/spawn", request.body ?? {}, reply, { timeoutMs: 0 }),
   );
@@ -507,11 +454,7 @@ export function registerAgentOpsRoutes(
     "/agent-ops/settings/list",
     async (request, reply) => {
       const tab = request.query?.tab?.trim();
-      const params = new URLSearchParams({
-        ...(tab ? { tab } : {}),
-        ...(request.query?.full === "1" ? { full: "1" } : {}),
-      }).toString();
-      const qs = params ? `?${params}` : "";
+      const qs = queryString({ tab, full: request.query?.full === "1" ? "1" : undefined });
       return relay("GET", `/settings${qs}`, undefined, reply);
     },
   );
@@ -525,15 +468,7 @@ export function registerAgentOpsRoutes(
     },
   );
 
-  app.post<{
-    Body: {
-      key?: string;
-      operation?: string;
-      item?: string;
-      valueText?: string;
-      reason?: string;
-    };
-  }>(
+  app.post(
     "/agent-ops/settings/propose",
     async (request, reply) => relay("POST", "/settings/propose", request.body ?? {}, reply),
   );
@@ -544,15 +479,11 @@ export function registerAgentOpsRoutes(
     "/agent-ops/schedules/notes",
     async (request, reply) => {
       const { schedule, run, file } = request.query;
-      const params = new URLSearchParams();
-      if (schedule) params.set("schedule", schedule);
-      if (run) params.set("run", run);
-      if (file) params.set("file", file);
-      return relay("GET", `/schedule-notes?${params.toString()}`, undefined, reply);
+      return relay("GET", `/schedule-notes${queryString({ schedule, run, file })}`, undefined, reply);
     },
   );
 
-  app.post<{ Body: { id?: string; text?: string } }>(
+  app.post(
     "/agent-ops/schedules/propose",
     async (request, reply) => relay("POST", "/schedules/propose", request.body ?? {}, reply),
   );
@@ -565,12 +496,7 @@ export function registerAgentOpsRoutes(
     "/agent-ops/agent/result",
     async (request, reply) => {
       const { spawnId, wait, timeout, segment } = request.query;
-      const params = new URLSearchParams();
-      if (spawnId) params.set("spawnId", spawnId);
-      if (wait === "true") params.set("wait", "true");
-      if (timeout) params.set("timeout", timeout);
-      if (segment) params.set("segment", segment);
-      const qs = params.toString();
+      const qs = queryString({ spawnId, wait: wait === "true" ? "true" : undefined, timeout, segment });
       // Bound half-open sockets while allowing the server's segment timer to finish first.
       const boundSecs = wait === "true" ? Number(segment) || Number(timeout) : NaN;
       const timeoutMs = Number.isFinite(boundSecs) && boundSecs > 0
@@ -578,7 +504,7 @@ export function registerAgentOpsRoutes(
         : undefined;
       return relay(
         "GET",
-        `/agent/result${qs ? `?${qs}` : ""}`,
+        `/agent/result${qs}`,
         undefined,
         reply,
         timeoutMs !== undefined ? { timeoutMs } : undefined,
@@ -586,22 +512,7 @@ export function registerAgentOpsRoutes(
     },
   );
 
-  app.post<{
-    Body: {
-      prompt?: string;
-      title?: string;
-      agent?: string;
-      model?: string;
-      role?: string;
-      agentId?: string;
-      serviceId?: string;
-      billingMode?: string;
-      modelId?: string;
-      reasoningEffort?: string;
-      noRole?: boolean;
-      detached?: boolean;
-    };
-  }>(
+  app.post(
     "/agent-ops/session/create",
     async (request, reply) => relay("POST", "/spawn", request.body ?? {}, reply),
   );
@@ -609,9 +520,8 @@ export function registerAgentOpsRoutes(
   app.get<{ Querystring: { turn?: string } }>(
     "/agent-ops/session/list",
     async (request, reply) => {
-      const turn = request.query.turn;
-      const qs = turn ? `?turn=${encodeURIComponent(turn)}` : "";
-      return relay("GET", `/children${qs}`, undefined, reply);
+      const { turn } = request.query;
+      return relay("GET", `/children${queryString({ turn })}`, undefined, reply);
     },
   );
 
@@ -629,14 +539,8 @@ export function registerAgentOpsRoutes(
   }>(
     "/agent-ops/session/host-sessions",
     async (request, reply) => {
-      const params = new URLSearchParams();
-      for (const key of [
-        "branch", "pr", "container", "id", "includeArchived", "includeWarm", "limit", "offset",
-      ] as const) {
-        const value = request.query[key];
-        if (value) params.set(key, value);
-      }
-      const qs = params.toString() ? `?${params.toString()}` : "";
+      const { branch, pr, container, id, includeArchived, includeWarm, limit, offset } = request.query;
+      const qs = queryString({ branch, pr, container, id, includeArchived, includeWarm, limit, offset });
       return relay("GET", `/host-sessions${qs}`, undefined, reply);
     },
   );
@@ -646,13 +550,8 @@ export function registerAgentOpsRoutes(
   }>(
     "/agent-ops/session/host-session-logs",
     async (request, reply) => {
-      const params = new URLSearchParams();
-      for (const key of ["target", "since", "until", "lines"] as const) {
-        const value = request.query[key];
-        if (value) params.set(key, value);
-      }
-      const qs = params.toString() ? `?${params.toString()}` : "";
-      return relay("GET", `/host-session-logs${qs}`, undefined, reply);
+      const { target, since, until, lines } = request.query;
+      return relay("GET", `/host-session-logs${queryString({ target, since, until, lines })}`, undefined, reply);
     },
   );
 
@@ -685,10 +584,7 @@ export function registerAgentOpsRoutes(
       relay("GET", `/children/${encodeURIComponent(request.params.childId)}`, undefined, reply),
   );
 
-  app.post<{
-    Params: { childId: string };
-    Body: { text?: string };
-  }>(
+  app.post<{ Params: { childId: string } }>(
     "/agent-ops/session/message/:childId",
     async (request, reply) =>
       relay(
@@ -739,27 +635,27 @@ export function registerAgentOpsRoutes(
     async (_request, reply) => relay("POST", "/notify-on-merge-self", {}, reply),
   );
 
-  app.post<{ Body: { note?: string } }>(
+  app.post(
     "/agent-ops/session/continue-after-rebase",
     async (request, reply) => relay("POST", "/continue-after-rebase", request.body ?? {}, reply),
   );
 
-  app.post<{ Body: { note?: string } }>(
+  app.post(
     "/agent-ops/session/restart",
     async (request, reply) => relay("POST", "/restart-after-turn", request.body ?? {}, reply),
   );
 
-  app.post<{ Body: { instructions?: string; note?: string; userAsked?: boolean } }>(
+  app.post(
     "/agent-ops/compact",
     async (request, reply) => relay("POST", "/compact-after-turn", request.body ?? {}, reply),
   );
 
-  app.post<{ Body: { title?: string } }>(
+  app.post(
     "/agent-ops/session/rename",
     async (request, reply) => relay("POST", "/rename", request.body ?? {}, reply),
   );
 
-  app.post<{ Body: { force?: boolean; reason?: string } }>(
+  app.post(
     "/agent-ops/branch/reset-to-base",
     async (request, reply) => relay("POST", "/branch/reset-to-base", request.body ?? {}, reply),
   );
@@ -777,25 +673,25 @@ export function registerAgentOpsRoutes(
     async (_request, reply) => relay("GET", "/cohort", undefined, reply),
   );
 
-  app.post<{ Body: { body?: string; subject?: string; severity?: string; to?: string } }>(
+  app.post(
     "/agent-ops/session/report",
     async (request, reply) => relay("POST", "/report", request.body ?? {}, reply),
   );
 
-  app.post<{ Body: { all?: boolean } }>(
+  app.post(
     "/agent-ops/session/inbox",
     async (request, reply) => relay("POST", "/inbox/read", request.body ?? {}, reply),
   );
 
   // docs/354-session-timers
-  app.post<{ Body: { in?: string; at?: string; timeZone?: string; note?: string } }>(
+  app.post(
     "/agent-ops/timers",
     async (request, reply) => relay("POST", "/timers", request.body ?? {}, reply),
   );
 
   app.get("/agent-ops/timers", async (_request, reply) => relay("GET", "/timers", undefined, reply));
 
-  app.post<{ Body: { all?: boolean } }>(
+  app.post(
     "/agent-ops/timers/read",
     async (request, reply) => relay("POST", "/timers/read", request.body ?? {}, reply),
   );
