@@ -100,7 +100,7 @@ describe("GitHistory", () => {
       expect(onViewDiff.mock.calls).toEqual([["commit2"], ["commit1"]]);
     });
 
-    it("does not crash when onViewDiff is not provided", () => {
+    it("does not present a commit as clickable without onViewDiff", () => {
       render(
         <GitHistory
           commits={[makeCommit({ message: "click me" })]}
@@ -108,6 +108,9 @@ describe("GitHistory", () => {
         />
       );
 
+      const row = screen.getByText("click me").closest("[class*='rounded']");
+      expect(row).not.toBeNull();
+      expect(row).not.toHaveClass("cursor-pointer");
       fireEvent.click(screen.getByText("click me"));
     });
   });

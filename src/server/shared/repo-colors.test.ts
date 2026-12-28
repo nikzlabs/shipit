@@ -9,8 +9,7 @@ import {
 } from "./repo-colors.js";
 
 describe("repo-colors", () => {
-  it("names every palette entry", () => {
-    expect(REPO_COLOR_NAMES).toHaveLength(REPO_COLOR_COUNT);
+  it("has no duplicate color name", () => {
     expect(new Set(REPO_COLOR_NAMES).size).toBe(REPO_COLOR_COUNT);
   });
 

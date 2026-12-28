@@ -450,8 +450,14 @@ in a home of its own.
   takes the home out of the session with a rename to the same directory, and
   deletes it there off the event loop. A copy or a delete that
   an orchestrator restart cut off is removed at the next start
-  (`sweepSpawnHomeStaging`). The OpenCode account projection is a few files and
+  (`sweepCredentialStaging`). The OpenCode account projection is a few files and
   is still written in place.
+- **A session's own copy is made the same way.** `provisionAgentCredentials` and
+  `provisionProviderAccountCredentials` fill a staging directory, then move its
+  entries in, one tick for the credentials and the account record together. The
+  session's conversation state stays where it is. In both kinds of copy, the
+  token files are read only in that tick, because a new sign-in can replace them
+  during the copy.
 - **The run is registered before its home is prepared.** The copy runs in the
   spawn request's `prepareHome`, so the idle enforcer does not reclaim the
   runner under it, and a forced teardown aborts it.

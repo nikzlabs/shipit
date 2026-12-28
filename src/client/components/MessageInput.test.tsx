@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MessageInput } from "./MessageInput.js";
 import type { PermissionMode } from "../../server/shared/types.js";
 import type { AgentOption } from "../agent-types.js";
@@ -236,6 +237,28 @@ describe("MessageInput", () => {
       expect(screen.getByTestId("model-selector")).toBeInTheDocument();
       expect(screen.getByText("Opus 4.8")).toBeInTheDocument();
     });
+
+    // docs/217-per-agent-reasoning — a pick overrides the session row until the selector remounts.
+    it("drops an unsaved reasoning pick when the session changes", async () => {
+      const user = userEvent.setup();
+      const agents: AgentOption[] = [{
+        id: "claude", name: "Claude Code", installed: true, hasRunnableModels: true, models: ["claude-opus-4-8"], supportsReview: true,
+        reasoning: { label: "Reasoning", options: [{ value: "low", label: "Low" }, { value: "max", label: "Max" }] },
+      }];
+      const composer = (sessionId: string, sessionReasoning?: string) => (
+        <MessageInput
+          onSend={vi.fn().mockReturnValue(true)} disabled={false} sessionId={sessionId} hasActiveSession
+          agents={agents} activeAgentId="claude" onReasoningChange={vi.fn()} sessionReasoning={sessionReasoning}
+        />
+      );
+      const { rerender } = render(composer("s1"));
+      await user.click(screen.getByTestId("reasoning-trigger"));
+      await user.click(screen.getByTestId("reasoning-option-max"));
+      expect(screen.getByTestId("reasoning-trigger")).toHaveTextContent("Max");
+
+      rerender(composer("s2", "low"));
+      expect(screen.getByTestId("reasoning-trigger")).toHaveTextContent("Low");
+    });
   });
 
   describe("drag and drop", () => {
@@ -341,14 +364,15 @@ describe("MessageInput", () => {
 
     it("does not run the chat focusKey path for overlay surface changes", async () => {
       const { rerender } = render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} focusKey="overlay-A" surface="overlay" />);
-      (document.activeElement as HTMLElement | null)?.blur();
-      document.body.focus();
+      // The overlay focuses itself once, on mount.
+      await waitForFocusRaf();
+      expect(document.activeElement).toBe(composerInput());
+      composerInput().blur();
 
       rerender(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} focusKey="overlay-B" surface="overlay" />);
       await waitForFocusRaf();
 
-      const textarea = composerInput();
-      expect(document.activeElement).toBe(textarea);
+      expect(document.activeElement).toBe(document.body);
     });
   });
 
@@ -651,7 +675,7 @@ describe("MessageInput", () => {
       expect(screen.queryByTestId("reset-merged-branch-control")).not.toBeInTheDocument();
     });
 
-    it("shows when eligible + setting on, and sends resetMergedBranch:true checked by default", () => {
+    it("shows when eligible and the setting is on, and records no opt-out by default", () => {
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
       useSettingsStore.setState({ autoResetMergedBranch: true });
       const onSend = vi.fn().mockReturnValue(true);
@@ -662,7 +686,7 @@ describe("MessageInput", () => {
       expect(usePrStore.getState().mergeContinueOptOutBySession.s1 ?? {}).toEqual({});
     });
 
-    it("sends resetMergedBranch:false after the user unticks it (per-send opt-out)", () => {
+    it("records the opt-out when the user unticks it", () => {
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
       const onSend = vi.fn().mockReturnValue(true);
       render(<MessageInput onSend={onSend} disabled={false} sessionId="s1" />);
@@ -1090,33 +1114,27 @@ describe("MessageInput", () => {
       });
     });
 
-    /**
-     * The composer is remounted by more than a reload, and the untick was the
-     * ONLY thing on it that did not survive.
-     *
-     * `AppLayout` renders the chat panel into a Fragment on mobile and a `div`
-     * on desktop, so any `isMobile` flip destroys and rebuilds the subtree; and
-     * App's own `{(showHarnessOnboarding || !showHomeScreen || showNewSessionView)
-     * && …}` wrapper drops the composer whenever `showHomeScreen` turns true.
-     * The draft text and the attachment chips came back from their stores, so
-     * the composer looked untouched — and a small checkbox had quietly gone
-     * back to blue with no signal at all. The reported incident was on a phone,
-     * where backgrounded-tab churn makes this routine.
-     */
-    it("does not spend the untick on a `/goal`, which starts no turn", () => {
+    it.each([
+      ["reset-merged-branch-control", { reset: true }, false],
+      ["compact-context-control", {}, true],
+    ])("does not spend the untick of %s on a `/goal`, which starts no turn", (control, optedOut, compactionOff) => {
       // The composer used to clear on every accepted submit. A control command
       // carries no intent and starts no turn, so spending the user's choice
       // there handed their NEXT real message to the global setting. Reported by
       // review as reachable only through the composer, not the helper.
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
-      renderComposer(vi.fn().mockReturnValue(true));
-      fireEvent.click(screen.getByTestId("compact-context-control")); // untick
+      const onSend = renderComposer(vi.fn().mockReturnValue(true));
+      fireEvent.click(screen.getByTestId(control)); // untick
       const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "/goal clear" } });
       fireEvent.click(screen.getByLabelText("Send message"));
-      expect(compactOff()).toBe(true);
+      expect(onSend.mock.calls[0][0]).toMatchObject({ text: "/goal clear" });
+      expect(optOut()).toEqual(optedOut);
+      expect(compactOff()).toBe(compactionOff);
     });
 
+    // The composer remounts on more than a reload (the mobile breakpoint, the home screen), so
+    // the choice must live outside it.
     it("keeps the untick when the composer is remounted under a restored draft", () => {
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
       const onSend = vi.fn().mockReturnValue(true);

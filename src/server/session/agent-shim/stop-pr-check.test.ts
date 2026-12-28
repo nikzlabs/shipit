@@ -126,6 +126,9 @@ function ghPrView(pr: { state: string; merged?: boolean; baseRefName?: string })
   return `echo '${body}'; exit 0`;
 }
 
+/** Blocks the stop when it is reached, so a removed guard turns its test red unless a later guard covers the case. */
+const NO_PR = 'echo "No pull request found" 1>&2; exit 1';
+
 describe("stop-pr-check.sh", () => {
   let trash: string[] = [];
   beforeEach(() => { trash = []; });
@@ -147,7 +150,7 @@ describe("stop-pr-check.sh", () => {
     const cwd = trackRepo(makeRepo({ commitsAheadOfBase: 3 }));
     const r = runHook({
       cwd,
-      ghScript: 'echo "No pull request found" 1>&2; exit 1',
+      ghScript: NO_PR,
       stdin: JSON.stringify({ stop_hook_active: true, hook_event_name: "Stop" }, null, 2),
     });
     expect(r.status).toBe(0);
@@ -158,7 +161,7 @@ describe("stop-pr-check.sh", () => {
     const cwd = trackRepo(makeRepo({ commitsAheadOfBase: 1 }));
     const r = runHook({
       cwd,
-      ghScript: 'echo "No pull request found" 1>&2; exit 1',
+      ghScript: NO_PR,
       stdin: JSON.stringify({ stop_hook_active: false, last_assistant_message: 'The flag is now true ("stop_hook_active":true).' }),
     });
     expect(r.status).toBe(2);
@@ -174,7 +177,7 @@ describe("stop-pr-check.sh", () => {
     const cwd = trackRepo(makeRepo({ commitsAheadOfBase: 0 }));
     const r = runHook({
       cwd,
-      ghScript: 'echo "gh should not be invoked" 1>&2; exit 42',
+      ghScript: NO_PR,
     });
     expect(r.status).toBe(0);
   });
@@ -186,7 +189,7 @@ describe("stop-pr-check.sh", () => {
     execFileSync("git", ["commit", "-m", "x"], { cwd });
     const r = runHook({
       cwd,
-      ghScript: 'echo "gh should not be invoked" 1>&2; exit 42',
+      ghScript: NO_PR,
     });
     expect(r.status).toBe(0);
   });
@@ -216,7 +219,7 @@ describe("stop-pr-check.sh", () => {
     execFileSync("git", ["commit", "-m", "revert temp"], { cwd });
     const r = runHook({
       cwd,
-      ghScript: 'echo "gh should not be invoked" 1>&2; exit 42',
+      ghScript: NO_PR,
     });
     expect(r.status).toBe(0);
     expect(r.stderr).toBe("");
@@ -306,7 +309,7 @@ describe("stop-pr-check.sh", () => {
     execFileSync("git", ["checkout", "--detach"], { cwd });
     const r = runHook({
       cwd,
-      ghScript: 'echo "gh should not be invoked" 1>&2; exit 42',
+      ghScript: NO_PR,
     });
     expect(r.status).toBe(0);
     expect(r.stderr).toBe("");
@@ -317,7 +320,7 @@ describe("stop-pr-check.sh", () => {
     mkdirSync(path.join(cwd, ".git", "rebase-merge"));
     const r = runHook({
       cwd,
-      ghScript: 'echo "gh should not be invoked" 1>&2; exit 42',
+      ghScript: NO_PR,
     });
     expect(r.status).toBe(0);
     expect(r.stderr).toBe("");
@@ -332,7 +335,7 @@ describe("stop-pr-check.sh", () => {
     writeFileSync(path.join(cwd, ".git", "MERGE_HEAD"), `${headSha}\n`);
     const r = runHook({
       cwd,
-      ghScript: 'echo "gh should not be invoked" 1>&2; exit 42',
+      ghScript: NO_PR,
     });
     expect(r.status).toBe(0);
     expect(r.stderr).toBe("");
@@ -343,7 +346,7 @@ describe("stop-pr-check.sh", () => {
     const r = runHook({
       cwd,
       autoCreatePr: undefined,
-      ghScript: 'echo "gh should not be invoked" 1>&2; exit 42',
+      ghScript: NO_PR,
     });
     expect(r.status).toBe(0);
     expect(r.stderr).toBe("");

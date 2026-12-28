@@ -185,11 +185,11 @@ describe("provisionSessionSshFromGrant", () => {
     expect(fs.readFileSync(path.join(sshDir, "config"), "utf8")).toContain("Host staging");
   });
 
-  it.each(["config", "known_hosts"])("replaces %s when it is not a regular file, without waiting on it", (name) => {
+  it.each(["config", "known_hosts"])("replaces %s when it is not a regular file, without waiting on it", async (name) => {
     provision([], []);
     fs.rmSync(path.join(sshDir, name));
 
-    const ms = msWithFifoAt(path.join(sshDir, name), () => { provision([], []); });
+    const ms = await msWithFifoAt(path.join(sshDir, name), () => { provision([], []); });
 
     expect(ms).toBeLessThan(FIFO_WAIT_MS);
     expect(fs.lstatSync(path.join(sshDir, name)).isFile()).toBe(true);

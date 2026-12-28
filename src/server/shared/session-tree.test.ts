@@ -49,9 +49,9 @@ describe("session-tree", () => {
     expect(withTreeDir(root, "..", () => true)).toBeNull();
   });
 
-  it("does not wait on an entry that is not a regular file", () => {
+  it("does not wait on an entry that is not a regular file", async () => {
     let read: unknown;
-    const ms = msWithFifoAt(path.join(root, "pipe"), () => { read = withTreeFile(root, "pipe", () => true); });
+    const ms = await msWithFifoAt(path.join(root, "pipe"), () => { read = withTreeFile(root, "pipe", () => true); });
     expect(ms).toBeLessThan(FIFO_WAIT_MS);
     expect(read).toBeNull();
     expect(() => readTreeFile(root, "pipe")).toThrow(/not a regular file/);

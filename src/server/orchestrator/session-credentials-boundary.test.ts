@@ -124,11 +124,11 @@ describe("session credentials stay inside the session", () => {
     [".shipit-provider-accounts.json", () => { readSessionAccountMarker(root, "own"); }],
     [".shipit-resident-route.json", () => { readSessionResidentRoute(root, "own"); }],
     [".claude/.credentials.json", () => { syncProviderAccountTokenIn(root, "own", "claude", "acct"); }],
-    [".claude/.credentials.json", () => { ensureSessionAccountCredentials(root, "own", "claude", "acct"); }],
+    [".claude/.credentials.json", async () => { await ensureSessionAccountCredentials(root, "own", "claude", "acct"); }],
     [".local/share/opencode/shipit-data/.shipit-openai-account.json", () => { restoreOpenCodeAccount(own, () => root); }],
-  ])("does not wait on %s when it is not a regular file", (name, run) => {
+  ])("does not wait on %s when it is not a regular file", async (name, run) => {
     fs.mkdirSync(path.dirname(path.join(own, name)), { recursive: true });
-    expect(msWithFifoAt(path.join(own, name), run)).toBeLessThan(FIFO_WAIT_MS);
+    expect(await msWithFifoAt(path.join(own, name), run)).toBeLessThan(FIFO_WAIT_MS);
   });
 
   it("releases only spawn homes that are the session's own", async () => {
@@ -345,11 +345,11 @@ describe("session credentials stay inside the session", () => {
       expect(fs.readFileSync(path.join(own, ".claude", ".credentials.json"), "utf8")).toContain("token-source");
     });
 
-    it("of a token without a recorded account, when it cannot be read", () => {
+    it("of a token without a recorded account, when it cannot be read", async () => {
       const token = path.join(own, ".claude", ".credentials.json");
       put(token, creds("rotated", 8_000_000_000_000));
       failOpenOf(".claude/.credentials.json");
-      expect(() => ensureSessionAccountCredentials(root, "own", "claude", "acct")).toThrow("EIO");
+      await expect(ensureSessionAccountCredentials(root, "own", "claude", "acct")).rejects.toThrow("EIO");
       vi.mocked(fs.openSync).mockRestore();
       expect(fs.readFileSync(token, "utf8")).toContain("token-rotated");
     });
@@ -383,12 +383,15 @@ describe("session credentials stay inside the session", () => {
       });
 
       it.each<[string, () => void]>([
-        ["preparing a turn", () => { ensureSessionAccountCredentials(root, "own", "claude", "acct"); }],
         ["publishing to the account", () => { syncProviderAccountTokenBack(root, "own", "claude", "other", { sessionOwnRoute: true }); }],
         ["publishing to the flat root", () => { syncAgentTokenBack(root, "own", "claude"); }],
         ["recording an account", () => { writeSessionAccountMarker(root, "own", "claude", "other"); }],
       ])("%s", (_when, run) => {
         expect(run).toThrow("EIO");
+      });
+
+      it("preparing a turn", async () => {
+        await expect(ensureSessionAccountCredentials(root, "own", "claude", "acct")).rejects.toThrow("EIO");
       });
 
       it("pushing a refreshed token", () => {
@@ -403,8 +406,8 @@ describe("session credentials stay inside the session", () => {
       });
     });
 
-    it("records the new account when the record cannot be read again after a switch", () => {
-      ensureSessionAccountCredentials(root, "own", "claude", "acct");
+    it("records the new account when the record cannot be read again after a switch", async () => {
+      await ensureSessionAccountCredentials(root, "own", "claude", "acct");
       put(path.join(root, "provider-accounts", "claude", "second", ".claude", ".credentials.json"), creds("second", 9_000_000_000_000));
       const open = fs.openSync.bind(fs) as (...args: unknown[]) => number;
       const holdsSecond = () => fs.readFileSync(path.join(own, ".claude", ".credentials.json"), "utf8").includes("token-second");
@@ -418,7 +421,7 @@ describe("session credentials stay inside the session", () => {
         }
         return open(...args);
       }) as typeof fs.openSync);
-      ensureSessionAccountCredentials(root, "own", "claude", "second");
+      await ensureSessionAccountCredentials(root, "own", "claude", "second");
       spy.mockRestore();
       expect(holdsSecond()).toBe(true);
       expect(readSessionAccountMarker(root, "own").claude).toBe("second");

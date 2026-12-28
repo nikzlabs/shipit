@@ -47,12 +47,6 @@ function runTurn(events: ClaudeEvent[]) {
 }
 
 describe("ClaudeAdapter", () => {
-  it("has agentId 'claude'", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    expect(adapter.agentId).toBe("claude");
-  });
-
   it("starts Code Mode through the settings file, and never for tools-off work (docs/341-code-mode-setting)", () => {
     const inner = new FakeInnerProcess();
     const adapter = new ClaudeAdapter(inner as unknown as ClaudeProcess);
@@ -288,7 +282,7 @@ describe("ClaudeAdapter", () => {
       expect(events).toHaveLength(0);
     });
 
-    it("drops thinking_tokens / task_progress as named cases, not unknown subtypes", () => {
+    it("drops thinking_tokens and task_progress", () => {
       // CLI 2.1.224 capture, 2026-08-17.
       const { inner, events } = harness();
       inner.emit("event", {
@@ -744,22 +738,16 @@ describe("ClaudeAdapter", () => {
       },
     };
 
-    it("lists each call once by message id, prompt side only, within the totals", () => {
+    it("lists each call once by message id, prompt side only, beside the turn's totals", () => {
       const first = call("msg_1", 9, 14_738, 7_000);
       const second = call("msg_2", 9, 21_000, 1_640);
       const { results } = runTurn([first, first, first, second, second, result]);
 
-      const requests = results[0].requests;
-      expect(requests).toEqual([
+      expect(results[0].requests).toEqual([
         { input: 9, cacheRead: 14_738, cacheWrite: 7_000 },
         { input: 9, cacheRead: 21_000, cacheWrite: 1_640 },
       ]);
-      const sum = (field: "input" | "cacheRead" | "cacheWrite") =>
-        requests.reduce((n: number, r: Record<string, number>) => n + r[field], 0);
-      expect(sum("input")).toBeLessThanOrEqual(results[0].tokens.input);
-      expect(sum("cacheRead")).toBeLessThanOrEqual(results[0].tokens.cacheRead);
-      expect(sum("cacheWrite")).toBeLessThanOrEqual(results[0].tokens.cacheWrite);
-      expect(requests.every((r: Record<string, unknown>) => r.output === undefined)).toBe(true);
+      expect(results[0].tokens).toMatchObject({ input: 18, cacheRead: 35_738, cacheWrite: 8_640 });
     });
 
     it("keeps a call's largest reading when one of its snapshots reads zero", () => {
@@ -773,6 +761,8 @@ describe("ClaudeAdapter", () => {
       const noId = { type: "assistant", message: { content: [], usage: { input_tokens: 7 } } } as ClaudeEvent;
       const { results } = runTurn([nested, noId, call("msg_1", 9, 14_738, 7_000), result]);
       expect(results[0].requests).toEqual([{ input: 9, cacheRead: 14_738, cacheWrite: 7_000 }]);
+      // The totals come from the result, not from this shorter list.
+      expect(results[0].tokens).toMatchObject({ input: 18, cacheRead: 35_738, cacheWrite: 8_640 });
     });
 
     it("starts each turn's list empty, even after a turn with no result", () => {

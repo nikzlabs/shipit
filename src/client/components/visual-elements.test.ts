@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildVisualElements, STANDALONE_TOOLS, SUBAGENT_TOOLS, CARD_MESSAGE_FIELDS } from "./visual-elements.js";
+import { buildVisualElements, STANDALONE_TOOLS, SUBAGENT_TOOLS, CARD_MESSAGE_FIELDS, type VisualElement } from "./visual-elements.js";
 import type { ChatMessage, ToolUseBlock, ToolResultBlock } from "./MessageList.js";
 
 function tool(id: string, name: string, input: Record<string, unknown> = {}): ToolUseBlock {
@@ -16,6 +16,11 @@ function userMsg(text: string): ChatMessage {
 
 function assistantMsg(text: string): ChatMessage {
   return { role: "assistant", text };
+}
+
+function toolGroup(el: VisualElement | undefined): Extract<VisualElement, { kind: "tool-group" }> {
+  if (el?.kind !== "tool-group") throw new Error(`expected a tool-group, got ${el?.kind}`);
+  return el;
 }
 
 describe("buildVisualElements", () => {
@@ -135,12 +140,7 @@ describe("buildVisualElements", () => {
         toolMsg([tool("t1", "Bash"), tool("t2", "Read"), tool("t3", "Grep")]),
       ]);
       expect(elements).toHaveLength(1);
-      if (elements[0].kind === "tool-group") {
-        expect(elements[0].items).toHaveLength(3);
-        expect(elements[0].items[0].isLast).toBe(false);
-        expect(elements[0].items[1].isLast).toBe(false);
-        expect(elements[0].items[2].isLast).toBe(true);
-      }
+      expect(toolGroup(elements[0]).items.map((i) => i.isLast)).toEqual([false, false, true]);
     });
 
     it("groups tools from consecutive assistant messages", () => {
@@ -577,18 +577,14 @@ describe("buildVisualElements", () => {
       const elements = buildVisualElements([
         toolMsg([tool("t1", "Read")], { results }),
       ]);
-      if (elements[0].kind === "tool-group") {
-        expect(elements[0].items[0].result).toEqual(results[0]);
-      }
+      expect(toolGroup(elements[0]).items[0].result).toEqual(results[0]);
     });
 
     it("leaves result undefined when no matching result exists", () => {
       const elements = buildVisualElements([
         toolMsg([tool("t1", "Read")], { results: [{ toolUseId: "other", content: "x" }] }),
       ]);
-      if (elements[0].kind === "tool-group") {
-        expect(elements[0].items[0].result).toBeUndefined();
-      }
+      expect(toolGroup(elements[0]).items[0].result).toBeUndefined();
     });
   });
 
@@ -598,9 +594,7 @@ describe("buildVisualElements", () => {
         toolMsg([tool("t1", "Bash")], { streaming: false }),
         toolMsg([tool("t2", "Read")], { streaming: true }),
       ]);
-      if (elements[0].kind === "tool-group") {
-        expect(elements[0].streaming).toBe(true);
-      }
+      expect(toolGroup(elements[0]).streaming).toBe(true);
     });
 
     it("streaming is false when last message is not streaming", () => {
@@ -608,9 +602,7 @@ describe("buildVisualElements", () => {
         toolMsg([tool("t1", "Bash")], { streaming: true }),
         toolMsg([tool("t2", "Read")], { streaming: false }),
       ]);
-      if (elements[0].kind === "tool-group") {
-        expect(elements[0].streaming).toBe(false);
-      }
+      expect(toolGroup(elements[0]).streaming).toBe(false);
     });
 
     it("only the last tool-group has streaming:true when multiple groups exist", () => {
@@ -673,9 +665,7 @@ describe("buildVisualElements", () => {
         toolMsg([tool("t2", "Read")]),
         toolMsg([tool("t3", "Grep")]),
       ]);
-      if (elements[1].kind === "tool-group") {
-        expect(elements[1].messageIndices).toEqual([1, 2, 3]);
-      }
+      expect(toolGroup(elements[1]).messageIndices).toEqual([1, 2, 3]);
     });
 
     it("includes index of text+tool messages in the tool group indices", () => {
@@ -684,9 +674,7 @@ describe("buildVisualElements", () => {
         toolMsg([tool("t2", "Grep")]),
       ]);
 
-      if (elements[1].kind === "tool-group") {
-        expect(elements[1].messageIndices).toEqual([0, 1]);
-      }
+      expect(toolGroup(elements[1]).messageIndices).toEqual([0, 1]);
     });
   });
 
@@ -696,9 +684,7 @@ describe("buildVisualElements", () => {
         toolMsg([tool("t1", "Bash"), tool("t2", "Read")]),
         toolMsg([tool("t3", "Grep")]),
       ]);
-      if (elements[0].kind === "tool-group") {
-        expect(elements[0].items.map((i) => i.isLast)).toEqual([false, false, true]);
-      }
+      expect(toolGroup(elements[0]).items.map((i) => i.isLast)).toEqual([false, false, true]);
     });
   });
 
@@ -787,11 +773,9 @@ describe("buildVisualElements — reuses unchanged elements (stable identity)", 
     expect(second).toHaveLength(first.length + 1);
 
     first.forEach((el, i) => expect(second[i]).toBe(el));
-
-    expect(second[second.length - 1]).not.toBe(first[first.length - 1]);
   });
 
-  it("gives a fresh object to the row whose message changed, and keeps the rest", () => {
+  it("reuses the element when only the message text changes", () => {
     const base = [userMsg("one"), assistantMsg("partial")];
     const first = buildVisualElements(base);
 
@@ -800,9 +784,9 @@ describe("buildVisualElements — reuses unchanged elements (stable identity)", 
 
     expect(second[0]).toBe(first[0]);
 
-    // The element is reused; the row re-renders because it takes `messages[index]` as its own
-    // prop.
+    // The row re-renders all the same, because it takes `messages[index]` as its own prop.
     expect(second).toHaveLength(first.length);
+    expect(second[1]).toBe(first[1]);
   });
 
   it("hands back a fresh tool-group when its tool objects change", () => {

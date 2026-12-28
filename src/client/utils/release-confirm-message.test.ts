@@ -1,46 +1,23 @@
 import { describe, it, expect } from "vitest";
 import { buildReleaseConfirmMessage } from "./release-confirm-message.js";
 
-/**
- * The confirm message is card-injected (not hand-typed), so every variant carries
- * a provenance marker and frames the body as intent + "re-check state" — mirroring
- * action-checklist-message.ts (docs/214). A `release-branch` repo publishes by
- * merging a version-bump PR (CI owns tagging), so the message must NOT give an
- * affirmative tag-push instruction — but it must NOT phrase that as an absolute
- * prohibition either, because the documented cold-start remedy is a one-time
- * tag-path bootstrap. Every other mechanism (tag-triggered default, brokered,
- * unknown) keeps the tag-push wording.
- */
+// docs/214 — a `release-branch` repo publishes by merging, and CI owns the tag, so its message must
+// not tell the agent to push one.
 describe("buildReleaseConfirmMessage", () => {
-  it("release-branch: provenance marker, bump PR + CI-tags-on-merge intent, signals re-check state", () => {
+  it("does not tell a release-branch repo to push the tag", () => {
     const text = buildReleaseConfirmMessage("0.3.0", "release-branch");
+    expect(text).toContain("[Release card → Confirm & publish]");
     expect(text).toContain("0.3.0");
-
-    expect(text).toContain("Release card");
-    expect(text).toContain("version-bump PR");
-    expect(text).toMatch(/release branch/i);
-
-    expect(text).toMatch(/CI/);
-
-    expect(text).toMatch(/warning/i);
-    expect(text).toMatch(/re-check|current state/i);
-
-    expect(text).not.toMatch(/push the tag/i);
-    expect(text).not.toMatch(/annotated tag/i);
+    expect(text).toContain("`shipit release prepare`");
+    expect(text).not.toMatch(/push the tag|annotated tag/i);
   });
 
-  it("tag-triggered: provenance marker + bump + annotated tag + push-the-tag wording", () => {
+  it("tells every other mechanism to push the tag", () => {
     const text = buildReleaseConfirmMessage("0.3.0", "tag-triggered");
+    expect(text).toContain("[Release card → Confirm & publish]");
     expect(text).toContain("0.3.0");
-    expect(text).toContain("Release card");
-    expect(text).toContain("annotated tag");
     expect(text).toMatch(/push the tag/i);
-  });
-
-  it("brokered/unknown mechanisms fall back to the tag-triggered wording (with marker)", () => {
-    const text = buildReleaseConfirmMessage("1.0.0", "brokered");
-    expect(text).toContain("Release card");
-    expect(text).toContain("annotated tag");
-    expect(text).toMatch(/push the tag/i);
+    expect(text).not.toContain("shipit release prepare");
+    expect(buildReleaseConfirmMessage("0.3.0", "brokered")).toBe(text);
   });
 });

@@ -3,6 +3,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { BackgroundWorkSection } from "./BackgroundWorkSection.js";
 import { resetDeclaredSaves } from "./declared-setting.js";
+import { settingCopy } from "./setting-copy.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { useUiStore } from "../../stores/ui-store.js";
 import { initialSettingValues } from "../../stores/setting-values.js";
@@ -89,7 +90,7 @@ beforeEach(() => {
 });
 
 describe("BackgroundWorkSection", () => {
-  it("describes the work without naming a state or a rule", () => {
+  it("describes the work with its declared copy", () => {
     seed(
       { serviceId: "deepseek", billingMode: "key", modelId: "deepseek-flash" },
       RESOLVED_FLASH,
@@ -98,11 +99,7 @@ describe("BackgroundWorkSection", () => {
     renderSection();
     const section = screen.getByTestId("background-work-section");
 
-    expect(section.textContent).toContain("such as naming a session");
-    expect(section.textContent).not.toMatch(/default/i);
-    expect(section.textContent).not.toMatch(/pinned/i);
-
-    expect(section.textContent).not.toContain("Currently:");
+    expect(section.textContent).toContain(settingCopy(KEY).description);
   });
 
   it("offers a model provider no installed harness can reach", async () => {

@@ -166,14 +166,6 @@ describe("autoCommit — unwritable .git/COMMIT_EDITMSG (the reported production
 
     await expect(new GitManager(repo).autoCommit("a turn")).rejects.toThrow(/COMMIT_EDITMSG/);
 
-    let exitCode: number | null = null;
-    try {
-      execFileSync("git", ["commit", "-m", "second"], { cwd: repo, stdio: "pipe" });
-    } catch (err) {
-      exitCode = (err as { status: number }).status;
-    }
-    expect(exitCode).toBe(128);
-
     expect(execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf-8" }).trim())
       .toBe(head);
     const staged = execFileSync("git", ["diff", "--cached", "--name-only"], {

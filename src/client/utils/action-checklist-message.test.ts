@@ -126,9 +126,9 @@ describe("formatOfferedActionsMessage", () => {
   });
 
   it("keeps a step with no note as the bare line it was", () => {
-    expect(formatOfferedActionsMessage([], [{ text: "Add the key.", done: true }])).toContain(
-      "I have done this manual step:\n- Add the key.",
-    );
+    const lines = formatOfferedActionsMessage([], [{ text: "Add the key.", done: true }]).split("\n");
+    expect(lines[0]).toMatch(/^\[Action card → Submit\] /);
+    expect(lines.slice(1)).toEqual(["- Add the key."]);
   });
 
   it("uses plural headings for several steps of each kind", () => {

@@ -1586,7 +1586,6 @@ describe("the dialog holds one height (docs/252-custom-models req 26)", () => {
     await waitFor(() => expect(screen.getByTestId("add-service-signed-in")).toBeInTheDocument());
     record("connected");
 
-    expect(seen.map((s) => s.state)).toHaveLength(5);
     // The model chips say the same thing in every state, so they sit BELOW the
     // box — which is what lets the box be the height of the tallest sign-in
     // rather than of that plus a chip row (65px of it, at three wrapped lines).

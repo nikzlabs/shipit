@@ -30,12 +30,10 @@ describe("AgentRegistry", () => {
     await registry.detect();
 
     const claude = registry.get("claude");
-    expect(claude).toBeDefined();
-    expect(claude!.installed).toBe(true);
+    expect(claude).toMatchObject({ installed: true, name: "Claude Code", binary: "claude" });
 
     const codex = registry.get("codex");
-    expect(codex).toBeDefined();
-    expect(codex!.installed).toBe(true);
+    expect(codex).toMatchObject({ installed: true, name: "Codex", binary: "codex" });
   });
 
   it("list() returns all agents", async () => {
@@ -71,41 +69,21 @@ describe("AgentRegistry", () => {
     expect(available.map((a) => a.id)).toEqual(["claude", "codex"]);
   });
 
-  it("get() returns undefined for unknown agent", async () => {
-    const registry = createRegistry();
-    await registry.detect();
-    expect(registry.get("unknown" as any)).toBeUndefined();
-  });
-
-  it("agents have correct metadata", async () => {
-    const registry = createRegistry({ installedBinaries: ["claude", "codex"] });
-    await registry.detect();
-
-    expect(registry.get("claude")!.name).toBe("Claude Code");
-    expect(registry.get("claude")!.binary).toBe("claude");
-    expect(registry.get("codex")!.name).toBe("Codex");
-    expect(registry.get("codex")!.binary).toBe("codex");
-  });
-
-  it("agents have capabilities", async () => {
+  it("keeps the model list of a harness that has no credential", async () => {
     const registry = createRegistry({ installedBinaries: ["codex"] });
     await registry.detect();
-
-    const codex = registry.get("codex")!;
-    expect(codex.capabilities.models[0]).toBe("gpt-6.1-sol");
-    expect(codex.capabilities.models).not.toContain("gpt-5.6");
-    expect(codex.capabilities.models).toContain("gpt-6-luna");
-    expect(codex.capabilities.toolNames).toContain("shell");
+    expect(registry.get("codex")).toMatchObject({ hasRunnableModels: false });
+    expect(registry.get("codex")!.capabilities.models)
+      .toEqual(expect.arrayContaining(["gpt-6.1-sol", "gpt-6-luna"]));
   });
 
   it("every shipped harness reports supportsReview=true", async () => {
-    const registry = createRegistry({
-      installedBinaries: ["claude", "codex", "opencode", "grok"],
-    });
+    const registry = createRegistry();
     await registry.detect();
-    for (const id of ["claude", "codex", "opencode", "grok"] as const) {
-      expect(registry.get(id)!.capabilities.supportsReview).toBe(true);
-    }
+    for (const agent of registry.list()) expect(agent.capabilities.supportsReview, agent.id).toBe(true);
+    // A chat-native review runs through these tools.
+    expect(registry.get("opencode")!.capabilities.toolNames).toEqual(expect.arrayContaining(["bash", "task"]));
+    expect(registry.get("codex")!.capabilities.toolNames).toContain("shell");
   });
 });
 

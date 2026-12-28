@@ -17,6 +17,7 @@ class FakeRunner extends EventEmitter {
   sessionId = "s1";
   sessionDir = "/tmp/s1";
   pushAgentEnv = vi.fn();
+  getAgent = () => null;
 }
 
 function makeCredentialStore(): CredentialStore {

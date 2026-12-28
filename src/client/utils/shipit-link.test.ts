@@ -63,7 +63,6 @@ describe("parseShipitLink — preview", () => {
   });
 
   it("addresses the app as a whole when there is no path (req 5)", () => {
-    expect(ok(parseShipitLink("shipit-preview://web")).kind === "preview").toBe(true);
     expect(ok(parseShipitLink("shipit-preview://web")))
       .toMatchObject({ service: "web", target: "/" });
     expect(ok(parseShipitLink("shipit-preview://web/"))).toMatchObject({ target: "/" });
@@ -88,10 +87,9 @@ describe("parseShipitLink — preview", () => {
 
   it("rejects characters that make a URL parse differently from how it reads", () => {
 
-    expect(rejected(parseShipitLink("shipit-preview://web/\\evil.example/x"))).toBeTruthy();
-    expect(rejected(parseShipitLink("shipit-preview://web/\tevil.example/x"))).toBeTruthy();
-    expect(rejected(parseShipitLink("shipit-preview://web/a\nb"))).toBeTruthy();
-    expect(rejected(parseShipitLink("shipit-preview://web/a\rb"))).toBeTruthy();
+    for (const path of ["\\evil.example/x", "\tevil.example/x", "a\nb", "a\rb"]) {
+      expect(rejected(parseShipitLink(`shipit-preview://web/${path}`))).toBe("the address is not valid");
+    }
   });
 
   it("rejects a protocol-relative path", () => {

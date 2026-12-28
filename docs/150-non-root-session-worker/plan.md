@@ -309,7 +309,7 @@ noexec`, which would break npm lifecycle scripts.
 The orchestrator writes into each session's `/credentials` subtree at
 runtime — both at provisioning time and on every turn. Concretely:
 
-- `provisionAgentCredentials` (`session-credentials.ts`) `cpSync`s
+- `provisionAgentCredentials` (`session-agent-credentials.ts`) copies
   `/.claude`, `/.claude.json`, `/.codex` from the orchestrator's
   credentials root into the per-session subtree on the first turn.
 - `syncAgentTokenIn` / `syncAgentTokenBack` (`session-credentials.ts`)
@@ -340,6 +340,11 @@ output to UID/GID 1000 right after writing.
   disk-janitor sweep — the entrypoint's sentinel-gated chown only runs at
   container start, so post-boot recreates need the orchestrator-side
   helper to do the work.
+- A writer that knows what it wrote calls `chownSessionCredentialEntries`
+  instead, which does not walk the tree: a Codex subtree holds about 5,900
+  files. The token syncs do this at every turn, and the provisioning copy is
+  given to the worker before it enters the session (docs/144-cross-agent-review
+  §4, `credential-staging.ts`).
 - Extend `writeContainerGitConfig` to chown the destination file to
   1000:1000 **after** all `git config --file <destPath> …` writes finish
   (keep the `0o600` mode — the only reader is `shipit`). Chowning between

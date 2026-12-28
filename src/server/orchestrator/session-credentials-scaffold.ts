@@ -3,8 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import type { AgentId } from "../shared/types/agent-types.js";
 import { GLOBAL_CREDENTIAL_FILENAME, writeContainerGitConfig } from "./git-config.js";
-import { chownToSessionWorker, chownTreeToSessionWorker, sealDirMode } from "./session-worker-uid.js";
-import { clearNonDirectories, copyFileIntoTree, copyIntoTree, withTreeFile, writeTreeFile } from "../shared/session-tree.js";
+import { chownToSessionWorker, chownTreeToSessionWorker, identityForTarget, sealDirMode } from "./session-worker-uid.js";
+import { copyFileIntoTree, withTreeDir, withTreeFile, writeTreeFile } from "../shared/session-tree.js";
 
 export const SESSION_CREDENTIALS_SUBDIR = "sessions";
 
@@ -60,6 +60,27 @@ export function chownSessionCredentialsTree(credentialsRoot: string, sessionId: 
   // A spawn home can hold thousands of files, and its own provision gives it to the worker.
   chownTreeToSessionWorker(dir, undefined, path.join(dir, SUB_AGENT_HOME_SUBDIR));
   sealDirMode(dir);
+}
+
+/** Hands over `rels` and the directories on the way to them, for a writer that knows what it wrote. */
+export function chownSessionCredentialEntries(credentialsRoot: string, sessionId: string, rels: readonly string[]): void {
+  const dir = perSessionCredentialsDir(credentialsRoot, sessionId);
+  const owner = identityForTarget(dir);
+  if (owner === null || !fs.existsSync(dir)) return;
+  chownToSessionWorker(dir);
+  sealDirMode(dir);
+  const entries = new Set(rels.flatMap((rel) => {
+    const segments = rel.split("/");
+    return segments.map((_, i) => segments.slice(0, i + 1).join("/"));
+  }));
+  for (const rel of entries) {
+    try {
+      withTreeDir(dir, path.dirname(rel), (at) => { fs.lchownSync(path.join(at, path.basename(rel)), owner.uid, owner.gid); });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
+      console.warn(`[session-credentials] chown failed for ${path.join(dir, rel)}:`, err);
+    }
+  }
 }
 
 // Token write-back uses this account identity; rotating token bytes cannot identify it.
@@ -133,38 +154,6 @@ export function writeSessionAccountMarker(
 
 export function perSessionCredentialsSubpath(sessionId: string): string {
   return path.posix.join(SESSION_CREDENTIALS_SUBDIR, sessionId);
-}
-
-function materializeCredentialDestination(dest: string): void {
-  const stat = fs.lstatSync(dest, { throwIfNoEntry: false });
-  if (!stat?.isSymbolicLink()) return;
-  let target = "?";
-  try {
-    target = fs.readlinkSync(dest);
-  } catch {
-    // Unreadable link — still remove it.
-  }
-  fs.rmSync(dest, { recursive: true, force: true });
-  console.warn(
-    `[session-credentials] removed symlink at credential destination ${dest} -> ${target}; `
-      + `materializing a real path instead. Any state under the old target is recovered by the `
-      + `per-turn orphan repair (docs/153).`,
-  );
-}
-
-export function copyCredentialPath(
-  srcRoot: string,
-  destRoot: string,
-  rel: string,
-  exclude: readonly string[] = [],
-): void {
-  const src = path.join(srcRoot, rel);
-  if (!fs.existsSync(src)) return;
-  clearNonDirectories(destRoot, path.dirname(rel));
-  materializeCredentialDestination(path.join(destRoot, rel));
-  const excluded = new Set(exclude.map((sub) => path.join(src, sub)));
-  // Absolute source links would resolve to different files inside the session's subpath mount.
-  copyIntoTree(src, destRoot, rel, (source) => !excluded.has(source));
 }
 
 export function ensureSessionCredentialsScaffold(credentialsRoot: string, sessionId: string): void {

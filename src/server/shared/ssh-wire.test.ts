@@ -41,9 +41,7 @@ describe("ssh-wire", () => {
   });
 
   it("produces OpenSSH's unpadded SHA256 fingerprint", () => {
-    const blob = Buffer.from("hello");
-    const expected = crypto.createHash("sha256").update(blob).digest("base64").replace(/=+$/, "");
-    expect(sshFingerprint(blob, (b) => crypto.createHash("sha256").update(b).digest()))
-      .toBe(`SHA256:${expected}`);
+    const digest = (b: Buffer) => crypto.createHash("sha256").update(b).digest();
+    expect(sshFingerprint(Buffer.from("hello"), digest)).toBe("SHA256:LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ");
   });
 });

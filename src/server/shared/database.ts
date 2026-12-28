@@ -9,7 +9,7 @@ export type DatabaseInstance = BetterSqlite3.Database;
 export type Migration = (db: DatabaseInstance, fromVersion: number) => void;
 
 // Append only; indices are persisted as user_version. Keep historical inputs frozen.
-const MIGRATIONS: Migration[] = [
+export const MIGRATIONS: Migration[] = [
   (db) => {
     db.exec(`
       CREATE TABLE IF NOT EXISTS messages (

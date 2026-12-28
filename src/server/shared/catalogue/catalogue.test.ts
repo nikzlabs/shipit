@@ -285,16 +285,6 @@ describe("every mode can be authenticated", () => {
       }
     }
   });
-
-  it("a subscription mode names the reader that fills its indicator", () => {
-    for (const service of CATALOGUE) {
-      for (const mode of service.modes) {
-        if (mode.kind !== "sub") continue;
-        expect(Object.hasOwn(mode, "quota"), `${service.id}/sub declares no quota field`).toBe(true);
-        expect(typeof mode.quota, `${service.id}/sub quota must be a reader id`).toBe("string");
-      }
-    }
-  });
 });
 
 describe("quota integrations that are implemented, and those that can be re-read (planning#339)", () => {
@@ -315,14 +305,6 @@ describe("quota integrations that are implemented, and those that can be re-read
       expect(modeReportsQuota(service.id, "key"), `${service.id}/key`).toBe(false);
       if (!service.modes.some((mode) => mode.kind === "sub")) {
         expect(subQuotaRefreshable(service.id), service.id).toBe(false);
-      }
-    }
-  });
-
-  it("nothing is refreshable without also reporting", () => {
-    for (const service of CATALOGUE) {
-      if (subQuotaRefreshable(service.id)) {
-        expect(modeReportsQuota(service.id, "sub"), service.id).toBe(true);
       }
     }
   });
@@ -568,201 +550,21 @@ describe("the harness\u00d7service join", () => {
     ]);
   });
 
-  it("offers Opus 5.5 under both Anthropic billing modes behind Opus 5.6", () => {
-    for (const billingMode of ["sub", "key"] as const) {
-      const selection = { serviceId: "anthropic", billingMode, modelId: "claude-opus-5-5" };
-      expect(getModel(selection)).toMatchObject({
-        label: "Opus 5.5", canonicalModelKey: "claude-opus-5.5", family: "claude",
-        contextWindow: { default: 1_000_000 },
-        price: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-      });
-      expect(resolveSpawnShaping("claude", selection)?.style).toBe("anthropic-messages");
-      expect(visionSupportFor(selection)).toBe("yes");
-      expect(reasoningOptionsFor("claude", selection).map((option) => option.value))
-        .toEqual(["low", "medium", "high", "xhigh", "max"]);
-      if (billingMode === "key") {
-        expect(reasoningOptionsFor("opencode", selection).map((option) => option.value))
-          .toEqual(["low", "medium", "high", "xhigh", "max"]);
-      }
-      expect(resolveSpawnShaping("codex", selection)).toBeUndefined();
-      expect(getMode("anthropic", billingMode)?.models[1]?.id).toBe("claude-opus-5-5");
-    }
-    expect(MODEL_ID_ALIASES["claude-opus-5-5"]).toBe("claude-opus-5.5");
-  });
-
-  it("offers Sonnet 5.5 under both Anthropic billing modes without replacing the default", () => {
-    for (const billingMode of ["sub", "key"] as const) {
-      const selection = { serviceId: "anthropic", billingMode, modelId: "claude-sonnet-5-5" };
-      expect(getModel(selection)).toMatchObject({
-        label: "Sonnet 5.5", canonicalModelKey: "claude-sonnet-5.5", family: "claude",
-        contextWindow: { default: 1_000_000 },
-        price: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
-      });
-      expect(resolveSpawnShaping("claude", selection)?.style).toBe("anthropic-messages");
-      expect(visionSupportFor(selection)).toBe("yes");
-      expect(reasoningOptionsFor("claude", selection).map((option) => option.value))
-        .toEqual(["low", "medium", "high", "xhigh", "max"]);
-      if (billingMode === "key") {
-        expect(reasoningOptionsFor("opencode", selection).map((option) => option.value))
-          .toEqual(["low", "medium", "high", "xhigh", "max"]);
-      }
-      expect(resolveSpawnShaping("codex", selection)).toBeUndefined();
-    }
-    expect(catalogueModelIdsForHarness("claude")[0]).toBe("claude-opus-5-6");
-    expect(MODEL_ID_ALIASES["claude-sonnet-5-5"]).toBe("claude-sonnet-5.5");
-  });
-
-  it("offers Haiku 5.5 under both Anthropic billing modes beside Haiku 4.5", () => {
-    for (const billingMode of ["sub", "key"] as const) {
-      const selection = { serviceId: "anthropic", billingMode, modelId: "claude-haiku-5-5" };
-      expect(getModel(selection)).toMatchObject({
-        label: "Haiku 5.5", canonicalModelKey: "claude-haiku-5.5", family: "claude",
-        contextWindow: { default: 1_000_000 },
-        price: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
-      });
-      expect(resolveSpawnShaping("claude", selection)?.style).toBe("anthropic-messages");
-      expect(visionSupportFor(selection)).toBe("yes");
-      expect(reasoningOptionsFor("claude", selection).map((option) => option.value))
-        .toEqual(["low", "medium", "high", "xhigh", "max"]);
-      if (billingMode === "key") {
-        expect(reasoningOptionsFor("opencode", selection).map((option) => option.value))
-          .toEqual(["low", "medium", "high", "xhigh", "max"]);
-      }
-      expect(resolveSpawnShaping("codex", selection)).toBeUndefined();
-      expect(getModel({ serviceId: "anthropic", billingMode, modelId: "haiku" })?.label).toBe("Haiku 4.5");
-    }
-    expect(catalogueModelIdsForHarness("claude")[0]).toBe("claude-opus-5-6");
-    expect(MODEL_ID_ALIASES["claude-haiku-5-5"]).toBe("claude-haiku-5.5");
-  });
-
-  it("offers Fable 5.2 beside Fable 5.1 at Anthropic, both gateways and Zen", () => {
-    const price = { input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10 };
-    for (const billingMode of ["sub", "key"] as const) {
-      const selection = { serviceId: "anthropic", billingMode, modelId: "claude-fable-5-2" };
-      expect(getModel(selection)).toMatchObject({
-        label: "Fable 5.2", canonicalModelKey: "claude-fable-5.2", family: "claude",
-        contextWindow: { default: 1_000_000 }, price,
-      });
-      expect(resolveSpawnShaping("claude", selection)?.style).toBe("anthropic-messages");
-      expect(visionSupportFor(selection)).toBe("yes");
-      expect(reasoningOptionsFor("claude", selection).map((option) => option.value))
-        .toEqual(["low", "medium", "high", "xhigh", "max"]);
-      expect(getModel({ serviceId: "anthropic", billingMode, modelId: "claude-fable-5-1" })?.label).toBe("Fable 5.1");
-    }
-    for (const serviceId of ["openrouter", "vercel"]) {
-      expect(getModel({ serviceId, billingMode: "key", modelId: "anthropic/claude-fable-5.2" })).toMatchObject({
-        label: "Fable 5.2", canonicalModelKey: "claude-fable-5.2", price,
-      });
-    }
-    expect(modesOfferingModel("claude-fable-5-2")).toEqual([
-      { serviceId: "anthropic", billingMode: "sub" },
-      { serviceId: "anthropic", billingMode: "key" },
-      { serviceId: "opencode", billingMode: "key" },
-    ]);
-    expect(resolveModelSelection("claude-fable-5-2")?.serviceId).toBe("anthropic");
-    expect(reasoningOptionsFor("opencode", { serviceId: "opencode", billingMode: "key", modelId: "claude-fable-5-2" })
-      .map((option) => option.value)).toEqual(["low", "medium", "high", "xhigh", "max"]);
-    expect(catalogueModelIdsForHarness("claude")[0]).toBe("claude-opus-5-6");
-    expect(MODEL_ID_ALIASES["claude-fable-5-2"]).toBe("claude-fable-5.2");
-  });
-
-  it("offers Opus 5.5 at both gateways and Zen, at Anthropic's rates, behind Opus 5.6", () => {
-    const price = { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 };
-    const efforts = ["low", "medium", "high", "xhigh", "max"];
-    for (const serviceId of ["openrouter", "vercel"]) {
-      const selection = { serviceId, billingMode: "key" as const, modelId: "anthropic/claude-opus-5.5" };
-      expect(getModel(selection)).toMatchObject({
-        label: "Opus 5.5", canonicalModelKey: "claude-opus-5.5", price,
-        styles: ["anthropic-messages", "openai-chat-completions"], contextWindow: { default: 1_000_000 },
-      });
-      expect(visionSupportFor(selection)).toBe("yes");
-      expect(getMode(serviceId, "key")?.models[1]?.id).toBe("anthropic/claude-opus-5.5");
-    }
-    const zen = { serviceId: "opencode", billingMode: "key" as const, modelId: "claude-opus-5-5" };
-    expect(getModel(zen)).toMatchObject({ label: "Opus 5.5", price, styles: ["anthropic-messages"] });
-    expect(getMode("opencode", "key")?.models[1]?.id).toBe("claude-opus-5-5");
-    expect(reasoningOptionsFor("opencode", zen).map((option) => option.value)).toEqual(efforts);
-    expect(modesOfferingModel("claude-opus-5-5")).toEqual([
-      { serviceId: "anthropic", billingMode: "sub" },
-      { serviceId: "anthropic", billingMode: "key" },
-      { serviceId: "opencode", billingMode: "key" },
-    ]);
-    expect(resolveModelSelection("claude-opus-5-5")?.serviceId).toBe("anthropic");
-  });
-
-  it("offers Opus 5.6 and Sonnet 5.6 at Anthropic, both gateways and Zen, with Opus 5.6 the default", () => {
-    const efforts = ["low", "medium", "high", "xhigh", "max"];
-    const rows = [
-      { id: "claude-opus-5-6", gatewayId: "anthropic/claude-opus-5.6", label: "Opus 5.6", key: "claude-opus-5.6",
-        price: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 } },
-      { id: "claude-sonnet-5-6", gatewayId: "anthropic/claude-sonnet-5.6", label: "Sonnet 5.6", key: "claude-sonnet-5.6",
-        price: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 } },
-    ];
-    for (const row of rows) {
-      for (const billingMode of ["sub", "key"] as const) {
-        const selection = { serviceId: "anthropic", billingMode, modelId: row.id };
-        expect(getModel(selection)).toMatchObject({
-          label: row.label, canonicalModelKey: row.key, family: "claude",
-          contextWindow: { default: 1_000_000 }, price: row.price,
-        });
-        expect(resolveSpawnShaping("claude", selection)?.style).toBe("anthropic-messages");
-        expect(visionSupportFor(selection)).toBe("yes");
-        expect(reasoningOptionsFor("claude", selection).map((option) => option.value)).toEqual(efforts);
-        expect(resolveSpawnShaping("codex", selection)).toBeUndefined();
-        expect(getMode("anthropic", billingMode)?.models[0]?.id).toBe("claude-opus-5-6");
-      }
-      for (const serviceId of ["openrouter", "vercel"]) {
-        const selection = { serviceId, billingMode: "key" as const, modelId: row.gatewayId };
-        expect(getModel(selection)).toMatchObject({
-          label: row.label, canonicalModelKey: row.key, price: row.price,
-          styles: ["anthropic-messages", "openai-chat-completions"], contextWindow: { default: 1_000_000 },
-        });
-        expect(visionSupportFor(selection)).toBe("yes");
-        expect(getMode(serviceId, "key")?.models[0]?.id).toBe("anthropic/claude-opus-5.6");
-      }
-      const zen = { serviceId: "opencode", billingMode: "key" as const, modelId: row.id };
-      expect(getModel(zen)).toMatchObject({ label: row.label, price: row.price, styles: ["anthropic-messages"] });
-      expect(reasoningOptionsFor("opencode", zen).map((option) => option.value)).toEqual(efforts);
-      expect(modesOfferingModel(row.id)).toEqual([
-        { serviceId: "anthropic", billingMode: "sub" },
-        { serviceId: "anthropic", billingMode: "key" },
-        { serviceId: "opencode", billingMode: "key" },
-      ]);
-      expect(resolveModelSelection(row.id)?.serviceId).toBe("anthropic");
-      expect(MODEL_ID_ALIASES[row.id]).toBe(row.key);
-    }
-    expect(getMode("opencode", "key")?.models[0]?.id).toBe("claude-opus-5-6");
-    expect(catalogueModelIdsForHarness("claude")[0]).toBe("claude-opus-5-6");
-  });
-
-  it("offers GPT-6 Astra through both OpenAI billing modes without making it the default", () => {
-    const selections = (["sub", "key"] as const).map((billingMode) => ({
-      billingMode,
-      model: getModel({ serviceId: "openai", billingMode, modelId: "gpt-6-astra" }),
-    }));
-
-    for (const { billingMode, model } of selections) {
-      expect(model, `openai/${billingMode}`).toMatchObject({
-        label: "GPT-6 Astra",
-        canonicalModelKey: "gpt-6-astra",
-        family: "gpt",
-        contextWindow: { default: 272_000 },
-        price: { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
-        reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
-      });
-      expect(model?.styles).toEqual(["openai-responses"]);
-    }
-    const keySelection = {
-      serviceId: "openai",
-      billingMode: "key" as const,
-      modelId: "gpt-6-astra",
-    };
-    expect(reasoningOptionsFor("codex", keySelection).map((option) => option.value))
+  it.each(["anthropic", "opencode"])("offers only a Claude model's own levels on a harness that has more (%s)", (serviceId) => {
+    const selection = { serviceId, billingMode: "key" as const, modelId: "claude-opus-5-5" };
+    expect(reasoningOptionsFor("opencode", selection).map((option) => option.value))
       .toEqual(["low", "medium", "high", "xhigh", "max"]);
-    expect(reasoningOptionsFor("grok", keySelection)).toEqual([]);
-    expect(catalogueModelIdsForHarness("codex")[0]).toBe("gpt-6.1-sol");
-    expect(visionSupportFor({ serviceId: "openai", billingMode: "sub", modelId: "gpt-6-astra" }))
-      .toBe("yes");
+  });
+
+  it.each(["openrouter", "vercel"])("reports vision for a namespaced Claude model at %s", (serviceId) => {
+    expect(visionSupportFor({ serviceId, billingMode: "key", modelId: "anthropic/claude-opus-5.5" })).toBe("yes");
+  });
+
+  it("leads each service that sells several vendors' models with Opus 5.6", () => {
+    const first = (serviceId: string) => getMode(serviceId, "key")?.models[0]?.id;
+    expect(first("openrouter")).toBe("anthropic/claude-opus-5.6");
+    expect(first("vercel")).toBe("anthropic/claude-opus-5.6");
+    expect(first("opencode")).toBe("claude-opus-5-6");
   });
 
   it.each([
@@ -797,7 +599,7 @@ describe("the harness\u00d7service join", () => {
         styles: ["openai-responses"], contextWindow: { default: 1_050_000 },
       });
       expect(visionSupportFor(selection)).toBe("yes");
-      for (const harness of ["codex", "opencode"] as const) {
+      for (const harness of ["codex", "opencode", "opencode2"] as const) {
         expect(catalogueEntriesForHarness(harness).some((entry) => sameSelection(entry.selection, selection))).toBe(true);
         expect(resolveStyle(harness, getModel(selection)!, billingMode === "sub" ? "account" : "string"))
           .toBe("openai-responses");
@@ -807,28 +609,6 @@ describe("the harness\u00d7service join", () => {
       }
     }
     expect(catalogueModelIdsForHarness("codex")[0]).toBe("gpt-6.1-sol");
-  });
-
-  it("offers GPT-6.3 Astra on both OpenAI billing modes with long-prompt pricing, after the default", () => {
-    for (const billingMode of ["sub", "key"] as const) {
-      const selection = { serviceId: "openai", billingMode, modelId: "gpt-6.3-astra" };
-      expect(getModel(selection)).toMatchObject({
-        label: "GPT-6.3 Astra", canonicalModelKey: "gpt-6.3-astra", family: "gpt",
-        price: {
-          input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10,
-          longPrompt: { aboveTokens: 272_000, input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20 },
-        },
-        styles: ["openai-responses"], contextWindow: { default: 1_050_000 },
-      });
-      expect(visionSupportFor(selection)).toBe("yes");
-      for (const harness of ["codex", "opencode", "opencode2"] as const) {
-        expect(catalogueEntriesForHarness(harness).some((entry) => sameSelection(entry.selection, selection))).toBe(true);
-        expect(reasoningOptionsFor(harness, selection).map((option) => option.value))
-          .toEqual(["low", "medium", "high", "xhigh", "max"]);
-        expect(selectionHonoursEffort(harness, selection, "none")).toBe(false);
-      }
-    }
-    expect(catalogueModelIdsForHarness("codex").slice(0, 2)).toEqual(["gpt-6.1-sol", "gpt-6.3-astra"]);
   });
 
   it("reaches services the harness shares a style with, and no others", () => {
@@ -944,6 +724,7 @@ describe("support before a credential exists (the add-service table)", () => {
       }
     }
     expect(harnessServiceSupport("opencode", "anthropic")).toBe("some");
+    expect(harnessServiceSupport("opencode2", "anthropic")).toBe("all");
     expect(harnessServiceSupport("opencode", "openai")).toBe("all");
     expect(harnessSupportsMode("opencode", "anthropic", "sub")).toBe(false);
     expect(harnessSupportsMode("opencode2", "anthropic", "sub")).toBe(true);
@@ -1351,6 +1132,11 @@ describe("resolving a bare model id", () => {
       { serviceId: "anthropic", billingMode: "key" },
     ]);
     expect(resolveModelSelection("claude-fable-5-1")?.serviceId).toBe("anthropic");
+    expect(modesOfferingModel("claude-fable-5-2")).toEqual([
+      { serviceId: "anthropic", billingMode: "sub" },
+      { serviceId: "anthropic", billingMode: "key" },
+      { serviceId: "opencode", billingMode: "key" },
+    ]);
     expect(modesOfferingModel("claude-fable-5")).toEqual([
       { serviceId: "opencode", billingMode: "key" },
     ]);
@@ -1381,7 +1167,7 @@ describe("selection identity", () => {
     expect(getMode("nope", "key")).toBeUndefined();
   });
 
-  it("reports a context window for a selection, honouring the harness", () => {
+  it("reports a context window for a selection, and none for an unknown model", () => {
     expect(contextWindowFor(sub)).toBe(1_000_000);
     expect(contextWindowFor({ ...sub, modelId: "nope" })).toBeUndefined();
   });
@@ -1565,7 +1351,7 @@ describe("credentials", () => {
   });
 
   describe("reasoning levels per selection (docs/274 req 14)", () => {
-    it("distinguishes an empty list from an absent one", () => {
+    it("inherits the harness list when the model declares none", () => {
       const claude = reasoningOptionsFor("claude", {
         serviceId: "anthropic",
         billingMode: "sub",

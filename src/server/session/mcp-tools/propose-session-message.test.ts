@@ -25,6 +25,8 @@ describe("propose_session_message", () => {
 
     expect(out.isError).toBeUndefined();
     expect(out.content[0].text).toContain("Orchestrator");
+    // Stops an agent from waiting for a reply that never comes.
+    expect(out.content[0].text).toContain("delivered once");
     expect(fetchFn).toHaveBeenCalledWith(
       "http://worker.test/agent-ops/propose-session-message",
       expect.objectContaining({ method: "POST", body: JSON.stringify(valid) }),
@@ -57,23 +59,6 @@ describe("propose_session_message", () => {
 
     expect(out.isError).toBe(true);
     expect(out.content[0].text).toContain("ECONNREFUSED");
-  });
-
-  /**
-   * A copy assertion, and only that: req 5 is enforced by the route, not here.
-   * It exists because the wording is what stops an agent from waiting for a
-   * reply that never comes, or assuming it now has a channel.
-   */
-  it("says in its result text that the delivery is one-way and one-shot", async () => {
-    stubFetch(200, { ok: true, targetTitle: "Orchestrator" });
-    const out = await proposeSessionMessageTool.call(valid, deps);
-    expect(out.content[0].text).toContain("delivered once");
-  });
-
-  it("says the user's choice arrives on the next turn", async () => {
-    stubFetch(200, { ok: true, targetTitle: "Orchestrator" });
-    const out = await proposeSessionMessageTool.call(valid, deps);
-    expect(out.content[0].text).toContain("ShipIt tells you which at the start of your next turn");
   });
 
   // Another session's agent can rename it, so its title must not open a line of its own.

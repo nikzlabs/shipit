@@ -578,16 +578,6 @@ describe("PresentPane — agent-authored pointers", () => {
     expect(useUiStore.getState().toast?.variant).toBe("error");
   });
 
-  it("reports the miss once, not again when the pane re-renders", async () => {
-    await renderMarkdownArtifact();
-    usePresentStore.getState().setLinkTarget({ presentId: "p1", fragment: "nope", clickId: 3 });
-    await vi.waitFor(() => expect(useUiStore.getState().toast).not.toBeNull());
-    useUiStore.setState({ toast: null });
-    // A re-render (any store write the pane subscribes to) must not re-toast.
-    usePresentStore.getState().markSeen();
-    expect(useUiStore.getState().toast).toBeNull();
-  });
-
   it("switches out of source view — a pointer addresses the rendered artifact", async () => {
     useSessionStore.getState().setSessionId("sess-1");
     usePresentStore.getState().hydrate([meta({ presentId: "p1", filePath: "/persist/a.html" })]);

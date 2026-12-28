@@ -170,6 +170,8 @@ describe("SessionSidebar", () => {
       await user.click(await screen.findByText("Download chat"));
 
       expect(createObjectURL).toHaveBeenCalledTimes(1);
+      const saved = await (createObjectURL.mock.calls[0][0] as Blob).text();
+      expect(JSON.parse(saved)).toEqual([{ role: "user", text: "hello" }]);
       expect(clickSpy).toHaveBeenCalledTimes(1);
     });
 
@@ -201,9 +203,12 @@ describe("SessionSidebar", () => {
       render(<SessionSidebar {...defaultProps} sessions={sessions} currentSessionId="s1" />);
       await user.click(screen.getByLabelText("Session actions"));
 
-      expect((await screen.findAllByRole("separator")).length).toBeGreaterThan(0);
-      expect(screen.getByText("Download chat")).toBeTruthy();
-      expect(screen.queryByText("Investigate in Ops session")).toBeNull();
+      const menu = await screen.findByRole("menu");
+      const entries = [...menu.querySelectorAll('[role="menuitem"], [role="separator"]')]
+        .map((el) => el.textContent || el.getAttribute("role"));
+      const archive = entries.indexOf("Archive");
+      expect(entries.slice(archive, archive + 3)).toEqual(["Archive", "separator", "Download chat"]);
+      expect(entries).not.toContain("Investigate in Ops session");
     });
 
     it("shows Recover recent rewind only when a non-expired recovery exists for the current session", async () => {
@@ -1301,14 +1306,12 @@ describe("SessionSidebar", () => {
       expect(screen.queryByText("Investigate in Ops session")).toBeNull();
     });
 
-    it("offers Restore (and not Rename/Archive) on an archived row", async () => {
+    it("offers neither Rename nor Archive on an archived row", async () => {
       const user = userEvent.setup();
       const sessions = [baseSession({ id: "s1", title: "Old", remoteUrl: repoA.url, archived: true })];
-      const onArchive = vi.fn();
 
-      render(<SessionSidebar {...defaultProps} sessions={sessions} onArchive={onArchive} />);
+      render(<SessionSidebar {...defaultProps} sessions={sessions} />);
       await user.click(screen.getByLabelText("Session actions"));
-      // Archived rows show only Restore — Rename + Archive are intentionally hidden.
       expect(screen.queryByText("Rename")).toBeNull();
       expect(screen.queryByText("Archive")).toBeNull();
     });

@@ -74,6 +74,11 @@ describe("what each callable credential resolves to", () => {
     });
     expect(target?.apiModelId).toBe("claude-haiku-4-5");
   });
+
+  it("a row that declares no vendor id sends its own", () => {
+    const target = resolveDirectCall({ serviceId: "openai", billingMode: "key", modelId: "gpt-6-sol" });
+    expect(target?.apiModelId).toBe("gpt-6-sol");
+  });
 });
 
 describe("a conversation header identifies one conversation", () => {

@@ -605,7 +605,9 @@ describe("ReviewerSection", () => {
 
     // Now let the older one land. It must NOT win.
     releaseStale?.();
-    await vi.waitFor(() => expect(useSettingsStore.getState().reviewers).toEqual(fresh));
+    // The second slot is enabled again only after its own, older write has settled.
+    await vi.waitFor(() => expect(screen.getByTestId("reviewer-model-trigger-second")).toBeEnabled());
+    expect(useSettingsStore.getState().reviewers).toEqual(fresh);
   });
 
   it("keeps a slot disabled while its own write is in flight", async () => {

@@ -533,6 +533,10 @@ export async function registerRoutes(
       let activeAppSessionId: string | undefined = sessionId;
       let activeSessionDir: string | null = session.workspaceDir ?? null;
       // Browser seeds apply only to unpinned sessions; persisted choices take precedence.
+      // The first turn pins the harness only when its credentials are in place, and it already uses them.
+      const harnessLocked = (target: ReturnType<typeof sessionManager.get>): boolean =>
+        target !== undefined && (target.agentPinned === true || runnerRegistry.get(target.id)?.running === true);
+
       let perConnectionAgentId: AgentId;
       let selectedModel: string | undefined;
       let agentRerouteNotice: string | undefined;
@@ -542,7 +546,7 @@ export async function registerRoutes(
         session,
         session.agentId ?? (request.query.agent as AgentId | undefined) ?? defaultAgentId,
       );
-      if (session.agentPinned) {
+      if (harnessLocked(session)) {
         perConnectionAgentId = session.agentId ?? defaultAgentId;
         const agentInfo = agentRegistry.get(perConnectionAgentId);
         selectedModel = sessionModel ?? agentInfo?.capabilities.models[0];
@@ -585,7 +589,7 @@ export async function registerRoutes(
           }
         }
       }
-      if (!session.agentPinned && perConnectionAgentId !== session.agentId) {
+      if (!harnessLocked(session) && perConnectionAgentId !== session.agentId) {
         try { sessionManager.setAgentId(sessionId, perConnectionAgentId); } catch { /* ignore */ }
         // Append once per persisted reroute without replacing branch or LFS notices.
         if (agentRerouteNotice) {
@@ -695,7 +699,7 @@ export async function registerRoutes(
       if (
         requestedRole
         && repairsItsOwnClear
-        && !reconciled.agentPinned
+        && !harnessLocked(reconciled)
         && !reconciled.roleName
         && !sessionManager.roleExplicitlyCleared(sessionId)
       ) {
@@ -1236,10 +1240,11 @@ export async function registerRoutes(
             // Credential provisioning pins the harness for the session's lifetime.
             if (activeAppSessionId) {
               const pinnedSession = sessionManager.get(activeAppSessionId);
-              if (pinnedSession?.agentPinned && pinnedSession.agentId && pinnedSession.agentId !== agentId) {
+              const currentId = pinnedSession?.agentId ?? ctx.getActiveAgentId();
+              if (harnessLocked(pinnedSession) && currentId !== agentId) {
                 send({
                   type: "error",
-                  message: `This session is locked to ${pinnedSession.agentId} and the agent can't be changed after the first message.`,
+                  message: `This session is locked to ${currentId} and the agent can't be changed after the first message.`,
                 });
                 return;
               }
@@ -1332,7 +1337,7 @@ export async function registerRoutes(
               // set_model can arrive without a successful set_agent.
               if (activeAppSessionId) {
                 const pinnedSession = sessionManager.get(activeAppSessionId);
-                if (pinnedSession?.agentPinned) {
+                if (harnessLocked(pinnedSession)) {
                   send({
                     type: "error",
                     message: `This session is locked to ${activeAgent.name}. Model "${msg.model}" requires ${modelOwner.name}, which can't be selected after the first message. Switch models within ${activeAgent.name} instead.`,
@@ -1400,7 +1405,7 @@ export async function registerRoutes(
               return;
             }
             const roleSession = sessionManager.get(activeAppSessionId);
-            if (roleSession?.agentPinned) {
+            if (harnessLocked(roleSession)) {
               send({
                 type: "error",
                 message: "A role can only be chosen before the session's first message.",

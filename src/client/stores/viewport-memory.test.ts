@@ -159,8 +159,8 @@ describe("state ↔ entry mapping", () => {
     expect(state.isLandscape).toBe(false);
   });
 
-  it("expands absence (and a stale entry) to Responsive", () => {
-    expect(viewportStateFromEntry(undefined)).toEqual({
+  it.each([undefined, { preset: "retired-device" }])("expands absence and a stale entry to Responsive (%j)", (entry) => {
+    expect(viewportStateFromEntry(entry)).toEqual({
       devicePreset: null,
       isLandscape: false,
       customSize: null,

@@ -8,9 +8,10 @@ import { useFileStore } from "../stores/file-store.js";
 import { useFileReviewStore } from "../stores/file-review-store.js";
 import type { AgentOption } from "../agent-types.js";
 
+const createEditor = vi.hoisted(() => vi.fn());
 vi.mock("monaco-editor", () => ({
   editor: {
-    create: () => ({
+    create: createEditor.mockImplementation(() => ({
       dispose: vi.fn(),
       onMouseDown: () => ({ dispose: vi.fn() }),
       onMouseMove: () => ({ dispose: vi.fn() }),
@@ -22,7 +23,7 @@ vi.mock("monaco-editor", () => ({
       updateOptions: vi.fn(),
       changeViewZones: vi.fn(),
       createDecorationsCollection: vi.fn(),
-    }),
+    })),
   },
 }));
 
@@ -128,12 +129,14 @@ describe("FilePreviewModal", () => {
     expect(screen.getByText("Loading...")).toBeInTheDocument();
   });
 
-  it("renders code content in an editor container", () => {
+  it("renders code content in an editor with the file's language", async () => {
     render(
       <FilePreviewModal filePath="hello.js" content="const x = 1;" fileType="code" onClose={() => {}} />
     );
-    const editorDiv = document.querySelector(".h-full.w-full");
-    expect(editorDiv).not.toBeNull();
+    await vi.waitFor(() => expect(createEditor).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ value: "const x = 1;", language: "javascript" }),
+    ));
   });
 
   it("renders markdown content via MarkdownSelectionComments", () => {

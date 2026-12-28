@@ -47,9 +47,10 @@ describe("ToolResult", () => {
     });
 
     it("renders error result even when content is empty", () => {
-      render(<ToolResult tool="Bash" result={result("", true)} />);
+      const { container } = render(<ToolResult tool="Bash" result={result("", true)} />);
 
       expect(screen.queryByText("(no output)")).toBeNull();
+      expect(container.querySelector("pre")).toHaveClass("text-(--color-error)");
     });
   });
 
@@ -126,8 +127,9 @@ describe("ToolResult", () => {
 
     it("truncates at 20 lines with expand button", () => {
       const longContent = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join("\n");
-      render(<ToolResult tool="Read" result={result(longContent)} />);
+      const { container } = render(<ToolResult tool="Read" result={result(longContent)} />);
       expect(screen.getByText(/Show all 40 lines/)).toBeInTheDocument();
+      expect(container.querySelector("pre")!.textContent).toMatch(/line 20$/);
     });
 
     it("highlights as the language of the file that was read", () => {
@@ -188,9 +190,10 @@ describe("ToolResult", () => {
     });
 
     it("truncates at 20 lines", () => {
-      const longOutput = Array.from({ length: 30 }, (_, i) => `file.ts:${i}:match ${i}`).join("\n");
-      render(<ToolResult tool="Grep" result={result(longOutput)} />);
+      const longOutput = Array.from({ length: 30 }, (_, i) => `file.ts:${i + 1}:match ${i + 1}`).join("\n");
+      const { container } = render(<ToolResult tool="Grep" result={result(longOutput)} />);
       expect(screen.getByText(/Show all 30 lines/)).toBeInTheDocument();
+      expect(container.querySelector("pre")!.textContent).toMatch(/match 20$/);
     });
 
     it("also handles Glob tool", () => {
@@ -224,8 +227,9 @@ describe("ToolResult", () => {
 
     it("truncates at 15 lines", () => {
       const longOutput = Array.from({ length: 25 }, (_, i) => `line ${i + 1}`).join("\n");
-      render(<ToolResult tool="WebSearch" result={result(longOutput)} />);
+      const { container } = render(<ToolResult tool="WebSearch" result={result(longOutput)} />);
       expect(screen.getByText(/Show all 25 lines/)).toBeInTheDocument();
+      expect(container.querySelector("pre")!.textContent).toMatch(/line 15$/);
     });
   });
 

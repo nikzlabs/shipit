@@ -707,21 +707,14 @@ describe("block-branch-ops.mjs", () => {
       expect(r.stderr).toContain("`my-job`");
     });
 
-    it("names the pattern and the ways out, so the refusal is actionable", () => {
-      const r = runHook(bash('until ! pgrep -f "my-job"; do sleep 1; done'));
-      expect(r.stderr).toContain("`my-job`");
-      expect(r.stderr).toContain("background mode notifies you");
-      expect(r.stderr).toContain("Wait on the artifact");
-      // Both escapes it names must be escapes this hook actually leaves alone.
-      expect(r.stderr).toContain("pgrep -A");
-      expect(r.stderr).toContain("[v]itest");
-    });
-
     it("tells a one-shot check what it got wrong, which is the answer and not a hang", () => {
       const r = runHook(bash('pgrep -fa "my-job"'));
       expect(r.status).toBe(2);
       expect(r.stderr).toContain("`my-job`");
       expect(r.stderr).toContain("has already finished");
+      expect(r.stderr).toContain("Wait on the artifact");
+      // Both escapes it names must be escapes this hook actually leaves alone.
+      expect(r.stderr).toContain("pgrep -A");
       expect(r.stderr).toContain("[v]itest");
     });
 

@@ -68,13 +68,6 @@ describe("mergeContinueFrameFields (docs/218 + docs/295)", () => {
     usePrStore.getState().setMergeContinueOptOut("s1", "reset", true);
     expect(mergeContinueFrameFields(undefined)).toEqual({});
   });
-
-  it("has one authority — the store — and no second opinion to disagree with it", () => {
-    // The composer used to pass its own `true` here. With the control shown and
-    // ticked that says exactly what an omitted field says, so it was a second
-    // reader of shared state and nothing more.
-    expect(mergeContinueFrameFields.length).toBe(1);
-  });
 });
 
 describe("consumeMergeContinueIntent", () => {

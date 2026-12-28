@@ -139,23 +139,14 @@ describe("ProjectSettings", () => {
 });
 
 describe("ProjectSettings - Deployments tab", () => {
-  it("shows setup guide", () => {
-    render(<ProjectSettings {...defaultProps} initialTab="deployments" />);
-    expect(screen.getByTestId("deployments-tab")).toBeInTheDocument();
-    expect(screen.getByText("Automatic Deployments")).toBeInTheDocument();
-  });
-
   it("shows platform links", () => {
     render(<ProjectSettings {...defaultProps} initialTab="deployments" />);
-    expect(screen.getByText("Vercel")).toBeInTheDocument();
-    expect(screen.getByText("Cloudflare Pages")).toBeInTheDocument();
-    expect(screen.getByText("Netlify")).toBeInTheDocument();
-  });
-
-  it("shows how-it-works steps", () => {
-    render(<ProjectSettings {...defaultProps} initialTab="deployments" />);
-    expect(screen.getByText("How it works")).toBeInTheDocument();
+    expect(screen.getByText("Automatic Deployments")).toBeInTheDocument();
     expect(screen.getByText(/Deploy status appears/)).toBeInTheDocument();
+    expect(screen.getByText("How it works")).toBeInTheDocument();
+    for (const [platform, address] of [["Vercel", "//vercel.com/"], ["Cloudflare Pages", "//dash.cloudflare.com/"], ["Netlify", "//app.netlify.com/"]]) {
+      expect(screen.getByText(platform).closest("a")).toHaveAttribute("href", expect.stringContaining(address));
+    }
   });
 });
 
