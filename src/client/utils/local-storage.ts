@@ -24,13 +24,42 @@ export function getLocalStorageObject<T>(
   fallback: T,
   transform?: (parsed: unknown) => T,
 ): T {
-  let raw: string | null;
+  return parseJsonWithFallback(readRaw(key), fallback, transform);
+}
+
+/** `null` when nothing is stored, and when the browser refuses access to its storage. */
+function readRaw(key: string): string | null {
   try {
-    raw = localStorage.getItem(key);
+    return localStorage.getItem(key);
   } catch {
-    return fallback;
+    return null;
   }
-  return parseJsonWithFallback(raw, fallback, transform);
+}
+
+/** An empty value removes the key. A refused write is dropped. */
+export function writeRaw(key: string, value: string | undefined): void {
+  try {
+    if (value) localStorage.setItem(key, value);
+    else localStorage.removeItem(key);
+  } catch {
+    // localStorage may be unavailable
+  }
+}
+
+function stringRecord(parsed: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+    if (typeof v === "string" && v) out[k] = v;
+  }
+  return out;
+}
+
+function booleanRecord(parsed: unknown): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+    if (typeof v === "boolean") out[k] = v;
+  }
+  return out;
 }
 
 const SIDEBAR_COLLAPSED_KEY = "vibe-sidebar-collapsed";
@@ -43,79 +72,42 @@ const ACTIVE_REPO_KEY = "vibe-active-repo";
 const QUICK_CAPTURE_HOTKEY_KEY = "shipit-quick-capture-hotkey";
 
 export function getSavedSidebarCollapsed(): boolean {
-  try {
-    return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "true";
-  } catch {
-    return false;
-  }
+  return readRaw(SIDEBAR_COLLAPSED_KEY) === "true";
 }
 
 export function saveSidebarCollapsed(collapsed: boolean): void {
-  try {
-    localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(collapsed));
-  } catch {
-    // localStorage may be unavailable
-  }
+  writeRaw(SIDEBAR_COLLAPSED_KEY, String(collapsed));
 }
 
 export type SidebarView = "all" | "attention" | "scheduled";
 
 export function getSavedSidebarView(): SidebarView {
-  try {
-    const saved = localStorage.getItem(SIDEBAR_VIEW_KEY);
-    return saved === "attention" || saved === "scheduled" ? saved : "all";
-  } catch {
-    return "all";
-  }
+  const saved = readRaw(SIDEBAR_VIEW_KEY);
+  return saved === "attention" || saved === "scheduled" ? saved : "all";
 }
 
 export function saveSidebarView(view: SidebarView): void {
-  try {
-    localStorage.setItem(SIDEBAR_VIEW_KEY, view);
-  } catch {
-    // localStorage may be unavailable
-  }
+  writeRaw(SIDEBAR_VIEW_KEY, view);
 }
 
 const VALID_RIGHT_TABS = ["preview", "docs", "issues", "files", "plugins", "terminal", "history", "pr", "host", "present"] as const;
 type SavedRightTab = typeof VALID_RIGHT_TABS[number];
 
 export function getSavedRightTab(): SavedRightTab {
-  try {
-    const saved = localStorage.getItem(RIGHT_TAB_KEY);
-    if (saved && (VALID_RIGHT_TABS as readonly string[]).includes(saved)) {
-      return saved as SavedRightTab;
-    }
-  } catch {
-    // localStorage may be unavailable
-  }
-  return "preview";
+  const saved = readRaw(RIGHT_TAB_KEY);
+  return saved && (VALID_RIGHT_TABS as readonly string[]).includes(saved) ? (saved as SavedRightTab) : "preview";
 }
 
 export function saveRightTab(tab: SavedRightTab): void {
-  try {
-    localStorage.setItem(RIGHT_TAB_KEY, tab);
-  } catch {
-    // localStorage may be unavailable
-  }
+  writeRaw(RIGHT_TAB_KEY, tab);
 }
 
 export function getSavedAgentId(): AgentId {
-  try {
-    const saved = knownAgentId(localStorage.getItem(AGENT_PREFERENCE_KEY) ?? undefined);
-    if (saved) return saved;
-  } catch {
-    // localStorage may be unavailable
-  }
-  return "claude";
+  return knownAgentId(readRaw(AGENT_PREFERENCE_KEY) ?? undefined) ?? "claude";
 }
 
 export function saveAgentId(agentId: AgentId): void {
-  try {
-    localStorage.setItem(AGENT_PREFERENCE_KEY, agentId);
-  } catch {
-    // localStorage may be unavailable
-  }
+  writeRaw(AGENT_PREFERENCE_KEY, agentId);
 }
 
 /**
@@ -144,36 +136,19 @@ export function getParkedHarness(): ParkedHarness | undefined {
 }
 
 export function saveParkedHarness(parked: ParkedHarness): void {
-  try {
-    localStorage.setItem(PARKED_HARNESS_KEY, JSON.stringify(parked));
-  } catch {
-    // localStorage may be unavailable
-  }
+  writeRaw(PARKED_HARNESS_KEY, JSON.stringify(parked));
 }
 
 export function clearParkedHarness(): void {
-  try {
-    localStorage.removeItem(PARKED_HARNESS_KEY);
-  } catch {
-    // localStorage may be unavailable
-  }
+  writeRaw(PARKED_HARNESS_KEY, undefined);
 }
 
 function readRawModelPreference(): string | undefined {
-  try {
-    return localStorage.getItem(MODEL_PREFERENCE_KEY) ?? undefined;
-  } catch {
-    return undefined;
-  }
+  return readRaw(MODEL_PREFERENCE_KEY) ?? undefined;
 }
 
 function writeRawModelPreference(value: string | undefined): void {
-  try {
-    if (value) localStorage.setItem(MODEL_PREFERENCE_KEY, value);
-    else localStorage.removeItem(MODEL_PREFERENCE_KEY);
-  } catch {
-    // localStorage may be unavailable
-  }
+  writeRaw(MODEL_PREFERENCE_KEY, value);
 }
 
 /**
@@ -233,13 +208,7 @@ export function saveModelId(modelId: string | undefined): void {
 const REASONING_BY_AGENT_KEY = "shipit-reasoning-by-agent";
 
 function readReasoningByAgent(): Record<string, string> {
-  return getLocalStorageObject<Record<string, string>>(REASONING_BY_AGENT_KEY, {}, (parsed) => {
-    const out: Record<string, string> = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof v === "string" && v) out[k] = v;
-    }
-    return out;
-  });
+  return getLocalStorageObject(REASONING_BY_AGENT_KEY, {}, stringRecord);
 }
 
 export function getSavedReasoning(agentId: string): string | undefined {
@@ -247,82 +216,40 @@ export function getSavedReasoning(agentId: string): string | undefined {
 }
 
 export function saveReasoning(agentId: string, effort: string | null): void {
-  try {
-    const map = readReasoningByAgent();
-
-    const next: Record<string, string> = {};
-    for (const [id, v] of Object.entries(map)) {
-      if (id !== agentId) next[id] = v;
-    }
-    if (effort) next[agentId] = effort;
-    localStorage.setItem(REASONING_BY_AGENT_KEY, JSON.stringify(next));
-  } catch {
-    // localStorage may be unavailable
+  const next: Record<string, string> = {};
+  for (const [id, v] of Object.entries(readReasoningByAgent())) {
+    if (id !== agentId) next[id] = v;
   }
+  if (effort) next[agentId] = effort;
+  writeRaw(REASONING_BY_AGENT_KEY, JSON.stringify(next));
 }
 
 const LAST_QUICK_SESSION_REPO_KEY = "shipit-last-quick-session-repo";
 
 export function getSavedQuickSessionRepo(): string | undefined {
-  try {
-    return localStorage.getItem(LAST_QUICK_SESSION_REPO_KEY) ?? undefined;
-  } catch {
-    return undefined;
-  }
+  return readRaw(LAST_QUICK_SESSION_REPO_KEY) ?? undefined;
 }
 
 export function saveQuickSessionRepo(url: string | undefined): void {
-  try {
-    if (url) {
-      localStorage.setItem(LAST_QUICK_SESSION_REPO_KEY, url);
-    } else {
-      localStorage.removeItem(LAST_QUICK_SESSION_REPO_KEY);
-    }
-  } catch {
-    // localStorage may be unavailable
-  }
+  writeRaw(LAST_QUICK_SESSION_REPO_KEY, url);
 }
 
 const ROLE_PREFERENCE_KEY = "shipit-role-name";
 
 export function getSavedRoleName(): string | undefined {
-  try {
-    return localStorage.getItem(ROLE_PREFERENCE_KEY) ?? undefined;
-  } catch {
-    return undefined;
-  }
+  return readRaw(ROLE_PREFERENCE_KEY) ?? undefined;
 }
 
 export function saveRoleName(roleName: string | undefined): void {
-  try {
-    if (roleName) {
-      localStorage.setItem(ROLE_PREFERENCE_KEY, roleName);
-    } else {
-      localStorage.removeItem(ROLE_PREFERENCE_KEY);
-    }
-  } catch {
-    // localStorage may be unavailable
-  }
+  writeRaw(ROLE_PREFERENCE_KEY, roleName);
 }
 
 export function getSavedActiveRepo(): string | undefined {
-  try {
-    return localStorage.getItem(ACTIVE_REPO_KEY) ?? undefined;
-  } catch {
-    return undefined;
-  }
+  return readRaw(ACTIVE_REPO_KEY) ?? undefined;
 }
 
 export function saveActiveRepo(url: string | undefined): void {
-  try {
-    if (url) {
-      localStorage.setItem(ACTIVE_REPO_KEY, url);
-    } else {
-      localStorage.removeItem(ACTIVE_REPO_KEY);
-    }
-  } catch {
-    // localStorage may be unavailable
-  }
+  writeRaw(ACTIVE_REPO_KEY, url);
 }
 
 const VOICE_HOTKEY_MODE_A_KEY = "shipit-voice-hotkey-mode-a";
@@ -336,40 +263,24 @@ const VOICE_HOTKEY_MODE_B_KEY = "shipit-voice-hotkey-mode-b";
 const KEYBINDINGS_KEY = BROWSER_SETTINGS["keyboard.keybindings"].store.localStorageKey;
 
 export function getSavedKeybindings(): Record<string, string> {
-  try {
-    const raw = localStorage.getItem(KEYBINDINGS_KEY);
-    if (raw) {
-      return parseJsonWithFallback<Record<string, string>>(raw, {}, (parsed) => {
-        const out: Record<string, string> = {};
-        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-          if (typeof v === "string" && v) out[k] = v;
-        }
-        return out;
-      });
-    }
+  const raw = readRaw(KEYBINDINGS_KEY);
+  if (raw) return parseJsonWithFallback(raw, {}, stringRecord);
 
-    const migrated: Record<string, string> = {};
-    const legacy: [string, string][] = [
-      [QUICK_CAPTURE_HOTKEY_KEY, "quick-capture"],
-      [VOICE_HOTKEY_MODE_A_KEY, "voice-mode-a"],
-      [VOICE_HOTKEY_MODE_B_KEY, "voice-mode-b"],
-    ];
-    for (const [legacyKey, id] of legacy) {
-      const v = localStorage.getItem(legacyKey);
-      if (v) migrated[id] = v;
-    }
-    return migrated;
-  } catch {
-    return {};
+  const migrated: Record<string, string> = {};
+  const legacy: [string, string][] = [
+    [QUICK_CAPTURE_HOTKEY_KEY, "quick-capture"],
+    [VOICE_HOTKEY_MODE_A_KEY, "voice-mode-a"],
+    [VOICE_HOTKEY_MODE_B_KEY, "voice-mode-b"],
+  ];
+  for (const [legacyKey, id] of legacy) {
+    const v = readRaw(legacyKey);
+    if (v) migrated[id] = v;
   }
+  return migrated;
 }
 
 export function saveKeybindings(map: Record<string, string>): void {
-  try {
-    localStorage.setItem(KEYBINDINGS_KEY, JSON.stringify(map));
-  } catch {
-    // localStorage may be unavailable
-  }
+  writeRaw(KEYBINDINGS_KEY, JSON.stringify(map));
 }
 
 const PERMISSION_MODE_BY_SESSION_KEY = "shipit-permission-mode-by-session";
@@ -388,43 +299,23 @@ export function getSavedPermissionModeBySession(): Record<string, PermissionMode
 }
 
 export function savePermissionModeBySession(map: Record<string, PermissionMode>): void {
-  try {
-    localStorage.setItem(PERMISSION_MODE_BY_SESSION_KEY, JSON.stringify(map));
-  } catch {
-    // localStorage may be unavailable
-  }
+  writeRaw(PERMISSION_MODE_BY_SESSION_KEY, JSON.stringify(map));
 }
 
 const ACTIVE_PRESENT_BY_SESSION_KEY = "shipit-active-present-by-session";
 
 export function getSavedActivePresentBySession(): Record<string, string> {
-  return getLocalStorageObject<Record<string, string>>(ACTIVE_PRESENT_BY_SESSION_KEY, {}, (parsed) => {
-    const out: Record<string, string> = {};
-    for (const [id, presentId] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof presentId === "string" && presentId) out[id] = presentId;
-    }
-    return out;
-  });
+  return getLocalStorageObject(ACTIVE_PRESENT_BY_SESSION_KEY, {}, stringRecord);
 }
 
 export function saveActivePresentBySession(map: Record<string, string>): void {
-  try {
-    localStorage.setItem(ACTIVE_PRESENT_BY_SESSION_KEY, JSON.stringify(map));
-  } catch {
-    // localStorage may be unavailable
-  }
+  writeRaw(ACTIVE_PRESENT_BY_SESSION_KEY, JSON.stringify(map));
 }
 
 const CHANGED_DOCS_EXPANDED_KEY = "shipit-changed-docs-expanded-by-session";
 
 function readChangedDocsMap(): Record<string, boolean> {
-  return getLocalStorageObject<Record<string, boolean>>(CHANGED_DOCS_EXPANDED_KEY, {}, (parsed) => {
-    const out: Record<string, boolean> = {};
-    for (const [id, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof v === "boolean") out[id] = v;
-    }
-    return out;
-  });
+  return getLocalStorageObject(CHANGED_DOCS_EXPANDED_KEY, {}, booleanRecord);
 }
 
 export function getSavedChangedDocsExpanded(
@@ -435,13 +326,7 @@ export function getSavedChangedDocsExpanded(
 }
 
 export function saveChangedDocsExpanded(sessionId: string, expanded: boolean): void {
-  try {
-    const map = readChangedDocsMap();
-    map[sessionId] = expanded;
-    localStorage.setItem(CHANGED_DOCS_EXPANDED_KEY, JSON.stringify(map));
-  } catch {
-    // localStorage may be unavailable
-  }
+  writeRaw(CHANGED_DOCS_EXPANDED_KEY, JSON.stringify({ ...readChangedDocsMap(), [sessionId]: expanded }));
 }
 
 // docs/303-session-status-card req 42 — the card is collapsed by hand, per
@@ -467,188 +352,104 @@ export function getSavedStatusCardCollapsed(sessionId: string): boolean {
 
 /** Only the collapsed ids are stored, so the map does not grow with every session opened. */
 export function saveStatusCardCollapsed(sessionId: string, collapsed: boolean): void {
-  try {
-    const map = readStatusCardCollapsedMap();
-    const next: Record<string, boolean> = {};
-    for (const [id, v] of Object.entries(map)) {
-      if (id !== sessionId) next[id] = v;
-    }
-    if (collapsed) next[sessionId] = true;
-    localStorage.setItem(STATUS_CARD_COLLAPSED_KEY, JSON.stringify(next));
-  } catch {
-    // localStorage may be unavailable
+  const next: Record<string, boolean> = {};
+  for (const [id, v] of Object.entries(readStatusCardCollapsedMap())) {
+    if (id !== sessionId) next[id] = v;
   }
+  if (collapsed) next[sessionId] = true;
+  writeRaw(STATUS_CARD_COLLAPSED_KEY, JSON.stringify(next));
 }
 
 const COLLAPSED_REPOS_KEY = "shipit-collapsed-repos";
 
 export function getSavedCollapsedRepos(): Set<string> {
-  try {
-    const raw = localStorage.getItem(COLLAPSED_REPOS_KEY);
-    if (raw) {
-      const arr = JSON.parse(raw) as string[];
-      return new Set(arr);
-    }
-  } catch { /* ignore */ }
-  return new Set();
+  return getLocalStorageObject(COLLAPSED_REPOS_KEY, new Set<string>(), (parsed) => new Set(parsed as string[]));
 }
 
 export function saveCollapsedRepos(collapsed: Set<string>): void {
-  try {
-    localStorage.setItem(COLLAPSED_REPOS_KEY, JSON.stringify([...collapsed]));
-  } catch { /* ignore */ }
+  writeRaw(COLLAPSED_REPOS_KEY, JSON.stringify([...collapsed]));
 }
 
 const COLLAPSED_PARENTS_KEY = "shipit-collapsed-parents";
 
 export function getSavedCollapsedParents(): Set<string> {
-  try {
-    const raw = localStorage.getItem(COLLAPSED_PARENTS_KEY);
-    if (raw) {
-      const arr = JSON.parse(raw) as string[];
-      return new Set(arr);
-    }
-  } catch { /* ignore */ }
-  return new Set();
+  return getLocalStorageObject(COLLAPSED_PARENTS_KEY, new Set<string>(), (parsed) => new Set(parsed as string[]));
 }
 
 export function saveCollapsedParents(collapsed: Set<string>): void {
-  try {
-    localStorage.setItem(COLLAPSED_PARENTS_KEY, JSON.stringify([...collapsed]));
-  } catch { /* ignore */ }
+  writeRaw(COLLAPSED_PARENTS_KEY, JSON.stringify([...collapsed]));
 }
 
 const COLLAPSED_RESOLVED_KEY = "shipit-collapsed-resolved";
 
 export function getSavedCollapsedResolved(): Set<string> {
-  try {
-    const raw = localStorage.getItem(COLLAPSED_RESOLVED_KEY);
-    if (raw) {
-      const arr = JSON.parse(raw) as string[];
-      return new Set(arr);
-    }
-  } catch { /* ignore */ }
-  return new Set();
+  return getLocalStorageObject(COLLAPSED_RESOLVED_KEY, new Set<string>(), (parsed) => new Set(parsed as string[]));
 }
 
 export function saveCollapsedResolved(collapsed: Set<string>): void {
-  try {
-    localStorage.setItem(COLLAPSED_RESOLVED_KEY, JSON.stringify([...collapsed]));
-  } catch { /* ignore */ }
+  writeRaw(COLLAPSED_RESOLVED_KEY, JSON.stringify([...collapsed]));
 }
 
 // Resolved children are hidden by default, so this stores the parents whose children are shown.
 const EXPANDED_RESOLVED_CHILDREN_KEY = "shipit-expanded-resolved-children";
 
 export function getSavedExpandedResolvedChildren(): Set<string> {
-  try {
-    const raw = localStorage.getItem(EXPANDED_RESOLVED_CHILDREN_KEY);
-    if (raw) {
-      const arr = JSON.parse(raw) as string[];
-      return new Set(arr);
-    }
-  } catch { /* ignore */ }
-  return new Set();
+  return getLocalStorageObject(EXPANDED_RESOLVED_CHILDREN_KEY, new Set<string>(), (parsed) => new Set(parsed as string[]));
 }
 
 export function saveExpandedResolvedChildren(expanded: Set<string>): void {
-  try {
-    localStorage.setItem(EXPANDED_RESOLVED_CHILDREN_KEY, JSON.stringify([...expanded]));
-  } catch { /* ignore */ }
+  writeRaw(EXPANDED_RESOLVED_CHILDREN_KEY, JSON.stringify([...expanded]));
 }
 
 const OPS_COLLAPSED_KEY = "shipit-ops-collapsed";
 
 export function getSavedOpsCollapsed(): boolean {
-  try {
-    return localStorage.getItem(OPS_COLLAPSED_KEY) === "1";
-  } catch { /* ignore */ }
-  return false;
+  return readRaw(OPS_COLLAPSED_KEY) === "1";
 }
 
 export function saveOpsCollapsed(collapsed: boolean): void {
-  try {
-    localStorage.setItem(OPS_COLLAPSED_KEY, collapsed ? "1" : "0");
-  } catch { /* ignore */ }
+  writeRaw(OPS_COLLAPSED_KEY, collapsed ? "1" : "0");
 }
 
 const SANDBOX_COLLAPSED_KEY = "shipit-sandbox-collapsed";
 
 export function getSavedSandboxCollapsed(): boolean {
-  try {
-    return localStorage.getItem(SANDBOX_COLLAPSED_KEY) === "1";
-  } catch { /* ignore */ }
-  return false;
+  return readRaw(SANDBOX_COLLAPSED_KEY) === "1";
 }
 
 export function saveSandboxCollapsed(collapsed: boolean): void {
-  try {
-    localStorage.setItem(SANDBOX_COLLAPSED_KEY, collapsed ? "1" : "0");
-  } catch { /* ignore */ }
+  writeRaw(SANDBOX_COLLAPSED_KEY, collapsed ? "1" : "0");
 }
 
 const HIDDEN_REPOS_COLLAPSED_KEY = "shipit-hidden-repos-collapsed";
 
 export function getSavedHiddenReposCollapsed(): boolean {
-  try {
-
-    return localStorage.getItem(HIDDEN_REPOS_COLLAPSED_KEY) !== "0";
-  } catch { /* ignore */ }
-  return true;
+  return readRaw(HIDDEN_REPOS_COLLAPSED_KEY) !== "0";
 }
 
 export function saveHiddenReposCollapsed(collapsed: boolean): void {
-  try {
-    localStorage.setItem(HIDDEN_REPOS_COLLAPSED_KEY, collapsed ? "1" : "0");
-  } catch { /* ignore */ }
+  writeRaw(HIDDEN_REPOS_COLLAPSED_KEY, collapsed ? "1" : "0");
 }
 
 const DRAFT_MESSAGE_KEY_PREFIX = "shipit-draft-message:";
 
 export function getSavedDraftMessage(sessionKey: string): string | undefined {
-  try {
-    const value = localStorage.getItem(DRAFT_MESSAGE_KEY_PREFIX + sessionKey);
-    return value ?? undefined;
-  } catch {
-    return undefined;
-  }
+  return readRaw(DRAFT_MESSAGE_KEY_PREFIX + sessionKey) ?? undefined;
 }
 
 export function saveDraftMessage(sessionKey: string, text: string): void {
-  try {
-    if (text) {
-      localStorage.setItem(DRAFT_MESSAGE_KEY_PREFIX + sessionKey, text);
-    } else {
-      localStorage.removeItem(DRAFT_MESSAGE_KEY_PREFIX + sessionKey);
-    }
-  } catch {
-    // localStorage may be unavailable
-  }
+  writeRaw(DRAFT_MESSAGE_KEY_PREFIX + sessionKey, text);
 }
 
 const DRAFT_UPLOADS_KEY_PREFIX = "shipit-draft-uploads:";
 
 export function getSavedDraftUploads(sessionKey: string): string[] {
-  try {
-    const raw = localStorage.getItem(DRAFT_UPLOADS_KEY_PREFIX + sessionKey);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === "string") : [];
-  } catch {
-    return [];
-  }
+  return getLocalStorageObject<string[]>(DRAFT_UPLOADS_KEY_PREFIX + sessionKey, [], (parsed) =>
+    Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === "string") : []);
 }
 
 export function saveDraftUploads(sessionKey: string, paths: string[]): void {
-  try {
-    if (paths.length > 0) {
-      localStorage.setItem(DRAFT_UPLOADS_KEY_PREFIX + sessionKey, JSON.stringify(paths));
-    } else {
-      localStorage.removeItem(DRAFT_UPLOADS_KEY_PREFIX + sessionKey);
-    }
-  } catch {
-    // localStorage may be unavailable
-  }
+  writeRaw(DRAFT_UPLOADS_KEY_PREFIX + sessionKey, paths.length > 0 ? JSON.stringify(paths) : undefined);
 }
 
 export function addDraftUpload(sessionKey: string, path: string): void {
@@ -711,15 +512,7 @@ export function getSavedMergeContinueOptOut(sessionKey: string): MergeContinueOp
 /** Persist (or clear, when nothing is unticked) a session's merge-continue opt-out. */
 export function saveMergeContinueOptOut(sessionKey: string, optOut: MergeContinueOptOut): void {
   const controls = (["reset"] as const).filter((c) => optOut[c]);
-  try {
-    if (controls.length > 0) {
-      localStorage.setItem(MERGE_CONTINUE_OPT_OUT_KEY_PREFIX + sessionKey, JSON.stringify(controls));
-    } else {
-      localStorage.removeItem(MERGE_CONTINUE_OPT_OUT_KEY_PREFIX + sessionKey);
-    }
-  } catch {
-    // localStorage may be unavailable
-  }
+  writeRaw(MERGE_CONTINUE_OPT_OUT_KEY_PREFIX + sessionKey, controls.length > 0 ? JSON.stringify(controls) : undefined);
 }
 
 const ISSUE_FILTERS_KEY = "shipit-issue-filters";
@@ -814,11 +607,7 @@ export function getSavedSortPrefs(): SortPrefs {
 }
 
 export function saveSortPrefs(prefs: SortPrefs): void {
-  try {
-    localStorage.setItem(ISSUE_SORT_KEY, JSON.stringify(prefs));
-  } catch {
-    // localStorage may be unavailable
-  }
+  writeRaw(ISSUE_SORT_KEY, JSON.stringify(prefs));
 }
 
 export function getSavedIssueCollapsed(): Record<string, boolean> {
@@ -829,41 +618,22 @@ export function getSavedIssueCollapsed(): Record<string, boolean> {
       for (const x of parsed) if (typeof x === "string") out[x] = true;
       return out;
     }
-    if (parsed && typeof parsed === "object") {
-      const out: Record<string, boolean> = {};
-      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-        if (typeof v === "boolean") out[k] = v;
-      }
-      return out;
-    }
-    return {};
+    return parsed && typeof parsed === "object" ? booleanRecord(parsed) : {};
   });
 }
 
 export function saveIssueCollapsed(collapsed: Record<string, boolean>): void {
-  try {
-    localStorage.setItem(ISSUE_COLLAPSED_KEY, JSON.stringify(collapsed));
-  } catch {
-    // localStorage may be unavailable
-  }
+  writeRaw(ISSUE_COLLAPSED_KEY, JSON.stringify(collapsed));
 }
 
 const ISSUE_INCLUDE_DONE_KEY = "shipit-issue-include-done";
 
 export function getSavedIncludeDone(): boolean {
-  try {
-    return localStorage.getItem(ISSUE_INCLUDE_DONE_KEY) === "true";
-  } catch {
-    return false;
-  }
+  return readRaw(ISSUE_INCLUDE_DONE_KEY) === "true";
 }
 
 export function saveIncludeDone(includeDone: boolean): void {
-  try {
-    localStorage.setItem(ISSUE_INCLUDE_DONE_KEY, includeDone ? "true" : "false");
-  } catch {
-    // localStorage may be unavailable
-  }
+  writeRaw(ISSUE_INCLUDE_DONE_KEY, includeDone ? "true" : "false");
 }
 
 export { SIDEBAR_COLLAPSED_KEY, AGENT_PREFERENCE_KEY, LAST_QUICK_SESSION_REPO_KEY, ISSUE_FILTERS_KEY };

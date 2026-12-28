@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { IssueRuleView, IssueSessionLink } from "../../server/shared/types.js";
 import { issueIdForKey, trackerKeyOf } from "../../server/shared/tracker-id.js";
+import { responseError } from "../utils/response-error.js";
 import { useUiStore } from "./ui-store.js";
 
 /**
@@ -29,10 +30,7 @@ async function request<T>(url: string, body?: unknown): Promise<T> {
     headers: { Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) },
     ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
   });
-  if (!res.ok) {
-    const answer = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(answer.error ?? `HTTP ${res.status}`);
-  }
+  if (!res.ok) throw await responseError(res);
   return (await res.json()) as T;
 }
 

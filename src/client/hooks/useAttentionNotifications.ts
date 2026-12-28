@@ -1,10 +1,8 @@
 // eslint-disable-next-line no-restricted-imports -- useEffect: reacts to store snapshots to fire notifications on transition
 import { useEffect, useRef } from "react";
 import { useSessionStore } from "../stores/session-store.js";
-import { usePrStore } from "../stores/pr-store.js";
-import { useSettingsStore } from "../stores/settings-store.js";
 import { parseRepoLabel } from "../utils/repo-label.js";
-import { computeAttentionReason, rowAttentionInputs } from "./useAttentionInfo.js";
+import { useAttentionReasonOf } from "./useAttentionInfo.js";
 import type { NotifyContext } from "./useNotification.js";
 
 /**
@@ -54,14 +52,7 @@ export function useAttentionNotifications(
   notify: (msg: string, context?: NotifyContext) => void,
 ): void {
   const sessions = useSessionStore((s) => s.sessions);
-  const activeRunnerSessions = useSessionStore((s) => s.activeRunnerSessions);
-  const awaitingPermissionSessions = useSessionStore((s) => s.awaitingPermissionSessions);
-  const backgroundTaskSessions = useSessionStore((s) => s.backgroundTaskSessions);
-  const cardBySession = usePrStore((s) => s.cardBySession);
-  const statusBySession = usePrStore((s) => s.statusBySession);
-  const autoFixEnabled = useSettingsStore((s) => s.autoFixCi);
-  const autoResolveEnabled = useSettingsStore((s) => s.autoResolveConflicts);
-  const statusCardOn = useSettingsStore((s) => s.sessionStatusCard);
+  const attentionReasonOf = useAttentionReasonOf();
 
   const prevReasonsRef = useRef<Map<string, string | null>>(new Map());
   const pendingRef = useRef<Map<string, PendingNotification>>(new Map());
@@ -79,16 +70,7 @@ export function useAttentionNotifications(
     const next = new Map<string, string | null>();
     for (const session of sessions) {
       if (session.archived) continue;
-      const reason = computeAttentionReason({
-        card: cardBySession[session.id],
-        status: statusBySession[session.id],
-        isAgentRunning: activeRunnerSessions.has(session.id),
-        awaitingPermission: awaitingPermissionSessions.has(session.id),
-        hasBackgroundTasks: backgroundTaskSessions.has(session.id),
-        autoFixEnabled,
-        autoResolveEnabled,
-        ...rowAttentionInputs(session, statusCardOn),
-      });
+      const reason = attentionReasonOf(session);
       next.set(session.id, reason);
 
       // Back to "nothing to do" — whatever was waiting to be announced never
@@ -134,7 +116,7 @@ export function useAttentionNotifications(
     }
 
     prevReasonsRef.current = next;
-  }, [sessions, activeRunnerSessions, awaitingPermissionSessions, backgroundTaskSessions, cardBySession, statusBySession, autoFixEnabled, autoResolveEnabled, statusCardOn, notify]);
+  }, [sessions, attentionReasonOf, notify]);
 
   // eslint-disable-next-line no-restricted-syntax -- lifecycle cleanup
   useEffect(() => {

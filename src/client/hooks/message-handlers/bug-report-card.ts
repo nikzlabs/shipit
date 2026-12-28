@@ -1,6 +1,6 @@
 import type { WsBugReportCard } from "../../../server/shared/types.js";
-import { useSessionStore } from "../../stores/session-store.js";
 import { useBugReportStore } from "../../stores/bug-report-store.js";
+import { appendCardOnce } from "./append-card-once.js";
 import type { Handler } from "./types.js";
 
 export const handleBugReportCard: Handler<WsBugReportCard> = (_ctx, data) => {
@@ -13,19 +13,5 @@ export const handleBugReportCard: Handler<WsBugReportCard> = (_ctx, data) => {
     ...(data.filedAs ? { filedAs: data.filedAs } : {}),
   });
 
-  const session = useSessionStore.getState();
-  if (session.messages.some((m) => m.bugReport?.cardId === data.cardId)) return;
-
-  session.setMessages((prev) =>
-    prev.some((m) => m.bugReport?.cardId === data.cardId)
-      ? prev
-      : [
-          ...prev,
-          {
-            role: "assistant" as const,
-            text: "",
-            bugReport: { cardId: data.cardId },
-          },
-        ],
-  );
+  appendCardOnce((m) => m.bugReport?.cardId === data.cardId, { bugReport: { cardId: data.cardId } });
 };

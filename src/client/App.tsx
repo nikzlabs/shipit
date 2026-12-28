@@ -164,7 +164,7 @@ import { usePresentStore } from "./stores/present-store.js";
 import { useTerminalStore } from "./stores/terminal-store.js";
 import { useLogStore } from "./stores/log-store.js";
 import { usePrStore } from "./stores/pr-store.js";
-import { useSettingsStore } from "./stores/settings-store.js";
+import { useSettingsStore, type NonTurnModelResolved } from "./stores/settings-store.js";
 import { hydrateSettingValues, refreshOwnRouteSettings } from "./stores/setting-hydration.js";
 import { useUiStore, type RightTab } from "./stores/ui-store.js";
 import { useRepoStore } from "./stores/repo-store.js";
@@ -932,16 +932,7 @@ export default function App() {
             failoverCutoffs?: Record<string, { session: number; weekly: number }>;
             accountSelectionMode?: Record<string, "strict" | "balanced">;
             nonTurnModel?: { serviceId: string; billingMode: "sub" | "key"; modelId: string };
-            nonTurnModelResolved?: {
-              serviceId: string;
-              billingMode: "sub" | "key";
-              modelId: string;
-              serviceName: string;
-              label: string;
-              harnessId?: string;
-              execution?: "harness" | "direct";
-              source: "pinned" | "default";
-            };
+            nonTurnModelResolved?: NonTurnModelResolved;
             backgroundWorkModels?: EligibleModelOption[];
             reviewers?: ReviewerSlotView[];
             roles?: RoleView[];

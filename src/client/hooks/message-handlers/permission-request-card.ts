@@ -1,6 +1,6 @@
 import type { WsPermissionRequestCard } from "../../../server/shared/types.js";
-import { useSessionStore } from "../../stores/session-store.js";
 import { usePermissionStore } from "../../stores/permission-store.js";
+import { appendCardOnce } from "./append-card-once.js";
 import type { Handler } from "./types.js";
 
 export const handlePermissionRequestCard: Handler<WsPermissionRequestCard> = (_ctx, data) => {
@@ -14,19 +14,5 @@ export const handlePermissionRequestCard: Handler<WsPermissionRequestCard> = (_c
     ...(data.createdAt ? { createdAt: data.createdAt } : {}),
   });
 
-  const session = useSessionStore.getState();
-  if (session.messages.some((m) => m.permissionPrompt?.requestId === data.requestId)) return;
-
-  session.setMessages((prev) =>
-    prev.some((m) => m.permissionPrompt?.requestId === data.requestId)
-      ? prev
-      : [
-          ...prev,
-          {
-            role: "assistant" as const,
-            text: "",
-            permissionPrompt: { requestId: data.requestId },
-          },
-        ],
-  );
+  appendCardOnce((m) => m.permissionPrompt?.requestId === data.requestId, { permissionPrompt: { requestId: data.requestId } });
 };

@@ -1,5 +1,6 @@
 // eslint-disable-next-line no-restricted-imports -- useEffect: document.body style manipulation during drag (DOM sync)
 import { useState, useCallback, useRef, useEffect } from "react";
+import { writeRaw } from "../utils/local-storage.js";
 
 export interface UseResizablePanelOptions {
 
@@ -54,75 +55,51 @@ export function useResizablePanel(
   const persistRef = useRef(fraction);
   persistRef.current = fraction;
 
-  const onMouseDown = useCallback(
-    (e: React.MouseEvent) => {
-      e.preventDefault();
-      setIsDragging(true);
+  const moveTo = useCallback((clientX: number) => {
+    const container = containerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    setFraction(Math.max(minFraction, Math.min(1 - minFraction, (clientX - rect.left) / rect.width)));
+  }, [minFraction]);
 
-      const onMouseMove = (moveEvent: MouseEvent) => {
-        const container = containerRef.current;
-        if (!container) return;
-        const rect = container.getBoundingClientRect();
-        let newFraction = (moveEvent.clientX - rect.left) / rect.width;
+  const endDrag = useCallback(() => {
+    setIsDragging(false);
+    if (storageKey) writeRaw(storageKey, persistRef.current.toString());
+  }, [storageKey]);
 
-        newFraction = Math.max(minFraction, Math.min(1 - minFraction, newFraction));
-        setFraction(newFraction);
-      };
+  const onMouseDown = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    setIsDragging(true);
 
-      const onMouseUp = () => {
-        setIsDragging(false);
-        document.removeEventListener("mousemove", onMouseMove);
-        document.removeEventListener("mouseup", onMouseUp);
+    const onMouseMove = (moveEvent: MouseEvent) => moveTo(moveEvent.clientX);
+    const onMouseUp = () => {
+      document.removeEventListener("mousemove", onMouseMove);
+      document.removeEventListener("mouseup", onMouseUp);
+      endDrag();
+    };
 
-        if (storageKey) {
-          try {
-            localStorage.setItem(storageKey, persistRef.current.toString());
-          } catch {
-            // ignore
-          }
-        }
-      };
+    document.addEventListener("mousemove", onMouseMove);
+    document.addEventListener("mouseup", onMouseUp);
+  }, [moveTo, endDrag]);
 
-      document.addEventListener("mousemove", onMouseMove);
-      document.addEventListener("mouseup", onMouseUp);
-    },
-    [minFraction, storageKey]
-  );
+  const onTouchStart = useCallback((e: React.TouchEvent) => {
+    if (e.touches.length !== 1) return;
+    setIsDragging(true);
 
-  const onTouchStart = useCallback(
-    (e: React.TouchEvent) => {
-      if (e.touches.length !== 1) return;
-      setIsDragging(true);
+    const onTouchMove = (moveEvent: TouchEvent) => {
+      if (moveEvent.touches.length === 1) moveTo(moveEvent.touches[0].clientX);
+    };
+    const onTouchEnd = () => {
+      document.removeEventListener("touchmove", onTouchMove);
+      document.removeEventListener("touchend", onTouchEnd);
+      document.removeEventListener("touchcancel", onTouchEnd);
+      endDrag();
+    };
 
-      const onTouchMove = (moveEvent: TouchEvent) => {
-        const container = containerRef.current;
-        if (!container || moveEvent.touches.length !== 1) return;
-        const rect = container.getBoundingClientRect();
-        let newFraction = (moveEvent.touches[0].clientX - rect.left) / rect.width;
-        newFraction = Math.max(minFraction, Math.min(1 - minFraction, newFraction));
-        setFraction(newFraction);
-      };
-
-      const onTouchEnd = () => {
-        setIsDragging(false);
-        document.removeEventListener("touchmove", onTouchMove);
-        document.removeEventListener("touchend", onTouchEnd);
-        document.removeEventListener("touchcancel", onTouchEnd);
-        if (storageKey) {
-          try {
-            localStorage.setItem(storageKey, persistRef.current.toString());
-          } catch {
-            // ignore
-          }
-        }
-      };
-
-      document.addEventListener("touchmove", onTouchMove, { passive: true });
-      document.addEventListener("touchend", onTouchEnd);
-      document.addEventListener("touchcancel", onTouchEnd);
-    },
-    [minFraction, storageKey]
-  );
+    document.addEventListener("touchmove", onTouchMove, { passive: true });
+    document.addEventListener("touchend", onTouchEnd);
+    document.addEventListener("touchcancel", onTouchEnd);
+  }, [moveTo, endDrag]);
 
   // Cleanup also runs on a mid-drag unmount, so <body> never keeps `userSelect: none`.
   // eslint-disable-next-line no-restricted-syntax -- DOM sync during drag

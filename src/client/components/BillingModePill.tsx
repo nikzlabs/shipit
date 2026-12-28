@@ -1,7 +1,8 @@
 import { Badge } from "./ui/badge.js";
 import type { BillingMode } from "../../server/shared/catalogue/index.js";
+import { MODE_LABEL } from "../utils/service-label.js";
 
-export const MODE_LABEL: Record<BillingMode, string> = { sub: "Subscription", key: "API key" };
+export { MODE_LABEL };
 
 export function BillingModePill({
   billingMode,

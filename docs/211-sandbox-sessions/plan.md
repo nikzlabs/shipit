@@ -407,9 +407,9 @@ What shipped, and where it diverged from the sketch above:
   branch ownership, so the same hook's refusal of a wait loop that matches its
   own command line still applies in a sandbox, which hangs like any other
   session. Sandbox also forces `autoCreatePr = false`.
-- **UI.** Teal `--color-sandbox` token — bright teal-400 in `:root` (the dark-theme
-  value); the six light themes override the trio to a darker teal-700 for text
-  contrast on light tints, mirroring `--color-warning`'s per-theme darkening;
+- **UI.** Teal `--color-sandbox` token — a dark teal in `themes/light.css`, whose `:root`
+  values every light theme inherits, for text contrast on light tints; the dark
+  themes get bright teal-400 from one rule in `index.css`;
   `SandboxSessionGroup` + a teal `sandbox` badge keyed on `kind`; a `+`
   advanced-session menu (`renderAdvancedSessionMenu`) above the session list
   opening `SandboxDialog` (the capability picker) or creating an ops session;

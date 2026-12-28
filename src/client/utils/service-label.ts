@@ -7,13 +7,11 @@
  * history stays valuable, and an id is a worse label but never a wrong one.
  */
 
+import type { BillingMode } from "../../server/shared/catalogue/index.js";
 import { getService } from "../../server/shared/catalogue/index.js";
-import type { BillingMode } from "../../server/shared/catalogue/types.js";
+
+export const MODE_LABEL: Record<BillingMode, string> = { sub: "Subscription", key: "API key" };
 
 export function serviceLabel(serviceId: string): string {
   return getService(serviceId)?.name ?? serviceId;
-}
-
-export function billingModeLabel(mode: BillingMode): string {
-  return mode === "sub" ? "Subscription" : "API key";
 }

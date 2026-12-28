@@ -9,7 +9,7 @@ import { subscriptionWindowIsCurrent } from "../../server/shared/types/usage-lim
 import { formatTokenCount, getContextLevel, type ModelInfo } from "../utils/model-info.js";
 import { formatModelName } from "../utils/format-model.js";
 import { RUNNING_FIGURE_TITLE, formatCost, formatEstimate, turnCostDisplay } from "../utils/format-cost.js";
-import { billingModeLabel, serviceLabel } from "../utils/service-label.js";
+import { MODE_LABEL, serviceLabel } from "../utils/service-label.js";
 import { useSessionStore } from "../stores/session-store.js";
 
 interface UsageModalProps {
@@ -334,7 +334,7 @@ function UsageGroupRow({
             {legacy ? "No provider recorded" : serviceLabel(group.serviceId!)}
           </span>
           <span className="text-[10px] px-1.5 py-px rounded-full border border-(--color-border-primary) text-(--color-text-secondary)">
-            {legacy ? "Unattributed" : billingModeLabel(group.billingMode!)}
+            {legacy ? "Unattributed" : MODE_LABEL[group.billingMode!]}
           </span>
           {group.installLevel && (
             <span

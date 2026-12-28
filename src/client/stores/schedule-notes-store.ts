@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import type { ScheduleNoteContent, ScheduleRunNotes } from "../../server/shared/types.js";
+import { requestJson } from "../utils/request-json.js";
+import { errorText } from "../utils/response-error.js";
 
 export interface ScheduleNotesTarget {
   scheduleId: string;
@@ -22,26 +24,9 @@ interface ScheduleNotesState {
   selectFile: (path: string) => void;
 }
 
-async function getJson<T>(path: string): Promise<T> {
-  const res = await fetch(path, { headers: { Accept: "application/json" } });
-  if (!res.ok) {
-    let message = res.statusText;
-    try {
-      const body = (await res.json()) as { error?: string };
-      if (body.error) message = body.error;
-    } catch {
-      // No JSON body: the status text stands.
-    }
-    throw new Error(message);
-  }
-  return res.json() as Promise<T>;
-}
-
 function notesPath({ scheduleId, runId }: ScheduleNotesTarget): string {
   return `/api/schedules/${encodeURIComponent(scheduleId)}/runs/${encodeURIComponent(runId)}/notes`;
 }
-
-const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 /**
  * docs/324-scheduled-sessions req 27 — the read-only notes viewer's state. Every response is
@@ -53,12 +38,13 @@ export const useScheduleNotesStore = create<ScheduleNotesState>((set, get) => {
     set({ selectedPath: path, file: { status: "loading" } });
     const current = () => get().target === target && get().selectedPath === path;
     try {
-      const { file } = await getJson<{ file: ScheduleNoteContent }>(
+      const { file } = await requestJson<{ file: ScheduleNoteContent }>(
+        "GET",
         `${notesPath(target)}/file?path=${encodeURIComponent(path)}`,
       );
       if (current()) set({ file: { status: "ready", value: file } });
     } catch (err) {
-      if (current()) set({ file: { status: "error", message: messageOf(err) } });
+      if (current()) set({ file: { status: "error", message: errorText(err) } });
     }
   };
 
@@ -74,9 +60,9 @@ export const useScheduleNotesStore = create<ScheduleNotesState>((set, get) => {
       void (async () => {
         let notes: ScheduleRunNotes;
         try {
-          ({ notes } = await getJson<{ notes: ScheduleRunNotes }>(notesPath(target)));
+          ({ notes } = await requestJson<{ notes: ScheduleRunNotes }>("GET", notesPath(target)));
         } catch (err) {
-          if (get().target === target) set({ notes: { status: "error", message: messageOf(err) } });
+          if (get().target === target) set({ notes: { status: "error", message: errorText(err) } });
           return;
         }
         if (get().target !== target) return;

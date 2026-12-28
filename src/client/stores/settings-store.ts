@@ -87,6 +87,19 @@ export interface ProviderAccountNotice {
   message: string;
 }
 
+export interface NonTurnModelResolved {
+  serviceId: string;
+  billingMode: "sub" | "key";
+  modelId: string;
+  serviceName: string;
+  label: string;
+  // Absent where background work runs as a direct provider call (docs/299 req 2).
+  harnessId?: string;
+  /** Which of the two ran it, so the client never reads an absent harness as a state. */
+  execution?: "harness" | "direct";
+  source: "pinned" | "default";
+}
+
 interface SettingsState {
   /**
    * The value of each generated row that `recordHolds` accepts, by `SettingKey`
@@ -198,20 +211,7 @@ interface SettingsState {
   /** A view over the record: written only by `setSettingValue`. */
   nonTurnModel: { serviceId: string; billingMode: "sub" | "key"; modelId: string } | null;
   /** What background work resolves to now, pin or no pin. `null` when nothing is runnable. */
-  nonTurnModelResolved:
-    | {
-        serviceId: string;
-        billingMode: "sub" | "key";
-        modelId: string;
-        serviceName: string;
-        label: string;
-        // Absent where background work runs as a direct provider call (docs/299 req 2).
-        harnessId?: string;
-        /** Which of the two ran it, so the client never reads an absent harness as a state. */
-        execution?: "harness" | "direct";
-        source: "pinned" | "default";
-      }
-    | null;
+  nonTurnModelResolved: NonTurnModelResolved | null;
   /**
    * Not `eligibleModelsOf(agentList)`: that lacks a model provider that is reachable only by a
    * direct call.
