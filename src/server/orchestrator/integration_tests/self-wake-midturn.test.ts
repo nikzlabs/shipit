@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -63,6 +63,8 @@ describe("Integration: background-task notification mid-turn", () => {
   });
 
   const settle = (ms = 150) => new Promise((r) => setTimeout(r, ms));
+  const historyIs = (sessionId: string, texts: string[]) =>
+    vi.waitFor(() => expect(chatHistoryManager.load(sessionId).map((m) => m.text)).toEqual(texts));
 
   it("keeps the running turn's earlier messages in chat history", async () => {
     const client = await TestClient.connect(port);
@@ -87,9 +89,7 @@ describe("Integration: background-task notification mid-turn", () => {
       type: "user",
       message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "started" }] },
     });
-    await settle();
-    expect(chatHistoryManager.load(sessionId).map((m) => m.text))
-      .toEqual(["Run the suite in the background", "GROUP-ONE"]);
+    await historyIs(sessionId, ["Run the suite in the background", "GROUP-ONE"]);
 
     lastClaude.emit("event", {
       type: "agent_self_wake",
@@ -112,10 +112,7 @@ describe("Integration: background-task notification mid-turn", () => {
       type: "user",
       message: { content: [{ type: "tool_result", tool_use_id: "t2", content: "ok" }] },
     });
-    await settle();
-
-    expect(chatHistoryManager.load(sessionId).map((m) => m.text))
-      .toEqual(["Run the suite in the background", "GROUP-ONE", "GROUP-TWO"]);
+    await historyIs(sessionId, ["Run the suite in the background", "GROUP-ONE", "GROUP-TWO"]);
 
     lastClaude.finish("self-wake-session");
     await settle(250);
@@ -170,10 +167,7 @@ describe("Integration: background-task notification mid-turn", () => {
       type: "user",
       message: { content: [{ type: "tool_result", tool_use_id: "t2", content: "ok" }] },
     });
-    await settle();
-
-    expect(chatHistoryManager.load(sessionId).map((m) => m.text))
-      .toEqual(["Kick off the job", "TURN-ONE", "WAKE-TURN"]);
+    await historyIs(sessionId, ["Kick off the job", "TURN-ONE", "WAKE-TURN"]);
     client.close();
   });
 
@@ -205,9 +199,10 @@ describe("Integration: background-task notification mid-turn", () => {
     expect(body.backgroundTasks).toEqual(["npm test"]);
 
     lastClaude.emit("event", { type: "agent_background_tasks", tasks: [] });
-    await settle();
-    const after = await fetch(`http://127.0.0.1:${port}/api/sessions/${sessionId}/history`);
-    expect(((await after.json()) as { backgroundTasks: string[] }).backgroundTasks).toEqual([]);
+    await vi.waitFor(async () => {
+      const after = await fetch(`http://127.0.0.1:${port}/api/sessions/${sessionId}/history`);
+      expect(((await after.json()) as { backgroundTasks: string[] }).backgroundTasks).toEqual([]);
+    });
     client.close();
   });
 });

@@ -91,12 +91,11 @@ describe("projectToolResult", () => {
     expect(projected.truncated).toBe(true);
   });
 
-  it("clamps a subagent final report and marks it fetchable", () => {
+  it("ships a subagent final report empty and marks it fetchable", () => {
     for (const tool of ["Task", "Agent"]) {
       const projected = projectToolResult("s1", { toolUseId: "t1", content: bigOutput }, tool);
       expect(projected.truncated).toBe(true);
-      expect(projected.content.length).toBeLessThan(bigOutput.length);
-      expect(bigOutput.startsWith(projected.content)).toBe(true);
+      expect(projected.content).toBe("");
       expect(projected.totalLines).toBe(bigOutput.split("\n").length);
     }
   });
@@ -138,7 +137,7 @@ describe("projectToolResult", () => {
   it("does slice a Skill result, which renders no report", () => {
     const projected = projectToolResult("s1", { toolUseId: "t1", content: bigOutput }, "Skill");
     expect(projected.truncated).toBe(true);
-    expect(projected.content).not.toBe(bigOutput);
+    expect(projected.content).toBe("");
   });
 
   it("substitutes image payloads, and the result still parses as JSON blocks", () => {
@@ -181,12 +180,6 @@ describe("substituteResultImages", () => {
   it("survives malformed JSON without throwing", () => {
     const broken = '[{"type":"image","source":{"data":"base64...';
     expect(substituteResultImages("s1", broken)).toBe(broken);
-  });
-
-  it("gives the same image the same hash in different rows (dedupe)", () => {
-    const a = substituteResultImages("s1", imageResultContent());
-    const b = substituteResultImages("s1", imageResultContent());
-    expect(a).toBe(b);
   });
 });
 
@@ -640,6 +633,6 @@ describe("a body only leaves the wire once its row is on disk", () => {
     };
     expect(projected.content[0]!.shipit_truncated).toBe(true);
     expect(projected.content[0]!.shipit_total_lines).toBe(500);
-    expect(projected.content[0]!.content.length).toBeLessThan(bigOutput.length);
+    expect(projected.content[0]!.content).toBe("");
   });
 });

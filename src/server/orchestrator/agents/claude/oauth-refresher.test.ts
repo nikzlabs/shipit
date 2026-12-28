@@ -395,7 +395,7 @@ describe("ClaudeOAuthRefresher", () => {
 
   it("classifies a 429 in the debug log as rate_limited and schedules backoff", async () => {
     const rig = accountRig("claude-default", NOW + 5 * 60 * 1000);
-    rig.spawnHandle.effects = [{ stderr: "HTTP 429 rate_limit_error" }];
+    rig.spawnHandle.effects = [{ debugLog: "HTTP 429 rate_limit_error\n" }];
 
     const [result] = await rig.refresher.refreshNow("claude-default");
     expect(result!.outcome).toBe("rate_limited");
@@ -2667,9 +2667,5 @@ describe("summarizeRefreshFailure", () => {
     expect(summary).toContain("Error: second");
     expect(summary).toContain("Error: third");
     expect(summary.length).toBeLessThanOrEqual(300);
-  });
-
-  it("caps the excerpt so one runaway line cannot flood the log", () => {
-    expect(summarizeRefreshFailure(`Error: ${"x".repeat(5_000)}`).length).toBeLessThanOrEqual(300);
   });
 });

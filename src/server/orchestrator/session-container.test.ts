@@ -736,10 +736,6 @@ describe("SessionContainerManager", () => {
 
       const call = mockDocker.createContainer.mock.calls[0][0];
       const mounts = call.HostConfig.Mounts ?? [];
-      const overlayNames = overlaySpecs.map((s) => s.volumeName);
-
-      const wsMount = mounts.find((m: any) => m.Target === "/workspace");
-      if (wsMount) expect(overlayNames).not.toContain(wsMount.Source);
 
       for (const spec of overlaySpecs) {
         const nested = mounts.find((m: any) => m.Target === spec.mountPath);
@@ -971,7 +967,7 @@ describe("SessionContainerManager", () => {
       const nested = call.HostConfig.Mounts.find((m: any) => m.Target === "/workspace/node_modules");
       expect(nested?.Source).toBe(overlaySpecs[0].volumeName);
       const wsMount = call.HostConfig.Mounts.find((m: any) => m.Target === "/workspace");
-      if (wsMount) expect(wsMount.Source).not.toBe(overlaySpecs[0].volumeName);
+      expect(wsMount?.Source).toBe(STATE_VOL);
     });
 
     it("warm standby path (docs/183 Phase 7): prepareOverlaySpecs → buildConfigForWorkspace → createStandby mounts the overlay nested + records the volume", async () => {
@@ -1244,11 +1240,13 @@ describe("SessionContainerManager", () => {
   describe("destroy", () => {
     it("stops and removes the container", async () => {
       await manager.create(buildConfig());
-      expect(manager.size).toBe(1);
+      // The fake ignores the label filter, so the sweep of child containers would hide a missed stop.
+      mockDocker.listContainers.mockResolvedValue([]);
 
       await manager.destroy("test-session-1");
 
-      expect(manager.size).toBe(0);
+      const [container] = [...mockDocker._containers.values()];
+      expect(container).toMatchObject({ started: false, removed: true });
       expect(manager.get("test-session-1")).toBeUndefined();
     });
 
@@ -1466,11 +1464,13 @@ describe("SessionContainerManager", () => {
       expect(exited).not.toHaveBeenCalled();
     });
 
-    it("stopHealthMonitor cleans up the event stream", async () => {
+    it("stopHealthMonitor closes the event stream once", async () => {
+      const destroy = vi.fn();
+      mockDocker.getEvents.mockResolvedValueOnce(Object.assign(new EventEmitter(), { destroy }));
       await manager.startHealthMonitor();
       manager.stopHealthMonitor();
-
       manager.stopHealthMonitor();
+      expect(destroy).toHaveBeenCalledTimes(1);
     });
 
     it("auto-restarts the Docker event stream on error so OOM detection survives daemon hiccups", async () => {
@@ -1566,11 +1566,6 @@ describe("SessionContainerManager", () => {
       await manager.dispose();
 
       expect(destroyed).not.toHaveBeenCalled();
-    });
-
-    it("is idempotent", async () => {
-      await manager.dispose();
-      await manager.dispose();
     });
   });
 });

@@ -228,23 +228,8 @@ describe("post-turn flow for a self-woken turn", () => {
     expect(gitOut("status", "--porcelain")).toBe("");
     expect(h.scheduleAutoPush).toHaveBeenCalledTimes(2);
     expect(h.finalizeAgentEnv).toHaveBeenCalledTimes(2);
+    expect(h.drainNext).toHaveBeenCalledTimes(2);
     expect(h.runner.running).toBe(false);
-
-    h.runner.dispose({ force: true });
-  });
-
-  it("drains a message queued during the self-woken turn", async () => {
-    const h = await runFirstStreamingTurn();
-
-    h.agent.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
-    await waitFor(() => h.settledTurns() === 1, "turn 1 post-turn flow settled");
-    expect(h.drainNext).toHaveBeenCalledTimes(1);
-
-    await selfWake(h.agent);
-    expect(h.runner.running).toBe(true);
-
-    h.agent.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
-    await waitFor(() => h.drainNext.mock.calls.length === 2, "wake turn drained");
 
     h.runner.dispose({ force: true });
   });

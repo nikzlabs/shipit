@@ -193,7 +193,7 @@ describe("wakeSessionWithTurn — start now or refuse (docs/328-session-message-
     runners = [];
   });
 
-  it("starts an ordinary turn, not a system turn, on an idle session", async () => {
+  it("starts at once on an idle session", async () => {
     const { registry, wakeDeps } = setup({ status: "running" });
     const runner = registry.getOrCreate("s1", "/tmp/s1", "claude");
     runners.push(runner);

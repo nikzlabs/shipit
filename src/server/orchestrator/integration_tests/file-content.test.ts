@@ -56,7 +56,6 @@ describe("Integration: File content viewer", () => {
   afterEach(async () => {
     await app.close();
     dbManager.close();
-    await new Promise((r) => setTimeout(r, 50));
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch {
@@ -81,7 +80,7 @@ describe("Integration: File content viewer", () => {
       method: "GET",
       url: `/api/sessions/${sessionId}/files/..%2F..%2Fetc%2Fpasswd`,
     });
-    expect(res.statusCode).toBeGreaterThanOrEqual(400);
+    expect(res.statusCode).toBe(400);
   });
 
   describe("symlinks the agent left in the workspace", () => {
@@ -212,7 +211,7 @@ describe("Integration: File content viewer", () => {
       url: `/api/sessions/${sessionId}/files/..%2F..%2Fetc%2Fpasswd`,
       payload: { content: "nope" },
     });
-    expect(res.statusCode).toBeGreaterThanOrEqual(400);
+    expect(res.statusCode).toBe(400);
   });
 
   it("rejects writes without string content", async () => {

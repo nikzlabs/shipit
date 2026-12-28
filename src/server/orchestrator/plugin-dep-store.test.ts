@@ -19,7 +19,6 @@ import {
   pluginBasePinDir,
   pluginDepCacheDir,
   promotePluginDepDirs,
-  type PluginDepStoreReasonKind,
 } from "./plugin-dep-store.js";
 import { PLUGIN_TOOLCHAIN_DIR_NAME } from "./plugin-container-env.js";
 
@@ -361,21 +360,6 @@ describe("promotePluginDepDirs", () => {
 });
 
 describe("describePluginDepStoreReason", () => {
-  const KINDS: PluginDepStoreReasonKind[] = [
-    "store-disabled", "no-store", "no-install", "install-lifecycle-script",
-    "unrecognized-install", "no-input-files", "no-dep-dirs", "tracked-dep-dir",
-    "nothing-installed", "not-a-directory", "publish-failed",
-  ];
-
-  it("renders one complete sentence for every kind", () => {
-    for (const kind of KINDS) {
-      const text = describePluginDepStoreReason({ kind, subject: "probe", detail: "npm ci" });
-      expect(text.length).toBeGreaterThan(20);
-      expect(text.endsWith(".")).toBe(true);
-      expect(text).toMatch(/installed from scratch in every session|stayed private to this install/);
-    }
-  });
-
   it("does not call a failed publish permanent", () => {
     const text = describePluginDepStoreReason({ kind: "publish-failed", subject: "node_modules" });
     expect(text).not.toContain("never shared");

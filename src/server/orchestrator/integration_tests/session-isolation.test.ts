@@ -161,8 +161,7 @@ describe("Integration: Session isolation — creation", () => {
     client.send({ type: "send_message", text: "Hello" });
     await waitForClaude(() => lastClaude);
 
-    expect(lastClaude.lastCwd).toBeTruthy();
-    expect(lastClaude.lastCwd).toContain(path.join(tmpDir, "sessions"));
+    expect(lastClaude.lastCwd).toBe(path.join(tmpDir, "sessions", client.sessionId, "workspace"));
 
     client.close();
   });

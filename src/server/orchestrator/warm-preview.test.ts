@@ -2,6 +2,13 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+
+vi.mock("./service-manager-setup.js", async (importActual) => {
+  const actual = (await importActual()) as Record<string, unknown>;
+  return { ...actual, buildServiceManager: vi.fn(actual.buildServiceManager as () => unknown) };
+});
+
+import { buildServiceManager } from "./service-manager-setup.js";
 import {
   preStartWarmPreview,
   stopWarmPreview,
@@ -153,6 +160,14 @@ describe("preStartWarmPreview", () => {
     expect(serviceManagers.get(SESSION)).toBeDefined();
   });
 
+  it("builds the manager with buildServiceManager when none is injected", async () => {
+    vi.mocked(buildServiceManager).mockReturnValueOnce(fakeManager(SESSION));
+    await preStartWarmPreview(
+      { sessionId: SESSION, workspaceDir, repoUrl: REPO }, deps({ createManager: undefined }),
+    );
+    expect(starts).toEqual([SESSION]);
+  });
+
   it("declines for a repo outside the recency window", async () => {
     lastUsedAt = new Date(Date.now() - (WARM_PREVIEW_RECENCY_DAYS + 1) * DAY_MS).toISOString();
     await run();
@@ -183,10 +198,9 @@ describe("preStartWarmPreview", () => {
   });
 
   it("registers before it awaits anything, so a claim cannot build a rival", async () => {
-    let registeredDuringStart = false;
-    startImpl = async () => { registeredDuringStart = serviceManagers.has(SESSION); };
-    await run();
-    expect(registeredDuringStart).toBe(true);
+    const started = run();
+    expect(serviceManagers.has(SESSION)).toBe(true);
+    await started;
   });
 
   it("abandons a queued start whose manager changed hands", async () => {

@@ -1,7 +1,8 @@
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AntigravityAuthManager,
   extractAntigravityIdentity,
@@ -119,18 +120,6 @@ describe("AntigravityAuthManager", () => {
     expect(failed[0]?.message).toContain("stopped");
   });
 
-  /**
-   * The CLI asks whether stdin is a CHARACTER DEVICE to decide whether it may
-   * start an interactive login, so a pipe — which is what delivering the pasted
-   * code needs — makes it refuse with `authentication required. Run
-   * 'antigravity' to log in`. It shipped that way and no sign-in could complete.
-   * Measured on 1.1.27 by varying stdin alone.
-   */
-  it("asks for a terminal, which is what makes stdin a character device", () => {
-    start();
-    expect(spawnOpts?.name).toBe("xterm-color");
-  });
-
   // An ambient key would authenticate the run and no sign-in would ever start.
   it("keeps an ambient Gemini key out of the sign-in environment", () => {
     process.env.GEMINI_API_KEY = "ambient-key";
@@ -223,7 +212,7 @@ describe("AntigravityAuthManager", () => {
     bounded.start({ credentialDir: home, accountId: "acct-1" });
     proc.emitData("Error: connection refused".padEnd(80, "."));
 
-    await new Promise((r) => setTimeout(r, 40));
+    await once(bounded, "failed");
 
     const flushed = seen.find((l) => l.message.includes("connection refused"));
     expect(flushed?.accountId).toBe("acct-1");
@@ -306,7 +295,7 @@ describe("AntigravityAuthManager", () => {
     bounded.on("failed", (p) => seen.push(p));
     bounded.start({ credentialDir: home, accountId: "acct-1" });
     proc.emitData(`Sign in here: ${SIGN_IN_URL}\n`);
-    await new Promise((r) => setTimeout(r, 40));
+    await once(bounded, "failed");
     expect(seen[0]?.reason).toBe("timeout");
     expect(seen[0]?.message).not.toContain("no sign-in link");
   });
@@ -357,28 +346,29 @@ describe("AntigravityAuthManager", () => {
     );
   });
 
-  // The other tests that start a sign-in inject a fake, so this is the one that fails if the
-  // production spawn gives stdin a pipe.
-  it("gives the real spawn a character device on stdin, not a pipe", async () => {
-    const stub = path.join(home, "stub-cli.mjs");
+  // The CLI refuses to sign in unless stdin is a character device. It shipped with a pipe once, and
+  // no sign-in could complete. Every other test injects a fake, so only this one catches a pipe.
+  it("gives the CLI a character device on stdin, not a pipe", async () => {
+    const stub = path.join(home, "antigravity");
     fs.writeFileSync(stub, [
-      "import fs from 'node:fs';",
-      "const s = fs.fstatSync(0);",
+      `#!${process.execPath}`,
+      "const s = require('node:fs').fstatSync(0);",
       "process.stdout.write(s.isCharacterDevice() ? 'STDIN=chardev\\n' : 'STDIN=other\\n');",
-    ].join("\n"));
+    ].join("\n"), { mode: 0o755 });
+    vi.stubEnv("PATH", `${home}:${process.env.PATH}`);
 
+    const real = new AntigravityAuthManager();
     const seen: string[] = [];
-    const real = new AntigravityAuthManager({ command: process.execPath, timeoutMs: 20_000 });
-    // The manager only surfaces a sign-in URL, so read the stub's answer here.
-    const spawned = (real as unknown as {
-      spawnFn: (c: string, a: readonly string[], o: Record<string, unknown>) => {
-        onData: (cb: (d: string) => void) => void; kill: () => void;
-      };
-    }).spawnFn(process.execPath, [stub], { name: "xterm-color", cols: 80, rows: 40, env: process.env });
-    spawned.onData((d) => seen.push(d));
-    await new Promise((r) => setTimeout(r, 2_000));
-    spawned.kill();
-    expect(seen.join("")).toContain("STDIN=chardev");
+    real.on("log", (l) => seen.push(l.message));
+    const ended = once(real, "failed");
+    try {
+      real.start({ credentialDir: home, accountId: "acct-1" });
+      await ended;
+      expect(seen).toContain("STDIN=chardev");
+    } finally {
+      real.cancel();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("reports a saved account only when the token file has content", () => {

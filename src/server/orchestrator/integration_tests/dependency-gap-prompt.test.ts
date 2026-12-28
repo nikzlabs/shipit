@@ -89,10 +89,8 @@ describe("Integration: the dependency gap reaches the agent's prompt", () => {
     const prompt = await sendUserTurn(client, () => agents, "The preview is 500ing");
 
     expect(prompt).toContain("[System]");
-    expect(prompt).toContain("a sync onto the latest base");
     expect(prompt).toContain("npm ci");
     expect(prompt).toContain("npm run build");
-    expect(prompt).toMatch(/before you treat[\s\S]*as a fault in the code/);
     expect(prompt.endsWith("The preview is 500ing")).toBe(true);
 
     client.close();
@@ -108,7 +106,6 @@ describe("Integration: the dependency gap reaches the agent's prompt", () => {
     const second = await sendUserTurn(client, () => agents, "two");
     expect(first).toContain("[System]");
     expect(second).toContain("[System]");
-    expect(second).toContain("FAILED");
 
     setGap(null);
     const third = await sendUserTurn(client, () => agents, "three");

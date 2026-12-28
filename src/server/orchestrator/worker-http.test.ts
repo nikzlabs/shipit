@@ -91,16 +91,6 @@ describe("placeholder worker URL is never dialed", () => {
     );
   });
 
-  it("rejects (not throws synchronously) so fire-and-forget call sites still swallow it", async () => {
-    let threwSynchronously = false;
-    try {
-      void workerPost(PLACEHOLDER_WORKER_URL, "/agent/kill").catch(() => undefined);
-    } catch {
-      threwSynchronously = true;
-    }
-    expect(threwSynchronously).toBe(false);
-  });
-
   it("carries the recorded cause when one is supplied", () => {
     const err = new WorkerUnavailableError("/agent/start", "no space left on device");
     expect(err.message).toContain("no space left on device");

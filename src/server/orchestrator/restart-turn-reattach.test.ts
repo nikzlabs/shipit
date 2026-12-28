@@ -19,13 +19,17 @@ import type { WorkerAgentStatus } from "../shared/types.js";
 
 async function startFakeWorker(
   status: Partial<WorkerAgentStatus>,
-  laterStatus?: Partial<WorkerAgentStatus>,
+  laterStatus?: Partial<WorkerAgentStatus> | "fails",
 ): Promise<{ url: string; close: () => Promise<void>; probes: () => number }> {
   let probes = 0;
   const server = http.createServer((req, res) => {
     if (req.url?.startsWith("/agent/status")) {
       probes++;
-      const body = probes > 1 && laterStatus ? laterStatus : status;
+      if (probes > 1 && laterStatus === "fails") {
+        req.socket.destroy();
+        return;
+      }
+      const body = probes > 1 && laterStatus && laterStatus !== "fails" ? laterStatus : status;
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ running: false, latestSseSeq: 0, ...body }));
       return;
@@ -405,16 +409,12 @@ describe("reattachInFlightTurns", () => {
   });
 
   it("keeps a worker whose confirming probe fails", async () => {
-    const w = await startFakeWorker({ running: true, turnActive: false });
+    const w = await startFakeWorker({ running: true, turnActive: false }, "fails");
+    workers.push(w);
     const h = makeHarness([{ sessionId: "s1", workerUrl: w.url, workerBuildId: "old-build" }]);
-    const sweep = reattachInFlightTurns({
-      ...h.deps,
-      confirmDelayMs: 50,
-    });
-    await new Promise((r) => setTimeout(r, 20));
-    await w.close();
 
-    expect(await sweep).toBe(0);
+    expect(await reattachInFlightTurns(h.deps)).toBe(0);
+    expect(w.probes()).toBe(2);
     expect(h.destroyed).toEqual([]);
   });
 

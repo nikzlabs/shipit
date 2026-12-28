@@ -876,7 +876,7 @@ describe("OpenCode ChatGPT account route", () => {
       expect(call[2].env.GIT_CONFIG_GLOBAL).toBe("/credentials/.gitconfig");
       expect(call[2].env.PLAYWRIGHT_BROWSERS_PATH).toBe("/opt/playwright");
       expect(call[2].env.JAVA_HOME).toBe("/opt/java");
-      expect(JSON.parse(call[2].env.OPENCODE_CONFIG_CONTENT)).toMatchObject({ enabled_providers: ["openai"], small_model: "openai/gpt-5.5" });
+      expect(JSON.parse(call[2].env.OPENCODE_CONFIG_CONTENT)).toMatchObject({ enabled_providers: ["openai"], small_model: "openai/gpt-5.5", snapshot: false });
       child.close(0);
     } finally { adapter.kill(); vi.unstubAllEnvs(); fs.rmSync(home, { recursive: true, force: true }); }
   });
@@ -911,6 +911,23 @@ describe("OpencodeAdapter — tools off", () => {
 
   it("leaves an ordinary turn's config without a tools entry", () => {
     expect(configFromSpawn({})).not.toHaveProperty("tools");
+  });
+});
+
+// The account route is covered by its native-routing test above.
+describe("OpencodeAdapter — snapshots off", () => {
+  it.each([
+    ["a provider route", { model: "gpt-6-astra", serviceRouting: {
+      serviceId: "openai", serviceName: "OpenAI", billingMode: "key", style: "openai-responses",
+      baseUrl: "https://api.openai.com/v1", credentialSourceEnv: "OPENAI_API_KEY",
+      credentialTarget: { kind: "env", name: "OPENCODE_PROVIDER_API_KEY" },
+    } }],
+    ["no route", {}],
+    ["a tools-off run", { toolsOff: true }],
+    ["compaction", { compact: true, sessionId: SESSION, model: "test-model" }],
+  ] satisfies [string, Partial<AgentRunParams>][])("disables them in the config that loads after the project's: %s", (_name, params) => {
+    vi.stubEnv("OPENAI_API_KEY", "sk-openai-secret");
+    expect(JSON.parse(envFromSpawn(params).OPENCODE_CONFIG_CONTENT)).toMatchObject({ snapshot: false });
   });
 });
 
@@ -1033,6 +1050,7 @@ describe("OpencodeAdapter — tool calls shown as they start", () => {
     expect(run.args.slice(-2)).toEqual(["--attach", SERVER_URL]);
     expect(run.args.join(" ")).not.toContain(password);
     expect(run.env.OPENCODE_SERVER_PASSWORD).toBe(password);
+    for (const s of h.spawns) expect(JSON.parse(s.env.OPENCODE_CONFIG_CONTENT)).toMatchObject({ snapshot: false });
     expect(h.client().stdin.written).toBe("create hello.txt");
 
     h.client().close(0);

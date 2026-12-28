@@ -221,8 +221,8 @@ describe("Integration: /api/mcp-servers routes (docs/088)", () => {
       },
     });
     expect(res.statusCode).toBe(200);
-    const body = res.json() as { server: { enabled: boolean } };
-    expect(body.server.enabled).toBe(false);
+    expect((res.json() as { server: { enabled: boolean } }).server.enabled).toBe(false);
+    expect(credentialStore.getMcpServer("linear")?.enabled).toBe(false);
   });
 
   it("PUT /api/mcp-servers/:id renames and clears old secrets", async () => {

@@ -214,8 +214,7 @@ describe("Integration: a command invocation reaches the harness alone (docs/299)
 
     // An ordinary message does reach the running turn, so the check below is not vacuous.
     client.send({ type: "send_message", text: "and the routes too" });
-    await new Promise((r) => setTimeout(r, 100));
-    expect(claude.stdinData.join("\n")).toContain("and the routes too");
+    await waitFor(() => claude.stdinData.join("\n").includes("and the routes too"), "the message reached the turn");
 
     client.send({ type: "send_message", text: "/code-review high", dictated: true });
     await new Promise((r) => setTimeout(r, 100));

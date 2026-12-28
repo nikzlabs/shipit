@@ -105,6 +105,7 @@ describe("generateSessionName", () => {
       expect(fs.existsSync(path.join(home, ".codex/auth.json"))).toBe(false);
       expect(fs.readFileSync(path.join(env.XDG_DATA_HOME, "opencode/auth.json"), "utf8")).not.toContain("source-refresh-only");
       expect(args).toContain("openai/gpt-5.5");
+      expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT)).toMatchObject({ enabled_providers: ["openai"], snapshot: false });
       return { stdout: JSON.stringify({ type: "text", part: { type: "text", text: '{"slug":"account-test","title":"Account Test"}' } }) };
     });
     try {
@@ -133,6 +134,7 @@ describe("generateSessionName", () => {
         ["opencode2", "run", "--standalone"],
       ]);
       expect(calls[2].args).toContain("openai/gpt-6-luna");
+      for (const c of calls) expect(JSON.parse(c.env.OPENCODE_CONFIG_CONTENT)).toMatchObject({ snapshots: false });
       const root = path.dirname(calls[2].env.XDG_DATA_HOME);
       expect(calls.every((c) => c.env.XDG_DATA_HOME.startsWith(root) && c.env.OPENCODE_CONFIG_DIR.startsWith(root))).toBe(true);
       expect(fs.existsSync(root)).toBe(false);
@@ -270,8 +272,7 @@ describe("generateSessionName", () => {
 
     const mod = await import("./session-namer.js");
     const result = await mod.generateSessionName("x", { harnessId: "claude" });
-    expect(result.name?.slug.length).toBeLessThanOrEqual(40);
-    expect(result.name?.slug).toMatch(/^[a-z0-9-]+$/);
+    expect(result.name?.slug).toBe("addloginwithspecialchars-and-a-very-long");
   });
 
   it("initializes a cold Codex config root before spawning the naming CLI", async () => {
@@ -327,6 +328,24 @@ describe("generateSessionName", () => {
     else process.env.HOME = savedHome;
   });
 
+  it.each(["opencode", "opencode2"] as const)("turns snapshots off for %s naming on a provider route", async (harnessId) => {
+    vi.stubEnv("OPENCODE_CONFIG_CONTENT", '{"username":"x","snapshot":true}');
+    const calls = mockExecFile(NAMED);
+    try {
+      const mod = await import("./session-namer.js");
+      await mod.generateSessionName("hi", {
+        harnessId, model: "deepseek-v4-flash", credentialSecret: "sk-test",
+        serviceRouting: {
+          serviceId: "deepseek", serviceName: "DeepSeek", billingMode: "key", style: "openai-chat-completions",
+          baseUrl: "https://api.deepseek.com/v1", credentialSourceEnv: "DEEPSEEK_TEST_SECRET",
+          credentialTarget: { kind: "env", name: "OPENCODE_PROVIDER_API_KEY" },
+        },
+      });
+      expect(calls).toHaveLength(1);
+      expect(JSON.parse(calls[0].env.OPENCODE_CONFIG_CONTENT)).toEqual({ username: "x", snapshot: false, snapshots: false });
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("initializes the process-global Codex root when naming resolves no account", async () => {
     const savedHome = process.env.HOME;
     process.env.HOME = "/workspace/.inner-shipit/agent-home";
@@ -379,7 +398,7 @@ describe("generateSessionName", () => {
 
     const mod = await import("./session-namer.js");
     const result = await mod.generateSessionName("x", { harnessId: "claude" });
-    expect(result.name?.title.length).toBeLessThanOrEqual(60);
+    expect(result.name?.title).toBe("A".repeat(60));
   });
   it("skips naming for a harness this deployment did not install", async () => {
     vi.doMock("../shared/installed-harnesses.js", () => ({

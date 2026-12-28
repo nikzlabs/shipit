@@ -253,9 +253,7 @@ describe("ensureSessionAccountCredentials (docs/260-turn-level-account-routing r
       expect(agentCredentialDirs("claude")).not.toContain(".claude.json");
       provisionProviderAccountCredentials(root, SESSION, "claude", "acct_a");
       const claudeJson = path.join(sessionDir(), ".claude.json");
-      if (fs.existsSync(claudeJson)) {
-        expect(fs.statSync(claudeJson).isDirectory()).toBe(false);
-      }
+      expect(fs.statSync(claudeJson).isFile()).toBe(true);
     });
   });
 });

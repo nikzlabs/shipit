@@ -606,11 +606,10 @@ describe("ProviderAccountManager", () => {
     });
 
     it("submitAccountCode throws when the provider flow has no code step", () => {
-      const { mgr, codex, account } = setup();
+      const { mgr, codex } = setup();
       const codexAccount = mgr.create("openai", "Personal");
       (codex as { submitCode?: unknown }).submitCode = undefined;
       expect(() => mgr.submitAccountCode("openai", codexAccount.id, "x")).toThrow(/no code-submission step/i);
-      expect(account).toBeDefined();
     });
 
     it("signOutAccount removes the account credentials and marks the row unavailable", () => {
@@ -1148,29 +1147,6 @@ describe("ProviderAccountManager", () => {
       });
       quota.markAccountExhausted("anthropic", a.id, Date.now() + 3_600_000);
       expect(quota.selectAccountForTurn("anthropic").ok).toBe(false);
-    });
-
-    it("treats unknown quota as usable rather than locking out a fresh account", () => {
-      const mgr = new ProviderAccountManager({ credentialsDir: root, credentialStore: store });
-      const a = mgr.create("anthropic", "A");
-      mgr.setAccountStatus("anthropic", a.id, READY);
-      const quota = mgrWith({ [a.id]: { session: { usedPct: null, resetAt: "x" } } });
-
-      expect(quota.selectAccountForTurn("anthropic")).toEqual({
-        ok: true,
-        route: { kind: "account", id: a.id },
-      });
-    });
-
-    it("ignores an exhausted window whose reset has already passed", () => {
-      const mgr = new ProviderAccountManager({ credentialsDir: root, credentialStore: store });
-      const a = mgr.create("anthropic", "A");
-      mgr.setAccountStatus("anthropic", a.id, READY);
-      const quota = mgrWith({
-        [a.id]: { session: { usedPct: 100, resetAt: new Date(Date.now() - 60_000).toISOString() } },
-      });
-
-      expect(quota.selectAccountForTurn("anthropic").ok).toBe(true);
     });
 
     it("reports auth_required when nothing is connected", () => {

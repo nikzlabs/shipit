@@ -21,6 +21,7 @@ import {
   StubAuthManager,
   StubGitHubAuthManager,
   FakeClaudeProcess,
+  waitFor,
   waitForClaude,
   createTestCredentialStore,
   createTestDatabaseManager,
@@ -178,7 +179,10 @@ describe("Integration: Session isolation — switching & resume", () => {
     // Persist the resume ID through a successful result event.
     lastClaude.emit("event", { type: "result", subtype: "success", session_id: "my-agent-session" });
     lastClaude.emit("done", 0);
-    await new Promise((r) => setTimeout(r, 100));
+    await waitFor(() => {
+      const runner = app.runnerRegistry.get(appSessionId)!;
+      return !runner.running && !runner.agentBusy;
+    }, "first turn finished");
 
     const prevClaude2 = lastClaude;
     client.send({ type: "send_message", text: "Second turn", sessionId: appSessionId });
@@ -218,6 +222,10 @@ describe("Integration: Session isolation — switching & resume", () => {
 
     expect(sessionA.workspaceDir).not.toBe(sessionB.workspaceDir);
 
+    client.close();
+    const clientB = await TestClient.connect(port, sessionB.id);
+    await clientB.receive();
+
     claudeA.emit("event", {
       type: "result",
       subtype: "success",
@@ -225,13 +233,8 @@ describe("Integration: Session isolation — switching & resume", () => {
     });
     claudeA.emit("done", 0);
 
-    // Allow the asynchronous commit to finish.
-    await new Promise((r) => setTimeout(r, 500));
-
     const gitA = new GitManager(sessionA.workspaceDir);
-    const logA = await gitA.log();
-    expect(logA.length).toBeGreaterThanOrEqual(2);
-    expect(logA.some((c) => c.message === "Agent turn")).toBe(true);
+    await waitFor(async () => (await gitA.log()).some((c) => c.message === "Agent turn"), "the turn commit in session A");
 
     const gitB = new GitManager(sessionB.workspaceDir);
     const logB = await gitB.log();
@@ -240,6 +243,6 @@ describe("Integration: Session isolation — switching & resume", () => {
 
     expect(logBMessages.some((m) => m.includes("Apply template"))).toBe(true);
 
-    client.close();
+    clientB.close();
   });
 });

@@ -193,11 +193,9 @@ describe("Integration: live-steering resilience (docs/140 Phase 5)", () => {
     const interrupted = await client.receiveType("agent_interrupted", 5000);
     expect(interrupted).toBeTruthy();
     expect(claude.killed).toBe(true);
-    await new Promise((r) => setTimeout(r, 250));
 
     const runner = (app as AnyMsg).runnerRegistry.get(client.sessionId);
-    expect(runner.running).toBe(false);
-    expect(runner.getAgent()).toBeNull();
+    await waitFor(() => !runner.running && runner.getAgent() === null && !runner.agentBusy, "the stopped turn ended");
 
     client.send({ type: "send_message", text: "Continue after interrupt" });
     const next = await waitForClaude(() => lastClaude, claude);

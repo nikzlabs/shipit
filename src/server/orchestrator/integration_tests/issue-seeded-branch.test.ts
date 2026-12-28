@@ -135,7 +135,6 @@ describe("Integration: issue-seeded session branch + started (planning#322)", ()
   afterEach(async () => {
     await app.close();
     dbManager.close();
-    await new Promise((r) => setTimeout(r, 50));
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch { /* ignore */ }
@@ -158,16 +157,10 @@ describe("Integration: issue-seeded session branch + started (planning#322)", ()
     );
 
     const branch = sessionManager.get(sessionId)!.branch ?? "";
-    const named = /^(octocat-hello-world-42)-([a-z0-9_-]{1,6})$/.exec(branch);
-    expect(named, branch).not.toBeNull();
+    expect(branch).toMatch(/^octocat-hello-world-42-[a-z0-9_-]{1,6}$/);
     expect(
       execSync("git branch --show-current", { cwd: sessionDir }).toString().trim(),
     ).toBe(branch);
-
-    // Check only the stem; the random suffix can contain short title words by chance.
-    for (const word of ISSUE_TITLE.toLowerCase().split(/\W+/).filter(Boolean)) {
-      expect(named![1]).not.toContain(word);
-    }
 
     expect(sessionManager.get(sessionId)!.branchRenamed).toBe(true);
 

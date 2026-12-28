@@ -14,6 +14,7 @@ import {
   TestClient,
   StubAuthManager,
   FakeClaudeProcess,
+  waitFor,
   waitForClaude,
   createTestCredentialStore,
   createTestDatabaseManager,
@@ -130,7 +131,7 @@ describe("Integration: a finished background subagent's card", () => {
     const { client, sessionId } = await startTurn("Look into the number seven", "bg-subagent-1");
 
     launchBackgroundSubagent();
-    await settle();
+    await waitFor(async () => (await storedResult(sessionId)) !== undefined, "launch stored");
     expect(isBackgroundLaunchAck(parseSubagentReport((await storedResult(sessionId))!.content).text)).toBe(true);
 
     lastClaude.emit("event", {
@@ -141,7 +142,6 @@ describe("Integration: a finished background subagent's card", () => {
       summary: REPORT,
       usage: { totalTokens: 10408, toolUses: 0, durationMs: 2757 },
     });
-    await settle();
 
     const update = await client.receiveType("subagent_report_update");
     expect(update).toMatchObject({ sessionId, toolUseId: TOOL_ID });
@@ -184,9 +184,10 @@ describe("Integration: a finished background subagent's card", () => {
       status: "completed",
       summary: REPORT,
     });
-    await settle();
-
-    expect(parseSubagentReport((await storedResult(sessionId))!.content).text).toBe(REPORT);
+    await waitFor(
+      async () => parseSubagentReport((await storedResult(sessionId))!.content).text === REPORT,
+      "report stored",
+    );
     client.close();
   });
 
@@ -199,7 +200,7 @@ describe("Integration: a finished background subagent's card", () => {
       message: { content: [{ type: "tool_use", id: TOOL_ID, name: "Agent", input: { description: "Count the files", subagent_type: "general", background: true } }] },
     });
     lastClaude.emit("event", { type: "user", message: { content: [{ type: "tool_result", tool_use_id: TOOL_ID, content: note }] } });
-    await settle();
+    await waitFor(async () => (await storedResult(sessionId)) !== undefined, "launch stored");
 
     expect(deriveSubagentRuns(await loadMessages(sessionId), { turnRunning: true })[0]).toMatchObject({ status: "running", backgrounded: true });
 
@@ -230,7 +231,7 @@ describe("Integration: a finished background subagent's card", () => {
     launch(TOOL_ID, "Count the files");
     lastClaude.emit("event", { type: "agent_self_wake", taskId: "ses_child1", toolUseId: TOOL_ID, status: "completed", summary: REPORT });
     launch(RESUME_ID, "Count them again");
-    await settle();
+    await waitFor(async () => (await storedResult(sessionId, RESUME_ID)) !== undefined, "second launch stored");
 
     const runs = deriveSubagentRuns(await loadMessages(sessionId), { turnRunning: true });
     expect(runs.map((r) => r.status)).toEqual(["done", "running"]);
@@ -261,10 +262,9 @@ describe("Integration: a finished background subagent's card", () => {
       status: "failed",
       summary: "Agent stalled: no progress for 300s",
     });
-    await settle();
+    await waitFor(async () => (await storedResult(sessionId))?.isError === true, "failure stored");
 
     const stored = await storedResult(sessionId);
-    expect(stored!.isError).toBe(true);
     expect(stored!.content).toContain("Agent stalled");
     client.close();
   });

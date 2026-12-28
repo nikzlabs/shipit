@@ -344,8 +344,6 @@ describe("no credential is recorded in a git config (docs/262 req 19)", () => {
 
     expect(requests).toBeGreaterThan(0);
     expect(authorization).toBeUndefined();
-    expect(Buffer.from((authorization ?? "").replace("Basic ", ""), "base64").toString("utf8"))
-      .not.toContain("pw");
   }, 20_000);
 });
 

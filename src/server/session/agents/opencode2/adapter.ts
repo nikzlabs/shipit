@@ -30,6 +30,7 @@ import { PLAYWRIGHT_MCP_ARGS, PLAYWRIGHT_MCP_COMMAND } from "../playwright-mcp.j
 import {
   OPENCODE2_CLAUDE_PROVIDER_ID,
   claudeVariant,
+  disableOpenCodeSnapshots,
   isOpenCodeAccountRouting,
   isOpenCodeClaudeRouting,
   opencode2ModelArg,
@@ -348,6 +349,7 @@ export class Opencode2Adapter
       return null;
     }
     env.OPENCODE_CONFIG = files.configPath;
+    disableOpenCodeSnapshots(env);
     hideHarnessCredentialsFromShell(env, "opencode2", params.serviceRouting);
     if (account && (!params.compact || (params.sessionId && params.model))) {
       this.subscriptionLimits = new OpenCodeSubscriptionLimits({

@@ -219,9 +219,9 @@ function settingsSource(): string {
 function expectBoundaryHolds(
   entry: Record<string, unknown>,
   expected: {
-    targets: string[];
+    /** Target to source; a volume subpath follows its volume after a colon. */
+    mounts: Record<string, string>;
     env: Record<string, string>;
-    sources: string[];
     contained?: boolean;
   },
 ): void {
@@ -247,10 +247,9 @@ function expectBoundaryHolds(
     expected.contained ? ["NET_RAW", "SETUID", "SETGID"] : ["NET_RAW"],
   );
 
-  expect(mounts(entry).map((m) => m.target).sort()).toEqual([...expected.targets].sort());
-  for (const mount of mounts(entry)) {
-    expect(expected.sources).toContain(mount.source);
-  }
+  const actual = mounts(entry).map((m) =>
+    [m.target, m.volume?.subpath ? `${m.source}:${m.volume.subpath}` : m.source]);
+  expect(actual.sort()).toEqual(Object.entries(expected.mounts).sort());
 
   expect(entry.environment).toEqual(expected.env);
 }
@@ -266,8 +265,12 @@ describe("plugin services — the fetch-authority boundary (req 19)", () => {
 
     const generationVolume = [...volumes].find((v) => v !== "shipit-ws")!;
     expectBoundaryHolds(probe, {
-      targets: ["/app", "/plugin", "/plugin-state", "/project"],
-      sources: [generationVolume, workspaceDir, pluginStateSource(), settingsSource()],
+      mounts: {
+        "/app": `${generationVolume}:probe`,
+        "/plugin": generationVolume,
+        "/plugin-state": pluginStateSource(),
+        "/project": workspaceDir,
+      },
       env: {
         PROBE_PORT: "4820",
         SHIPIT_PROJECT_DIR: "/project",
@@ -296,8 +299,12 @@ describe("plugin services — the fetch-authority boundary (req 19)", () => {
     const probe = await emitProbeService();
 
     expectBoundaryHolds(probe, {
-      targets: ["/app", "/plugin", "/plugin-state", "/project"],
-      sources: [workspaceDir, fragmentSource(), pluginStateSource()],
+      mounts: {
+        "/app": fragmentSource(),
+        "/plugin": workspaceDir,
+        "/plugin-state": pluginStateSource(),
+        "/project": workspaceDir,
+      },
       env: {
         PROBE_PORT: "4820",
         SHIPIT_PROJECT_DIR: "/project",
@@ -317,8 +324,13 @@ describe("plugin services — the fetch-authority boundary (req 19)", () => {
     const probe = await emitProbeService();
 
     expectBoundaryHolds(probe, {
-      targets: ["/app", "/plugin", "/plugin-settings.json", "/plugin-state", "/project"],
-      sources: [workspaceDir, fragmentSource(), pluginStateSource(), settingsSource()],
+      mounts: {
+        "/app": fragmentSource(),
+        "/plugin": workspaceDir,
+        "/plugin-settings.json": settingsSource(),
+        "/plugin-state": pluginStateSource(),
+        "/project": workspaceDir,
+      },
       env: {
         PROBE_PORT: "4820",
         SHIPIT_PROJECT_DIR: "/project",
@@ -338,8 +350,12 @@ describe("plugin services — the fetch-authority boundary (req 19)", () => {
 
     expectBoundaryHolds(probe, {
       contained: true,
-      targets: ["/app", "/plugin", "/plugin-state", "/project"],
-      sources: [workspaceDir, fragmentSource(), pluginStateSource()],
+      mounts: {
+        "/app": fragmentSource(),
+        "/plugin": workspaceDir,
+        "/plugin-state": pluginStateSource(),
+        "/project": workspaceDir,
+      },
       env: {
         PROBE_PORT: "4820",
         SHIPIT_PROJECT_DIR: "/project",
@@ -357,9 +373,16 @@ describe("plugin services — the fetch-authority boundary (req 19)", () => {
 
     const probe = await emitProbeService({ workspaceVolume: "shipit-ws" });
 
+    const sessionSubpath = path.posix.join("sessions", SESSION_ID);
+    const workspaceSource = `shipit-workspace:${sessionSubpath}/${SESSION_WORKSPACE_SUBDIR}`;
     expectBoundaryHolds(probe, {
-      targets: ["/app", "/plugin", "/plugin-state", "/project"],
-      sources: ["shipit-workspace", "shipit-session-workspace"],
+      mounts: {
+        // The fragment's directory is below the workspace, where the agent can plant a symlink.
+        "/app": "shipit-session-workspace:tools/probe",
+        "/plugin": workspaceSource,
+        "/plugin-state": `shipit-workspace:${sessionSubpath}/plugin-data/probe/state`,
+        "/project": workspaceSource,
+      },
       env: {
         PROBE_PORT: "4820",
         SHIPIT_PROJECT_DIR: "/project",
@@ -367,19 +390,6 @@ describe("plugin services — the fetch-authority boundary (req 19)", () => {
       },
     });
     expect(mounts(probe).map((m) => m.type)).not.toContain("bind");
-    for (const mount of mounts(probe)) {
-      expect(mount.volume?.subpath).toBeTruthy();
-    }
-    const sessionSubpath = path.posix.join("sessions", SESSION_ID);
-    expect(mounts(probe).find((m) => m.target === "/project")?.volume?.subpath)
-      .toBe(`${sessionSubpath}/${SESSION_WORKSPACE_SUBDIR}`);
-    expect(mounts(probe).find((m) => m.target === "/plugin-state")?.volume?.subpath)
-      .toBe(`${sessionSubpath}/plugin-data/probe/state`);
-    // The fragment's directory is below the workspace, where the agent can plant a symlink.
-    expect(mounts(probe).find((m) => m.target === "/app")).toMatchObject({
-      source: "shipit-session-workspace",
-      volume: { subpath: "tools/probe" },
-    });
     const override = parseYaml(overrideText) as {
       volumes: Record<string, { driver_opts?: Record<string, string> }>;
     };
@@ -395,8 +405,12 @@ describe("plugin services — the fetch-authority boundary (req 19)", () => {
     });
 
     expectBoundaryHolds(probe, {
-      targets: ["/app", "/plugin", "/plugin-state", "/project"],
-      sources: [workspaceDir, fragmentSource(), pluginStateSource()],
+      mounts: {
+        "/app": fragmentSource(),
+        "/plugin": workspaceDir,
+        "/plugin-state": pluginStateSource(),
+        "/project": workspaceDir,
+      },
       env: {
         PROBE_PORT: "4820",
         SHIPIT_PROJECT_DIR: "/project",

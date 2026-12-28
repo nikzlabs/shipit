@@ -64,11 +64,8 @@ describe("assembleAgentPrompt", () => {
       ).toBe(`${DICTATION_CONTEXT}\n\nfix the bug`);
     });
 
-    it("names the artifacts the agent should expect, not just 'this was dictated'", () => {
-      expect(DICTATION_CONTEXT).toMatch(/^<dictated_input>/);
-      expect(DICTATION_CONTEXT).toMatch(/<\/dictated_input>$/);
-      expect(DICTATION_CONTEXT.toLowerCase()).toContain("transcri");
-      expect(DICTATION_CONTEXT.toLowerCase()).toContain("punctuation");
+    it("is one closed <dictated_input> block", () => {
+      expect(DICTATION_CONTEXT).toMatch(/^<dictated_input>[\s\S]*<\/dictated_input>$/);
     });
   });
 

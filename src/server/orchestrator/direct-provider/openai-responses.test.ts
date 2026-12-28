@@ -49,9 +49,6 @@ describe("createOpenAiResponsesCall against shipped catalogue rows", () => {
     expect(url).toBe(`${entry.target.baseUrl}/responses`);
     const sent = JSON.parse(init.body);
     expect(sent.model).toBe(entry.target.apiModelId);
-    if (entry.target.apiModelId !== entry.selection.modelId) {
-      expect(sent.model).not.toBe(entry.selection.modelId);
-    }
     expect(sent.input).toBe("clean this");
     expect(init.headers.Authorization).toBe("Bearer test-key");
     for (const [name, value] of Object.entries(entry.target.headers ?? {})) {

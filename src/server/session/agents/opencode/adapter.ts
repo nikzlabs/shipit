@@ -26,7 +26,7 @@ import {
 } from "../../../shared/spawn-routing.js";
 import { resolveMcpServer } from "../../mcp-resolve.js";
 import { PLAYWRIGHT_MCP_ARGS, PLAYWRIGHT_MCP_COMMAND } from "../playwright-mcp.js";
-import { opencodeModelArg, opencodeProviderConfig, isOpenCodeAccountRouting, opencodeAccountConfig, prepareOpenCodeAccountEnv } from "../../../shared/opencode-spawn-shaping.js";
+import { disableOpenCodeSnapshots, opencodeModelArg, opencodeProviderConfig, isOpenCodeAccountRouting, opencodeAccountConfig, prepareOpenCodeAccountEnv } from "../../../shared/opencode-spawn-shaping.js";
 import { parseOpencodeLine, OpencodeTurnAccumulator, type OpencodeEvent, type OpencodeToolPart } from "../../../shared/opencode-stream.js";
 import { normalizeOpencodeToolCall, normalizeOpencodeToolResult } from "./opencode-tool-normalizer.js";
 import { compactOpencodeSession, waitForServer } from "./compaction.js";
@@ -235,6 +235,7 @@ export class OpencodeAdapter
       return;
     }
     spawnEnv.OPENCODE_CONFIG = files.configPath;
+    disableOpenCodeSnapshots(spawnEnv);
     hideHarnessCredentialsFromShell(spawnEnv, "opencode", params.serviceRouting);
 
     if (params.compact) {

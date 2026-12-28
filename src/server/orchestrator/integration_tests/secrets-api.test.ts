@@ -138,7 +138,6 @@ describe("Integration: Secrets API routes", () => {
       url: `/api/secrets?repoUrl=${encodeURIComponent(repoUrl)}`,
     });
     expect(res.json().keys.sort()).toEqual(["KEEP_ME", "NEW_ONE"]);
-    expect(res.json().keys).not.toContain("ALSO");
   });
 
   it.each([
@@ -225,10 +224,6 @@ describe("Integration: Secrets API routes", () => {
       payload: { repoUrl, keep: ["TOKEN"], set: { TOKEN: "new" } },
     });
 
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/secrets?repoUrl=${encodeURIComponent(repoUrl)}`,
-    });
-    expect(res.json().keys).toEqual(["TOKEN"]);
+    expect(new SecretStore(dbManager).loadSecrets(repoUrl)).toEqual({ TOKEN: "new" });
   });
 });

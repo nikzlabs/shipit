@@ -17,6 +17,7 @@ import {
   TestClient,
   StubAuthManager,
   FakeClaudeProcess,
+  waitFor,
   waitForClaude,
   createTestCredentialStore,
   createTestDatabaseManager,
@@ -73,7 +74,6 @@ describe("Integration: a compaction the agent asked for (docs/324-agent-requeste
   afterEach(async () => {
     await app.close();
     dbManager.close();
-    await new Promise((r) => setTimeout(r, 50));
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch { /* cleanup is best-effort */ }
@@ -133,8 +133,7 @@ describe("Integration: a compaction the agent asked for (docs/324-agent-requeste
     const compaction = await waitForClaude(() => spawns.at(-1) ?? (null as never), featureA);
     expect(compaction.lastCompact).toBe(true);
     client.send({ type: "interrupt_agent" });
-    await new Promise((r) => setTimeout(r, 100));
-    expect(compaction.interrupted).toBe(true);
+    await waitFor(() => compaction.interrupted, "compaction interrupted");
     await new Promise((r) => setTimeout(r, 300));
 
     expect(spawns).toHaveLength(2);

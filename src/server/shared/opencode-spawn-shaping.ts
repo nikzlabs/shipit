@@ -211,6 +211,34 @@ export function opencodeAccountConfig(modelId: string, harness: OpenCodeHarnessI
   };
 }
 
+/**
+ * OpenCode's private git copy of the workspace, for its own undo and diffs, which ShipIt never reads;
+ * it filled hosts' disks.
+ * It goes in the inline config because a project's config loads after `OPENCODE_CONFIG` and before this.
+ * `snapshots` is OpenCode 2's name. Call after every other change to `OPENCODE_CONFIG_CONTENT`.
+ */
+export function disableOpenCodeSnapshots(env: Record<string, string>): void {
+  env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ ...inlineConfig(env.OPENCODE_CONFIG_CONTENT), snapshot: false, snapshots: false });
+}
+
+// OpenCode accepts comments and trailing commas; the string alternative keeps text that looks like either.
+function jsoncToJson(text: string): string {
+  const keepStrings = (_match: string, quoted?: string): string => quoted ?? "";
+  return text
+    .replace(/("(?:\\.|[^"\\])*")|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g, keepStrings)
+    .replace(/("(?:\\.|[^"\\])*")|,(?=\s*[}\]])/g, keepStrings);
+}
+
+function inlineConfig(content: string | undefined): Record<string, unknown> {
+  if (!content?.trim()) return {};
+  try {
+    const parsed: unknown = JSON.parse(jsoncToJson(content));
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+  } catch { /* reported below, without the content: it can hold a key */ }
+  console.warn("[opencode] ignoring an inherited OPENCODE_CONFIG_CONTENT that is not a JSON object");
+  return {};
+}
+
 export function prepareOpenCodeAccountEnv(env: Record<string, string>): void {
   scrubHarnessEnvCredentials(env, "opencode");
   for (const name of [...Object.keys(env).filter(name => name.startsWith("SHIPIT_CREDENTIAL_")), "OPENCODE_AUTH_CONTENT", "OPENCODE_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_API_BASE", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID"]) {

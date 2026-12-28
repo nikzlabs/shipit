@@ -318,8 +318,7 @@ describe("cancellation and queue hygiene", () => {
 
   it("releases its queue entry so session churn cannot grow the map", async () => {
     await activateGeneration(repo({ branch: "main" }), deps());
-    await new Promise((r) => setTimeout(r, 10));
-    expect(activationQueueSize()).toBe(0);
+    await vi.waitFor(() => expect(activationQueueSize()).toBe(0));
   });
 });
 
@@ -544,16 +543,19 @@ describe("install runs before publish (req 13, req 15)", () => {
   });
 
   it("hands the install a way to notice its session went away", async () => {
-    let saw: boolean | undefined;
+    let gone = false;
+    const seen: boolean[] = [];
     await activateGeneration(repo({ branch: "main" }), {
       ...deps(["probe"]),
-      isCancelled: () => false,
+      isCancelled: () => gone,
       runInstall: async (job) => {
-        saw = typeof job.isCancelled === "function";
+        seen.push(job.isCancelled!());
+        gone = true;
+        seen.push(job.isCancelled!());
         return { ok: true };
       },
     });
-    expect(saw).toBe(true);
+    expect(seen).toEqual([false, true]);
   });
 
   it("says so when a selected export declares an install nothing can run", async () => {
@@ -592,7 +594,7 @@ describe("install runs before publish (req 13, req 15)", () => {
   it("stays quiet when nothing selected declares an install", async () => {
     const outcome = await activateGeneration(repo({ branch: "main" }), deps(["probe"]));
     expect(outcome.status).toBe("activated");
-    expect((outcome as { warning?: string }).warning).toBeUndefined();
+    expect(readActiveGeneration(stateDir, "tools", TOOLS_SOURCE)?.manifestWarnings).toEqual([]);
   });
 
   it("offers nothing to install when the consumer selected nothing", async () => {

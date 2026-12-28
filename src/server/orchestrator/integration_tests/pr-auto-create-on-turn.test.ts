@@ -9,6 +9,7 @@ import {
   StubAuthManager,
   StubGitHubAuthManager,
   FakeClaudeProcess,
+  waitFor,
   waitForClaude,
   createTestCredentialStore,
   createTestDatabaseManager,
@@ -144,6 +145,11 @@ async function runTurn(sessionId: string, text: string, reply?: string): Promise
   claude.finish("agent-session-1");
 }
 
+const waitForPostTurnWork = (sessionId: string) => waitFor(() => {
+  const runner = app.runnerRegistry.get(sessionId)!;
+  return !runner.running && !runner.agentBusy;
+}, "the turn and its PR flow ended");
+
 describe("auto-create PR after meaningful turn", () => {
   it(
     "auto-creates a PR on a non-new (resumed) session when files change",
@@ -170,7 +176,6 @@ describe("auto-create PR after meaningful turn", () => {
         phases.push(resolvedOpen.phase);
       }
       expect(phases).toContain("creating");
-      expect(phases).toContain("open");
       expect(resolvedOpen.pr?.number).toBe(1);
     },
   );
@@ -258,6 +263,7 @@ describe("auto-create PR after meaningful turn", () => {
       const { sessionId } = await setupPrimedSession();
 
       await runTurn(sessionId, "tell me a joke", "haha");
+      await waitForPostTurnWork(sessionId);
 
       const messages = await client.drain({ quietMs: 250 });
       const phases = messages
@@ -290,6 +296,7 @@ describe("auto-create PR after meaningful turn", () => {
 
       fs.writeFileSync(path.join(sessionDir, "feature.ts"), "x");
       await runTurn(sessionId, "make a feature");
+      await waitForPostTurnWork(sessionId);
 
       const messages = await client.drain({ quietMs: 250 });
       const phases = messages

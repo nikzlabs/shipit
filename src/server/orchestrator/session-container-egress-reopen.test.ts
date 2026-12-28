@@ -12,10 +12,6 @@ vi.mock("./local-block.js", async (importActual) => {
   const actual = (await importActual()) as Record<string, unknown>;
   return { ...actual, hostAddresses: readHostAddresses };
 });
-vi.mock("./egress-firewall.js", async (importActual) => {
-  const actual = (await importActual()) as Record<string, unknown>;
-  return { ...actual, extractNetworkSubnets: () => ["172.19.0.0/16"] };
-});
 
 import { SessionContainerManager } from "./session-container.js";
 import { _setLocalBlockForTest } from "./local-block.js";
@@ -48,7 +44,7 @@ function createMockDocker(agentNetworks: string[] = []) {
     })),
     getNetwork: vi.fn(() => ({
       connect,
-      inspect: vi.fn(async () => ({ Name: COMPOSE_NETWORK, IPAM: { Config: [] } })),
+      inspect: vi.fn(async () => ({ Name: COMPOSE_NETWORK, IPAM: { Config: [{ Subnet: "172.19.0.0/16" }] } })),
     })),
     _connect: connect,
   };

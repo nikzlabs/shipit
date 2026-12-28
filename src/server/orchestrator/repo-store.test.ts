@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -72,11 +72,15 @@ describe("RepoStore", () => {
   });
 
   it("touch updates lastUsedAt", () => {
-    const repo = store.add("https://github.com/owner/repo.git");
-    const _originalDate = repo.lastUsedAt;
-    store.touch("https://github.com/owner/repo.git");
-    const updated = store.get("https://github.com/owner/repo.git");
-    expect(updated?.lastUsedAt).toBeTruthy();
+    vi.useFakeTimers();
+    try {
+      store.add("https://github.com/owner/repo.git");
+      vi.advanceTimersByTime(60_000);
+      store.touch("https://github.com/owner/repo.git");
+      expect(store.get("https://github.com/owner/repo.git")?.lastUsedAt).toBe(new Date().toISOString());
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("remove deletes a repo", () => {

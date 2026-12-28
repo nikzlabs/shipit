@@ -51,6 +51,7 @@ describe("session-credentials", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     fs.rmSync(root, { recursive: true, force: true });
   });
 
@@ -68,14 +69,16 @@ describe("session-credentials", () => {
     });
 
     it("scaffold + provision chown the subtree to the worker UID when set", () => {
-      const myUid = process.getuid?.();
-      if (myUid === undefined) return;
-      process.env.SHIPIT_SESSION_WORKER_UID = String(myUid);
-      ensureSessionCredentialsScaffold(root, sid);
-      provisionAgentCredentials(root, sid, "claude");
+      process.env.SHIPIT_SESSION_WORKER_UID = "1234";
+      const lchown = vi.spyOn(fs, "lchownSync").mockImplementation(() => {});
       const dir = perSessionCredentialsDir(root, sid);
-      expect(fs.lstatSync(path.join(dir, ".gitconfig")).uid).toBe(myUid);
-      expect(fs.lstatSync(path.join(dir, ".claude.json")).uid).toBe(myUid);
+
+      ensureSessionCredentialsScaffold(root, sid);
+      expect(lchown).toHaveBeenCalledWith(dir, 1234, 1234);
+      expect(lchown).toHaveBeenCalledWith(path.join(dir, ".gitconfig"), 1234, 1234);
+      lchown.mockClear();
+      provisionAgentCredentials(root, sid, "claude");
+      expect(lchown).toHaveBeenCalledWith(path.join(dir, ".claude.json"), 1234, 1234);
     });
 
     it("chownSessionCredentialsTree is a no-op (no throw) when unset", () => {
@@ -85,9 +88,8 @@ describe("session-credentials", () => {
     });
 
     it("provisionRepoMemory chowns the seeded memory dir to the worker UID", () => {
-      const myUid = process.getuid?.();
-      if (myUid === undefined) return;
-      process.env.SHIPIT_SESSION_WORKER_UID = String(myUid);
+      process.env.SHIPIT_SESSION_WORKER_UID = "1234";
+      const lchown = vi.spyOn(fs, "lchownSync").mockImplementation(() => {});
       const repoHash = "deadbeef";
       const shared = repoMemoryDir(root, repoHash);
       fs.mkdirSync(shared, { recursive: true });
@@ -97,8 +99,8 @@ describe("session-credentials", () => {
         perSessionCredentialsDir(root, sid),
         ".claude", "projects", "-workspace", "memory",
       );
-      expect(fs.lstatSync(sessionMemory).uid).toBe(myUid);
-      expect(fs.lstatSync(path.join(sessionMemory, "MEMORY.md")).uid).toBe(myUid);
+      expect(lchown).toHaveBeenCalledWith(sessionMemory, 1234, 1234);
+      expect(lchown).toHaveBeenCalledWith(path.join(sessionMemory, "MEMORY.md"), 1234, 1234);
     });
   });
 
@@ -904,7 +906,7 @@ describe("session-credentials", () => {
     expect(fs.existsSync(path.join(sessionDir, "provider-accounts"))).toBe(false);
   });
 
-  it("repushAgentToken repairs a leaked symlink in the session dir", () => {
+  it("repushProviderAccountToken repairs a leaked symlink in the session dir", () => {
     const account = path.join(root, "provider-accounts", "claude", "claude-default");
     writeClaudeToken(account, "FRESH", 9_000);
     const sessionDir = perSessionCredentialsDir(root, sid);
@@ -1458,7 +1460,7 @@ describe("session-credentials", () => {
       expect(fs.existsSync(path.join(sessionDir, "provider-accounts"))).toBe(true);
     });
 
-    it("an unknown credential subtree is never deleted (fail-safe default)", () => {
+    it("drops an orphan that holds no conversation state", () => {
       const account = path.join(root, "provider-accounts", "codex", "codex-default");
       fs.mkdirSync(path.join(account, ".codex"), { recursive: true });
       fs.writeFileSync(path.join(account, ".codex", "auth.json"), codexAuth("FRESH", 9_000_000_000));

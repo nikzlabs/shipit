@@ -1,6 +1,7 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
 import http from "node:http";
+import vm from "node:vm";
 import type { AddressInfo } from "node:net";
 import {
   registerPreviewProxy,
@@ -433,10 +434,28 @@ describe("buildConnectingPage", () => {
     expect(page).toContain("\\u003c/script>");
   });
 
-  it("polls and only then reloads, so it does not flicker through a slow boot", () => {
+  it("polls and only then reloads, so it does not flicker through a slow boot", async () => {
     const page = buildConnectingPage(3000, "ECONNREFUSED");
-    expect(page).toContain("fetch(location.href");
-    expect(page).toContain("res.status !== 503");
-    expect(page).toContain("location.reload()");
+    // Any other status is the app, its own error page included.
+    const statuses = [503, 404];
+    const polls: (() => void)[] = [];
+    const reload = vi.fn();
+    const href = "http://preview.example/app/page?tab=2";
+    const fetched: string[] = [];
+    vm.runInNewContext(page.slice(page.indexOf("<script>") + "<script>".length, page.indexOf("</script>")), {
+      document: { getElementById: () => ({ hidden: true }) },
+      fetch: async (url: string) => { fetched.push(url); return { status: statuses.shift() }; },
+      location: { href, reload },
+      setTimeout: (poll: () => void) => { polls.push(poll); },
+    });
+
+    polls.shift()!();
+    await vi.waitFor(() => expect(polls).toHaveLength(1));
+    expect(reload).not.toHaveBeenCalled();
+
+    polls.shift()!();
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    expect(fetched).toEqual([href, href]);
+    expect(polls).toEqual([]);
   });
 });

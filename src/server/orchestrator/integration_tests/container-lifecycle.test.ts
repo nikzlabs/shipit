@@ -10,6 +10,7 @@ import {
   TestClient,
   StubAuthManager,
   FakeClaudeProcess,
+  waitFor,
   createTestCredentialStore,
   createTestDatabaseManager,
 } from "./test-helpers.js";
@@ -80,7 +81,6 @@ beforeEach(async () => {
 afterEach(async () => {
   await app.close();
   dbManager.close();
-  await new Promise((r) => setTimeout(r, 50));
   try {
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   } catch {
@@ -88,12 +88,15 @@ afterEach(async () => {
   }
 });
 
+const waitForRunning = (sessionId: string) =>
+  waitFor(() => containerManager.get(sessionId)?.status === "running", "container running");
+
 describe("container lifecycle integration", () => {
   it("creates a Docker container when a session is activated", async () => {
     const { id: sessionId } = await createSession(sessionManager, sessionsDir, "Container Test");
 
     const client = await TestClient.connect(port, sessionId);
-    await new Promise((r) => setTimeout(r, 500));
+    await waitForRunning(sessionId);
 
     const sc = containerManager.get(sessionId);
     expect(sc).toBeDefined();
@@ -114,7 +117,7 @@ describe("container lifecycle integration", () => {
     const { id: sessionId } = await createSession(sessionManager, sessionsDir, "Shutdown Test");
 
     const client = await TestClient.connect(port, sessionId);
-    await new Promise((r) => setTimeout(r, 500));
+    await waitForRunning(sessionId);
 
     expect(containerManager.size).toBeGreaterThanOrEqual(1);
     const before = [...fakeDocker._containers.keys()];
@@ -155,10 +158,10 @@ describe("container lifecycle integration", () => {
     const { id: session2 } = await createSession(sessionManager, sessionsDir, "Session 2");
 
     const client1 = await TestClient.connect(port, session1);
-    await new Promise((r) => setTimeout(r, 500));
+    await waitForRunning(session1);
 
     const client2 = await TestClient.connect(port, session2);
-    await new Promise((r) => setTimeout(r, 500));
+    await waitForRunning(session2);
 
     const sc1 = containerManager.get(session1);
     const sc2 = containerManager.get(session2);
@@ -176,7 +179,7 @@ describe("container lifecycle integration", () => {
     const { id: sessionId } = await createSession(sessionManager, sessionsDir, "Crash Recovery");
 
     const client1 = await TestClient.connect(port, sessionId);
-    await new Promise((r) => setTimeout(r, 500));
+    await waitForRunning(sessionId);
 
     const sc1 = containerManager.get(sessionId);
     expect(sc1).toBeDefined();
@@ -199,7 +202,7 @@ describe("container lifecycle integration", () => {
     await new Promise((r) => setTimeout(r, 100));
 
     const client2 = await TestClient.connect(port, sessionId);
-    await new Promise((r) => setTimeout(r, 500));
+    await waitForRunning(sessionId);
 
     const sc2 = containerManager.get(sessionId);
     expect(sc2).toBeDefined();
@@ -215,7 +218,7 @@ describe("container reconnect on re-activation", () => {
     const { id: sessionId } = await createSession(sessionManager, sessionsDir, "Reconnect Test");
 
     const client1 = await TestClient.connect(port, sessionId);
-    await new Promise((r) => setTimeout(r, 500));
+    await waitForRunning(sessionId);
 
     const sc = containerManager.get(sessionId);
     expect(sc).toBeDefined();
@@ -223,13 +226,16 @@ describe("container reconnect on re-activation", () => {
     const originalContainerId = sc!.id;
     const originalWorkerUrl = sc!.workerUrl;
 
+    const viewers = () => app.runnerRegistry.get(sessionId)?.viewerCount;
     client1.close();
-    await new Promise((r) => setTimeout(r, 200));
+    await waitFor(() => viewers() === 0, "first viewer detached");
 
     expect(containerManager.get(sessionId)).toBeDefined();
     expect(containerManager.get(sessionId)!.status).toBe("running");
 
     const client2 = await TestClient.connect(port, sessionId);
+    await waitFor(() => viewers() === 1, "second viewer attached");
+    // The old container still runs, so only time can show that the reconnect does not replace it.
     await new Promise((r) => setTimeout(r, 500));
 
     const sc2 = containerManager.get(sessionId);
