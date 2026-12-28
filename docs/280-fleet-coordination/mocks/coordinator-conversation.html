@@ -3,480 +3,235 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Coordinator mode — desktop conversation (interactive mock)</title>
+<title>Coordinators, separate chats and decisions (interactive mock)</title>
 <style>
+.dark{color-scheme:dark;--bg1:#030712;--bg2:#111827;--bg3:#1f2937;--hover:rgba(255,255,255,.05);--active:rgba(255,255,255,.1);
+ --t1:#f3f4f6;--t2:#9ca3af;--t3:#8b93a1;--link:#60a5fa;--b1:#212c3b;--b2:#374151;--accent:#3b82f6;--accent-btn:#2563eb;--accent-subtle:rgba(59,130,246,.15);
+ --success:#22c55e;--attention:#f59e0b;--attention-text:#f59e0b;--attention-subtle:rgba(245,158,11,.15)}
+.light{color-scheme:light;--bg1:#fff;--bg2:#f9fafb;--bg3:#f3f4f6;--hover:rgba(0,0,0,.04);--active:rgba(0,0,0,.08);
+ --t1:#111827;--t2:#4b5563;--t3:#6b7280;--link:#2563eb;--b1:#dfe1e6;--b2:#d1d5db;--accent:#2563eb;--accent-btn:#2563eb;--accent-subtle:rgba(37,99,235,.1);
+ --success:#16a34a;--attention:#d97706;--attention-text:#b45309;--attention-subtle:rgba(217,119,6,.12)}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg1);color:var(--t1);overflow:hidden}
+button,textarea{font:inherit;color:inherit;background:none;border:0}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+svg{width:16px;height:16px;fill:currentColor;flex:none;display:block}
+.app{display:grid;grid-template-columns:260px minmax(0,1fr) minmax(320px,400px);height:100dvh}
+.tabs{display:none}
 
-  .dark {
-    --bg-primary:#030712; --bg-secondary:#111827; --bg-tertiary:#1f2937; --bg-elevated:#1f2937;
-    --bg-hover:rgba(255,255,255,.05); --bg-active:rgba(255,255,255,.1);
-    --text-primary:#f3f4f6; --text-secondary:#9ca3af; --text-tertiary:#6b7280; --text-inverse:#030712; --text-link:#60a5fa;
-    --border-primary:#212c3b; --border-secondary:#374151;
-    --accent:#3b82f6; --accent-text:#ffffff; --accent-subtle:rgba(59,130,246,.15);
-    --success:#22c55e; --success-subtle:rgba(34,197,94,.15);
-    --error:#ef4444; --error-subtle:rgba(239,68,68,.15);
-    --warning:#f59e0b; --warning-subtle:rgba(245,158,11,.15);
-    --info:#60a5fa; --info-subtle:rgba(96,165,250,.15);
-    --pr:#a78bfa; --attention:#f59e0b; --attention-text:#f59e0b;
-  }
-  .light {
-    --bg-primary:#ffffff; --bg-secondary:#f9fafb; --bg-tertiary:#f3f4f6; --bg-elevated:#ffffff;
-    --bg-hover:rgba(0,0,0,.04); --bg-active:rgba(0,0,0,.08);
-    --text-primary:#111827; --text-secondary:#4b5563; --text-tertiary:#9ca3af; --text-inverse:#ffffff; --text-link:#2563eb;
-    --border-primary:#dfe1e6; --border-secondary:#d1d5db;
-    --accent:#2563eb; --accent-text:#ffffff; --accent-subtle:rgba(37,99,235,.1);
-    --success:#16a34a; --success-subtle:rgba(22,163,74,.1);
-    --error:#dc2626; --error-subtle:rgba(220,38,38,.1);
-    --warning:#d97706; --warning-subtle:rgba(217,119,6,.1);
-    --info:#2563eb; --info-subtle:rgba(37,99,235,.1);
-    --pr:#7c3aed; --attention:#d97706; --attention-text:#b45309;
-  }
-  * { box-sizing:border-box; margin:0; padding:0; }
-  html,body { height:100%; }
-  body {
-    font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
-    background:var(--bg-primary); color:var(--text-primary);
-  }
-  .app { display:flex; height:100vh; min-height:640px; }
+.side{background:var(--bg2);border-right:1px solid var(--b1);display:flex;flex-direction:column;min-height:0}
+.side nav{flex:1;overflow-y:auto;padding:8px 4px}
+.coord{margin-bottom:10px}
+.crow{display:flex;align-items:center;margin:0 4px;border-radius:6px}
+.crow:hover,.row:hover{background:var(--hover)}
+.crow.on,.row.on{background:var(--active)}
+.fold{padding:7px 3px;color:var(--t3)}
+.fold svg{width:12px;height:12px;transition:transform .1s}
+.fold[aria-expanded=false] svg{transform:rotate(-90deg)}
+.cname{flex:1;min-width:0;display:flex;align-items:center;gap:7px;padding:5px 8px 5px 2px;font-size:13px;font-weight:600;text-align:left}
+.cname svg{color:var(--t2)}
+.trunc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row{display:block;width:calc(100% - 8px);margin:0 4px;padding:5px 8px;border-radius:6px;text-align:left;font-size:12px}
+.row .meta{display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--t3);margin-top:1px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--b2);flex:none}
+.dot.run{background:var(--success);animation:pulse 1.6s ease-in-out infinite}
+.dot.wait{background:var(--attention)}
+@keyframes pulse{50%{opacity:.4}}
+.needs{color:var(--attention-text)}
+.group{display:flex;align-items:center;gap:6px;padding:10px 12px 4px;font-size:11px;color:var(--t3);border-top:1px solid var(--b1);margin-top:8px}
+.group svg{width:14px;height:14px}
+.foot{display:flex;align-items:center;gap:4px;border-top:1px solid var(--b1);padding:6px 10px;font-size:11px;color:var(--t3)}
+.foot span{margin-right:auto}
+.foot button{display:flex;padding:5px;border-radius:6px}
+.foot button:hover{background:var(--hover);color:var(--t1)}
 
-  .qpanel { width:304px; flex:none; background:var(--bg-secondary); border-right:1px solid var(--border-primary);
-            overflow-y:auto; display:flex; flex-direction:column; }
-  .qback { font-size:11.5px; color:var(--text-tertiary); padding:10px 14px 0; cursor:pointer; }
-  .qback:hover { color:var(--text-secondary); }
-  .qtitle { padding:6px 14px 8px; position:relative; }
-  .qtitle b { font-size:13px; }
-  .qtitle small { display:block; color:var(--text-tertiary); font-size:11px; margin-top:2px; }
-  .qgroup { padding:8px 14px 4px; font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:var(--text-tertiary); }
-  .qitem { margin:0 10px 8px; border:1px solid var(--border-primary); border-left:3px solid var(--attention);
-           border-radius:8px; background:var(--bg-primary); padding:9px 11px; position:relative; cursor:pointer;
-           transition:opacity .35s ease; }
-  .qitem:hover { background:var(--bg-hover); }
-  .qitem.inchat { border-left-color:var(--accent); }
-  .qitem.fresh { border-left-color:var(--border-secondary); }
-  .qitem.resolved { opacity:0; pointer-events:none; }
-  .qmeta { display:flex; align-items:center; gap:6px; font-size:10.5px; color:var(--text-tertiary); margin-bottom:4px; flex-wrap:wrap; }
-  .qbadge { font-size:10px; padding:0 6px; border-radius:999px; background:var(--warning-subtle); color:var(--attention-text); }
-  .qbadge.fail { background:var(--error-subtle); color:var(--error); }
-  .qnow { color:var(--accent); font-weight:500; }
-  .qitem .t { display:block; font-size:12.5px; font-weight:600; margin-bottom:4px; }
-  .qbrief { font-size:12px; color:var(--text-secondary); }
-  .qbrief.briefing { color:var(--text-tertiary); animation:pulse 1.2s ease-in-out infinite; }
-  @keyframes pulse { 50% { opacity:.45; } }
-  @media (prefers-reduced-motion: reduce) { .qbrief.briefing { animation:none; } }
-  .qact { display:flex; gap:10px; margin-top:7px; font-size:11.5px; align-items:center; }
-  .qgo { color:var(--text-link); font-weight:500; }
-  .qopen { color:var(--text-tertiary); text-decoration:none; margin-left:auto; }
-  .qfoot { margin-top:auto; padding:10px 14px; font-size:11px; color:var(--text-tertiary);
-           border-top:1px solid var(--border-primary); position:relative; }
-  .qfoot .rest { color:var(--text-secondary); margin-bottom:5px; }
+.chat{display:flex;flex-direction:column;min-width:0;min-height:0}
+.head{height:44px;flex:none;display:flex;align-items:center;gap:8px;padding:0 16px;border-bottom:1px solid var(--b1);min-width:0}
+.head h1,.head h2{font-size:14px;font-weight:600}
+.head .sub{font-size:12px;color:var(--t3);flex-shrink:9999}
+.scroll{flex:1;overflow-y:auto;padding:20px 16px}
+.col{max-width:680px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.msg{overflow-wrap:anywhere;white-space:pre-line}
+.msg.user{align-self:flex-end;max-width:82%;background:var(--accent-subtle);border-radius:10px;padding:8px 12px}
+.msg.user small{display:block;color:var(--t2);font-size:11.5px;margin-bottom:2px}
+.msg.agent{max-width:94%}
+.msg p+p{margin-top:8px}
+.lnk{color:var(--link);text-align:left;font-weight:500}
+.lnk:hover{text-decoration:underline}
+.working{display:flex;align-items:center;gap:8px;color:var(--t2);font-size:12.5px}
+.comp{flex:none;padding:10px 16px 14px}
+.box{max-width:680px;margin:0 auto;display:flex;align-items:flex-end;gap:8px;background:var(--bg3);border:1px solid var(--b2);border-radius:10px;padding:8px}
+.box:focus-within,.ans textarea:focus{border-color:var(--accent);outline:none}
+.box textarea{flex:1;resize:none;height:24px;max-height:120px;outline:none;padding:1px 4px}
+.box textarea::placeholder,.ans textarea::placeholder{color:var(--t3);opacity:1}
+.box button{width:28px;height:28px;border-radius:7px;background:var(--accent-btn);color:#fff;display:grid;place-items:center}
+button:disabled{opacity:.45;cursor:default}
 
-  .main { flex:1; display:flex; flex-direction:column; min-width:0; }
-  .topbar { display:flex; align-items:center; gap:12px; padding:10px 16px;
-            border-bottom:1px solid var(--border-primary); background:var(--bg-primary); }
-  .topbar h1 { font-size:15px; font-weight:600; }
-  .presence { display:flex; align-items:center; gap:8px; margin-left:auto; }
-  .chip { display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:999px;
-          border:1px solid var(--border-primary); font-size:12px; color:var(--text-secondary); background:var(--bg-secondary); }
-  .chip .st { width:7px; height:7px; border-radius:50%; }
-  .chip.free .st { background:var(--success); }
-  .toggle { display:inline-flex; align-items:center; gap:7px; padding:4px 10px; border-radius:999px; font-size:12px;
-            border:1px solid var(--border-primary); color:var(--text-secondary); background:var(--bg-secondary); cursor:pointer; }
-  .toggle .sw { width:26px; height:15px; border-radius:999px; background:var(--border-secondary); position:relative; }
-  .toggle .sw::after { content:""; position:absolute; top:2px; left:2px; width:11px; height:11px; border-radius:50%;
-                       background:var(--bg-primary); }
-  .toggle.on { color:var(--success); }
-  .toggle.on .sw { background:var(--success); }
-  .toggle.on .sw::after { left:auto; right:2px; }
-  .avail { font-size:12px; color:var(--text-tertiary); }
+.dec{border-left:1px solid var(--b1);background:var(--bg2);display:flex;flex-direction:column;min-width:0;min-height:0}
+.count{min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--attention-subtle);color:var(--attention-text);font-size:12px;font-weight:600;display:inline-grid;place-items:center}
+.count:empty{display:none}
+.dlist{flex:1;overflow-y:auto;padding:4px 0 24px}
+.d{border-bottom:1px solid var(--b1)}
+.d.flash>.q{background:var(--accent-subtle)}
+.q{display:block;width:100%;text-align:left;padding:12px 16px}
+.q:hover{background:var(--hover)}
+.q b{display:block;font-weight:600;line-height:1.4}
+.q span{font-size:12px;color:var(--t3)}
+.body{padding:0 16px 16px}
+.ctx{color:var(--t2);font-size:13px;margin-bottom:12px}
+.opt{display:grid;grid-template-columns:16px 1fr;gap:10px;padding:8px 10px;margin:0 -10px;border-radius:8px;cursor:pointer}
+.opt:hover{background:var(--hover)}
+.opt:has(input:checked){background:var(--accent-subtle)}
+.opt input{margin-top:3px;width:15px;height:15px;accent-color:var(--accent)}
+.opt strong{font-weight:500;display:block}
+.opt small{font-size:12px;color:var(--t2);display:block}
+.ans{margin-top:10px}
+.ans textarea{display:block;width:100%;min-height:36px;height:36px;resize:vertical;background:var(--bg1);border:1px solid var(--b2);border-radius:8px;padding:7px 10px;font-size:13px}
+.act{display:flex;align-items:center;gap:12px;margin-top:10px}
+.send{background:var(--accent-btn);color:#fff;border-radius:7px;padding:6px 16px;font-size:13px;font-weight:500}
+.act .lnk{font-size:12.5px;font-weight:400}
+.sent{padding:12px 16px;font-size:13px;color:var(--t2);display:flex;gap:10px;flex-wrap:wrap}
+.empty{padding:40px 24px;text-align:center;color:var(--t2);font-size:13px}
 
-  .scroll { flex:1; overflow-y:auto; padding:20px 0 12px; }
-  .col { max-width:760px; margin:0 auto; padding:0 20px; display:flex; flex-direction:column; gap:14px; }
-  .daysep { text-align:center; font-size:11px; color:var(--text-tertiary); }
-
-  .row { position:relative; }
-  .user { margin-left:auto; max-width:78%; background:var(--accent-subtle);
-          border:1px solid var(--border-primary); border-radius:12px 12px 4px 12px; padding:9px 13px; }
-  .user .via { display:flex; gap:6px; align-items:center; font-size:11px; color:var(--text-tertiary); margin-bottom:3px; }
-  .mic { display:inline-block; width:10px; height:10px; border-radius:3px 3px 5px 5px; border:1.5px solid currentColor; position:relative; }
-  .coord { max-width:86%; padding:2px 0; }
-  .coord .who { font-size:11px; color:var(--text-tertiary); margin-bottom:3px; }
-  .coord .body { color:var(--text-primary); }
-  .coord .body p + p { margin-top:8px; }
-
-  .relay { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--text-secondary);
-           padding:5px 12px; border-left:2px solid var(--border-secondary); }
-  .relay .arrow { color:var(--text-tertiary); }
-  .relay .dest { color:var(--text-primary); font-weight:500; }
-  .relay .rc { margin-left:auto; font-size:11px; color:var(--success); white-space:nowrap; }
-  .relay .rc.res { color:var(--pr); }
-
-  .verb { border:1px dashed var(--border-secondary); border-radius:10px; background:var(--bg-secondary); overflow:hidden; }
-  .verb .head { display:flex; align-items:center; gap:8px; padding:7px 12px; font-size:12px; color:var(--text-secondary); }
-  .verb .src { font-weight:600; color:var(--text-primary); }
-  .verb .untr { font-size:10px; padding:1px 7px; border-radius:999px; background:var(--warning-subtle); color:var(--attention-text); }
-  .verb .open { margin-left:auto; color:var(--text-link); font-size:11px; text-decoration:none; white-space:nowrap; }
-  .verb .fold { border-top:1px solid var(--border-primary); padding:6px 12px; font-size:12px; color:var(--text-tertiary); cursor:pointer; }
-  .verb .fold:hover { background:var(--bg-hover); }
-  .verb .excerpt { border-top:1px solid var(--border-primary); padding:8px 12px;
-                   font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--text-secondary);
-                   white-space:pre; overflow-x:auto; display:none; }
-  .verb.open .excerpt { display:block; }
-  .clarif { font-size:11px; color:var(--text-tertiary); padding:2px 12px 0; }
-  .clarif b { color:var(--text-secondary); font-weight:500; }
-
-  .receipts { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
-  .rcpt { font-size:11px; padding:3px 9px; border-radius:6px; background:var(--bg-tertiary);
-          border:1px solid var(--border-primary); color:var(--text-secondary); }
-  .rcpt b { color:var(--text-primary); font-weight:500; }
-  .rcpt .tick { color:var(--success); }
-
-  .opts { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; align-items:center; }
-  .opt { font-size:12px; padding:5px 12px; border-radius:999px; border:1px solid var(--border-secondary);
-         background:var(--bg-secondary); color:var(--text-primary); cursor:pointer; }
-  .opt:hover { background:var(--bg-hover); border-color:var(--accent); }
-  .opts .or { font-size:11px; color:var(--text-tertiary); }
-  .opts.done .opt { opacity:.45; pointer-events:none; }
-
-  .composer { border-top:1px solid var(--border-primary); background:var(--bg-primary); }
-  .composer .inner { max-width:760px; margin:0 auto; padding:12px 20px 14px; }
-  .box { display:flex; align-items:center; gap:10px; border:1px solid var(--border-secondary); border-radius:10px;
-         background:var(--bg-secondary); padding:10px 12px; }
-  .box .ph { color:var(--text-tertiary); flex:1; }
-  .micbtn { display:flex; align-items:center; gap:7px; padding:5px 11px; border-radius:8px;
-            background:var(--accent); color:var(--accent-text); font-size:12px; font-weight:500; cursor:pointer; }
-  .kbd { font:11px ui-monospace,monospace; border:1px solid var(--border-secondary); border-bottom-width:2px;
-         border-radius:4px; padding:0 5px; color:var(--text-secondary); background:var(--bg-tertiary); }
-  .hint { font-size:11px; color:var(--text-tertiary); margin-top:6px; text-align:left; }
-
-  .mockbar { position:fixed; bottom:10px; right:12px; display:flex; gap:8px; z-index:9; }
-  .mockbar button { font-size:11px; padding:4px 10px; border-radius:999px; border:1px solid var(--border-secondary);
-                    background:var(--bg-elevated); color:var(--text-secondary); cursor:pointer; }
-  .mockbar button[aria-pressed="true"] { background:var(--accent-subtle); color:var(--text-primary); }
-  .toast { position:fixed; bottom:14px; left:50%; transform:translateX(-50%); background:var(--bg-elevated);
-           border:1px solid var(--border-secondary); color:var(--text-secondary); font-size:12px;
-           padding:7px 14px; border-radius:999px; opacity:0; transition:opacity .25s ease; pointer-events:none; z-index:10; }
-  .toast.show { opacity:1; }
-
-  .pin { display:none; position:absolute; top:-7px; right:-6px; font-size:10px; padding:1px 7px; border-radius:999px;
-         background:var(--info-subtle); color:var(--info); border:1px solid var(--border-primary); white-space:nowrap; }
-  .notes .pin { display:inline-block; }
-  .pin.left { right:auto; left:-6px; }
-  .legend { display:none; max-width:760px; margin:0 auto 6px; padding:8px 20px; font-size:11px; color:var(--text-tertiary); }
-  .notes .legend { display:block; }
+@media (max-width:980px){
+ .app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+ .tabs{display:flex;border-bottom:1px solid var(--b1);background:var(--bg2)}
+ .tabs button{flex:1;display:flex;gap:7px;align-items:center;justify-content:center;padding:10px 6px;font-size:13px;color:var(--t2);border-bottom:2px solid transparent}
+ .tabs button[aria-selected=true]{color:var(--t1);border-color:var(--accent)}
+ .side,.dec{border:0}
+ .side,.chat,.dec{display:none}
+ [data-pane=side] .side,[data-pane=chat] .chat,[data-pane=dec] .dec{display:flex}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
-<div class="mockbar">
-  <button id="notesBtn" aria-pressed="false" onclick="document.body.classList.toggle('notes');this.setAttribute('aria-pressed',document.body.classList.contains('notes'))">Show req notes</button>
-  <button onclick="const h=document.documentElement;h.classList.toggle('dark');h.classList.toggle('light')">Light / dark</button>
+<div class="app" data-pane="chat">
+ <div class="tabs" role="tablist">
+  <button role="tab" data-p="side">Sessions</button><button role="tab" data-p="chat">Chat</button><button role="tab" data-p="dec">Decisions <span class="count"></span></button>
+ </div>
+ <aside class="side"><nav aria-label="Sessions"></nav>
+  <div class="foot"><span>Mockup, fake data</span><button id="theme" aria-label="Switch between light and dark" title="Light or dark"><svg viewBox="0 0 256 256" aria-hidden="true"><path d="M120,40V32a8,8,0,0,1,16,0v8a8,8,0,0,1-16,0Zm72,88a64,64,0,1,1-64-64A64.07,64.07,0,0,1,192,128Zm-16,0a48,48,0,1,0-48,48A48.05,48.05,0,0,0,176,128ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-8-8A8,8,0,0,0,50.34,61.66Zm0,116.68-8,8a8,8,0,0,0,11.32,11.32l8-8a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l8-8a8,8,0,0,0-11.32-11.32l-8,8A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l8,8a8,8,0,0,0,11.32-11.32ZM40,120H32a8,8,0,0,0,0,16h8a8,8,0,0,0,0-16Zm88,88a8,8,0,0,0-8,8v8a8,8,0,0,0,16,0v-8A8,8,0,0,0,128,208Zm96-88h-8a8,8,0,0,0,0,16h8a8,8,0,0,0,0-16Z"/></svg></button><button id="reset" aria-label="Start over" title="Start over"><svg viewBox="0 0 256 256" aria-hidden="true"><path d="M224,128a96,96,0,0,1-94.71,96H128A95.38,95.38,0,0,1,62.1,197.8a8,8,0,0,1,11-11.63A80,80,0,1,0,71.43,71.39a3.07,3.07,0,0,1-.26.25L44.59,96H72a8,8,0,0,1,0,16H24a8,8,0,0,1-8-8V56a8,8,0,0,1,16,0V85.8L60.25,60A96,96,0,0,1,224,128Z"/></svg></button></div></aside>
+ <main class="chat"><div class="head"><h1 class="trunc"></h1><span class="sub trunc"></span></div><div class="scroll" id="scroll"><div class="col" aria-live="polite"></div></div>
+  <form class="comp"><div class="box"><textarea rows="1" aria-label="Message"></textarea><button aria-label="Send message" disabled><svg viewBox="0 0 256 256" aria-hidden="true"><path d="M205.66,117.66a8,8,0,0,1-11.32,0L136,59.31V216a8,8,0,0,1-16,0V59.31L61.66,117.66a8,8,0,0,1-11.32-11.32l72-72a8,8,0,0,1,11.32,0l72,72A8,8,0,0,1,205.66,117.66Z"/></svg></button></div></form></main>
+ <section class="dec" aria-label="Decisions"><div class="head"><h2>Decisions</h2><span class="count"></span></div><div class="dlist"></div></section>
 </div>
-<div class="toast" id="toast"></div>
-
-<div class="app">
-
-  <aside class="qpanel">
-    <div class="qback" onclick="toast('Mock: back to the ordinary session sidebar (outside coordinator mode).')">‹ All sessions</div>
-    <div class="qtitle">
-      <b>Needs you</b>
-      <small>Only what waits on you. Reading it sends nothing.</small>
-      <span class="pin left" style="top:0">req 37 · the queue replaces the sidebar; attention only</span>
-    </div>
-
-    <div id="qlist">
-      <div class="qgroup">Reef Quest</div>
-
-      <div class="qitem" id="qi-gen12" role="button" onclick="takeItem('gen12')">
-        <span class="pin left">plan §4 · standing brief, written at arrival</span>
-        <div class="qmeta"><span class="qbadge fail">failure</span><span>Character generation #12</span><span>· 09:41</span><span class="qnow" hidden>· in the chat now</span></div>
-        <span class="t">Asset 3 of 10 failed — corrupt source sheet</span>
-        <div class="qbrief">The moray-eel reference sheet is corrupt at the source; the other nine sessions run clean. Regenerate the sheet (~10 min) or skip the eel.</div>
-        <div class="qact"><span class="qgo">Handle in chat →</span><a class="qopen" href="#" onclick="event.stopPropagation();toast('Mock: would open the session itself.')">open session ↗</a></div>
-      </div>
-
-      <div class="qitem inchat" id="qi-caves" role="button" onclick="takeItem('caves')">
-        <span class="pin left">req 36 · enough context after days away</span>
-        <div class="qmeta"><span class="qbadge">completed</span><span>Level generator — caves</span><span>· waiting since 09:07</span><span class="qnow">· in the chat now</span></div>
-        <span class="t">All 40 cave layouts regenerated clean</span>
-        <div class="qbrief">Thursday you asked for all 40 cave layouts to be regenerated after the tunnel-width fix. All 40 came out valid on the first pass — the fix held; no manual patches. Nothing to decide unless you want spot checks.</div>
-      </div>
-    </div>
-
-    <div class="qfoot">
-      <div class="rest" id="qrest">Nothing else needs you — 11 sessions running clean · shipit and hermes-tools quiet.</div>
-      New items appear the moment they happen: ShipIt's own line first, the coordinator's brief replaces it.
-      <span class="pin left" style="top:-9px">req 37 · the rest stays out — one line, not items</span>
-    </div>
-  </aside>
-
-  <main class="main">
-    <div class="topbar">
-      <h1>Coordinator</h1>
-      <div class="presence" style="position:relative">
-        <span class="chip free"><span class="st"></span>Free</span>
-        <span class="toggle" id="hfToggle" onclick="hfFlip()"><span>Hands-free</span><span class="sw"></span></span>
-        <span class="avail">Availability: Auto ▾</span>
-        <span class="pin left">reqs 11 · 23 · 33</span>
-      </div>
-    </div>
-
-    <div class="scroll" id="scroll">
-      <div class="legend">Req-note pins map each element to the requirement it demonstrates. They are mock chrome, not UI.</div>
-      <div class="col" id="chatcol">
-        <div class="daysep">Saturday, August 23</div>
-
-        <div class="row user">
-          <div class="via"><span class="mic"></span> dictated · 09:12</div>
-          Morning. What's up?
-        </div>
-
-        <div class="row coord">
-          <span class="pin">req 7 · overview on request; the panel shows the queue standing (req 37)</span>
-          <div class="who">Coordinator · 09:12</div>
-          <div class="body">
-            <p>Quiet night. <b>Reef Quest</b>: two things need you — <b>water reflections</b> finished the shader pass and has a question, and the level-generator run for the caves completed clean. <b>shipit</b>: release 0.9 merged; the latency probe is still running, nothing waiting. <b>hermes-tools</b> is idle.</p>
-            <p>The reflections question is the one worth your time. Take it now?</p>
-          </div>
-        </div>
-
-        <div class="row user">
-          <div class="via"><span class="mic"></span> dictated · 09:13</div>
-          Yes, go.
-        </div>
-
-        <div class="row coord">
-          <span class="pin">reqs 2 · 6 · 31 — one topic, full context, decision named</span>
-          <div class="who">Coordinator · 09:13</div>
-          <div class="body">
-            <p><b>Water reflections</b> (Reef Quest). The session finished the planar-reflection pass and hit a fork: planar looks correct from every shore angle but doubles draw calls in the harbor scene; screen-space is nearly free but breaks at grazing angles — exactly the shots you flagged last week. It asks which approach to keep for the vertical slice.</p>
-            <p>If you want numbers first, I can have it profile the harbor at both settings before you decide.</p>
-          </div>
-        </div>
-
-        <div class="row user">
-          <div class="via"><span class="mic"></span> dictated · 09:14</div>
-          Have it profile both, then let's decide.
-        </div>
-
-        <div class="row relay">
-          <span class="pin">plan §4 · thin relay line: destination, your words, receipt</span>
-          <span class="arrow">→</span>
-          <span class="dest">Water reflections</span>
-          <span>"Profile the harbor scene at both settings."</span>
-          <span class="rc">✓ queued · turn started</span>
-        </div>
-
-        <div class="row verb" id="verb1">
-          <span class="pin left">req 18 · verbatim, chronological, attributed, collapsed when long</span>
-          <div class="head">
-            <span class="src">Reef Quest / Water reflections</span>
-            <span class="untr">session output — untrusted</span>
-            <span>· reply · 09:31</span>
-            <a class="open" href="#" onclick="event.preventDefault();toast('Mock: would open the session itself.')">open session ↗</a>
-          </div>
-          <div class="fold" onclick="document.getElementById('verb1').classList.toggle('open')">▸ 42 lines — profiling table, per-scene timings, two screenshots</div>
-          <div class="excerpt">harbor scene, 1080p, mid-tier target
-  planar:        3.1 ms  (draw calls 2.0×, correct at all angles)
-  screen-space:  1.2 ms  (artifacts at grazing angles, worst at dawn light)
-full table and captures in the session transcript…</div>
-          <div class="clarif"><b>Coordinator asked one clarifying question first</b> (units were missing) — autonomous round-trip 1 of 2, logged with its trigger.</div>
-        </div>
-
-        <div class="row coord">
-          <span class="pin">req 18 · the paraphrase follows; freshest line is the coordinator's</span>
-          <div class="who">Coordinator · 09:32</div>
-          <div class="body">
-            <p>Profiled. Planar costs <b>3.1 ms</b> in the harbor against <b>1.2 ms</b> for screen-space, but planar stays correct at every angle — the screen-space artifacts land exactly in your dawn shots. My read: keep planar for the slice and optimize the draw calls later. Decide now, or park it?</p>
-          </div>
-        </div>
-
-        <div class="row user">
-          <div class="via"><span class="mic"></span> dictated · 09:34</div>
-          Keep planar. Then start ten more character generations, and in parallel have someone investigate the battle mechanics for the kraken boss.
-        </div>
-
-        <div class="row relay">
-          <span class="arrow">→</span>
-          <span class="dest">Water reflections</span>
-          <span>"Keep planar for the slice; optimize draw calls later."</span>
-          <span class="rc res">✓ answered · item resolved</span>
-        </div>
-
-        <div class="row coord">
-          <span class="pin">reqs 8 · 27 — dispatch by voice; every action visible with its trigger</span>
-          <span class="pin left">req 38 · after your decision, the next item pops up by itself</span>
-          <div class="who">Coordinator · 09:34</div>
-          <div class="body">
-            <p>Done. Reflections is settled on planar. I started the new work in Reef Quest:</p>
-            <div class="receipts">
-              <span class="rcpt"><b>Character generation #11–20</b> · 10 sessions <span class="tick">✓</span></span>
-              <span class="rcpt"><b>Kraken boss — battle mechanics</b> · investigation <span class="tick">✓</span></span>
-              <span class="rcpt">trigger: your 09:34 message</span>
-            </div>
-            <p style="margin-top:8px"><b>Next</b> — while those spin up, one item waits on you:</p>
-            <p><b>Level generator — caves</b> (Reef Quest, started Thursday on your word). You asked for all 40 cave layouts to be regenerated after the tunnel-width fix. The run is done: all 40 valid on the first pass — the fix held, no manual patches. Nothing to decide — close it, or spot-check a few layouts first?</p>
-            <div class="opts" id="opts-caves">
-              <span class="opt" role="button" onclick="answer('caves',0)">Close it</span>
-              <span class="opt" role="button" onclick="answer('caves',1)">Spot-check three</span>
-              <span class="or">— or just say it</span>
-            </div>
-          </div>
-        </div>
-
-      </div>
-    </div>
-
-    <div class="composer">
-      <div class="inner" style="position:relative">
-        <span class="pin left" style="top:2px">req 32 · dictation button + in-window shortcut</span>
-        <div class="box">
-          <span class="ph">Message the coordinator…</span>
-          <span class="kbd">⌥D</span>
-          <span class="micbtn" onclick="toast('Mock: dictation is not wired — click the queue items and option chips.')"><span class="mic"></span> Dictate</span>
-        </div>
-        <div class="hint">Same conversation everywhere — desk, phone, hands-free (req 14). Mock: click items and chips.</div>
-      </div>
-    </div>
-  </main>
-</div>
-
 <script>
-
-var ITEMS = {
-  gen12: {
-    session: "Character generation #12", take: "Take: Character generation #12 — failed.",
-    t1: "09:47", t2: "09:49",
-    present: '<p><b>Character generation #12</b> (Reef Quest — one of the ten you started at 09:34). It failed on the third of ten assets: the moray-eel reference sheet is corrupt at the source. The other nine sessions run clean. Two ways out: regenerate the sheet first — about ten minutes, then #12 resumes — or skip the eel and let #12 finish with nine assets.</p>',
-    chips: [
-      { label: "Regenerate the sheet", words: "Regenerate the moray-eel sheet, then continue.",
-        confirm: "<p>Done — it is regenerating the sheet; #12 resumes in about ten minutes. This item is closed; anything new comes back through me.</p>" },
-      { label: "Skip the eel", words: "Skip the eel; finish with nine assets.",
-        confirm: "<p>Done — #12 continues with nine assets. The eel stays parked as future work. This item is closed.</p>" }
-    ]
-  },
-  caves: {
-    session: "Level generator — caves", take: "Take: Level generator — caves.",
-    t1: "09:48", t2: "09:48",
-    present: '<p><b>Level generator — caves</b> (Reef Quest, started Thursday on your word). You asked for all 40 cave layouts to be regenerated after the tunnel-width fix. The run is done: all 40 valid on the first pass — the fix held, no manual patches. Nothing to decide — close it, or spot-check a few layouts first?</p>',
-    chips: [
-      { label: "Close it", words: "Good — close it.",
-        confirm: "<p>Closed. The caves run is done and off your list.</p>" },
-      { label: "Spot-check three", words: "Have it render three random layouts first.",
-        confirm: "<p>Asked — it renders three random layouts and I bring them back as one new item. This one is closed.</p>" }
-    ]
-  },
-  kraken: {
-    session: "Kraken boss — battle mechanics", take: "Take: Kraken boss — battle mechanics.",
-    t1: "09:51", t2: "09:52",
-    present: '<p><b>Kraken boss — battle mechanics</b> (Reef Quest, the investigation you started at 09:34). The survey is done: three reference fights compared on pacing, readability, and asset cost. Before prototyping it asks one scoping call — should the kraken be beatable in the vertical slice, or a scripted escape the player cannot win?</p>',
-    chips: [
-      { label: "Beatable", words: "Beatable — a real fight in the slice.",
-        confirm: "<p>Sent. It prototypes a beatable fight and comes back with the pacing plan. Closed here.</p>" },
-      { label: "Scripted escape", words: "Scripted escape for the slice; a real fight later.",
-        confirm: "<p>Sent. It prototypes the escape sequence; the beatable version stays parked. Closed here.</p>" }
-    ]
-  }
-};
-var open = 2;
-
-function el(html) { var d = document.createElement("div"); d.innerHTML = html; return d.firstElementChild; }
-function scrollDown() { var s = document.getElementById("scroll"); s.scrollTop = s.scrollHeight; }
-function addRow(html) { document.getElementById("chatcol").appendChild(el(html)); scrollDown(); }
-function toast(msg) {
-  var t = document.getElementById("toast"); t.textContent = msg; t.classList.add("show");
-  clearTimeout(t._h); t._h = setTimeout(function(){ t.classList.remove("show"); }, 2600);
+const IC={"caret":"M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z","tree":"M160,112h48a16,16,0,0,0,16-16V48a16,16,0,0,0-16-16H160a16,16,0,0,0-16,16V64H128a24,24,0,0,0-24,24v32H72v-8A16,16,0,0,0,56,96H24A16,16,0,0,0,8,112v32a16,16,0,0,0,16,16H56a16,16,0,0,0,16-16v-8h32v32a24,24,0,0,0,24,24h16v16a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V160a16,16,0,0,0-16-16H160a16,16,0,0,0-16,16v16H128a8,8,0,0,1-8-8V88a8,8,0,0,1,8-8h16V96A16,16,0,0,0,160,112ZM56,144H24V112H56v32Zm104,16h48v48H160Zm0-112h48V96H160Z","folder":"M216,72H131.31L104,44.69A15.86,15.86,0,0,0,92.69,40H40A16,16,0,0,0,24,56V200.62A15.4,15.4,0,0,0,39.38,216H216.89A15.13,15.13,0,0,0,232,200.89V88A16,16,0,0,0,216,72ZM40,56H92.69l16,16H40ZM216,200H40V88H216Z"};
+const svg=k=>'<svg viewBox="0 0 256 256" aria-hidden="true"><path d="'+IC[k]+'"/></svg>';
+const $=s=>document.querySelector(s), el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const seed=()=>({
+ open:'shop', shown:'guest', folded:{}, timers:[],
+ chats:{
+  shop:{title:'Shop',sub:'shop-web, shop-api, shop-mobile',coord:true,msgs:[
+   ['user','The new checkout is the priority this week. Keep mobile and loyalty points moving next to it.'],
+   ['agent','Three sessions are on it. Checkout redesign is its own chat, since you wanted to go back and forth on the design there. Loyalty points and push notifications run by themselves.'],
+   ['user','What\'s the state?'],
+   ['agent','Push notifications work on Android, and iOS is being tested.\n\nLoyalty points are done except for one thing: when they expire. Checkout is waiting for you too. Both are in your decisions.']]},
+  checkout:{title:'Checkout redesign',sub:'shop-web',in:'shop',time:'2m',msgs:[
+   ['user','The summary jumps when I pick a shipping method. And drop PayPal, almost nobody uses it.'],
+   ['agent','The summary now keeps its height, and PayPal is gone from the page and the settings. Have a look at the preview.'],
+   ['user','Better. The button should say what I pay.'],
+   ['agent','It now reads "Pay €48.90" and updates with shipping.\n\nOne thing decides the first step of the page: can people pay without an account? I put it in your decisions with what I found.']]},
+  card:{title:'Card form validation',sub:'shop-web',in:'shop',under:'checkout',run:true,time:'now',msgs:[['agent','Checking card numbers while typing. Expiry date and security code are next.']]},
+  points:{title:'Loyalty points',sub:'shop-api',in:'shop',time:'6m',msgs:[['agent','Points are added for each order and shown in the account. You dropped PayPal in the checkout, so I removed its special case here.\n\nThe expiry rule is the only open part.']]},
+  push:{title:'Push notifications',sub:'shop-mobile',in:'shop',run:true,time:'now',msgs:[['agent','Android delivers order updates. Running the iOS tests now.']]},
+  lab:{title:'Home lab',sub:'infra, dashboards',coord:true,msgs:[['user','Make sure I can restore everything if the server dies.'],['agent','I restored last night\'s backup on a spare machine, and all services came up. How long to keep old backups is up to you. It\'s in your decisions.']]},
+  backup:{title:'Backup rotation',sub:'infra',in:'lab',time:'1h',msgs:[['agent','Nightly backups run and the restore test passed. The rotation needs a number of days.']]},
+  graf:{title:'Grafana upgrade',sub:'dashboards',in:'lab',time:'3h',msgs:[['agent','Upgraded, and all 14 dashboards load. The pull request is ready to merge.']]},
+  readme:{title:'Rewrite the README',sub:'notes-cli',time:'1d',msgs:[['agent','The README now starts with the install command.']]}
+ },
+ dec:[
+  {id:'guest',from:'checkout',q:'Can people pay without an account?',ctx:'Today everyone must sign in before paying. 4 in 10 people who reach that step leave. The new page can start with the sign-in or with the address.',
+   o:[['Yes, and offer an account after paying','Fewer people leave. Orders without an account can\'t collect points.',1],['No, keep the sign-in first','Every order has an account. The step where people leave stays.']],
+   done:'I\'m building the page that way now. You can try it in the preview in this chat.',ask:'Guests would get a link by email to see their order. They can turn it into an account later, and the order moves with them.'},
+  {id:'expire',from:'shop',worker:'points',then:'The expiry rule is built and tested. Loyalty points are finished.',q:'When do loyalty points expire?',ctx:'Points are ready except for this rule. It is printed in the terms, so changing it later means telling customers.',
+   o:[['After 12 months without an order','Active customers never lose points. The usual rule in shops like yours.',1],['Never','Simplest to explain. Unused points add up as money you owe.'],['At the end of the next year','One date for everyone, and support gets busy every December.']],
+   done:'Loyalty points can be finished with that.',ask:'About 1 in 5 customers go more than a year between orders, so the 12-month rule would reach them. They could get an email a month before.'},
+  {id:'release',from:'shop',worker:'push',then:'Good, I\'ll prepare the release for that once the iOS tests pass.',q:'Should the mobile app wait for the new checkout?',ctx:'Push notifications are nearly ready to release. The app opens the shop\'s checkout page, so people would see the old page until the new one is live.',
+   o:[['Release the app first','Order updates reach people about a week earlier.',1],['Release both together','One announcement. A delay in the checkout delays the app too.']],
+   done:'I\'ll plan the releases that way.',ask:'The app needs no change when the checkout goes live. It only opens the page.'},
+  {id:'keep',from:'lab',worker:'backup',then:'The rotation is set up and runs tonight.',q:'How long should backups be kept?',ctx:'One backup is 40 GB. The disk has room for about 60 of them.',
+   o:[['30 daily, then one a month for a year','42 backups. You can go back a year, less precisely.',1],['60 daily','Any day of the last two months, nothing older.']],
+   done:'The rotation is set and starts tonight.',ask:'Deleted files are the common case, and people usually notice within two weeks.'}
+ ]});
+let S=seed();
+const later=(f,ms)=>S.timers.push(setTimeout(f,ms));
+const pane=p=>{$('.app').dataset.pane=p;document.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.p===p))};
+const openDec=()=>S.dec.filter(d=>!d.sent);
+const go=id=>{S.open=id;pane('chat');side();chat();comp();if(S.dec.some(d=>d.sent)){S.dec=S.dec.filter(d=>!d.sent);decs()}};
+function showDecision(id){S.shown=id;pane('dec');decs();const e=document.getElementById('d-'+id);if(!e)return;e.scrollIntoView({block:'nearest'});e.classList.add('flash');e.querySelector('.q').focus({preventScroll:true});setTimeout(()=>e.classList.remove('flash'),1200)}
+function side(){
+ const n=$('nav');n.replaceChildren();
+ const waits=id=>openDec().some(d=>d.from===id),held=id=>openDec().some(d=>d.worker===id);
+ const row=(id,depth)=>{const c=S.chats[id],b=el('button','row'+(S.open===id?' on':''));b.style.paddingLeft=(8+depth*16)+'px';if(S.open===id)b.setAttribute('aria-current','true');
+  b.append(el('div','trunc',c.title));const m=el('div','meta');m.append(el('span','dot'+(c.busy||c.run?' run':waits(id)||held(id)?' wait':'')));
+  if(waits(id))m.append(el('span','needs','Needs a decision'));else if(held(id)&&!c.run&&!c.busy)m.append(el('span','needs','Waiting'));m.append(el('span','trunc',c.sub));if(!waits(id))m.append(el('span','',c.busy?'now':c.time));b.append(m);b.onclick=()=>go(id);n.append(b);
+  for(const k in S.chats)if(S.chats[k].under===id)row(k,depth+1)};
+ for(const id in S.chats){const c=S.chats[id];if(!c.coord)continue;
+  const r=el('div','crow'+(S.open===id?' on':'')),f=el('button','fold');f.innerHTML=svg('caret');f.setAttribute('aria-expanded',!S.folded[id]);f.setAttribute('aria-label',(S.folded[id]?'Show':'Hide')+' the sessions under '+c.title);f.onclick=()=>{S.folded[id]=!S.folded[id];side()};
+  const b=el('button','cname');b.innerHTML=svg('tree');b.append(el('span','trunc',c.title));if(S.open===id)b.setAttribute('aria-current','true');
+  if(c.busy||waits(id)){const d=el('span','dot '+(c.busy?'run':'wait'));d.title=c.busy?'Working':'Needs a decision';b.append(d)}
+  b.onclick=()=>go(id);r.append(f,b);n.append(r);
+  if(!S.folded[id])for(const k in S.chats)if(S.chats[k].in===id&&!S.chats[k].under)row(k,1);n.append(el('div','coord'))}
+ const g=el('div','group');g.innerHTML=svg('folder');g.append('notes-cli');g.title='A session with no coordinator';n.append(g);row('readme',0);
 }
-function esc(s) { return s.replace(/&/g,"&amp;").replace(/</g,"&lt;"); }
-
-function chipsHtml(id) {
-  return '<div class="opts" id="opts-' + id + '">' + ITEMS[id].chips.map(function(c, i) {
-    return '<span class="opt" role="button" onclick="answer(\'' + id + '\',' + i + ')">' + esc(c.label) + '</span>';
-  }).join("") + '<span class="or">— or just say it</span></div>';
+function chat(keep){
+ const s=$('#scroll'),top=s.scrollTop;
+ const c=S.chats[S.open];$('.chat h1').textContent=c.title;$('.chat .sub').textContent=c.sub;
+ const col=$('.col');col.replaceChildren();
+ for(const [who,text,next] of c.msgs){const m=el('div','msg '+who);
+  const q=who==='user'&&text.startsWith('§');if(q){const [h,...r]=text.slice(1).split('\n');m.append(el('small','',h),r.join('\n'))}else m.append(text);
+  if(next){const p=el('p'),d=S.dec.find(x=>x.id===next&&!x.sent);if(d){p.append('Next one waiting for you: ');const l=el('button','lnk',d.q);l.onclick=()=>showDecision(next);p.append(l);m.append(p)}}
+  col.append(m)}
+ if(c.busy){const w=el('div','working');w.append(el('span','dot run'),'Working');col.append(w)}
+ s.scrollTop=keep?top:s.scrollHeight;
 }
-function markInChat(id) {
-  var card = document.getElementById("qi-" + id); if (!card) return;
-  card.classList.add("inchat");
-  var now = card.querySelector(".qnow"); if (now) now.hidden = false;
-  var act = card.querySelector(".qact"); if (act) act.remove();
+function comp(){const t=$('.box textarea');t.placeholder='Message '+S.chats[S.open].title;t.value=S.chats[S.open].draft||'';$('.box button').disabled=!t.value.trim()}
+function decs(){
+ const L=$('.dlist'),n=openDec().length;document.querySelectorAll('.count').forEach(c=>c.textContent=n||'');L.replaceChildren();
+ if(!S.dec.length){L.append(el('div','empty','Nothing waits for you.'));return}
+ for(const d of S.dec){const f=S.chats[d.from];
+  if(d.sent){const s=el('div','sent');s.append('Sent to '+f.title+'.');const l=el('button','lnk','Open chat');l.onclick=()=>go(d.from);s.append(l);L.append(s);continue}
+  const w=el('div','d');w.id='d-'+d.id;const on=S.shown===d.id,q=el('button','q');q.setAttribute('aria-expanded',on);q.append(el('b','',d.q));
+  const co=f.in?S.chats[f.in].title+' / ':'';q.append(el('span','',co+f.title+(d.talk?' · you asked about this':'')));q.onclick=()=>{S.dec=S.dec.filter(x=>!x.sent);S.shown=on?null:d.id;decs();document.querySelector('#d-'+d.id+' .q').focus()};w.append(q);
+  if(on){const b=el('form','body');b.append(el('p','ctx',d.ctx));
+   d.o.forEach((o,i)=>{const l=el('label','opt'),r=el('input');r.type='radio';r.name='o';r.value=i;r.checked=d.pick===i;const t=el('span');const s=el('strong','',o[0]);t.append(s,el('small','',(o[2]?'Recommended. ':'')+o[1]));l.append(r,t);r.onchange=()=>{d.pick=i;d.draft=b.querySelector('textarea').value='';up()};b.append(l)});
+   const a=el('div','ans'),ta=el('textarea');ta.placeholder='Or type an answer or a question';ta.setAttribute('aria-label','Type an answer or a question');ta.value=d.draft||'';a.append(ta);
+   const act=el('div','act'),s=el('button','send','Send'),o=el('button','lnk','Open chat');o.type='button';o.onclick=()=>go(d.from);act.append(s,o);b.append(a,act);
+   const up=()=>s.disabled=d.pick==null&&!ta.value.trim();up();ta.oninput=()=>{d.draft=ta.value;if(ta.value.trim()){d.pick=null;b.querySelectorAll('input').forEach(r=>r.checked=false)}up()};
+   ta.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();b.requestSubmit()}};
+   b.onsubmit=e=>{e.preventDefault();if(!s.disabled)answer(d,ta.value.trim())};w.append(b)}
+  L.append(w)}
 }
-function nextWaitingId() {
-  var cards = document.querySelectorAll(".qitem");
-  for (var i = 0; i < cards.length; i++) {
-    var cl = cards[i].classList;
-    if (!cl.contains("inchat") && !cl.contains("fresh") && !cl.contains("resolved")) return cards[i].id.slice(3);
-  }
-  return null;
+function reply(id,text,next){const c=S.chats[id];c.busy=true;side();if(S.open===id)chat();later(()=>{c.busy=false;c.msgs.push(['agent',text,next]);side();if(S.open===id)chat()},1100)}
+const isQuestion=t=>/\?\s*$|^(why|what|how|who|when|which|can you|could you|tell me|explain|please)\b/i.test(t);
+function answer(d,typed){
+ S.dec=S.dec.filter(x=>!x.sent);
+ const asks=isQuestion(typed),picked=d.pick!=null?d.o[d.pick][0]:'';
+ S.chats[d.from].msgs.push(['user','§'+d.q+'\n'+(picked||typed)]);
+ d.draft='';
+ if(asks){d.talk=true;S.chats[d.from].topic=d.id;decs();reply(d.from,d.ask);return}
+ settle(d,picked||typed);
 }
-
-function takeItem(id) {
-  var it = ITEMS[id], card = document.getElementById("qi-" + id);
-  if (!it || !card || card.classList.contains("inchat") || card.classList.contains("fresh")) return;
-  markInChat(id);
-  addRow('<div class="row user"><span class="pin left">req 35 · a panel click became your message</span>' +
-    '<div class="via"><span aria-hidden="true">▤</span> from the queue panel · ' + it.t1 + '</div>' + esc(it.take) + '</div>');
-  addRow('<div class="row coord"><span class="pin">reqs 2 · 31 · 36 — one topic, presented with cold context</span>' +
-    '<div class="who">Coordinator · ' + it.t1 + '</div><div class="body">' + it.present + chipsHtml(id) + '</div></div>');
+function settle(d,said){
+ d.sent=true;S.shown=null;const f=S.chats[d.from];if(f.topic===d.id)f.topic=null;const rest=openDec();
+ if(d.worker){const w=S.chats[d.worker];w.msgs.push(['user','§'+d.q+'\n'+said]);if(!w.run)reply(d.worker,d.then);else w.msgs.push(['agent',d.then])}
+ const own=c=>S.chats[c].in||c,next=S.chats[d.from].coord?rest.find(x=>own(x.from)===own(d.from))?.id:null;
+ if(S.open===d.from)S.dec=S.dec.filter(x=>x!==d);
+ decs();chat(S.open!==d.from);reply(d.from,d.done,next);
 }
-
-function answer(id, i) {
-  var it = ITEMS[id], c = it.chips[i];
-  var opts = document.getElementById("opts-" + id);
-  if (!opts || opts.classList.contains("done")) return;
-  opts.classList.add("done");
-  addRow('<div class="row user"><span class="pin left">req 35 · an option click is also your message</span>' +
-    '<div class="via"><span aria-hidden="true">▤</span> clicked · ' + it.t2 + '</div>' + esc(c.words) + '</div>');
-  addRow('<div class="row relay"><span class="arrow">→</span><span class="dest">' + esc(it.session) + '</span>' +
-    '<span>"' + esc(c.words) + '"</span><span class="rc res">✓ answered · item resolved</span></div>');
-  var card = document.getElementById("qi-" + id);
-  card.classList.add("resolved");
-
-  var nxt = nextWaitingId();
-  var body = c.confirm, pin = "";
-  if (nxt) {
-    markInChat(nxt);
-    body += '<p style="margin-top:8px"><b>Next</b> — this waits on you:</p>' + ITEMS[nxt].present + chipsHtml(nxt);
-    pin = '<span class="pin">req 38 · after your decision, the next item pops up by itself</span>';
-  } else if (document.querySelector(".qitem.fresh")) {
-    body += '<p style="margin-top:8px">One more is arriving — I am writing its brief; it lands on the left in a moment.</p>';
-  } else {
-    body += '<p style="margin-top:8px">Nothing else waits on you.</p>';
-  }
-  addRow('<div class="row coord">' + pin + '<div class="who">Coordinator · ' + it.t2 + '</div><div class="body">' + body + '</div></div>');
-  setTimeout(function(){ card.remove(); refreshFoot(); }, 400);
-}
-
-function refreshFoot() {
-  open = document.querySelectorAll(".qitem").length;
-  document.getElementById("qrest").textContent = open === 0
-    ? "Queue empty — nothing needs you. 11 sessions running clean · shipit and hermes-tools quiet."
-    : "Nothing else needs you — 11 sessions running clean · shipit and hermes-tools quiet.";
-
-  document.querySelectorAll(".qgroup").forEach(function(g){ g.style.display = open === 0 ? "none" : ""; });
-}
-
-function hfFlip() {
-  var t = document.getElementById("hfToggle"); t.classList.toggle("on");
-  toast(t.classList.contains("on")
-    ? "Hands-free on — arrivals would be spoken on your phone; nothing pings here (req 26)."
-    : "Hands-free off — this surface carries arrivals ambiently (req 22).");
-}
-
-setTimeout(function() {
-  var g = document.getElementById("qlist");
-  g.appendChild(el('<div class="qitem fresh" id="qi-kraken" role="button" onclick="takeItem(\'kraken\')">' +
-    '<span class="pin left">plan §4 · fresh: ShipIt’s line until briefed</span>' +
-    '<div class="qmeta"><span class="qbadge">question</span><span>Kraken boss — battle mechanics</span><span class="qt-when">· just now</span><span class="qnow" hidden>· in the chat now</span></div>' +
-    '<span class="t">Session waiting — has a question</span>' +
-    '<div class="qbrief briefing">New item — the coordinator is reading it and writing the brief…</div></div>'));
-  refreshFoot();
-}, 2600);
-setTimeout(function() {
-  var card = document.getElementById("qi-kraken"); if (!card) return;
-  card.classList.remove("fresh");
-  card.querySelector(".qt-when").textContent = "· briefed just now";
-  card.querySelector(".t").textContent = "Beatable boss, or scripted escape?";
-  var b = card.querySelector(".qbrief"); b.classList.remove("briefing");
-  b.textContent = "The survey compared three reference fights. One scoping call before prototyping: beatable in the vertical slice, or a scripted escape? Cost and pacing notes are ready.";
-  card.appendChild(el('<div class="qact"><span class="qgo">Handle in chat →</span><a class="qopen" href="#" onclick="event.stopPropagation();toast(\'Mock: would open the session itself.\')">open session ↗</a></div>'));
-}, 6200);
+$('.comp').onsubmit=e=>{e.preventDefault();const t=$('.box textarea'),v=t.value.trim();if(!v)return;const c=S.chats[S.open];c.msgs.push(['user',v]);c.draft='';comp();chat();
+ const d=openDec().find(x=>x.id===c.topic);if(d){isQuestion(v)?reply(S.open,d.ask):settle(d,v);return}
+ reply(S.open,'This is a mockup, so I can\'t really answer that. Your message would start a turn here.')};
+$('.box textarea').oninput=e=>{S.chats[S.open].draft=e.target.value;$('.box button').disabled=!e.target.value.trim()};
+$('.box textarea').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('.comp').requestSubmit()}};
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>pane(b.dataset.p));
+$('#theme').onclick=()=>{const h=document.documentElement,l=h.classList.contains('light');h.className=l?'dark':'light'};
+const start=()=>{S.timers.forEach(clearTimeout);S=seed();pane('chat');side();chat();comp();decs()};
+$('#reset').onclick=start;start();
 </script>
 </body>
 </html>
