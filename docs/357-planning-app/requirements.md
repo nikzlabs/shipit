@@ -12,19 +12,21 @@ which puts coordinators inside ShipIt. The user keeps both on purpose; neither r
 1. There is a separate app that brings together planning, an issue tracker and the running of the work. ShipIt does the running.
 2. The app is the main place the user works. They rarely need to open ShipIt.
 3. The app's user interface is completely independent of ShipIt's. It leaves out the parts of ShipIt's interface that this way of working does not need.
-4. Issues and planning are handled in the app. They are stored in the app or in a service behind it.
+4. Issues and planning are handled in the app and stored in the app's own database. The app is on the user's private network, not on the public internet.
 5. Planning data is consistent across sessions. The user does not rebuild a planning app (decisions, requirements) for each repository.
 6. ShipIt offers session coordination as an API, and the app uses it.
 7. The user can see and use a session's preview inside the app. ShipIt keeps running the preview.
 8. Messages between sessions and tool calls do not clutter the chats the user reads.
 9. As much as possible, harness work is done by an existing harness (Claude Code, Codex and so on), not by ShipIt. ShipIt does itself what no existing harness can.
+10. The user can have several coordinators, for different projects. A coordinator is not limited to one repository.
+11. Most work goes through a coordinator. A topic that needs a lot of back and forth can have its own chat, and several can run in parallel. Such a chat can write code itself and start sessions, also in the coordinator's other repositories; the user does not choose a type of chat up front. A coordinator covers the sessions started under it and those moved to it.
+12. What the user says in one chat is taken into account by the other agents it applies to, also those under another coordinator, without the user repeating it. Whether to pass it on, to whom and how is the coordinator's judgment.
+13. Coordination takes none of the user's attention while there is no problem: no receipts and no similar boilerplate.
+14. A decision that waits for the user is tracked apart from the chats. The user picks an option or types, and presses send; that goes to the chat it came from, where further discussion happens. Only decisions from coordinators and the sessions under them are tracked.
 
 ## Open questions
 
-- Where are issues, requirements and other planning data stored: in a tracker (Linear or GitHub), or in the app's own database?
-- Where does the app's code live: a repository of its own, the repository of the user's existing Linear wrapper, or a folder in the ShipIt repository?
-- What does the first version contain?
-- Do coordinators behave here as the user described for the other design (`docs/280-fleet-coordination reqs 9, 39–42`: several coordinators, separate chats, quiet passing on, tracked decisions)?
+- What happens to the issues that are in GitHub and Linear today: do they move into the app, or do they stay and only new ones start there?
 
 ## Resolved questions
 
@@ -35,3 +37,7 @@ which puts coordinators inside ShipIt. The user keeps both on purpose; neither r
 - 2026-12-28 — **Does it replace `docs/280-fleet-coordination`?** Not now. "I would keep this design as is, so I plan to merge it. But then we have a separate design that is kind of in conflict with this one. But that's fine because we may have different things to explore."
 - 2026-12-28 — **How often would the user still open ShipIt?** "With this new model, this other app becomes the main work app for a person. So I expect that I would rarely visit ShipIt if I had this new app." (req 2)
 - 2026-12-28 — **Must the app build its own preview?** No. "Previews could still be managed by ShipIt, and that app would only embed them, similar to how ShipIt itself does it." (req 7)
+- 2026-12-28 — **Where are issues and planning data stored?** "Own database, private app", chosen over Linear or GitHub (recommended) and over an app on the public internet. The cost was stated with the option: ShipIt needs new code to let agents through. (req 4)
+- 2026-12-28 — **Where does the code live?** "Its own repository".
+- 2026-12-28 — **What does the first version contain?** Chats, decisions, previews and issues: "The same plus issues", chosen over leaving issues out (recommended).
+- 2026-12-28 — **Do coordinators behave as described for the other design?** "Yes, the same", with the part that spans repositories after the first version. Reqs 10–14 repeat `docs/280-fleet-coordination reqs 9, 39–42` for this app.
