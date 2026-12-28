@@ -34,7 +34,7 @@ const ACCOUNT_BILLING_MODE = "sub" as const;
 
 export const PROVIDER_ACCOUNTS_SUBDIR = "provider-accounts";
 
-const PROVIDER_LABEL: Record<AgentId, string> = {
+export const PROVIDER_LABEL: Record<AgentId, string> = {
   claude: "Claude",
   codex: "Codex",
   opencode: "OpenCode",

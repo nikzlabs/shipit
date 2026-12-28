@@ -48,9 +48,7 @@ export async function runRepoMigration(
       if (session.remoteUrl && !session.userArchived && !seenUrls.has(session.remoteUrl)) {
         seenUrls.add(session.remoteUrl);
         const repoDir = getSharedRepoDir(session.remoteUrl);
-        // eslint-disable-next-line no-restricted-syntax -- stat existence-check idiom
-        const exists = await fs.stat(repoDir).then(() => true, () => false);
-        if (exists) {
+        if (existsSync(repoDir)) {
           repoStore.add(session.remoteUrl);
           repoStore.setReady(session.remoteUrl);
           migratedRepoUrls.push(session.remoteUrl);
@@ -151,12 +149,8 @@ function hashAsAnOlderBuildDid(repoUrl: string): string {
 
 async function moveKeyedDir(from: string, to: string): Promise<boolean> {
   if (from === to) return false;
-  // eslint-disable-next-line no-restricted-syntax -- stat existence-check idiom
-  const sourceExists = await fs.stat(from).then(() => true, () => false);
-  if (!sourceExists) return false;
-  // eslint-disable-next-line no-restricted-syntax -- stat existence-check idiom
-  const destExists = await fs.stat(to).then(() => true, () => false);
-  if (destExists) {
+  if (!existsSync(from)) return false;
+  if (existsSync(to)) {
     console.warn(`[credential-scrub] left ${from} in place — ${to} already exists`);
     return false;
   }

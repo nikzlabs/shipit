@@ -1,19 +1,5 @@
 import type { SessionCapabilities, SessionSettingsChangeEntry } from "../shared/types.js";
-
-// Snapshot labels into cards so later renames cannot alter recorded decisions.
-export const CAPABILITY_LABELS: Record<keyof SessionCapabilities, string> = {
-  git: "GitHub access",
-  dangerousGitHubOps: "Allow merging PRs",
-  docker: "Docker access",
-  network: "Network access",
-};
-
-export const CAPABILITY_ORDER: (keyof SessionCapabilities)[] = [
-  "git",
-  "dangerousGitHubOps",
-  "docker",
-  "network",
-];
+import { SANDBOX_GRANT_LABELS } from "../shared/schedule-describe.js";
 
 export function capabilitiesPendingRestart(
   started: SessionCapabilities | null | undefined,
@@ -27,14 +13,15 @@ export function capabilitiesPendingRestart(
   return false;
 }
 
+// Snapshot labels into cards so later renames cannot alter recorded decisions.
 export function describeCapabilityChanges(
   previous: SessionCapabilities,
   next: SessionCapabilities,
 ): SessionSettingsChangeEntry[] {
-  return CAPABILITY_ORDER
+  return (Object.keys(SANDBOX_GRANT_LABELS) as (keyof SessionCapabilities)[])
     .filter((key) => previous[key] !== next[key])
     .map((key) => ({
-      label: CAPABILITY_LABELS[key],
+      label: SANDBOX_GRANT_LABELS[key],
       from: previous[key] ? "on" : "off",
       to: next[key] ? "on" : "off",
       granted: next[key],

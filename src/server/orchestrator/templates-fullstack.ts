@@ -1,5 +1,6 @@
 import type { ProjectTemplate } from "../shared/types.js";
 import { UNIVERSAL_GITIGNORE } from "./template-gitignores.js";
+import { NODE_SHIPIT_YAML, nodeCompose } from "./templates-node.js";
 
 // Install through agent.install: service-side lockfile writes can trigger a restart loop.
 
@@ -90,21 +91,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 }
 `,
       ".gitignore": UNIVERSAL_GITIGNORE,
-      "shipit.yaml": `agent:
-  install:
-    - npm install
-compose: docker-compose.yml
-`,
-      "docker-compose.yml": `services:
-  app:
-    image: node:24-slim
-    working_dir: /app
-    command: npm run dev
-    ports:
-      - "3001:3001"
-    volumes:
-      - .:/app
-`,
+      "shipit.yaml": NODE_SHIPIT_YAML,
+      "docker-compose.yml": nodeCompose({ service: "app", port: 3001 }),
     },
   },
 
@@ -179,21 +167,8 @@ const title = "My Astro Site";
 </html>
 `,
       ".gitignore": UNIVERSAL_GITIGNORE,
-      "shipit.yaml": `agent:
-  install:
-    - npm install
-compose: docker-compose.yml
-`,
-      "docker-compose.yml": `services:
-  dev:
-    image: node:24-slim
-    working_dir: /app
-    command: npm run dev
-    ports:
-      - "5173:5173"
-    volumes:
-      - .:/app
-`,
+      "shipit.yaml": NODE_SHIPIT_YAML,
+      "docker-compose.yml": nodeCompose({ service: "dev", port: 5173 }),
     },
   },
 ];

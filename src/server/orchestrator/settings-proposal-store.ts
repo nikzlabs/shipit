@@ -1,4 +1,5 @@
 import type { DatabaseManager } from "../shared/database.js";
+import { DecisionRecordTable } from "./decision-record-table.js";
 import type {
   SettingsProposalOperation,
   SettingsProposalPhase,
@@ -88,11 +89,9 @@ function fromRow(row: ProposalRow): SettingsProposalRow {
  */
 const UNRESOLVED_PHASES: readonly SettingsProposalPhase[] = ["pending", "applying"];
 
-export class SettingsProposalStore {
-  private db;
-
+export class SettingsProposalStore extends DecisionRecordTable<SettingsProposalPhase, ProposalRow, SettingsProposalRow> {
   constructor(dbManager: DatabaseManager) {
-    this.db = dbManager.db;
+    super(dbManager, "settings_proposals", fromRow, UNRESOLVED_PHASES);
   }
 
   create(row: Omit<SettingsProposalRow, "resolvedAt" | "agentNotified">): void {
@@ -113,13 +112,6 @@ export class SettingsProposalStore {
       row.baseline === undefined ? null : JSON.stringify(row.baseline),
       row.createdAt,
     );
-  }
-
-  get(cardId: string): SettingsProposalRow | null {
-    const row = this.db
-      .prepare("SELECT * FROM settings_proposals WHERE card_id = ?")
-      .get(cardId) as ProposalRow | undefined;
-    return row ? fromRow(row) : null;
   }
 
   /**
@@ -146,73 +138,6 @@ export class SettingsProposalStore {
        ORDER BY created_at DESC, rowid DESC LIMIT 1`,
     ).get(key, repoUrl ?? null) as ProposalRow | undefined;
     return row ? fromRow(row) : null;
-  }
-
-  /**
-   * Commits this row and the transcript row together. Otherwise a row left `pending` under a card that
-   * says `applying` could be claimed a second time.
-   */
-  transaction<T>(fn: () => T): T {
-    return this.db.transaction(fn)();
-  }
-
-  /** Scoped by session, because the card id comes from the client. */
-  setPhase(
-    sessionId: string,
-    cardId: string,
-    phase: SettingsProposalPhase,
-    resolvedAt?: string,
-  ): boolean {
-    const res = this.db
-      .prepare(
-        "UPDATE settings_proposals SET phase = ?, resolved_at = COALESCE(?, resolved_at) WHERE card_id = ? AND session_id = ?",
-      )
-      .run(phase, resolvedAt ?? null, cardId, sessionId);
-    return res.changes > 0;
-  }
-
-  /** Moves a card only out of `from`. The update is the test, so only one of two clicks wins. */
-  claimPhase(
-    sessionId: string,
-    cardId: string,
-    from: SettingsProposalPhase,
-    to: SettingsProposalPhase,
-    resolvedAt?: string,
-  ): boolean {
-    const res = this.db
-      .prepare(
-        "UPDATE settings_proposals SET phase = ?, resolved_at = COALESCE(?, resolved_at) "
-          + "WHERE card_id = ? AND session_id = ? AND phase = ?",
-      )
-      .run(to, resolvedAt ?? null, cardId, sessionId, from);
-    return res.changes > 0;
-  }
-
-  /**
-   * One session's resolved cards the agent has not been told about, oldest first. A read, not a consume:
-   * marking here would lose the outcome if the turn then failed to reach the agent.
-   */
-  listUnnotifiedResolved(sessionId: string): SettingsProposalRow[] {
-    const placeholders = UNRESOLVED_PHASES.map(() => "?").join(", ");
-    const rows = this.db
-      .prepare(
-        `SELECT * FROM settings_proposals
-         WHERE session_id = ? AND agent_notified = 0 AND phase NOT IN (${placeholders})
-         ORDER BY created_at, rowid`,
-      )
-      .all(sessionId, ...UNRESOLVED_PHASES) as ProposalRow[];
-    return rows.map(fromRow);
-  }
-
-  /** Records that the agent has been told about these cards. Scoped by session, like `setPhase`. */
-  markAgentNotified(sessionId: string, cardIds: readonly string[]): void {
-    if (cardIds.length === 0) return;
-    const stmt = this.db.prepare(
-      "UPDATE settings_proposals SET agent_notified = 1 WHERE card_id = ? AND session_id = ?",
-    );
-    this.db.transaction(() => {
-      for (const cardId of cardIds) stmt.run(cardId, sessionId);
-    })();
   }
 
   /** Every card in one phase, for the boot pass that resolves interrupted applies. */

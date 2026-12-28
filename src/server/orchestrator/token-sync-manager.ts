@@ -147,11 +147,10 @@ function holdsProtectableCredential(agentId: AgentId, role: TokenFileRole, file:
 function classifyTokenFreshness(
   agentId: AgentId,
   role: TokenFileRole,
-  read: (file: string) => number | null,
   file: string,
 ): TokenFreshnessReading {
   if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return { kind: "absent" };
-  const at = read(file);
+  const at = TOKEN_FRESHNESS[agentId]?.(file) ?? null;
   if (at !== null) return { kind: "ordered", at };
   return holdsProtectableCredential(agentId, role, file) ? { kind: "unorderable" } : { kind: "absent" };
 }
@@ -159,11 +158,10 @@ function classifyTokenFreshness(
 /** A session's own copy: what is not a regular file inside its tree is no credential. */
 function classifySessionToken(
   agentId: AgentId,
-  read: (file: string) => number | null,
   root: string,
   rel: string,
 ): TokenFreshnessReading {
-  return withTreeFile(root, rel, (file) => classifyTokenFreshness(agentId, "replica", read, file)) ?? { kind: "absent" };
+  return withTreeFile(root, rel, (file) => classifyTokenFreshness(agentId, "replica", file)) ?? { kind: "absent" };
 }
 
 function logUnorderableToken(
@@ -258,7 +256,6 @@ function syncAgentTokenInFromRoot(
 ): void {
   const files = AGENT_TOKEN_FILES[agentId];
   if (!files) return;
-  const freshness = TOKEN_FRESHNESS[agentId] ?? (() => null);
   const sessionDir = perSessionCredentialsDir(credentialsRoot, sessionId);
   const repaired = (opts?.repairLeakedSubtrees ?? true)
     && materializeLeakedSubtreeSymlinks(credentialsRoot, sessionDir, agentId, sourceRoot);
@@ -268,7 +265,7 @@ function syncAgentTokenInFromRoot(
     if (!fs.existsSync(src)) continue;
     const dstRel = delivered[i];
     const dst = path.join(sessionDir, dstRel);
-    const dstReading = classifySessionToken(agentId, freshness, sessionDir, dstRel);
+    const dstReading = classifySessionToken(agentId, sessionDir, dstRel);
     if (dstReading.kind === "unorderable") {
       logUnorderableToken(
         "refused-copy",
@@ -278,7 +275,7 @@ function syncAgentTokenInFromRoot(
       continue;
     }
     if (dstReading.kind === "ordered") {
-      const srcReading = classifyTokenFreshness(agentId, "source", freshness, src);
+      const srcReading = classifyTokenFreshness(agentId, "source", src);
       if (srcReading.kind === "unorderable") {
         logUnorderableToken(
           "skipped-copy",
@@ -724,15 +721,14 @@ export function sessionTokenIsAheadOfSource(
   const sourceRoot = accountId
     ? providerAccountCredentialRoot(credentialsRoot, agentId, accountId)
     : credentialsRoot;
-  const freshness = TOKEN_FRESHNESS[agentId] ?? (() => null);
   const sessionDir = perSessionCredentialsDir(credentialsRoot, sessionId);
   for (const rel of files) {
     let sessionReading: TokenFreshnessReading;
     let sourceReading: TokenFreshnessReading;
     try {
-      sessionReading = classifySessionToken(agentId, freshness, sessionDir, rel);
+      sessionReading = classifySessionToken(agentId, sessionDir, rel);
       if (sessionReading.kind !== "ordered") continue;
-      sourceReading = classifyTokenFreshness(agentId, "source", freshness, path.join(sourceRoot, rel));
+      sourceReading = classifyTokenFreshness(agentId, "source", path.join(sourceRoot, rel));
     } catch {
       continue;
     }
@@ -840,12 +836,11 @@ function syncAgentTokenBackToRoot(
 ): void {
   const files = AGENT_TOKEN_FILES[agentId];
   if (!files) return;
-  const freshness = TOKEN_FRESHNESS[agentId] ?? (() => null);
   const sessionDir = perSessionCredentialsDir(credentialsRoot, sessionId);
   // One descriptor for the check and the copy, so another file cannot take the judged one's place.
   const publish = (rel: string, opened: string): void => {
     const sessionFile = path.join(sessionDir, rel);
-    const sessionReading = classifyTokenFreshness(agentId, "replica", freshness, opened);
+    const sessionReading = classifyTokenFreshness(agentId, "replica", opened);
     if (sessionReading.kind === "absent") return;
     if (sessionReading.kind === "unorderable") {
       logUnorderableToken(
@@ -856,7 +851,7 @@ function syncAgentTokenBackToRoot(
       return;
     }
     const sourceFile = path.join(sourceRoot, rel);
-    const sourceReading = classifyTokenFreshness(agentId, "source", freshness, sourceFile);
+    const sourceReading = classifyTokenFreshness(agentId, "source", sourceFile);
     if (sourceReading.kind === "unorderable") {
       logUnorderableToken(
         "refused-publish",
@@ -945,7 +940,6 @@ export function syncSubAgentSpawnHomeTokenBack(
 ): boolean {
   const files = AGENT_TOKEN_FILES[agentId];
   if (!files) return true;
-  const freshness = TOKEN_FRESHNESS[agentId] ?? (() => null);
   const targetRoot = accountId
     ? providerAccountCredentialRoot(credentialsRoot, agentId, accountId)
     : credentialsRoot;
@@ -953,7 +947,7 @@ export function syncSubAgentSpawnHomeTokenBack(
   const sessionDir = perSessionCredentialsDir(credentialsRoot, sessionId);
   const publish = (rel: string, opened: string): void => {
     const spawnFile = path.join(sessionDir, homeRel, rel);
-    const spawnReading = classifyTokenFreshness(agentId, "replica", freshness, opened);
+    const spawnReading = classifyTokenFreshness(agentId, "replica", opened);
     if (spawnReading.kind === "absent") return;
     const targetFile = path.join(targetRoot, rel);
     if (spawnReading.kind === "unorderable") {
@@ -965,7 +959,7 @@ export function syncSubAgentSpawnHomeTokenBack(
       if (!quarantineTokenCopy(targetRoot, rel, opened)) safeToDelete = false;
       return;
     }
-    const targetReading = classifyTokenFreshness(agentId, "source", freshness, targetFile);
+    const targetReading = classifyTokenFreshness(agentId, "source", targetFile);
     if (targetReading.kind === "unorderable") {
       logUnorderableToken(
         "refused-publish",
