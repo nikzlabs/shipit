@@ -206,6 +206,14 @@ describe("lfsCacheNotice", () => {
     expect(notice?.detail).toContain(`answered ShipIt's request with ${status}`);
   });
 
+  it("asks for a check of the address before a sign-in when an anonymous request gets 404", async () => {
+    makeCache();
+    respond = "404";
+    const notice = await noticeNow();
+    expect(notice?.problem).toBe(`absent:${host}`);
+    expect(notice?.fix).toMatch(/^First check that the LFS address in `\.lfsconfig` is right\./);
+  });
+
   it("claims nothing about a secret that ShipIt failed to look up", async () => {
     makeCache(declared());
     configureLfsHostCredentialResolver(() => Promise.reject(new Error("database locked")));

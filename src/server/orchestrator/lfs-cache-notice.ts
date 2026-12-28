@@ -56,6 +56,10 @@ export async function lfsCacheNotice(
   const { host } = refusal.url;
   const { ref } = failure;
 
+  // Without a sign-in, a 404 is either a wrong address or a server that hides the repository.
+  const checkAddress = answer === "404" && host !== "github.com" && !failure.hadSecret
+    ? "First check that the LFS address in `.lfsconfig` is right. If it is, the server may want a sign-in. "
+    : "";
   const notice = (cause: string, why: string, rest: Pick<RepoNotice, "fix" | "snippet" | "action">): RepoNotice => ({
     source: "lfs-cache",
     problem: cause,
@@ -63,6 +67,7 @@ export async function lfsCacheNotice(
     detail: `${why} Files that \`${ref}\` keeps in Git LFS are missing from the copy that ShipIt `
       + "shares between sessions, so each session has to download them itself.",
     ...rest,
+    fix: checkAddress + rest.fix,
   });
   const answered = answer === "403" || answer === "404"
     ? `answered ShipIt's request with ${answer}`
