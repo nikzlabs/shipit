@@ -11,3 +11,7 @@ export function parseTimestampMs(value: string): number {
   if (m) return Date.parse(`${m[1]}T${m[2]}Z`);
   return Date.parse(value);
 }
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}

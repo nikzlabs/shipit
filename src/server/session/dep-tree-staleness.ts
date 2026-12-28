@@ -97,6 +97,15 @@ export function npmLockfileMismatches(
 const PNPM_VIRTUAL_STORE = ".pnpm";
 const PNPM_INSTALL_STATE_PREFIX = ".pnpm-workspace-state";
 
+/** Empty when `shipit.yaml` cannot be parsed. */
+function declaredDepDirs(workspaceRoot: string): string[] {
+  try {
+    return resolveShipitConfig(workspaceRoot).agent.depDirs;
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Declared pnpm dep dirs over which no install ran. A mounted base may be pruned of packages
  * with install-time builds (docs/276-shared-package-cache-integrity section 5), and a guarded
@@ -105,15 +114,8 @@ const PNPM_INSTALL_STATE_PREFIX = ".pnpm-workspace-state";
  * and filtered ones included; a comparison of package sets would reject those.
  */
 export function unreconciledPnpmDepDirs(workspaceRoot: string): string[] {
-  let depDirs: string[];
-  try {
-    depDirs = resolveShipitConfig(workspaceRoot).agent.depDirs;
-  } catch {
-    return [];
-  }
-
   const out: string[] = [];
-  for (const depDir of depDirs) {
+  for (const depDir of declaredDepDirs(workspaceRoot)) {
     const root = path.join(workspaceRoot, depDir);
     // Only a pnpm tree is in scope; anything else has no state file to be missing.
     if (!fs.existsSync(path.join(root, PNPM_VIRTUAL_STORE, "lock.yaml"))) continue;
@@ -148,15 +150,8 @@ const TOP_LEVEL_PACKAGE_KEY = /^node_modules\/((?:@[^/]+\/)?[^/@][^/]*)$/;
  * read as missing, so no healthy tree reinstalls on every start.
  */
 export function incompleteNpmDepDirs(workspaceRoot: string): IncompleteDepDir[] {
-  let depDirs: string[];
-  try {
-    depDirs = resolveShipitConfig(workspaceRoot).agent.depDirs;
-  } catch {
-    return [];
-  }
-
   const incomplete: IncompleteDepDir[] = [];
-  for (const depDir of depDirs) {
+  for (const depDir of declaredDepDirs(workspaceRoot)) {
     if (path.posix.basename(depDir) !== "node_modules") continue;
     const projectDir = path.join(workspaceRoot, path.dirname(depDir));
     const treeDir = path.join(workspaceRoot, depDir);
@@ -257,16 +252,8 @@ function pathState(p: string): "present" | "absent" | "unknown" {
 export function staleDepDirs(workspaceRoot: string, installCommands: string[]): StaleDepDir[] {
   if (bypassesLockfile(installCommands)) return [];
 
-  let depDirs: string[];
-  try {
-    depDirs = resolveShipitConfig(workspaceRoot).agent.depDirs;
-  } catch {
-    return [];
-  }
-  if (depDirs.length === 0) return [];
-
   const stale: StaleDepDir[] = [];
-  for (const depDir of depDirs) {
+  for (const depDir of declaredDepDirs(workspaceRoot)) {
     // Nested workspace dirs without their own manifest lockfile are skipped.
     const hiddenPath = path.join(workspaceRoot, depDir, HIDDEN_LOCKFILE);
     const lockPath = path.join(workspaceRoot, path.dirname(depDir), NPM_LOCKFILE);

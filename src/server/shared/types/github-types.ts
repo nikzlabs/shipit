@@ -81,8 +81,6 @@ export interface PrCommentAuthor {
   avatarUrl: string;
 }
 
-export type PrAuthor = PrCommentAuthor;
-
 export interface PrIssueComment {
   id: string;
   author: PrCommentAuthor;
@@ -114,7 +112,7 @@ export interface PrStatusSummary {
   prTitle: string;
   prBody: string;
   prCreatedAt?: string;
-  prAuthor?: PrAuthor;
+  prAuthor?: PrCommentAuthor;
   prState: "open" | "merged" | "closed";
   /** When it merged or closed on GitHub. */
   prEndedAt?: string;

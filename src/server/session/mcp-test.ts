@@ -10,7 +10,16 @@ const TEST_TIMEOUT_MS = 30_000;
 const EXIT_AFTER_CLOSED_STDIN_MS = 500;
 const INITIALIZED_ANSWER_MS = 2_000;
 const PROTOCOL_VERSION = "2025-06-18";
-const CLIENT_INFO = { name: "shipit-mcp-test", version: "1.0.0" };
+const INITIALIZE_REQUEST = {
+  jsonrpc: "2.0",
+  id: 1,
+  method: "initialize",
+  params: {
+    protocolVersion: PROTOCOL_VERSION,
+    capabilities: {},
+    clientInfo: { name: "shipit-mcp-test", version: "1.0.0" },
+  },
+};
 
 interface JsonRpcResponse {
   jsonrpc: "2.0";
@@ -133,16 +142,7 @@ function testStdioServer(
       }
     });
 
-    send({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: PROTOCOL_VERSION,
-        capabilities: {},
-        clientInfo: CLIENT_INFO,
-      },
-    });
+    send(INITIALIZE_REQUEST);
   });
 }
 
@@ -188,16 +188,7 @@ async function testHttpServer(
       return JSON.parse(data) as JsonRpcResponse;
     };
 
-    const initRes = await post({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: PROTOCOL_VERSION,
-        capabilities: {},
-        clientInfo: CLIENT_INFO,
-      },
-    });
+    const initRes = await post(INITIALIZE_REQUEST);
     if (initRes.error) throw new Error(`initialize failed: ${initRes.error.message}`);
     const version = (initRes.result as { protocolVersion?: unknown } | undefined)?.protocolVersion;
     if (typeof version === "string") requestHeaders.set("mcp-protocol-version", version);

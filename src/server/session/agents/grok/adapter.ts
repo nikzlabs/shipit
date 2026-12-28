@@ -43,7 +43,7 @@ import {
 } from "../../../shared/spawn-routing.js";
 import { resolveMcpServer } from "../../mcp-resolve.js";
 import { PLAYWRIGHT_MCP_ARGS, PLAYWRIGHT_MCP_COMMAND } from "../playwright-mcp.js";
-import { grokResultErrorText, parseGrokLine, type GrokEvent, type GrokMessage } from "./stream.js";
+import { grokResultErrorText, parseGrokLine, type GrokEvent, type GrokMessage, type GrokUsage } from "./stream.js";
 import { normalizeGrokToolCall, normalizeGrokToolResult } from "./grok-tool-normalizer.js";
 import { renderGrokConfigToml, type GrokMcpServer } from "./config-toml.js";
 import { isGoalControlInFlight, runGrokGoalControl } from "./grok-goal.js";
@@ -497,7 +497,7 @@ export class GrokAdapter
   }
 
   // Context occupancy uses the last call; terminal usage sums all calls.
-  private recordCallContext(usage: { input_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } | undefined): void {
+  private recordCallContext(usage: GrokUsage | undefined): void {
     if (!usage) return;
     const contextTokens =
       (usage.input_tokens ?? 0) +

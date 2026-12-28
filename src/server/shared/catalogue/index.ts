@@ -419,14 +419,7 @@ export function catalogueEntriesForHarness(harnessId: AgentId): CatalogueEntry[]
 }
 
 export function catalogueModelIdsForHarness(harnessId: AgentId): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const entry of catalogueEntriesForHarness(harnessId)) {
-    if (seen.has(entry.model.id)) continue;
-    seen.add(entry.model.id);
-    out.push(entry.model.id);
-  }
-  return out;
+  return [...new Set(catalogueEntriesForHarness(harnessId).map((entry) => entry.model.id))];
 }
 
 export interface ConfiguredCredential {

@@ -15,6 +15,7 @@ import { DatabaseManager } from "../src/server/shared/database.js";
 import { ChatHistoryManager, type PersistedMessage } from "../src/server/orchestrator/chat-history.js";
 import { SessionManager } from "../src/server/orchestrator/sessions.js";
 import type { SessionStatus } from "../src/server/shared/types.js";
+import { getErrorMessage } from "../src/server/shared/utils.js";
 
 const DEFAULT_STATE_DIR = "/workspace/.inner-shipit";
 
@@ -23,10 +24,6 @@ export const TRANSCRIPT_SESSION_ID = "5eeded00-0000-4000-8000-00000000d0c5";
 export const TRANSCRIPT_SESSION_TITLE = "Sample transcript (seeded)";
 
 const log = (msg: string): void => { console.log(`transcript: ${msg}`); };
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
 
 let toolSeq = 0;
 function toolId(): string {
@@ -543,7 +540,7 @@ export async function seedTranscript(
       ensureWorkspace(workspaceDir);
     } catch (err) {
       // A session with no usable workspace still renders its transcript.
-      log(`workspace ${workspaceDir} could not be prepared (${errorMessage(err)}) — continuing`);
+      log(`workspace ${workspaceDir} could not be prepared (${getErrorMessage(err)}) — continuing`);
     }
 
     sessions.track(TRANSCRIPT_SESSION_ID, TRANSCRIPT_SESSION_TITLE, workspaceDir);
@@ -575,7 +572,7 @@ if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
     }
   } else {
     void seedTranscript({}, { force: args.has("--force") }).catch((err: unknown) => {
-      log(`unexpected failure: ${errorMessage(err)}`);
+      log(`unexpected failure: ${getErrorMessage(err)}`);
     });
   }
 }

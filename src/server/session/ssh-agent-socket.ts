@@ -29,6 +29,7 @@ import {
   sshString,
   u32,
 } from "../shared/ssh-wire.js";
+import { getErrorMessage } from "../shared/utils.js";
 
 /** A framed agent message cannot legitimately exceed this; OpenSSH uses 256 KiB. */
 const MAX_MESSAGE_BYTES = 256 * 1024;
@@ -60,7 +61,7 @@ export class SshAgentSocket {
 
     const server = net.createServer((socket) => this.handleConnection(socket));
     server.on("error", (err) => {
-      console.error("[ssh-agent] socket server error:", err instanceof Error ? err.message : String(err));
+      console.error("[ssh-agent] socket server error:", getErrorMessage(err));
     });
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
@@ -119,7 +120,7 @@ export class SshAgentSocket {
           socket.write(next.reply);
         }
       } catch (err) {
-        console.error("[ssh-agent] request failed:", err instanceof Error ? err.message : String(err));
+        console.error("[ssh-agent] request failed:", getErrorMessage(err));
         if (!socket.destroyed) fail();
       } finally {
         draining = false;

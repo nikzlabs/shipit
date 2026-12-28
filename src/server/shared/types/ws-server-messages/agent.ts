@@ -4,6 +4,7 @@ import type { PersistedMessage } from "../../../orchestrator/chat-history.js";
 import type { ToolResultEntry } from "../../../orchestrator/session-runner.js";
 import type { AgentInterfaceProvenance } from "../../agent-interface-sdk/protocol.js";
 import type { SessionMessageOrigin } from "../domain-types.js";
+import type { ModelSelection } from "../../catalogue/types.js";
 
 export interface WsAgentEvent {
   type: "agent_event";
@@ -46,7 +47,7 @@ export interface WsModelSelectionChanged {
   type: "model_selection_changed";
   sessionId: string;
   agentId: AgentId;
-  selection: { serviceId: string; billingMode: "sub" | "key"; modelId: string } | null;
+  selection: ModelSelection | null;
   /** Can remain set when the ID cannot be resolved to a selection. */
   modelId: string | null;
   reasoningEffort: string | null;

@@ -1,3 +1,5 @@
+import { countLines, type SlicedBody } from "./transcript-slice.js";
+
 export interface ParsedSubagentReport {
   text: string;
   meta: string | null;
@@ -84,12 +86,6 @@ export const REPORT_STRIP_FLOOR_BYTES = 200;
 /** What a retired background subagent's result says when it was stopped (docs/109 reqs 10–11). */
 export const STOPPED_TEXT = "_The subagent was stopped before it finished, so there is no report._";
 
-export interface SlicedReport {
-  content: string;
-  totalLines: number;
-  totalBytes: number;
-}
-
 /**
  * docs/339 — the transcript draws no report, only a sub-agent's line, so the
  * report text ships empty and the dialog fetches it on open. Kept on the wire:
@@ -98,7 +94,7 @@ export interface SlicedReport {
  * acknowledgement, and the stopped note, which is under the floor. Text is cut from the parsed blocks,
  * never the raw JSON, so the array stays parseable.
  */
-export function sliceSubagentReport(content: string): SlicedReport | null {
+export function sliceSubagentReport(content: string): SlicedBody | null {
   const { text, meta } = parseSubagentReport(content);
   const totalBytes = utf8Length(content);
   if (utf8Length(text) <= REPORT_STRIP_FLOOR_BYTES) return null;
@@ -158,10 +154,4 @@ function isTextBlock(block: unknown): boolean {
 
 function utf8Length(text: string): number {
   return new TextEncoder().encode(text).length;
-}
-
-function countLines(text: string): number {
-  let lines = 1;
-  for (const ch of text) if (ch === "\n") lines++;
-  return lines;
 }

@@ -540,14 +540,7 @@ export async function handleSessionList(args: string[], deps: RunDeps): Promise<
     success(deps.io, "No spawned sessions for this parent.");
     return;
   }
-  const lines = children.map((c) =>
-    [
-      asString(c.id),
-      asString(c.status) || "idle",
-      asString(c.branch) || "(no branch)",
-      oneLine(asString(c.title)),
-    ].join("\t"),
-  );
+  const lines = children.map(formatPeer);
   success(deps.io, lines.join("\n"));
 }
 

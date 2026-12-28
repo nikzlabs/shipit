@@ -72,26 +72,19 @@ export function fileChangeKindLabel(kind: unknown): string {
 export function normalizeFileChangeDiff(change: { diff?: string }, kind: string): string | undefined {
   if (typeof change.diff !== "string" || !change.diff) return undefined;
   if (kind === "add") {
-    return contentToAddedDiff(change.diff) || undefined;
+    return prefixLines(change.diff, "+") || undefined;
   }
   if (kind === "delete") {
-    return contentToDeletedDiff(change.diff) || undefined;
+    return prefixLines(change.diff, "-") || undefined;
   }
   return change.diff;
 }
 
-export function contentToAddedDiff(content: string): string {
+export function prefixLines(content: string, prefix: "+" | "-"): string {
   if (!content) return "";
   const withoutFinalNewline = content.endsWith("\n") ? content.slice(0, -1) : content;
   if (!withoutFinalNewline) return "";
-  return withoutFinalNewline.split("\n").map((line) => `+${line}`).join("\n");
-}
-
-function contentToDeletedDiff(content: string): string {
-  if (!content) return "";
-  const withoutFinalNewline = content.endsWith("\n") ? content.slice(0, -1) : content;
-  if (!withoutFinalNewline) return "";
-  return withoutFinalNewline.split("\n").map((line) => `-${line}`).join("\n");
+  return withoutFinalNewline.split("\n").map((line) => `${prefix}${line}`).join("\n");
 }
 
 export function summarizeCodexSubagentPrompt(prompt: unknown): string {

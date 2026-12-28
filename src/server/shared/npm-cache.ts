@@ -15,6 +15,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CONTAINER_SESSION_STATE_DIR, DEP_CACHE_CONTAINER_PATH } from "./fs-constants.js";
+import { getErrorMessage } from "./utils.js";
 
 export const SESSION_NPM_CACHE_SUBDIR = "npm-cache";
 
@@ -51,7 +52,7 @@ export function prepareSessionNpmCache(
   try {
     fs.mkdirSync(path.dirname(contentLink), { recursive: true });
   } catch (err) {
-    return { shared: false, reason: message(err) };
+    return { shared: false, reason: getErrorMessage(err) };
   }
 
   try {
@@ -88,13 +89,13 @@ export function prepareSessionNpmCache(
  * real directory — that holds this session's own content.
  */
 function fallBackToPrivate(contentLink: string, err: unknown): NpmCacheSplitOutcome {
-  const reason = message(err);
+  const reason = getErrorMessage(err);
   if (lstatOrNull(contentLink)?.isSymbolicLink() !== true) return { shared: false, reason };
   try {
     fs.rmSync(contentLink, { force: true });
     return { shared: false, reason };
   } catch (rmErr) {
-    return { shared: false, reason: `${reason}; the stale link also survived: ${message(rmErr)}` };
+    return { shared: false, reason: `${reason}; the stale link also survived: ${getErrorMessage(rmErr)}` };
   }
 }
 
@@ -141,7 +142,7 @@ export function pruneSharedNpmIndex(depCacheDir: string): boolean {
     fs.rmSync(dir, { recursive: true, force: true });
     return true;
   } catch (err) {
-    console.warn(`[npm-cache] could not retire the shared npm resolution index ${dir}:`, message(err));
+    console.warn(`[npm-cache] could not retire the shared npm resolution index ${dir}:`, getErrorMessage(err));
     return false;
   }
 }
@@ -160,8 +161,4 @@ function readlinkOrNull(p: string): string | null {
   } catch {
     return null;
   }
-}
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }

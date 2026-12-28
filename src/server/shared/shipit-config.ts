@@ -739,38 +739,11 @@ export function parseShipitConfigText(content: string): ShipitConfig {
 }
 
 export function resolveShipitConfig(dir: string): ShipitConfig {
-  let config: ShipitConfig;
-
-  let content: string | undefined;
+  let content: string;
   try {
     content = readTreeFile(dir, "shipit.yaml").toString("utf-8");
   } catch {
-    config = {
-      agent: { ...AGENT_DEFAULTS, install: [] },
-      hostMounts: [],
-      issues: { trackers: [] },
-      plugins: { ...EMPTY_PLUGIN_REPOS },
-      pluginExports: [],
-      mcp: [],
-      hostedPreviews: [],
-      warnings: [],
-    };
+    return parseShipitConfig(null);
   }
-
-  if (content !== undefined) {
-    config = parseShipitConfigText(content);
-  } else {
-    config ??= {
-      agent: { ...AGENT_DEFAULTS, install: [] },
-      hostMounts: [],
-      issues: { trackers: [] },
-      plugins: { ...EMPTY_PLUGIN_REPOS },
-      pluginExports: [],
-      mcp: [],
-      hostedPreviews: [],
-      warnings: [],
-    };
-  }
-
-  return config;
+  return parseShipitConfigText(content);
 }

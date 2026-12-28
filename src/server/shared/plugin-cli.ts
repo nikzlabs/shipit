@@ -118,7 +118,7 @@ export function planPluginCommands(
 
   const commands: SurfacedPluginCommand[] = [];
   for (const [, group] of byName) {
-    const first = group[0];
+    const { issueKey, ...first } = group[0];
 
     if (group.length > 1) {
       const claimants = group.map((c) => `\`${c.alias}\``).join(", ");
@@ -135,7 +135,7 @@ export function planPluginCommands(
 
     if (RESERVED_PLUGIN_COMMANDS.has(first.name.toLowerCase())) {
       addIssue(
-        first.issueKey,
+        issueKey,
         `Command \`${first.name}\` is a name ShipIt reserves, so it is not on PATH. Rename it `
         + `under the \`use\` entry whose alias is \`${first.alias}\` — `
         + `\`overrides.commands.${first.declared}.as\`.`,
@@ -146,7 +146,7 @@ export function planPluginCommands(
     if (opts.isTaken?.(first.name)) {
       const what = opts.describeTaken?.(first.name) ?? "a program that is already on PATH";
       addIssue(
-        first.issueKey,
+        issueKey,
         `Command \`${first.name}\` would shadow ${what}, so it is not on PATH. Rename it under `
         + `the \`use\` entry whose alias is \`${first.alias}\` — `
         + `\`overrides.commands.${first.declared}.as\`.`,
@@ -154,15 +154,7 @@ export function planPluginCommands(
       continue;
     }
 
-    commands.push({
-      name: first.name,
-      alias: first.alias,
-      repo: first.repo,
-      plugin: first.plugin,
-      declared: first.declared,
-      entry: first.entry,
-      ...(first.memoryBytes !== undefined ? { memoryBytes: first.memoryBytes } : {}),
-    });
+    commands.push(first);
   }
 
   commands.sort((a, b) => a.name.localeCompare(b.name));

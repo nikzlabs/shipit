@@ -1,5 +1,6 @@
 import { Cron } from "croner";
 import type { Schedule, ScheduleTiming } from "./types.js";
+import { getErrorMessage } from "./utils.js";
 
 /**
  * docs/324-scheduled-sessions — when a schedule's runs come due (reqs 16, 17, 29, 34).
@@ -166,7 +167,7 @@ function onceProblem(timing: OnceTiming, timeZone: string, now: Date): string | 
   try {
     run = onceRun(timing, timeZone);
   } catch (err) {
-    return `${at} cannot be worked out ${where}: ${err instanceof Error ? err.message : String(err)}`;
+    return `${at} cannot be worked out ${where}: ${getErrorMessage(err)}`;
   }
   if (!run) return `${at} never comes ${where}.`;
   // The schedule's first slot comes after it is saved (`active_since`), so a past time would never run.
@@ -190,7 +191,7 @@ export function timingProblem(timing: ScheduleTiming, timeZone: string, now = ne
     // UTC has none, and a timing is then accepted or refused the same on every date.
     cron = compile(timing, "UTC");
   } catch (err) {
-    return `"${timingToCron(timing)}" is not a cron expression: ${err instanceof Error ? err.message : String(err)}`;
+    return `"${timingToCron(timing)}" is not a cron expression: ${getErrorMessage(err)}`;
   }
   const runs = take(runsAfter(cron, now), SPACING_CHECK_RUNS);
   if (runs.length === 0) return `"${timingToCron(timing)}" never runs.`;

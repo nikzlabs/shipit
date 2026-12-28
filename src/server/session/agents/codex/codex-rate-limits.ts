@@ -24,6 +24,12 @@ interface CodexRateLimitWindow {
   resetsAt?: number;
 }
 
+interface RateWindow {
+  usedPct: number;
+  resetAt: string;
+  startedAt?: string;
+}
+
 export class CodexRateLimits {
   private _lastTokenUsage: CodexTokenUsage | null = null;
 
@@ -35,8 +41,8 @@ export class CodexRateLimits {
   private _turnRequests: AgentRequestUsage[] = [];
 
   private lastRateLimits: {
-    session: { usedPct: number; resetAt: string; startedAt?: string } | null;
-    weekly: { usedPct: number; resetAt: string; startedAt?: string } | null;
+    session: RateWindow | null;
+    weekly: RateWindow | null;
   } = { session: null, weekly: null };
 
   get lastTokenUsage(): CodexTokenUsage | null {
@@ -100,7 +106,7 @@ export class CodexRateLimits {
   private parseRateWindow(
     raw: unknown,
   ): {
-    window: { usedPct: number; resetAt: string; startedAt?: string };
+    window: RateWindow;
     durationMins: number | null;
   } | null {
     if (!raw || typeof raw !== "object") return null;
@@ -129,7 +135,7 @@ export class CodexRateLimits {
     primary: ReturnType<CodexRateLimits["parseRateWindow"]>,
     secondary: ReturnType<CodexRateLimits["parseRateWindow"]>,
     durationMins: number,
-  ): { usedPct: number; resetAt: string; startedAt?: string } | null {
+  ): RateWindow | null {
     return [primary, secondary].find((candidate) => candidate?.durationMins === durationMins)?.window ?? null;
   }
 

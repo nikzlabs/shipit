@@ -434,7 +434,7 @@ export interface NonTurnFailureCard {
   purpose: "session-naming" | "pr-description";
   serviceId?: string;
   serviceName?: string;
-  billingMode?: "sub" | "key";
+  billingMode?: BillingMode;
   modelId?: string;
   pinned?: boolean;
   fallback: string;
