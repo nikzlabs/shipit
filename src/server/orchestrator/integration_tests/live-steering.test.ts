@@ -469,8 +469,7 @@ describe("Integration: live steering (docs/140)", () => {
       session_id: "plan-desync-session",
       permissionMode: "plan",
     });
-    await new Promise((r) => setTimeout(r, 20));
-    expect(runner.appliedPermissionMode).toBe("plan");
+    await waitFor(() => runner.appliedPermissionMode === "plan", "plan mode is tracked");
 
     client.send({ type: "send_message", text: "Now execute it" });
 
@@ -525,7 +524,8 @@ describe("Integration: live steering (docs/140)", () => {
       },
     });
 
-    await new Promise((r) => setTimeout(r, 30));
+    const runner = (app as any).runnerRegistry.get(client.sessionId);
+    await waitFor(() => runner.appliedPermissionMode === "plan", "plan mode is tracked");
 
     client.send({ type: "send_message", text: "Execute the plan you just described." });
     const steered = await client.receiveType("message_steered");
@@ -603,8 +603,7 @@ describe("Integration: live steering (docs/140)", () => {
         }],
       },
     });
-    await new Promise((r) => setTimeout(r, 30));
-    expect(claude.interrupted).toBe(true);
+    await waitFor(() => claude.interrupted, "the plan interrupted the turn");
 
     claude.emit("event", {
       type: "user",
@@ -674,9 +673,7 @@ describe("Integration: live steering (docs/140)", () => {
         }],
       },
     });
-    await new Promise((r) => setTimeout(r, 30));
-
-    expect(claude.interrupted).toBe(true);
+    await waitFor(() => claude.interrupted, "the plan interrupted the turn");
 
     client.close();
   });

@@ -12,6 +12,8 @@ import {
   StubAuthManager,
   StubGitHubAuthManager,
   FakeClaudeProcess,
+  recordSse,
+  waitFor,
   createTestCredentialStore,
   createTestDatabaseManager,
 } from "./test-helpers.js";
@@ -114,6 +116,8 @@ describe("POST /api/sessions/:id/pr/fix-ci", () => {
 
 describe("POST /api/sessions/:id/pr/auto-fix-pause (docs/186)", () => {
   it("persists the per-session pause flag and re-broadcasts the session list", async () => {
+    const address = await app.listen({ port: 0, host: "127.0.0.1" });
+    const sse = await recordSse(Number(new URL(address).port));
     const res = await app.inject({
       method: "POST",
       url: `/api/sessions/${sessionId}/pr/auto-fix-pause`,
@@ -123,6 +127,13 @@ describe("POST /api/sessions/:id/pr/auto-fix-pause (docs/186)", () => {
     expect(res.json()).toEqual({ paused: true });
     expect(sessionManager.get(sessionId)!.autoFixCiPaused).toBe(true);
     expect(sessionManager.list().find((s) => s.id === sessionId)?.autoFixCiPaused).toBe(true);
+    await waitFor(
+      () => sse.events.some((e) => e.event === "session_list"
+        && (e.data as { sessions: { id: string; autoFixCiPaused?: boolean }[] }).sessions
+          .some((s) => s.id === sessionId && s.autoFixCiPaused === true)),
+      "session_list with the pause flag",
+    );
+    sse.close();
   });
 
   it("removes a saved automatic fix turn on pause, and keeps a manual Fix CI and other held work", async () => {

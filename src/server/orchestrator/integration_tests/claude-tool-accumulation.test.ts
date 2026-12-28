@@ -173,7 +173,6 @@ describe("Integration: Claude tool use accumulation", () => {
       },
     });
     const event1 = await client.receiveType("agent_event");
-    expect(event1.type).toBe("agent_event");
     expect((event1 as any).event.type).toBe("agent_assistant");
     const content1 = (event1 as any).event.content;
     expect(content1).toHaveLength(2);
@@ -194,7 +193,6 @@ describe("Integration: Claude tool use accumulation", () => {
       },
     });
     const event2 = await client.receiveType("agent_event");
-    expect(event2.type).toBe("agent_event");
     const content2 = (event2 as any).event.content;
     expect(content2).toHaveLength(1);
     expect(content2[0]).toMatchObject({ type: "tool_use", id: "t2", name: "Edit" });

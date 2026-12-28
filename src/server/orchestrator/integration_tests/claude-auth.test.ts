@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -15,6 +15,9 @@ import {
   StubAuthManager,
   StubGitHubAuthManager,
   FakeClaudeProcess,
+  recordSse,
+  waitFor,
+  waitForClaude,
   createTestCredentialStore,
   createTestDatabaseManager,
 } from "./test-helpers.js";
@@ -131,6 +134,7 @@ describe("Integration: Claude auth (OAuth & API key)", () => {
   it("send_message when unauthenticated returns an error pointing to Settings (no OAuth popup)", async () => {
     const unauthStub = new StubAuthManager();
     unauthStub.authenticated = false;
+    const startOAuthFlow = vi.spyOn(unauthStub, "startOAuthFlow");
 
     const { unauthApp, unauthPort, unauthTmpDir } = await startUnauthenticatedApp(unauthStub);
 
@@ -141,15 +145,33 @@ describe("Integration: Claude auth (OAuth & API key)", () => {
       client.send({ type: "send_message", text: "hello" });
       const msg = await client.receiveType("error");
 
-      expect(msg).toMatchObject({ type: "error" });
       expect((msg as any).message).toContain("Settings");
       expect((msg as any).message).toContain("not authenticated");
+      expect(startOAuthFlow).not.toHaveBeenCalled();
 
       client.close();
     } finally {
       await unauthApp.close();
       fs.rmSync(unauthTmpDir, { recursive: true, force: true });
     }
+  });
+
+  it("a turn whose token cannot be renewed points to Settings and starts no sign-in", async () => {
+    const startOAuthFlow = vi.spyOn(authManager, "startOAuthFlow");
+    const address = await app.listen({ port: 0, host: "127.0.0.1" });
+    const client = await TestClient.connect(Number(new URL(address).port));
+    await client.receive();
+
+    client.send({ type: "send_message", text: "do work" });
+    const claude = await waitForClaude(() => lastClaude);
+    claude.emit("auth_required");
+    claude.emit("done", 0);
+
+    const msg = await client.receiveType("error");
+    expect((msg as any).message).toContain("Settings");
+    await waitFor(() => !app.runnerRegistry.get(client.sessionId)?.agentBusy, "turn settled");
+    expect(startOAuthFlow).not.toHaveBeenCalled();
+    client.close();
   });
 
   it("set_api_key authenticates and broadcasts agent_auth_complete", async () => {
@@ -167,8 +189,7 @@ describe("Integration: Claude auth (OAuth & API key)", () => {
     const { unauthApp, unauthPort, unauthTmpDir } = await startUnauthenticatedApp(unauthStub);
 
     try {
-      const client = await TestClient.connect(unauthPort);
-      await client.receive();
+      const sse = await recordSse(unauthPort);
 
       const res = await unauthApp.inject({
         method: "POST",
@@ -178,7 +199,10 @@ describe("Integration: Claude auth (OAuth & API key)", () => {
       expect(res.statusCode).toBe(200);
 
       expect(unauthStub.authenticated).toBe(true);
-      client.close();
+      await waitFor(() => sse.events.some((e) => e.event === "agent_auth_complete"), "agent_auth_complete");
+      expect(sse.events.find((e) => e.event === "agent_auth_complete")!.data)
+        .toMatchObject({ loginId: "anthropic-oauth" });
+      sse.close();
     } finally {
       if (origKey) {
         process.env.ANTHROPIC_API_KEY = origKey;

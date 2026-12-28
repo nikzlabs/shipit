@@ -12,6 +12,8 @@ import {
   TestClient,
   StubAuthManager,
   FakeClaudeProcess,
+  recordSse,
+  waitFor,
   waitForClaude,
   createTestCredentialStore,
   createTestDatabaseManager,
@@ -270,14 +272,9 @@ describe("Integration: multi-tab scenarios", () => {
   });
 
   it("full_reset from one tab notifies all tabs", async () => {
-    const session = createSession("reset-session");
-    const session2 = createSession("reset-session-2");
-
-    const tab1 = await TestClient.connect(port, session.sessionId);
-    await tab1.receive();
-
-    const tab2 = await TestClient.connect(port, session2.sessionId);
-    await tab2.receive();
+    createSession("reset-session");
+    createSession("reset-session-2");
+    const tabs = await Promise.all([recordSse(port), recordSse(port)]);
 
     const res = await app.inject({ method: "POST", url: "/api/reset" });
     expect(res.statusCode).toBe(200);
@@ -285,22 +282,19 @@ describe("Integration: multi-tab scenarios", () => {
     const bootstrapRes = await app.inject({ method: "GET", url: "/api/bootstrap" });
     expect(bootstrapRes.json().sessions).toEqual([]);
 
-    tab1.close();
-    tab2.close();
+    await waitFor(
+      () => tabs.every((tab) => tab.events.some((e) => e.event === "full_reset_complete")),
+      "both tabs told of the reset",
+    );
+    for (const tab of tabs) tab.close();
   });
 
-  it("file tree and git log requests are scoped to each connection's viewed session", async () => {
+  it("the file tree route returns only its own session's files", async () => {
     const session1 = createSession("files-session-1");
     const session2 = createSession("files-session-2");
 
     fs.writeFileSync(path.join(session1.sessionDir, "file-from-session1.txt"), "hello from s1");
     fs.writeFileSync(path.join(session2.sessionDir, "file-from-session2.txt"), "hello from s2");
-
-    const tab1 = await TestClient.connect(port, session1.sessionId);
-    await tab1.receive();
-
-    const tab2 = await TestClient.connect(port, session2.sessionId);
-    await tab2.receive();
 
     const treeRes1 = await app.inject({ method: "GET", url: `/api/sessions/${session1.sessionId}/files` });
     const files1 = JSON.stringify(treeRes1.json().tree);
@@ -311,8 +305,5 @@ describe("Integration: multi-tab scenarios", () => {
     const files2 = JSON.stringify(treeRes2.json().tree);
     expect(files2).toContain("file-from-session2.txt");
     expect(files2).not.toContain("file-from-session1.txt");
-
-    tab1.close();
-    tab2.close();
   });
 });

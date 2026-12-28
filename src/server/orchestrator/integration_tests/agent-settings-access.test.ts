@@ -16,6 +16,7 @@ import {
 } from "./test-helpers.js";
 import type { DatabaseManager } from "../../shared/database.js";
 import { runShim, type ShimIO } from "../../session/agent-shim/shipit.js";
+import { GLOBAL_SETTINGS } from "../../shared/settings-catalogue/index.js";
 import { resolveMcpServer } from "../../session/mcp-resolve.js";
 import { addMcpServer } from "../services/mcp.js";
 
@@ -93,7 +94,7 @@ describe("Integration: agent settings access (docs/299)", () => {
     expect(exitCode).toBe(0);
     expect(stdout).toContain("advanced.autoFixCi = on");
     expect(stdout).toContain("advanced.enableSubAgents = on");
-    expect(stdout).toContain("Auto-fix CI when checks fail —");
+    expect(stdout).toContain(`${GLOBAL_SETTINGS["advanced.autoFixCi"].label} —`);
     // Both dialogs, not just the payload scalars (req 5).
     expect(stdout).toContain("roles[].model");
     expect(stdout).toContain("project.allowAgentMerge");
@@ -107,9 +108,10 @@ describe("Integration: agent settings access (docs/299)", () => {
 
     expect(exitCode).toBe(0);
     expect(stdout).toContain("Value: off");
-    expect(stdout).toContain("Allow spawning another agent for a sub-task");
+    const { label, description } = GLOBAL_SETTINGS["advanced.enableSubAgents"];
+    expect(stdout).toContain(label);
     // The whole description, the same words the dialog shows (req 7).
-    expect(stdout).toContain("second-opinion review from a different model");
+    expect(stdout.replace(/\s+/g, " ")).toContain(description);
   });
 
   it("returns the whole catalogue as JSON, read from the catalogue rather than a list here", async () => {

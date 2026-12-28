@@ -171,8 +171,7 @@ describe("rebase flow: API + WS events", () => {
     expect(res.body.status).toBe("started");
 
     await client.receiveType("rebase_started", 5000);
-    const completeMsg = await client.receiveType("rebase_complete", 8_000);
-    expect(completeMsg).toMatchObject({ type: "rebase_complete" });
+    await client.receiveType("rebase_complete", 8_000);
   });
 
   it("keeps commits that somebody else pushed, and tells the user in the banner and the transcript", { timeout: 20_000 }, async () => {
@@ -324,8 +323,7 @@ describe("rebase flow: API + WS events", () => {
     fs.writeFileSync(path.join(sessionDir, "shared.txt"), "merged\n");
     conflictAgent.finish("test-session-1");
 
-    const completeMsg = await client.receiveType("rebase_complete", 8_000);
-    expect(completeMsg).toMatchObject({ type: "rebase_complete" });
+    await client.receiveType("rebase_complete", 8_000);
 
     const finalContent = fs.readFileSync(path.join(sessionDir, "shared.txt"), "utf-8");
     expect(finalContent).not.toContain("<<<<<<<");
@@ -504,8 +502,7 @@ describe("rebase flow: API + WS events", () => {
     const res = await postRebase(sessionId, "main");
     expect(res.status).toBe(200);
 
-    const completeMsg = await client.receiveType("rebase_complete", 10_000);
-    expect(completeMsg).toMatchObject({ type: "rebase_complete" });
+    await client.receiveType("rebase_complete", 10_000);
 
     const log = execSync("git log --oneline", { cwd: sessionDir, env, encoding: "utf-8" });
     expect(log).toContain("Save work before syncing with main");

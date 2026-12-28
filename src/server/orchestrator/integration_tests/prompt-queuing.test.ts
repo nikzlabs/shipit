@@ -159,7 +159,6 @@ describe("Integration: prompt queuing", () => {
 
     const secondClaude = await waitForClaude(() => lastClaude, firstClaude);
     expect(secondClaude.lastPrompt).toBe("Second");
-    expect(secondClaude).not.toBe(firstClaude);
 
     const queueUpdated = await client.receiveType("queue_updated", 5000);
     expect(queueUpdated).toMatchObject({ type: "queue_updated", queue: [] });
@@ -309,7 +308,9 @@ describe("Integration: prompt queuing", () => {
     });
 
     const errorMsg = await client.receiveType("error");
-    expect(errorMsg?.type).toBe("error");
+    expect(errorMsg).toMatchObject({ message: "Image 1: invalid base64 encoding" });
+    expect((await client.drain()).map((m) => m.type)).not.toContain("message_queued");
+    expect(lastClaude).toBeNull();
 
     client.close();
   });

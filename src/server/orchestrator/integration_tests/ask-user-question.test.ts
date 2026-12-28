@@ -51,7 +51,7 @@ async function emitQuestion(claude: FakeClaudeProcess, toolUseId: string): Promi
       }],
     },
   });
-  await new Promise((r) => setTimeout(r, 30));
+  await waitFor(() => claude.interrupted, "the question interrupts the CLI");
 }
 
 describe("Integration: AskUserQuestion / answer_question flow", () => {
@@ -121,8 +121,6 @@ describe("Integration: AskUserQuestion / answer_question flow", () => {
 
     expect(firstClaude.killed).toBe(true);
     expect(firstClaude.stdinData).toEqual([]);
-    expect(lastClaude).not.toBe(firstClaude);
-    expect(lastClaude.runCalled).toBe(true);
     expect(lastClaude.lastPrompt).toBe("Redis");
 
     client.close();
@@ -144,8 +142,6 @@ describe("Integration: AskUserQuestion / answer_question flow", () => {
     client.send({ type: "answer_question", toolUseId: "tool-2", answers: { "0": "PostgreSQL" } });
     await waitForClaude(() => lastClaude, firstClaude);
 
-    expect(lastClaude).not.toBe(firstClaude);
-    expect(lastClaude.runCalled).toBe(true);
     expect(lastClaude.lastPrompt).toBe("PostgreSQL");
     expect(lastClaude.lastSessionId).toBe("existing-sess");
 
@@ -197,8 +193,6 @@ describe("Integration: AskUserQuestion / answer_question flow", () => {
     });
     const resumed = await waitForClaude(() => lastClaude, firstClaude);
 
-    expect(resumed).not.toBe(firstClaude);
-    expect(resumed.runCalled).toBe(true);
     expect(resumed.lastPrompt).toBe("Frontend");
     expect(resumed.lastPermissionMode).toBe("plan");
 
@@ -215,9 +209,8 @@ describe("Integration: AskUserQuestion / answer_question flow", () => {
     const firstClaude = lastClaude;
     firstClaude.finish(sessionId);
 
-    await new Promise((r) => setTimeout(r, 200));
     // Discard status messages from the first turn.
-    await client.drain({ quietMs: 50 });
+    await client.drain({ quietMs: 200 });
 
     client.send({ type: "answer_question", toolUseId: "tool-2", answers: { "0": "PostgreSQL" } });
 
@@ -237,8 +230,6 @@ describe("Integration: AskUserQuestion / answer_question flow", () => {
     expect(sawRunning).toBe(true);
 
     await waitForClaude(() => lastClaude, firstClaude);
-    expect(lastClaude).not.toBe(firstClaude);
-    expect(lastClaude.runCalled).toBe(true);
 
     client.close();
   });
@@ -250,7 +241,6 @@ describe("Integration: AskUserQuestion / answer_question flow", () => {
     client.send({ type: "answer_question", toolUseId: "tool-3", answers: {} });
     const msg = await client.receiveType("error");
 
-    expect(msg.type).toBe("error");
     expect((msg as any).message).toBe("Answer cannot be empty");
 
     client.close();
@@ -273,7 +263,6 @@ describe("Integration: AskUserQuestion / answer_question flow", () => {
     await waitForClaude(() => lastClaude, firstClaude);
 
     expect(firstClaude.killed).toBe(true);
-    expect(lastClaude).not.toBe(firstClaude);
     expect(lastClaude.lastPrompt).toBe(
       "- Pick a feature?: Auth\n- Cache config?: Cache, with TTL",
     );
@@ -297,7 +286,6 @@ describe("Integration: AskUserQuestion / answer_question flow", () => {
     await waitForClaude(() => lastClaude, firstClaude);
 
     expect(firstClaude.killed).toBe(true);
-    expect(lastClaude).not.toBe(firstClaude);
     expect(lastClaude.lastPrompt).toBe("Auth, Cache");
 
     client.close();
@@ -331,12 +319,11 @@ describe("Integration: AskUserQuestion / answer_question flow", () => {
       answers: { "0": "Redis" },
       text: "Redis",
     });
-    await new Promise((r) => setTimeout(r, 100));
+    // The fake records sendUserMessage in stdinData; it does not test NDJSON framing.
+    await waitFor(() => claude.stdinData.includes("Redis"), "answer delivered to stdin");
 
     expect(claude.killed).toBe(false);
     expect(lastClaude).toBe(claude);
-    // The fake records sendUserMessage in stdinData; it does not test NDJSON framing.
-    expect(claude.stdinData).toContain("Redis");
 
     client.close();
   });
@@ -376,7 +363,6 @@ describe("Integration: AskUserQuestion / answer_question flow", () => {
     await waitFor(() => claude.stdinData.includes("Redis"), "answer delivered to stdin");
     expect(claude.killed).toBe(false);
     expect(lastClaude).toBe(claude);
-    expect(claude.stdinData).toContain("Redis");
 
     claude.emit("event", {
       type: "result",
@@ -519,7 +505,6 @@ describe("Integration: AskUserQuestion / answer_question flow", () => {
     });
 
     await waitForClaude(() => lastClaude, strandedClaude);
-    expect(lastClaude).not.toBe(strandedClaude);
     expect(lastClaude.lastPrompt).toBe("Redis");
 
     lastClaude.initSession("string-content-session");

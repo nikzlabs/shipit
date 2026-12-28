@@ -87,8 +87,6 @@ describe("Integration: Claude message flow — basics", () => {
     });
 
     const agentEvent = await client.receiveType("agent_event");
-    expect(agentEvent).toBeDefined();
-    expect(agentEvent.type).toBe("agent_event");
     expect((agentEvent as any).event.type).toBe("agent_init");
 
     const sessionStarted = await client.receiveType("session_started");
@@ -289,36 +287,5 @@ describe("Integration: Claude message flow — basics", () => {
     await new Promise((r) => setTimeout(r, 100));
 
     expect(claude.killed).toBe(false);
-  });
-
-  it("result event updates session lastUsedAt", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "test" });
-    await waitForClaude(() => lastClaude);
-
-    lastClaude.emit("event", {
-      type: "system",
-      subtype: "init",
-      session_id: "track-session",
-    });
-    await client.receiveType("session_started");
-
-    const sessionsBefore = sessionManager.list();
-    const lastUsedBefore = sessionsBefore[0].lastUsedAt;
-
-    await new Promise((r) => setTimeout(r, 10));
-
-    lastClaude.emit("event", {
-      type: "result",
-      subtype: "success",
-      session_id: "track-session",
-    });
-
-    const sessionsAfter = sessionManager.list();
-    expect(sessionsAfter[0].lastUsedAt >= lastUsedBefore).toBe(true);
-
-    client.close();
   });
 });

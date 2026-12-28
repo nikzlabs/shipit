@@ -82,7 +82,6 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
   afterEach(async () => {
     await app.close();
     dbManager.close();
-    await new Promise((r) => setTimeout(r, 50));
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch {
@@ -460,7 +459,10 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
     });
     claude.emit("done", 0);
 
-    await new Promise((r) => setTimeout(r, 50));
+    await waitFor(
+      () => chatHistoryManager.load(client.sessionId).filter((m) => m.role === "assistant").length === 2,
+      "both assistant rows persisted",
+    );
 
     const history = chatHistoryManager.load(client.sessionId);
     const userRows = history.filter((m) => m.role === "user");
@@ -547,6 +549,9 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
 
     const secondClaude = await waitForClaude(() => lastClaude, firstClaude);
     expect(secondClaude.lastPrompt).toBe("Drain me");
+
+    const echoed = await client.receiveUntil((m) => m.type === "system_user_message" && m.text === "Drain me");
+    expect(echoed).toMatchObject({ activity: "Auto-fixing CI…" });
 
     client.close();
   });

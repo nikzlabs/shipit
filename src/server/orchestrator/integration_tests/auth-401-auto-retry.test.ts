@@ -78,19 +78,17 @@ function makeDeps(
 ): {
   deps: SystemTurnDeps;
   sseBroadcast: ReturnType<typeof vi.fn>;
-  startOAuthFlow: ReturnType<typeof vi.fn>;
   persistUserRow: ReturnType<typeof vi.fn>;
   onAgentAuthRequired: ReturnType<typeof vi.fn>;
 } {
   const { deps, sseBroadcast } = makeDispatchTurnDeps(agents, []);
-  const startOAuthFlow = vi.fn();
   const persistUserRow = vi.fn();
   const onAgentAuthRequired = vi.fn();
   if (ensureAgentTokenFresh) deps.ensureAgentTokenFresh = ensureAgentTokenFresh;
   if (turnRoute) deps.prepareAgentEnv = async () => ({ turnRoute });
   deps.listenerDeps.chatHistoryManager.append = persistUserRow;
   deps.listenerDeps.onAgentAuthRequired = onAgentAuthRequired;
-  return { deps, sseBroadcast, startOAuthFlow, persistUserRow, onAgentAuthRequired };
+  return { deps, sseBroadcast, persistUserRow, onAgentAuthRequired };
 }
 
 function recordDurableHistory(deps: SystemTurnDeps): () => any[] {
@@ -461,7 +459,7 @@ describe("runtime-401 auto-retry (docs/179)", () => {
 
   it("heals the token and silently re-dispatches the turn (no sign-in card) on a transient 401", async () => {
     const ensureAgentTokenFresh = vi.fn().mockResolvedValue(true);
-    const { runner, agents, messages, startOAuthFlow } = await startTurn(ensureAgentTokenFresh);
+    const { runner, agents, messages, onAgentAuthRequired } = await startTurn(ensureAgentTokenFresh);
 
     agents[0]!.emit("auth_required");
     agents[0]!.emit("done", 0);
@@ -472,7 +470,7 @@ describe("runtime-401 auto-retry (docs/179)", () => {
     expect(agents[0]!.kill).toHaveBeenCalled();
 
     expect(messages.some((m) => m.type === "auth_required")).toBe(false);
-    expect(startOAuthFlow).not.toHaveBeenCalled();
+    expect(onAgentAuthRequired).not.toHaveBeenCalled();
 
     agents[1]!.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
     agents[1]!.emit("done", 0);
@@ -484,7 +482,7 @@ describe("runtime-401 auto-retry (docs/179)", () => {
 
   it("runs the turn exactly once when the real CLI reports one failure as two events", async () => {
     const ensureAgentTokenFresh = vi.fn().mockResolvedValue(true);
-    const { runner, agents, messages, startOAuthFlow } = await startTurn(ensureAgentTokenFresh);
+    const { runner, agents, messages, onAgentAuthRequired } = await startTurn(ensureAgentTokenFresh);
 
     const feed = feedRealCliOutput(agents[0]!);
     feed(REAL_AUTH_FAILURE_NDJSON);
@@ -498,7 +496,7 @@ describe("runtime-401 auto-retry (docs/179)", () => {
     expect(agents[1]!.run).toHaveBeenCalledTimes(1);
     expect(messages.some((m) => m.type === "error")).toBe(false);
     expect(messages.some((m) => m.type === "auth_required")).toBe(false);
-    expect(startOAuthFlow).not.toHaveBeenCalled();
+    expect(onAgentAuthRequired).not.toHaveBeenCalled();
 
     agents[1]!.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
     agents[1]!.emit("done", 0);
@@ -510,14 +508,13 @@ describe("runtime-401 auto-retry (docs/179)", () => {
 
   it("surfaces a re-auth error pointing to Settings (no re-dispatch, no OAuth popup) when the heal fails — token revoked / rate-limited", async () => {
     const ensureAgentTokenFresh = vi.fn().mockResolvedValue(false);
-    const { runner, agents, messages, sseBroadcast, startOAuthFlow } = await startTurn(ensureAgentTokenFresh);
+    const { runner, agents, messages, sseBroadcast } = await startTurn(ensureAgentTokenFresh);
 
     agents[0]!.emit("auth_required");
     agents[0]!.emit("done", 0);
 
     await waitFor(() => messages.some((m) => m.type === "error"), "re-auth error surfaced");
     expect(ensureAgentTokenFresh).toHaveBeenCalledTimes(1);
-    expect(startOAuthFlow).not.toHaveBeenCalled();
     expect(agents).toHaveLength(1);
     expect(sseBroadcast).toHaveBeenCalledWith("session_agent_finished", { sessionId: "s1" });
     expect(runner.running).toBe(false);
@@ -773,7 +770,7 @@ describe("runtime-401 auto-retry (docs/179)", () => {
 
   it("does not loop: a second auth_required on the re-dispatched turn surfaces the card instead of healing again", async () => {
     const ensureAgentTokenFresh = vi.fn().mockResolvedValue(true);
-    const { runner, agents, messages, startOAuthFlow } = await startTurn(ensureAgentTokenFresh);
+    const { runner, agents, messages } = await startTurn(ensureAgentTokenFresh);
 
     agents[0]!.emit("auth_required");
     agents[0]!.emit("done", 0);
@@ -784,7 +781,6 @@ describe("runtime-401 auto-retry (docs/179)", () => {
     await waitFor(() => messages.some((m) => m.type === "error"), "re-auth error on the retry");
 
     expect(ensureAgentTokenFresh).toHaveBeenCalledTimes(1);
-    expect(startOAuthFlow).not.toHaveBeenCalled();
     expect(agents).toHaveLength(2);
     expect(runner.running).toBe(false);
 
@@ -886,7 +882,7 @@ describe("runtime-401 auto-retry (docs/179)", () => {
     const ensureAgentTokenFresh = vi.fn(
       async (_agentId: AgentId, accountId?: string) => accountId === "acct_healthy",
     );
-    const { runner, agents, startOAuthFlow } = await startTurn(
+    const { runner, agents, onAgentAuthRequired } = await startTurn(
       ensureAgentTokenFresh as unknown as SystemTurnDeps["ensureAgentTokenFresh"],
       { kind: "account", id: "acct_healthy" },
     );
@@ -896,7 +892,7 @@ describe("runtime-401 auto-retry (docs/179)", () => {
 
     await waitFor(() => agents.length === 2 && agents[1]!.run.mock.calls.length === 1, "re-dispatched agent run");
     expect(ensureAgentTokenFresh).toHaveBeenCalledWith("claude", "acct_healthy", { force: true });
-    expect(startOAuthFlow).not.toHaveBeenCalled();
+    expect(onAgentAuthRequired).not.toHaveBeenCalled();
 
     runner.dispose({ force: true });
   });

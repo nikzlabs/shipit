@@ -104,7 +104,7 @@ describe("MCP sign-in bridge (docs/344-mcp-server-sign-in req 5)", () => {
     agePast({ obtainedAt: old() });
     fake.config.refreshDelayMs = 50;
     const results = await Promise.all(clients.map((c) => c.callTool({ name: "search" })));
-    expect(results).toHaveLength(3);
+    expect(results.map((r) => r.content)).toEqual(Array(3).fill([{ type: "text", text: "called" }]));
     expect(fake.refreshCount()).toBe(1);
     expect(fake.reuseDetected()).toBe(false);
   });
@@ -112,8 +112,9 @@ describe("MCP sign-in bridge (docs/344-mcp-server-sign-in req 5)", () => {
   it("opens a new session when the server has lost the old one", async () => {
     const client = await agent();
     fake.dropMcpSessions();
-    const results = await Promise.all([client.callTool({ name: "search" }), client.listTools()]);
-    expect(results).toHaveLength(2);
+    const [called, listed] = await Promise.all([client.callTool({ name: "search" }), client.listTools()]);
+    expect(called.content).toEqual([{ type: "text", text: "called" }]);
+    expect(listed.tools.map((t) => t.name)).toEqual(["search"]);
     expect(fake.requests.filter((r) => r.body.includes('"initialize"') && r.authorization)).toHaveLength(2);
   });
 

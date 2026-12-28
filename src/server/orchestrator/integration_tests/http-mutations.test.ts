@@ -24,6 +24,8 @@ import {
   StubGitHubAuthManager,
   FakeClaudeProcess,
   createTestDatabaseManager,
+  recordSse,
+  waitFor,
 } from "./test-helpers.js";
 import { DatabaseManager } from "../../shared/database.js";
 import { GitHubAuthManager } from "../github-auth.js";
@@ -73,7 +75,6 @@ describe("Integration: HTTP mutation endpoints", () => {
   afterEach(async () => {
     await app.close();
     dbManager.close();
-    await new Promise((r) => setTimeout(r, 50));
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch {
@@ -286,6 +287,11 @@ describe("Integration: HTTP mutation endpoints", () => {
   describe("docs/241: PUT /api/sessions/:id/keep-preview-running", () => {
     it("persists, activates, broadcasts through the canonical list, and disables without stopping", async () => {
       await createSession("keep-1", "Keep me");
+      const address = await app.listen({ port: 0, host: "127.0.0.1" });
+      const sse = await recordSse(Number(new URL(address).port));
+      const lastListed = () => (sse.events.filter((e) => e.event === "session_list").at(-1)
+        ?.data as { sessions: { id: string; keepPreviewRunning?: boolean }[] } | undefined)
+        ?.sessions.find((s) => s.id === "keep-1");
       const enabled = await app.inject({
         method: "PUT",
         url: "/api/sessions/keep-1/keep-preview-running",
@@ -294,6 +300,7 @@ describe("Integration: HTTP mutation endpoints", () => {
       expect(enabled.statusCode).toBe(200);
       expect(sessionManager.get("keep-1")?.keepPreviewRunning).toBe(true);
       expect(app.runnerRegistry.get("keep-1")).toBeDefined();
+      await waitFor(() => lastListed()?.keepPreviewRunning === true, "session_list after enabling");
 
       const disabled = await app.inject({
         method: "PUT",
@@ -303,6 +310,8 @@ describe("Integration: HTTP mutation endpoints", () => {
       expect(disabled.statusCode).toBe(200);
       expect(sessionManager.get("keep-1")?.keepPreviewRunning).toBeUndefined();
       expect(app.runnerRegistry.get("keep-1")).toBeDefined();
+      await waitFor(() => lastListed()?.keepPreviewRunning === undefined, "session_list after disabling");
+      sse.close();
     });
 
     it("rejects invalid bodies and missing sessions", async () => {
@@ -394,6 +403,7 @@ describe("Integration: HTTP mutation endpoints", () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.json().commitHash).toBe(firstHash);
+      expect(fs.existsSync(path.join(dir, "file2.txt"))).toBe(false);
     });
 
     it("returns 404 for non-existent session", async () => {
@@ -740,6 +750,7 @@ describe("Integration: HTTP mutation endpoints", () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.json().success).toBe(true);
+      expect(credentialStore.listCredentialRoutes("anthropic", "key")).toHaveLength(1);
     });
 
     it("returns 400 for invalid key format", async () => {
@@ -1159,7 +1170,6 @@ describe("Integration: HTTP agent mutations", () => {
   afterEach(async () => {
     await app.close();
     dbManager.close();
-    await new Promise((r) => setTimeout(r, 50));
     if (savedOpenAIKey !== undefined) process.env.OPENAI_API_KEY = savedOpenAIKey;
     else delete process.env.OPENAI_API_KEY;
     try {

@@ -12,6 +12,7 @@ import {
   TestClient,
   StubAuthManager,
   FakeClaudeProcess,
+  waitFor,
   waitForClaude,
   createTestCredentialStore,
   createTestDatabaseManager,
@@ -65,6 +66,8 @@ describe("Integration: mid-turn reattach snapshot", () => {
   });
 
   const settle = (ms = 150) => new Promise((r) => setTimeout(r, ms));
+  const persisted = (sessionId: string, text: string) =>
+    waitFor(() => chatHistoryManager.load(sessionId).some((m) => m.text === text), `${text} persisted`);
 
   async function startTurnWithOneGroup(): Promise<TestClient> {
     const client = await TestClient.connect(port);
@@ -87,7 +90,7 @@ describe("Integration: mid-turn reattach snapshot", () => {
       type: "user",
       message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "bytes" }] },
     });
-    await settle();
+    await persisted(client.sessionId, "GROUP-ONE");
     return client;
   }
 
@@ -119,7 +122,7 @@ describe("Integration: mid-turn reattach snapshot", () => {
     expect(hist.messages.map((m) => m.text)).toEqual(["Do the thing", "GROUP-ONE"]);
 
     emitGroupTwo();
-    await settle();
+    await persisted(sessionId, "GROUP-TWO");
 
     const back = await TestClient.connect(port, sessionId);
     const replayed: AnyMsg[] = await back.drain({ quietMs: 300, maxMs: 12_000 });
@@ -198,7 +201,7 @@ describe("Integration: mid-turn reattach snapshot", () => {
     const client = await startTurnWithOneGroup();
     const sessionId = client.sessionId;
     lastClaude.finish("reattach-session");
-    await settle(250);
+    await waitFor(() => !app.runnerRegistry.get(sessionId)?.running, "turn finished");
     client.close();
     await settle();
 

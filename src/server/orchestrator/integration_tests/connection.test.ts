@@ -110,7 +110,6 @@ describe("Integration: Connection", () => {
     client.sendRaw("not valid json {{{");
     const msg = await client.receiveType("error");
 
-    expect(msg.type).toBe("error");
     expect((msg as any).message).toBe("Invalid JSON");
 
     client.close();

@@ -289,14 +289,22 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     expect(r1.statusCode).toBe(200);
     const r2 = await spawn(parentId, { prompt: "second", title: "Second child" });
     expect(r2.statusCode).toBe(200);
+    const [first, second] = [r1, r2].map((r) => (r.json() as { sessionId: string }).sessionId);
 
-    const list = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${parentId}/children`,
-    });
-    expect(list.statusCode).toBe(200);
-    const body = list.json() as { children: { id: string; branch: string }[] };
-    expect(body.children).toHaveLength(2);
+    // The children's own turns move last_used_at to the present, so pin it past that.
+    const setLastUsed = (id: string, at: string) =>
+      dbManager.db.prepare("UPDATE sessions SET last_used_at = ? WHERE id = ?").run(at, id);
+    const listChildren = async () => {
+      const list = await app.inject({ method: "GET", url: `/api/sessions/${parentId}/children` });
+      expect(list.statusCode).toBe(200);
+      return list.json() as { children: { id: string; branch: string }[] };
+    };
+
+    setLastUsed(first, "2099-01-02T00:00:00.000Z");
+    expect((await listChildren()).children.map((c) => c.id)).toEqual([first, second]);
+    setLastUsed(second, "2099-01-03T00:00:00.000Z");
+    const body = await listChildren();
+    expect(body.children.map((c) => c.id)).toEqual([second, first]);
     const branches = body.children.map((c) => c.branch);
     expect(branches.every((b) => b.startsWith("shipit/"))).toBe(true);
     expect(new Set(branches).size).toBe(2);

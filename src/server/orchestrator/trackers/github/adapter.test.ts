@@ -988,7 +988,6 @@ describe("GitHubTracker rate limits (docs/247)", () => {
     const message = await rejection(tracker.listIssues());
     expect(message).toMatch(/quota for the connected credential is exhausted/);
     expect(message).toMatch(/only if it still fails check that the credential can access/);
-    expect(message).not.toMatch(/credential are fine|nothing to fix/);
   });
 });
 

@@ -151,7 +151,6 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     client.close();
     await app.close();
     dbManager.close();
-    await new Promise((r) => setTimeout(r, 50));
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch { /* ignore */ }

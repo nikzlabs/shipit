@@ -172,7 +172,7 @@ describe("POST /api/sessions/:id/pr/merge — agent-running guard", () => {
   it("returns 409 when the session's runner is mid-turn", async () => {
     githubAuth.setGraphqlResult(openPrPayload());
     prStatusPoller.trackSession(sessionId, "https://github.com/test-user/test-repo.git");
-    await new Promise((r) => setTimeout(r, 100));
+    await vi.waitFor(() => expect(prStatusPoller.getStatus(sessionId)).toBeDefined());
 
     const setRunning = await app.inject({
       method: "POST",
@@ -199,7 +199,7 @@ describe("POST /api/sessions/:id/pr/merge — agent-running guard", () => {
   it("returns 409 while post-turn work (commit + debounced push) is in flight", async () => {
     githubAuth.setGraphqlResult(openPrPayload());
     prStatusPoller.trackSession(sessionId, "https://github.com/test-user/test-repo.git");
-    await new Promise((r) => setTimeout(r, 100));
+    await vi.waitFor(() => expect(prStatusPoller.getStatus(sessionId)).toBeDefined());
 
     const setBusy = await app.inject({
       method: "POST",
@@ -231,8 +231,11 @@ describe("POST /api/sessions/:id/pr/merge — agent-running guard", () => {
 
   it("allows merge after the runner finishes the turn", async () => {
     githubAuth.setGraphqlResult(openPrPayload());
+    githubAuth.setPrData({
+      url: "https://github.com/test-user/test-repo/pull/42", number: 42, base: "main", title: "Test PR",
+    });
     prStatusPoller.trackSession(sessionId, "https://github.com/test-user/test-repo.git");
-    await new Promise((r) => setTimeout(r, 100));
+    await vi.waitFor(() => expect(prStatusPoller.getStatus(sessionId)).toBeDefined());
 
     await app.inject({
       method: "POST",
@@ -254,7 +257,8 @@ describe("POST /api/sessions/:id/pr/merge — agent-running guard", () => {
       payload: JSON.stringify({ method: "squash" }),
     });
 
-    expect(res.statusCode).not.toBe(409);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ success: true });
   });
 
   it("forces a merged PR status update after merge succeeds", async () => {
@@ -278,7 +282,7 @@ describe("POST /api/sessions/:id/pr/merge — agent-running guard", () => {
     });
 
     prStatusPoller.trackSession(sessionId, "https://github.com/test-user/test-repo.git");
-    await new Promise((r) => setTimeout(r, 100));
+    await vi.waitFor(() => expect(prStatusPoller.getStatus(sessionId)).toBeDefined());
     sseBroadcast.mockClear();
 
     const res = await app.inject({
@@ -327,14 +331,12 @@ describe("POST /api/sessions/:id/pr/merge — CI-not-ready guard", () => {
 
     prStatusPoller.trackSession(sessionId, "https://github.com/test-user/test-repo.git");
 
-    await new Promise((r) => setTimeout(r, 100));
+    await vi.waitFor(() => expect(prStatusPoller.getStatus(sessionId)).toBeDefined());
 
     // Inject pending state without building the workflow-loader's bare repo fixture.
-    const status = prStatusPoller.getStatus(sessionId);
-    if (status) {
-      status.checks.state = "pending";
-      status.checks.total = 0;
-    }
+    const status = prStatusPoller.getStatus(sessionId)!;
+    status.checks.state = "pending";
+    status.checks.total = 0;
 
     const res = await app.inject({
       method: "POST",
@@ -372,7 +374,7 @@ describe("POST /api/sessions/:id/pr/merge — obsolete-state guard", () => {
 
     githubAuth.setGraphqlResult(openPrPayload());
     prStatusPoller.trackSession(sessionId, "https://github.com/test-user/test-repo.git");
-    await new Promise((r) => setTimeout(r, 100));
+    await vi.waitFor(() => expect(prStatusPoller.getStatus(sessionId)).toBeDefined());
   });
 
   const postMerge = () => app.inject({
@@ -383,10 +385,13 @@ describe("POST /api/sessions/:id/pr/merge — obsolete-state guard", () => {
   });
 
   it("does not hold a branch that carries everything the session has", async () => {
+    githubAuth.setPrData({
+      url: "https://github.com/test-user/test-repo/pull/42", number: 42, base: "main", title: "Test PR",
+    });
     const res = await postMerge();
 
     expect(res.statusCode).toBe(200);
-    expect(res.json().message).not.toMatch(/diverged|Pushed|reached GitHub/);
+    expect(githubAuth.mergePullRequestCalls).toHaveLength(1);
   });
 
   it("does not merge a branch the session has moved past — it pushes the missing work instead", async () => {

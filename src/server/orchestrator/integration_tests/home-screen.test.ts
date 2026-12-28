@@ -55,7 +55,6 @@ describe("Integration: home_create_repo_with_template (HTTP)", () => {
     restoreGitTransports();
     await app.close();
     dbManager.close();
-    await new Promise((r) => setTimeout(r, 50));
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch {
@@ -143,7 +142,7 @@ describe("Integration: home_create_repo_with_template (HTTP)", () => {
     expect(res.statusCode).toBe(400);
   });
 
-  it("returns error for unknown templateId", async () => {
+  it("returns 400 for unknown templateId", async () => {
     await app.inject({ method: "POST", url: "/api/github/token", payload: { token: "ghp_test" } });
 
     const res = await app.inject({
@@ -151,7 +150,8 @@ describe("Integration: home_create_repo_with_template (HTTP)", () => {
       url: "/api/repos",
       payload: { repoName: "my-app", templateId: "nonexistent-template-xyz" },
     });
-    expect(res.statusCode).toBeGreaterThanOrEqual(400);
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toContain("Unknown template");
   });
 
   it("returns 400 for invalid repoName characters", async () => {

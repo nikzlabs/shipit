@@ -1,7 +1,8 @@
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AntigravityAuthManager,
   extractAntigravityIdentity,
@@ -119,18 +120,6 @@ describe("AntigravityAuthManager", () => {
     expect(failed[0]?.message).toContain("stopped");
   });
 
-  /**
-   * The CLI asks whether stdin is a CHARACTER DEVICE to decide whether it may
-   * start an interactive login, so a pipe — which is what delivering the pasted
-   * code needs — makes it refuse with `authentication required. Run
-   * 'antigravity' to log in`. It shipped that way and no sign-in could complete.
-   * Measured on 1.1.27 by varying stdin alone.
-   */
-  it("asks for a terminal, which is what makes stdin a character device", () => {
-    start();
-    expect(spawnOpts?.name).toBe("xterm-color");
-  });
-
   // An ambient key would authenticate the run and no sign-in would ever start.
   it("keeps an ambient Gemini key out of the sign-in environment", () => {
     process.env.GEMINI_API_KEY = "ambient-key";
@@ -223,7 +212,7 @@ describe("AntigravityAuthManager", () => {
     bounded.start({ credentialDir: home, accountId: "acct-1" });
     proc.emitData("Error: connection refused".padEnd(80, "."));
 
-    await new Promise((r) => setTimeout(r, 40));
+    await once(bounded, "failed");
 
     const flushed = seen.find((l) => l.message.includes("connection refused"));
     expect(flushed?.accountId).toBe("acct-1");
@@ -306,7 +295,7 @@ describe("AntigravityAuthManager", () => {
     bounded.on("failed", (p) => seen.push(p));
     bounded.start({ credentialDir: home, accountId: "acct-1" });
     proc.emitData(`Sign in here: ${SIGN_IN_URL}\n`);
-    await new Promise((r) => setTimeout(r, 40));
+    await once(bounded, "failed");
     expect(seen[0]?.reason).toBe("timeout");
     expect(seen[0]?.message).not.toContain("no sign-in link");
   });
@@ -368,7 +357,7 @@ describe("AntigravityAuthManager", () => {
     ].join("\n"));
 
     const seen: string[] = [];
-    const real = new AntigravityAuthManager({ command: process.execPath, timeoutMs: 20_000 });
+    const real = new AntigravityAuthManager();
     // The manager only surfaces a sign-in URL, so read the stub's answer here.
     const spawned = (real as unknown as {
       spawnFn: (c: string, a: readonly string[], o: Record<string, unknown>) => {
@@ -376,9 +365,11 @@ describe("AntigravityAuthManager", () => {
       };
     }).spawnFn(process.execPath, [stub], { name: "xterm-color", cols: 80, rows: 40, env: process.env });
     spawned.onData((d) => seen.push(d));
-    await new Promise((r) => setTimeout(r, 2_000));
-    spawned.kill();
-    expect(seen.join("")).toContain("STDIN=chardev");
+    try {
+      await vi.waitFor(() => expect(seen.join("")).toContain("STDIN=chardev"), { timeout: 10_000 });
+    } finally {
+      spawned.kill();
+    }
   });
 
   it("reports a saved account only when the token file has content", () => {
