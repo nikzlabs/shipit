@@ -420,7 +420,7 @@ describe("gh pr create", () => {
       {
         "POST /agent-ops/pr/create": {
           status: 500,
-          body: { statusCode: 500, error: "Internal Server Error", message: "git push failed:\n  \u001b[31mremote hung up" },
+          body: { statusCode: 500, error: "Internal Server Error", message: "git push failed:\n  \u001b[31mremote \u202ehung up" },
         },
       },
     );

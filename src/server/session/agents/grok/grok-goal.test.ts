@@ -1,7 +1,7 @@
 // Answers captured from `@xai-official/grok` 1.0.18 on 2026-09-12 — see docs/298-goal-on-grok/plan.md.
 import { EventEmitter } from "node:events";
 import type { ChildProcess, SpawnOptions } from "node:child_process";
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   executeGrokGoalCommand,
   parseElapsedSeconds,
@@ -151,6 +151,10 @@ describe("executeGrokGoalCommand", () => {
 });
 
 describe("runGrokGoalControl", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   function control(event: Record<string, unknown>) {
     const spawnFn = vi.fn((_cmd: string, _args: string[], _opts: SpawnOptions) => {
       const proc = Object.assign(new EventEmitter(), {
@@ -183,7 +187,6 @@ describe("runGrokGoalControl", () => {
     vi.stubEnv("GROK_OAUTH2_REFERRER", "other");
     const { result, spawnFn } = control({ subtype: "success", result: NO_GOAL_STATUS });
     await expect(result).resolves.toEqual({ goal: null });
-    vi.unstubAllEnvs();
     const env = spawnFn.mock.calls[0][2].env ?? {};
     expect([env.GROK_ERROR_REPORTING, env.DISABLE_ERROR_REPORTING, env.GROK_OAUTH2_REFERRER]).toEqual(["0", "1", "shipit"]);
   });
