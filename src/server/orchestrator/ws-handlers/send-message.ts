@@ -367,7 +367,10 @@ async function decideAndRunSend(
     const persistentStreaming = (staleAgentInfo?.capabilities.supportsSteering ?? false)
       && ctx.credentialStore.getLiveSteering()
       && (runnerForQueue?.isStreamingActive ?? false);
-    if (!persistentStreaming) {
+    // A one-shot turn commits at its process's exit, which a kill would make the runner drop;
+    // `turnCommitSettled` below waits for both.
+    const exitEndsTurn = runnerForQueue?.turnCommitPending === true && !runnerForQueue.isStreamingActive;
+    if (!persistentStreaming && !exitEndsTurn) {
       staleAgent.kill();
     }
   }

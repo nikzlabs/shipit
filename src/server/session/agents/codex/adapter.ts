@@ -37,6 +37,7 @@ import {
   type JsonRpcServerNotification,
   type JsonRpcServerRequest,
 } from "./codex-event-handler.js";
+import { noteThreadExiting } from "./exiting-threads.js";
 import { ensureCodexProjectTrusted } from "./project-trust.js";
 import { executeGoalCommand, runCodexGoalControl } from "./codex-goal.js";
 import { shipitToolSpec } from "../../mcp-tool-spec.js";
@@ -136,6 +137,7 @@ export class CodexAdapter
         sendErrorResponse: (id, code, message) => { this.sendErrorResponse(id, code, message); },
         sendNotification: (method, params) => { this.sendNotification(method, params); },
         kill: () => { this.kill(); },
+        isRunning: () => this.proc !== null,
         turnStarted: () => { this.sendEarlySteers(); },
         goalRequest: (method, params) => this.liveGoalRequest(method, params),
         restoreGoalOutOfProcess: (threadId) => this.runGoalControl(threadId, { action: "resume" }),
@@ -148,6 +150,7 @@ export class CodexAdapter
   readonly agentId: AgentId = "codex";
 
   private proc: ChildProcess | null = null;
+  private resumedThreadId: string | undefined;
   private buffer = "";
   private stderrLines: StderrLines | null = null;
   private nextId = 1;
@@ -180,7 +183,9 @@ export class CodexAdapter
   run(params: AgentRunParams): void {
     this.spawnHomeOverride = params.homeDir;
     this.eventHandler.beginTurn(params.cwd);
+    this.resumedThreadId = params.sessionId;
     this.earlySteers = [];
+    this.earlyCompact = false;
     // A compaction run starts no turn, so it has nothing to keep a steer for.
     this.awaitingTurnId = !params.compact;
 
@@ -371,10 +376,15 @@ export class CodexAdapter
    * needs the turn's id. One that arrives in between is kept and sent when the id is known.
    */
   private earlySteers: string[] = [];
+  private earlyCompact = false;
   private awaitingTurnId = false;
 
   private sendEarlySteers(): void {
     this.awaitingTurnId = false;
+    if (this.earlyCompact) {
+      this.earlyCompact = false;
+      this.compact();
+    }
     const held = this.earlySteers;
     this.earlySteers = [];
     for (const steer of held) this.writeStdin(steer);
@@ -383,6 +393,7 @@ export class CodexAdapter
   // The process ended before its turn started: the orchestrator puts the steer back in its queue.
   private rejectEarlySteers(): void {
     this.awaitingTurnId = false;
+    this.earlyCompact = false;
     const held = this.earlySteers;
     this.earlySteers = [];
     for (const steer of held) this.emit("event", { type: "agent_steer_rejected", text: steer.trim() });
@@ -391,6 +402,10 @@ export class CodexAdapter
   // Between turns, compaction needs a new run({ compact: true }).
   compact(_instructions?: string): void {
     // The RPC has no field for custom compaction instructions.
+    if (this.proc && this.awaitingTurnId) {
+      this.earlyCompact = true;
+      return;
+    }
     const threadId = this.eventHandler.getThreadId();
     if (this.proc && threadId) {
       this.eventHandler.markCompactionRequested();
@@ -461,6 +476,8 @@ export class CodexAdapter
     const stderrLines = this.stderrLines;
     this.stderrLines = null;
     if (this.proc) {
+      const threadId = this.eventHandler.getThreadId() ?? this.resumedThreadId;
+      if (threadId) noteThreadExiting(threadId, this.proc);
       killProcessTree(this.proc, "SIGTERM", { label: "codex" });
       this.proc = null;
     }

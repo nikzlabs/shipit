@@ -13,6 +13,7 @@ import {
   createTestDatabaseManager,
 } from "./test-helpers.js";
 import { DatabaseManager } from "../../shared/database.js";
+import { GitManager } from "../../shared/git.js";
 import { SessionManager } from "../sessions.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { UsageManager } from "../usage.js";
@@ -460,6 +461,42 @@ describe("rebase flow: API + WS events", () => {
     const postAbortClaude = await waitForClaude(() => latestClaude, claudeAtAbort);
     postAbortClaude.emit("event", { type: "system", subtype: "init", session_id: "test-session-post-abort" });
     postAbortClaude.finish("test-session-post-abort");
+  });
+
+  // The route settles the driver, whose own abort then starts too. Two at once meet on git's
+  // index.lock, and the route answered 500 for a rebase that was being aborted.
+  it("rebase abort endpoint — does not run beside the driver's own abort", { timeout: 15_000 }, async () => {
+    const { sessionId, sessionDir } = await createSession();
+    setupDivergence(sessionDir, { conflicting: true });
+
+    const claudeBeforeRebase = latestClaude;
+    await postRebase(sessionId, "main");
+    await client.receiveType("rebase_conflicts", 5000);
+    await waitForClaude(() => latestClaude, claudeBeforeRebase);
+
+    const realAbort = GitManager.prototype.rebaseAbort;
+    let calls = 0;
+    let active = 0;
+    let mostAtOnce = 0;
+    const spy = vi.spyOn(GitManager.prototype, "rebaseAbort").mockImplementation(async function (this: GitManager) {
+      calls += 1;
+      active += 1;
+      mostAtOnce = Math.max(mostAtOnce, active);
+      try {
+        await new Promise((r) => setTimeout(r, 100));
+        await realAbort.call(this);
+      } finally {
+        active -= 1;
+      }
+    });
+    try {
+      expect(await postRebaseAbort(sessionId)).toBe(200);
+      await vi.waitFor(() => { expect(calls).toBe(2); expect(active).toBe(0); }, 5000);
+      expect(mostAtOnce).toBe(1);
+      expect(await new GitManager(sessionDir).isRebaseInProgress()).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   // The abort route emits `superseded` BEFORE it clears `runner.running`, so the driver's

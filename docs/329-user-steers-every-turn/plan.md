@@ -647,10 +647,6 @@ files this feature does not change.
   limits). The old flag held the session across the decision and the
   compaction. Now a message or a queued entry can start a turn in that window,
   and the two turns then meet on the process.
-- A compaction that is drained at the moment the process of a harness that
-  ends its process with each turn (Codex, OpenCode 2) exits goes to that process as a
-  message. The process ends with no result, and the existing retry starts the
-  compaction on a new process (Part 1, known limits).
 - These differences between a typed turn and a dispatched one stay: with Live
   steering turned off while a resident is alive, a dispatched turn still runs
   on the resident and a typed turn replaces it; a dispatched turn starts one
@@ -671,10 +667,15 @@ files this feature does not change.
   adopts that turn with no delivery id. The merge watch sends its wake again
   when the session is idle.
 - A harness that can steer but ends its process with each turn (Codex, OpenCode 2) is
-  steerable during a work turn and still starts a process per turn. A queued
-  turn drained at the exact moment that process ends can lose its first
-  attempt; the existing no-result retry starts it again. This is today's
-  behaviour for every dispatched turn on that harness.
+  steerable during a work turn and still starts a process per turn. The old
+  process outlives its result: Codex with MCP servers took about 2 s to exit
+  (measured on 0.177.4). The next turn takes the runner's slot from it and
+  never enters it (`processEndsWithTurn`, `releaseResidentThatEndsWithTurn`
+  in `resident-spawn-guard.ts`), and the new Codex process asks for the thread
+  only after the old one has exited (`codex/exiting-threads.ts`), because
+  Codex refuses a second writer. So a Codex turn sent in that time starts only
+  after that exit. If no exit is seen for 15 s, Codex answers the resume
+  itself, and the turn shows its error when it refuses.
 - A work turn can retire the resident process, and its background jobs with
   it, when the session's model, credential route, tool list or MCP servers
   changed. A typed message does the same.
