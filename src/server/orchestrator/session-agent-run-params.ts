@@ -9,6 +9,7 @@ import {
   type PrepareRunParamsFn,
 } from "./agent-run-params-prep.js";
 import { serviceRoutingForSelection } from "./service-routing.js";
+import { selectionFrom } from "./model-switch.js";
 import { recordStatusCardSpawn } from "./session-status-spawn-record.js";
 import { codeModeFor, codeModePerConversation } from "./code-mode.js";
 import { autoMemoryFor } from "./claude-memory.js";
@@ -78,13 +79,7 @@ export async function buildAgentRunParams(
   const serviceRouting = sessionInfo
     ? serviceRoutingForSelection(
         agentId,
-        sessionInfo.serviceId && sessionInfo.billingMode && sessionInfo.model
-          ? {
-              serviceId: sessionInfo.serviceId,
-              billingMode: sessionInfo.billingMode,
-              modelId: sessionInfo.model,
-            }
-          : undefined,
+        selectionFrom(sessionInfo),
         args.turnRoute,
         deps.credentialStore,
       )

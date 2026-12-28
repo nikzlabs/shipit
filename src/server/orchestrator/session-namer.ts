@@ -242,11 +242,7 @@ async function callAgentCli(prompt: string, target: SessionNamingTarget): Promis
         const raw = await callCli("opencode", args, isolatedTarget, extraEnv, { failureFrom: opencodeFailure });
         if (raw.text === null) return raw;
         const parsed = parseOpencodeJsonl(raw.text);
-        if (!parsed.usage) return { ...raw, text: parsed.text };
-        return {
-          text: parsed.text,
-          usage: { ...parsed.usage, durationMs: raw.usage?.durationMs ?? 0 },
-        };
+        return withRunDuration(raw, parsed);
       } finally {
         revokeOpenCodeAccount(target.credentialRoot ?? "", dataHome);
         cleanupConfig?.();
@@ -301,8 +297,7 @@ async function callAgentCli(prompt: string, target: SessionNamingTarget): Promis
         const raw = await callCli("opencode2", args, account ? isolated : target, extraEnv, { killTree: true, failureFrom: opencodeFailure });
         if (raw.text === null) return raw;
         const parsed = parseOpencodeJsonl(raw.text);
-        if (!parsed.usage) return { ...raw, text: parsed.text };
-        return { text: parsed.text, usage: { ...parsed.usage, durationMs: raw.usage?.durationMs ?? 0 } };
+        return withRunDuration(raw, parsed);
       } finally {
         if (account) revokeOpenCodeAccount(target.credentialRoot ?? "", accountHome, "opencode2");
         try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* ignore */ }
@@ -326,11 +321,7 @@ async function callAgentCli(prompt: string, target: SessionNamingTarget): Promis
         const raw = await callCli("grok", args, target, extraEnv);
         if (raw.text === null) return raw;
         const parsed = parseGrokJson(raw.text);
-        if (!parsed.usage) return { ...raw, text: parsed.text };
-        return {
-          text: parsed.text,
-          usage: { ...parsed.usage, durationMs: raw.usage?.durationMs ?? 0 },
-        };
+        return withRunDuration(raw, parsed);
       } finally {
         try { fs.rmSync(grokHomeDir, { recursive: true, force: true }); } catch { /* ignore */ }
       }
@@ -355,13 +346,51 @@ async function callAgentCli(prompt: string, target: SessionNamingTarget): Promis
         const raw = await callCli("antigravity", args, target, extraEnv);
         if (raw.text === null) return raw;
         const parsed = parseAntigravityJson(raw.text);
-        if (!parsed.usage) return { ...raw, text: parsed.text };
-        return { text: parsed.text, usage: { ...parsed.usage, durationMs: raw.usage?.durationMs ?? 0 } };
+        return withRunDuration(raw, parsed);
       } finally {
         spawnHome.cleanup();
       }
     }
   }
+}
+
+function withRunDuration(raw: CliRun, parsed: { text: string | null; usage?: SessionNameUsage }): CliRun {
+  if (!parsed.usage) return { ...raw, text: parsed.text };
+  return { text: parsed.text, usage: { ...parsed.usage, durationMs: raw.usage?.durationMs ?? 0 } };
+}
+
+function finiteNumber(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) ? v : undefined;
+}
+
+interface UsageEnvelope {
+  total_cost_usd?: unknown;
+  usage?: {
+    input_tokens?: unknown;
+    output_tokens?: unknown;
+    cache_read_input_tokens?: unknown;
+    cache_creation_input_tokens?: unknown;
+  };
+}
+
+/** Empty when the envelope reports no cost and no tokens. */
+function envelopeUsage(envelope: UsageEnvelope, durationMs: number): { usage?: SessionNameUsage } {
+  const costUsd = finiteNumber(envelope.total_cost_usd);
+  const inputTokens = finiteNumber(envelope.usage?.input_tokens);
+  const outputTokens = finiteNumber(envelope.usage?.output_tokens);
+  const cacheReadTokens = finiteNumber(envelope.usage?.cache_read_input_tokens);
+  const cacheCreateTokens = finiteNumber(envelope.usage?.cache_creation_input_tokens);
+  if (costUsd === undefined && inputTokens === undefined && outputTokens === undefined) return {};
+  return {
+    usage: {
+      durationMs,
+      ...(costUsd !== undefined ? { costUsd } : {}),
+      ...(inputTokens !== undefined ? { inputTokens } : {}),
+      ...(outputTokens !== undefined ? { outputTokens } : {}),
+      ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+      ...(cacheCreateTokens !== undefined ? { cacheCreateTokens } : {}),
+    },
+  };
 }
 
 /** `--output-format json` is the bare result object: `response`, `usage`, `status`. */
@@ -377,10 +406,9 @@ function parseAntigravityJson(stdout: string): { text: string | null; usage?: Se
     response?: unknown;
     usage?: { input_tokens?: unknown; output_tokens?: unknown; cache_read_tokens?: unknown };
   };
-  const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
-  const input = num(envelope.usage?.input_tokens);
-  const output = num(envelope.usage?.output_tokens);
-  const cacheRead = num(envelope.usage?.cache_read_tokens);
+  const input = finiteNumber(envelope.usage?.input_tokens);
+  const output = finiteNumber(envelope.usage?.output_tokens);
+  const cacheRead = finiteNumber(envelope.usage?.cache_read_tokens);
   const text = typeof envelope.response === "string" ? envelope.response : null;
   if (text === null) return { text: stdout };
   if (input === undefined && output === undefined) return { text };
@@ -404,36 +432,10 @@ function parseGrokJson(stdout: string): { text: string | null; usage?: SessionNa
     return { text: stdout };
   }
   if (typeof parsed !== "object" || parsed === null) return { text: stdout };
-  const envelope = parsed as {
-    text?: unknown;
-    total_cost_usd?: unknown;
-    usage?: {
-      input_tokens?: unknown;
-      output_tokens?: unknown;
-      cache_read_input_tokens?: unknown;
-      cache_creation_input_tokens?: unknown;
-    };
-  };
-  const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
-  const usage: SessionNameUsage = {
-    durationMs: 0,
-    ...(num(envelope.total_cost_usd) !== undefined ? { costUsd: num(envelope.total_cost_usd) } : {}),
-    ...(num(envelope.usage?.input_tokens) !== undefined ? { inputTokens: num(envelope.usage?.input_tokens) } : {}),
-    ...(num(envelope.usage?.output_tokens) !== undefined ? { outputTokens: num(envelope.usage?.output_tokens) } : {}),
-    ...(num(envelope.usage?.cache_read_input_tokens) !== undefined
-      ? { cacheReadTokens: num(envelope.usage?.cache_read_input_tokens) }
-      : {}),
-    ...(num(envelope.usage?.cache_creation_input_tokens) !== undefined
-      ? { cacheCreateTokens: num(envelope.usage?.cache_creation_input_tokens) }
-      : {}),
-  };
+  const envelope = parsed as UsageEnvelope & { text?: unknown };
   const text = typeof envelope.text === "string" ? envelope.text : null;
-  const hasTelemetry =
-    usage.costUsd !== undefined
-    || usage.inputTokens !== undefined
-    || usage.outputTokens !== undefined;
   if (text === null) return { text: stdout };
-  return hasTelemetry ? { text, usage } : { text };
+  return { text, ...envelopeUsage(envelope, 0) };
 }
 
 function accumulateOpencode(stdout: string): OpencodeTurnAccumulator {
@@ -469,38 +471,11 @@ function opencodeFailure(stdout: string): string | undefined {
 
 function parseClaudeJson(stdout: string): { text: string | null; usage?: SessionNameUsage } {
   try {
-    const parsed = JSON.parse(stdout) as {
-      result?: unknown;
-      total_cost_usd?: unknown;
-      duration_ms?: unknown;
-      usage?: {
-        input_tokens?: unknown;
-        output_tokens?: unknown;
-        cache_read_input_tokens?: unknown;
-        cache_creation_input_tokens?: unknown;
-      };
-    };
+    const parsed = JSON.parse(stdout) as UsageEnvelope & { result?: unknown; duration_ms?: unknown };
     if (typeof parsed !== "object" || parsed === null) return { text: stdout };
-    const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
-    const usage: SessionNameUsage = {
-      durationMs: num(parsed.duration_ms) ?? 0,
-      ...(num(parsed.total_cost_usd) !== undefined ? { costUsd: num(parsed.total_cost_usd) } : {}),
-      ...(num(parsed.usage?.input_tokens) !== undefined ? { inputTokens: num(parsed.usage?.input_tokens) } : {}),
-      ...(num(parsed.usage?.output_tokens) !== undefined ? { outputTokens: num(parsed.usage?.output_tokens) } : {}),
-      ...(num(parsed.usage?.cache_read_input_tokens) !== undefined
-        ? { cacheReadTokens: num(parsed.usage?.cache_read_input_tokens) }
-        : {}),
-      ...(num(parsed.usage?.cache_creation_input_tokens) !== undefined
-        ? { cacheCreateTokens: num(parsed.usage?.cache_creation_input_tokens) }
-        : {}),
-    };
-    const hasTelemetry =
-      usage.costUsd !== undefined
-      || usage.inputTokens !== undefined
-      || usage.outputTokens !== undefined;
     return {
       text: typeof parsed.result === "string" ? parsed.result : stdout,
-      ...(hasTelemetry ? { usage } : {}),
+      ...envelopeUsage(parsed, finiteNumber(parsed.duration_ms) ?? 0),
     };
   } catch {
     return { text: stdout };
@@ -521,7 +496,6 @@ function parseCodexJsonl(stdout: string): {
   /** Unlike `failure`, never a warning that Codex reported as an error item. */
   turnFailure?: string;
 } {
-  const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
   let text: string | null = null;
   let errorMessage: string | undefined;
   let turnFailure: string | undefined;
@@ -548,10 +522,10 @@ function parseCodexJsonl(stdout: string): {
       const reported = event.usage as Record<string, unknown> | undefined;
       if (!reported) continue;
       const tokens = disjointCodexTokens({
-        inputTokens: num(reported.input_tokens),
-        outputTokens: num(reported.output_tokens),
-        cachedInputTokens: num(reported.cached_input_tokens),
-        cacheWriteInputTokens: num(reported.cache_write_input_tokens),
+        inputTokens: finiteNumber(reported.input_tokens),
+        outputTokens: finiteNumber(reported.output_tokens),
+        cachedInputTokens: finiteNumber(reported.cached_input_tokens),
+        cacheWriteInputTokens: finiteNumber(reported.cache_write_input_tokens),
       });
       if (!tokens) continue;
       usage = {

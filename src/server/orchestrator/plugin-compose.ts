@@ -579,21 +579,12 @@ function validateFragmentEnvironment(name: string, raw: unknown): void {
   throw new PluginFragmentError(`its compose service \`${name}\`: \`environment\` must be a list or mapping.`);
 }
 
-export interface PluginComposeService {
-  name: string;
-  sourceName: string;
-  alias: string;
-  repo: string;
-  plugin: string;
-  preview: "auto" | "manual";
-  port?: number;
+export interface PluginComposeService
+  extends Omit<PluginFragmentService, "definition" | "fragmentDir" | "commit" | "generationId" | "checkoutDir"> {
   definition: Record<string, unknown>;
-  credentials: readonly string[];
   externalVolumes: string[];
-  self: boolean;
   // Atomic settings writes replace the inode. This label forces Compose to remount the file.
   settingsFingerprint?: string;
-  mcp?: ServiceMcpHost;
 }
 
 export interface PluginMountOptions {

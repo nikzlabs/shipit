@@ -1,4 +1,5 @@
 import type { DatabaseManager } from "../shared/database.js";
+import { DecisionRecordTable } from "./decision-record-table.js";
 import type { ScheduleProposalPhase, ScheduleTiming, SessionStartSpec } from "../shared/types.js";
 
 /**
@@ -70,11 +71,9 @@ function fromRow(row: Row): ScheduleProposalRecord {
   };
 }
 
-export class ScheduleProposalStore {
-  private db;
-
+export class ScheduleProposalStore extends DecisionRecordTable<ScheduleProposalPhase, Row, ScheduleProposalRecord> {
   constructor(dbManager: DatabaseManager) {
-    this.db = dbManager.db;
+    super(dbManager, "schedule_proposals", fromRow, ["pending"]);
   }
 
   create(record: Omit<ScheduleProposalRecord, "resolvedAt" | "agentNotified">): void {
@@ -93,59 +92,9 @@ export class ScheduleProposalStore {
     );
   }
 
-  get(cardId: string): ScheduleProposalRecord | null {
-    const row = this.db.prepare("SELECT * FROM schedule_proposals WHERE card_id = ?").get(cardId) as Row | undefined;
-    return row ? fromRow(row) : null;
-  }
-
-  /** The record and the transcript row commit together; they are in the same database. */
-  transaction<T>(fn: () => T): T {
-    return this.db.transaction(fn)();
-  }
-
-  setPhase(sessionId: string, cardId: string, phase: ScheduleProposalPhase, resolvedAt?: string): boolean {
-    return this.db.prepare(
-      "UPDATE schedule_proposals SET phase = ?, resolved_at = COALESCE(?, resolved_at) WHERE card_id = ? AND session_id = ?",
-    ).run(phase, resolvedAt ?? null, cardId, sessionId).changes > 0;
-  }
-
-  /** The update is the test, so of two racing clicks only one moves the record. */
-  claimPhase(
-    sessionId: string,
-    cardId: string,
-    from: ScheduleProposalPhase,
-    to: ScheduleProposalPhase,
-    resolvedAt?: string,
-  ): boolean {
-    return this.db.prepare(
-      "UPDATE schedule_proposals SET phase = ?, resolved_at = COALESCE(?, resolved_at) "
-        + "WHERE card_id = ? AND session_id = ? AND phase = ?",
-    ).run(to, resolvedAt ?? null, cardId, sessionId, from).changes > 0;
-  }
-
   /** Records the schedule Confirm created. */
   setScheduleId(sessionId: string, cardId: string, scheduleId: string): void {
     this.db.prepare("UPDATE schedule_proposals SET schedule_id = ? WHERE card_id = ? AND session_id = ?")
       .run(scheduleId, cardId, sessionId);
-  }
-
-  /** One session's resolved cards the agent has not been told about, oldest first. A read, not a consume. */
-  listUnnotifiedResolved(sessionId: string): ScheduleProposalRecord[] {
-    const rows = this.db.prepare(
-      `SELECT * FROM schedule_proposals
-       WHERE session_id = ? AND agent_notified = 0 AND phase != 'pending'
-       ORDER BY created_at, rowid`,
-    ).all(sessionId) as Row[];
-    return rows.map(fromRow);
-  }
-
-  markAgentNotified(sessionId: string, cardIds: readonly string[]): void {
-    if (cardIds.length === 0) return;
-    const stmt = this.db.prepare(
-      "UPDATE schedule_proposals SET agent_notified = 1 WHERE card_id = ? AND session_id = ?",
-    );
-    this.db.transaction(() => {
-      for (const cardId of cardIds) stmt.run(cardId, sessionId);
-    })();
   }
 }

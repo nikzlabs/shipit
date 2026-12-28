@@ -114,11 +114,9 @@ export class PrPollingSupervisor {
       const last = this.lastPolledAt.get(repoKey) ?? 0;
       if (now - last < interval) continue;
 
-      const slash = repoKey.indexOf("/");
-      if (slash <= 0) continue;
-      const owner = repoKey.slice(0, slash);
-      const repo = repoKey.slice(slash + 1);
-      this.pollRepo(repoKey, owner, repo).catch((err: unknown) => {
+      const tracked = this.tracker.repoOf(sessionId);
+      if (!tracked) continue;
+      this.pollRepo(repoKey, tracked.owner, tracked.repo).catch((err: unknown) => {
         console.error(`[pr-poller] Error polling ${repoKey}:`, err);
       });
     }

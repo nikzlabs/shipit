@@ -7,6 +7,7 @@ import { buildAgentRerouteNotice } from "./agent-reroute-notice.js";
 import {
   conformSelectionToAgent,
   describeSelectionMove,
+  isEligibleOnAgent,
   modelSelectionFrom,
   selectionFrom,
   verifyExplicitSelection,
@@ -614,14 +615,7 @@ export async function registerRoutes(
             : undefined;
         try {
           // Browser seeds can outlive the credentials that made them eligible.
-          const seedEligible =
-            seeded
-            && (agentRegistry.get(perConnectionAgentId)?.eligibleModels ?? []).some(
-              (m) =>
-                m.serviceId === seeded.serviceId
-                && m.billingMode === seeded.billingMode
-                && m.modelId === seeded.modelId,
-            );
+          const seedEligible = isEligibleOnAgent(agentRegistry.get(perConnectionAgentId), seeded);
           if (seeded && selectionExists(seeded) && seedEligible) {
             sessionManager.setModelSelection(sessionId, seeded);
           } else {
@@ -644,10 +638,7 @@ export async function registerRoutes(
           : undefined;
       let selectedReasoning: string | undefined = session.reasoningEffort ?? requestedReasoning;
       {
-        const reasoningSelection =
-          session.serviceId && session.billingMode && session.model
-            ? { serviceId: session.serviceId, billingMode: session.billingMode, modelId: session.model }
-            : undefined;
+        const reasoningSelection = selectionFrom(session);
         if (
           selectedReasoning
           && !selectionHonoursEffort(perConnectionAgentId, reasoningSelection, selectedReasoning)
@@ -1381,10 +1372,7 @@ export async function registerRoutes(
             const effort = msg.effort;
             if (effort !== null) {
               const active = activeAppSessionId ? sessionManager.get(activeAppSessionId) : undefined;
-              const reasoningSelection =
-                active?.serviceId && active.billingMode && active.model
-                  ? { serviceId: active.serviceId, billingMode: active.billingMode, modelId: active.model }
-                  : undefined;
+              const reasoningSelection = selectionFrom(active);
               if (!selectionHonoursEffort(ctx.getActiveAgentId(), reasoningSelection, effort)) {
                 send({ type: "error", message: `Invalid reasoning effort "${effort}" for ${reasoningAgent?.name ?? "this agent"}` });
                 return;

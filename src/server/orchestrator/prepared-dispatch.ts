@@ -86,46 +86,23 @@ const DISPATCH_FIELDS: Record<keyof AgentDispatchOptions, true> = {
 
 const DISPATCH_FIELD_KEYS = Object.keys(DISPATCH_FIELDS) as (keyof AgentDispatchOptions)[];
 
-export function prepareDispatch(init: AgentDispatchInit): PreparedDispatch {
-  const opts: AgentDispatchOptions = { text: init.text };
+function pickDispatchFields(source: AgentDispatchOptions): PreparedDispatch {
+  const opts: AgentDispatchOptions = { text: source.text };
   const sink = opts as unknown as Record<string, unknown>;
   for (const key of DISPATCH_FIELD_KEYS) {
     if (key === "text") continue;
-    const value = init[key];
+    const value = source[key];
     if (value !== undefined) sink[key] = value;
   }
   return opts as PreparedDispatch;
 }
 
+export function prepareDispatch(init: AgentDispatchInit): PreparedDispatch {
+  return pickDispatchFields(init);
+}
+
 export function queuedMessageToDispatchOptions(next: QueuedMessage): PreparedDispatch {
-  return prepareDispatch({
-    text: next.text,
-    agentInterface: next.agentInterface,
-    messageOrigin: next.messageOrigin,
-    execution: next.execution,
-    activity: next.activity,
-    images: next.images,
-    files: next.files,
-    uploads: next.uploads,
-    permissionMode: next.permissionMode,
-    postTurn: next.postTurn,
-    automatic: next.automatic,
-    ciAutoFix: next.ciAutoFix,
-    heldId: next.heldId,
-    onTurnComplete: next.onTurnComplete,
-    deliveryId: next.deliveryId,
-    dictated: next.dictated,
-    resetMergedBranch: next.resetMergedBranch,
-    compactContext: next.compactContext,
-    silent: next.silent,
-    bestEffortSteer: next.bestEffortSteer,
-    unattended: next.unattended,
-    promptShown: next.promptShown,
-    clientRequestId: next.clientRequestId,
-    sendOrder: next.sendOrder,
-    steeredDispatch: next.steeredDispatch,
-    uploadPaths: next.uploadPaths,
-  });
+  return pickDispatchFields(next);
 }
 
 export function withSettlement(
