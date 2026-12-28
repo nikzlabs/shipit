@@ -248,7 +248,7 @@ async function runDispatchedTurnInner(
     && isCommandInvocation(text, getAgentCapabilities(agentId)?.skillInvocationPrefix);
 
   const takesPrefix = !isCompactRequest && !nativeCommand;
-  // A driver-owned turn (postTurn:none) carries only what does not belong to the session's own turns.
+  // A driver-owned turn (postTurn:none) carries only card outcomes and the dependency notice.
   const takesOwnPrefix = takesPrefix && opts.postTurn !== "none";
 
   // Reset once per message, outside retries. postTurn:none belongs to an ongoing git operation.

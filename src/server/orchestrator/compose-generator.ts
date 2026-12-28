@@ -2039,11 +2039,6 @@ function overlayMountsForService(
   return mounts;
 }
 
-/**
- * Self only: a tracked plugin's service starts without waiting for agent.install (docs/137), so
- * it must not read the project's dep dirs. A one-shot command run has no such ordering and does
- * mount them — see `plugin-cli-run.ts`.
- */
 function pluginWorkspaceMounts(rawVolumes: unknown[], workspaceSubpath: string): WorkspaceMountRecord[] {
   return rawVolumes.flatMap((vol) => {
     if (!isMapping(vol) || typeof vol.target !== "string") return [];
@@ -2203,6 +2198,9 @@ export function generateComposeOverride(
     const depDirs = opts.overlayDepDirs ?? [];
     if (depDirs.length > 0 && opts.workspaceVolume) {
       const isPlugin = svc.origin?.kind === "plugin";
+      // Self only: a tracked plugin's service starts without waiting for agent.install (docs/137), so
+      // it must not read the project's dep dirs. A one-shot command run has no such ordering and does
+      // mount them — see `plugin-cli-run.ts`.
       const overlayMounts = isPlugin
         ? (!svc.origin?.self || opts.workspaceSubpath === undefined ? [] : overlayMountsForService(
           pluginWorkspaceMounts((entry.volumes as unknown[] | undefined) ?? [], opts.workspaceSubpath),

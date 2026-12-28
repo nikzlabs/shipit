@@ -6,7 +6,7 @@ import { isIsolatedNetwork } from "./egress-firewall.js";
 
 export const RESERVED_EGRESS_LABEL_PREFIX = "shipit-egress-";
 
-/** Undefined for anything but a readable object, so each caller refuses. */
+/** Undefined when Docker gives no readable answer, so each caller refuses. */
 async function inspectJson(socketPath: string, apiPath: string): Promise<Record<string, unknown> | undefined> {
   try {
     const result = await forwardToDocker(socketPath, "GET", apiPath, {});
