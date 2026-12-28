@@ -1,14 +1,7 @@
 import type { WsBranchSyncedCard } from "../../../server/shared/types.js";
-import { useSessionStore } from "../../stores/session-store.js";
+import { appendCardOnce } from "./append-card-once.js";
 import type { Handler } from "./types.js";
 
 export const handleBranchSyncedCard: Handler<WsBranchSyncedCard> = (_ctx, data) => {
-  const session = useSessionStore.getState();
-  if (session.messages.some((m) => m.branchSynced?.cardId === data.card.cardId)) return;
-
-  session.setMessages((prev) =>
-    prev.some((m) => m.branchSynced?.cardId === data.card.cardId)
-      ? prev
-      : [...prev, { role: "assistant" as const, text: "", branchSynced: data.card }],
-  );
+  appendCardOnce((m) => m.branchSynced?.cardId === data.card.cardId, { branchSynced: data.card });
 };

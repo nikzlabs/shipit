@@ -1,3 +1,4 @@
+import { useCallback } from "react";
 import { useSessionStore } from "../stores/session-store.js";
 import { usePrStore } from "../stores/pr-store.js";
 import { useSettingsStore } from "../stores/settings-store.js";
@@ -157,7 +158,7 @@ export function computeAttentionReason({
 
   const ciFailed = checks?.state === "failure";
   if (ciFailed) {
-    if (autoFix?.status === "exhausted") return "CI fix failed after 3 attempts";
+    if (autoFix?.status === "exhausted") return `CI fix failed after ${autoFix.maxAttempts} attempts`;
     const autoFixing = autoFix?.status === "running" || (autoFixEnabled && !autoFixPaused);
     if (!autoFixing) return "CI checks failed";
   }
@@ -167,7 +168,7 @@ export function computeAttentionReason({
 
   // Not inside the CI branch: a CI failure auto-fix is handling must not hide a conflict nobody is.
   if (prState === "open" && mergeable === "conflicting") {
-    if (autoResolve?.status === "exhausted") return "Conflict resolution failed after 3 attempts";
+    if (autoResolve?.status === "exhausted") return `Conflict resolution failed after ${autoResolve.maxAttempts} attempts`;
     if (autoResolve?.status === "running") return null;
     if (autoResolveEnabled && !autoResolvePaused) return notStarted;
     return "PR has merge conflicts";
@@ -211,4 +212,27 @@ export function useAttentionInfo(session: SessionListRow): string | null {
     card, status, isAgentRunning, awaitingPermission, hasBackgroundTasks, autoFixEnabled, autoResolveEnabled,
     ...rowAttentionInputs(session, statusCardOn),
   });
+}
+
+/** The same answer for a list: the returned function changes only when an input of an attention reason does. */
+export function useAttentionReasonOf(): (session: SessionListRow) => string | null {
+  const activeRunnerSessions = useSessionStore((s) => s.activeRunnerSessions);
+  const awaitingPermissionSessions = useSessionStore((s) => s.awaitingPermissionSessions);
+  const backgroundTaskSessions = useSessionStore((s) => s.backgroundTaskSessions);
+  const cardBySession = usePrStore((s) => s.cardBySession);
+  const statusBySession = usePrStore((s) => s.statusBySession);
+  const autoFixEnabled = useSettingsStore((s) => s.autoFixCi);
+  const autoResolveEnabled = useSettingsStore((s) => s.autoResolveConflicts);
+  const statusCardOn = useSettingsStore((s) => s.sessionStatusCard);
+
+  return useCallback((session: SessionListRow) => computeAttentionReason({
+    card: cardBySession[session.id],
+    status: statusBySession[session.id],
+    isAgentRunning: activeRunnerSessions.has(session.id),
+    awaitingPermission: awaitingPermissionSessions.has(session.id),
+    hasBackgroundTasks: backgroundTaskSessions.has(session.id),
+    autoFixEnabled,
+    autoResolveEnabled,
+    ...rowAttentionInputs(session, statusCardOn),
+  }), [activeRunnerSessions, awaitingPermissionSessions, backgroundTaskSessions, cardBySession, statusBySession, autoFixEnabled, autoResolveEnabled, statusCardOn]);
 }

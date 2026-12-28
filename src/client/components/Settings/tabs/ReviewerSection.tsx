@@ -25,6 +25,7 @@ import { BillingModePill } from "../../BillingModePill.js";
 import { reasoningOptionsFor } from "../../../../server/shared/catalogue/index.js";
 import { useSettingsStore } from "../../../stores/settings-store.js";
 import { useUiStore } from "../../../stores/ui-store.js";
+import { responseError } from "../../../utils/response-error.js";
 import { settingCopy } from "../declared.js";
 import type { AgentOption, EligibleModelOption } from "../../../agent-types.js";
 import type {
@@ -110,10 +111,7 @@ export function ReviewerSection({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ reviewers: { [slot]: value } }),
       });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error ?? `HTTP ${res.status}`);
-      }
+      if (!res.ok) throw await responseError(res);
       const result = (await res.json()) as { reviewers?: ReviewerSlotView[] };
       if (result.reviewers && write === latestWrite.current) {
         useSettingsStore.getState().setReviewers(result.reviewers);

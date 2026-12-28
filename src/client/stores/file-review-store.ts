@@ -2,6 +2,7 @@
 
 import { create, type StoreApi } from "zustand";
 import type { FileReview, ReviewComment } from "../../server/shared/types.js";
+import { ApiError, requestJson } from "../utils/request-json.js";
 
 function makeKey(sessionId: string, filePath: string): string {
   return `${sessionId}::${filePath}`;
@@ -11,32 +12,6 @@ export interface SentDraftPayload {
   prompt: string;
   filePath: string;
   commentCount: number;
-}
-
-class FileReviewApiError extends Error {
-  constructor(public status: number, message: string) {
-    super(message);
-  }
-}
-
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(path, {
-    method,
-    headers: {
-      "Accept": "application/json",
-      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-    },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  if (!res.ok) {
-    let message = res.statusText;
-    try {
-      const data = await res.json() as { error?: string };
-      if (data.error) message = data.error;
-    } catch { /* ignore */ }
-    throw new FileReviewApiError(res.status, message);
-  }
-  return res.json() as Promise<T>;
 }
 
 interface FileReviewState {
@@ -135,7 +110,7 @@ function isStale(key: string, start: FetchStart): boolean {
 async function ensureDraft(set: SetState, sessionId: string, filePath: string): Promise<FileReview> {
   const key = makeKey(sessionId, filePath);
   const start = startFetch(key);
-  const fetched = await request<FileReview>(
+  const fetched = await requestJson<FileReview>(
     "POST",
     `/api/sessions/${sessionId}/file-reviews/draft`,
     { filePath },
@@ -158,7 +133,7 @@ async function addComment(
   body: Record<string, unknown>,
 ): Promise<ReviewComment | null> {
   const key = makeKey(sessionId, filePath);
-  const post = (draftId: string) => request<ReviewComment>(
+  const post = (draftId: string) => requestJson<ReviewComment>(
     "POST",
     `/api/sessions/${sessionId}/file-reviews/${draftId}/comments`,
     body,
@@ -169,7 +144,7 @@ async function addComment(
     try {
       comment = await post(draft.id);
     } catch (err) {
-      if (!(err instanceof FileReviewApiError) || err.status !== 404) throw err;
+      if (!(err instanceof ApiError) || err.status !== 404) throw err;
       draft = await ensureDraft(set, sessionId, filePath);
       comment = await post(draft.id);
     }
@@ -206,11 +181,11 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
     const key = makeKey(sessionId, filePath);
     const start = startFetch(key);
     try {
-      const list = await request<{ reviews: FileReview[] }>(
+      const list = await requestJson<{ reviews: FileReview[] }>(
         "GET",
         `/api/sessions/${sessionId}/file-reviews?filePath=${encodeURIComponent(filePath)}`,
       );
-      const fetched = await request<FileReview>(
+      const fetched = await requestJson<FileReview>(
         "POST",
         `/api/sessions/${sessionId}/file-reviews/draft`,
         { filePath },
@@ -245,7 +220,7 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
     const draft = get().draftByKey[key];
     if (!draft) return false;
     try {
-      await request<{ ok: true }>(
+      await requestJson<{ ok: true }>(
         "PATCH",
         `/api/sessions/${sessionId}/file-reviews/${draft.id}/comments/${commentId}`,
         { text },
@@ -274,7 +249,7 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
     const draft = get().draftByKey[key];
     if (!draft) return;
     try {
-      await request<{ ok: true }>(
+      await requestJson<{ ok: true }>(
         "DELETE",
         `/api/sessions/${sessionId}/file-reviews/${draft.id}/comments/${commentId}`,
       );
@@ -299,7 +274,7 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
     const draft = get().draftByKey[key];
     if (!draft || draft.comments.length === 0) return null;
     try {
-      const { prompt, review } = await request<{ prompt: string; review: FileReview }>(
+      const { prompt, review } = await requestJson<{ prompt: string; review: FileReview }>(
         "POST",
         `/api/sessions/${sessionId}/file-reviews/${draft.id}/send`,
         { note: note?.trim() ?? "" },
@@ -325,13 +300,13 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
     const draft = get().draftByKey[key];
     if (!draft || draft.comments.length > 0) return;
     try {
-      await request<{ ok: true }>(
+      await requestJson<{ ok: true }>(
         "DELETE",
         `/api/sessions/${sessionId}/file-reviews/${draft.id}`,
       );
     } catch (err) {
       // 409: another view added comments since this copy was loaded.
-      if (err instanceof FileReviewApiError && err.status === 409) {
+      if (err instanceof ApiError && err.status === 409) {
         await get().load(sessionId, filePath);
       }
       // On any failure the draft may still exist, possibly with comments: keep the local copy.

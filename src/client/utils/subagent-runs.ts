@@ -3,7 +3,7 @@ import type { SubAgentConsultCard } from "../../server/shared/types.js";
 import type { SubAgentSpawnChip } from "../stores/session-store.js";
 import { SUBAGENT_REPORT_TOOL_NAMES } from "../../server/shared/transcript-slice-tools.js";
 import { getHarness, getModel } from "../../server/shared/catalogue/index.js";
-import { billingModeLabel, serviceLabel } from "./service-label.js";
+import { MODE_LABEL, serviceLabel } from "./service-label.js";
 import { isBackgroundLaunchAck, parseReportMeta, parseSubagentReport } from "./group-events-by-parent.js";
 import { STOPPED_TEXT } from "../../server/shared/subagent-report.js";
 
@@ -69,7 +69,7 @@ export function describeRun(card: SubAgentConsultCard): { subject: string; attri
     attribution: [
       ...(card.roleName ? [`as ${card.roleName}`] : []),
       serviceLabel(runOn.serviceId),
-      billingModeLabel(runOn.billingMode),
+      MODE_LABEL[runOn.billingMode],
       harness,
       `${effort} reasoning`,
     ].join(" · "),

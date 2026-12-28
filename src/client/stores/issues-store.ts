@@ -323,32 +323,16 @@ async function retryUntilReadable(get: () => IssuesState, generation: number): P
 }
 
 export const useIssuesStore = create<IssuesState>((set, get) => ({
+  ...clearedRepoState(),
   trackers: [],
   repoScope: null,
-  declarationsPending: false,
-
   activeTracker: "github",
-  issuesByTracker: {},
-  incompleteByTracker: {},
   infoByTracker: {},
-  statusesByTracker: {},
-  labelsByTracker: {},
-  loading: false,
-  error: null,
 
   filters: getSavedIssueFilters(),
   includeDone: getSavedIncludeDone(),
   sortPrefs: getSavedSortPrefs(),
   collapseById: getSavedIssueCollapsed(),
-  listScrollTop: 0,
-  selected: null,
-  detail: null,
-  detailLoading: false,
-  detailError: null,
-  docs: null,
-  comments: null,
-  commentsLoading: false,
-  commentsError: null,
 
   setActiveTracker: (id) =>
     set((state) => ({

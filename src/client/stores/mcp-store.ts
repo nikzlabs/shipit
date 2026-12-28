@@ -18,6 +18,7 @@ import type {
   McpOAuthStatus,
   McpServerSignIn,
 } from "../../server/shared/types.js";
+import { requestJson } from "../utils/request-json.js";
 
 export interface McpOAuthProviderInfo {
   id: string;
@@ -26,34 +27,6 @@ export interface McpOAuthProviderInfo {
   mcpUrl: string;
   defaultServerName: string;
   status: McpOAuthStatus;
-}
-
-class McpApiError extends Error {
-  constructor(public status: number, message: string) {
-    super(message);
-  }
-}
-
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(path, {
-    method,
-    headers: {
-      Accept: "application/json",
-      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-    },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  if (!res.ok) {
-    let message = res.statusText;
-    try {
-      const data = (await res.json()) as { error?: string };
-      if (data.error) message = data.error;
-    } catch {
-      /* ignore */
-    }
-    throw new McpApiError(res.status, message);
-  }
-  return res.json() as Promise<T>;
 }
 
 /** What the user confirms before the login page of a server they added opens. */
@@ -128,7 +101,7 @@ interface McpState {
   disconnectServer: (name: string) => Promise<void>;
 }
 
-export const useMcpStore = create<McpState>((set, get) => ({
+const initialState = {
   servers: [],
   signIns: {},
   statuses: {},
@@ -137,13 +110,17 @@ export const useMcpStore = create<McpState>((set, get) => ({
   oauthProviders: [],
   oauthLoading: false,
   oauthError: null,
+};
+
+export const useMcpStore = create<McpState>((set, get) => ({
+  ...initialState,
 
   fetchServers: async () => {
     // An older read that answers last would put back a list from before a sign-in.
     const read = ++latestServerRead;
     set({ loading: true, error: null });
     try {
-      const { servers, signIns } = await request<{
+      const { servers, signIns } = await requestJson<{
         servers: McpServerConfig[];
         signIns?: Record<string, McpServerSignIn>;
       }>("GET", "/api/mcp-servers");
@@ -160,7 +137,7 @@ export const useMcpStore = create<McpState>((set, get) => ({
   addServer: async (config, secrets) => {
     set({ error: null });
     try {
-      const { server } = await request<{ server: McpServerConfig }>(
+      const { server } = await requestJson<{ server: McpServerConfig }>(
         "POST",
         "/api/mcp-servers",
         { config, secrets },
@@ -176,7 +153,7 @@ export const useMcpStore = create<McpState>((set, get) => ({
   updateServer: async (id, config, secrets) => {
     set({ error: null });
     try {
-      const { server } = await request<{ server: McpServerConfig }>(
+      const { server } = await requestJson<{ server: McpServerConfig }>(
         "PUT",
         `/api/mcp-servers/${encodeURIComponent(id)}`,
         { config, secrets },
@@ -199,7 +176,7 @@ export const useMcpStore = create<McpState>((set, get) => ({
   removeServer: async (id) => {
     set({ error: null });
     try {
-      await request("DELETE", `/api/mcp-servers/${encodeURIComponent(id)}`);
+      await requestJson("DELETE", `/api/mcp-servers/${encodeURIComponent(id)}`);
       set((s) => {
         const without = <T>(record: Record<string, T>): Record<string, T> =>
           Object.fromEntries(Object.entries(record).filter(([name]) => name !== id));
@@ -217,7 +194,7 @@ export const useMcpStore = create<McpState>((set, get) => ({
   },
 
   testServer: async (id) => {
-    const result = await request<McpTestResult>(
+    const result = await requestJson<McpTestResult>(
       "POST",
       `/api/mcp-servers/${encodeURIComponent(id)}/test`,
     );
@@ -242,22 +219,12 @@ export const useMcpStore = create<McpState>((set, get) => ({
     });
   },
 
-  reset: () =>
-    set({
-      servers: [],
-      signIns: {},
-      statuses: {},
-      loading: false,
-      error: null,
-      oauthProviders: [],
-      oauthLoading: false,
-      oauthError: null,
-    }),
+  reset: () => set(initialState),
 
   fetchOAuthProviders: async () => {
     set({ oauthLoading: true, oauthError: null });
     try {
-      const { providers } = await request<{ providers?: McpOAuthProviderInfo[] }>(
+      const { providers } = await requestJson<{ providers?: McpOAuthProviderInfo[] }>(
         "GET",
         "/api/mcp-servers/oauth/providers",
       );
@@ -274,7 +241,7 @@ export const useMcpStore = create<McpState>((set, get) => ({
   startOAuthFlow: async (source) => {
     set({ oauthError: null });
     try {
-      const { authorizeUrl } = await request<{ authorizeUrl: string; state: string }>(
+      const { authorizeUrl } = await requestJson<{ authorizeUrl: string; state: string }>(
         "POST",
         "/api/mcp-servers/oauth/start",
         { source },
@@ -307,7 +274,7 @@ export const useMcpStore = create<McpState>((set, get) => ({
   disconnectOAuth: async (source) => {
     set({ oauthError: null });
     try {
-      await request("DELETE", `/api/mcp-servers/oauth/${encodeURIComponent(source)}`);
+      await requestJson("DELETE", `/api/mcp-servers/oauth/${encodeURIComponent(source)}`);
       await get().fetchOAuthProviders();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -317,7 +284,7 @@ export const useMcpStore = create<McpState>((set, get) => ({
   },
 
   requestSignIn: (name) =>
-    request<McpSignInRequest>("POST", `/api/mcp-servers/${encodeURIComponent(name)}/sign-in`),
+    requestJson<McpSignInRequest>("POST", `/api/mcp-servers/${encodeURIComponent(name)}/sign-in`),
 
   completeSignIn: async (name, signIn, cancelled) => {
     // A tab, not a popup, for a paste-back: the user copies the address from its address bar.
@@ -339,7 +306,7 @@ export const useMcpStore = create<McpState>((set, get) => ({
   },
 
   finishSignInFromAddress: async (name, source, address) => {
-    const result = await request<{ ok: boolean; message?: string; signIn?: McpServerSignIn }>(
+    const result = await requestJson<{ ok: boolean; message?: string; signIn?: McpServerSignIn }>(
       "POST",
       `/api/mcp-servers/${encodeURIComponent(name)}/sign-in/finish`,
       { address },
@@ -355,7 +322,7 @@ export const useMcpStore = create<McpState>((set, get) => ({
   },
 
   disconnectServer: async (name) => {
-    await request("DELETE", `/api/mcp-servers/${encodeURIComponent(name)}/sign-in`);
+    await requestJson("DELETE", `/api/mcp-servers/${encodeURIComponent(name)}/sign-in`);
     get().clearStatus(name);
     await get().fetchServers();
   },

@@ -4,6 +4,7 @@ import type {
   WsScheduleNotesAccessUpdate,
 } from "../../../server/shared/types.js";
 import { useSessionStore } from "../../stores/session-store.js";
+import { appendCardOnce } from "./append-card-once.js";
 import type { Handler } from "./types.js";
 
 /**
@@ -11,13 +12,7 @@ import type { Handler } from "./types.js";
  * a reconnect replays the card over a transcript that already loaded it.
  */
 export const handleScheduleNotesAccessCard: Handler<WsScheduleNotesAccessCard> = (_ctx, data) => {
-  const session = useSessionStore.getState();
-  if (session.messages.some((m) => m.scheduleNotesAccess?.cardId === data.card.cardId)) return;
-  session.setMessages((prev) =>
-    prev.some((m) => m.scheduleNotesAccess?.cardId === data.card.cardId)
-      ? prev
-      : [...prev, { role: "assistant" as const, text: "", scheduleNotesAccess: data.card }],
-  );
+  appendCardOnce((m) => m.scheduleNotesAccess?.cardId === data.card.cardId, { scheduleNotesAccess: data.card });
 };
 
 /** Also applied from a decision's HTTP response: with no runner, the server emits no update. */

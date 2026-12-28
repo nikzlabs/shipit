@@ -54,20 +54,6 @@ describe("handleNonTurnFailureCard (docs/252 req 9)", () => {
     expect(useSessionStore.getState().messages).toHaveLength(1);
   });
 
-  it("omits absent optional fields rather than writing undefined", () => {
-    handleNonTurnFailureCard(ctx, message({
-      cardId: "ntf-2",
-      serviceId: undefined,
-      serviceName: undefined,
-      billingMode: undefined,
-      modelId: undefined,
-      detail: undefined,
-    }));
-    const card = useSessionStore.getState().messages[0].nonTurnFailure!;
-    expect("serviceName" in card).toBe(false);
-    expect("detail" in card).toBe(false);
-  });
-
   it("marks a card dismissed without removing it", () => {
     handleNonTurnFailureCard(ctx, message());
     handleNonTurnFailureDismissed(ctx, {

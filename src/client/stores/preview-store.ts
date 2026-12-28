@@ -1,8 +1,9 @@
 import { create } from "zustand";
-import { getLocalStorageObject } from "../utils/local-storage.js";
 import type { PreviewStatus } from "../components/PreviewFrame.js";
 import { customPreset, type DevicePreset } from "../components/device-presets.js";
 import { useSessionStore } from "./session-store.js";
+import { writeRaw } from "../utils/local-storage.js";
+import { loadRememberedMap, withRememberedEntry } from "./remembered-map.js";
 import {
   loadViewportMemory,
   saveViewportMemory,
@@ -397,8 +398,6 @@ export function isServicesDrawerOpen(opts: {
 
 const PREVIEW_PATHS_KEY = "shipit:preview-paths";
 
-const MAX_REMEMBERED_PATHS = 100;
-
 /**
  * Cap on a remembered preview path. The value is authored by the previewed
  * page, so it is untrusted input — a pathological one must not reach React,
@@ -428,22 +427,8 @@ export function sanitizePreviewPath(raw: unknown): string | null {
   return raw.slice(0, MAX_PATH_LENGTH);
 }
 
-function loadPreviewPaths(): Record<string, string> {
-  return getLocalStorageObject<Record<string, string>>(PREVIEW_PATHS_KEY, {}, (parsed) => {
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const out: Record<string, string> = {};
-
-    const entries = Object.entries(parsed as Record<string, unknown>).slice(-MAX_REMEMBERED_PATHS);
-    for (const [key, value] of entries) {
-      const path = sanitizePreviewPath(value);
-      if (path) out[key] = path;
-    }
-    return out;
-  });
-}
-
 function savePreviewPaths(paths: Record<string, string>): void {
-  try { localStorage.setItem(PREVIEW_PATHS_KEY, JSON.stringify(paths)); } catch { /* ignore */ }
+  writeRaw(PREVIEW_PATHS_KEY, JSON.stringify(paths));
 }
 
 const initialState = {
@@ -452,7 +437,7 @@ const initialState = {
   autoFixEnabled: false,
   servicesDrawerExpanded: loadServicesDrawerExpanded(),
   sessionSnapshots: {} as Record<string, SessionPreviewSnapshot>,
-  previewPaths: loadPreviewPaths(),
+  previewPaths: loadRememberedMap(PREVIEW_PATHS_KEY, sanitizePreviewPath),
   viewportMemory: loadViewportMemory(),
   previewTargetMemory: loadPreviewTargetMemory(),
   hostedPreviewMemory: loadHostedPreviewMemory(),
@@ -699,13 +684,7 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
     set((state) => {
       if (state.previewPaths[slotKey] === value) return state;
 
-      // Insert last: eviction drops the oldest entry.
-      const { [slotKey]: _dropped, ...rest } = state.previewPaths;
-      const entries = Object.entries(rest);
-      const kept = entries.length >= MAX_REMEMBERED_PATHS
-        ? entries.slice(entries.length - MAX_REMEMBERED_PATHS + 1)
-        : entries;
-      const previewPaths = { ...Object.fromEntries(kept), [slotKey]: value };
+      const previewPaths = withRememberedEntry(state.previewPaths, slotKey, value);
       savePreviewPaths(previewPaths);
       return { previewPaths };
     });

@@ -39,23 +39,27 @@ export function scopeIssuesOnLeave(sessionId: string | undefined) {
   if (sessionId && useIssuesStore.getState().repoScope === null) scopeIssuesToSession(sessionId);
 }
 
+/** The preview, whose target a session switch keeps, and the session store itself stay with each caller. */
+function resetSessionScopedStores() {
+  useGitStore.getState().reset();
+  useFileStore.getState().reset();
+  useTerminalStore.getState().reset();
+  useLogStore.getState().reset();
+  useUiStore.getState().reset();
+  usePresentStore.getState().reset();
+  usePluginReposStore.getState().reset();
+}
+
 /** `newSessionRepoUrl` is the repository of the session about to be claimed, if any. */
 export function resetSessionState(newSessionRepoUrl?: string) {
   discardHeldFirstMessage(
     "Your message wasn't sent — you left the session before it was ready.",
   );
   useSessionStore.getState().reset();
-  useGitStore.getState().reset();
-  useFileStore.getState().reset();
-  useTerminalStore.getState().reset();
-  useLogStore.getState().reset();
-  useUiStore.getState().reset();
+  resetSessionScopedStores();
   usePreviewStore.getState().reset();
-  usePresentStore.getState().reset();
   // As in `resumeSessionInternal`: a file chip names a file of the session being left.
   useSettingsStore.getState().clearPendingFiles();
-
-  usePluginReposStore.getState().reset();
 
   if (newSessionRepoUrl) useIssuesStore.getState().setRepoScope(newSessionRepoUrl);
   else scopeIssuesToSession();
@@ -125,16 +129,7 @@ export function resumeSessionInternal(sessionId: string) {
   });
   useUiStore.getState().setShowTemplates(false);
 
-  useFileStore.getState().reset();
-  useGitStore.getState().reset();
-  useTerminalStore.getState().reset();
-  useLogStore.getState().reset();
-  useUiStore.getState().reset();
-  usePresentStore.getState().reset();
-
-  // so the incoming session never gates its tab (or warn dot) on them. The
-
-  usePluginReposStore.getState().reset();
+  resetSessionScopedStores();
 
   scopeIssuesToSession(sessionId);
 
@@ -155,11 +150,7 @@ export function handleSessionResume(
 
 export function fullResetAllStores() {
   useSessionStore.getState().reset();
-  useGitStore.getState().reset();
-  useFileStore.getState().reset();
-  useTerminalStore.getState().reset();
-  useLogStore.getState().reset();
-  useUiStore.getState().reset();
+  resetSessionScopedStores();
   usePreviewStore.getState().reset();
 
   usePreviewStore.getState().clearPreviewPaths();
@@ -167,8 +158,6 @@ export function fullResetAllStores() {
   usePreviewStore.getState().clearViewportMemory();
 
   usePreviewStore.getState().clearPreviewTargetMemory();
-  usePresentStore.getState().reset();
-  usePluginReposStore.getState().reset();
   usePrStore.getState().reset();
   useSettingsStore.getState().reset();
   useRepoStore.getState().reset();

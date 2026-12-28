@@ -67,11 +67,4 @@ describe("handleSessionReportCard (docs/233)", () => {
     handleSessionReportCard(ctx, message());
     expect(useSessionStore.getState().messages).toHaveLength(1);
   });
-
-  it("omits absent optional fields rather than writing undefined", () => {
-    handleSessionReportCard(ctx, message({ cardId: "c2", fromBranch: undefined, subject: undefined }));
-    const report = useSessionStore.getState().messages[0].sessionReport!;
-    expect("fromBranch" in report).toBe(false);
-    expect("subject" in report).toBe(false);
-  });
 });

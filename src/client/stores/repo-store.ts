@@ -81,6 +81,21 @@ interface RepoState {
   claimSession: (url: string, signal?: AbortSignal) => Promise<{ sessionId: string; sessionDir: string } | null>;
 }
 
+function patchRepo(url: string, changes: object): Promise<Response> {
+  return fetch(`/api/repos/${encodeURIComponent(url)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(changes),
+  });
+}
+
+function toggled(values: Set<string>, value: string, save: (next: Set<string>) => void): Set<string> {
+  const next = new Set(values);
+  if (!next.delete(value)) next.add(value);
+  save(next);
+  return next;
+}
+
 /**
  * docs/287 — a **rejected** request is a definitive answer, so the optimistic
  * write is undone. A **thrown** fetch is not: it may have been committed and
@@ -117,11 +132,7 @@ async function setRepoGrant(
   };
   apply(allow);
   try {
-    const res = await fetch(`/api/repos/${encodeURIComponent(url)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ [field]: allow }),
-    });
+    const res = await patchRepo(url, { [field]: allow });
     if (!res.ok) {
       revert();
       return false;
@@ -189,40 +200,16 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     })),
 
   toggleRepoCollapsed: (url) =>
-    set((state) => {
-      const next = new Set(state.collapsedRepos);
-      if (next.has(url)) next.delete(url);
-      else next.add(url);
-      saveCollapsedRepos(next);
-      return { collapsedRepos: next };
-    }),
+    set((state) => ({ collapsedRepos: toggled(state.collapsedRepos, url, saveCollapsedRepos) })),
 
   toggleParentCollapsed: (parentId) =>
-    set((state) => {
-      const next = new Set(state.collapsedParents);
-      if (next.has(parentId)) next.delete(parentId);
-      else next.add(parentId);
-      saveCollapsedParents(next);
-      return { collapsedParents: next };
-    }),
+    set((state) => ({ collapsedParents: toggled(state.collapsedParents, parentId, saveCollapsedParents) })),
 
   toggleResolvedCollapsed: (url) =>
-    set((state) => {
-      const next = new Set(state.collapsedResolved);
-      if (next.has(url)) next.delete(url);
-      else next.add(url);
-      saveCollapsedResolved(next);
-      return { collapsedResolved: next };
-    }),
+    set((state) => ({ collapsedResolved: toggled(state.collapsedResolved, url, saveCollapsedResolved) })),
 
   toggleResolvedChildrenExpanded: (rootId) =>
-    set((state) => {
-      const next = new Set(state.expandedResolvedChildren);
-      if (next.has(rootId)) next.delete(rootId);
-      else next.add(rootId);
-      saveExpandedResolvedChildren(next);
-      return { expandedResolvedChildren: next };
-    }),
+    set((state) => ({ expandedResolvedChildren: toggled(state.expandedResolvedChildren, rootId, saveExpandedResolvedChildren) })),
 
   toggleOpsCollapsed: () =>
     set((state) => {
@@ -357,11 +344,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
 
     apply(hidden);
     try {
-      const res = await fetch(`/api/repos/${encodeURIComponent(url)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ hidden }),
-      });
+      const res = await patchRepo(url, { hidden });
       if (!res.ok) {
         apply(!hidden);
         return false;
@@ -381,11 +364,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
   setRepoPreviewMedia: async (url, grants) => {
     const version = get().repoListVersion;
     try {
-      const res = await fetch(`/api/repos/${encodeURIComponent(url)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify(grants),
-      });
+      const res = await patchRepo(url, grants);
       if (!res.ok) return false;
       // Do not wait for `repo_list`: a withdrawal must work while the event stream
       // is down. A grant gives way to a list that arrived since, which is newer.
@@ -411,11 +390,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
 
     apply(colorIndex);
     try {
-      const res = await fetch(`/api/repos/${encodeURIComponent(url)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ colorIndex }),
-      });
+      const res = await patchRepo(url, { colorIndex });
       if (!res.ok) {
         revert();
         return false;

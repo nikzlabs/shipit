@@ -1,6 +1,7 @@
 import type { WsVoiceNote } from "../../../server/shared/types.js";
 import { useSessionStore } from "../../stores/session-store.js";
 import { announceVoiceNote } from "../../voice/voice-notes.js";
+import { appendCardOnce } from "./append-card-once.js";
 import type { Handler } from "./types.js";
 
 /**
@@ -14,26 +15,13 @@ export function announceArrivingVoiceNote(data: WsVoiceNote): void {
 }
 
 export const handleVoiceNote: Handler<WsVoiceNote> = (_ctx, data) => {
-  const session = useSessionStore.getState();
-
-  if (session.messages.some((m) => m.voiceNote?.id === data.id)) return;
-  announceVoiceNote({ id: data.id, headline: data.headline });
-
-  session.setMessages((prev) =>
-    prev.some((m) => m.voiceNote?.id === data.id)
-      ? prev
-      : [
-          ...prev,
-          {
-            role: "assistant" as const,
-            text: "",
-            voiceNote: {
-              id: data.id,
-              headline: data.headline,
-              kind: data.kind,
-              createdAt: data.createdAt,
-            },
-          },
-        ],
-  );
+  announceArrivingVoiceNote(data);
+  appendCardOnce((m) => m.voiceNote?.id === data.id, {
+    voiceNote: {
+      id: data.id,
+      headline: data.headline,
+      kind: data.kind,
+      createdAt: data.createdAt,
+    },
+  });
 };

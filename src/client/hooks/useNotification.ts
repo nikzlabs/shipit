@@ -45,6 +45,20 @@ function playNotificationSound(): void {
   }
 }
 
+function showBrowserNotification(title: string, body: string): void {
+  if (!useSettingsStore.getState().notifyOnFinish) return;
+  if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+  try {
+    const n = new Notification(title, { body });
+    n.onclick = () => {
+      window.focus();
+      n.close();
+    };
+  } catch {
+    // Mobile Chrome disallows direct construction; the title change is the signal there.
+  }
+}
+
 export function useNotification() {
   const hiddenRef = useRef(document.hidden);
   const titleChangedRef = useRef(false);
@@ -60,7 +74,7 @@ export function useNotification() {
   });
 
   const emitNotification = useCallback((body: string, context?: NotifyContext) => {
-    const { notifyOnFinish, soundOnFinish } = useSettingsStore.getState();
+    const { soundOnFinish } = useSettingsStore.getState();
 
     if (soundOnFinish) {
       playNotificationSound();
@@ -71,21 +85,10 @@ export function useNotification() {
     document.title = doneTitle(context?.sessionName);
     titleChangedRef.current = true;
 
-    if (notifyOnFinish && typeof Notification !== "undefined" && Notification.permission === "granted") {
-      const title = context?.repoLabel ? `ShipIt · ${context.repoLabel}` : "ShipIt";
-      const fullBody = context?.sessionName ? `[${context.sessionName}] ${body}` : body;
-      // Mobile Chrome throws "Illegal constructor" — there `Notification` must
-
-      try {
-        const n = new Notification(title, { body: fullBody });
-        n.onclick = () => {
-          window.focus();
-          n.close();
-        };
-      } catch {
-        // no-op on platforms that disallow direct construction
-      }
-    }
+    showBrowserNotification(
+      context?.repoLabel ? `ShipIt · ${context.repoLabel}` : "ShipIt",
+      context?.sessionName ? `[${context.sessionName}] ${body}` : body,
+    );
   }, []);
 
   const notify = useCallback((body: string, context?: NotifyContext) => {
@@ -102,22 +105,11 @@ export function useNotification() {
     if (batch.timer) clearTimeout(batch.timer);
     const count = batch.count;
     batch.timer = setTimeout(() => {
-      const { notifyOnFinish } = useSettingsStore.getState();
       batchRef.current = { count: 0, timer: null };
       if (hiddenRef.current) {
         document.title = `\u25cf ${count} sessions need attention \u2014 ShipIt`;
         titleChangedRef.current = true;
-        if (notifyOnFinish && typeof Notification !== "undefined" && Notification.permission === "granted") {
-          try {
-            const n = new Notification("ShipIt", { body: `${count} sessions finished` });
-            n.onclick = () => {
-              window.focus();
-              n.close();
-            };
-          } catch {
-            // mobile Chrome disallows direct Notification construction
-          }
-        }
+        showBrowserNotification("ShipIt", `${count} sessions finished`);
       }
     }, 3000);
   }, [emitNotification]);

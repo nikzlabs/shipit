@@ -13,7 +13,7 @@ import { useGitStore } from "../stores/git-store.js";
 import { useFileStore } from "../stores/file-store.js";
 import { usePreviewStore } from "../stores/preview-store.js";
 import { useUiStore } from "../stores/ui-store.js";
-import { useSettingsStore } from "../stores/settings-store.js";
+import { useSettingsStore, type NonTurnModelResolved } from "../stores/settings-store.js";
 import { hydrateSettingValues, refreshOwnRouteSettings } from "../stores/setting-hydration.js";
 import { useRepoStore } from "../stores/repo-store.js";
 import { useBugReportStore, type BugReportCardState } from "../stores/bug-report-store.js";
@@ -82,39 +82,18 @@ interface BootstrapResponse {
   modelList?: unknown;
   templates: TemplateInfo[];
   githubStatus: { authenticated: boolean; username?: string; avatarUrl?: string; onboarded: boolean };
+  /** `hydrateSettingValues` reads the generated rows from the catalogue; only the others are named here. */
   settings: {
-
     canRunTurns?: boolean;
 
     harnessOnboardingCompletedAt?: string;
     gitIdentity: { name: string; email: string };
     systemPrompt: string;
-    systemPromptOps?: string;
-    memoryBudgetMb?: number | null;
-    agentSystemInstructionsEnabled?: boolean;
     agentSystemInstructions?: string;
-    autoCreatePr?: boolean;
-    liveSteering?: boolean;
-    autoResolveConflicts?: boolean;
-    autoFixCi?: boolean;
-    autoResetMergedBranch?: boolean;
-    enableSubAgents?: boolean;
-    sessionStatusCard?: boolean;
     providerAccounts?: CredentialRoute[];
     credentialRoutes?: CredentialRoute[];
 
-    nonTurnModel?: { serviceId: string; billingMode: "sub" | "key"; modelId: string };
-
-    nonTurnModelResolved?: {
-      serviceId: string;
-      billingMode: "sub" | "key";
-      modelId: string;
-      serviceName: string;
-      label: string;
-      harnessId?: string;
-      execution?: "harness" | "direct";
-      source: "pinned" | "default";
-    };
+    nonTurnModelResolved?: NonTurnModelResolved;
 
     backgroundWorkModels?: EligibleModelOption[];
 
@@ -386,46 +365,30 @@ export async function loadSessionHistory(sessionId: string): Promise<void> {
   const listing = await treePromise;
   if (listing && isStillActiveSession()) useFileStore.getState().setTree(listing.tree, listing.persist);
 
+  /** False only when the server does not know the preview yet, which is worth one more read. */
+  const applyPreviewStatus = async (): Promise<boolean> => {
+    const res = await fetch(`/api/sessions/${sessionId}/preview-status`);
+    if (!isStillActiveSession() || !res.ok) return true;
+    const ps = await res.json() as PreviewStatusResponse;
+    if (!isStillActiveSession()) return true;
+    if (ps.known && !usePreviewStore.getState().status) {
+      usePreviewStore.getState().setStatus({
+        running: ps.running,
+        port: ps.port,
+        url: ps.url,
+        source: ps.source,
+        detectedPorts: ps.detectedPorts,
+      });
+    }
+    return ps.known;
+  };
+
   try {
-    const previewRes = await fetch(`/api/sessions/${sessionId}/preview-status`);
-    if (!isStillActiveSession()) return;
-    if (previewRes.ok) {
-      const ps = await previewRes.json() as PreviewStatusResponse;
-      if (!isStillActiveSession()) return;
-
-      if (ps.known && !usePreviewStore.getState().status) {
-        usePreviewStore.getState().setStatus({
-          running: ps.running,
-          port: ps.port,
-          url: ps.url,
-          source: ps.source,
-          detectedPorts: ps.detectedPorts,
-        });
-      }
-
-      if (!ps.known) {
-        setTimeout(async () => {
-          if (!isStillActiveSession()) return;
-          if (usePreviewStore.getState().status) return;                                   
-          try {
-            const retryRes = await fetch(`/api/sessions/${sessionId}/preview-status`);
-            if (!isStillActiveSession()) return;
-            if (retryRes.ok) {
-              const retry = await retryRes.json() as PreviewStatusResponse;
-              if (!isStillActiveSession()) return;
-              if (retry.known && !usePreviewStore.getState().status) {
-                usePreviewStore.getState().setStatus({
-                  running: retry.running,
-                  port: retry.port,
-                  url: retry.url,
-                  source: retry.source,
-                  detectedPorts: retry.detectedPorts,
-                });
-              }
-            }
-          } catch { /* non-critical */ }
-        }, 3000);
-      }
+    if (!(await applyPreviewStatus())) {
+      setTimeout(() => {
+        if (!isStillActiveSession() || usePreviewStore.getState().status) return;
+        applyPreviewStatus().catch(() => { /* non-critical */ });
+      }, 3000);
     }
   } catch {
     // Non-critical — WS will deliver the status eventually
