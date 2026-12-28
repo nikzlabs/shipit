@@ -36,6 +36,7 @@ describe("ProxyAgentProcess WorkerTimeoutError translation", () => {
     proxy.run({ initialPrompt: "x" } as never);
     const err = await errorPromise;
     expect(err.message).toContain("agent container is not responding");
+    expect(err.message).toContain("Restart all");
     expect(err.cause).toBeInstanceOf(WorkerTimeoutError);
   });
 

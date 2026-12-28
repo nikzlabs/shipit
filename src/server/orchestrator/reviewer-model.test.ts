@@ -794,7 +794,7 @@ describe("selecting the reviewer furthest from the implementer (req 4)", () => {
     expect(Object.isFrozen(result.target.serviceRouting)).toBe(true);
     expect(result.target).toMatchObject({
       harnessId: "codex",
-      selection: { serviceId: "deepseek", billingMode: "key", modelId: expect.any(String) },
+      selection: { serviceId: "deepseek", billingMode: "key", modelId: "deepseek-flash" },
       reasoningEffort: "high",
     });
     expect(result.target.route).toBeTruthy();

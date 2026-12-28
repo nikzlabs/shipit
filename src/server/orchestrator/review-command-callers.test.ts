@@ -106,6 +106,7 @@ describe("the five-parameter shape is not what ShipIt teaches (docs/264-agent-ro
     for (const opts of withGuidance) {
       const text = buildAgentSystemInstructions(opts);
       expect(text).toContain("--role NAME");
+      expect(text).toContain("never decide one yourself");
       expect(text).toContain("shipit agent params");
     }
   });

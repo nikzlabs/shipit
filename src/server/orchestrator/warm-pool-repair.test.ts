@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 
 const workerGet = vi.fn();
 const workerInstall = vi.fn();
@@ -112,9 +112,11 @@ describe("ensureStandbyForWarmSession", () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
   });
 
+  afterEach(() => { vi.restoreAllMocks(); });
+
   async function warm() {
     await createWarmPool({
-      repoStore: { isTrusted: () => trusted } as unknown as RepoStore,
+      repoStore: { isTrusted: (url: string) => (url === REPO) === trusted } as unknown as RepoStore,
       containerManager: {
         teardownEpoch: () => 0,
         prepareOverlaySpecs: async () => [],

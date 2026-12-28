@@ -1002,6 +1002,8 @@ describe("runPluginCommand — the fetch-authority boundary (req 19)", () => {
       CapAdd?: string[];
     };
     expect(host.NetworkMode).toBe(PLUGIN_CLI_NETWORK);
+    expect(host.NetworkMode).not.toBe("host");
+    expect(host.NetworkMode.startsWith("container:")).toBe(false);
     expect(host.ExtraHosts ?? []).toEqual([]);
     expect(host.Privileged ?? false).toBe(false);
     expect(host.CapAdd ?? []).toEqual([]);

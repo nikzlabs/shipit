@@ -51,6 +51,7 @@ describe("session-credentials", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     fs.rmSync(root, { recursive: true, force: true });
   });
 
@@ -78,7 +79,6 @@ describe("session-credentials", () => {
       lchown.mockClear();
       provisionAgentCredentials(root, sid, "claude");
       expect(lchown).toHaveBeenCalledWith(path.join(dir, ".claude.json"), 1234, 1234);
-      lchown.mockRestore();
     });
 
     it("chownSessionCredentialsTree is a no-op (no throw) when unset", () => {
@@ -101,7 +101,6 @@ describe("session-credentials", () => {
       );
       expect(lchown).toHaveBeenCalledWith(sessionMemory, 1234, 1234);
       expect(lchown).toHaveBeenCalledWith(path.join(sessionMemory, "MEMORY.md"), 1234, 1234);
-      lchown.mockRestore();
     });
   });
 

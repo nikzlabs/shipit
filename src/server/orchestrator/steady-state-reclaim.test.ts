@@ -264,7 +264,6 @@ describe("runSteadyStateReclaim", () => {
 
     expect(result.repoMemoryDirsRemoved).toBe(0);
     expect(warn).not.toHaveBeenCalled();
-    warn.mockRestore();
   });
 
   it("overlay-base sweep is skipped when liveOverlayScopeHashes is not provided", async () => {

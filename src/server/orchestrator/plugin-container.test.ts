@@ -8,6 +8,7 @@ import {
 import { clearUntrustedContainerNetworks, isUntrustedContainerIp } from "./api-container-guard.js";
 
 afterEach(() => {
+  vi.restoreAllMocks();
   clearUntrustedContainerNetworks();
 });
 
@@ -106,7 +107,6 @@ describe("registerExistingPluginNetworks", () => {
     expect(warn).toHaveBeenCalledWith(
       expect.stringMatching(/network shipit-plugin-cli .*fd00:dead:beef::\/64/),
     );
-    warn.mockRestore();
   });
 });
 

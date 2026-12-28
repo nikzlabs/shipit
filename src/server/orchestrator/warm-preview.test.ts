@@ -2,6 +2,13 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+
+vi.mock("./service-manager-setup.js", async (importActual) => {
+  const actual = (await importActual()) as Record<string, unknown>;
+  return { ...actual, buildServiceManager: vi.fn(actual.buildServiceManager as () => unknown) };
+});
+
+import { buildServiceManager } from "./service-manager-setup.js";
 import {
   preStartWarmPreview,
   stopWarmPreview,
@@ -151,6 +158,14 @@ describe("preStartWarmPreview", () => {
     await run();
     expect(starts).toEqual([SESSION]);
     expect(serviceManagers.get(SESSION)).toBeDefined();
+  });
+
+  it("builds the manager with buildServiceManager when none is injected", async () => {
+    vi.mocked(buildServiceManager).mockReturnValueOnce(fakeManager(SESSION));
+    await preStartWarmPreview(
+      { sessionId: SESSION, workspaceDir, repoUrl: REPO }, deps({ createManager: undefined }),
+    );
+    expect(starts).toEqual([SESSION]);
   });
 
   it("declines for a repo outside the recency window", async () => {

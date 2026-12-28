@@ -436,13 +436,16 @@ describe("buildConnectingPage", () => {
 
   it("polls and only then reloads, so it does not flicker through a slow boot", async () => {
     const page = buildConnectingPage(3000, "ECONNREFUSED");
-    const statuses = [503, 200];
+    // Any other status is the app, its own error page included.
+    const statuses = [503, 404];
     const polls: (() => void)[] = [];
     const reload = vi.fn();
+    const href = "http://preview.example/app/page?tab=2";
+    const fetched: string[] = [];
     vm.runInNewContext(page.slice(page.indexOf("<script>") + "<script>".length, page.indexOf("</script>")), {
       document: { getElementById: () => ({ hidden: true }) },
-      fetch: async () => ({ status: statuses.shift() }),
-      location: { href: "http://preview.example/", reload },
+      fetch: async (url: string) => { fetched.push(url); return { status: statuses.shift() }; },
+      location: { href, reload },
       setTimeout: (poll: () => void) => { polls.push(poll); },
     });
 
@@ -452,6 +455,7 @@ describe("buildConnectingPage", () => {
 
     polls.shift()!();
     await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    expect(fetched).toEqual([href, href]);
     expect(polls).toEqual([]);
   });
 });

@@ -4,6 +4,7 @@ import {
   envRouteIdFor,
   firstEligibleSelectionForHarness,
   listConfiguredCredentials,
+  parseSpawnIdentity,
   residentRouteNeedsRelease,
   selectRouteForSelection,
   serviceRoutingForSelection,
@@ -604,19 +605,11 @@ describe("sessionSpawnIdentity — the resident-process boundary", () => {
   }
 
   it("distinguishes the SAME model id offered by two services", () => {
-    const direct = session({
-      model: "deepseek-flash",
-      serviceId: "deepseek",
-      billingMode: "key",
-    });
-    const viaGateway = session({
-      model: "deepseek-flash",
-      serviceId: "openrouter",
-      billingMode: "key",
-    });
-    expect(sessionSpawnIdentity(direct, "claude")).not.toBe(
-      sessionSpawnIdentity(viaGateway, "claude"),
-    );
+    const services = ["openrouter", "vercel"];
+    const identities = services.map((serviceId) =>
+      sessionSpawnIdentity(session({ model: "deepseek/deepseek-v4-flash", serviceId, billingMode: "key" }), "claude"));
+    // The endpoint differs too, so comparing the whole strings would not show the service.
+    expect(identities.map((i) => parseSpawnIdentity(i)?.selection?.serviceId)).toEqual(services);
   });
 
   it("distinguishes the two billing modes of one service", () => {

@@ -48,6 +48,7 @@ describe("runDiskJanitor", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     dbManager?.close();
     underlyingDb = null;
     dbManager = null;
@@ -1523,7 +1524,6 @@ describe("runDiskJanitor", () => {
 
     expect(result.credentialDirsRemoved).toBe(0);
     expect(warn).not.toHaveBeenCalled();
-    warn.mockRestore();
   });
 
   it("reclaims an orphan `shipit-<id>_overlay` volume (existing orphan-volume sweep)", async () => {
@@ -1651,6 +1651,5 @@ describe("runDiskJanitor", () => {
 
     expect(result.orphanEgressSidecarsRemoved).toBe(0);
     expect(warn).not.toHaveBeenCalled();
-    warn.mockRestore();
   });
 });

@@ -129,6 +129,15 @@ describe("plugin credential resolution — the consuming project's store (req 23
     expect(after.credentials).toEqual([{ name: "FAL_KEY", satisfied: true, optional: false }]);
   });
 
+  it("resolves a value the user stored under a platform credential's name", () => {
+    secretStore.saveSecrets(CONSUMER_URL, { GITHUB_TOKEN: "fixture-the-users-own-choice" });
+    const [group] = resolvePluginCredentials(
+      [{ repo: "r", plugin: "p", alias: "p", credentials: [{ name: "GITHUB_TOKEN", optional: false }] }],
+      loadSatisfiedPluginCredentialNames(secretStore, CONSUMER_URL),
+    );
+    expect(group.credentials).toEqual([{ name: "GITHUB_TOKEN", satisfied: true, optional: false }]);
+  });
+
   it("an empty stored value is not a value", () => {
     secretStore.saveSecrets(CONSUMER_URL, { FAL_KEY: "" });
     expect(loadSatisfiedPluginCredentialNames(secretStore, CONSUMER_URL).has("FAL_KEY")).toBe(false);

@@ -58,6 +58,7 @@ describe("session token publisher (docs/153 mid-turn publication)", () => {
 
   afterEach(() => {
     stopAllTokenWriteBackWatches();
+    vi.restoreAllMocks();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
@@ -204,7 +205,6 @@ describe("session token publisher (docs/153 mid-turn publication)", () => {
     expect(armed).toBeGreaterThan(0);
     startTokenWriteBackWatch({ credentialsDir: tmpDir, sessionId: "s1", agentId: "claude", ...FAST });
     expect(watchFile).toHaveBeenCalledTimes(armed);
-    watchFile.mockRestore();
     writeToken(sessionFile(), 2_000_000_000_000);
     await vi.waitUntil(() => readExpiry(sourceFile()) === 2_000_000_000_000, WAIT);
 

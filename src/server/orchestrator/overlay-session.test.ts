@@ -953,9 +953,13 @@ describe("preStampInstallMarker (docs/183 base-hit pre-stamp)", () => {
 
   it("declines when two dep dirs' bases were built for different runtimes", async () => {
     const { dir, head } = await gitWorkspace();
+    fs.writeFileSync(
+      path.join(dir, "shipit.yaml"),
+      "agent:\n  install:\n    - npm install\n  dep-dirs:\n    - node_modules\n    - .venv\n",
+    );
     const marker = { runtimeKey: WORKER_RT, installCommands: ["npm install"] };
     const ok = await stamp(dir, pointer(head, 3, marker), {
-      specs: [spec("h1", 3), spec("h2", 3)],
+      specs: [spec("h1", 3), { ...spec("h2", 3), depDir: ".venv", mountPath: "/workspace/.venv" }],
       readPointer: (_stateDir, scopeHash) =>
         pointer(head, 3, scopeHash === "h1" ? marker : { ...marker, runtimeKey: "img|arm64" }),
     });

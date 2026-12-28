@@ -25,6 +25,11 @@ interface ShipitYamlShape {
 }
 
 describe("listTemplates", () => {
+  it("returns all 17 templates", () => {
+    const templates = listTemplates();
+    expect(templates).toHaveLength(17);
+  });
+
   it("returns templates without file contents", () => {
     const templates = listTemplates();
     for (const t of templates) {
@@ -40,6 +45,11 @@ describe("listTemplates", () => {
 });
 
 describe("empty template", () => {
+  it("is listed in the utility category", () => {
+    const meta = listTemplates().find((t) => t.id === "empty");
+    expect(meta?.category).toBe("utility");
+  });
+
   it("ships only a README and nothing else", () => {
     const t = getTemplate("empty")!;
     expect(Object.keys(t.files)).toEqual(["README.md"]);
@@ -101,6 +111,8 @@ describe("getTemplate", () => {
         "prompts/read-session-transcript.md",
       ]),
     );
+    expect(ops.files["prompts/remediate-shipit-bug.md"]).toContain("--shipit-source");
+    expect(ops.files["prompts/read-session-transcript.md"]).toContain("shipit session transcript");
     for (const file of ["README.md", "prompts/trace-a-pr.md", "prompts/read-session-logs.md"]) {
       expect(ops.files[file], file).toContain("prompts/read-session-transcript.md");
     }

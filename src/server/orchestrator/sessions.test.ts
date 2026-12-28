@@ -174,12 +174,13 @@ describe("SessionManager", () => {
 
   it("lists sessions sorted by lastUsedAt (most recent first)", () => {
     const mgr = new SessionManager(dbManager);
-    mgr.track("recent");
-    mgr.track("stale");
-    dbManager.db.prepare("UPDATE sessions SET last_used_at = ? WHERE id = ?")
-      .run("2020-01-01T00:00:00.000Z", "stale");
+    for (const [id, year] of [["middle", 2021], ["newest", 2022], ["oldest", 2020]] as const) {
+      mgr.track(id);
+      dbManager.db.prepare("UPDATE sessions SET last_used_at = ? WHERE id = ?")
+        .run(`${year}-01-01T00:00:00.000Z`, id);
+    }
 
-    expect(mgr.list().map((s) => s.id)).toEqual(["recent", "stale"]);
+    expect(mgr.list().map((s) => s.id)).toEqual(["newest", "middle", "oldest"]);
   });
 
   it("deletes a session by id", () => {
