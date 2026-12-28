@@ -1871,31 +1871,22 @@ function sessionWorkspaceDeclaration(
 }
 
 /**
- * `config` prints every `$` as `$$`, so its output is a model Compose reads back unchanged. ShipIt
- * checks and rewrites the values themselves, so it removes that escaping once when it reads the
- * output, and `serializeComposeModel` adds it back once.
+ * `config` prints every `$` as `$$`, in keys too, but Compose reads `$$` back as `$` only in values.
+ * ShipIt checks and rewrites the real keys and values, so it removes that escaping once when it reads
+ * the output, and `serializeComposeModel` adds it back once, to values only.
  */
 export function unescapeComposeDollars(value: unknown): unknown {
   if (typeof value === "string") return value.replace(/\$\$/g, "$");
   if (Array.isArray(value)) return value.map(unescapeComposeDollars);
   if (isMapping(value)) {
-    return Object.fromEntries(Object.entries(value).map(([key, nested]) => [key, unescapeComposeDollars(nested)]));
+    return Object.fromEntries(Object.entries(value).map(([key, nested]) => [key.replace(/\$\$/g, "$"), unescapeComposeDollars(nested)]));
   }
   return value;
 }
 
 /** Compose reads `$$` as a literal `$`, so the model it loads holds exactly the validated values. */
 export function serializeComposeModel(model: Record<string, unknown>): string {
-  return stringifyYaml(escapeValueDollars(model), { lineWidth: 0 });
-}
-
-function escapeValueDollars(value: unknown): unknown {
-  if (typeof value === "string") return value.replace(/\$/g, "$$$$");
-  if (Array.isArray(value)) return value.map(escapeValueDollars);
-  if (isMapping(value)) {
-    return Object.fromEntries(Object.entries(value).map(([key, nested]) => [key, escapeValueDollars(nested)]));
-  }
-  return value;
+  return stringifyYaml(escapeDollars(model), { lineWidth: 0 });
 }
 
 const PLUGIN_STUB_IMAGE = "shipit-plugin-stub";
@@ -2058,16 +2049,12 @@ function workspaceSubdirOfMount(workspaceSubpath: string, entry: Record<string, 
   return null;
 }
 
-/** Compose decodes $$ to a literal $ without interpolation. */
+/** Compose decodes $$ to a literal $ in values; it neither interpolates nor decodes mapping keys. */
 export function escapeDollars(value: unknown): unknown {
   if (typeof value === "string") return value.replace(/\$/g, "$$$$");
   if (Array.isArray(value)) return value.map(escapeDollars);
-  if (value && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
-      out[key.replace(/\$/g, "$$$$")] = escapeDollars(nested);
-    }
-    return out;
+  if (isMapping(value)) {
+    return Object.fromEntries(Object.entries(value).map(([key, nested]) => [key, escapeDollars(nested)]));
   }
   return value;
 }

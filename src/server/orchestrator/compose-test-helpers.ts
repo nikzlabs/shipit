@@ -6,10 +6,10 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { parse as parseYaml } from "yaml";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import type { ComposeRunner, ComposeOutputSink } from "./compose-cli.js";
 import type { ConfinedComposeApi } from "./compose-helper.js";
-import { isMapping, serializeComposeModel } from "./compose-generator.js";
+import { isMapping } from "./compose-generator.js";
 import { composeProjectName } from "./compose-stack-reaper.js";
 import type { PluginComposeService } from "./plugin-compose.js";
 import { composeStateDirForWorkspace } from "./session-state-dir.js";
@@ -35,9 +35,9 @@ export interface FakeResolveOptions {
   env?: Record<string, string | undefined>;
 }
 
-/** `docker compose config`, for the fields validation and the rewrite read; like Compose, it prints `$` as `$$`. */
+/** `docker compose config`, for the fields validation and the rewrite read; like Compose, it prints `$` as `$$`, in keys too. */
 export function fakeComposeConfig(projectFile: string, opts: FakeResolveOptions): string {
-  return serializeComposeModel(fakeResolvedModel(projectFile, opts));
+  return stringifyYaml(fakeResolvedModel(projectFile, opts), { lineWidth: 0 }).replace(/\$/g, "$$$$");
 }
 
 export function fakeResolvedModel(projectFile: string, opts: FakeResolveOptions): Mapping {
