@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { sendServiceError } from "./api-route-errors.js";
 import type { ApiDeps } from "./api-routes.js";
 import {
   getShipitSourceStatus,
@@ -8,9 +9,7 @@ import {
   logShipitSource,
   blameShipitSource,
   showShipitSource,
-  ServiceError,
 } from "./services/index.js";
-import { getErrorMessage } from "./validation.js";
 import type { SessionManager } from "./sessions.js";
 
 function requireOpsSession(
@@ -30,14 +29,6 @@ function requireOpsSession(
   return true;
 }
 
-function sendError(reply: FastifyReply, err: unknown, fallback: string): void {
-  if (err instanceof ServiceError) {
-    reply.code(err.statusCode).send({ error: err.message });
-    return;
-  }
-  reply.code(500).send({ error: `${fallback}: ${getErrorMessage(err)}` });
-}
-
 export async function registerSourceRoutes(
   app: FastifyInstance,
   deps: ApiDeps,
@@ -52,7 +43,7 @@ export async function registerSourceRoutes(
       try {
         return await getShipitSourceStatus();
       } catch (err) {
-        sendError(reply, err, "Failed to read source status");
+        sendServiceError(reply, err, "Failed to read source status");
       }
     },
   );
@@ -65,7 +56,7 @@ export async function registerSourceRoutes(
       try {
         return await listShipitSourceTree(request.query.path ?? "");
       } catch (err) {
-        sendError(reply, err, "Failed to list source tree");
+        sendServiceError(reply, err, "Failed to list source tree");
       }
     },
   );
@@ -78,7 +69,7 @@ export async function registerSourceRoutes(
       try {
         return await searchShipitSource(request.query.q ?? "", request.query.path);
       } catch (err) {
-        sendError(reply, err, "Failed to search source");
+        sendServiceError(reply, err, "Failed to search source");
       }
     },
   );
@@ -91,7 +82,7 @@ export async function registerSourceRoutes(
       try {
         return await catShipitSource(request.query.path ?? "");
       } catch (err) {
-        sendError(reply, err, "Failed to read source file");
+        sendServiceError(reply, err, "Failed to read source file");
       }
     },
   );
@@ -108,7 +99,7 @@ export async function registerSourceRoutes(
           limit !== undefined && Number.isFinite(limit) ? { limit } : {},
         );
       } catch (err) {
-        sendError(reply, err, "Failed to read source history");
+        sendServiceError(reply, err, "Failed to read source history");
       }
     },
   );
@@ -121,7 +112,7 @@ export async function registerSourceRoutes(
       try {
         return await blameShipitSource(request.query.path ?? "");
       } catch (err) {
-        sendError(reply, err, "Failed to blame source file");
+        sendServiceError(reply, err, "Failed to blame source file");
       }
     },
   );
@@ -134,7 +125,7 @@ export async function registerSourceRoutes(
       try {
         return await showShipitSource(request.query.commit ?? "", request.query.path);
       } catch (err) {
-        sendError(reply, err, "Failed to show source commit");
+        sendServiceError(reply, err, "Failed to show source commit");
       }
     },
   );

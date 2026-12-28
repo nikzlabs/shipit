@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { sendServiceError } from "./api-route-errors.js";
 import type { ApiDeps } from "./api-routes.js";
 import { resolveSessionDir } from "./api-routes.js";
 import { emitNoticePostTurn } from "./chat-card-persistence.js";
@@ -200,11 +201,7 @@ export async function registerGitRoutes(
         const git = createGitManager(dir);
         return await getDiffVsBranch(git, baseBranch, gitRemoteCredentialResolver(deps.githubAuthManager));
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to get diff: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to get diff");
       }
     },
   );
@@ -224,11 +221,7 @@ export async function registerGitRoutes(
         onWorkspaceRewritten(deps.runnerRegistry.get(request.params.id), "rollback");
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Rollback failed: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Rollback failed");
       }
     },
   );
@@ -347,11 +340,7 @@ export async function registerGitRoutes(
 
         return { status: "started" };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Rebase failed: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Rebase failed");
       }
     },
   );
@@ -391,11 +380,7 @@ export async function registerGitRoutes(
         }
         return { status: "aborted" };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Rebase abort failed: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Rebase abort failed");
       }
     },
   );

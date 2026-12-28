@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { sendServiceError } from "./api-route-errors.js";
 import type { ApiDeps } from "./api-routes.js";
 import { noteAgentCommentUrl } from "./services/issue-sessions.js";
 import { resolveSessionDir } from "./api-routes.js";
@@ -106,6 +107,13 @@ function gitBrokerDenied(
   return true;
 }
 
+function parsePrNumber(raw: string, reply: FastifyReply): number | null {
+  const num = Number(raw);
+  if (Number.isFinite(num) && num > 0) return num;
+  reply.code(400).send({ error: "Invalid PR number" });
+  return null;
+}
+
 const LIMIT_MIN = 1;
 const LIMIT_MAX = 100;
 
@@ -139,11 +147,7 @@ export async function registerGitHubRoutes(
       const git = createGitManager(gitDir);
       return { pr: await getPrStatus(deps.githubAuthManager, git, remoteUrl) };
     } catch (err) {
-      if (err instanceof ServiceError) {
-        reply.code(err.statusCode).send({ error: err.message });
-        return;
-      }
-      reply.code(500).send({ error: `Failed to get PR status: ${getErrorMessage(err)}` });
+      sendServiceError(reply, err, "Failed to get PR status");
     }
   });
 
@@ -196,11 +200,7 @@ export async function registerGitHubRoutes(
 
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to create PR: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to create PR");
       }
     },
   );
@@ -232,11 +232,7 @@ export async function registerGitHubRoutes(
         }
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to create PR: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to create PR");
       }
     },
   );
@@ -309,11 +305,7 @@ export async function registerGitHubRoutes(
         }
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to create PR: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to create PR");
       }
     },
   );
@@ -358,11 +350,7 @@ export async function registerGitHubRoutes(
         // side effect of computing a version (docs/309 req 10).
         return plan;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to plan release: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to plan release");
       }
     },
   );
@@ -498,11 +486,7 @@ export async function registerGitHubRoutes(
         }
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to prepare release: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to prepare release");
       }
     },
   );
@@ -555,11 +539,8 @@ export async function registerGitHubRoutes(
     async (request, reply) => {
       const dir = resolveSessionDir(sessionManager, request.params.id, reply);
       if (!dir) return;
-      const num = Number(request.params.number);
-      if (!Number.isFinite(num) || num <= 0) {
-        reply.code(400).send({ error: "Invalid PR number" });
-        return;
-      }
+      const num = parsePrNumber(request.params.number, reply);
+      if (num === null) return;
       try {
         const session = sessionManager.get(request.params.id);
         if (gitBrokerDenied(session, reply)) return;
@@ -574,11 +555,7 @@ export async function registerGitHubRoutes(
           remoteUrl,
         });
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to update PR: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to update PR");
       }
     },
   );
@@ -614,11 +591,7 @@ export async function registerGitHubRoutes(
         });
         return { prs };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to list PRs: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to list PRs");
       }
     },
   );
@@ -649,11 +622,7 @@ export async function registerGitHubRoutes(
         });
         return { pr };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to view PR: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to view PR");
       }
     },
   );
@@ -686,11 +655,7 @@ export async function registerGitHubRoutes(
         });
         return { runs };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to list workflow runs: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to list workflow runs");
       }
     },
   );
@@ -725,11 +690,7 @@ export async function registerGitHubRoutes(
         });
         return result ?? { run: null };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to view workflow run: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to view workflow run");
       }
     },
   );
@@ -764,11 +725,7 @@ export async function registerGitHubRoutes(
           remoteUrl,
         });
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to re-run workflow run: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to re-run workflow run");
       }
     },
   );
@@ -787,11 +744,7 @@ export async function registerGitHubRoutes(
         const workflows = await listWorkflows(git, deps.githubAuthManager, { remoteUrl });
         return { workflows };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to list workflows: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to list workflows");
       }
     },
   );
@@ -813,11 +766,7 @@ export async function registerGitHubRoutes(
         });
         return result ?? { workflow: null };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to view workflow: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to view workflow");
       }
     },
   );
@@ -831,11 +780,8 @@ export async function registerGitHubRoutes(
     async (request, reply) => {
       const dir = resolveSessionDir(sessionManager, request.params.id, reply);
       if (!dir) return;
-      const num = Number(request.params.number);
-      if (!Number.isFinite(num) || num <= 0) {
-        reply.code(400).send({ error: "Invalid PR number" });
-        return;
-      }
+      const num = parsePrNumber(request.params.number, reply);
+      if (num === null) return;
       try {
         const session = sessionManager.get(request.params.id);
         if (gitBrokerDenied(session, reply)) return;
@@ -849,11 +795,7 @@ export async function registerGitHubRoutes(
         noteAgentCommentUrl(deps.issueTriggers, posted.commentUrl);
         return posted;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to comment: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to comment");
       }
     },
   );
@@ -875,11 +817,7 @@ export async function registerGitHubRoutes(
           remoteUrl: session?.remoteUrl,
         });
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to comment: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to comment");
       }
     },
   );
@@ -899,11 +837,7 @@ export async function registerGitHubRoutes(
           session?.remoteUrl,
         );
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to submit review: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to submit review");
       }
     },
   );
@@ -923,11 +857,7 @@ export async function registerGitHubRoutes(
           body,
         );
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to reply to thread: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to reply to thread");
       }
     },
   );
@@ -945,11 +875,7 @@ export async function registerGitHubRoutes(
           request.params.threadId,
         );
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to resolve thread: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to resolve thread");
       }
     },
   );
@@ -967,11 +893,7 @@ export async function registerGitHubRoutes(
           request.params.threadId,
         );
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to reopen thread: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to reopen thread");
       }
     },
   );
@@ -982,11 +904,8 @@ export async function registerGitHubRoutes(
     async (request, reply) => {
       const dir = resolveSessionDir(sessionManager, request.params.id, reply);
       if (!dir) return;
-      const num = Number(request.params.number);
-      if (!Number.isFinite(num) || num <= 0) {
-        reply.code(400).send({ error: "Invalid PR number" });
-        return;
-      }
+      const num = parsePrNumber(request.params.number, reply);
+      if (num === null) return;
       try {
         const session = sessionManager.get(request.params.id);
         if (gitBrokerDenied(session, reply)) return;
@@ -999,11 +918,7 @@ export async function registerGitHubRoutes(
         void deps.prStatusPoller?.forceRefreshSession(request.params.id);
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to mark PR ready: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to mark PR ready");
       }
     },
   );
@@ -1013,11 +928,8 @@ export async function registerGitHubRoutes(
     async (request, reply) => {
       const dir = resolveSessionDir(sessionManager, request.params.id, reply);
       if (!dir) return;
-      const num = Number(request.params.number);
-      if (!Number.isFinite(num) || num <= 0) {
-        reply.code(400).send({ error: "Invalid PR number" });
-        return;
-      }
+      const num = parsePrNumber(request.params.number, reply);
+      if (num === null) return;
       try {
         const session = sessionManager.get(request.params.id);
         if (gitBrokerDenied(session, reply)) return;
@@ -1030,11 +942,7 @@ export async function registerGitHubRoutes(
         void deps.prStatusPoller?.forceRefreshSession(request.params.id);
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to convert PR to draft: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to convert PR to draft");
       }
     },
   );
@@ -1045,11 +953,8 @@ export async function registerGitHubRoutes(
     async (request, reply) => {
       const dir = resolveSessionDir(sessionManager, request.params.id, reply);
       if (!dir) return;
-      const num = Number(request.params.number);
-      if (!Number.isFinite(num) || num <= 0) {
-        reply.code(400).send({ error: "Invalid PR number" });
-        return;
-      }
+      const num = parsePrNumber(request.params.number, reply);
+      if (num === null) return;
       try {
         const session = sessionManager.get(request.params.id);
         if (gitBrokerDenied(session, reply)) return;
@@ -1060,11 +965,7 @@ export async function registerGitHubRoutes(
           remoteUrl,
         });
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to close PR: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to close PR");
       }
     },
   );
@@ -1075,11 +976,8 @@ export async function registerGitHubRoutes(
     async (request, reply) => {
       const dir = resolveSessionDir(sessionManager, request.params.id, reply);
       if (!dir) return;
-      const num = Number(request.params.number);
-      if (!Number.isFinite(num) || num <= 0) {
-        reply.code(400).send({ error: "Invalid PR number" });
-        return;
-      }
+      const num = parsePrNumber(request.params.number, reply);
+      if (num === null) return;
       try {
         const session = sessionManager.get(request.params.id);
         if (gitBrokerDenied(session, reply)) return;
@@ -1090,11 +988,7 @@ export async function registerGitHubRoutes(
           remoteUrl,
         });
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to reopen PR: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to reopen PR");
       }
     },
   );
@@ -1218,11 +1112,8 @@ export async function registerGitHubRoutes(
       }
       const dir = resolveSessionDir(sessionManager, request.params.id, reply);
       if (!dir) return;
-      const num = Number(request.params.number);
-      if (!Number.isFinite(num) || num <= 0) {
-        reply.code(400).send({ error: "Invalid PR number" });
-        return;
-      }
+      const num = parsePrNumber(request.params.number, reply);
+      if (num === null) return;
       const repoBound = session.kind !== "sandbox";
       const parsedRemote = session.remoteUrl ? parseGitHubRemote(session.remoteUrl) : null;
       const mergeRepoKey = parsedRemote ? `${parsedRemote.owner}/${parsedRemote.repo}` : null;
@@ -1480,11 +1371,7 @@ export async function registerGitHubRoutes(
         );
         reply.code(204).send();
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Fix CI failed: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Fix CI failed");
       }
     },
   );
@@ -1568,11 +1455,7 @@ export async function registerGitHubRoutes(
           request.body.prNumber,
         );
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Auto-merge toggle failed: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Auto-merge toggle failed");
       }
     },
   );
@@ -1598,11 +1481,7 @@ export async function registerGitHubRoutes(
           method,
         );
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Merge method update failed: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Merge method update failed");
       }
     },
   );
@@ -1614,11 +1493,7 @@ export async function registerGitHubRoutes(
         const result = await setGitHubToken(deps.githubAuthManager, request.body.token, sessionManager);
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to set GitHub token: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to set GitHub token");
       }
     },
   );
@@ -1631,11 +1506,7 @@ export async function registerGitHubRoutes(
         deps.sseBroadcast("github_status", result.status);
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to disconnect GitHub: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to disconnect GitHub");
       }
     },
   );

@@ -1,8 +1,8 @@
 import path from "node:path";
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance } from "fastify";
+import { sendServiceError } from "./api-route-errors.js";
 import type { ApiDeps } from "./api-routes.js";
 import { getErrorMessage } from "./validation.js";
-import { ServiceError } from "./services/index.js";
 import { requireSaved } from "./services/require-saved.js";
 import { SETTINGS_CHANGED_EVENT } from "./services/settings-apply.js";
 import {
@@ -41,21 +41,13 @@ export async function registerVoiceRoutes(app: FastifyInstance, deps: ApiDeps): 
     backgroundHarnessRunner: deps.backgroundHarnessRunner,
   };
 
-  function handleError(reply: FastifyReply, err: unknown, genericMsg: string): void {
-    if (err instanceof ServiceError) {
-      reply.code(err.statusCode).send({ error: err.message });
-      return;
-    }
-    reply.code(500).send({ error: `${genericMsg}: ${getErrorMessage(err)}` });
-  }
-
   app.post<{ Body: { provider?: string; apiKey?: string } }>(
     "/api/voice/credentials",
     async (request, reply) => {
       try {
         return setVoiceKey(credentialStore, request.body?.provider ?? "openai", request.body?.apiKey ?? "");
       } catch (err) {
-        handleError(reply, err, "Failed to set voice key");
+        sendServiceError(reply, err, "Failed to set voice key");
       }
     },
   );
@@ -64,7 +56,7 @@ export async function registerVoiceRoutes(app: FastifyInstance, deps: ApiDeps): 
     try {
       return clearVoiceKey(credentialStore, request.body?.provider ?? "openai");
     } catch (err) {
-      handleError(reply, err, "Failed to clear voice key");
+      sendServiceError(reply, err, "Failed to clear voice key");
     }
   });
 
@@ -121,7 +113,7 @@ export async function registerVoiceRoutes(app: FastifyInstance, deps: ApiDeps): 
         ...(sttProvider ? { sttProvider } : {}),
       });
     } catch (err) {
-      handleError(reply, err, "Failed to transcribe");
+      sendServiceError(reply, err, "Failed to transcribe");
     }
   });
 
@@ -146,7 +138,7 @@ export async function registerVoiceRoutes(app: FastifyInstance, deps: ApiDeps): 
         reply.header("Cache-Control", "no-store");
         reply.send(result.audio);
       } catch (err) {
-        handleError(reply, err, "Failed to synthesize speech");
+        sendServiceError(reply, err, "Failed to synthesize speech");
       }
     },
   );
@@ -169,7 +161,7 @@ export async function registerVoiceRoutes(app: FastifyInstance, deps: ApiDeps): 
       try {
         requireSaved(credentialStore.transact(() => credentialStore.setVoiceWebhook(url, token || storedToken)).outcome);
       } catch (err) {
-        handleError(reply, err, "Failed to save the webhook");
+        sendServiceError(reply, err, "Failed to save the webhook");
         return;
       }
       announceWebhookChange(deps);
@@ -183,7 +175,7 @@ export async function registerVoiceRoutes(app: FastifyInstance, deps: ApiDeps): 
     try {
       requireSaved(credentialStore.transact(() => credentialStore.clearVoiceWebhook()).outcome);
     } catch (err) {
-      handleError(reply, err, "Failed to clear the webhook");
+      sendServiceError(reply, err, "Failed to clear the webhook");
       return;
     }
     announceWebhookChange(deps);

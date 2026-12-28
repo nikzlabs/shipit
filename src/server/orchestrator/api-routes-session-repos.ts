@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { PREVIEW_MEDIA, type PreviewMediaGrants } from "../shared/preview-media.js";
+import { sendServiceError } from "./api-route-errors.js";
 import type { ApiDeps } from "./api-routes.js";
 
 import {
@@ -14,7 +15,6 @@ import {
   createRepoWithTemplate,
   discardWarmSession,
   archiveSession,
-  ServiceError,
   ClaimAbortedError,
   refreshRepoDefaultBranch,
 } from "./services/index.js";
@@ -76,11 +76,7 @@ export async function registerSessionReposRoutes(
           })();
           return { repo };
         } catch (err) {
-          if (err instanceof ServiceError) {
-            reply.code(err.statusCode).send({ error: err.message });
-            return;
-          }
-          reply.code(500).send({ error: `Failed to add repo: ${getErrorMessage(err)}` });
+          sendServiceError(reply, err, "Failed to add repo");
           return;
         }
       }
@@ -118,11 +114,7 @@ export async function registerSessionReposRoutes(
         }
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to create repo: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to create repo");
       }
     },
   );
@@ -135,11 +127,7 @@ export async function registerSessionReposRoutes(
         grantRepoTrust(deps, url);
         return { repo: deps.repoStore.get(url!) ?? null, trusted: true };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to trust repo: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to trust repo");
       }
     },
   );
@@ -157,11 +145,7 @@ export async function registerSessionReposRoutes(
         deps.sseBroadcast("repo_list", { repos });
         return { repos };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to reorder repos: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to reorder repos");
       }
     },
   );
@@ -247,11 +231,7 @@ export async function registerSessionReposRoutes(
         }
         return { repo: written.repo };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to update repo: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to update repo");
       }
     },
   );
@@ -289,11 +269,7 @@ export async function registerSessionReposRoutes(
         deps.sseBroadcast("repo_list", { repos: listRepos(deps.repoStore) });
         return { success: true };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to remove repo: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to remove repo");
       }
     },
   );
@@ -321,11 +297,7 @@ export async function registerSessionReposRoutes(
         if (err instanceof ClaimAbortedError) {
           return;
         }
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to claim session: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to claim session");
       }
     },
   );

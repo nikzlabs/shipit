@@ -27,11 +27,11 @@ export async function getPersistTree(workspaceDir: string) {
   return scanFileTree(scratchDir, CONTAINER_PERSIST_DIR);
 }
 
-const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg"]);
+export const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg"]);
 const MAX_IMAGE_SIZE = 10 * 1_048_576;
 export const MAX_TEXT_SIZE = 1_048_576;
 
-function getMimeType(ext: string): string {
+export function getMimeType(ext: string): string {
   if (ext === "svg") return "image/svg+xml";
   if (ext === "jpg") return "image/jpeg";
   return `image/${ext}`;

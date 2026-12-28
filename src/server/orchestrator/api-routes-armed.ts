@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { sendServiceError } from "./api-route-errors.js";
 import type { ArmedItems } from "./services/armed-items.js";
 import {
   cancelSessionTimer,
@@ -7,8 +8,6 @@ import {
   setSessionTimer,
   type SessionTimersDeps,
 } from "./services/session-timers.js";
-import { ServiceError } from "./services/types.js";
-import { getErrorMessage } from "./validation.js";
 
 /** docs/354-session-timers — the agent's own timers, and the user's one way to disarm anything. */
 export function registerArmedRoutes(app: FastifyInstance, deps: SessionTimersDeps, armedItems: ArmedItems): void {
@@ -16,8 +15,7 @@ export function registerArmedRoutes(app: FastifyInstance, deps: SessionTimersDep
     try {
       return act();
     } catch (err) {
-      if (err instanceof ServiceError) reply.code(err.statusCode).send({ error: err.message });
-      else reply.code(500).send({ error: `Failed to ${what}: ${getErrorMessage(err)}` });
+      sendServiceError(reply, err, `Failed to ${what}`);
       return undefined;
     }
   };

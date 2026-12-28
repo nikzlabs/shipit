@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { sendServiceError } from "./api-route-errors.js";
 import type { ApiDeps } from "./api-routes.js";
 
 import {
@@ -23,6 +24,7 @@ import {
 import type { AgentId, IssueRef, PermissionMode } from "../shared/types.js";
 import { readPermissionMode } from "../shared/session-start-spec.js";
 import type { BillingMode } from "../shared/catalogue/index.js";
+import { isAgentWorking } from "./session-runner.js";
 import { getErrorMessage } from "./validation.js";
 import { markIssueStartedFromSeed } from "./issue-lifecycle.js";
 import { attachSeededIssue } from "./services/issue-sessions.js";
@@ -60,21 +62,6 @@ export async function registerSessionCrudRoutes(
 ): Promise<void> {
   const { sessionManager, createGitManager, createRepoGit } = deps;
 
-  const graduationDeps = {
-    sessionManager,
-    runnerRegistry: deps.runnerRegistry,
-    repoStore: deps.repoStore,
-    createGitManager,
-    ...(deps.prStatusPoller ? { prStatusPoller: deps.prStatusPoller } : {}),
-    sseBroadcast: deps.sseBroadcast,
-    ...(deps.ensureAgentTokenFresh ? { ensureAgentTokenFresh: deps.ensureAgentTokenFresh } : {}),
-    providerAccountManager: deps.providerAccountManager,
-    ...(deps.credentialsDir ? { credentialsDir: deps.credentialsDir } : {}),
-    credentialStore: deps.credentialStore,
-    chatHistoryManager: deps.chatHistoryManager,
-    usageManager: deps.usageManager,
-  };
-
   app.get<{ Params: { id: string } }>("/api/sessions/:id/status", async (request, reply) => {
     const session = sessionManager.get(request.params.id);
     if (!session) {
@@ -109,11 +96,7 @@ export async function registerSessionCrudRoutes(
         deps.sseBroadcast("session_list", { sessions: result.sessions });
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to unarchive session: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to unarchive session");
       }
     },
   );
@@ -149,11 +132,7 @@ export async function registerSessionCrudRoutes(
         deps.sseBroadcast("session_renamed", { session: sessionManager.listRow(session) });
         return { session };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to rename session: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to rename session");
       }
     },
   );
@@ -174,11 +153,7 @@ export async function registerSessionCrudRoutes(
           request.body?.title,
         );
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to rename session: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to rename session");
       }
     },
   );
@@ -191,11 +166,7 @@ export async function registerSessionCrudRoutes(
         deps.sseBroadcast("session_list", { sessions });
         return { session };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to pin session: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to pin session");
       }
     },
   );
@@ -208,11 +179,7 @@ export async function registerSessionCrudRoutes(
         deps.sseBroadcast("session_list", { sessions });
         return { session };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to unpin session: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to unpin session");
       }
     },
   );
@@ -241,11 +208,7 @@ export async function registerSessionCrudRoutes(
         deps.sseBroadcast("session_list", { sessions: result.sessions });
         return { session: result.session };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to update preview reservation: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to update preview reservation");
       }
     },
   );
@@ -258,10 +221,7 @@ export async function registerSessionCrudRoutes(
           throw new ServiceError(400, "muted must be a boolean");
         }
         const runner = deps.runnerRegistry.get(request.params.id);
-        const agentWorking = !!runner
-          && (runner.running
-            || runner.awaitingPermissionIds.size > 0
-            || runner.backgroundWorkDescriptions.length > 0);
+        const agentWorking = isAgentWorking(runner) || (runner?.awaitingPermissionIds.size ?? 0) > 0;
         const result = setSessionMuted(
           sessionManager,
           request.params.id,
@@ -271,11 +231,7 @@ export async function registerSessionCrudRoutes(
         deps.sseBroadcast("session_list", { sessions: result.sessions });
         return { session: result.session };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to update session mute: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to update session mute");
       }
     },
   );
@@ -289,11 +245,7 @@ export async function registerSessionCrudRoutes(
         deps.sseBroadcast("session_list", { sessions });
         return { sessions };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to reorder pins: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to reorder pins");
       }
     },
   );
@@ -316,11 +268,7 @@ export async function registerSessionCrudRoutes(
         deps.kickDiskEscalation?.();
         return result;
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to archive session: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to archive session");
       }
     },
   );
@@ -336,11 +284,7 @@ export async function registerSessionCrudRoutes(
         );
         return { templateId: result.templateId, name: result.name, session: result.session, seedPrompt: result.seedPrompt };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to apply template: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to apply template");
       }
     },
   );
@@ -357,11 +301,7 @@ export async function registerSessionCrudRoutes(
         deps.sseBroadcast("session_list", { sessions: sessionManager.list() });
         return { session: result.session, capabilities: result.capabilities };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to create sandbox session: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to create sandbox session");
       }
     },
   );
@@ -381,11 +321,7 @@ export async function registerSessionCrudRoutes(
       try {
         return readSandboxCapabilities(sessionSettingsDeps(), request.params.id);
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to read capabilities: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to read capabilities");
       }
     },
   );
@@ -400,11 +336,7 @@ export async function registerSessionCrudRoutes(
           request.body?.capabilities,
         );
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to update capabilities: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to update capabilities");
       }
     },
   );
@@ -523,7 +455,7 @@ export async function registerSessionCrudRoutes(
 
       try {
         const result = await createHeadlessSession(
-          headlessSessionDeps({ ...deps, claimService: deps.claimSessionService, graduationDeps }),
+          headlessSessionDeps({ ...deps, claimService: deps.claimSessionService, graduationDeps: deps }),
           {
             target: { kind: "repo", repoUrl },
             params: {
@@ -568,11 +500,7 @@ export async function registerSessionCrudRoutes(
           session: result.session,
         };
       } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Couldn't start a session — try again: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Couldn't start a session — try again");
       }
     },
   );
