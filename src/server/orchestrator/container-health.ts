@@ -53,6 +53,12 @@ function pruneRecentOoms(state: HealthMonitorState): void {
   }
 }
 
+function recordOom(state: HealthMonitorState, incarnationId: string): void {
+  if (!incarnationId) return;
+  pruneRecentOoms(state);
+  state.recentOoms.set(incarnationId, Date.now());
+}
+
 function takeRecentOom(state: HealthMonitorState, incarnationId: string): boolean {
   pruneRecentOoms(state);
   if (incarnationId && state.recentOoms.has(incarnationId)) {
@@ -167,11 +173,7 @@ export async function startHealthMonitor(
 
           // OOM can kill a child while the container survives. Only die changes session state.
           if (action === "oom") {
-            const oomContainerId = containerId || sc?.id || "";
-            if (oomContainerId) {
-              pruneRecentOoms(state);
-              state.recentOoms.set(oomContainerId, Date.now());
-            }
+            recordOom(state, containerId || sc?.id || "");
             return;
           }
 
@@ -195,10 +197,7 @@ export async function startHealthMonitor(
           // that follows carries no OOM flag. Reporting both separately would describe one kill as
           // an exit-1 crash and a non-OOM SIGKILL, and service status now acts on it (docs/332).
           if (action === "oom") {
-            if (containerId) {
-              pruneRecentOoms(state);
-              state.recentOoms.set(containerId, Date.now());
-            }
+            recordOom(state, containerId);
             // Kept as an operator signal: the kernel may have killed a child while PID 1 survived,
             // in which case no `die` follows and the service correctly stays running.
             console.warn(
@@ -243,22 +242,17 @@ export async function startHealthMonitor(
       }
     }
 
-    state.eventStream.on("error", () => {
-      state.eventStream = null;
-      state.lastLossAt ??= Date.now();
-      scheduleRestart(deps, state);
-    });
-
-    state.eventStream.on("end", () => {
-      state.eventStream = null;
-      state.lastLossAt ??= Date.now();
-      scheduleRestart(deps, state);
-    });
+    state.eventStream.on("error", () => { onStreamLost(deps, state); });
+    state.eventStream.on("end", () => { onStreamLost(deps, state); });
   } catch {
-    state.eventStream = null;
-    state.lastLossAt ??= Date.now();
-    scheduleRestart(deps, state);
+    onStreamLost(deps, state);
   }
+}
+
+function onStreamLost(deps: HealthDeps, state: HealthMonitorState): void {
+  state.eventStream = null;
+  state.lastLossAt ??= Date.now();
+  scheduleRestart(deps, state);
 }
 
 export function stopHealthMonitor(state: HealthMonitorState): void {

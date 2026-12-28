@@ -53,6 +53,19 @@ function firstLine(error: unknown): string {
   return (error instanceof Error ? error.message : String(error)).split("\n", 1)[0] ?? "";
 }
 
+/** Sends the body that was checked, re-serialized, and relays the daemon's answer. */
+async function forwardJson(ctx: RequestContext, body: Record<string, unknown>): Promise<void> {
+  const result = await forwardToDocker(
+    ctx.socketPath,
+    "POST",
+    ctx.req.url!,
+    { "content-type": "application/json" },
+    Buffer.from(JSON.stringify(body)),
+  );
+  ctx.res.writeHead(result.statusCode, result.headers);
+  ctx.res.end(result.body);
+}
+
 /**
  * A start or restart with the local block active (docs/319-api-reach-through-host req 8). Docker
  * is called by the container's full id, so the container prepared is the one Docker starts.
@@ -172,17 +185,7 @@ function buildRoutes(getDocker: () => Docker): Route[] {
       }
       body.Labels = { ...(body.Labels as Record<string, string>), ...ownershipLabels(ctx) };
 
-      const sanitizedBody = Buffer.from(JSON.stringify(body));
-      const dockerResult = await forwardToDocker(
-        ctx.socketPath,
-        "POST",
-        ctx.req.url!,
-        { "content-type": "application/json" },
-        sanitizedBody,
-      );
-
-      ctx.res.writeHead(dockerResult.statusCode, dockerResult.headers);
-      ctx.res.end(dockerResult.body);
+      await forwardJson(ctx, body);
     } catch (err) {
       if ((err as Error).message === "Request body too large") {
         badRequest(ctx.res, "Request body too large (max 10 MB)");
@@ -314,16 +317,7 @@ function buildRoutes(getDocker: () => Docker): Route[] {
         forbidden(ctx.res, result.error); return;
       }
 
-      const dockerResult = await forwardToDocker(
-        ctx.socketPath,
-        "POST",
-        ctx.req.url!,
-        { "content-type": "application/json" },
-        Buffer.from(JSON.stringify(body)),
-      );
-
-      ctx.res.writeHead(dockerResult.statusCode, dockerResult.headers);
-      ctx.res.end(dockerResult.body);
+      await forwardJson(ctx, body);
     } catch (err) {
       if ((err as Error).message === "Request body too large") {
         badRequest(ctx.res, "Request body too large (max 10 MB)");
@@ -407,17 +401,7 @@ function buildRoutes(getDocker: () => Docker): Route[] {
 
       body.Labels = { ...((body.Labels ?? {}) as Record<string, string>), ...ownershipLabels(ctx) };
 
-      const sanitizedBody = Buffer.from(JSON.stringify(body));
-      const dockerResult = await forwardToDocker(
-        ctx.socketPath,
-        "POST",
-        ctx.req.url!,
-        { "content-type": "application/json" },
-        sanitizedBody,
-      );
-
-      ctx.res.writeHead(dockerResult.statusCode, dockerResult.headers);
-      ctx.res.end(dockerResult.body);
+      await forwardJson(ctx, body);
     } catch (err) {
       badRequest(ctx.res, (err as Error).message);
     }
@@ -530,16 +514,7 @@ function buildRoutes(getDocker: () => Docker): Route[] {
         forbidden(ctx.res, "Container does not belong to this session"); return;
       }
 
-      const dockerResult = await forwardToDocker(
-        ctx.socketPath,
-        "POST",
-        ctx.req.url!,
-        { "content-type": "application/json" },
-        Buffer.from(JSON.stringify(body)),
-      );
-
-      ctx.res.writeHead(dockerResult.statusCode, dockerResult.headers);
-      ctx.res.end(dockerResult.body);
+      await forwardJson(ctx, body);
     } catch (err) {
       badRequest(ctx.res, (err as Error).message);
     }
@@ -567,17 +542,7 @@ function buildRoutes(getDocker: () => Docker): Route[] {
 
       body.Labels = { ...((body.Labels ?? {}) as Record<string, string>), ...ownershipLabels(ctx) };
 
-      const sanitizedBody = Buffer.from(JSON.stringify(body));
-      const dockerResult = await forwardToDocker(
-        ctx.socketPath,
-        "POST",
-        ctx.req.url!,
-        { "content-type": "application/json" },
-        sanitizedBody,
-      );
-
-      ctx.res.writeHead(dockerResult.statusCode, dockerResult.headers);
-      ctx.res.end(dockerResult.body);
+      await forwardJson(ctx, body);
     } catch (err) {
       badRequest(ctx.res, (err as Error).message);
     }

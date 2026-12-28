@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type Docker from "dockerode";
 import { COMPOSE_PROJECT_LABEL, composeProjectName } from "./compose-stack-reaper.js";
+import { dockerStatusCode } from "./docker-status-code.js";
 import { NO_HOST_ADDRESS_OPTION } from "./egress-firewall.js";
 import { EGRESS_RESOLVER_LABEL } from "./egress-dns-install.js";
 import { netnsParentId, reapParentlessEgressSidecars } from "./egress-orphan-reaper.js";
@@ -133,10 +134,6 @@ export interface EnsureNetnsHoldersOptions {
   labels: Record<string, string>;
 }
 
-function statusCode(error: unknown): number {
-  return error && typeof error === "object" && "statusCode" in error ? Number(error.statusCode) : 0;
-}
-
 /**
  * Compose creates this network with the first service; a holder needs it earlier. The labels are
  * Compose's own, so its `down` and the stack reaper still remove it.
@@ -146,7 +143,7 @@ async function ensureSessionNetwork(opts: EnsureNetnsHoldersOptions, name: strin
     await opts.docker.getNetwork(name).inspect();
     return;
   } catch (error) {
-    if (statusCode(error) !== 404) throw error;
+    if (dockerStatusCode(error) !== 404) throw error;
   }
   try {
     await opts.docker.createNetwork({
@@ -162,7 +159,7 @@ async function ensureSessionNetwork(opts: EnsureNetnsHoldersOptions, name: strin
       },
     });
   } catch (error) {
-    if (statusCode(error) !== 409) throw error;
+    if (dockerStatusCode(error) !== 409) throw error;
   }
 }
 
@@ -222,7 +219,7 @@ async function removeHolder(docker: Docker, id: string): Promise<void> {
   try {
     await docker.getContainer(id).remove({ force: true, v: true });
   } catch (error) {
-    if (statusCode(error) !== 404 && statusCode(error) !== 409) throw error;
+    if (dockerStatusCode(error) !== 404 && dockerStatusCode(error) !== 409) throw error;
   }
 }
 
@@ -289,7 +286,7 @@ async function untilStopped(container: Docker.Container, signal: AbortSignal): P
     try {
       running = (await container.inspect()).State.Running;
     } catch (error) {
-      if (statusCode(error) !== 404) throw error;
+      if (dockerStatusCode(error) !== 404) throw error;
       running = false;
     }
   }

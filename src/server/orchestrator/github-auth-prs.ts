@@ -512,13 +512,8 @@ export async function markPullRequestReady(
   repo: string,
   pullNumber: number,
 ): Promise<{ success: boolean; message: string }> {
-  const prRes = await fetchGitHub(
-    `https://api.github.com/repos/${owner}/${repo}/pulls/${pullNumber}`,
-    token,
-  );
-  if (!prRes.ok) return { success: false, message: "Failed to fetch PR details" };
-  const prData = (await prRes.json()) as { node_id: string };
-  const nodeId = prData.node_id;
+  const nodeId = await getPullRequestNodeId(token, owner, repo, pullNumber);
+  if (!nodeId) return { success: false, message: "Failed to fetch PR details" };
 
   const graphqlRes = await fetchGitHubGraphQL(
     token,

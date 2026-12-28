@@ -111,6 +111,12 @@ export function extractNetworkSubnets(networkInfo: unknown): string[] {
  */
 export const NO_HOST_ADDRESS_OPTION = { "com.docker.network.bridge.inhibit_ipv4": "true" } as const;
 
+/** Internal with no host address: nothing on it reaches the host, firewall or not (docs/319). */
+export function isIsolatedNetwork(info: { Internal?: unknown; Options?: unknown }): boolean {
+  const options = info.Options as Record<string, string> | null | undefined;
+  return info.Internal === true && options?.["com.docker.network.bridge.inhibit_ipv4"] === "true";
+}
+
 /**
  * The network's gateways: each is the Docker host's address on that bridge, so
  * the local block refuses it (docs/319-api-reach-through-host). A network with

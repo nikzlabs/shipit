@@ -398,20 +398,17 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
 
   const claudeOAuthRefresherRef: { ref: ClaudeOAuthRefresher | null } = { ref: null };
   const codexOAuthRefresherRef: { ref: CodexOAuthRefresher | null } = { ref: null };
-  const nudgeClaudeOAuthRefresh = (): void => {
-    const r = claudeOAuthRefresherRef.ref;
-    if (!r) return;
-    r.refreshNow().catch((err: unknown) => {
-      console.error("[claude-oauth-refresh] nudge failed:", err);
+  // The refresher is made later, so each nudge reads the holder when it runs.
+  const nudgeOAuthRefresh = (
+    holder: { ref: Pick<ClaudeOAuthRefresher | CodexOAuthRefresher, "refreshNow"> | null },
+    logPrefix: string,
+  ) => (): void => {
+    holder.ref?.refreshNow().catch((err: unknown) => {
+      console.error(`[${logPrefix}] nudge failed:`, err);
     });
   };
-  const nudgeCodexOAuthRefresh = (): void => {
-    const r = codexOAuthRefresherRef.ref;
-    if (!r) return;
-    r.refreshNow().catch((err: unknown) => {
-      console.error("[codex-oauth-refresh] nudge failed:", err);
-    });
-  };
+  const nudgeClaudeOAuthRefresh = nudgeOAuthRefresh(claudeOAuthRefresherRef, "claude-oauth-refresh");
+  const nudgeCodexOAuthRefresh = nudgeOAuthRefresh(codexOAuthRefresherRef, "codex-oauth-refresh");
   const agentAuthRequiredHooks = new Map<AgentId, () => void>();
   agentAuthRequiredHooks.set("claude", nudgeClaudeOAuthRefresh);
   agentAuthRequiredHooks.set("codex", nudgeCodexOAuthRefresh);
@@ -1023,6 +1020,11 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
       listSessions: () => sessionManager.list(),
       hasLiveAgent: (sessionId) => sessionHasLiveAgent(runnerRegistry, sessionId),
     }, logPrefix);
+    const accountStatusDeps = { providerAccountManager, agentRegistry, sseBroadcast, credentialStore };
+    const markUnauthenticated = (agentId: AgentId, accountId: string) =>
+      markProviderAccountUnauthenticated({ agentId, accountId, ...accountStatusDeps });
+    const markReauthenticated = (agentId: AgentId, accountId: string) =>
+      markProviderAccountReauthenticated({ agentId, accountId, ...accountStatusDeps });
     const refresher = new ClaudeOAuthRefresher({
       credentialsDir,
       providerAccountManager,
@@ -1036,26 +1038,8 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
       providerAccountManager.attachClaudeCredentialCopy((accountId, run) => refresher.runInPrivateCopy(accountId, run));
     }
     refresher.start();
-    refresher.on("account_unauthenticated", (accountId: string) => {
-      markProviderAccountUnauthenticated({
-        agentId: "claude",
-        accountId,
-        providerAccountManager,
-        agentRegistry,
-        sseBroadcast,
-        credentialStore,
-      });
-    });
-    refresher.on("account_reauthenticated", (accountId: string) => {
-      markProviderAccountReauthenticated({
-        agentId: "claude",
-        accountId,
-        providerAccountManager,
-        agentRegistry,
-        sseBroadcast,
-        credentialStore,
-      });
-    });
+    refresher.on("account_unauthenticated", (accountId: string) => { markUnauthenticated("claude", accountId); });
+    refresher.on("account_reauthenticated", (accountId: string) => { markReauthenticated("claude", accountId); });
     // After `wireEventHandlers`' own listener, which can refuse the sign-in and remove its credentials:
     // a refresh before that could copy them into sessions.
     authManager.on("complete", () => {
@@ -1085,26 +1069,8 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     }
     codexOAuthRefresherRef.ref = codexRefresher;
     codexRefresher.start();
-    codexRefresher.on("account_unauthenticated", (accountId: string) => {
-      markProviderAccountUnauthenticated({
-        agentId: "codex",
-        accountId,
-        providerAccountManager,
-        agentRegistry,
-        sseBroadcast,
-        credentialStore,
-      });
-    });
-    codexRefresher.on("account_reauthenticated", (accountId: string) => {
-      markProviderAccountReauthenticated({
-        agentId: "codex",
-        accountId,
-        providerAccountManager,
-        agentRegistry,
-        sseBroadcast,
-        credentialStore,
-      });
-    });
+    codexRefresher.on("account_unauthenticated", (accountId: string) => { markUnauthenticated("codex", accountId); });
+    codexRefresher.on("account_reauthenticated", (accountId: string) => { markReauthenticated("codex", accountId); });
     authManagers.get("openai-chatgpt")?.on("complete", () => {
       codexRefresher.refreshNow().catch((err: unknown) => {
         console.error("[codex-oauth-refresh] post-auth refresh failed:", err);

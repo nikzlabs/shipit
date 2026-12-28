@@ -9,6 +9,7 @@ import {
   sessionStateDirForWorkspace,
   sessionSharedStateDir,
 } from "./session-state-dir.js";
+import { getErrorMessage } from "../shared/utils.js";
 
 export async function statfsFreeBytes(dir: string): Promise<number | null> {
   try {
@@ -46,9 +47,7 @@ export function resolveDiskWatermarks(inputs: {
   };
 }
 
-export function getMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
+export { getErrorMessage as getMessage };
 
 // Delete only these children; uploads and other durable siblings must survive.
 export const REGENERABLE_SESSION_SUBDIRS = [
@@ -80,7 +79,7 @@ export async function reclaimRegenerableSessionDirs(
       await fs.rm(dir, { recursive: true, force: true });
       removed.push(dir);
     } catch (err) {
-      failed.push({ dir, message: getMessage(err) });
+      failed.push({ dir, message: getErrorMessage(err) });
     }
   }
   return { removed, failed };
@@ -107,7 +106,7 @@ export async function reclaimBlockedSessionCaches(
     }
     return { removed };
   } catch (err) {
-    return { removed, message: getMessage(err) };
+    return { removed, message: getErrorMessage(err) };
   }
 }
 

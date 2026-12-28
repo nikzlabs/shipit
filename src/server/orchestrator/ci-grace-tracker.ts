@@ -82,17 +82,7 @@ export class CiGraceTracker {
   }): boolean {
     if (!this.repoRunsCi(args.repoKey)) return false;
 
-    const parsed = this.parsedWorkflows.get(args.repoKey);
-    if (parsed && parsed.length > 0) {
-      const anyApplies = parsed.some((w) =>
-        workflowAppliesToPr(w, {
-          headBranch: args.headBranch,
-          baseBranch: args.baseBranch,
-          changedFiles: args.changedFiles,
-        }),
-      );
-      if (!anyApplies) return false;
-    }
+    if (this.parsedWorkflowsCannotFire(args)) return false;
 
     const now = args.now ?? Date.now();
     const tracker = this.firstObservedNoChecks.get(args.sessionId);
@@ -136,17 +126,7 @@ export class CiGraceTracker {
     changedFiles?: string[];
     now?: number;
   }): boolean {
-    const parsed = this.parsedWorkflows.get(args.repoKey);
-    if (parsed && parsed.length > 0) {
-      const anyApplies = parsed.some((w) =>
-        workflowAppliesToPr(w, {
-          headBranch: args.headBranch,
-          baseBranch: args.baseBranch,
-          changedFiles: args.changedFiles,
-        }),
-      );
-      if (!anyApplies) return false;
-    }
+    if (this.parsedWorkflowsCannotFire(args)) return false;
 
     const key = `${args.repoKey}#${args.prNumber}@${args.headSha}`;
     const now = args.now ?? Date.now();
@@ -166,6 +146,17 @@ export class CiGraceTracker {
 
   clearForSession(sessionId: string): void {
     this.firstObservedNoChecks.delete(sessionId);
+  }
+
+  private parsedWorkflowsCannotFire(args: {
+    repoKey: string;
+    headBranch?: string;
+    baseBranch?: string;
+    changedFiles?: string[];
+  }): boolean {
+    const parsed = this.parsedWorkflows.get(args.repoKey);
+    if (!parsed || parsed.length === 0) return false;
+    return !parsed.some((w) => workflowAppliesToPr(w, args));
   }
 
   private repoRunsCi(repoKey: string): boolean {

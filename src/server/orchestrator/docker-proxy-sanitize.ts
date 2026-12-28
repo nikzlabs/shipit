@@ -415,10 +415,11 @@ export async function sanitizeContainerCreate(
   // Docker treats nonpositive limits as unlimited.
   if (session.resourceLimits) {
     const limits = session.resourceLimits;
-    const currentMemory = hostConfig.Memory as number | undefined;
-    if (!currentMemory || currentMemory <= 0 || currentMemory > limits.memory) {
-      hostConfig.Memory = limits.memory;
-    }
+    const clamp = (field: string, max: number): void => {
+      const value = hostConfig[field] as number | undefined;
+      if (!value || value <= 0 || value > max) hostConfig[field] = max;
+    };
+    clamp("Memory", limits.memory);
     const currentCpuQuota = hostConfig.CpuQuota as number | undefined;
     const currentPeriod = hostConfig.CpuPeriod as number | undefined;
     const nanoCpus = hostConfig.NanoCpus as number | undefined;
@@ -436,14 +437,8 @@ export async function sanitizeContainerCreate(
     }
     // A sibling of a docker-access session is scheduled against the orchestrator, so it inherits
     // the worker's low cgroup weight rather than Docker's default 1024.
-    const currentShares = hostConfig.CpuShares as number | undefined;
-    if (!currentShares || currentShares <= 0 || currentShares > SESSION_CPU_SHARES) {
-      hostConfig.CpuShares = SESSION_CPU_SHARES;
-    }
-    const currentPids = hostConfig.PidsLimit as number | undefined;
-    if (!currentPids || currentPids <= 0 || currentPids > limits.pidsLimit) {
-      hostConfig.PidsLimit = limits.pidsLimit;
-    }
+    clamp("CpuShares", SESSION_CPU_SHARES);
+    clamp("PidsLimit", limits.pidsLimit);
   }
 
   if (session.sessionNetworkName) {

@@ -247,8 +247,12 @@ async function runDispatchedTurnInner(
     && !(images && images.length > 0)
     && isCommandInvocation(text, getAgentCapabilities(agentId)?.skillInvocationPrefix);
 
+  const takesPrefix = !isCompactRequest && !nativeCommand;
+  // A driver-owned turn (postTurn:none) carries only card outcomes and the dependency notice.
+  const takesOwnPrefix = takesPrefix && opts.postTurn !== "none";
+
   // Reset once per message, outside retries. postTurn:none belongs to an ongoing git operation.
-  const reset = sessionDir && opts.postTurn !== "none" && !isCompactRequest && !nativeCommand
+  const reset = sessionDir && takesOwnPrefix
     ? await deps.preTurnReset?.(
         runner, runner.sessionId, sessionDir, opts.resetMergedBranch,
       )
@@ -265,7 +269,7 @@ async function runDispatchedTurnInner(
     return;
   }
 
-  const pendingNotice = opts.postTurn !== "none" && !isCompactRequest && !nativeCommand
+  const pendingNotice = takesOwnPrefix
     ? deps.consumePendingAgentNotice?.(runner.sessionId) ?? ""
     : "";
   // Consumption clears the notice; restore it if the turn never reaches an agent.
@@ -277,44 +281,43 @@ async function runDispatchedTurnInner(
   }
 
   // Bug outcomes are intentionally consumed at most once, including failed delivery.
-  const bugOutcomeNotice = opts.postTurn === "none" || isCompactRequest || nativeCommand
-    ? ""
-    : buildBugOutcomeNotice(deps.consumeBugOutcomes?.(runner.sessionId) ?? []);
+  const bugOutcomeNotice = takesOwnPrefix
+    ? buildBugOutcomeNotice(deps.consumeBugOutcomes?.(runner.sessionId) ?? [])
+    : "";
 
   // Read, not consumed (docs/299-agent-settings-access req 8): a turn that never reaches the agent leaves
   // the outcome for the next one. Automatic turns carry it too, because req 8 covers the next turn that
   // can read a prompt. A native command is delivered alone, and compaction carries no notice, because
   // its result replaces the context the notice would be read in.
-  const cardOutcomes = isCompactRequest || nativeCommand
-    ? []
-    : deps.cardOutcomeNotices?.(runner.sessionId) ?? [];
+  const cardOutcomes = takesPrefix
+    ? deps.cardOutcomeNotices?.(runner.sessionId) ?? []
+    : [];
   // docs/303-cross-repo-session-proposal req 11 — the same delivery rule as above.
-  const repoSessionOutcome = isCompactRequest || nativeCommand
-    ? null
-    : deps.repoSessionOutcomeNotice?.(runner.sessionId) ?? null;
+  const repoSessionOutcome = takesPrefix
+    ? deps.repoSessionOutcomeNotice?.(runner.sessionId) ?? null
+    : null;
   // docs/314-session-message-proposal req 14 — the same again.
-  const sessionMessageOutcome = isCompactRequest || nativeCommand
-    ? null
-    : deps.sessionMessageOutcomeNotice?.(runner.sessionId) ?? null;
+  const sessionMessageOutcome = takesPrefix
+    ? deps.sessionMessageOutcomeNotice?.(runner.sessionId) ?? null
+    : null;
   // docs/328-session-message-inbox — not on a driver-owned turn: its prompt is the driver's
   // script, and the messages are work for a turn of the session's own.
-  const inboxNotice = isCompactRequest || nativeCommand || opts.postTurn === "none"
-    ? null
-    : deps.inboxNotice?.(runner.sessionId) ?? null;
+  const inboxNotice = takesOwnPrefix
+    ? deps.inboxNotice?.(runner.sessionId) ?? null
+    : null;
   // docs/354-session-timers req 20 — the same again.
-  const disarmNotice = isCompactRequest || nativeCommand || opts.postTurn === "none"
-    ? null
-    : deps.disarmNotice?.(runner.sessionId) ?? null;
+  const disarmNotice = takesOwnPrefix
+    ? deps.disarmNotice?.(runner.sessionId) ?? null
+    : null;
   const noticeDeliveries = [...cardOutcomes, repoSessionOutcome, sessionMessageOutcome, inboxNotice, disarmNotice]
     .filter((d) => d !== null);
 
   // docs/303 req 35 — read, never consumed: the card is standing state, so it rides
   // every turn. Not on the nudge, whose own prompt carries the same block, and not on
   // a driver-owned turn, which is never checked for an update either.
-  const statusContext =
-    opts.postTurn !== "none" && !isCompactRequest && !nativeCommand
-      ? deps.sessionStatusContext?.(runner.sessionId) ?? ""
-      : "";
+  const statusContext = takesOwnPrefix
+    ? deps.sessionStatusContext?.(runner.sessionId) ?? ""
+    : "";
 
   // docs/235-agent-self-wake-liveness §9 — the agent cannot see which kind of process its
   // turn runs on. Only where a resident process starts a turn when a background job ends:
@@ -324,7 +327,7 @@ async function runDispatchedTurnInner(
   // still retire that one, and the note costs nothing on a process that stays up.
   const startedByShipIt = opts.automatic === true || opts.unattended === true;
   const oneShotTurnNote =
-    startedByShipIt && !useStreaming && opts.postTurn !== "none" && !isCompactRequest && !nativeCommand
+    startedByShipIt && !useStreaming && takesOwnPrefix
     && (getAgentCapabilities(agentId)?.startsOwnTurns ?? false)
       ? ONE_SHOT_TURN_NOTE
       : "";
@@ -338,7 +341,7 @@ async function runDispatchedTurnInner(
     inboxNotice?.notice,
     disarmNotice?.notice,
     reset?.agentPrefix,
-    isCompactRequest || nativeCommand ? "" : dependencyGapAgentPrefix(runner.dependencyGap),
+    takesPrefix ? dependencyGapAgentPrefix(runner.dependencyGap) : "",
     oneShotTurnNote,
     statusContext,
   ]

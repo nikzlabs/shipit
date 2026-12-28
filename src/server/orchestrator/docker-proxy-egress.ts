@@ -7,6 +7,7 @@
 import type Docker from "dockerode";
 import {
   COMPOSE_EGRESS_NETWORK_PREFIX,
+  egressNetworkName,
   ensureEgressNetwork,
 } from "./compose-service-egress.js";
 import {
@@ -14,7 +15,8 @@ import {
   installEgressFirewall,
   NO_TIER_A_INPUTS,
 } from "./egress-firewall-install.js";
-import { extractNetworkGateways, extractNetworkSubnets } from "./egress-firewall.js";
+import { dockerStatusCode } from "./docker-status-code.js";
+import { extractNetworkGateways, extractNetworkSubnets, isIsolatedNetwork } from "./egress-firewall.js";
 import { EGRESS_PARENT_LABEL, netnsParentId } from "./egress-orphan-reaper.js";
 import { hostAddresses, localBlockActive } from "./local-block.js";
 import { PARENT_SESSION_LABEL } from "./docker-proxy-helpers.js";
@@ -44,17 +46,9 @@ export function isEgressNetworkName(name: string): boolean {
   return name.startsWith(COMPOSE_EGRESS_NETWORK_PREFIX);
 }
 
-function egressNetworkName(sessionId: string): string {
-  return `${COMPOSE_EGRESS_NETWORK_PREFIX}${sessionId}`;
-}
-
-function statusCode(error: unknown): number {
-  return error && typeof error === "object" && "statusCode" in error ? Number(error.statusCode) : 0;
-}
-
 function notConnected(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
-  return statusCode(error) === 404 || /not connected|no such network|not found/i.test(message);
+  return dockerStatusCode(error) === 404 || /not connected|no such network|not found/i.test(message);
 }
 
 type Endpoints = Record<string, { NetworkID?: string } | undefined>;
@@ -118,7 +112,7 @@ export async function prepareProxyContainerStart(target: ProxyEgressTarget): Pro
       Internal?: boolean;
       Options?: Record<string, string>;
     };
-    if (!network.Internal || network.Options?.["com.docker.network.bridge.inhibit_ipv4"] !== "true") {
+    if (!isIsolatedNetwork(network)) {
       throw new ProxyEgressRefusal(
         `network "${name}" is not internal, so the container would reach this machine and private networks `
           + "before ShipIt's firewall is in place; use a network created through this Docker access instead",
@@ -167,7 +161,7 @@ async function stopAfterFailure(target: ProxyEgressTarget): Promise<void> {
       await container.stop({ t: 0 });
       return;
     } catch (error) {
-      if (statusCode(error) === 304) return;
+      if (dockerStatusCode(error) === 304) return;
     }
   }
   try { await container.remove({ force: true }); } catch { /* already gone */ }
@@ -183,7 +177,7 @@ async function endsShortly(container: Docker.Container): Promise<boolean> {
     try {
       if (!(await container.inspect()).State.Running) return true;
     } catch (error) {
-      if (statusCode(error) === 404) return true;
+      if (dockerStatusCode(error) === 404) return true;
     }
     if (Date.now() >= deadline) return false;
     await new Promise((resolve) => setTimeout(resolve, 50));
