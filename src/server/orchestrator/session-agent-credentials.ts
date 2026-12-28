@@ -9,8 +9,7 @@ import {
   ensureSessionClaudeUserConfigDefaults,
 } from "./agents/claude/user-config.js";
 import { CONTAINER_CREDENTIALS_DIR } from "../shared/fs-constants.js";
-import { allHarnesses } from "../shared/catalogue/index.js";
-import { providerAccountCredentialRoot } from "./provider-account-manager.js";
+import { providerAccountCredentialRoot, type ProviderRoute } from "./provider-account-manager.js";
 import {
   AGENT_TOKEN_FILES,
   SUBTREE_STATE_SUBPATHS,
@@ -23,6 +22,7 @@ import {
   chownSessionCredentialEntries,
   chownSessionCredentialsTree,
   isAccountDirName,
+  isAgentId,
   perSessionCredentialsDir,
   readSessionAccountMarker,
   requireSessionAccountMarker,
@@ -75,30 +75,25 @@ export { readSessionAccountMarker, requireSessionAccountMarker, writeSessionAcco
 // Recovery reads the last spawn's route; the account marker describes only files on disk.
 const SESSION_RESIDENT_ROUTE = ".shipit-resident-route.json";
 
-export interface RecordedResidentRoute {
-  kind: "account" | "reserved" | "string";
-  id: string;
-}
-
 export function readSessionResidentRoute(
   credentialsRoot: string,
   sessionId: string,
-): Partial<Record<AgentId, RecordedResidentRoute>> {
+): Partial<Record<AgentId, ProviderRoute>> {
   const dir = perSessionCredentialsDir(credentialsRoot, sessionId);
   const raw = readTreeText(dir, SESSION_RESIDENT_ROUTE);
   if (raw === null) return {};
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object") return {};
-    const out: Partial<Record<AgentId, RecordedResidentRoute>> = {};
+    const out: Partial<Record<AgentId, ProviderRoute>> = {};
     for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-      if (!allHarnesses().some((h) => (h.id as string) === key)) continue;
+      if (!isAgentId(key)) continue;
       const route = value as { kind?: unknown; id?: unknown };
       if (
         (route?.kind === "account" || route?.kind === "reserved" || route?.kind === "string")
         && typeof route.id === "string"
       ) {
-        out[key as AgentId] = { kind: route.kind, id: route.id };
+        out[key] = { kind: route.kind, id: route.id };
       }
     }
     return out;
@@ -111,7 +106,7 @@ export function writeSessionResidentRoute(
   credentialsRoot: string,
   sessionId: string,
   agentId: AgentId,
-  route: RecordedResidentRoute,
+  route: ProviderRoute,
 ): void {
   const dir = perSessionCredentialsDir(credentialsRoot, sessionId);
   if (!fs.existsSync(dir)) return;
@@ -398,12 +393,12 @@ function readSpawnHomeProvenance(sessionDir: string, spawnId: string): SpawnHome
   if (raw === null) return null;
   try {
     const parsed = JSON.parse(raw) as { agentId?: unknown; accountId?: unknown };
-    if (typeof parsed?.agentId !== "string" || !Object.hasOwn(AGENT_CREDENTIAL_PATHS, parsed.agentId)) {
+    if (typeof parsed?.agentId !== "string" || !isAgentId(parsed.agentId)) {
       return null;
     }
     if (typeof parsed.accountId === "string" && !isAccountDirName(parsed.accountId)) return null;
     return {
-      agentId: parsed.agentId as AgentId,
+      agentId: parsed.agentId,
       accountId: typeof parsed.accountId === "string" ? parsed.accountId : null,
     };
   } catch {

@@ -115,73 +115,30 @@ export function projectToolResult(
   result: ToolResultEntry,
   toolName: string | undefined,
 ): ToolResultEntry {
-  const exempt = shipsResultBodyWhole(toolName);
+  const withContent = (content: string): ToolResultEntry =>
+    content === result.content ? result : { ...result, content };
+  const truncated = (content: string, full: { totalLines: number; totalBytes: number }): ToolResultEntry =>
+    ({ ...result, content, truncated: true, totalLines: full.totalLines, totalBytes: full.totalBytes });
 
   // Report slicing preserves its footer but does not remove base64 images.
   if (toolName && SUBAGENT_REPORT_TOOL_NAMES.has(toolName)) {
     const withUrls = substituteResultImages(sessionId, result.content);
     const sliced = sliceSubagentReport(withUrls);
-    if (!sliced) {
-      return withUrls === result.content ? result : { ...result, content: withUrls };
-    }
-    return {
-      ...result,
-      content: sliced.content,
-      truncated: true,
-      totalLines: sliced.totalLines,
-      totalBytes: sliced.totalBytes,
-    };
+    return sliced ? truncated(sliced.content, sliced) : withContent(withUrls);
   }
 
-  if (!exempt && !rendersResultContentInline(toolName)) {
-    const blocks = projectBlockArray(sessionId, result.content, "empty");
-    if (blocks) {
-      if (!blocks.sliced) {
-        return blocks.content === result.content ? result : { ...result, content: blocks.content };
-      }
-      return {
-        ...result,
-        content: blocks.content,
-        truncated: true,
-        totalLines: blocks.sliced.totalLines,
-        totalBytes: blocks.sliced.totalBytes,
-      };
-    }
-    if (Buffer.byteLength(result.content, "utf8") <= RESULT_STRIP_FLOOR_BYTES) return result;
-    return {
-      ...result,
-      content: "",
-      truncated: true,
-      totalLines: countLines(result.content),
-      totalBytes: Buffer.byteLength(result.content, "utf8"),
-    };
+  const mode = shipsResultBodyWhole(toolName) ? "keep" : rendersResultContentInline(toolName) ? "slice" : "empty";
+  const blocks = projectBlockArray(sessionId, result.content, mode);
+  if (blocks) return blocks.sliced ? truncated(blocks.content, blocks.sliced) : withContent(blocks.content);
+
+  if (mode === "keep") return result;
+  if (mode === "empty") {
+    const totalBytes = Buffer.byteLength(result.content, "utf8");
+    if (totalBytes <= RESULT_STRIP_FLOOR_BYTES) return result;
+    return truncated("", { totalLines: countLines(result.content), totalBytes });
   }
-
-  const blocks = projectBlockArray(sessionId, result.content, exempt ? "keep" : "slice");
-  if (blocks) {
-    if (exempt || !blocks.sliced) {
-      return blocks.content === result.content ? result : { ...result, content: blocks.content };
-    }
-    return {
-      ...result,
-      content: blocks.content,
-      truncated: true,
-      totalLines: blocks.sliced.totalLines,
-      totalBytes: blocks.sliced.totalBytes,
-    };
-  }
-
-  if (exempt) return result;
-
   const sliced = sliceBody(result.content);
-  if (!sliced) return result;
-  return {
-    ...result,
-    content: sliced.content,
-    truncated: true,
-    totalLines: sliced.totalLines,
-    totalBytes: sliced.totalBytes,
-  };
+  return sliced ? truncated(sliced.content, sliced) : result;
 }
 
 function inputValueBytes(value: unknown): number {

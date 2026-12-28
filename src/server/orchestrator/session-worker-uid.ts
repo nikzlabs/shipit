@@ -124,12 +124,8 @@ export function shareWithAllSessions(targetPath: string): void {
 }
 
 function shareOne(p: string, gid: number): fs.Stats | null {
-  let stat: fs.Stats;
-  try {
-    stat = fs.lstatSync(p);
-  } catch {
-    return null;
-  }
+  const stat = lstatOrNull(p);
+  if (stat === null) return null;
   try {
     fs.lchownSync(p, stat.uid, gid);
   } catch (err) {
@@ -254,13 +250,7 @@ export class DefaultGroupAclPass {
 function shareRecursive(p: string, gid: number): void {
   const stat = shareOne(p, gid);
   if (!stat?.isDirectory()) return;
-  let entries: string[];
-  try {
-    entries = fs.readdirSync(p);
-  } catch {
-    return;
-  }
-  for (const entry of entries) shareRecursive(path.join(p, entry), gid);
+  for (const entry of readdirOrEmpty(p)) shareRecursive(path.join(p, entry), gid);
 }
 
 // Scan disk to include orphaned directories whose session rows are gone.
@@ -295,11 +285,7 @@ export function sealLegacySessionDirs(sessionsRoot: string): number {
 export function chownToSessionWorker(targetPath: string): void {
   const owner = identityForTarget(targetPath);
   if (owner === null) return;
-  try {
-    fs.lchownSync(targetPath, owner.uid, owner.gid);
-  } catch (err) {
-    console.warn(`[session-worker-uid] chown failed for ${targetPath}:`, err);
-  }
+  lchownLogged(targetPath, owner);
 }
 
 // Do not use on git checkouts: object files can be hardlinked into a shared cache.
@@ -371,13 +357,7 @@ export function reconcileDepDirCacheOwnership(depDirPath: string): void {
   // readdir would follow this link outside the session.
   if (rootStat.isSymbolicLink()) return;
   addGroupWrite(depDirPath, rootStat);
-  let entries: string[];
-  try {
-    entries = fs.readdirSync(depDirPath);
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
+  for (const entry of readdirOrEmpty(depDirPath)) {
     const child = path.join(depDirPath, entry);
     const stat = lstatOrNull(child);
     if (stat === null) continue;
@@ -385,6 +365,22 @@ export function reconcileDepDirCacheOwnership(depDirPath: string): void {
       chownRecursive(child, owner);
       groupWriteRecursive(child);
     }
+  }
+}
+
+function readdirOrEmpty(p: string): string[] {
+  try {
+    return fs.readdirSync(p);
+  } catch {
+    return [];
+  }
+}
+
+function lchownLogged(p: string, owner: SessionIdentity): void {
+  try {
+    fs.lchownSync(p, owner.uid, owner.gid);
+  } catch (err) {
+    console.warn(`[session-worker-uid] chown failed for ${p}:`, err);
   }
 }
 
@@ -402,13 +398,7 @@ function groupWriteRecursive(p: string): void {
   if (stat === null) return;
   addGroupWrite(p, stat);
   if (!stat.isDirectory()) return;
-  let entries: string[];
-  try {
-    entries = fs.readdirSync(p);
-  } catch {
-    return;
-  }
-  for (const entry of entries) groupWriteRecursive(path.join(p, entry));
+  for (const entry of readdirOrEmpty(p)) groupWriteRecursive(path.join(p, entry));
 }
 
 interface HandOverStep {
@@ -531,26 +521,12 @@ function warnUnlessGone(what: string, root: string, rel: string, err: unknown): 
 
 function chownRecursive(p: string, owner: SessionIdentity, exclude?: string): void {
   if (p === exclude) return;
-  let stat: fs.Stats;
-  try {
-    stat = fs.lstatSync(p);
-  } catch {
-    return;
-  }
-  try {
-    fs.lchownSync(p, owner.uid, owner.gid);
-  } catch (err) {
-    console.warn(`[session-worker-uid] chown failed for ${p}:`, err);
-  }
+  const stat = lstatOrNull(p);
+  if (stat === null) return;
+  lchownLogged(p, owner);
   // lstat prevents traversal through symlinks.
   if (stat.isDirectory()) {
-    let entries: string[];
-    try {
-      entries = fs.readdirSync(p);
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
+    for (const entry of readdirOrEmpty(p)) {
       chownRecursive(path.join(p, entry), owner, exclude);
     }
   }

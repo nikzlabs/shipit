@@ -1,7 +1,26 @@
 import type { ProjectTemplate } from "../shared/types.js";
 import { UNIVERSAL_GITIGNORE } from "./template-gitignores.js";
+import { NODE_SHIPIT_YAML, nodeCompose } from "./templates-node.js";
 
 // Install through agent.install: service-side lockfile writes can trigger a restart loop.
+
+const NODE_TSCONFIG = JSON.stringify(
+  {
+    compilerOptions: {
+      target: "ES2022",
+      module: "ESNext",
+      moduleResolution: "bundler",
+      outDir: "dist",
+      strict: true,
+      esModuleInterop: true,
+      skipLibCheck: true,
+      forceConsistentCasingInFileNames: true,
+    },
+    include: ["src"],
+  },
+  null,
+  2,
+);
 
 export const BACKEND_TEMPLATES: ProjectTemplate[] = [
   {
@@ -33,23 +52,7 @@ export const BACKEND_TEMPLATES: ProjectTemplate[] = [
         null,
         2,
       ),
-      "tsconfig.json": JSON.stringify(
-        {
-          compilerOptions: {
-            target: "ES2022",
-            module: "ESNext",
-            moduleResolution: "bundler",
-            outDir: "dist",
-            strict: true,
-            esModuleInterop: true,
-            skipLibCheck: true,
-            forceConsistentCasingInFileNames: true,
-          },
-          include: ["src"],
-        },
-        null,
-        2,
-      ),
+      "tsconfig.json": NODE_TSCONFIG,
       "src/index.ts": `import express from "express";
 
 const app = express();
@@ -70,21 +73,8 @@ app.listen(PORT, "0.0.0.0", () => {
 });
 `,
       ".gitignore": UNIVERSAL_GITIGNORE,
-      "shipit.yaml": `agent:
-  install:
-    - npm install
-compose: docker-compose.yml
-`,
-      "docker-compose.yml": `services:
-  api:
-    image: node:24-slim
-    working_dir: /app
-    command: npm run dev
-    ports:
-      - "3001:3001"
-    volumes:
-      - .:/app
-`,
+      "shipit.yaml": NODE_SHIPIT_YAML,
+      "docker-compose.yml": nodeCompose({ service: "api", port: 3001 }),
     },
   },
 
@@ -118,23 +108,7 @@ compose: docker-compose.yml
         null,
         2,
       ),
-      "tsconfig.json": JSON.stringify(
-        {
-          compilerOptions: {
-            target: "ES2022",
-            module: "ESNext",
-            moduleResolution: "bundler",
-            outDir: "dist",
-            strict: true,
-            esModuleInterop: true,
-            skipLibCheck: true,
-            forceConsistentCasingInFileNames: true,
-          },
-          include: ["src"],
-        },
-        null,
-        2,
-      ),
+      "tsconfig.json": NODE_TSCONFIG,
       "src/index.ts": `import { Hono } from "hono";
 import { serve } from "@hono/node-server";
 
@@ -151,21 +125,8 @@ console.log("Server running at http://localhost:3001");
 serve({ fetch: app.fetch, port: 3001, hostname: "0.0.0.0" });
 `,
       ".gitignore": UNIVERSAL_GITIGNORE,
-      "shipit.yaml": `agent:
-  install:
-    - npm install
-compose: docker-compose.yml
-`,
-      "docker-compose.yml": `services:
-  api:
-    image: node:24-slim
-    working_dir: /app
-    command: npm run dev
-    ports:
-      - "3001:3001"
-    volumes:
-      - .:/app
-`,
+      "shipit.yaml": NODE_SHIPIT_YAML,
+      "docker-compose.yml": nodeCompose({ service: "api", port: 3001 }),
     },
   },
 
@@ -198,23 +159,7 @@ compose: docker-compose.yml
         null,
         2,
       ),
-      "tsconfig.json": JSON.stringify(
-        {
-          compilerOptions: {
-            target: "ES2022",
-            module: "ESNext",
-            moduleResolution: "bundler",
-            outDir: "dist",
-            strict: true,
-            esModuleInterop: true,
-            skipLibCheck: true,
-            forceConsistentCasingInFileNames: true,
-          },
-          include: ["src"],
-        },
-        null,
-        2,
-      ),
+      "tsconfig.json": NODE_TSCONFIG,
       "src/index.ts": `import Fastify from "fastify";
 
 const app = Fastify({ logger: true });
@@ -230,21 +175,8 @@ app.get("/api/health", async () => {
 app.listen({ port: 3001, host: "0.0.0.0" });
 `,
       ".gitignore": UNIVERSAL_GITIGNORE,
-      "shipit.yaml": `agent:
-  install:
-    - npm install
-compose: docker-compose.yml
-`,
-      "docker-compose.yml": `services:
-  api:
-    image: node:24-slim
-    working_dir: /app
-    command: npm run dev
-    ports:
-      - "3001:3001"
-    volumes:
-      - .:/app
-`,
+      "shipit.yaml": NODE_SHIPIT_YAML,
+      "docker-compose.yml": nodeCompose({ service: "api", port: 3001 }),
     },
   },
 
@@ -276,23 +208,7 @@ compose: docker-compose.yml
         null,
         2,
       ),
-      "tsconfig.json": JSON.stringify(
-        {
-          compilerOptions: {
-            target: "ES2022",
-            module: "ESNext",
-            moduleResolution: "bundler",
-            outDir: "dist",
-            strict: true,
-            esModuleInterop: true,
-            skipLibCheck: true,
-            forceConsistentCasingInFileNames: true,
-          },
-          include: ["src"],
-        },
-        null,
-        2,
-      ),
+      "tsconfig.json": NODE_TSCONFIG,
       "src/index.ts": `#!/usr/bin/env node
 
 const args = process.argv.slice(2);

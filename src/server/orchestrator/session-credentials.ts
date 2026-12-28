@@ -27,7 +27,6 @@ export {
   writeSessionAccountMarker,
   writeSessionResidentRoute,
 } from "./session-agent-credentials.js";
-export type { RecordedResidentRoute } from "./session-agent-credentials.js";
 
 export {
   readCodexTokenFreshness,

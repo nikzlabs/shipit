@@ -67,6 +67,14 @@ export interface DiskJanitorResult {
 
 export const COLD_ARTIFACT_RETENTION_DAYS = 30;
 
+async function attempt(label: string, run: () => void | Promise<void>): Promise<void> {
+  try {
+    await run();
+  } catch (err) {
+    console.warn(`[disk-janitor] ${label} failed:`, getMessage(err));
+  }
+}
+
 export async function runDiskJanitor(deps: DiskJanitorDeps): Promise<DiskJanitorResult> {
   const result: DiskJanitorResult = {
     orphanVolumesRemoved: 0,
@@ -84,127 +92,103 @@ export async function runDiskJanitor(deps: DiskJanitorDeps): Promise<DiskJanitor
   const paceMs = deps.paceMs ?? 0;
   const coldDays = deps.coldArtifactRetentionDays ?? COLD_ARTIFACT_RETENTION_DAYS;
 
+  const { docker, credentialsDir, sessionsRoot, githubAuthManager, createRepoGit, getBareCacheDir } = deps;
+
   // Remove install containers first: attached volumes are invisible to the dangling-volume sweep.
-  if (deps.docker) {
-    try {
+  if (docker) {
+    await attempt("orphan plugin-install sweep", async () => {
       result.orphanPluginInstallsRemoved = await reapOrphanPluginInstalls(
-        deps.docker, { paceMs, stackName: deps.stackName },
+        docker, { paceMs, stackName: deps.stackName },
       );
-    } catch (err) {
-      console.warn("[disk-janitor] orphan plugin-install sweep failed:", getMessage(err));
-    }
-    try {
+    });
+    await attempt("orphan pnpm-base-build sweep", async () => {
       await reapOrphanPnpmBaseBuilds(
-        deps.docker, deps.stateDir, { stackName: deps.stackName },
+        docker, deps.stateDir, { stackName: deps.stackName },
       );
-    } catch (err) {
-      console.warn("[disk-janitor] orphan pnpm-base-build sweep failed:", getMessage(err));
-    }
-    try {
+    });
+    await attempt("orphan compose-helper sweep", async () => {
       result.orphanComposeHelpersRemoved = await reapOrphanComposeHelpers(
-        deps.docker, { paceMs, stackName: deps.stackName },
+        docker, { paceMs, stackName: deps.stackName },
       );
-    } catch (err) {
-      console.warn("[disk-janitor] orphan compose-helper sweep failed:", getMessage(err));
-    }
+    });
   }
 
   const stackFilterArgs = stackLabelFilters(deps.stackName).flatMap((f) => ["--filter", `label=${f}`]);
 
-  try {
+  await attempt("orphan volume sweep", async () => {
     result.orphanVolumesRemoved = await sweepOrphanSessionVolumes(
       deps.sessionManager, runDocker, paceMs, stackFilterArgs,
     );
-  } catch (err) {
-    console.warn("[disk-janitor] orphan volume sweep failed:", getMessage(err));
-  }
+  });
 
-  try {
+  await attempt("orphan network sweep", async () => {
     result.orphanNetworksRemoved = await sweepOrphanSessionNetworks(
       deps.sessionManager, runDocker, paceMs, stackFilterArgs,
-      deps.docker && deps.isSessionLive ? { docker: deps.docker, isSessionLive: deps.isSessionLive } : undefined,
+      docker && deps.isSessionLive ? { docker, isSessionLive: deps.isSessionLive } : undefined,
     );
-  } catch (err) {
-    console.warn("[disk-janitor] orphan network sweep failed:", getMessage(err));
-  }
+  });
 
-  try {
+  await attempt("archived-workspace sweep", async () => {
     result.workspacesRemoved = await sweepArchivedWorkspaces(
       deps.sessionManager, coldDays, paceMs, deps.createGitManager,
     );
-  } catch (err) {
-    console.warn("[disk-janitor] archived-workspace sweep failed:", getMessage(err));
-  }
+  });
 
-  try {
+  await attempt("nm-store sweep", async () => {
     result.nmStoresRemoved = await sweepDeadNmStores(
       deps.stateDir, deps.repoStore, paceMs,
     );
-  } catch (err) {
-    console.warn("[disk-janitor] nm-store sweep failed:", getMessage(err));
-  }
+  });
 
   // Repair object ownership drift that RepoGit's root-only check cannot detect.
-  try {
+  await attempt("shared-cache ownership pass", () => {
     reclaimSharedTrees(deps.stateDir);
-  } catch (err) {
-    console.warn("[disk-janitor] shared-cache ownership pass failed:", getMessage(err));
-  }
+  });
 
-  if (deps.credentialsDir) {
-    try {
+  if (credentialsDir) {
+    await attempt("credential-dir sweep", async () => {
       result.credentialDirsRemoved = await sweepOrphanCredentialDirs(
-        deps.sessionManager, deps.credentialsDir, paceMs,
+        deps.sessionManager, credentialsDir, paceMs,
       );
-    } catch (err) {
-      console.warn("[disk-janitor] credential-dir sweep failed:", getMessage(err));
-    }
-    try {
-      await sweepCredentialStaging(deps.credentialsDir);
-    } catch (err) {
-      console.warn("[disk-janitor] spawn-home staging sweep failed:", getMessage(err));
-    }
+    });
+    await attempt("spawn-home staging sweep", async () => {
+      await sweepCredentialStaging(credentialsDir);
+    });
   }
 
-  if (deps.sessionsRoot) {
-    try {
+  if (sessionsRoot) {
+    await attempt("session-logs sweep", async () => {
       result.logDirsRemoved = await sweepOrphanSessionLogs(
-        deps.sessionManager, deps.sessionsRoot, paceMs,
+        deps.sessionManager, sessionsRoot, paceMs,
       );
-    } catch (err) {
-      console.warn("[disk-janitor] session-logs sweep failed:", getMessage(err));
-    }
+    });
   }
 
   // Sidecars follow their network-namespace parent, not the session's current incarnation.
-  if (deps.docker) {
-    try {
+  if (docker) {
+    await attempt("orphan egress-sidecar sweep", async () => {
       result.orphanEgressSidecarsRemoved = await reapOrphanEgressSidecars(
-        deps.docker, { paceMs },
+        docker, { paceMs },
       );
-    } catch (err) {
-      console.warn("[disk-janitor] orphan egress-sidecar sweep failed:", getMessage(err));
-    }
+    });
   }
 
   if (
     deps.sweepOrphanBranches !== false
-    && deps.githubAuthManager
-    && deps.createRepoGit
-    && deps.getBareCacheDir
+    && githubAuthManager
+    && createRepoGit
+    && getBareCacheDir
   ) {
-    try {
+    await attempt("orphan-branch sweep", async () => {
       result.orphanBranchesRemoved = await sweepOrphanMergedBranches(
         deps.sessionManager,
         deps.repoStore,
-        deps.githubAuthManager,
-        deps.createRepoGit,
-        deps.getBareCacheDir,
+        githubAuthManager,
+        createRepoGit,
+        getBareCacheDir,
         paceMs,
       );
-    } catch (err) {
-      console.warn("[disk-janitor] orphan-branch sweep failed:", getMessage(err));
-    }
+    });
   }
 
   console.log(
@@ -222,6 +206,24 @@ export async function runDiskJanitor(deps: DiskJanitorDeps): Promise<DiskJanitor
   return result;
 }
 
+/** Whether a per-session directory belongs to no session that can still need it. */
+function abandonedDirPredicate(sessionManager: SessionManager): (entry: string) => boolean {
+  const tracked = new Set(sessionManager.allIds());
+  // Disk eviction alone must not remove credentials needed on resume.
+  const userArchived = new Set(
+    sessionManager.listAll().filter((s) => s.userArchived).map((s) => s.id),
+  );
+  const pinned = new Set(sessionManager.listAll().filter((s) => s.pinnedAt).map((s) => s.id));
+  return (entry) => {
+    // The cleanup container owns one of these and has no session row, by design
+    // (docs/299). Removing it out from under a live mount leaves the container
+    // reading a deleted inode while the orchestrator writes to its replacement.
+    if (isShipItOwnSession(entry)) return false;
+    if (pinned.has(entry)) return false;
+    return !tracked.has(entry) || userArchived.has(entry);
+  };
+}
+
 async function sweepOrphanCredentialDirs(
   sessionManager: SessionManager,
   credentialsDir: string,
@@ -235,21 +237,11 @@ async function sweepOrphanCredentialDirs(
     return 0;
   }
 
-  const tracked = new Set(sessionManager.allIds());
-  // Disk eviction alone must not remove credentials needed on resume.
-  const userArchived = new Set(
-    sessionManager.listAll().filter((s) => s.userArchived).map((s) => s.id),
-  );
-  const pinned = new Set(sessionManager.listAll().filter((s) => s.pinnedAt).map((s) => s.id));
+  const isAbandoned = abandonedDirPredicate(sessionManager);
 
   let removed = 0;
   for (const entry of entries) {
-    // The cleanup container owns one of these and has no session row, by design
-    // (docs/299). Removing it out from under a live mount leaves the container
-    // reading a deleted inode while the orchestrator writes to its replacement.
-    if (isShipItOwnSession(entry)) continue;
-    if (pinned.has(entry)) continue;
-    if (tracked.has(entry) && !userArchived.has(entry)) continue;
+    if (!isAbandoned(entry)) continue;
     const full = path.join(root, entry);
     try {
       await sleep(paceMs);
@@ -275,19 +267,11 @@ async function sweepOrphanSessionLogs(
     return 0;
   }
 
-  const tracked = new Set(sessionManager.allIds());
-  const userArchived = new Set(
-    sessionManager.listAll().filter((s) => s.userArchived).map((s) => s.id),
-  );
-  const pinned = new Set(sessionManager.listAll().filter((s) => s.pinnedAt).map((s) => s.id));
+  const isAbandoned = abandonedDirPredicate(sessionManager);
 
   let removed = 0;
   for (const entry of entries) {
-    // Same live-mount hazard as the credentials sweep above: ShipIt's own
-    // session directories are never abandoned, however silent the session store is.
-    if (isShipItOwnSession(entry)) continue;
-    if (pinned.has(entry)) continue;
-    if (tracked.has(entry) && !userArchived.has(entry)) continue;
+    if (!isAbandoned(entry)) continue;
     const logsDir = path.join(sessionsRoot, entry, "logs");
     try {
       await fs.stat(logsDir);

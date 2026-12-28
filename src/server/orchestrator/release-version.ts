@@ -60,6 +60,8 @@ export function computeNextVersion(current: string, bump: ReleaseBumpType): stri
 
 export type VersionSourceType = "package.json" | "Cargo.toml" | "pyproject.toml" | "VERSION" | "tag";
 
+type FileVersionSource = Exclude<VersionSourceType, "tag">;
+
 export interface DetectedVersionSource {
   source: VersionSourceType;
   /** Absolute; absent for tag-only sources. */
@@ -80,31 +82,23 @@ function readSource(root: string, file: string): string {
   return readTreeFile(root, path.relative(root, file)).toString("utf8");
 }
 
+function readVersion(source: FileVersionSource, dir: string, root = dir): string | null {
+  try {
+    return parseVersionFromContent(source, readSource(root, path.join(dir, source)));
+  } catch {
+    return null;
+  }
+}
+
 export function readPackageJsonVersion(dir: string, root = dir): string | null {
-  try {
-    return parsePackageJsonVersion(readSource(root, path.join(dir, "package.json")));
-  } catch {
-    return null;
-  }
+  return readVersion("package.json", dir, root);
 }
 
-export function parseCargoTomlVersion(raw: string): string | null {
-  const packageSection = /\[package\]([\s\S]*?)(?=\n\[|\s*$)/.exec(raw);
-  if (!packageSection) return null;
-  const m = /^\s*version\s*=\s*"([^"]+)"/m.exec(packageSection[1] ?? "");
-  return m ? (m[1]?.trim() ?? null) : null;
-}
+const CARGO_SECTIONS = [/\[package\]([\s\S]*?)(?=\n\[|\s*$)/];
+const PYPROJECT_SECTIONS = [/\[project\]([\s\S]*?)(?=\n\[|\s*$)/, /\[tool\.poetry\]([\s\S]*?)(?=\n\[|\s*$)/];
 
-export function readCargoTomlVersion(dir: string, root = dir): string | null {
-  try {
-    return parseCargoTomlVersion(readSource(root, path.join(dir, "Cargo.toml")));
-  } catch {
-    return null;
-  }
-}
-
-export function parsePyprojectVersion(raw: string): string | null {
-  for (const sectionRe of [/\[project\]([\s\S]*?)(?=\n\[|\s*$)/, /\[tool\.poetry\]([\s\S]*?)(?=\n\[|\s*$)/]) {
+function parseTomlVersion(raw: string, sections: RegExp[]): string | null {
+  for (const sectionRe of sections) {
     const section = sectionRe.exec(raw);
     if (!section) continue;
     const m = /^\s*version\s*=\s*"([^"]+)"/m.exec(section[1] ?? "");
@@ -113,12 +107,20 @@ export function parsePyprojectVersion(raw: string): string | null {
   return null;
 }
 
+export function parseCargoTomlVersion(raw: string): string | null {
+  return parseTomlVersion(raw, CARGO_SECTIONS);
+}
+
+export function readCargoTomlVersion(dir: string, root = dir): string | null {
+  return readVersion("Cargo.toml", dir, root);
+}
+
+export function parsePyprojectVersion(raw: string): string | null {
+  return parseTomlVersion(raw, PYPROJECT_SECTIONS);
+}
+
 export function readPyprojectVersion(dir: string, root = dir): string | null {
-  try {
-    return parsePyprojectVersion(readSource(root, path.join(dir, "pyproject.toml")));
-  } catch {
-    return null;
-  }
+  return readVersion("pyproject.toml", dir, root);
 }
 
 export function parseVersionFile(raw: string): string | null {
@@ -127,11 +129,7 @@ export function parseVersionFile(raw: string): string | null {
 }
 
 export function readVersionFile(dir: string, root = dir): string | null {
-  try {
-    return parseVersionFile(readSource(root, path.join(dir, "VERSION")));
-  } catch {
-    return null;
-  }
+  return readVersion("VERSION", dir, root);
 }
 
 export function parseVersionFromContent(source: VersionSourceType, raw: string): string | null {
@@ -150,29 +148,11 @@ export function parseVersionFromContent(source: VersionSourceType, raw: string):
 }
 
 export function detectAllVersionSources(dir: string): DetectedVersionSource[] {
-  const sources: DetectedVersionSource[] = [];
-
-  const pkgVersion = readPackageJsonVersion(dir);
-  if (pkgVersion) {
-    sources.push({ source: "package.json", path: path.join(dir, "package.json"), version: pkgVersion });
-  }
-
-  const cargoVersion = readCargoTomlVersion(dir);
-  if (cargoVersion) {
-    sources.push({ source: "Cargo.toml", path: path.join(dir, "Cargo.toml"), version: cargoVersion });
-  }
-
-  const pyVersion = readPyprojectVersion(dir);
-  if (pyVersion) {
-    sources.push({ source: "pyproject.toml", path: path.join(dir, "pyproject.toml"), version: pyVersion });
-  }
-
-  const vfVersion = readVersionFile(dir);
-  if (vfVersion) {
-    sources.push({ source: "VERSION", path: path.join(dir, "VERSION"), version: vfVersion });
-  }
-
-  return sources;
+  const files: FileVersionSource[] = ["package.json", "Cargo.toml", "pyproject.toml", "VERSION"];
+  return files.flatMap((source) => {
+    const version = readVersion(source, dir);
+    return version ? [{ source, path: path.join(dir, source), version }] : [];
+  });
 }
 
 // Use detectAllVersionSources when the caller must detect ambiguity.
@@ -240,7 +220,7 @@ function bumpNodeLockfile(root: string, pkgPath: string, newVersion: string): vo
 
 /** Null when the content has no version field to change. */
 export function rewriteVersionInContent(
-  source: Exclude<VersionSourceType, "tag">,
+  source: FileVersionSource,
   raw: string,
   newVersion: string,
 ): string | null {
@@ -248,13 +228,9 @@ export function rewriteVersionInContent(
     case "package.json":
       return rewritePackageJson(raw, newVersion);
     case "Cargo.toml":
-      return rewriteTomlVersion(raw, [/\[package\]([\s\S]*?)(?=\n\[|\s*$)/], newVersion);
+      return rewriteTomlVersion(raw, CARGO_SECTIONS, newVersion);
     case "pyproject.toml":
-      return rewriteTomlVersion(
-        raw,
-        [/\[project\]([\s\S]*?)(?=\n\[|\s*$)/, /\[tool\.poetry\]([\s\S]*?)(?=\n\[|\s*$)/],
-        newVersion,
-      );
+      return rewriteTomlVersion(raw, PYPROJECT_SECTIONS, newVersion);
     case "VERSION": {
       const lines = raw.split("\n");
       lines[0] = newVersion;
