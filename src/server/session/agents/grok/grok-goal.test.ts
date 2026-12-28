@@ -178,8 +178,12 @@ describe("runGrokGoalControl", () => {
   }
 
   it("turns off error reporting and names ShipIt, as a turn does", async () => {
+    vi.stubEnv("GROK_ERROR_REPORTING", "1");
+    vi.stubEnv("DISABLE_ERROR_REPORTING", "0");
+    vi.stubEnv("GROK_OAUTH2_REFERRER", "other");
     const { result, spawnFn } = control({ subtype: "success", result: NO_GOAL_STATUS });
     await expect(result).resolves.toEqual({ goal: null });
+    vi.unstubAllEnvs();
     const env = spawnFn.mock.calls[0][2].env ?? {};
     expect([env.GROK_ERROR_REPORTING, env.DISABLE_ERROR_REPORTING, env.GROK_OAUTH2_REFERRER]).toEqual(["0", "1", "shipit"]);
   });

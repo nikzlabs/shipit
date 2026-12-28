@@ -71,7 +71,16 @@ if [ ! -d "$SHIPIT_HOME" ]; then
 fi
 
 # Persist the opt-in, but resolve the current IP at each start.
-shipit_persist_env SHIPIT_TAILNET_BIND 1
+touch "$SHIPIT_ENV_FILE"
+chmod 600 "$SHIPIT_ENV_FILE"
+if grep -q '^SHIPIT_TAILNET_BIND=' "$SHIPIT_ENV_FILE" 2>/dev/null; then
+  tmp="$(mktemp "${SHIPIT_ENV_FILE}.XXXXXX")"
+  grep -v '^SHIPIT_TAILNET_BIND=' "$SHIPIT_ENV_FILE" > "$tmp" || true
+  printf 'SHIPIT_TAILNET_BIND=1\n' >> "$tmp"
+  mv -f "$tmp" "$SHIPIT_ENV_FILE"
+else
+  printf 'SHIPIT_TAILNET_BIND=1\n' >> "$SHIPIT_ENV_FILE"
+fi
 echo "==> Recorded tailnet opt-in in $SHIPIT_ENV_FILE"
 
 echo "==> Restarting ShipIt to add the tailnet binding..."

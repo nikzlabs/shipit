@@ -740,7 +740,7 @@ function formatError(
   let message = typeof res.body.error === "string" ? res.body.error : fallback;
   // Fastify's own error reply names the HTTP status in `error` and the thrown error, untrusted text, in `message`.
   if (typeof res.body.statusCode === "number" && typeof res.body.message === "string") {
-    message = res.body.message.replace(/[\s\p{Cc}]+/gu, " ").trim() || message;
+    message = res.body.message.replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim() || message;
   }
   if (res.status === 0) return message;
   if (res.status === 401) {

@@ -447,6 +447,9 @@ describe("deployment/local/tailscale.sh — recording the opt-in", () => {
         PATH: `${path.join(root, "bin")}:${process.env.PATH ?? ""}`,
         HOME: home,
         SHIPIT_HOME: home,
+        SHIPIT_ENV_FILE: "",
+        TAILNET_COMPOSE_FILE: "",
+        SHIPIT_TAILSCALE_BIN: "",
       },
       encoding: "utf8",
     });
