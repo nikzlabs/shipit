@@ -156,6 +156,43 @@ describe("ensureCheckoutDurable", () => {
     expect((await ensureCheckoutDurable(git, "test", SESSION_BRANCH)).state).toBe("blocked-by-push");
   });
 
+  it("keeps commits on a shared branch that was never fetched, because the remote was unreachable", async () => {
+    execSync("git branch stable main", { cwd: remoteDir, stdio: "pipe" });
+    execSync("git checkout -b stable main && git commit --allow-empty -m kept", { cwd: workDir, stdio: "pipe" });
+    const git = new GitManager(workDir);
+    const awayDir = `${remoteDir}.away`;
+    fs.renameSync(remoteDir, awayDir);
+    await expect(pushToOrigin(git, SESSION_BRANCH)).rejects.toThrow("does not appear to be a git repository");
+    execSync(`git checkout ${SESSION_BRANCH}`, { cwd: workDir, stdio: "pipe" });
+
+    expect(await ensureCheckoutDurable(git, "test", SESSION_BRANCH)).toMatchObject({
+      state: "blocked-by-push", cause: "push-failed",
+    });
+
+    fs.renameSync(awayDir, remoteDir);
+    expect(await ensureCheckoutDurable(git, "test", SESSION_BRANCH)).toMatchObject({
+      state: "blocked-by-push", cause: "shared-branch", message: expect.stringContaining("`stable`"),
+    });
+
+    execSync("git push origin stable", { cwd: workDir, stdio: "pipe" });
+    expect((await ensureCheckoutDurable(git, "test", SESSION_BRANCH)).state).toBe("durable");
+  });
+
+  it("does not keep a checkout for a leftover local branch that the remote does not have", async () => {
+    execSync(`git checkout -b leftover && git commit --allow-empty -m old && git checkout ${SESSION_BRANCH}`, {
+      cwd: workDir, stdio: "pipe",
+    });
+
+    expect((await ensureCheckoutDurable(new GitManager(workDir), "test", SESSION_BRANCH)).state).toBe("durable");
+  });
+
+  it("does not ask the remote about a leftover branch without commits of its own", async () => {
+    execSync("git branch leftover", { cwd: workDir, stdio: "pipe" });
+    fs.rmSync(remoteDir, { recursive: true, force: true });
+
+    expect((await ensureCheckoutDurable(new GitManager(workDir), "test", SESSION_BRANCH)).state).toBe("durable");
+  });
+
   it("reports blocked-by-push for a detached HEAD, whose commits belong to no branch", async () => {
     execSync("git checkout --detach HEAD", { cwd: workDir, stdio: "pipe" });
 

@@ -47,6 +47,7 @@ function makeGit(over: GitOverrides = {}) {
     fetch: vi.fn(async () => {}),
     isClean: vi.fn(async () => over.isClean ?? true),
     listRemoteBranches: vi.fn(async () => over.remoteBranches ?? ["main", "stable"]),
+    remoteHasBranch: vi.fn(async () => false),
     getDefaultBranch: vi.fn(async () => "main"),
     listTags: vi.fn(async () => [] as string[]),
     listRemoteTags: vi.fn(async () => [] as string[]),
@@ -185,6 +186,49 @@ describe("prepareRelease — content-free guard (docs/214)", () => {
     expect(res.kind).toBe("pr-opened");
     expect(calls.countCommitsAhead).not.toHaveBeenCalled();
     expect(agentCreatePrMock).toHaveBeenCalledOnce();
+  });
+});
+
+describe("prepareRelease — --bootstrap creates the release branch only where the remote has none", () => {
+  const bootstrap = { bump: "patch", releaseBranch: "stable", bootstrap: true };
+
+  it("refuses a release branch that this clone never fetched, and leaves it as it was", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "release-prepare-bootstrap-"));
+    vi.stubEnv("GIT_CONFIG_GLOBAL", path.join(root, "gitconfig"));
+    try {
+      initGlobalGitConfig(path.join(root, "credentials"));
+      setGitIdentity("Test User", "test@test.com");
+      const sh = (cwd: string, cmd: string) => execSync(cmd, { cwd, stdio: "pipe" }).toString().trim();
+      const remote = path.join(root, "remote.git");
+      const seed = path.join(root, "seed");
+      const work = path.join(root, "work");
+      sh(root, `git init -q --bare -b main ${remote} && git clone -q ${remote} ${seed}`);
+      fs.writeFileSync(path.join(seed, "VERSION"), "0.5.1\n");
+      sh(seed, "git add -A && git commit -qm released && git push -q origin HEAD:main HEAD:stable");
+      sh(seed, "git commit -q --allow-empty -m unreleased && git push -q origin HEAD:main");
+      sh(root, `git clone -q --single-branch --branch main ${remote} ${work}`);
+      sh(work, "git checkout -q -b shipit/work");
+      const stable = sh(remote, "git rev-parse stable");
+
+      await expect(prepareRelease(new GitManager(work), githubAuth, { dir: work, ...bootstrap }))
+        .rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining("already exists on the remote") });
+
+      expect(sh(remote, "git rev-parse stable")).toBe(stable);
+      expect(sh(work, "git rev-parse --abbrev-ref HEAD")).toBe("shipit/work");
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("changes nothing when the remote cannot be read", async () => {
+    const { git, calls } = makeGit({ remoteBranches: ["main"] });
+    calls.remoteHasBranch.mockRejectedValue(new Error("Could not resolve host"));
+
+    await expect(prepareRelease(git, githubAuth, { dir, ...bootstrap })).rejects.toThrow("Could not resolve host");
+
+    expect(calls.createBranchFrom).not.toHaveBeenCalled();
+    expect(calls.push).not.toHaveBeenCalled();
   });
 });
 

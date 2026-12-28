@@ -509,6 +509,16 @@ describe("PR lookup by branch", () => {
     expect(await findPullRequest("tok", "neworg", "old-name", BRANCH)).toMatchObject({ number: 7 });
   });
 
+  it("reads a refused lookup as no pull request unless the caller asks for the reason", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      new Response(JSON.stringify({ message: "Bad credentials" }), { status: 401 }));
+
+    expect(await findPullRequest("tok", "o", "app", BRANCH)).toBeNull();
+    expect(await findPullRequestAnyState("tok", "o", "app", BRANCH)).toBeNull();
+    await expect(findPullRequestAnyState("tok", "o", "app", BRANCH, { throwOnRefusal: true }))
+      .rejects.toThrow("Bad credentials");
+  });
+
   it("spends one request per lookup when the repository did not move", async () => {
     const requests = mockGitHubPulls({ now: "neworg/app", prs: [{ head: `neworg:${BRANCH}`, number: 7, state: "open" }] });
 

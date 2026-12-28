@@ -896,17 +896,19 @@ export class GitManager {
     return baseTip !== null && baseTip === (await this.getHeadHash());
   }
 
-  /** Local branches that origin also has, with commits that no branch of origin holds. */
-  async publishedBranchesWithLocalCommits(): Promise<string[]> {
+  /**
+   * Local branches with commits that no fetched branch of origin holds. `fetched` is false when this
+   * clone has no tracking ref for the branch, which does not prove that origin lacks it.
+   */
+  async branchesWithLocalCommits(): Promise<{ branch: string; fetched: boolean }[]> {
     const names = async (root: string): Promise<string[]> =>
       (await this.git.raw(["for-each-ref", "--format=%(refname)", root]))
         .split("\n").filter(Boolean).map((ref) => ref.slice(root.length + 1));
     const onOrigin = new Set(await names("refs/remotes/origin"));
-    const ahead: string[] = [];
+    const ahead: { branch: string; fetched: boolean }[] = [];
     for (const branch of await names("refs/heads")) {
-      if (!onOrigin.has(branch)) continue;
       const count = await this.git.raw(["rev-list", "--count", `refs/heads/${branch}`, "--not", "--remotes=origin"]);
-      if (Number(count.trim()) > 0) ahead.push(branch);
+      if (Number(count.trim()) > 0) ahead.push({ branch, fetched: onOrigin.has(branch) });
     }
     return ahead;
   }
@@ -1234,7 +1236,12 @@ export class GitManager {
     const gitDir = (await this.git.revparse(["--path-format=absolute", "--git-common-dir"])).trim();
     const firstEntry = readTreeText(gitDir, `logs/refs/remotes/${remote}/${branch}`)?.split("\n", 1)[0] ?? "";
     if (/^0+ [0-9a-f]+ .*\tupdate by push$/.test(firstEntry)) return false;
-    const listed = await this.withRemoteRead(remote, "remoteBranchMadeElsewhere", (git) =>
+    return this.remoteHasBranch(branch, remote);
+  }
+
+  /** Asks the live remote. Throws when it cannot be read. */
+  async remoteHasBranch(branch: string, remote = "origin"): Promise<boolean> {
+    const listed = await this.withRemoteRead(remote, "remoteHasBranch", (git) =>
       git.listRemote(["--heads", remote, `refs/heads/${branch}`]));
     return listed.trim() !== "";
   }
