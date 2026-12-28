@@ -142,6 +142,7 @@ describe("Integration: a typed message retires the resident process", () => {
 
         releasePrFlow();
         await waitFor(() => !runner.agentBusy, "both turns' leases ended");
+        expect(runner.turnCommitPending).toBe(false);
         expect(flow.order.indexOf("push-1")).toBeGreaterThan(flow.order.indexOf("pr-end-1"));
         expect([...flow.order].sort()).toEqual([
           "commit-1", "commit-2", "pr-end-1", "pr-end-2", "pr-start-1", "pr-start-2", "push-1", "push-2",

@@ -76,6 +76,24 @@ describe("a superseded turn settles (planning#318)", () => {
     runner.dispose({ force: true });
   });
 
+  it("does not begin a commit for a one-shot turn that a newer turn displaces with an empty queue", async () => {
+    const { runner, agents, deps } = makeRunnerWithDeps();
+    deps.steerInputs = () => ({ liveSteering: false, steeringCapable: true });
+
+    runner.dispatch(testDispatch({ text: "work" }));
+    await waitForTurn(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "turn started");
+    agents[0]!.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
+    await flushTurn();
+
+    runner.setAgent(makeFakeAgent() as never);
+    await flushTurn();
+    // It would take the newer turn's edits.
+    expect(deps.autoCommit).not.toHaveBeenCalled();
+    expect(runner.postTurnWorkInFlight).toBe(false);
+
+    runner.dispose({ force: true });
+  });
+
   it("does not fire for the ordinary end-of-turn slot clear", async () => {
     const { runner, agents } = makeRunnerWithDeps();
     const outcomes: TurnOutcome[] = [];

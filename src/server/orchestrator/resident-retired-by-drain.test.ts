@@ -167,6 +167,34 @@ describe("a resident process retired while its turn's post-turn sequence runs", 
     );
   });
 
+  it("keeps the lease and the push behind the release step too", async () => {
+    const h = setup();
+    let releaseReleaseFlow: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { releaseReleaseFlow = resolve; });
+    h.deps.postTurnReleaseFlow = vi.fn(async () => {
+      order.push("release-start");
+      await gate;
+      order.push("release-end");
+    });
+    releasePrFlow();
+    h.runner.dispatch(testDispatch({ text: "first" }));
+    await started(h, 1);
+    h.runner.enqueue({ text: "second", execution: "dispatched" });
+    h.runner.appliedSpawnIdentity = "claude::fable::default";
+    result(h.agents[0]!);
+    await started(h, 2);
+    await waitFor(() => order.includes("release-start"), "the release step");
+    await flush();
+
+    // The second turn still runs, so the first one's release step is not skipped.
+    expect(order).toEqual(["commit-1", "pr-start-1", "pr-end-1", "release-start"]);
+    expect(h.runner.postTurnWorkInFlight).toBe(true);
+    releaseReleaseFlow();
+    await waitFor(() => !h.runner.postTurnWorkInFlight, "the lease ended");
+    expect(order.slice(-2)).toEqual(["release-end", "push-1"]);
+    h.runner.dispose({ force: true });
+  });
+
   it("does the same when the next turn reuses the process", async () => {
     const h = setup();
     const { runner, agents } = h;
