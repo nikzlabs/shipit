@@ -274,11 +274,17 @@ describe("transfers with a declared LFS host", () => {
     secret(`https://alice:wrong@127.0.0.1:${port}`);
     const pointer = run("git cat-file -p HEAD:art.png", workDir);
     fs.rmSync(path.join(workDir, ".git", "lfs", "objects"), { recursive: true, force: true });
+    run("git remote set-url origin https://github.com/o/r.git", workDir);
+    const resolve = createLfsBlobResolver(workDir, {
+      resolveRemoteCredential: async () => ({ username: "x-access-token", password: "remote-token" }),
+    });
 
-    expect(await createLfsBlobResolver(workDir)(pointer, "art.png", 1024)).toBeNull();
+    expect(await resolve(pointer, "art.png", 1024)).toBeNull();
 
     expect(seenCredentials).toContain("alice:wrong");
     expect(seenCredentials.length).toBeLessThan(50);
+    // GitHub's credential was not refused, so there is no second attempt without it.
+    expect(vi.mocked(console.warn).mock.calls.flat().join("\n")).not.toContain("refused the credential ShipIt holds");
   }, 30_000);
 
   it("presents nothing when the secret names another host, and says why in the refusal", async () => {
