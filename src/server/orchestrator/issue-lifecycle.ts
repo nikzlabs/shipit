@@ -399,9 +399,7 @@ async function runMergeEffect(
       deps,
       sessionId,
       `${key}:reported`,
-      `Could not apply a merge update to \`${issue}\`: ${
-        err instanceof Error ? err.message : String(err)
-      }`,
+      `Could not apply a merge update to \`${issue}\`: ${getErrorMessage(err)}`,
     );
   }
 }

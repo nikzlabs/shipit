@@ -11,14 +11,16 @@ import { COMPOSE_EGRESS_SIDECAR_LABEL } from "./compose-service-egress.js";
 import { COMPOSE_NETNS_HOLDER_LABEL } from "./compose-netns-holder.js";
 import { EGRESS_RESOLVER_LABEL } from "./egress-dns-install.js";
 import { EGRESS_PROXY_LABEL } from "./egress-proxy-install.js";
-import { DOCKER_RESTARTS_LABEL } from "./compose-stack-reaper.js";
+import {
+  COMPOSE_ONEOFF_LABEL,
+  COMPOSE_PROJECT_LABEL,
+  COMPOSE_SERVICE_LABEL,
+  DOCKER_RESTARTS_LABEL,
+  PARENT_SESSION_LABEL,
+} from "./compose-stack-reaper.js";
 
 // Local literals avoid a dependency cycle with compose-generator.
-const COMPOSE_PARENT_SESSION_LABEL = "shipit-parent-session";
 const COMPOSE_SERVICE_NAME_LABEL = "shipit-service-name";
-const DOCKER_COMPOSE_SERVICE_LABEL = "com.docker.compose.service";
-const DOCKER_COMPOSE_ONEOFF_LABEL = "com.docker.compose.oneoff";
-const DOCKER_COMPOSE_PROJECT_LABEL = "com.docker.compose.project";
 const SESSION_NETWORK_PREFIX = "shipit-session-";
 
 export interface HealthDeps {
@@ -131,14 +133,14 @@ export async function startHealthMonitor(
         }
 
         // Unlabelled churn cannot change the index, and a stale address matters only once a start hands it on.
-        if (action === "start" && attrs[COMPOSE_PARENT_SESSION_LABEL]) {
+        if (action === "start" && attrs[PARENT_SESSION_LABEL]) {
           deps.onLabelledContainerStarted?.();
         }
         const containerId = event.Actor?.ID ?? "";
         // A restart reuses the container ID, so an unclaimed OOM must not outlive the run it
         // belongs to and be charged to the next exit of the same container.
         if (action === "start" && containerId) state.recentOoms.delete(containerId);
-        const project = attrs[DOCKER_COMPOSE_PROJECT_LABEL];
+        const project = attrs[COMPOSE_PROJECT_LABEL];
         // A project container appearing or going away changes what the stack's status should read.
         if (project && (action === "start" || action === "destroy"
           || (action === "die" && attrs[COMPOSE_NETNS_HOLDER_LABEL]))) {
@@ -146,7 +148,7 @@ export async function startHealthMonitor(
         }
         // Compose down removes a service without its egress sidecars, which are not in its project.
         if (action === "destroy") {
-          if (containerId && (attrs[COMPOSE_PARENT_SESSION_LABEL] || attrs[CONTAINER_SESSION_ID_LABEL])
+          if (containerId && (attrs[PARENT_SESSION_LABEL] || attrs[CONTAINER_SESSION_ID_LABEL])
             && !attrs[EGRESS_RESOLVER_LABEL] && !attrs[EGRESS_PROXY_LABEL]) {
             void reapParentlessEgressSidecars(deps.docker, { parentIds: [containerId] });
           }
@@ -156,7 +158,7 @@ export async function startHealthMonitor(
 
         const sessionId = attrs[CONTAINER_SESSION_ID_LABEL];
         // A repository can put this label on its own service, whose exit must not be lost here.
-        if (sessionId && !attrs[COMPOSE_PARENT_SESSION_LABEL]) {
+        if (sessionId && !attrs[PARENT_SESSION_LABEL]) {
           const sc = deps.containers.get(sessionId);
 
           // Reap before map-entry guards, including for old containers. The reaper checks liveness
@@ -187,7 +189,7 @@ export async function startHealthMonitor(
           return;
         }
 
-        const parentSessionId = attrs[COMPOSE_PARENT_SESSION_LABEL];
+        const parentSessionId = attrs[PARENT_SESSION_LABEL];
         if (parentSessionId) {
           // Correlate as the agent path does: an `oom` event carries no exit code, and the `die`
           // that follows carries no OOM flag. Reporting both separately would describe one kill as
@@ -215,10 +217,10 @@ export async function startHealthMonitor(
               || attrs[EGRESS_PROXY_LABEL],
           );
           // A `docker compose run` container carries its service's labels but is not the service.
-          const oneOff = attrs[DOCKER_COMPOSE_ONEOFF_LABEL] === "True";
+          const oneOff = attrs[COMPOSE_ONEOFF_LABEL] === "True";
           const serviceName = egressSidecar || oneOff
             ? undefined
-            : attrs[COMPOSE_SERVICE_NAME_LABEL] || attrs[DOCKER_COMPOSE_SERVICE_LABEL];
+            : attrs[COMPOSE_SERVICE_NAME_LABEL] || attrs[COMPOSE_SERVICE_LABEL];
           if (serviceName) {
             deps.emitter.emit("service_exited", parentSessionId, {
               serviceName,

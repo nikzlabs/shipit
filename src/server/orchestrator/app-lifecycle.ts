@@ -23,7 +23,7 @@ import { ContainerSessionRunner } from "./container-session-runner.js";
 import type { PresentStore } from "./present-store.js";
 import { emitNoticeInTurn, persistNoticeUnattached, type InProgressPersister } from "./chat-card-persistence.js";
 import type { SessionRunnerFactory, SessionRunnerRegistry } from "./session-runner.js";
-import { cleanupOrphanComposeResources } from "./container-discovery.js";
+import { cleanupOrphanComposeResources, type SessionInfoResolver } from "./container-discovery.js";
 import { warnIfAddressPoolIsSmall } from "./docker-address-pool.js";
 import type { WorkAfterRestart } from "./restart-turn-reattach.js";
 import { COMPOSE_HELPER_IMAGE_ENV, pinComposeHelperImage } from "./compose-helper.js";
@@ -717,11 +717,7 @@ export interface MissingContainerReconcilerDeps {
   workerResponds?: (workerUrl: string) => Promise<boolean>;
   schedulingHealth?: Pick<SchedulingHealth, "isDegraded" | "listeningMsSince">;
   now?: () => number;
-  sessionInfoResolver?: (sessionId: string) => {
-    workspaceDir: string;
-    dockerAccess: boolean;
-    resourceLimits?: { memory: number; cpuQuota: number; pidsLimit: number };
-  } | undefined;
+  sessionInfoResolver?: SessionInfoResolver;
 }
 
 /** Recover missed Docker exit events; a tracked container may no longer be alive. */
@@ -1127,14 +1123,16 @@ function accountServiceOf(manager: ProviderAccountManager, agentId: AgentId, acc
   return manager.getByRouteId(accountId)?.serviceId ?? accountServiceForHarness(agentId);
 }
 
-export function markProviderAccountUnauthenticated(opts: {
+interface ProviderAccountStatusDeps {
   agentId: AgentId;
   accountId: string;
   providerAccountManager: ProviderAccountManager;
   agentRegistry: AgentRegistry;
   sseBroadcast: (event: string, data: unknown) => void;
   credentialStore: CredentialStore | undefined;
-}): void {
+}
+
+export function markProviderAccountUnauthenticated(opts: ProviderAccountStatusDeps): void {
   const { agentId, accountId, providerAccountManager, agentRegistry, sseBroadcast, credentialStore } = opts;
   const serviceId = accountServiceOf(providerAccountManager, agentId, accountId);
   try {
@@ -1147,14 +1145,7 @@ export function markProviderAccountUnauthenticated(opts: {
   sseBroadcast("agent_list", seedAndBuildAgentListPayload(agentRegistry, credentialStore, providerAccountManager));
 }
 
-export function markProviderAccountReauthenticated(opts: {
-  agentId: AgentId;
-  accountId: string;
-  providerAccountManager: ProviderAccountManager;
-  agentRegistry: AgentRegistry;
-  sseBroadcast: (event: string, data: unknown) => void;
-  credentialStore: CredentialStore | undefined;
-}): void {
+export function markProviderAccountReauthenticated(opts: ProviderAccountStatusDeps): void {
   const { agentId, accountId, providerAccountManager, agentRegistry, sseBroadcast, credentialStore } = opts;
   const serviceId = accountServiceOf(providerAccountManager, agentId, accountId);
   const current = providerAccountManager.get(serviceId, accountId);

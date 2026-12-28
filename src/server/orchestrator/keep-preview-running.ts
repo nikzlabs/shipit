@@ -79,11 +79,7 @@ export function createKeepPreviewRestartSupervisor(deps: KeepPreviewRuntimeDeps)
         const timer = schedule(() => {
           pending.delete(timer);
           const latest = deps.sessionManager.get(sessionId);
-          if (!latest?.keepPreviewRunning) {
-            clear(sessionId);
-            return;
-          }
-          if (deps.containerManager.get(sessionId)?.status === "running") {
+          if (!latest?.keepPreviewRunning || deps.containerManager.get(sessionId)?.status === "running") {
             clear(sessionId);
             return;
           }

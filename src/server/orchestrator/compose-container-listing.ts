@@ -1,12 +1,15 @@
 import type Docker from "dockerode";
 
 import type { PollerContainer, PollerInspection } from "./service-poller.js";
-import { COMPOSE_PROJECT_LABEL, DOCKER_RESTARTS_LABEL } from "./compose-stack-reaper.js";
+import {
+  COMPOSE_ONEOFF_LABEL,
+  COMPOSE_PROJECT_LABEL,
+  COMPOSE_SERVICE_LABEL,
+  DOCKER_RESTARTS_LABEL,
+} from "./compose-stack-reaper.js";
 import { COMPOSE_NETNS_HOLDER_LABEL } from "./compose-netns-holder.js";
 import { netnsParentId } from "./egress-orphan-reaper.js";
 
-const COMPOSE_SERVICE_LABEL = "com.docker.compose.service";
-const COMPOSE_ONEOFF_LABEL = "com.docker.compose.oneoff";
 const NETWORK_ENDED = "The container that holds its network ended. Start the service again.";
 
 /**

@@ -10,7 +10,7 @@ import { GITHUB_READ_TIMEOUT_MS } from "./github-api.js";
 import { createRepo as createRepoImpl, listUserRepos as listUserReposImpl, searchRepos as searchReposImpl, checkRepoWriteAccess as checkRepoWriteAccessImpl, listOrgs as listOrgsImpl } from "./github-auth-repos.js";
 import type { GitHubRepoSummary } from "./github-auth-repos.js";
 import { createPullRequest as createPullRequestImpl, findPullRequest as findPullRequestImpl, findPullRequestAnyState as findPullRequestAnyStateImpl, mergePullRequest as mergePullRequestImpl, mergePullRequestAttempt as mergePullRequestAttemptImpl, findPullRequestByNumber as findPullRequestByNumberImpl, enableAutoMerge as enableAutoMergeImpl, disableAutoMerge as disableAutoMergeImpl, updatePullRequest as updatePullRequestImpl, addPullRequestComment as addPullRequestCommentImpl, addLabelsToPullRequest as addLabelsToPullRequestImpl, removeLabelFromPullRequest as removeLabelFromPullRequestImpl, markPullRequestReady as markPullRequestReadyImpl, convertPullRequestToDraft as convertPullRequestToDraftImpl, listPullRequests as listPullRequestsImpl, viewPullRequest as viewPullRequestImpl, viewPullRequestResult as viewPullRequestResultImpl, viewPullRequestConversation as viewPullRequestConversationImpl, getPullRequestNodeId as getPullRequestNodeIdImpl } from "./github-auth-prs.js";
-import type { PullRequestDetail, PrConversation, PrListState, ListPullRequestsResult, MergeAttempt, TerminalPrFacts } from "./github-auth-prs.js";
+import type { BranchPrFacts, PullRequestDetail, PrConversation, PrListState, ListPullRequestsResult, MergeAttempt, TerminalPrFacts } from "./github-auth-prs.js";
 import { getCheckStatus as getCheckStatusImpl, getCheckRunAnnotations as getCheckRunAnnotationsImpl, getJobLogs as getJobLogsImpl } from "./github-auth-checks.js";
 import {
   listWorkflowRuns as listWorkflowRunsImpl,
@@ -410,11 +410,7 @@ export class GitHubAuthManager extends EventEmitter {
     owner: string,
     repo: string,
     head: string,
-  ): Promise<{
-    url: string; number: number; base: string; title: string; body: string;
-    state: "open" | "closed"; merged_at: string | null; merge_commit_sha: string | null;
-    head_sha: string | null; additions: number; deletions: number;
-  } | null> {
+  ): Promise<BranchPrFacts | null> {
     if (!this._token) return null;
     return findPullRequestAnyStateImpl(this._token, owner, repo, head);
   }

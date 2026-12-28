@@ -18,6 +18,7 @@ import { emitNoticePostTurn } from "./chat-card-persistence.js";
 import { endSelfMergeWatchCard } from "./self-merge-watch-card.js";
 import { addUnreportedPr, mergedAfterReport, samePrOutcome, unreportedPrs, withUnreportedPrs } from "./merge-watch-prs.js";
 import { loadPrompt, fillPromptTokens } from "./load-prompt.js";
+import { getErrorMessage } from "../shared/utils.js";
 
 const SELF_MERGE_WAKE_PROMPT = loadPrompt(import.meta.url, "./prompts/self-merge-wake.md");
 
@@ -396,7 +397,7 @@ export class MergeWatchManager {
         );
       }
     } catch (err) {
-      const message = errorMessage(err);
+      const message = getErrorMessage(err);
       console.error(
         `[merge-watch] wake-turn delivery failed for ${sessionId} `
         + `(attempt ${spent}/${MAX_DELIVERY_ATTEMPTS}):`,
@@ -826,10 +827,6 @@ function spentAttempts(watch: SessionMergeWatch): number {
 function isTerminalWatchState(state: SessionMergeWatch["state"]): boolean {
   return state === "delivered" || state === "closed-unmerged" || state === "delivery-failed"
     || state === "cancelled";
-}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 function buildChildPrNotice(child: SessionInfo, info: PrTerminalStateInfo): string {

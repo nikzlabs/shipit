@@ -257,17 +257,19 @@ export function recordChatCard(
   runner.recordedCards = [...runner.recordedCards, { afterGroupIndex, message }];
 }
 
+type CardRunner = Pick<
+  SessionRunnerInterface,
+  | "emitMessage"
+  | "running"
+  | "chatMessageGroups"
+  | "recordedCards"
+  | "steeredMessages"
+  | "getTurnEventBuffer"
+  | "lastPersistedBufferIndex"
+> & TurnRowsLatch;
+
 export function emitChatCard(
-  runner: Pick<
-    SessionRunnerInterface,
-    | "emitMessage"
-    | "running"
-    | "chatMessageGroups"
-    | "recordedCards"
-    | "steeredMessages"
-    | "getTurnEventBuffer"
-    | "lastPersistedBufferIndex"
-  > & TurnRowsLatch,
+  runner: CardRunner,
   wsMessage: WsServerMessage,
   persisted: PersistedMessage,
   persist: CardPersistCtx,
@@ -304,15 +306,7 @@ export function updateRecordedCard(
 
 // Patch recorded state too, or the next turn rebuild will undo a database-only update.
 export function persistCardTransition(
-  runner: Pick<
-    SessionRunnerInterface,
-    | "running"
-    | "recordedCards"
-    | "chatMessageGroups"
-    | "steeredMessages"
-    | "getTurnEventBuffer"
-    | "lastPersistedBufferIndex"
-  > & TurnRowsLatch,
+  runner: Omit<CardRunner, "emitMessage">,
   persist: CardPersistCtx,
   matches: (m: PersistedMessage) => boolean,
   patchRecorded: (m: PersistedMessage) => PersistedMessage,
@@ -359,16 +353,7 @@ export function buildErrorRow(sessionId: string, message: string): { ws: WsError
 }
 
 export function emitNoticeInTurn(
-  runner: Pick<
-    SessionRunnerInterface,
-    | "emitMessage"
-    | "running"
-    | "chatMessageGroups"
-    | "recordedCards"
-    | "steeredMessages"
-    | "getTurnEventBuffer"
-    | "lastPersistedBufferIndex"
-  >,
+  runner: CardRunner,
   sessionId: string,
   message: string,
   chatHistoryManager: InProgressPersister,

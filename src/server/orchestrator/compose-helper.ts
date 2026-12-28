@@ -12,6 +12,7 @@ import path from "node:path";
 import type Docker from "dockerode";
 import type { SessionIdentity } from "../shared/session-identity.js";
 import { killChild } from "../shared/kill-child.js";
+import { getErrorMessage } from "../shared/utils.js";
 import { composeSpawnEnv, type ComposeOutputSink } from "./compose-cli.js";
 import { composeProjectName } from "./compose-stack-reaper.js";
 import { composeStateDirForWorkspace, sessionScratchDirForWorkspace } from "./session-state-dir.js";
@@ -71,7 +72,7 @@ export async function resolveComposeHelperImage(
     if (info.Id) return { status: "ready", name, id: info.Id };
     return { status: "missing", name, reason: "Docker reported no image id" };
   } catch (err) {
-    return { status: "missing", name, reason: message(err) };
+    return { status: "missing", name, reason: getErrorMessage(err) };
   }
 }
 
@@ -235,7 +236,7 @@ export function createHelperRunner(deps: HelperRunnerDeps = {}): HelperRunner {
       if (settled || interrupted) return;
       interrupted = why;
       removal = removeContainer(req.containerName).catch((err: unknown) => {
-        console.warn(`[compose-helper] could not remove ${req.containerName}:`, message(err));
+        console.warn(`[compose-helper] could not remove ${req.containerName}:`, getErrorMessage(err));
       });
       killChild(proc);
     };
@@ -362,7 +363,7 @@ export function stageRegistryLogin(loginDir: string, sourceFile = dockerClientCo
     body = fs.readFileSync(sourceFile);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-      console.warn(`[compose-helper] could not read the Docker client configuration ${sourceFile}:`, message(err));
+      console.warn(`[compose-helper] could not read the Docker client configuration ${sourceFile}:`, getErrorMessage(err));
     }
   }
   fs.mkdirSync(loginDir, { recursive: true, mode: 0o700 });
@@ -618,7 +619,7 @@ export class ConfinedCompose {
     try {
       return stageRegistryLogin(this.registryLoginDir, this.dockerClientConfigFile) ? this.registryLoginDir : null;
     } catch (err) {
-      console.warn(`[compose:${this.sessionId}] could not copy the registry login for \`${command}\`:`, message(err));
+      console.warn(`[compose:${this.sessionId}] could not copy the registry login for \`${command}\`:`, getErrorMessage(err));
       return null;
     }
   }
@@ -652,7 +653,7 @@ export class ConfinedCompose {
         this.socketMount(),
       ];
     } catch (err) {
-      throw new ComposeHelperError(`ShipIt could not mount its Compose files: ${message(err)}`, "unavailable");
+      throw new ComposeHelperError(`ShipIt could not mount its Compose files: ${getErrorMessage(err)}`, "unavailable");
     }
     const result = await this.runHelper({
       ...opts,
@@ -909,8 +910,4 @@ export async function reapOrphanComposeHelpers(
     if (opts.paceMs) await new Promise((r) => setTimeout(r, opts.paceMs));
   }
   return removed;
-}
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }

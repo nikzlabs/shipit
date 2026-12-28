@@ -5,16 +5,14 @@ import { chownToSessionWorker, sessionWorkerUid } from "./session-worker-uid.js"
 import { gitArgsWithHooksDisabled } from "../shared/git-hooks-guard.js";
 import { APPLIED, applyFailed, applyPartial } from "../shared/settings-catalogue/index.js";
 import type { ApplyOutcome } from "../shared/settings-catalogue/index.js";
+import { getErrorMessage } from "../shared/utils.js";
 
 // Creation modes do not repair files or directories from older installations.
 function tightenMode(target: string, mode: number): void {
   try {
     fs.chmodSync(target, mode);
   } catch (err) {
-    console.warn(
-      `[git-config] could not tighten mode on ${target}:`,
-      err instanceof Error ? err.message : String(err),
-    );
+    console.warn(`[git-config] could not tighten mode on ${target}:`, getErrorMessage(err));
   }
 }
 
@@ -188,10 +186,7 @@ function pinGlobalFile(credentialsDir: string, key: string, filename: string): v
     // Root-side git reads it too, so the worker must not be able to edit it.
     restoreRootOwnership(target);
   } catch (err) {
-    console.warn(
-      `[git-config] could not create the ${key} file at ${target}:`,
-      err instanceof Error ? err.message : String(err),
-    );
+    console.warn(`[git-config] could not create the ${key} file at ${target}:`, getErrorMessage(err));
     return;
   }
   try {
@@ -216,10 +211,7 @@ function restoreRootOwnership(target: string): void {
   try {
     fs.lchownSync(target, 0, 0);
   } catch (err) {
-    console.warn(
-      `[git-config] could not restore root ownership of ${target}:`,
-      err instanceof Error ? err.message : String(err),
-    );
+    console.warn(`[git-config] could not restore root ownership of ${target}:`, getErrorMessage(err));
   }
 }
 
@@ -343,10 +335,7 @@ export function clearGlobalCredentialHelper(): void {
   try {
     fs.rmSync(globalCredentialFilePath(), { force: true });
   } catch (err) {
-    console.warn(
-      "[git-config] could not remove the global credential file:",
-      err instanceof Error ? err.message : String(err),
-    );
+    console.warn("[git-config] could not remove the global credential file:", getErrorMessage(err));
   }
   reshareGlobalGitConfig();
 }

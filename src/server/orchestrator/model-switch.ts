@@ -2,20 +2,7 @@ import type { AgentInfo, EligibleModel } from "../shared/agent-registry.js";
 import type { BillingMode, ModelSelection } from "../shared/catalogue/index.js";
 import { selectionExists, selectionHonoursEffort } from "../shared/catalogue/index.js";
 
-export interface SelectionSource {
-  model?: string;
-  serviceId?: string;
-  billingMode?: BillingMode;
-}
-
-export function selectionFrom(session: SelectionSource | undefined): ModelSelection | undefined {
-  if (!session?.model || !session.serviceId || !session.billingMode) return undefined;
-  return {
-    serviceId: session.serviceId,
-    billingMode: session.billingMode,
-    modelId: session.model,
-  };
-}
+export { selectionOf as selectionFrom } from "./turn-attribution.js";
 
 export function isEligibleOnAgent(
   agent: Pick<AgentInfo, "eligibleModels"> | undefined,

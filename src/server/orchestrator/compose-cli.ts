@@ -5,7 +5,13 @@ import path from "node:path";
 import { EGRESS_RESOLVER_LABEL } from "./egress-dns-install.js";
 import { EGRESS_PROXY_LABEL } from "./egress-proxy-install.js";
 import { COMPOSE_NETNS_HOLDER_LABEL } from "./compose-netns-holder.js";
-import { COMPOSE_PROJECT_LABEL, composeProjectName } from "./compose-stack-reaper.js";
+import {
+  COMPOSE_ONEOFF_LABEL,
+  COMPOSE_PROJECT_LABEL,
+  COMPOSE_SERVICE_LABEL,
+  composeProjectName,
+} from "./compose-stack-reaper.js";
+import { netnsParentId } from "./egress-orphan-reaper.js";
 import { composeStateDirForWorkspace } from "./session-state-dir.js";
 import type { ConfinedComposeApi } from "./compose-helper.js";
 import { killProcessTree } from "../shared/kill-child.js";
@@ -270,7 +276,7 @@ export class ComposeCli {
     const out = await this.query(
       [
         "ps", "-a", ...this.projectFilter(), "--format",
-        `{{.Names}}\t{{.Label "${COMPOSE_SERVICE_LABEL}"}}\t{{.Label "com.docker.compose.oneoff"}}`
+        `{{.Names}}\t{{.Label "${COMPOSE_SERVICE_LABEL}"}}\t{{.Label "${COMPOSE_ONEOFF_LABEL}"}}`
         + `\t{{.Label "${COMPOSE_NETNS_HOLDER_LABEL}"}}`,
       ],
       this.workspaceDir,
@@ -355,18 +361,10 @@ export class ComposeCli {
 
   /** Keep sidecars when parent state is unknown; a false removal breaks DNS and HTTPS. */
   private async hasLiveNetnsParent(id: string): Promise<boolean> {
-    let parentId: string;
     try {
-      const mode = (
-        await this.query(["inspect", "-f", "{{.HostConfig.NetworkMode}}", id], this.workspaceDir)
-      ).trim();
-      if (!mode.startsWith("container:")) return true;
-      parentId = mode.slice("container:".length).trim();
+      const mode = await this.query(["inspect", "-f", "{{.HostConfig.NetworkMode}}", id], this.workspaceDir);
+      const parentId = netnsParentId(mode.trim());
       if (!parentId) return true;
-    } catch {
-      return true;
-    }
-    try {
       // ps distinguishes absence from daemon failure and includes paused parents.
       const out = (
         await this.query(
@@ -515,8 +513,6 @@ export class ComposeCli {
     }
   }
 }
-
-const COMPOSE_SERVICE_LABEL = "com.docker.compose.service";
 
 // Compose's own rule for service names; anything else in `ps` output is not one.
 const SERVICE_NAME = /^[a-zA-Z0-9_.][a-zA-Z0-9_.-]*$/;

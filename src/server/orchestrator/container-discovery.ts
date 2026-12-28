@@ -17,6 +17,13 @@ import {
   deriveSessionCpuSizing,
   SESSION_CPU_SHARES,
 } from "./container-config-builder.js";
+import { getErrorMessage } from "../shared/utils.js";
+
+export type SessionInfoResolver = (sessionId: string) => {
+  workspaceDir: string;
+  dockerAccess: boolean;
+  resourceLimits?: { memory: number; cpuQuota: number; pidsLimit: number };
+} | undefined;
 
 export interface DiscoveryDeps {
   docker: Docker;
@@ -77,8 +84,7 @@ async function reconcileAdoptedCpuPolicy(
     );
     return booted && { ...booted, cpuQuota };
   } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    console.warn(`[adopt] session ${sessionId}: CPU policy update failed, keeping booted limits: ${detail}`);
+    console.warn(`[adopt] session ${sessionId}: CPU policy update failed, keeping booted limits: ${getErrorMessage(err)}`);
     return booted;
   }
 }
@@ -107,11 +113,7 @@ function logAdoptedWorkerBuild(
 export async function rediscoverContainers(
   deps: DiscoveryDeps,
   activeSessionIds: Set<string>,
-  sessionInfoResolver?: (sessionId: string) => {
-    workspaceDir: string;
-    dockerAccess: boolean;
-    resourceLimits?: { memory: number; cpuQuota: number; pidsLimit: number };
-  } | undefined,
+  sessionInfoResolver?: SessionInfoResolver,
 ): Promise<number> {
   let count = 0;
   try {
@@ -178,11 +180,7 @@ export async function rediscoverContainers(
 export async function adoptRunningContainer(
   deps: DiscoveryDeps,
   sessionId: string,
-  sessionInfoResolver?: (sessionId: string) => {
-    workspaceDir: string;
-    dockerAccess: boolean;
-    resourceLimits?: { memory: number; cpuQuota: number; pidsLimit: number };
-  } | undefined,
+  sessionInfoResolver?: SessionInfoResolver,
 ): Promise<boolean> {
   if (deps.containers.has(sessionId)) return false;
   try {
@@ -229,15 +227,13 @@ export async function adoptRunningContainer(
         logAdoptedWorkerBuild(sessionId, ci.Id, ci.Labels);
         return true;
       } catch (err) {
-        const detail = err instanceof Error ? err.message : String(err);
         console.error(
-          `[adopt] inspect failed for container ${ci.Id.slice(0, 12)} (session ${sessionId}): ${detail}`,
+          `[adopt] inspect failed for container ${ci.Id.slice(0, 12)} (session ${sessionId}): ${getErrorMessage(err)}`,
         );
       }
     }
   } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    console.error(`[adopt] listContainers failed for session ${sessionId}: ${detail}`);
+    console.error(`[adopt] listContainers failed for session ${sessionId}: ${getErrorMessage(err)}`);
   }
   return false;
 }
@@ -254,9 +250,8 @@ export async function isTrackedContainerRunning(
     return info.State?.Running;
   } catch (err) {
     if ((err as { statusCode?: number }).statusCode === 404) return false;
-    const detail = err instanceof Error ? err.message : String(err);
     console.error(
-      `[container-liveness] inspect failed for ${sc.id.slice(0, 12)} (session ${sessionId}): ${detail}`,
+      `[container-liveness] inspect failed for ${sc.id.slice(0, 12)} (session ${sessionId}): ${getErrorMessage(err)}`,
     );
     return undefined;
   }
@@ -337,9 +332,8 @@ export async function cleanupOrphanContainers(
         } catch (err) {
           // Usually already gone. When it is not, the container keeps running and this sweep
           // is the only thing that looks for it, so say so rather than retrying next boot mute.
-          const detail = err instanceof Error ? err.message : String(err);
           console.warn(
-            `[container] orphan reap failed for ${containerInfo.Id.slice(0, 12)} (session ${sessionId}): ${detail}`,
+            `[container] orphan reap failed for ${containerInfo.Id.slice(0, 12)} (session ${sessionId}): ${getErrorMessage(err)}`,
           );
         }
         // Reap what the container held open, as `destroyContainer` does; nothing else sweeps
