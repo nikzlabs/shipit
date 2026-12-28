@@ -607,14 +607,8 @@ export async function registerGitHubRoutes(
         if (gitBrokerDenied(session, reply)) return;
         const { gitDir, remoteUrl } = resolvePrTarget(session ?? { remoteUrl: "" }, dir, request.query);
         const git = createGitManager(gitDir);
-        let num: number | undefined;
-        if (request.query.number) {
-          num = Number(request.query.number);
-          if (!Number.isFinite(num) || num <= 0) {
-            reply.code(400).send({ error: "Invalid PR number" });
-            return;
-          }
-        }
+        const num = request.query.number ? parsePrNumber(request.query.number, reply) : undefined;
+        if (num === null) return;
         const pr = await viewPullRequest(git, deps.githubAuthManager, {
           number: num,
           remoteUrl,

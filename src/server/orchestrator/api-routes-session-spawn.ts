@@ -531,11 +531,10 @@ export async function registerSessionSpawnRoutes(
           console.warn(
             `[merge-watch] refused parent ${parentId}'s watch on ${childId}: ${err.statusCode} ${err.message}`,
           );
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
+        } else {
+          console.error(`[merge-watch] arming parent ${parentId}'s watch on ${childId} failed:`, err);
         }
-        console.error(`[merge-watch] arming parent ${parentId}'s watch on ${childId} failed:`, err);
-        reply.code(500).send({ error: `Failed to register merge watch: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to register merge watch");
       }
     },
   );
@@ -561,11 +560,10 @@ export async function registerSessionSpawnRoutes(
         const { sessionId } = request.params;
         if (err instanceof ServiceError) {
           console.warn(`[merge-watch] refused the self-watch of ${sessionId}: ${err.statusCode} ${err.message}`);
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
+        } else {
+          console.error(`[merge-watch] arming the self-watch of ${sessionId} failed:`, err);
         }
-        console.error(`[merge-watch] arming the self-watch of ${sessionId} failed:`, err);
-        reply.code(500).send({ error: `Failed to arm self merge-watch: ${getErrorMessage(err)}` });
+        sendServiceError(reply, err, "Failed to arm self merge-watch");
       }
     },
   );

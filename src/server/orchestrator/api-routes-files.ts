@@ -12,8 +12,6 @@ import {
   getFileTree,
   getPersistTree,
   getFileContent,
-  getMimeType,
-  IMAGE_EXTENSIONS,
   openFileForDownload,
   writeFileContent,
   listDocs,
@@ -131,12 +129,17 @@ export async function registerFileRoutes(
 
         if (request.query.raw === "true") {
           const ext = path.extname(filePath).slice(1).toLowerCase();
-          if (!IMAGE_EXTENSIONS.has(ext)) {
+          const mimeMap: Record<string, string> = {
+            png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
+            gif: "image/gif", webp: "image/webp", svg: "image/svg+xml",
+          };
+          const mime = mimeMap[ext];
+          if (!mime) {
             reply.code(400).send({ error: "Raw mode only supports images" });
             return;
           }
           const data = await readFileWithinRoot(resolveDir, relPath);
-          reply.type(getMimeType(ext)).send(data);
+          reply.type(mime).send(data);
           return;
         }
 
