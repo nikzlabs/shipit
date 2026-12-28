@@ -403,9 +403,6 @@ String-literal validators that **drop or reject a new id**:
   `api-routes-marketplace.ts:41` — query-param validators, plus the
   Codex-only built-in-skills branch (the disable comment names the fix: an
   optional `getBuiltinSkills?()` method).
-- `client/utils/local-storage.ts:122,182` — saved-agent and parked-harness
-  validators; an unknown saved agent falls back to `"claude"`, an unknown
-  parked harness is dropped (`undefined`).
 - Defaults: `app-di.ts:611` (default agent), `keep-preview-running.ts:27`,
   `services/session-fork-merge.ts:113` — `?? "claude"` fallbacks; audit
   whether each should learn the new id.
