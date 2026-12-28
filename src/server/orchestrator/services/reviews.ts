@@ -114,6 +114,13 @@ export async function ensureDraftReview(
   return reviewStore.createDraft(sessionId, filePath, fileType);
 }
 
+function requireDraft(reviewStore: FileReviewStore, reviewId: string, sentMessage: string): FileReview {
+  const review = reviewStore.getReview(reviewId);
+  if (!review) throw new ServiceError(404, "Review not found");
+  if (review.status !== "draft") throw new ServiceError(400, sentMessage);
+  return review;
+}
+
 export function addSelectionComment(
   reviewStore: FileReviewStore,
   reviewId: string,
@@ -128,13 +135,7 @@ export function addSelectionComment(
   if (!quotedText.trim()) {
     throw new ServiceError(400, "Selection text cannot be empty");
   }
-  const review = reviewStore.getReview(reviewId);
-  if (!review) {
-    throw new ServiceError(404, "Review not found");
-  }
-  if (review.status !== "draft") {
-    throw new ServiceError(400, "Cannot add comments to a sent review");
-  }
+  const review = requireDraft(reviewStore, reviewId, "Cannot add comments to a sent review");
   if (review.fileType !== "markdown") {
     throw new ServiceError(400, "Selection comments are only valid on markdown files");
   }
@@ -159,13 +160,7 @@ export function addLineComment(
   if (!Number.isInteger(line) || line < 1) {
     throw new ServiceError(400, "Line must be a positive integer");
   }
-  const review = reviewStore.getReview(reviewId);
-  if (!review) {
-    throw new ServiceError(404, "Review not found");
-  }
-  if (review.status !== "draft") {
-    throw new ServiceError(400, "Cannot add comments to a sent review");
-  }
+  const review = requireDraft(reviewStore, reviewId, "Cannot add comments to a sent review");
   if (review.fileType !== "code") {
     throw new ServiceError(400, "Line comments are only valid on code files");
   }
@@ -181,13 +176,7 @@ export function updateReviewComment(
   if (!text.trim()) {
     throw new ServiceError(400, "Comment text cannot be empty");
   }
-  const review = reviewStore.getReview(reviewId);
-  if (!review) {
-    throw new ServiceError(404, "Review not found");
-  }
-  if (review.status !== "draft") {
-    throw new ServiceError(400, "Cannot edit a sent review");
-  }
+  requireDraft(reviewStore, reviewId, "Cannot edit a sent review");
   reviewStore.updateComment(reviewId, commentId, text);
 }
 
@@ -196,24 +185,12 @@ export function deleteReviewComment(
   reviewId: string,
   commentId: string,
 ): void {
-  const review = reviewStore.getReview(reviewId);
-  if (!review) {
-    throw new ServiceError(404, "Review not found");
-  }
-  if (review.status !== "draft") {
-    throw new ServiceError(400, "Cannot edit a sent review");
-  }
+  requireDraft(reviewStore, reviewId, "Cannot edit a sent review");
   reviewStore.deleteComment(reviewId, commentId);
 }
 
 export function deleteDraftReview(reviewStore: FileReviewStore, reviewId: string): void {
-  const review = reviewStore.getReview(reviewId);
-  if (!review) {
-    throw new ServiceError(404, "Review not found");
-  }
-  if (review.status !== "draft") {
-    throw new ServiceError(400, "Cannot delete a sent review");
-  }
+  const review = requireDraft(reviewStore, reviewId, "Cannot delete a sent review");
   // The client discards a draft it believes is empty; its copy can be stale (another tab added comments).
   if (review.comments.length > 0) {
     throw new ServiceError(409, "Cannot delete a draft that has comments");
@@ -320,13 +297,7 @@ export async function sendReview(
   workspaceDir: string,
   note?: string,
 ): Promise<{ prompt: string; review: FileReview }> {
-  const review = reviewStore.getReview(reviewId);
-  if (!review) {
-    throw new ServiceError(404, "Review not found");
-  }
-  if (review.status !== "draft") {
-    throw new ServiceError(400, "Review already sent");
-  }
+  const review = requireDraft(reviewStore, reviewId, "Review already sent");
   if (review.comments.length === 0) {
     throw new ServiceError(400, "Cannot send a review with no comments");
   }

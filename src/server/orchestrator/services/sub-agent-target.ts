@@ -14,6 +14,7 @@ import {
   harnessSendsReasoningEffort,
   reasoningOptionsFor,
   resolveStyle,
+  sameSelection,
   selectionExists,
 } from "../../shared/catalogue/index.js";
 import type { ProviderRoute } from "../provider-account-manager.js";
@@ -300,13 +301,7 @@ export function assertHarnessCanRunSelection(
 ): void {
   const eligible = eligibleModels ?? [];
   if (eligible.length === 0) return;
-  const match = eligible.some(
-    (m) =>
-      m.serviceId === selection.serviceId
-      && m.billingMode === selection.billingMode
-      && m.modelId === selection.modelId,
-  );
-  if (match) return;
+  if (eligible.some((m) => sameSelection(m, selection))) return;
   const label = getModel(selection)?.label ?? selection.modelId;
   throw new ServiceError(
     400,

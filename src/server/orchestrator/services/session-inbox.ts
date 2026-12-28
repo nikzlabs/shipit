@@ -55,7 +55,7 @@ function viewOf(message: InboxMessage): InboxMessageView {
   };
 }
 
-function isArchived(session: SessionInfo): boolean {
+export function isArchived(session: SessionInfo): boolean {
   return session.archived === true || session.userArchived === true;
 }
 

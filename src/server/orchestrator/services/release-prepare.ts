@@ -543,9 +543,8 @@ async function prepareFinalRelease(
       );
     }
   } else if (args.from) {
-    const ref = remoteBranches.includes(args.from) ? `origin/${args.from}` : args.from;
     // Take the incoming tree exactly, retaining maintenance ancestry for the PR.
-    await git.mergeOverride(ref);
+    await git.mergeOverride(payloadRef);
   }
 
   // Orchestrator git disables LFS smudging; recover content after checkout and payload changes.

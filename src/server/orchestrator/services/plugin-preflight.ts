@@ -8,6 +8,7 @@ import {
   type StagedGeneration,
 } from "../plugin-generations.js";
 import { sessionStateDirForWorkspace } from "../session-state-dir.js";
+import { getErrorMessage } from "../validation.js";
 import { resolveShipitConfig, type ShipitConfig } from "../../shared/shipit-config.js";
 import { destinationKey, declaredRefLabel, type DeclaredPluginRepo } from "../../shared/plugin-repos.js";
 import { readProjectServices, type ProjectComposeAccess, type ProjectServices } from "./plugin-services.js";
@@ -69,7 +70,7 @@ export function createStagedGenerationGate(
       return {
         ok: false,
         reason: "ShipIt could not check whether this version's plugin services can be surfaced, so it "
-          + `was not activated: ${err instanceof Error ? err.message : String(err)}`,
+          + `was not activated: ${getErrorMessage(err)}`,
       };
     }
   };

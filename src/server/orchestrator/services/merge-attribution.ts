@@ -1,7 +1,7 @@
+import type { AgentMergeMethod } from "../agent-merge-claims.js";
+
 // Keep log fields free of user-authored text so the ops log surface can expose them.
 export type MergeVia = "the ShipIt merge button" | "gh pr merge";
-
-export type MergeMethod = "merge" | "squash" | "rebase";
 
 export interface PerformedMerge {
   owner: string;
@@ -9,7 +9,7 @@ export interface PerformedMerge {
   prNumber: number;
   sessionId: string;
   via: MergeVia;
-  method: MergeMethod;
+  method: AgentMergeMethod;
 }
 
 // Process-local evidence only: restarts, renames, and in-flight polls can miss a performed merge.

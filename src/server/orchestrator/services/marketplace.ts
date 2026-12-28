@@ -342,20 +342,19 @@ export async function listPlugins(
     const estimatedContextBytes = await estimatePluginContextBytes(pluginRoot, skills);
     const pluginManifest = await readPluginManifest(pluginRoot);
     const author = raw.author?.name ?? pluginManifest?.author?.name ?? pluginManifest?.interface?.developerName;
+    const description = raw.description ?? raw.interface?.shortDescription
+      ?? pluginManifest?.description ?? pluginManifest?.interface?.shortDescription;
+    const category = raw.category ?? raw.interface?.category ?? pluginManifest?.interface?.category;
+    const homepage = raw.homepage ?? raw.interface?.websiteURL
+      ?? pluginManifest?.homepage ?? pluginManifest?.interface?.websiteURL;
     const pinnedSha = typeof raw.source === "object" && raw.source?.sha ? raw.source.sha : undefined;
     out.push({
       marketplaceId,
       name: raw.name,
-      ...(raw.description ?? raw.interface?.shortDescription ?? pluginManifest?.description ?? pluginManifest?.interface?.shortDescription
-        ? { description: raw.description ?? raw.interface?.shortDescription ?? pluginManifest?.description ?? pluginManifest?.interface?.shortDescription }
-        : {}),
+      ...(description ? { description } : {}),
       ...(author !== undefined ? { author } : {}),
-      ...(raw.category ?? raw.interface?.category ?? pluginManifest?.interface?.category
-        ? { category: raw.category ?? raw.interface?.category ?? pluginManifest?.interface?.category }
-        : {}),
-      ...(raw.homepage ?? raw.interface?.websiteURL ?? pluginManifest?.homepage ?? pluginManifest?.interface?.websiteURL
-        ? { homepage: raw.homepage ?? raw.interface?.websiteURL ?? pluginManifest?.homepage ?? pluginManifest?.interface?.websiteURL }
-        : {}),
+      ...(category ? { category } : {}),
+      ...(homepage ? { homepage } : {}),
       skills,
       estimatedContextBytes,
       ...(pinnedSha !== undefined ? { pinnedSha } : {}),

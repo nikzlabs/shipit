@@ -54,9 +54,7 @@ export interface GlobalSettings extends StoredGlobalSettings {
 
 export type { ReviewerPinPatch, ReviewerSlotView } from "../../shared/types/agent-types.js";
 
-export type NonTurnModelSelection = ModelSelection;
-
-export interface NonTurnModelResolved extends NonTurnModelSelection {
+export interface NonTurnModelResolved extends ModelSelection {
   serviceName: string;
   label: string;
   /**
@@ -97,4 +95,8 @@ export class ServiceError extends Error {
     super(message);
     this.name = "ServiceError";
   }
+}
+
+export function refuse(message: string): never {
+  throw new ServiceError(400, message);
 }

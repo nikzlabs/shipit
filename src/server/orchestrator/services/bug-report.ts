@@ -2,6 +2,7 @@
 
 import type { AgentId } from "../../shared/types.js";
 import type { GitHubAuthManager } from "../github-auth.js";
+import type { CreateIssueResult } from "../github-auth-issues.js";
 import { redact, type ModelRunner } from "./redaction.js";
 
 // Fixed upstream destination; never use the user's project repository.
@@ -83,31 +84,15 @@ export function buildBugOutcomeNotice(
   ].join("\n");
 }
 
-export interface FileBugReportResult {
-  success: boolean;
-  url?: string;
-  number?: number;
-  message?: string;
-  scopeError?: boolean;
-}
-
 export async function fileBugReport(
   githubAuthManager: GitHubAuthManager,
   args: { title: string; body: string; producer: BugReportProducer },
-): Promise<FileBugReportResult> {
-  const result = await githubAuthManager.createIssue({
+): Promise<CreateIssueResult> {
+  return githubAuthManager.createIssue({
     owner: UPSTREAM_REPO.owner,
     repo: UPSTREAM_REPO.repo,
     title: args.title.trim() || "ShipIt bug report",
     body: args.body,
     labels: bugReportLabels(args.producer),
   });
-
-  return {
-    success: result.success,
-    ...(result.url ? { url: result.url } : {}),
-    ...(typeof result.number === "number" ? { number: result.number } : {}),
-    ...(result.message ? { message: result.message } : {}),
-    ...(result.scopeError ? { scopeError: true } : {}),
-  };
 }

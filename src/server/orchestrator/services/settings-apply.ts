@@ -216,12 +216,7 @@ export async function applyCredentialUpdate(
   routeId: string,
   patch: { label?: string; secret?: string },
 ): Promise<CredentialRoutesWriteResult> {
-  const route = deps.credentialStore.getCredentialRoute(routeId);
-  const domains = [
-    credentialRouteDomain(routeId),
-    ...(route ? [credentialRoutesDomain(route.serviceId, route.billingMode)] : []),
-  ];
-  return withConflictDomains(domains, () => {
+  return withConflictDomains(credentialLabelDomains(deps.credentialStore, routeId), () => {
     const { value, outcome } = deps.credentialStore.transact(() =>
       updateStringCredential(deps.credentialStore, routeId, patch),
     );
@@ -684,7 +679,7 @@ export interface McpWriteResult<T> {
  * session refreshed — which is why the outcome covers the stored write and the
  * caller does not claim more (plan.md → Saved is not effective).
  */
-function refreshAfterMcpWrite(deps: McpApplyDeps): void {
+function refreshAfterMcpWrite(deps: Pick<McpApplyDeps, "serviceManagers" | "sseBroadcast">): void {
   refreshAgentEnvForAllSessions(deps.serviceManagers);
   broadcastSettingsChanged(deps, ["mcp.servers"]);
 }
@@ -758,8 +753,7 @@ export async function applyMcpServerRemove(
  * server's configuration, but the same list shows it and the same sessions hold it.
  */
 export function announceMcpSignInChange(deps: Pick<McpApplyDeps, "serviceManagers" | "sseBroadcast">): void {
-  refreshAgentEnvForAllSessions(deps.serviceManagers);
-  broadcastSettingsChanged(deps, ["mcp.servers"]);
+  refreshAfterMcpWrite(deps);
 }
 
 export async function applyMcpServerDisconnect(deps: McpApplyDeps, id: string): Promise<void> {

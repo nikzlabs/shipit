@@ -1,4 +1,5 @@
 import type { GitHubAuthManager } from "../github-auth.js";
+import { getErrorMessage } from "../../shared/utils.js";
 
 // Read both SHAs and the aggregate rollup; a bounded check list can omit failures.
 const MERGE_GATE_QUERY = `
@@ -54,7 +55,7 @@ export async function readMergeObservation(
       owner, repo, number,
     });
   } catch (err) {
-    return { kind: "unreadable", reason: err instanceof Error ? err.message : String(err) };
+    return { kind: "unreadable", reason: getErrorMessage(err) };
   }
   if (!body) return { kind: "unreadable", reason: "GitHub did not answer the pull-request read" };
   if (Array.isArray(body.errors) && body.errors.length > 0) {

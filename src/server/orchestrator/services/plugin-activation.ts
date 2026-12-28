@@ -20,6 +20,7 @@ import { sessionStateDirForWorkspace } from "../session-state-dir.js";
 import type { DeclaredHostsManifest } from "../../shared/plugin-hosts.js";
 import type { DeclaredPluginRepo } from "../../shared/plugin-repos.js";
 import { destinationKey, pluginCloneUrl } from "../../shared/plugin-repos.js";
+import { getErrorMessage } from "../validation.js";
 
 export interface PluginRepoActivationState {
   activating: boolean;
@@ -48,6 +49,12 @@ const serviceFailures = new Map<string, string[]>();
 const stateKey = (sessionId: string, repoName: string): string => `${sessionId}::${repoName}`;
 const flightKey = (sessionId: string, epoch: number, repoName: string): string =>
   `${sessionId}::${epoch}::${repoName}`;
+
+function deleteSessionKeys(map: Map<string, unknown>, sessionId: string): void {
+  for (const key of [...map.keys()]) {
+    if (key.startsWith(`${sessionId}::`)) map.delete(key);
+  }
+}
 
 export function getActivationState(sessionId: string, repoName: string): PluginRepoActivationState | undefined {
   return activationState.get(stateKey(sessionId, repoName));
@@ -154,9 +161,7 @@ export function recordPluginServiceFailures(
   sessionId: string,
   byRepo: ReadonlyMap<string, string[]>,
 ): void {
-  for (const key of [...serviceFailures.keys()]) {
-    if (key.startsWith(`${sessionId}::`)) serviceFailures.delete(key);
-  }
+  deleteSessionKeys(serviceFailures, sessionId);
   for (const [repoName, issues] of byRepo) {
     if (issues.length > 0) serviceFailures.set(stateKey(sessionId, repoName), issues);
   }
@@ -166,20 +171,8 @@ export function clearActivationState(sessionId: string): void {
   epochs.set(sessionId, (epochs.get(sessionId) ?? 0) + 1);
   releaseSessionGenerationHolds(sessionId);
   dropIdlePluginNetns(sessionId);
-  for (const key of [...activationState.keys()]) {
-    if (key.startsWith(`${sessionId}::`)) activationState.delete(key);
-  }
-  for (const key of [...inFlight.keys()]) {
-    if (key.startsWith(`${sessionId}::`)) inFlight.delete(key);
-  }
-  for (const key of [...prepareFailures.keys()]) {
-    if (key.startsWith(`${sessionId}::`)) prepareFailures.delete(key);
-  }
-  for (const key of [...containerFailures.keys()]) {
-    if (key.startsWith(`${sessionId}::`)) containerFailures.delete(key);
-  }
-  for (const key of [...serviceFailures.keys()]) {
-    if (key.startsWith(`${sessionId}::`)) serviceFailures.delete(key);
+  for (const map of [activationState, inFlight, prepareFailures, containerFailures, serviceFailures]) {
+    deleteSessionKeys(map, sessionId);
   }
 }
 
@@ -291,7 +284,7 @@ export async function activateDeclaredPlugins(
           ...(force && onlyRepo ? { force: true } : {}),
         });
       } catch (err) {
-        outcome = { status: "failed", reason: err instanceof Error ? err.message : String(err) };
+        outcome = { status: "failed", reason: getErrorMessage(err) };
       }
       outcomes.set(repo.name, outcome);
 
@@ -342,9 +335,7 @@ function syncPluginState(sessionId: string, workspaceDir: string): void {
     });
 
     // Snapshots can recompute resolution issues, but cannot reconstruct failed writes.
-    for (const key of [...prepareFailures.keys()]) {
-      if (key.startsWith(`${sessionId}::`)) prepareFailures.delete(key);
-    }
+    deleteSessionKeys(prepareFailures, sessionId);
     for (const entry of entries) {
       for (const issue of entry.issues) console.warn(`[plugins:${sessionId}] ${issue}`);
       if (!entry.failure) continue;
@@ -355,7 +346,7 @@ function syncPluginState(sessionId: string, workspaceDir: string): void {
   } catch (err) {
     console.warn(
       `[plugins:${sessionId}] could not prepare plugin state:`,
-      err instanceof Error ? err.message : String(err),
+      getErrorMessage(err),
     );
   }
 }
@@ -380,7 +371,7 @@ async function retireSelfDeclaredGenerations(
     } catch (err) {
       console.warn(
         `[plugins] ${repo.name}: could not retire a version left under a \`repo: self\` name:`,
-        err instanceof Error ? err.message : String(err),
+        getErrorMessage(err),
       );
     }
   }
