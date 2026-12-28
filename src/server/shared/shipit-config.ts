@@ -527,56 +527,27 @@ const DEP_DIR_GLOB_CHARS = /[*?[\]{}]/;
 
 function parseDepDirs(val: unknown, warnings: string[]): string[] {
   if (val === undefined || val === null) return [...DEFAULT_DEP_DIRS];
-
-  let entries: unknown[];
-  if (typeof val === "string") {
-    entries = [val];
-  } else if (Array.isArray(val)) {
-    entries = val;
-  } else {
-    warnings.push("`agent.dep-dirs` must be a string or a list of strings; using the default [node_modules].");
-    return [...DEFAULT_DEP_DIRS];
-  }
-
-  const seen = new Set<string>();
-  const result: string[] = [];
-  for (let i = 0; i < entries.length; i++) {
-    const normalized = normalizeDepDir(entries[i], i, warnings);
-    if (normalized === null) continue;
-    if (seen.has(normalized)) continue;
-    seen.add(normalized);
-    result.push(normalized);
-  }
-  return result;
+  const paths = parseLiteralPaths(val, "agent.dep-dirs", warnings);
+  if (paths) return paths;
+  warnings.push("`agent.dep-dirs` must be a string or a list of strings; using the default [node_modules].");
+  return [...DEFAULT_DEP_DIRS];
 }
 
-function normalizeDepDir(entry: unknown, index: number, warnings: string[]): string | null {
-  return normalizeLiteralRelPath(entry, "agent.dep-dirs", index, warnings);
+/** The unique paths of one string or a list, or null for any other value. */
+function parseLiteralPaths(val: unknown, label: string, warnings: string[]): string[] | null {
+  if (typeof val !== "string" && !Array.isArray(val)) return null;
+  const entries: unknown[] = Array.isArray(val) ? val : [val];
+  const paths = entries
+    .map((entry, i) => normalizeLiteralRelPath(entry, label, i, warnings))
+    .filter((entry) => entry !== null);
+  return [...new Set(paths)];
 }
 
 function parseInstallInputs(val: unknown, warnings: string[]): string[] | null {
   if (val === undefined || val === null) return null;
-
-  let entries: unknown[];
-  if (typeof val === "string") {
-    entries = [val];
-  } else if (Array.isArray(val)) {
-    entries = val;
-  } else {
-    warnings.push("`agent.install-inputs` must be a string or a list of strings; ignoring it.");
-    return null;
-  }
-
-  const seen = new Set<string>();
-  const result: string[] = [];
-  for (let i = 0; i < entries.length; i++) {
-    const normalized = normalizeLiteralRelPath(entries[i], "agent.install-inputs", i, warnings);
-    if (normalized === null) continue;
-    if (seen.has(normalized)) continue;
-    seen.add(normalized);
-    result.push(normalized);
-  }
-  return result;
+  const paths = parseLiteralPaths(val, "agent.install-inputs", warnings);
+  if (!paths) warnings.push("`agent.install-inputs` must be a string or a list of strings; ignoring it.");
+  return paths;
 }
 
 function normalizeLiteralRelPath(

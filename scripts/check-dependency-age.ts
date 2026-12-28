@@ -211,15 +211,12 @@ export function findViolations(
 
   for (const { manifest, deps } of manifests) {
     for (const [name, spec] of deps) {
+      const report = (version: string, kind: Violation["kind"], detail: string): void => {
+        violations.push({ manifest, name, version, kind, detail });
+      };
       const { pkg, version } = pinnedPackage(name, spec);
       if (!EXACT_SEMVER.test(version)) {
-        violations.push({
-          manifest,
-          name,
-          version: spec,
-          kind: "not-pinned",
-          detail: `version must be an exact semver (no ^, ~, ranges, tags, or URLs)`,
-        });
+        report(spec, "not-pinned", `version must be an exact semver (no ^, ~, ranges, tags, or URLs)`);
         continue;
       }
 
@@ -227,46 +224,22 @@ export function findViolations(
       try {
         const stamp = options.lookup(pkg, version);
         if (!stamp) {
-          violations.push({
-            manifest,
-            name,
-            version,
-            kind: "lookup-failed",
-            detail: `registry returned no publish time for ${pkg}@${version}`,
-          });
+          report(version, "lookup-failed", `registry returned no publish time for ${pkg}@${version}`);
           continue;
         }
         publishedAt = Date.parse(stamp);
         if (Number.isNaN(publishedAt)) {
-          violations.push({
-            manifest,
-            name,
-            version,
-            kind: "lookup-failed",
-            detail: `registry returned an unparseable publish time (${JSON.stringify(stamp)})`,
-          });
+          report(version, "lookup-failed", `registry returned an unparseable publish time (${JSON.stringify(stamp)})`);
           continue;
         }
       } catch (err) {
-        violations.push({
-          manifest,
-          name,
-          version,
-          kind: "lookup-failed",
-          detail: `npm view failed: ${(err as Error).message.split("\n")[0]}`,
-        });
+        report(version, "lookup-failed", `npm view failed: ${(err as Error).message.split("\n")[0]}`);
         continue;
       }
 
       const ageMs = options.now - publishedAt;
       if (ageMs < MIN_AGE_MS) {
-        violations.push({
-          manifest,
-          name,
-          version,
-          kind: "too-new",
-          detail: `published ${(ageMs / MS_PER_DAY).toFixed(1)} days ago (< ${MIN_AGE_DAYS})`,
-        });
+        report(version, "too-new", `published ${(ageMs / MS_PER_DAY).toFixed(1)} days ago (< ${MIN_AGE_DAYS})`);
       }
     }
   }

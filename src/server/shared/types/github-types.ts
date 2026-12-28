@@ -51,7 +51,8 @@ export interface PrAutoMergeError {
 // Only native-unavailable indicates repo configuration trouble; the others retain ShipIt's safety gates.
 export type AutoMergeManagedReason = "native-unavailable" | "session-live" | "branch-unsynced";
 
-export interface AutoMergeState {
+/** What the client sees of a PR's auto-merge. */
+export interface PrAutoMergeView {
   enabled: boolean;
   mergeMethod: "squash" | "merge" | "rebase";
   managed?: boolean;
@@ -60,6 +61,9 @@ export interface AutoMergeState {
   settingsUrl?: string;
   reason?: string;
   error?: PrAutoMergeError;
+}
+
+export interface AutoMergeState extends PrAutoMergeView {
   /** Internal: merge call succeeded; keep enabled until polling confirms, and do not retry. */
   completed?: boolean;
   /** Internal: the PR that a managed merge was turned on for. */
@@ -105,6 +109,14 @@ export interface PrReviewThread {
   comments: PrReviewThreadComment[];
 }
 
+export interface ChecksSummary {
+  state: "pending" | "success" | "failure" | "none";
+  total: number;
+  passed: number;
+  failed: number;
+  pending: number;
+}
+
 export interface PrStatusSummary {
   sessionId: string;
   prNumber: number;
@@ -122,12 +134,7 @@ export interface PrStatusSummary {
   insertions: number;
   deletions: number;
   files?: PrFileStat[];
-  checks: {
-    state: "pending" | "success" | "failure" | "none";
-    total: number;
-    passed: number;
-    failed: number;
-    pending: number;
+  checks: ChecksSummary & {
     failedChecks?: { name: string; summary: string }[];
     /**
      * Workflows GitHub refused to start on this head. Shown as failures but kept out of `state` and the
@@ -152,15 +159,7 @@ export interface PrStatusSummary {
   issueComments?: PrIssueComment[];
   /** Same fetch semantics as issueComments. */
   reviewThreads?: PrReviewThread[];
-  autoMerge?: {
-    enabled: boolean;
-    mergeMethod: "squash" | "merge" | "rebase";
-    managed?: boolean;
-    managedReason?: AutoMergeManagedReason;
-    settingsUrl?: string;
-    reason?: string;
-    error?: PrAutoMergeError;
-  };
+  autoMerge?: PrAutoMergeView;
   /** Omitted when auto-resolution is disabled so its failure banner stays hidden. */
   autoResolve?: {
     status: "idle" | "running" | "deferred" | "exhausted";
@@ -207,22 +206,8 @@ export interface WsPrLifecycleUpdate {
     insertions: number;
     deletions: number;
   };
-  checks?: {
-    state: "pending" | "success" | "failure" | "none";
-    total: number;
-    passed: number;
-    failed: number;
-    pending: number;
-  };
-  autoMerge?: {
-    enabled: boolean;
-    mergeMethod: "squash" | "merge" | "rebase";
-    managed?: boolean;
-    managedReason?: AutoMergeManagedReason;
-    settingsUrl?: string;
-    reason?: string;
-    error?: PrAutoMergeError;
-  };
+  checks?: ChecksSummary;
+  autoMerge?: PrAutoMergeView;
   errorMessage?: string;
   /** Also permits this re-armed card to replace a stale terminal card. */
   previousMergedPr?: {

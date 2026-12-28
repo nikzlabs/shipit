@@ -2,19 +2,12 @@ import type { AgentId } from "../src/server/shared/types.js";
 import type { RolePinnedParams } from "../src/server/shared/types/agent-types.js";
 import { RESERVED_ROLE_NAME } from "../src/server/shared/types/agent-types.js";
 import { catalogueEntriesForHarness } from "../src/server/shared/catalogue/index.js";
+import { getErrorMessage } from "../src/server/shared/utils.js";
+import { api, DEFAULT_BASE_URL, waitForOrch, type FetchImpl } from "./seed-inner-credentials.js";
 
-const DEFAULT_BASE_URL = "http://127.0.0.1:4000";
-
-const HEALTH_TIMEOUT_MS = 120_000;
-const POLL_INTERVAL_MS = 1_000;
+export type { FetchImpl };
 
 const log = (msg: string): void => { console.log(msg); };
-
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
 
 export interface BootstrapAgent {
   id: string;
@@ -173,57 +166,6 @@ export function planRoles(settings: BootstrapSettings): PlannedRole[] {
   return planned;
 }
 
-interface ApiResponse {
-  ok: boolean;
-  status: number;
-  body: { error?: string; settings?: BootstrapSettings } | null;
-}
-
-export type FetchImpl = typeof globalThis.fetch;
-
-async function api(
-  fetchImpl: FetchImpl,
-  baseUrl: string,
-  method: string,
-  route: string,
-  body?: unknown,
-): Promise<ApiResponse> {
-  const res = await fetchImpl(`${baseUrl}${route}`, {
-    method,
-    headers: { "content-type": "application/json" },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-  let parsed: ApiResponse["body"] = null;
-  try {
-    parsed = (await res.json()) as ApiResponse["body"];
-  } catch {
-    // Status is sufficient for non-JSON responses.
-  }
-  return { ok: res.ok, status: res.status, body: parsed };
-}
-
-async function waitForSettings(
-  fetchImpl: FetchImpl,
-  baseUrl: string,
-  opts: { timeoutMs?: number; pollIntervalMs?: number; now?: () => number } = {},
-): Promise<BootstrapSettings> {
-  const timeoutMs = opts.timeoutMs ?? HEALTH_TIMEOUT_MS;
-  const now = opts.now ?? ((): number => Date.now());
-  const deadline = now() + timeoutMs;
-  let lastError = "no response";
-  while (now() < deadline) {
-    try {
-      const res = await api(fetchImpl, baseUrl, "GET", "/api/bootstrap");
-      if (res.ok) return res.body?.settings ?? {};
-      lastError = `HTTP ${res.status}`;
-    } catch (err) {
-      lastError = errorMessage(err);
-    }
-    await sleep(opts.pollIntervalMs ?? POLL_INTERVAL_MS);
-  }
-  throw new Error(`inner orchestrator did not come up within ${timeoutMs}ms (${lastError})`);
-}
-
 export interface SeedRolesDeps {
   fetchImpl?: FetchImpl;
   baseUrl?: string;
@@ -251,9 +193,10 @@ export async function seedRoles(
 
   let settings: BootstrapSettings;
   try {
-    settings = await waitForSettings(fetchImpl, baseUrl, opts);
+    const boot = await waitForOrch(fetchImpl, baseUrl, opts);
+    settings = (boot as { settings?: BootstrapSettings } | null)?.settings ?? {};
   } catch (err) {
-    log(`roles: ${errorMessage(err)}`);
+    log(`roles: ${getErrorMessage(err)}`);
     return { skipped: true, results: [] };
   }
 
@@ -292,7 +235,7 @@ export async function seedRoles(
       log(`roles: ${role.name} — added as ${describe(role.params)}`);
       results.push({ name: role.name, outcome: "seeded" });
     } catch (err) {
-      const detail = errorMessage(err);
+      const detail = getErrorMessage(err);
       log(`roles: ${role.name} — ${detail}`);
       results.push({ name: role.name, outcome: "failed", detail });
     }
@@ -315,6 +258,6 @@ function describe(params: RolePinnedParams): string {
 
 if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
   seedRoles().catch((err: unknown) => {
-    log(`roles: unexpected failure: ${errorMessage(err)}`);
+    log(`roles: unexpected failure: ${getErrorMessage(err)}`);
   });
 }

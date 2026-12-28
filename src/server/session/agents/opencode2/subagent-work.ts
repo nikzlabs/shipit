@@ -24,8 +24,6 @@ interface Child {
 export class Opencode2SubagentWork {
   private server: Opencode2Server | null = null;
   private children = new Map<string, Child>();
-  // Read to the end: a late progress event for one must not post its work again.
-  private done = new Set<string>();
   // Children read to the end, kept so a resume in the same turn continues from them.
   private retired = new Map<string, Child>();
   private loop: Promise<void> | null = null;
@@ -47,7 +45,6 @@ export class Opencode2SubagentWork {
     this.generation++;
     this.server = server;
     this.children = new Map();
-    this.done = new Set();
     this.retired = new Map();
     this.loop = null;
     this.stopped = false;
@@ -56,13 +53,15 @@ export class Opencode2SubagentWork {
 
   /** A call that resumes a child (same child session) is added to it, not tracked anew. */
   track(childSessionId: string, callId: string): void {
-    if (this.stopped || !this.server || this.done.has(`${childSessionId}\0${callId}`)) return;
+    if (this.stopped || !this.server) return;
     const tracked = this.children.get(childSessionId);
     if (tracked) {
       if (!tracked.calls.includes(callId)) Object.assign(tracked, { calls: [...tracked.calls, callId], finished: false });
       return;
     }
     const earlier = this.retired.get(childSessionId);
+    // Read to the end: a late progress event for one must not post its work again.
+    if (earlier?.calls.includes(callId)) return;
     this.retired.delete(childSessionId);
     this.children.set(childSessionId, earlier ? { ...earlier, calls: [...earlier.calls, callId], finished: false } : {
       calls: [callId], base: 0, shownText: new Set(), startedCalls: new Set(), finishedCalls: new Set(), finished: false,
@@ -102,7 +101,6 @@ export class Opencode2SubagentWork {
         if (wasFinished && child.calls === calls) {
           this.children.delete(sessionId);
           this.retired.set(sessionId, child);
-          for (const callId of calls) this.done.add(`${sessionId}\0${callId}`);
         }
       }
       if (this.children.size === 0 || !this.live(generation)) break;

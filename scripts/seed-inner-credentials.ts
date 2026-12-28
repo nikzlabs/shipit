@@ -5,7 +5,7 @@ import {
   type BillingMode,
 } from "../src/server/shared/catalogue/index.js";
 
-const DEFAULT_BASE_URL = "http://127.0.0.1:4000";
+export const DEFAULT_BASE_URL = "http://127.0.0.1:4000";
 
 const HEALTH_TIMEOUT_MS = 120_000;
 const POLL_INTERVAL_MS = 1_000;
@@ -86,12 +86,12 @@ export async function api(
   return { ok: res.ok, status: res.status, body: parsed };
 }
 
-/** Shared with the other HTTP seed steps: they all need the inner orchestrator up. */
+/** Shared with the other HTTP seed steps: they all need the inner orchestrator up. Returns the bootstrap body. */
 export async function waitForOrch(
   fetchImpl: FetchImpl,
   baseUrl: string,
   opts: { timeoutMs?: number; pollIntervalMs?: number; now?: () => number } = {},
-): Promise<void> {
+): Promise<ApiResponse["body"]> {
   const timeoutMs = opts.timeoutMs ?? HEALTH_TIMEOUT_MS;
   const now = opts.now ?? ((): number => Date.now());
   const deadline = now() + timeoutMs;
@@ -99,7 +99,7 @@ export async function waitForOrch(
   while (now() < deadline) {
     try {
       const res = await api(fetchImpl, baseUrl, "GET", "/api/bootstrap");
-      if (res.ok) return;
+      if (res.ok) return res.body;
       lastError = `HTTP ${res.status}`;
     } catch (err) {
       lastError = errorMessage(err);

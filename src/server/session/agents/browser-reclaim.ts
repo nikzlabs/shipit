@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import {
   collectDescendants,
   killDescendantTree,
+  readProcStat,
   type ProcessIdentity,
 } from "../../shared/kill-child.js";
 import { PLAYWRIGHT_MCP_BIN } from "./playwright-mcp.js";
@@ -37,31 +38,8 @@ function readCmdline(pid: number): string {
   }
 }
 
-function readPpid(pid: number): number | null {
-  try {
-    const raw = readFileSync(`/proc/${String(pid)}/stat`, "utf-8");
-    const close = raw.lastIndexOf(")");
-    if (close === -1) return null;
-    const ppid = Number.parseInt(raw.slice(close + 2).split(" ")[1] ?? "", 10);
-    return Number.isFinite(ppid) ? ppid : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Fields 14 and 15 of /proc/<pid>/stat: utime + stime, in clock ticks. */
 function readTicks(pid: number): number {
-  try {
-    const raw = readFileSync(`/proc/${String(pid)}/stat`, "utf-8");
-    const close = raw.lastIndexOf(")");
-    if (close === -1) return 0;
-    const fields = raw.slice(close + 2).split(" ");
-    const utime = Number.parseInt(fields[11] ?? "", 10);
-    const stime = Number.parseInt(fields[12] ?? "", 10);
-    return (Number.isFinite(utime) ? utime : 0) + (Number.isFinite(stime) ? stime : 0);
-  } catch {
-    return 0;
-  }
+  return readProcStat(pid)?.ticks ?? 0;
 }
 
 /** Re-walked per sample: the renderer and GPU processes come and go under the root. */
@@ -100,8 +78,8 @@ export function findManagedBrowsers(): ProcessIdentity[] {
   const found: ProcessIdentity[] = [];
   for (const candidate of collectDescendants(process.pid)) {
     if (!readCmdline(candidate.pid).includes(BROWSER_ROOT_FLAG)) continue;
-    const ppid = readPpid(candidate.pid);
-    if (ppid === null || !readCmdline(ppid).includes(PLAYWRIGHT_MCP_BIN)) continue;
+    const ppid = readProcStat(candidate.pid)?.ppid;
+    if (ppid === undefined || !readCmdline(ppid).includes(PLAYWRIGHT_MCP_BIN)) continue;
     found.push(candidate);
   }
   return found;

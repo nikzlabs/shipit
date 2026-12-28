@@ -3,7 +3,8 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { spawn } from "node:child_process";
+import { promisify } from "node:util";
+import { execFile, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { killChild } from "../shared/kill-child.js";
 import type { McpServerConfig } from "./agents/agent-process.js";
@@ -43,6 +44,8 @@ import { resolveShipitConfig } from "../shared/shipit-config.js";
 import { createDepSnapshotTar, safeDepDirRelpath } from "./dep-snapshot.js";
 import { INSTALL_MARKER_FILE } from "../shared/fs-constants.js";
 import { whenNodeRuntimeReady } from "./node-runtime.js";
+
+const execFileAsync = promisify(execFile);
 
 export interface InstallControllerDeps {
   workspaceDir: string;
@@ -465,28 +468,13 @@ export class InstallController {
     this.broadcastSSE({ type: "install_log", data: { text: `${warning}\n`, stream: "stderr" } });
   }
 
-  private readSourceCommit(): Promise<string | null> {
-    return new Promise((resolve) => {
-      let out = "";
-      let settled = false;
-      const done = (v: string | null) => {
-        if (!settled) {
-          settled = true;
-          resolve(v);
-        }
-      };
-      try {
-        const proc = spawn("git", ["rev-parse", "HEAD"], {
-          cwd: this.workspaceDir,
-          stdio: ["ignore", "pipe", "ignore"],
-        });
-        proc.stdout?.on("data", (chunk: Buffer) => { out += chunk.toString(); });
-        proc.on("error", () => done(null));
-        proc.on("close", (code) => done(code === 0 && out.trim() ? out.trim() : null));
-      } catch {
-        done(null);
-      }
-    });
+  private async readSourceCommit(): Promise<string | null> {
+    try {
+      const { stdout } = await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: this.workspaceDir });
+      return stdout.trim() || null;
+    } catch {
+      return null;
+    }
   }
 
   // Override the image's production NODE_ENV so test tools install; command prefixes still win.

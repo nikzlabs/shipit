@@ -321,7 +321,7 @@ export const EMBED_RESOLVER_MARKER = "data-shipit-services";
 export const EMBED_RESOLVER_SOURCE =
   `(function(){var __name=function(value){return value};(${installShipItEmbedResolver.toString()})()})();`;
 
-function escapeAttribute(value: string): string {
+export function escapeAttribute(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
 }
 

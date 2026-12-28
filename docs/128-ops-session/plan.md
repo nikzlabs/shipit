@@ -269,7 +269,7 @@ independently.)
    service definition that exposes `CONTAINERS=1`, `EVENTS=1`,
    `IMAGES=1`, `INFO=1`, `NETWORKS=1`, `VOLUMES=1`, `SERVICES=0`,
    `POST=0`, etc. (the allow-list matrix is in the proxy's README).
-   Lives in `docker/ops-session/docker-compose.proxy.yml`.
+   Lives in `src/server/orchestrator/templates-ops.ts`.
 
 2. **Ops session template** — a workspace template that produces the
    `ops/` workspace contents above, applied via the existing

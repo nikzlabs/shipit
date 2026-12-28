@@ -55,25 +55,21 @@ fi
 
 # Build all runtime images; FORCE_REBUILD bypasses the cache.
 SHIPIT_BUILD_ID="$(git rev-parse HEAD 2>/dev/null || true)"
+NO_CACHE_ARGS=()
 BUILD_ARGS=("--pull")
 if [ -n "$SHIPIT_BUILD_ID" ]; then
   BUILD_ARGS+=("--build-arg" "SHIPIT_BUILD_ID=$SHIPIT_BUILD_ID")
 fi
 case "${FORCE_REBUILD:-0}" in
   1|true|TRUE|True|yes|YES|Yes|on|ON|On)
-    BUILD_ARGS+=("--no-cache")
+    NO_CACHE_ARGS+=("--no-cache")
     ;;
 esac
+BUILD_ARGS+=("${NO_CACHE_ARGS[@]}")
 shipit_docker_build_with_retry docker compose -f "$COMPOSE_FILE" build "${BUILD_ARGS[@]}" session-worker shipit egress-sidecar compose-helper
 
 # Build the Docker-capable image after its local base, without --pull.
-DOCKER_IMG_BUILD_ARGS=()
-case "${FORCE_REBUILD:-0}" in
-  1|true|TRUE|True|yes|YES|Yes|on|ON|On)
-    DOCKER_IMG_BUILD_ARGS+=("--no-cache")
-    ;;
-esac
-shipit_docker_build_with_retry docker compose -f "$COMPOSE_FILE" build "${DOCKER_IMG_BUILD_ARGS[@]}" session-worker-docker
+shipit_docker_build_with_retry docker compose -f "$COMPOSE_FILE" build "${NO_CACHE_ARGS[@]}" session-worker-docker
 
 # Recreate even an unchanged orchestrator: it pins the other images only at start.
 docker compose -f "$COMPOSE_FILE" up -d --no-build --force-recreate shipit

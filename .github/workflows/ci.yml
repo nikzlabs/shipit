@@ -55,35 +55,18 @@ jobs:
           else
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
+          flag() {
+            if printf '%s\n' "$changed" | grep -qE "$2"; then echo "$1=true"; else echo "$1=false"; fi >> "$GITHUB_OUTPUT"
+          }
           # Include UID sources because the image contract reads them below.
-          if printf '%s\n' "$changed" | grep -qE '^(docker/Dockerfile\.egress-sidecar|src/server/orchestrator/egress-dns\.ts|src/server/orchestrator/egress-proxy-install\.ts|src/server/orchestrator/compose-(cli|generator|netns-holder|service-egress)\.ts|scripts/verify-compose-start-network\.ts|src/server/orchestrator/(preview-(relay[a-z.-]*|proxy)|api-container-guard|session-network-release)\.ts|src/server/shared/preview-webrtc/bootstrap\.ts|\.github/workflows/ci\.yml)$|^docker/egress-sidecar/'; then
-            echo "egress=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "egress=false" >> "$GITHUB_OUTPUT"
-          fi
-          if printf '%s\n' "$changed" | grep -qE '^(docker/Dockerfile\.(compose-helper|egress-sidecar|session-worker\.docker)|docker/egress-sidecar/[a-z-]+\.sh|package-lock\.json|src/server/orchestrator/(session-images[a-z.]*|compose-(images|helper|generator)|dockerfile-images|image-refs|docker-proxy[a-z-]*|service-manager)\.ts|\.github/workflows/ci\.yml)$'; then
-            echo "session-images=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "session-images=false" >> "$GITHUB_OUTPUT"
-          fi
+          flag egress '^(docker/Dockerfile\.egress-sidecar|src/server/orchestrator/egress-dns\.ts|src/server/orchestrator/egress-proxy-install\.ts|src/server/orchestrator/compose-(cli|generator|netns-holder|service-egress)\.ts|scripts/verify-compose-start-network\.ts|src/server/orchestrator/(preview-(relay[a-z.-]*|proxy)|api-container-guard|session-network-release)\.ts|src/server/shared/preview-webrtc/bootstrap\.ts|\.github/(workflows/ci|actions/setup-node-modules/action)\.yml)$|^docker/egress-sidecar/'
+          flag session-images '^(docker/Dockerfile\.(compose-helper|egress-sidecar|session-worker\.docker)|docker/egress-sidecar/[a-z-]+\.sh|package-lock\.json|src/server/orchestrator/(session-images[a-z.]*|compose-(images|helper|generator)|dockerfile-images|image-refs|docker-proxy[a-z-]*|service-manager)\.ts|\.github/(workflows/ci|actions/setup-node-modules/action)\.yml)$'
           # The pinned CLIs, and what the probe reads: its command lines come from the refresher.
-          if printf '%s\n' "$changed" | grep -qE '^(docker/agent-cli/(package\.json|package-lock\.json|install-agent-clis\.sh)|scripts/probe-claude-refresh\.mjs|src/server/orchestrator/agents/claude/oauth-refresher\.ts|\.github/workflows/ci\.yml)$'; then
-            echo "claude-probe=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "claude-probe=false" >> "$GITHUB_OUTPUT"
-          fi
+          flag claude-probe '^(docker/agent-cli/(package\.json|package-lock\.json|install-agent-clis\.sh)|scripts/probe-claude-refresh\.mjs|src/server/orchestrator/agents/claude/oauth-refresher\.ts|\.github/(workflows/ci|actions/setup-node-modules/action)\.yml)$'
           # The same for Codex: its probe runs the refresher's own tick against the binary.
-          if printf '%s\n' "$changed" | grep -qE '^(docker/agent-cli/(package\.json|package-lock\.json|install-agent-clis\.sh)|scripts/probe-codex-refresh\.mjs|src/server/orchestrator/agents/codex/oauth-refresher\.ts|\.github/workflows/ci\.yml)$'; then
-            echo "codex-probe=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "codex-probe=false" >> "$GITHUB_OUTPUT"
-          fi
+          flag codex-probe '^(docker/agent-cli/(package\.json|package-lock\.json|install-agent-clis\.sh)|scripts/probe-codex-refresh\.mjs|src/server/orchestrator/agents/codex/oauth-refresher\.ts|\.github/(workflows/ci|actions/setup-node-modules/action)\.yml)$'
           # OpenCode 2: whether `run` exits while a timed-out shell command runs on (the hold on @opencode/cli).
-          if printf '%s\n' "$changed" | grep -qE '^(docker/agent-cli/(package\.json|package-lock\.json|install-agent-clis\.sh)|scripts/probe-opencode2-background-wait\.mjs|src/server/session/agents/opencode2/(adapter|server)\.ts|\.github/workflows/ci\.yml)$'; then
-            echo "opencode2-probe=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "opencode2-probe=false" >> "$GITHUB_OUTPUT"
-          fi
+          flag opencode2-probe '^(docker/agent-cli/(package\.json|package-lock\.json|install-agent-clis\.sh)|scripts/probe-opencode2-background-wait\.mjs|src/server/session/agents/opencode2/(adapter|server)\.ts|\.github/(workflows/ci|actions/setup-node-modules/action)\.yml)$'
 
   check:
     name: Lint, Type Check & Build
@@ -92,17 +75,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-      - uses: actions/cache@v5
-        id: node-modules-cache
-        with:
-          path: node_modules
-          key: node-modules-ubuntu24-node24-${{ hashFiles('package-lock.json') }}
-      - if: steps.node-modules-cache.outputs.cache-hit != 'true'
-        run: npm ci
+      - uses: ./.github/actions/setup-node-modules
       - name: Validate agent CLI lockfile
         working-directory: docker/agent-cli
         run: |
@@ -133,17 +106,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-      - uses: actions/cache@v5
-        id: node-modules-cache
-        with:
-          path: node_modules
-          key: node-modules-ubuntu24-node24-${{ hashFiles('package-lock.json') }}
-      - if: steps.node-modules-cache.outputs.cache-hit != 'true'
-        run: npm ci
+      - uses: ./.github/actions/setup-node-modules
       - run: npm test
 
   # docs/153: the Claude CLI behaviors that the OAuth refresher depends on, checked against the
@@ -159,17 +122,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-      - uses: actions/cache@v5
-        id: node-modules-cache
-        with:
-          path: node_modules
-          key: node-modules-ubuntu24-node24-${{ hashFiles('package-lock.json') }}
-      - if: steps.node-modules-cache.outputs.cache-hit != 'true'
-        run: npm ci
+      - uses: ./.github/actions/setup-node-modules
       # The images' own install: without its install script the claude binary does not run.
       - name: Install the pinned Claude CLI as the images do
         env:
@@ -198,17 +151,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-      - uses: actions/cache@v5
-        id: node-modules-cache
-        with:
-          path: node_modules
-          key: node-modules-ubuntu24-node24-${{ hashFiles('package-lock.json') }}
-      - if: steps.node-modules-cache.outputs.cache-hit != 'true'
-        run: npm ci
+      - uses: ./.github/actions/setup-node-modules
       - name: Install the pinned Codex CLI as the images do
         env:
           AGENT_CLI_DIR: ${{ github.workspace }}/docker/agent-cli
@@ -237,17 +180,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-      - uses: actions/cache@v5
-        id: node-modules-cache
-        with:
-          path: node_modules
-          key: node-modules-ubuntu24-node24-${{ hashFiles('package-lock.json') }}
-      - if: steps.node-modules-cache.outputs.cache-hit != 'true'
-        run: npm ci
+      - uses: ./.github/actions/setup-node-modules
       - name: Install the pinned OpenCode 2 CLI as the images do
         env:
           AGENT_CLI_DIR: ${{ github.workspace }}/docker/agent-cli
@@ -320,17 +253,7 @@ jobs:
           go test -count=1 ./...
           go test -count=1 -tags docker -run Docker -v ./...
           CGO_ENABLED=0 go build -o "$RUNNER_TEMP/peer" ./testdata/peer
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-      - uses: actions/cache@v5
-        id: node-modules-cache
-        with:
-          path: node_modules
-          key: node-modules-ubuntu24-node24-${{ hashFiles('package-lock.json') }}
-      - if: steps.node-modules-cache.outputs.cache-hit != 'true'
-        run: npm ci
+      - uses: ./.github/actions/setup-node-modules
       - name: Test the preview relay's life cycle on real Docker networks
         env:
           PREVIEW_RELAY_IMAGE: shipit-egress-sidecar:ci
@@ -447,17 +370,7 @@ jobs:
           set -euo pipefail
           url="https://download.docker.com/linux/static/stable/x86_64/$(grep -oE 'docker-[0-9.]+\.tgz' docker/Dockerfile.session-worker.docker)"
           curl -fsSL "$url" | tar xz --strip-components=1 -C "$RUNNER_TEMP" docker/docker
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-      - uses: actions/cache@v5
-        id: node-modules-cache
-        with:
-          path: node_modules
-          key: node-modules-ubuntu24-node24-${{ hashFiles('package-lock.json') }}
-      - if: steps.node-modules-cache.outputs.cache-hit != 'true'
-        run: npm ci
+      - uses: ./.github/actions/setup-node-modules
       - name: Keep sessions' images apart
         env:
           SESSION_IMAGES_HELPER_IMAGE: shipit-compose-helper:ci

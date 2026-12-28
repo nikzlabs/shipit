@@ -19,9 +19,9 @@ export interface ProcessIdentity {
 
 const TREE_KILL_GRACE_MS = 5_000;
 
-function readProcStat(
+export function readProcStat(
   pid: number,
-): { pid: number; ppid: number; startTime: number; zombie: boolean } | null {
+): { pid: number; ppid: number; startTime: number; zombie: boolean; ticks: number } | null {
   try {
     const raw = readFileSync(`/proc/${String(pid)}/stat`, "utf-8");
     // comm can contain parentheses; fields after its last ')' start at field 3.
@@ -31,7 +31,9 @@ function readProcStat(
     const ppid = Number.parseInt(fields[1] ?? "", 10);
     const startTime = Number.parseInt(fields[19] ?? "", 10);
     if (!Number.isFinite(ppid) || !Number.isFinite(startTime)) return null;
-    return { pid, ppid, startTime, zombie: fields[0] === "Z" };
+    // Fields 14 and 15, utime + stime, in clock ticks.
+    const ticks = (Number.parseInt(fields[11] ?? "", 10) || 0) + (Number.parseInt(fields[12] ?? "", 10) || 0);
+    return { pid, ppid, startTime, zombie: fields[0] === "Z", ticks };
   } catch {
     return null;
   }

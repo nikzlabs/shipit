@@ -4,7 +4,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
-import type { AgentId } from "./agents/agent-process.js";
+import type { AgentId, AgentProcess } from "./agents/agent-process.js";
 import type { PermissionDecision } from "../shared/types.js";
 import { HELD_CALL_TIMEOUT_MS, PermissionBroker } from "./permission-broker.js";
 import { TerminalProcess } from "./terminal.js";
@@ -655,24 +655,19 @@ export class SessionWorker {
   getApp(): FastifyInstance { return this.app; }
 }
 
-// Adapter construction is the allowed agent-discriminator switch.
+const newClaude = (): AgentProcess => new ClaudeAdapter(new ClaudeProcess());
+
+const WORKER_AGENTS = new Map<string, () => AgentProcess>(Object.entries({
+  claude: newClaude,
+  codex: () => new CodexAdapter(),
+  opencode: () => new OpencodeAdapter(),
+  opencode2: () => new Opencode2Adapter(),
+  grok: () => new GrokAdapter(),
+  antigravity: () => new AntigravityAdapter(),
+} satisfies Record<AgentId, () => AgentProcess>));
+
 export const createWorkerAgent: WorkerAgentFactory = (agentId: AgentId) =>
-  // eslint-disable-next-line no-restricted-syntax -- docs/155 hair 11: see comment above
-  agentId === "codex"
-    ? new CodexAdapter()
-    : // eslint-disable-next-line no-restricted-syntax -- docs/155 hair 11: same construction switch
-      agentId === "opencode"
-      ? new OpencodeAdapter()
-      : // eslint-disable-next-line no-restricted-syntax -- docs/155 hair 11: same construction switch
-        agentId === "opencode2"
-        ? new Opencode2Adapter()
-        : // eslint-disable-next-line no-restricted-syntax -- docs/155 hair 11: same construction switch
-          agentId === "grok"
-          ? new GrokAdapter()
-          : // eslint-disable-next-line no-restricted-syntax -- docs/155 hair 11: same construction switch
-            agentId === "antigravity"
-            ? new AntigravityAdapter()
-            : new ClaudeAdapter(new ClaudeProcess());
+  (WORKER_AGENTS.get(agentId) ?? newClaude)();
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1])) {
   const workspaceDir = process.env.WORKSPACE_DIR || CONTAINER_WORKSPACE_DIR;

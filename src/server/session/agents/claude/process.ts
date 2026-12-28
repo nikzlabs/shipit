@@ -656,26 +656,22 @@ export class StreamingClaudeProcess extends EventEmitter {
   }
 
   interrupt(): void {
-    const requestId = `ctrl-${++this.requestIdCounter}-${Date.now()}`;
-    const msg = {
-      type: "control_request",
-      request_id: requestId,
-      request: { subtype: "interrupt" },
-    };
-    this.writeToStdin(`${JSON.stringify(msg)}\n`);
+    this.sendControlRequest(this.nextRequestId("ctrl"), { subtype: "interrupt" });
 
     // Interrupt ends the turn, not the process. A force-kill timer would kill later turns.
   }
 
+  private nextRequestId(prefix: string): string {
+    return `${prefix}-${++this.requestIdCounter}-${Date.now()}`;
+  }
+
+  private sendControlRequest(requestId: string, request: { subtype: string; [key: string]: unknown }): void {
+    this.writeToStdin(`${JSON.stringify({ type: "control_request", request_id: requestId, request })}\n`);
+  }
+
   setPermissionMode(cliMode: string): void {
-    const requestId = `set-mode-${++this.requestIdCounter}-${Date.now()}`;
-    const msg = {
-      type: "control_request",
-      request_id: requestId,
-      request: { subtype: "set_permission_mode", mode: cliMode },
-    };
     console.log(`[streaming-claude] setPermissionMode → ${cliMode}`);
-    this.writeToStdin(`${JSON.stringify(msg)}\n`);
+    this.sendControlRequest(this.nextRequestId("set-mode"), { subtype: "set_permission_mode", mode: cliMode });
   }
 
   /**
@@ -686,7 +682,7 @@ export class StreamingClaudeProcess extends EventEmitter {
    */
   setMcpServers(servers: Record<string, unknown>, timeoutMs = SET_MCP_SERVERS_TIMEOUT_MS): Promise<boolean> {
     if (!this.alive) return Promise.resolve(false);
-    const requestId = `set-mcp-${++this.requestIdCounter}-${Date.now()}`;
+    const requestId = this.nextRequestId("set-mcp");
     return new Promise((resolve) => {
       const settle = (confirmed: boolean): void => {
         clearTimeout(timer);
@@ -706,11 +702,7 @@ export class StreamingClaudeProcess extends EventEmitter {
       this.on("event", onEvent);
       this.on("done", onDone);
       console.log(`[streaming-claude] setMcpServers → ${Object.keys(servers).join(", ") || "(none)"}`);
-      this.writeToStdin(`${JSON.stringify({
-        type: "control_request",
-        request_id: requestId,
-        request: { subtype: "mcp_set_servers", servers },
-      })}\n`);
+      this.sendControlRequest(requestId, { subtype: "mcp_set_servers", servers });
     });
   }
 
