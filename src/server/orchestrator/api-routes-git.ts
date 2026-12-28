@@ -27,6 +27,7 @@ import {
   rebaseLeftoverText,
   summarizeGitError,
 } from "./services/index.js";
+import { withWorkspaceLock } from "./services/marketplace.js";
 import { deliverRebaseFollowup } from "./services/rebase-followup.js";
 import { indexLockStateOf } from "./services/stale-index-lock.js";
 import { runExplicitBranchReset } from "./branch-reset-flow.js";
@@ -364,13 +365,15 @@ export async function registerGitRoutes(
         }
 
         const git = createGitManager(dir);
-        // The driver's abort can win the race; an already-aborted rebase is success.
-        try {
-          await rebaseAbort(git);
-        } catch (abortErr) {
-          const stillInProgress = await git.isRebaseInProgress().catch(() => true);
-          if (stillInProgress) throw abortErr;
-        }
+        // The driver aborts too, under the same lock; an already-aborted rebase is success.
+        await withWorkspaceLock(dir, async () => {
+          try {
+            await rebaseAbort(git);
+          } catch (abortErr) {
+            const stillInProgress = await git.isRebaseInProgress().catch(() => true);
+            if (stillInProgress) throw abortErr;
+          }
+        });
         await restoreLfsAfterTreeRewrite(dir, "Rebase abort", (message) =>
           console.warn(`[rebase-abort] ${message}`),
         );

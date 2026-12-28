@@ -726,7 +726,7 @@ export async function runRebaseFlow(
         deps.onFollowupWindowOpened?.(followupAttempt.id);
       }
       if (iter > MAX_REBASE_ITERATIONS) {
-        try { await git.rebaseAbort(); } catch { /* may already be aborted */ }
+        try { await withWorkspaceLock(runner.sessionDir, () => git.rebaseAbort()); } catch { /* may already be aborted */ }
         throw new ServiceError(
           500,
           `Too many conflict iterations (>${MAX_REBASE_ITERATIONS}) — rebase aborted`,
@@ -757,7 +757,7 @@ export async function runRebaseFlow(
         // Abort before rethrowing; verify failures before reporting the branch unchanged.
         let stillInProgress = false;
         try {
-          await git.rebaseAbort();
+          await withWorkspaceLock(runner.sessionDir, () => git.rebaseAbort());
         } catch {
           try {
             stillInProgress = await git.isRebaseInProgress();
@@ -783,7 +783,7 @@ export async function runRebaseFlow(
           return git.rebaseContinue();
         });
       } catch (err) {
-        try { await git.rebaseAbort(); } catch { /* may already be aborted */ }
+        try { await withWorkspaceLock(runner.sessionDir, () => git.rebaseAbort()); } catch { /* may already be aborted */ }
         throw err;
       }
     }
@@ -1262,7 +1262,7 @@ export async function runAutoResolveAttempt(
 
   try {
     if (await git.isRebaseInProgress()) {
-      try { await git.rebaseAbort(); } catch { /* may already be aborted */ }
+      try { await withWorkspaceLock(runner.sessionDir, () => git.rebaseAbort()); } catch { /* may already be aborted */ }
       await handWorkspaceBackToWorker(runner.sessionDir);
       return { outcome: "deferred", lastError: "stale_rebase", didWork: false };
     }
@@ -1362,7 +1362,7 @@ export async function runAutoResolveAttempt(
           ? { outcome: "error", lastError, didWork: true }
           : { outcome: "deferred", lastError, didWork: false };
       }
-      try { await git.rebaseAbort(); } catch { /* may already be aborted */ }
+      try { await withWorkspaceLock(runner.sessionDir, () => git.rebaseAbort()); } catch { /* may already be aborted */ }
       return { outcome: "error", lastError: autoResolveFailureText(runner, "rebase flow", err), didWork: true };
     }
   })();
