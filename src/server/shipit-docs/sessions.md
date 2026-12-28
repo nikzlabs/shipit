@@ -496,6 +496,14 @@ Also rename `getUser` to `findUser` in src/db.ts.
 EOF
 ```
 
+### Linking to a session in chat
+
+When you mention a session you started, or your parent, write its title as a link
+that opens it: `[Port API to TypeScript](shipit-session:<session id>)`. The id is
+the one that `shipit session create`, `list` and `whoami` print; for a
+`--detached` session, only `create` prints it. Rules:
+[chat-links.md](chat-links.md).
+
 ### You do not archive a child
 
 **`shipit session archive` is refused, and archiving a child is never yours to

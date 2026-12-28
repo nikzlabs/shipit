@@ -1,10 +1,11 @@
-import { describe, it, expect, beforeEach } from "vitest";
-import { openShipitLink } from "./open-shipit-link.js";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { openShipitLink, openShipitLinkHref } from "./open-shipit-link.js";
 import { parseShipitLink, type ShipitLink } from "./shipit-link.js";
 import { usePreviewStore } from "../stores/preview-store.js";
 import { usePresentStore } from "../stores/present-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useUiStore } from "../stores/ui-store.js";
+import type { SessionListRow } from "../../server/shared/types.js";
 import type { ManagedServiceState } from "../stores/preview-store.js";
 
 function link(href: string): ShipitLink {
@@ -229,5 +230,124 @@ describe("openShipitLink — malformed", () => {
     openShipitLink(link("shipit-preview://web/x?shipit-render=card"));
     expect(useUiStore.getState().toast?.variant).toBe("error");
     expect(toast()).toContain("shipit-render");
+  });
+});
+
+describe("openShipitLink — session (req 17)", () => {
+  const row = (over: Partial<SessionListRow>): SessionListRow =>
+    ({ id: "child", title: "Port the API", createdAt: "", lastUsedAt: "", remoteUrl: "", ...over }) as SessionListRow;
+  const target = () => useUiStore.getState().sessionLinkTarget;
+  const serveAll = (sessions: SessionListRow[]) => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ sessions }))));
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  };
+
+  beforeEach(() => {
+    useSessionStore.setState({ sessions: [], allSessions: [] });
+    useUiStore.setState({ sessionLinkTarget: null });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("opens a session in the sidebar's list without a request", () => {
+    const fetchMock = serveAll([]);
+    useSessionStore.setState({ sessions: [row({})] });
+    openShipitLink(link("shipit-session:child"), "sess-1");
+    expect(target()).toBe("child");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("opens a finished session that the sidebar no longer lists", async () => {
+    serveAll([row({})]);
+    openShipitLink(link("shipit-session:child"));
+    await vi.waitFor(() => expect(target()).toBe("child"));
+    expect(toast()).toBeUndefined();
+  });
+
+  it("says that an archived session is archived, by title", async () => {
+    serveAll([row({ archived: true, userArchived: true })]);
+    openShipitLink(link("shipit-session:child"));
+    await vi.waitFor(() => expect(toast()).toContain('"Port the API" is archived'));
+    expect(target()).toBeNull();
+  });
+
+  it("says that an unknown session does not exist", async () => {
+    serveAll([]);
+    openShipitLink(link("shipit-session:child"));
+    await vi.waitFor(() => expect(toast()).toContain("no session with that id"));
+    expect(target()).toBeNull();
+  });
+
+  it("does not call the session missing when the lookup fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("", { status: 500 }))));
+    openShipitLink(link("shipit-session:child"));
+    await vi.waitFor(() => expect(toast()).toContain("could not load the session list"));
+  });
+
+  it("drops the click when the user switched sessions during the lookup", async () => {
+    let answer: (res: Response) => void = () => {};
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; })));
+    openShipitLink(link("shipit-session:child"));
+    useSessionStore.setState({ sessionId: "sess-2" });
+    answer(new Response(JSON.stringify({ sessions: [row({})] })));
+    await vi.waitFor(() => expect(useSessionStore.getState().allSessions).toHaveLength(1));
+    await Promise.resolve();
+    expect(target()).toBeNull();
+  });
+
+  it("opens the last of two links clicked during a lookup", async () => {
+    const answers: ((res: Response) => void)[] = [];
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { answers.push(resolve); })));
+    const all = () => new Response(JSON.stringify({ sessions: [row({ id: "a" }), row({ id: "b" })] }));
+    openShipitLink(link("shipit-session:a"));
+    openShipitLink(link("shipit-session:b"));
+    answers[0](all());
+    await vi.waitFor(() => expect(useSessionStore.getState().allSessions).toHaveLength(2));
+    await Promise.resolve();
+    expect(target()).toBeNull();
+    answers[1](all());
+    await vi.waitFor(() => expect(target()).toBe("b"));
+  });
+
+  it("drops a running lookup when a later click fails, or the user leaves and comes back", async () => {
+    const after = [
+      () => openShipitLink(link("shipit-session:child/extra")),
+      () => {
+        useSessionStore.setState({ sessionId: "sess-2" });
+        useSessionStore.setState({ sessionId: "sess-1" });
+      },
+    ];
+    for (const act of after) {
+      useSessionStore.setState({ allSessions: [] });
+      let answer: (res: Response) => void = () => {};
+      vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; })));
+      openShipitLink(link("shipit-session:child"));
+      act();
+      answer(new Response(JSON.stringify({ sessions: [row({})] })));
+      await vi.waitFor(() => expect(useSessionStore.getState().allSessions).toHaveLength(1));
+      await Promise.resolve();
+      expect(target()).toBeNull();
+    }
+  });
+
+  it("does not report a failed lookup after the user left the session", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    let answer: (res: Response) => void = () => {};
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; })));
+    openShipitLink(link("shipit-session:child"));
+    useSessionStore.setState({ sessionId: "sess-2" });
+    answer(new Response("", { status: 500 }));
+    await vi.waitFor(() => expect(logged).toHaveBeenCalled());
+    expect(toast()).toBeUndefined();
+  });
+
+  it("ignores a session link that a frame reports", () => {
+    useSessionStore.setState({ sessions: [row({})] });
+    openShipitLinkHref("shipit-session:child");
+    expect(target()).toBeNull();
   });
 });

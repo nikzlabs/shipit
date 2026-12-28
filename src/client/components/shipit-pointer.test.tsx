@@ -108,6 +108,25 @@ describe("agent-authored pointers — where the schemes are live", () => {
   });
 });
 
+describe("agent-authored pointers — a session (docs/258-agent-authored-links req 17)", () => {
+  beforeEach(() => {
+    useSessionStore.setState({ sessions: [{ id: "child", title: "Child" }] as never });
+    useUiStore.setState({ sessionLinkTarget: null });
+  });
+
+  it("opens the session on click", async () => {
+    render(<MarkdownContent text="See [the child](shipit-session:child)." shipitLinks />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "the child" }));
+    expect(useUiStore.getState().sessionLinkTarget).toBe("child");
+  });
+
+  it("is inert text without the opt-in", () => {
+    const { container } = render(<MarkdownContent text="[the child](shipit-session:child)" />);
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(container.innerHTML).not.toContain("shipit-session");
+  });
+});
+
 describe("agent-authored pointers — transcript session scoping", () => {
   it("ignores a click on a transcript belonging to another session", () => {
 

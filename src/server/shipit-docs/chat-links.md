@@ -1,9 +1,9 @@
-# Chat links — pointing the user at a place in their app or artifact
+# Chat links — pointing the user at a place in their app, an artifact or a session
 
 You can write a link in chat that, when clicked, opens the Preview or the
-Present tab **at a specific place**. It is an ordinary markdown link with a
-ShipIt URL scheme — no tool call, and it can sit anywhere prose can. The same
-two schemes work inside an artifact you presented, and `shipit-preview://` also
+Present tab **at a specific place**, or opens **another session**. It is an
+ordinary markdown link with a ShipIt URL scheme — no tool call, and it can sit
+anywhere prose can. The Preview and Present schemes also work inside an artifact you presented, and `shipit-preview://` also
 works as a link in a page one of the project's services serves; see "Pointers
 inside a presented artifact" and "Pointers inside a service page".
 
@@ -18,7 +18,7 @@ Reach for these when the user would otherwise have to go find the thing by
 hand — a specific item, a specific route, a section of a long artifact — and
 always for a step the user checks by hand: link to the exact state it checks.
 
-## The two schemes
+## The three schemes
 
 ### `shipit-preview://<service>/<path>` — a place in a running app
 
@@ -155,9 +155,31 @@ nothing more. If you need a page that reacts, build it as a Compose service and
 point at it with `shipit-preview://`. SVG and image artifacts are focused but
 have no place inside them to address.
 
+### `shipit-session:<session id>` — another session
+
+Opens that session, as a click on it in the sidebar does. Use it when you mention
+a session **you started** or **the session that started you**, so that the user
+does not have to find it.
+
+```markdown
+The API work is in [Port API to TypeScript](shipit-session:3f0c9a52-7d1e-4b8a-9c55-0e6d2f1b7a43).
+I reported the blocker to [the coordinator](shipit-session:b81d6e07-2c4f-4f7a-8a11-95d3c0e7f264).
+```
+
+- **The id is the full session id.** `shipit session create` and `shipit session
+  list` print the ids of your children; `shipit session whoami` prints your
+  parent's. A `--detached` session is not in your list, so keep the id that
+  `create` printed. Never guess or shorten one.
+- **Use the session's title as the link text**, so the user recognises it.
+- Nothing goes after the id except `?shipit-render=…`.
+- **An archived session does not open**: the click says that it is archived and
+  that the user can restore it from All sessions.
+- It works in your chat messages, in the session status card and in a presented
+  markdown file. In a presented HTML page and in a service page it does nothing.
+
 ## Pointers inside a presented artifact
 
-Both schemes also work **from inside an artifact you presented** — write an
+The Preview and Present schemes also work **from inside an artifact you presented** — write an
 ordinary `<a href="…">` in the HTML, or a markdown link in the `.md`, and a click
 opens the destination exactly as a pointer in chat does, starting a stopped
 service and toasting an unopenable one just the same.
@@ -231,13 +253,14 @@ fragment is left exactly as you wrote it, so a hash router's own query
 
 A pointer always stays clickable. If ShipIt can tell the destination is
 unreachable — no service by that name, no artifact presented from that path, a
-service that failed to start, a fragment matching no heading — clicking shows a
+service that failed to start, a fragment matching no heading, a session that is
+archived or does not exist — clicking shows a
 toast saying which thing was missing. Not every failure is detectable: a path
 that loads your app's own "not found" page looks exactly like one that worked.
 So point at destinations you know exist.
 
-Both schemes are live **only in your own chat messages and in artifacts you
-presented**, and `shipit-preview://` also in a page in the Preview (see
+The schemes are live **only in your own chat messages, in the session status card
+and in artifacts you presented** (`shipit-session:` only in a markdown one), and `shipit-preview://` also in a page in the Preview (see
 "Pointers inside a service page"). They are inert in PR descriptions, issue
 bodies, comments, review text and repository files opened in the file viewer —
 all content ShipIt renders but did not author.

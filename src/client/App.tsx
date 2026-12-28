@@ -31,6 +31,7 @@ import { useAutoFix } from "./hooks/useAutoFix.js";
 import { useContextWindowModelInfo } from "./hooks/useContextWindowModelInfo.js";
 import { useAppBootstrap } from "./hooks/useAppBootstrap.js";
 import { usePreviewLinkIntent } from "./hooks/usePreviewLinkIntent.js";
+import { useSessionLinkTarget } from "./hooks/useSessionLinkTarget.js";
 import { useComposerNetworkMode } from "./hooks/useSessionNetworkMode.js";
 import { useSessionActivation } from "./hooks/useSessionActivation.js";
 import { useAppKeyboardShortcuts } from "./hooks/useAppKeyboardShortcuts.js";
@@ -489,6 +490,7 @@ export default function App() {
   }, [staleRunnerNonce, reconnect]);
 
   usePreviewLinkIntent(sessionId, send);
+  useSessionLinkTarget(navigate);
 
   const {
     handleNewSessionForRepo,

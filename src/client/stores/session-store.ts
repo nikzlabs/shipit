@@ -249,7 +249,7 @@ interface SessionState {
    */
   allSessionsDialogRepoUrl: string | undefined;
   setAllSessionsDialogOpen: (open: boolean, repoUrl?: string) => void;
-  fetchAllSessions: () => Promise<void>;
+  fetchAllSessions: () => Promise<SessionListRow[]>;
   unarchiveSession: (sessionId: string) => Promise<void>;
 
   archiveSession: (sessionId: string) => Promise<void>;
@@ -747,6 +747,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     if (!res.ok) throw new Error(`Failed to load all sessions (${res.status})`);
     const data = await res.json() as { sessions: SessionListRow[] };
     set({ allSessions: data.sessions });
+    return data.sessions;
   },
 
   unarchiveSession: async (sessionId) => {

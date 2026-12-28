@@ -65,6 +65,9 @@ one requirement — with no way to make that pointer clickable.
     Preview, works when clicked as it does in a presented artifact: it opens
     the named service's Preview at that path, and starts the service first if
     it is stopped. Reqs 10, 12 and 13 apply to it unchanged.
+17. The agent of a session can write a link in chat **to a session it started,
+    or to its parent session**. Clicking it opens that session. Reqs 1, 7 and 10
+    apply to it unchanged.
 
 ## The page-facing contract
 
@@ -87,6 +90,11 @@ respond to every click is a page that should be a preview service.
 _None._
 
 ## Resolved questions
+
+- **2026-12-28 — Can a chat link open another session?** The requester: *"a
+  session agent should be able to provide a link to a session it started or to
+  the parent, in the chat"*. Recorded as req 17. It narrows the non-requirement
+  about ShipIt-owned destinations, which now has sessions as its exception.
 
 - **2026-12-13 — Must a pointer inside a service page in the Preview work?**
   Reported by the requester in nikzlabs/shipit#3416: a planning app running as a Compose
@@ -220,7 +228,7 @@ _None._
 
 ## Non-requirements
 
-- Linking to ShipIt-owned destinations. Repo files and tracker issues already
+- Linking to ShipIt-owned destinations, except sessions (req 17). Repo files and tracker issues already
   work (`remarkLinkifyPaths`, `remarkLinkifyIssues`); PRs have their own
   affordances and are not part of this feature either way.
 - Auto-detecting link targets in bare prose. Nothing was asked for beyond an

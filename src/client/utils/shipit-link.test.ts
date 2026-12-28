@@ -268,3 +268,26 @@ describe("slugifyHeading", () => {
     expect(slugifyHeading("...")).toBe("");
   });
 });
+
+describe("parseShipitLink — session (req 17)", () => {
+  const ID = "3f0c9a52-7d1e-4b8a-9c55-0e6d2f1b7a43";
+
+  it("reads the session id, with or without slashes", () => {
+    for (const href of [`shipit-session:${ID}`, `shipit-session://${ID}`, `SHIPIT-SESSION:${ID}`]) {
+      expect(ok(parseShipitLink(href))).toEqual({ kind: "session", sessionId: ID, render: "link" });
+    }
+  });
+
+  it("honours the render form", () => {
+    expect(ok(parseShipitLink(`shipit-session:${ID}?shipit-render=button`)))
+      .toEqual({ kind: "session", sessionId: ID, render: "button" });
+  });
+
+  it("rejects a missing or malformed id, and anything after the id", () => {
+    expect(rejected(parseShipitLink("shipit-session:"))).toMatch(/names no session/);
+    expect(rejected(parseShipitLink("shipit-session:../settings"))).toMatch(/id is not valid/);
+    expect(rejected(parseShipitLink(`shipit-session:${ID}/x`))).toMatch(/id is not valid/);
+    expect(rejected(parseShipitLink(`shipit-session:${ID}?a=1`))).toMatch(/only the session id/);
+    expect(rejected(parseShipitLink(`shipit-session:${ID}#x`))).toMatch(/only the session id/);
+  });
+});

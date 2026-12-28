@@ -75,6 +75,15 @@
 - [x] The anchor is resolved through `composedPath()` (open shadow roots) and
       the href is trimmed the way the HTML URL parser trims it
 
+## Links to another session (req 17)
+
+- [x] `shipit-session:<id>` parsed, rendered in all three forms, inert without
+      the opt-in
+- [x] A finished session that the sidebar leaves out opens; an archived, unknown
+      or unloadable one explains itself in a toast
+- [x] A click that a frame reports cannot open a session
+- [x] Agent prompts, `chat-links.md`, `sessions.md` and the wiki
+
 ## Docs
 
 - [x] `src/server/shipit-docs/chat-links.md` — including that a Preview page
