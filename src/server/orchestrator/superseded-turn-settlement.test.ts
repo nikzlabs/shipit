@@ -76,28 +76,20 @@ describe("a superseded turn settles (planning#318)", () => {
     runner.dispose({ force: true });
   });
 
-  it("commits a one-shot turn that a newer turn displaces between its result and its exit, once", async () => {
+  it("does not begin a commit for a one-shot turn that a newer turn displaces with an empty queue", async () => {
     const { runner, agents, deps } = makeRunnerWithDeps();
     deps.steerInputs = () => ({ liveSteering: false, steeringCapable: true });
-    const order: string[] = [];
-    deps.commitTurn = async ({ deferPushArm }) => {
-      order.push("commit");
-      deferPushArm?.(() => { order.push("push"); });
-      return "hash";
-    };
-    deps.postTurnPrFlow = async () => { order.push("pr"); };
 
     runner.dispatch(testDispatch({ text: "work" }));
     await waitForTurn(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "turn started");
     agents[0]!.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
     await flushTurn();
-    expect(order).toEqual([]);
 
     runner.setAgent(makeFakeAgent() as never);
-    await waitForTurn(() => order.includes("push"), "push armed");
-    agents[0]!.emit("done", 0);
     await flushTurn();
-    expect(order).toEqual(["commit", "pr", "push"]);
+    // It would take the newer turn's edits.
+    expect(deps.autoCommit).not.toHaveBeenCalled();
+    expect(runner.postTurnWorkInFlight).toBe(false);
 
     runner.dispose({ force: true });
   });

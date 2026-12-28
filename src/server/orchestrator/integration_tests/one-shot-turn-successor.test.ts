@@ -12,10 +12,12 @@ import type { AuthManager } from "../agents/claude/auth-manager.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { ContainerSessionRunner } from "../container-session-runner.js";
 import type { CredentialStore } from "../credential-store.js";
+import { nextSendOrder } from "../queue-identity.js";
 import { buildApp } from "../index.js";
 import { SessionRunner, type SessionRunnerInterface, type SystemTurnDeps } from "../session-runner.js";
 import { SessionManager } from "../sessions.js";
 import type { TurnOutcome } from "../turn-settlement.js";
+import { recordSteeredMessage } from "../ws-handlers/agent-message-builder.js";
 import { UsageManager } from "../usage.js";
 import { FakeWorkerAgent, waitFor } from "./container-test-helpers.js";
 import { testDispatch } from "./dispatch-test-helpers.js";
@@ -33,6 +35,7 @@ const RUNNERS: RunnerKind[] = ["container", "local"];
 /** Outlives the interrupt; exits on a kill, a moment later. */
 class OneShotAgent extends FakeWorkerAgent {
   onRun?: () => void;
+  ignoresKill = false;
   override run(params: Parameters<FakeWorkerAgent["run"]>[0]): void {
     this.onRun?.();
     super.run(params);
@@ -40,6 +43,7 @@ class OneShotAgent extends FakeWorkerAgent {
   override kill(): void {
     if (this.killed) return;
     super.kill();
+    if (this.ignoresKill) return;
     setTimeout(() => { this.emit("done", 143); }, 20);
   }
   say(text: string): void {
@@ -67,6 +71,9 @@ describe.each(RUNNERS)("an answer sent before the asking one-shot turn's result 
   let workerUrl: string;
   let agents: OneShotAgent[];
   let onRunByTurn: (() => void)[];
+  let commitGate: Promise<void>;
+  let committing: boolean;
+  let headGate: Promise<void>;
   let dbManager: DatabaseManager;
   let sessionManager: SessionManager;
   let credentialStore: CredentialStore;
@@ -77,6 +84,20 @@ describe.each(RUNNERS)("an answer sent before the asking one-shot turn's result 
   beforeEach(async () => {
     agents = [];
     onRunByTurn = [];
+    commitGate = Promise.resolve();
+    committing = false;
+    headGate = Promise.resolve();
+    class GatedGit extends GitManager {
+      override async getHeadHash(): ReturnType<GitManager["getHeadHash"]> {
+        await headGate;
+        return super.getHeadHash();
+      }
+      override async autoCommit(...args: Parameters<GitManager["autoCommit"]>): ReturnType<GitManager["autoCommit"]> {
+        committing = true;
+        await commitGate;
+        return super.autoCommit(...args);
+      }
+    }
     const agentFactory = (agentId: AgentId): OneShotAgent => {
       const agent = new OneShotAgent({ agentId });
       const onRun = onRunByTurn[agents.length];
@@ -91,7 +112,7 @@ describe.each(RUNNERS)("an answer sent before the asking one-shot turn's result 
     credentialStore = createTestCredentialStore(tmpDir);
     app = await buildApp({
       credentialStore,
-      createGitManager: (dir: string) => new GitManager(dir),
+      createGitManager: (dir: string) => new GatedGit(dir),
       sessionManager,
       authManager: new StubAuthManager() as unknown as AuthManager,
       agentFactory,
@@ -137,8 +158,10 @@ describe.each(RUNNERS)("an answer sent before the asking one-shot turn's result 
     await waitFor(() => agents[0]!.interrupted, 3000, "the question interrupts the process");
   }
 
-  async function askWithWork(): Promise<void> {
-    client.send({ type: "send_message", text: "Start the work", sessionId });
+  async function askWithWork(
+    start = () => { client.send({ type: "send_message", text: "Start the work", sessionId }); },
+  ): Promise<void> {
+    start();
     await waitFor(() => agents[0]?.runCalled ?? false, 5000, "the asking turn runs");
     fs.writeFileSync(path.join(sessionDir, "asking.txt"), "the asking turn's work");
     agents[0]!.say("Prepared the palette");
@@ -220,6 +243,151 @@ describe.each(RUNNERS)("an answer sent before the asking one-shot turn's result 
     expect(messages[1]!.toolUse).toHaveLength(1);
   });
 
+  it("runs the answer before a steer that the asking process never read", async () => {
+    credentialStore.setLiveSteering(true);
+    await askWithWork();
+    recordSteeredMessage(runner(), "also this", { assembledPrompt: "also this" });
+    credentialStore.setLiveSteering(false);
+    answer();
+    await waitFor(() => agents[1]?.runCalled ?? false, 5000, "the answer starts a turn");
+    expect(agents[1]!.lastParams?.prompt).toContain("Blue");
+    expect(runner().messageQueue.map((m) => m.text)).toEqual(["also this"]);
+    runner().clearQueue();
+  });
+
+  it("leaves the ended turn's process alone when a queued turn already sets up", async () => {
+    await askWithWork();
+    client.send({ type: "send_message", text: "Queued work", sessionId });
+    await waitFor(() => runner().queueLength === 1, 5000, "the message waits");
+    let openSetup = (): void => {};
+    let settingUp = false;
+    runner().on("message", (m) => {
+      if (m.type !== "queue_updated" || !m.dequeued || settingUp) return;
+      settingUp = true;
+      headGate = new Promise((resolve) => { openSetup = resolve; });
+    });
+    agents[0]!.result();
+    await waitFor(() => settingUp && runner().running, 5000, "the queued turn sets up");
+    answer();
+    await waitFor(() => runner().queueLength === 1, 5000, "the answer waits");
+    expect(agents[0]!.killed).toBe(false);
+    openSetup();
+    await waitFor(() => agents[1]?.runCalled ?? false, 5000, "the queued turn runs");
+    expect(agents[1]!.lastParams?.prompt).toContain("Queued work");
+    agents[1]!.result();
+    agents[1]!.emit("done", 0);
+    await waitFor(() => agents[2]?.runCalled ?? false, 5000, "the answer runs");
+    expect(agents[2]!.lastParams?.prompt).toContain("Blue");
+  });
+
+  it("keeps an unread steer when the queue is full", async () => {
+    credentialStore.setLiveSteering(true);
+    await askWithWork();
+    recordSteeredMessage(runner(), "also this", { assembledPrompt: "also this", sendOrder: nextSendOrder() });
+    runner().enqueue({ text: "sent later", execution: "dispatched" });
+    runner().messageQueue.unshift({ text: "sent first", execution: "dispatched", sendOrder: 0 });
+    for (let i = runner().queueLength; i < 50; i++) runner().enqueue({ text: `waiting ${i}`, execution: "dispatched" });
+    credentialStore.setLiveSteering(false);
+    answer();
+    await waitFor(() => agents[1]?.runCalled ?? false, 5000, "the answer starts a turn");
+    expect(agents[1]!.lastParams?.prompt).toContain("Blue");
+    expect(runner().queueLength).toBe(51);
+    expect(runner().messageQueue.slice(0, 3).map((m) => m.text)).toEqual(["sent first", "also this", "sent later"]);
+    runner().clearQueue();
+  });
+
+  it("settles the asking turn when its result committed but no queued turn took its place", async () => {
+    const outcomes: TurnOutcome[] = [];
+    await askWithWork(() => {
+      app.runnerRegistry.getOrCreate(sessionId, sessionDir, "claude")
+        .dispatch(testDispatch({ text: "Start the work", onTurnComplete: (o) => { outcomes.push(o); } }));
+    });
+    // The question holds an automatic turn: the drain commits for it and then starts nothing.
+    runner().dispatch(testDispatch({ text: "Automatic work", automatic: true }), { whenBusy: "queue" });
+    runner().enqueue({ text: "More automatic work", execution: "dispatched", automatic: true });
+    agents[0]!.result();
+    await waitFor(() => subjects().length === 1 && !runner().turnCommitPending && runner().queueLength === 0, 5000, "the commit settles");
+    // Before the exit, which the next kill makes the runner drop.
+    await waitFor(() => !runner().postTurnWorkInFlight && outcomes.length > 0, 5000, "the asking turn ends");
+    expect(outcomes.map((o) => o.status)).toEqual(["completed"]);
+    answer();
+    await waitFor(() => agents[1]?.runCalled ?? false, 5000, "the answer starts a turn");
+    expect(subjects()).toEqual(["Prepared the palette"]);
+  });
+
+  it("leaves the order of what already waits as the browser shows it", async () => {
+    await askWithWork();
+    runner().enqueue({ text: "a follow-up", execution: "dispatched" });
+    runner().messageQueue.push({ text: "restored automatic work", execution: "dispatched", automatic: true });
+    let openGate = (): void => {};
+    commitGate = new Promise((resolve) => { openGate = resolve; });
+    answer();
+    await waitFor(() => committing, 5000, "the asking turn's commit is open");
+    expect(runner().getQueueSnapshot().map((m) => m.text)).toEqual(["Blue", "a follow-up", "restored automatic work"]);
+    runner().clearQueue();
+    openGate();
+  });
+
+  it("does not wait for the exit of a process that never ends", async () => {
+    await askWithWork();
+    agents[0]!.ignoresKill = true;
+    answer();
+    await waitFor(() => agents[1]?.runCalled ?? false, 5000, "the answer starts a turn");
+    expect(subjects()).toEqual(["Prepared the palette"]);
+  });
+
+  it("settles a dispatched asking turn as interrupted, so its sender does not deliver it again", async () => {
+    const outcomes: TurnOutcome[] = [];
+    await askWithWork(() => {
+      app.runnerRegistry.getOrCreate(sessionId, sessionDir, "claude")
+        .dispatch(testDispatch({ text: "Start the work", onTurnComplete: (o) => { outcomes.push(o); } }));
+    });
+    answer();
+    await waitFor(() => (agents[1]?.runCalled ?? false) && outcomes.length > 0, 5000, "the asking turn settles");
+    expect(outcomes.map((o) => o.status)).toEqual(["interrupted"]);
+  });
+
+  it("runs the answer ahead of a queue that is full", async () => {
+    await askWithWork();
+    for (let i = runner().queueLength; i < 50; i++) runner().enqueue({ text: `waiting ${i}`, execution: "dispatched" });
+    answer();
+    await waitFor(() => agents[1]?.runCalled ?? false, 5000, "the answer starts a turn");
+    expect(agents[1]!.lastParams?.prompt).toContain("Blue");
+    expect(subjects()).toEqual(["Prepared the palette"]);
+    expect(runner().queueLength).toBe(50);
+    runner().clearQueue();
+  });
+
+  it("does not report the asking turn as dropped when the runner goes away during its commit", async () => {
+    let openGate = (): void => {};
+    commitGate = new Promise((resolve) => { openGate = resolve; });
+    const outcomes: TurnOutcome[] = [];
+    await askWithWork(() => {
+      app.runnerRegistry.getOrCreate(sessionId, sessionDir, "claude")
+        .dispatch(testDispatch({ text: "Start the work", onTurnComplete: (o) => { outcomes.push(o); } }));
+    });
+    answer();
+    await waitFor(() => committing, 5000, "the asking turn's commit is open");
+    runner().dispose({ force: true });
+    openGate();
+    await waitFor(() => outcomes.length > 0, 5000, "the asking turn settles");
+    expect(outcomes.map((o) => o.status)).toEqual(["interrupted"]);
+  });
+
+  it("starts no turn after a Stop during the asking turn's commit, which still finishes", async () => {
+    let openGate = (): void => {};
+    commitGate = new Promise((resolve) => { openGate = resolve; });
+    await askWithWork();
+    answer();
+    await waitFor(() => committing, 5000, "the asking turn's commit is open");
+    client.send({ type: "interrupt_agent" });
+    await waitFor(() => runner().queueLength === 0, 5000, "the Stop returns the answer");
+    openGate();
+    await waitFor(() => !runner().agentBusy && subjects().length === 1, 5000, "the commit finishes");
+    await quiet();
+    expect(agents).toHaveLength(1);
+  });
+
   it("stops the answer's turn on a Stop", async () => {
     await askWithWork();
     answer();
@@ -246,15 +414,19 @@ describe.each(CASES)("a queued turn that starts at a one-shot $agentId turn's re
   let db: DatabaseManager;
   let order: string[];
   let prFlow: Promise<void>;
+  let commitGate: Promise<void>;
 
   beforeEach(async () => {
     agents = [];
-    order = [];
+    // Of this test alone: a turn that the last one cut off can still write to its own.
+    const steps: string[] = [];
+    order = steps;
     prFlow = Promise.resolve();
+    commitGate = Promise.resolve();
     const agentFactory = (id: AgentId): OneShotAgent => {
       const agent = new OneShotAgent({ agentId: id });
       const n = agents.push(agent);
-      agent.onRun = () => { order.push(`run ${n}`); };
+      agent.onRun = () => { steps.push(`run ${n}`); };
       return agent;
     };
     ({ worker, workerUrl } = await startWorker(agentFactory));
@@ -272,16 +444,17 @@ describe.each(CASES)("a queued turn that starts at a one-shot $agentId turn's re
       commitTurn: async ({ deferPushArm, summary }) => {
         commits += 1;
         const n = commits;
-        order.push(`commit ${n}: ${summary}`);
-        deferPushArm?.(() => { order.push(`push ${n}`); });
+        steps.push(`commit ${n}: ${summary}`);
+        await commitGate;
+        deferPushArm?.(() => { steps.push(`push ${n}`); });
         return `hash-${n}`;
       },
       postTurnPrFlow: async (_sid, _dir, hash) => {
-        order.push(`pr ${hash}`);
+        steps.push(`pr ${hash}`);
         await prFlow;
-        order.push(`pr done ${hash}`);
+        steps.push(`pr done ${hash}`);
       },
-      postTurnReleaseFlow: async (_sid, _dir, text) => { order.push(`release: ${text}`); },
+      postTurnReleaseFlow: async (_sid, _dir, text) => { steps.push(`release: ${text}`); },
       buildRunParams: async (_s, _a, prompt) => ({ prompt, cwd: "/workspace" }),
       listenerDeps: {
         sessionManager,
@@ -293,14 +466,35 @@ describe.each(CASES)("a queued turn that starts at a one-shot $agentId turn's re
       },
     };
     runner.setSystemTurnDeps!(deps);
-    runner.on("idle", () => { order.push("idle"); });
+    runner.on("idle", () => { steps.push("idle"); });
   });
 
   afterEach(async () => {
-    vi.restoreAllMocks();
     runner.dispose({ force: true });
     await worker.stop();
     db.close();
+  });
+
+  it("does the same when the process loses its slot during the first turn's commit", async () => {
+    let openCommit = (): void => {};
+    commitGate = new Promise((resolve) => { openCommit = resolve; });
+    const outcomes: TurnOutcome[] = [];
+    runner.dispatch(testDispatch({ text: "first", onTurnComplete: (o) => { outcomes.push(o); } }));
+    await waitFor(() => agents[0]?.runCalled ?? false, 3000, "the first turn runs");
+    runner.dispatch(testDispatch({ text: "second" }), { whenBusy: "queue" });
+    agents[0]!.say("First work");
+    agents[0]!.result();
+    await waitFor(() => order.includes("commit 1: First work"), 3000, "the commit is open");
+    // As an account sign-out does.
+    runner.getAgent()!.kill();
+    runner.setAgent(null);
+    openCommit();
+    await waitFor(() => order.includes("push 1"), 3000, "the first turn's push");
+    await waitFor(() => !runner.postTurnWorkInFlight && outcomes.length > 0, 3000, "the first turn ends");
+    expect(order.filter((step) => !step.startsWith("run"))).toEqual(
+      ["commit 1: First work", "pr hash-1", "pr done hash-1", "release: First work", "push 1"],
+    );
+    expect(outcomes.map((o) => o.status)).toEqual(["completed"]);
   });
 
   it("runs the first turn's pull request and release steps, then arms its push", async () => {
@@ -316,12 +510,10 @@ describe.each(CASES)("a queued turn that starts at a one-shot $agentId turn's re
     await waitFor(() => runner.getAgent() !== firstProcess, 3000, "the queued turn takes the slot");
     agents[0]!.emit("done", 0);
     await waitFor(() => agents[1]?.runCalled ?? false, 3000, "the queued turn runs");
-    await waitFor(() => order.includes("pr hash-1"), 1000, "the first turn's pull request step").catch(() => {});
+    await waitFor(() => order.includes("pr hash-1"), 3000, "the first turn's pull request step");
     await quiet();
-
-    expect(order).toContain("pr hash-1");
     expect(order).not.toContain("push 1");
-    expect(runner.agentBusy).toBe(true);
+    expect(runner.postTurnWorkInFlight).toBe(true);
     releasePrFlow();
     await waitFor(() => order.includes("push 1"), 3000, "the first turn's push");
 

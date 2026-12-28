@@ -600,13 +600,14 @@ its only reader was the rewind handler (planning#636).
   steering the asking process does not stay for the answer, and it can outlive the question's
   interrupt, so it is killed. The handler used to clear the slot as well, and a container
   runner drops the exit of a process that left its slot, so the asking turn never committed.
-  `endAskingTurn` (`send-message.ts`) now queues the answer and gives the turn its exit
-  itself: the terminal sequence commits, and its drain starts the answer. Nothing waits for
-  the real exit.
-- **A one-shot turn displaced after its result ends itself.** Its commit, pull request and
-  release steps wait for the exit, which is dropped once a successor has the slot — also the
-  successor that the turn's own drain started. The `superseded` handler runs those steps after
-  that drain, under the turn's lease, and arms the push last, as the streaming path does.
+  The answer now goes to the head of the queue, and `endAskingTurn` (`send-message.ts`)
+  gives the turn its exit: the terminal sequence commits, and its drain starts the answer.
+  Nothing waits for the real exit.
+- **A one-shot turn whose drain committed does not wait for its exit.** The pull request and
+  release steps used to, and a container runner drops the exit once the process leaves its slot:
+  to the turn that the drain started, or to a kill. `handleResult` now runs them after the drain,
+  under the turn's lease, and arms the push last, as the streaming path does. With an empty queue
+  nothing is committed at the result, and the turn still ends at its exit.
 - **A steer that lost its turn.** The steer branch reads attachments before it writes to the
   agent. A turn that ended during those reads left the write going to an idle resident
   process, which starts a turn of its own on the uncommitted tree. The branch now decides
@@ -636,8 +637,8 @@ What this does not cover:
   half: the handover then waits for that flow with no hold open. A quota refusal carried in a
   result likewise takes the hold only after its stand-down, a microtask later.
 - **Work that no commit covers.** The gate waits for a commit that is pending, not for one
-  that will never run. A process that another turn displaced before its result commits
-  nothing (its `superseded` handler releases the hold without a commit), and a
+  that will never run. A one-shot process that another turn displaced with an empty queue
+  committed nothing (its `superseded` handler releases the hold without a commit), and a
   displacing turn that then fails in setup, before the executor takes a hold, commits
   nothing either; the next queued turn starts on that work. The stopped-background-jobs
   report keeps its wake off a displacement for this reason

@@ -527,8 +527,10 @@ export async function executeAgentTurn(
       ? turnDropped("the agent process did not start on this prompt")
       : turnInterrupted("the agent process ended another turn before this prompt's result");
 
+  // The drain can start the next turn before this one settles, and that turn clears the flag.
+  let interruptedAtExit = false;
   const endedWithoutResult = (): TurnOutcome =>
-    (runner?.wasInterrupted ?? false)
+    interruptedAtExit || (runner?.wasInterrupted ?? false)
       ? turnInterrupted("the turn was interrupted before it produced a result")
       : receivedResult
         ? endedWithoutOwnResult()
@@ -1552,28 +1554,13 @@ export async function executeAgentTurn(
     });
   };
 
-  let resultDrain: Promise<void> = Promise.resolve();
-  /**
-   * A one-shot turn's commit and pull request steps wait for the exit, which the runner drops
-   * once a successor has the slot. After the drain that started it, as on the streaming path.
-   */
-  const endDisplacedOneShotTurn = async (): Promise<void> => {
-    try {
-      await resultDrain;
-      await postTurnStep("commit", runCommitAndPr);
-    } finally {
-      releasePostTurn();
-    }
-  };
-
-  // The successor owns teardown, except for a one-shot turn that already has its result.
+  // The successor owns teardown. Release this turn's hold and arm any already-made commit, unless
+  // `handleResult` still runs what a one-shot turn owes after its commit.
   agent.on("superseded", () => {
     if (automaticRecoveryInProgress || endedByAuthFailure || quotaRetryInProgress) return;
     wasSuperseded = true;
     finishTurn();
-    if (!useStreaming && sawOwnResult) {
-      void endDisplacedOneShotTurn();
-    } else {
+    if (useStreaming || commitPromise === null) {
       releasePostTurn();
       armPendingPush();
     }
@@ -2174,11 +2161,20 @@ export async function executeAgentTurn(
       })();
       await streamingPostTurn;
     } else {
-      // One-shot teardown spans result and done; done releases this hold.
+      // One-shot teardown spans result and done; done releases this hold, unless the drain commits.
       holdPostTurn();
       await postTurnStep("token-sync", trySyncToken);
-      resultDrain = postTurnStep("drain", tryDrain);
-      await resultDrain;
+      await postTurnStep("drain", tryDrain);
+      // A drain that found a queue has committed. The rest cannot wait for the exit: the runner
+      // drops it once the process leaves its slot, to the queued turn or to a kill.
+      if (commitPromise === null) return;
+      try {
+        await postTurnStep("commit", runCommitAndPr);
+        // A failed sign-in decides itself how the turn ends.
+        if (!automaticRecoveryInProgress && !endedByAuthFailure) finishTurn();
+      } finally {
+        releasePostTurn();
+      }
     }
   };
 
@@ -2199,6 +2195,7 @@ export async function executeAgentTurn(
     // and the predecessor's snapshot would be discarded by the re-arm anyway.
     await settleHandovers();
     if (automaticRecoveryInProgress || quotaRetryInProgress) return;
+    if (turnIsCurrent() && runner?.wasInterrupted) interruptedAtExit = true;
     settleTurnFacts();
     holdPostTurn();
     let errorPathOwnsHold = false;
@@ -2336,7 +2333,7 @@ export async function executeAgentTurn(
       await postTurnStep("commit", runCommitAndPr);
       await postTurnStep("idle", signalIdleIfIdle);
       // The result event may have spent tryDrain before the phantom turn accumulated a queue.
-      if (unlatched && (runner?.queueLength ?? 0) > 0) {
+      if (unlatched && !runner.running && runner.queueLength > 0) {
         await postTurnStep("drain-after-unlatch", () => input.drainNext());
       }
       finishTurn();
