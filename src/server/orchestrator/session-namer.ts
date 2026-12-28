@@ -17,7 +17,8 @@ import {
 import { disjointCodexTokens } from "../shared/codex-token-usage.js";
 import { ensureCodexHomeInitialized } from "./agents/codex/home-init.js";
 import { CODEX_ONE_SHOT_ARGS } from "./agents/codex/one-shot-args.js";
-import { opencode2ModelArg, opencodeModelArg, opencodeProviderConfig, isOpenCodeAccountRouting, opencodeAccountConfig, prepareOpenCodeAccountEnv } from "../shared/opencode-spawn-shaping.js";
+import { disableOpenCodeSnapshots, opencode2ModelArg, opencodeModelArg, opencodeProviderConfig, isOpenCodeAccountRouting, opencodeAccountConfig, prepareOpenCodeAccountEnv } from "../shared/opencode-spawn-shaping.js";
+import { isOpenCodeHarness } from "../shared/opencode-harness.js";
 import { openCode2CredentialImport, readOpenCodeAccount } from "../shared/opencode-account.js";
 import { parseOpencodeLine, OpencodeTurnAccumulator } from "../shared/opencode-stream.js";
 import {
@@ -640,6 +641,7 @@ function callCli(
     }
 
     if (isOpenCodeAccountRouting(serviceRouting)) prepareOpenCodeAccountEnv(env);
+    if (isOpenCodeHarness(harnessId)) disableOpenCodeSnapshots(env);
     try {
       let treeTimer: NodeJS.Timeout | undefined;
       const child = execFile(

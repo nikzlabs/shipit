@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { SessionWorker } from "../../session/session-worker.js";
@@ -329,8 +330,6 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
     proxy.interrupt();
     await waitFor(() => lastAgent?.interrupted, 3000, "agent.interrupted");
 
-    expect(lastAgent.interrupted).toBe(true);
-
     runner.dispose();
   });
 
@@ -358,8 +357,6 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
 
     proxy.kill();
     await waitFor(() => lastAgent?.killed, 3000, "agent.killed");
-
-    expect(lastAgent.killed).toBe(true);
 
     runner.dispose();
   });
@@ -429,7 +426,6 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
       3000,
       "retry agent started",
     );
-    expect(lastAgent.lastParams?.prompt).toBe("retry-me");
 
     runner.dispose();
   });
@@ -448,7 +444,6 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
       3000,
       "restarted agent",
     );
-    expect(lastAgent.lastParams?.prompt).toBe("wont-fit");
 
     runner.dispose();
   });
@@ -541,7 +536,6 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
     await waitFor(() => proxy2Events.includes("agent_result"), 3000, "resolution events delivered");
     expect(proxy2Events).toContain("agent_init");
     expect(proxy2Events).toContain("agent_assistant");
-    expect(proxy2Events).toContain("agent_result");
 
     agent2.emit("done", 0);
     await waitFor(() => proxy2Done, 3000, "proxy2 own done");
@@ -1028,10 +1022,13 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
 
     it("returns false immediately without HTTP call when running is already false", async () => {
       const runner = makeRunner("test-already-idle", workerUrl);
+      const request = vi.spyOn(http, "request");
 
       expect(runner.running).toBe(false);
       const actuallyRunning = await runner.verifyRunningState();
       expect(actuallyRunning).toBe(false);
+      expect(request).not.toHaveBeenCalled();
+      request.mockRestore();
 
       runner.dispose();
     });
@@ -1040,6 +1037,8 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
       const runner = makeRunner("test-unreachable", "http://127.0.0.1:1");
 
       runner.running = true;
+      // Past its setup, so the check reaches the worker.
+      noteTurnReady(runner);
 
       const actuallyRunning = await runner.verifyRunningState();
 

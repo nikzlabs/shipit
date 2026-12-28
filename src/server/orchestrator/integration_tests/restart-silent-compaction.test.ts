@@ -88,7 +88,6 @@ describe("Integration: a silent compaction across an orchestrator restart (docs/
 
     // A resident process: the class rides the message that starts the turn.
     lastAgent.emit("done", 0);
-    await new Promise((r) => setTimeout(r, 50));
     expect((await post("/agent/start", {
       agentId: "claude", runToken: "t2",
       params: { prompt: "work", cwd: "/workspace", useStreaming: true },

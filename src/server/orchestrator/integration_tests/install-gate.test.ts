@@ -149,7 +149,6 @@ describe("Integration: install gate — resolution without SSE install_done (doc
 
   afterEach(async () => {
     if (stub) { await stub.app.close(); stub = null; }
-    await new Promise((r) => setTimeout(r, 20));
   });
 
   it("resolves the gate from a { skipped: true } HTTP response and starts the agent", async () => {

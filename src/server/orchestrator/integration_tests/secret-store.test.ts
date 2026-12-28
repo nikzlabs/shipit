@@ -60,8 +60,6 @@ describe("Integration: SecretStore", () => {
 
     const loaded = store.loadSecrets(repoUrl);
     expect(loaded).toEqual({ KEY_C: "c" });
-    expect(loaded).not.toHaveProperty("KEY_A");
-    expect(loaded).not.toHaveProperty("KEY_B");
   });
 
   it("saveSecrets with empty object clears all secrets", () => {

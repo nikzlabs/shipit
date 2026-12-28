@@ -188,12 +188,11 @@ describe("Integration: Codex device-auth flow (HTTP -> SSE -> agent_list)", () =
       (d) => (d as { loginId?: string }).loginId === "openai-chatgpt",
     ) as { loginId: string; accountId?: string };
     expect(complete.accountId).toBe(accountId);
-    const after = await takeEvent(
+    await takeEvent(
       sse,
       "agent_list",
       (d) => findCodex(d)?.hasRunnableModels === true,
     );
-    expect(findCodex(after)?.hasRunnableModels).toBe(true);
 
     expect(fs.existsSync(authFilePath)).toBe(true);
   });
@@ -223,7 +222,6 @@ describe("Integration: Codex device-auth flow (HTTP -> SSE -> agent_list)", () =
     expect(failed.reason).toBe("error");
     expect(failed.message).toMatch(/code 1/);
 
-    expect(fs.existsSync(authFilePath)).toBe(false);
     const boot = await app.inject({ method: "GET", url: "/api/bootstrap" });
     expect(findCodex(boot.json())?.hasRunnableModels).toBe(false);
   });

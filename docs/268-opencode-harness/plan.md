@@ -69,7 +69,11 @@ redirected endpoint. Nothing is recalled from docs.
     the adapter appends `/v1` when building OpenCode provider blocks.
 - **Config surface:** global `~/.config/opencode/opencode.json(c)` + project
   `opencode.json` merge; `OPENCODE_CONFIG` points at an extra file and
-  `OPENCODE_CONFIG_CONTENT` inlines one. Data root (auth.json, opencode.db
+  `OPENCODE_CONFIG_CONTENT` inlines one, which loads after the project's.
+  ShipIt turns `snapshot` off there for every spawn (`disableOpenCodeSnapshots`):
+  a project's config overrides the file, and the private git copy of the
+  workspace filled hosts' disks. A project plugin's `config` hook runs after
+  every config and can still turn it on. Data root (auth.json, opencode.db
   session store) is `~/.local/share/opencode` (XDG-derived);
   `OPENCODE_AUTH_CONTENT` can inline auth. Other load-bearing env, extracted
   from the binary and used by the adapter: `OPENCODE_DISABLE_AUTOUPDATE`,

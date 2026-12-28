@@ -199,7 +199,6 @@ describe("Integration: Usage & cost tracking", () => {
     });
     await client.receiveType("usage_update");
     lastClaude.emit("done", 0);
-    await new Promise((r) => setTimeout(r, 100));
 
     const statsRes = await app.inject({ method: "GET", url: `/api/sessions/${appSessionId}/usage` });
     expect(statsRes.statusCode).toBe(200);
@@ -286,7 +285,6 @@ describe("Integration: Usage & cost tracking", () => {
     });
 
     lastClaude.emit("done", 0);
-    await new Promise((r) => setTimeout(r, 100));
 
     const statsRes = await app.inject({ method: "GET", url: `/api/sessions/${appSessionId}/usage` });
     expect(statsRes.statusCode).toBe(200);

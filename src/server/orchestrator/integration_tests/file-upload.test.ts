@@ -80,7 +80,6 @@ describe("Integration: File upload", () => {
   afterEach(async () => {
     await app.close();
     dbManager.close();
-    await new Promise((r) => setTimeout(r, 50));
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch {
@@ -124,7 +123,9 @@ describe("Integration: File upload", () => {
 
     expect(res.statusCode).toBe(200);
     const body = res.json() as { files: UploadedFile[] };
-    expect(body.files).toHaveLength(2);
+    expect(body.files.map((f) => f.name)).toEqual(["a.txt", "b.txt"]);
+    const saved = (name: string) => fs.readFileSync(path.join(sessionDir, "uploads", name), "utf-8");
+    expect([saved("a.txt"), saved("b.txt")]).toEqual(["hello", "world"]);
   });
 
   it("rolls the whole batch back when one file is rejected (docs/293)", async () => {

@@ -54,6 +54,7 @@ describe("Worker File Watcher Endpoints", () => {
     const res = await worker.getApp().inject({ method: "POST", url: "/files/unwatch" });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ stopped: true });
+    expect(lastWatcher.stopCalled).toBe(true);
   });
 
   it("broadcasts file_changes via SSE", async () => {
@@ -180,7 +181,7 @@ describe("ContainerSessionRunner File Watcher Proxy", () => {
     runner.dispose();
   });
 
-  it("starts worker resources on first viewer attach and stops on last detach", async () => {
+  it("starts worker resources on first viewer attach and keeps them after the last detach", async () => {
     const runner = new ContainerSessionRunner({
       sessionId: "lifecycle-test",
       sessionDir: "/tmp/test",
@@ -189,9 +190,7 @@ describe("ContainerSessionRunner File Watcher Proxy", () => {
     });
 
     runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 300));
-
-    expect(lastWatcher.startCalled).toBe(true);
+    await waitFor(() => lastWatcher?.startCalled ?? false, 3000, "file watcher started");
 
     runner.attachViewer();
     expect(runner.viewerCount).toBe(2);
@@ -201,6 +200,9 @@ describe("ContainerSessionRunner File Watcher Proxy", () => {
 
     runner.detachViewer();
     expect(runner.viewerCount).toBe(0);
+    // Bounded wait: a stop would go out as a request to the worker.
+    await new Promise((r) => setTimeout(r, 200));
+    expect(lastWatcher.stopCalled).toBe(false);
 
     runner.dispose();
   });

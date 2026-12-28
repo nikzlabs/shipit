@@ -56,9 +56,6 @@ describe("createAnthropicMessagesCall against shipped catalogue rows", () => {
     expect(url).toBe(`${entry.target.baseUrl}/v1/messages`);
     const sent = JSON.parse(init.body);
     expect(sent.model).toBe(entry.target.apiModelId);
-    if (entry.target.apiModelId !== entry.selection.modelId) {
-      expect(sent.model).not.toBe(entry.selection.modelId);
-    }
     expect(sent.messages).toEqual([{ role: "user", content: "clean this" }]);
     expect(init.headers["x-api-key"]).toBe("test-key");
     expect(init.headers["anthropic-version"]).toBeTruthy();

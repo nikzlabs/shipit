@@ -230,11 +230,15 @@ describe("createAgentToolTracker (docs/088 MCP crash attribution)", () => {
   });
 
   it("records a first-observation start time consumed by stampToolDurations", () => {
-    const tracker = createAgentToolTracker("session-1", vi.fn());
-    tracker.recordToolUses([{ id: "t1", name: "Read" }]);
-    const start = tracker.toolUseStartTimes.get("t1");
-    expect(typeof start).toBe("number");
-    tracker.recordToolUses([{ id: "t1", name: "Read" }]);
-    expect(tracker.toolUseStartTimes.get("t1")).toBe(start);
+    vi.useFakeTimers({ now: 1000 });
+    try {
+      const tracker = createAgentToolTracker("session-1", vi.fn());
+      tracker.recordToolUses([{ id: "t1", name: "Read" }]);
+      vi.setSystemTime(5000);
+      tracker.recordToolUses([{ id: "t1", name: "Read" }]);
+      expect(tracker.toolUseStartTimes.get("t1")).toBe(1000);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

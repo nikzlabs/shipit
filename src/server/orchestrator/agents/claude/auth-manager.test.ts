@@ -71,9 +71,8 @@ describe("extractAuthUrl", () => {
   });
 
   it("prefers Anthropic console URL over generic patterns", () => {
-    const text = "Open https://console.anthropic.com/login?code=abc";
-    const result = extractAuthUrl(text);
-    expect(result).toBe("https://console.anthropic.com/login?code=abc");
+    const text = "Open https://example.com/login then https://console.anthropic.com/verify?code=abc";
+    expect(extractAuthUrl(text)).toBe("https://console.anthropic.com/verify?code=abc");
   });
 
   it("strips ANSI escape codes before matching", () => {
@@ -171,13 +170,6 @@ describe("extractUrlFromBuffer", () => {
   it("strips DEC private mode escape sequences", () => {
     const buffer = "\x1b[?25lhttps://claude.ai/oauth/authorize?code=true&client_id=abc123\x1b[?25h\n\nDone";
     expect(extractUrlFromBuffer(buffer)).toBe("https://claude.ai/oauth/authorize?code=true&client_id=abc123");
-  });
-
-  it("handles trigger text glued directly to URL end (no empty line)", () => {
-    const fullBuffer = "https://claude.ai/oauth/authorize?code=true&state=abc123Pastecodehereifprompted";
-    const triggerPos = fullBuffer.indexOf("Pastecodehereifprompted");
-    const truncated = fullBuffer.substring(0, triggerPos);
-    expect(extractUrlFromBuffer(truncated)).toBe("https://claude.ai/oauth/authorize?code=true&state=abc123");
   });
 });
 
@@ -482,6 +474,19 @@ describe("AuthManager / auth diagnostics", () => {
     expect(cli.join("")).toContain("https://claude.ai/oauth/authorize?[redacted]");
     expect(cli.join("")).not.toContain("super-secret-state");
     expect(new Set(progress.map((p) => p.attemptId)).size).toBe(1);
+    mgr.kill();
+  });
+
+  it("cuts the prompt off a URL it is glued to", () => {
+    const mgr = new AuthManager();
+    mgr.startOAuthFlow();
+    ptyHoisted.dataHandlers[0](
+      "https://claude.ai/oauth/authorize?code=true&state=abc123Pastecodehereifprompted>",
+    );
+
+    expect(mgr.getPendingPayload()).toMatchObject({
+      verificationUri: "https://claude.ai/oauth/authorize?code=true&state=abc123",
+    });
     mgr.kill();
   });
 

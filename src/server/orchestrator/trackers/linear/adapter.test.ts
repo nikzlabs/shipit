@@ -186,7 +186,7 @@ describe("LinearTracker", () => {
     await expect(on200.listIssues()).rejects.toThrow(/rate-limiting requests/);
   });
 
-  it("leaves an ordinary GraphQL error and an ordinary 400 alone", async () => {
+  it("leaves an ordinary 400 alone", async () => {
     const plain400 = new LinearTracker({
       token: "t",
       teamKey: "SHI",
@@ -775,13 +775,17 @@ describe("LinearTracker writes (docs/177)", () => {
 
   it("reparents via issueUpdate with a resolved parentId (planning#208)", async () => {
     const fetchImpl = routerFetch([
-      { match: "IssueId", data: { issue: { id: "uuid-1", team: { key: "SHI" } } } },
+      {
+        match: "IssueId",
+        data: ({ id }: { id: string }) => ({
+          issue: { id: id === "SHI-204" ? "uuid-parent" : "uuid-1", team: { key: "SHI" } },
+        }),
+      },
       { match: "issueUpdate", data: { issueUpdate: { success: true, issue: issueNode() } } },
     ]);
     const tracker = new LinearTracker({ token: "t", teamKey: "SHI", fetchImpl });
     await tracker.updateIssue("SHI-1", { parent: "SHI-204" });
-    const input = JSON.parse((fetchImpl.mock.calls.at(-1)![1]?.body as string)).variables.input;
-    expect(input).toEqual({ parentId: "uuid-1" });
+    expect(varsFor(fetchImpl, "issueUpdate")).toEqual({ id: "uuid-1", input: { parentId: "uuid-parent" } });
   });
 
   it("detaches a sub-issue with parentId: null on --parent none (planning#208)", async () => {
@@ -1089,7 +1093,7 @@ describe("LinearTracker writes (docs/177)", () => {
   });
 
   it("listStatuses throws when unconfigured", async () => {
-    await expect(new LinearTracker({ token: null, teamKey: null }).listStatuses()).rejects.toThrow();
+    await expect(new LinearTracker({ token: null, teamKey: null }).listStatuses()).rejects.toThrow(/not configured/);
   });
 });
 

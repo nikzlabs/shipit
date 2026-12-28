@@ -26,10 +26,7 @@ describe("stripForTts", () => {
 
   it("strips blockquote and list markers", () => {
     expect(stripForTts("> quoted line")).toBe("quoted line");
-    const list = stripForTts("- one\n- two\n- three");
-    expect(list).toContain("one");
-    expect(list).toContain("two");
-    expect(list).toContain("three");
+    expect(stripForTts("- one\n- two\n- three")).toBe("one two three");
   });
 
   it("drops horizontal rules", () => {

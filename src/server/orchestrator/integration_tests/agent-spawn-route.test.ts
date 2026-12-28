@@ -146,13 +146,9 @@ describe("Integration: POST /api/sessions/:id/agent/spawn — the spawn target (
         url: `/api/sessions/${client.sessionId}/agent/params`,
       });
       expect(res.statusCode).toBe(200);
-      const harnesses = (res.json() as { harnesses: { id: string; reasoningLevels: string[] }[] })
-        .harnesses;
-      expect(harnesses.length).toBeGreaterThan(0);
-      for (const harness of harnesses) {
-        expect(typeof harness.id).toBe("string");
-        expect(Array.isArray(harness.reasoningLevels)).toBe(true);
-      }
+      expect(res.json().harnesses).toContainEqual(
+        expect.objectContaining({ id: "claude", reasoningLevels: expect.arrayContaining(["high"]) }),
+      );
     });
   });
 

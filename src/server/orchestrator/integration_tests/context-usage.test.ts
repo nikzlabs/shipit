@@ -17,6 +17,7 @@ import {
   StubAuthManager,
   StubGitHubAuthManager,
   FakeClaudeProcess,
+  waitFor,
   waitForClaude,
   createTestCredentialStore,
   createTestDatabaseManager,
@@ -158,7 +159,10 @@ describe("Integration: Context window usage (105)", () => {
 
     // Exclude the finished process when waiting for the second turn.
     const turn1Claude = lastClaude;
-    await new Promise((r) => setTimeout(r, 50));
+    await waitFor(() => {
+      const runner = app.runnerRegistry.get(client.sessionId)!;
+      return !runner.running && !runner.agentBusy && runner.getAgent() === null;
+    }, "first turn finished");
     client.send({ type: "send_message", text: "second" });
     await waitForClaude(() => lastClaude, turn1Claude);
     lastClaude.emit("event", {
@@ -217,8 +221,6 @@ describe("Integration: Context window usage (105)", () => {
     });
     await client.receiveType("turn_usage_update");
     lastClaude.emit("done", 0);
-
-    await new Promise((r) => setTimeout(r, 250));
 
     const usageManager = new UsageManager(dbManager);
     const turns = usageManager.getPerTurnUsage(client.sessionId);

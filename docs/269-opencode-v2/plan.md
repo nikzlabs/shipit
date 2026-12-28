@@ -174,7 +174,9 @@ Differences from v1, all observed live on 2.1.1:
 - **Config.** `OPENCODE_CONFIG` still selects the file (without it the model
   is `provider.no-route`). ShipIt's v1 provider block works unchanged —
   `{env:NAME}` keys, `variants`, `modalities` — and `instructions: [file]`
-  still delivers the system prompt.
+  still delivers the system prompt. Snapshots are named `snapshots` (the v1
+  key `snapshot` still converts) and are off in `OPENCODE_CONFIG_CONTENT`,
+  which loads after the project's config (`disableOpenCodeSnapshots`).
 - **Instructions and skills.** `AGENTS.md` is read and `CLAUDE.md` is not.
   Skills under `.agents/skills`, `.claude/skills` and `.opencode/skills` are
   all disclosed.

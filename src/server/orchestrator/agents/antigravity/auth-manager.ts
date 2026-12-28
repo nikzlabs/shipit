@@ -186,8 +186,6 @@ export type SpawnFn = (
 export interface AntigravityAuthManagerOptions {
   spawn?: SpawnFn;
   timeoutMs?: number;
-  /** Overridden only so a test can drive the REAL spawn against a stub CLI. */
-  command?: string;
 }
 
 export class AntigravityAuthManager
@@ -211,13 +209,11 @@ export class AntigravityAuthManager
   private terminalEmitted = false;
   private readonly spawnFn: SpawnFn;
   private readonly timeoutMs: number;
-  private readonly command: string;
 
   constructor(opts: AntigravityAuthManagerOptions = {}) {
     super();
     this.spawnFn = opts.spawn ?? ((cmd, args, o) => pty.spawn(cmd, [...args], o));
     this.timeoutMs = opts.timeoutMs ?? SIGN_IN_TIMEOUT_MS;
-    this.command = opts.command ?? "antigravity";
   }
 
   private homeFor(dir?: string | null): string {
@@ -310,7 +306,7 @@ export class AntigravityAuthManager
     let proc: SignInProcess;
     try {
       proc = this.spawnFn(
-        this.command,
+        "antigravity",
         ["-p", SIGN_IN_PROMPT, "--output-format", "text", "--dangerously-skip-permissions"],
         { name: "xterm-color", cols: SIGN_IN_COLS, rows: 40, env },
       );

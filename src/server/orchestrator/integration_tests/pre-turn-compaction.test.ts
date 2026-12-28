@@ -162,14 +162,16 @@ describe("Integration: the pre-turn compaction of a merged session (docs/295)", 
     compaction.emit("done", 0);
 
     const userTurn = await waitForClaude(() => spawns.at(-1) ?? (null as never), compaction);
-    expect(userTurn).not.toBe(compaction);
     expect(userTurn.lastPrompt).toContain("start the next slice");
     expect(userTurn.lastCompact).toBeFalsy();
 
     userTurn.initSession("after-compaction");
     userTurn.emit("event", { type: "assistant", message: { content: [{ type: "text", text: "On it." }] } });
     userTurn.finish("after-compaction");
-    await new Promise((r) => setTimeout(r, 200));
+    await waitFor(() => {
+      const runner = app.runnerRegistry.get(SESSION_ID)!;
+      return !runner.running && !runner.postTurnWorkInFlight;
+    }, "turn settled");
 
     const res = await app.inject({ method: "GET", url: `/api/sessions/${SESSION_ID}/history` });
     const history = res.json() as {
@@ -522,7 +524,10 @@ describe("Integration: the pre-turn compaction of a merged session (docs/295)", 
     expect(userTurn.lastPrompt).toContain("start the next slice");
     userTurn.initSession("after");
     userTurn.finish("after");
-    await new Promise((r) => setTimeout(r, 200));
+    await waitFor(() => {
+      const runner = app.runnerRegistry.get(SESSION_ID)!;
+      return !runner.running && !runner.postTurnWorkInFlight;
+    }, "turn settled");
 
     const res = await app.inject({ method: "GET", url: `/api/sessions/${SESSION_ID}/history` });
     const history = res.json() as { messages: { notice?: boolean; noticeLevel?: string; text?: string; compaction?: unknown }[] };

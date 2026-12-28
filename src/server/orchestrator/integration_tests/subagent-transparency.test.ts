@@ -187,12 +187,9 @@ describe("Integration: Subagent transparency (109)", () => {
     const assistantMsg = messages.find((m) => m.role === "assistant" && m.toolUse?.some((t) => t.name === "Agent"));
     expect(assistantMsg).toBeDefined();
     expect(assistantMsg!.toolUse).toHaveLength(1);
-    expect(assistantMsg!.toolUse![0].name).toBe("Agent");
-    expect(assistantMsg!.toolResults).toBeDefined();
     expect(assistantMsg!.toolResults![0].toolUseId).toBe("task-1");
     expect(assistantMsg!.toolResults![0].content).toContain("Audit Report");
 
-    expect(assistantMsg!.subagentEvents).toBeDefined();
     expect(assistantMsg!.subagentEvents).toHaveLength(3);
     expect(assistantMsg!.subagentEvents![0].kind).toBe("assistant");
     expect(assistantMsg!.subagentEvents![0].parentToolUseId).toBe("task-1");
@@ -245,7 +242,6 @@ describe("Integration: Subagent transparency (109)", () => {
     const assistantMsg = messages.find((m) => m.role === "assistant" && m.toolUse?.some((t) => t.name === "Agent"));
     expect(assistantMsg).toBeDefined();
     expect(assistantMsg!.toolUse).toHaveLength(1);
-    expect(assistantMsg!.toolUse![0].name).toBe("Agent");
     const subBashStep = assistantMsg!.subagentEvents?.find(
       (e) => e.kind === "assistant" && e.toolUse.some((t) => t.name === "Bash"),
     );
@@ -298,11 +294,8 @@ describe("Integration: Subagent transparency (109)", () => {
     const subStep = assistantMsg!.subagentEvents?.find((e) => e.kind === "assistant");
     expect(subStep).toBeDefined();
     if (subStep?.kind !== "assistant") throw new Error("expected assistant step");
-    expect(subStep.text).not.toContain("file A.Now let me");
-    expect(subStep.text).toContain("Now let me look at file A.");
-    expect(subStep.text).toContain("Now let me look at file B.");
     expect(subStep.text).toContain("Let me verify by listing scripts.");
-    expect(subStep.text).toMatch(/file A\.\n\nNow let me look at file B/);
+    expect(subStep.text).toMatch(/Now let me look at file A\.\n\nNow let me look at file B\./);
 
     client.close();
   });

@@ -74,9 +74,7 @@ describe("Integration: present tool pipeline (worker → SSE → runner WS)", ()
     messages = [];
     runner.on("message", (m: WsServerMessage) => messages.push(m));
 
-    // Let SSE connect before the first presentation is broadcast.
     runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
   });
 
   afterEach(async () => {
@@ -103,7 +101,6 @@ describe("Integration: present tool pipeline (worker → SSE → runner WS)", ()
     await waitFor(() => presentContentMsgs().length >= 1, 3000, "present_content WS message");
 
     const msg = presentContentMsgs()[0];
-    expect(msg.type).toBe("present_content");
     expect(msg.sessionId).toBe("present-session");
     expect(msg.presentId).toBe(presentId);
     expect(msg.mimeType).toBe("text/html");
@@ -316,7 +313,6 @@ describe("Integration: present persistence across container restart", () => {
 
     const a = await startWorker();
     const runnerA = makeRunner(a.url);
-    await new Promise((r) => setTimeout(r, 200));
     const presentId = await submit(a.url, filePath, "<h1>kept</h1>");
     await waitFor(() => presentStore.list("restart-session").length === 1, 3000, "persisted");
 
@@ -329,7 +325,6 @@ describe("Integration: present persistence across container restart", () => {
 
     const b = await startWorker();
     const runnerB = makeRunner(b.url);
-    await new Promise((r) => setTimeout(r, 100));
 
     expect(runnerB.presentations.map((p) => p.presentId)).toEqual([presentId]);
 
@@ -381,7 +376,6 @@ describe("Integration: present persistence across container restart", () => {
 
     const a = await startWorker();
     const runnerA = makeRunner(a.url);
-    await new Promise((r) => setTimeout(r, 200));
     const presentId = await submit(a.url, filePath, "<p>temp</p>");
     await waitFor(() => presentStore.list("restart-session").length === 1, 3000, "persisted");
     runnerA.dispose({ force: true });
@@ -391,7 +385,6 @@ describe("Integration: present persistence across container restart", () => {
 
     const b = await startWorker();
     const runnerB = makeRunner(b.url);
-    await new Promise((r) => setTimeout(r, 100));
 
     expect(runnerB.presentations.map((p) => p.presentId)).toEqual([presentId]);
     await expect(runnerB.proxyPresentRaw(presentId)).rejects.toThrow();
@@ -405,7 +398,6 @@ describe("Integration: present persistence across container restart", () => {
 
     const a = await startWorker();
     const runnerA = makeRunner(a.url);
-    await new Promise((r) => setTimeout(r, 200));
     const presentId = await submit(a.url, filePath, "<p>stale</p>");
     await waitFor(() => presentStore.list("restart-session").length === 1, 3000, "persisted");
     runnerA.dispose({ force: true });
@@ -413,7 +405,6 @@ describe("Integration: present persistence across container restart", () => {
 
     const b = await startWorker();
     const runnerB = makeRunner(b.url);
-    await new Promise((r) => setTimeout(r, 200));
     const res = await postPresent(b.url, "remove", { file: "stale.html" });
     expect(res.ok).toBe(true);
 
@@ -462,7 +453,6 @@ describe("Integration: inline presentations (docs/280)", () => {
     });
     runner.on("message", (m: WsServerMessage) => sink.push(m));
     runner.attachViewer();
-    await new Promise((r) => setTimeout(r, 200));
   }
 
   beforeEach(async () => {

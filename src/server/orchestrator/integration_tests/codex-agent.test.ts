@@ -174,7 +174,6 @@ describe("Integration: Codex agent — defaultAgentId=codex message flow", () =>
     client.send({ type: "send_message", text: "Hello Codex" });
 
     const codex = await waitForCodex(() => lastCodex);
-    expect(codex.runCalled).toBe(true);
     expect(codex.lastParams?.prompt).toBe("Hello Codex");
 
     expect(lastClaude).toBeNull();
@@ -188,8 +187,7 @@ describe("Integration: Codex agent — defaultAgentId=codex message flow", () =>
 
     client.send({ type: "send_message", text: "Hello" });
 
-    const claude = await waitForClaude(() => lastClaude);
-    expect(claude.runCalled).toBe(true);
+    await waitForClaude(() => lastClaude);
     expect(lastCodex).toBeNull();
 
     client.close();
@@ -203,8 +201,7 @@ describe("Integration: Codex agent — defaultAgentId=codex message flow", () =>
     await new Promise((r) => setTimeout(r, 50));
 
     client.send({ type: "send_message", text: "Hello" });
-    const claude = await waitForClaude(() => lastClaude);
-    expect(claude.runCalled).toBe(true);
+    await waitForClaude(() => lastClaude);
     expect(lastCodex).toBeNull();
 
     client.close();
@@ -328,8 +325,7 @@ describe("Integration: Codex agent — validation and default agent", () => {
     await client.receive();
     client.send({ type: "send_message", text: "what model are you?" });
 
-    const codex = await waitForCodex(() => lastCodex);
-    expect(codex.runCalled).toBe(true);
+    await waitForCodex(() => lastCodex);
     expect(lastClaude).toBeNull();
 
     client.close();
@@ -342,7 +338,6 @@ describe("Integration: Codex agent — validation and default agent", () => {
     client.send({ type: "send_message", text: "Hello Claude" });
 
     await waitForClaude(() => lastClaude);
-    expect(lastClaude.runCalled).toBe(true);
     expect(lastClaude.lastPrompt).toBe("Hello Claude");
     expect(lastCodex).toBeNull();
 
@@ -355,7 +350,6 @@ describe("Integration: Codex agent — validation and default agent", () => {
 
     client.send({ type: "send_message", text: "Hello" });
     await waitForClaude(() => lastClaude);
-    expect(lastClaude.runCalled).toBe(true);
 
     client.send({ type: "set_agent", agentId: "codex" });
     const err = await client.receiveType("error");
@@ -373,8 +367,9 @@ describe("Integration: Codex agent — validation and default agent", () => {
 
     client.send({ type: "set_agent", agentId: "claude" });
     client.send({ type: "send_message", text: "Again" });
-    await waitForClaude(() => lastClaude);
-    expect(lastClaude.runCalled).toBe(true);
+    const messages = await client.collectUntil((m) => m.type === "message_queued");
+    expect(messages.map((m) => m.type)).toContain("message_queued");
+    expect(messages.filter((m) => m.type === "error")).toEqual([]);
 
     client.close();
   });

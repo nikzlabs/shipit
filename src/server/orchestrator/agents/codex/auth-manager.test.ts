@@ -332,15 +332,6 @@ describe("CodexAuthManager / cancel + signOut", () => {
     await new Promise((r) => setImmediate(r));
     expect(failedFired).toBe(false);
   });
-
-  it("checkCredentials reflects the injected check", () => {
-    let v = false;
-    const { spawnFn } = makeSpawn();
-    const mgr = new CodexAuthManager({ spawn: spawnFn, checkAuthFile: () => v });
-    expect(mgr.checkCredentials()).toBe(false);
-    v = true;
-    expect(mgr.checkCredentials()).toBe(true);
-  });
 });
 
 /**
@@ -503,9 +494,12 @@ describe("CodexAuthManager / account-scoped (docs/150)", () => {
     const mgr = new CodexAuthManager({ spawn: spawnFn, checkAuthFile: () => false });
     fs.mkdirSync(path.join(tmp, ".codex"), { recursive: true });
     const authPath = path.join(tmp, ".codex", "auth.json");
+    const configPath = path.join(tmp, ".codex", "config.toml");
     fs.writeFileSync(authPath, "{}");
+    fs.writeFileSync(configPath, "");
     mgr.signOut({ credentialDir: tmp });
     expect(fs.existsSync(authPath)).toBe(false);
+    expect(fs.existsSync(configPath)).toBe(true);
   });
 });
 

@@ -26,7 +26,6 @@ describe("MAX_OUTPUT_TOKENS", () => {
   // cleanup: vendors bill reasoning against this same number.
   it("clears the largest collected answer even at one character per token", () => {
     expect(MAX_OUTPUT_TOKENS).toBeGreaterThanOrEqual(DEFAULT_SUB_AGENT_MAX_OUTPUT_CHARS);
-    expect(Number.isInteger(MAX_OUTPUT_TOKENS)).toBe(true);
   });
 });
 

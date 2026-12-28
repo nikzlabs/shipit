@@ -236,11 +236,7 @@ describe("auto-resolve-conflicts integration", () => {
 
     expect(manager!.get(sessionId)?.status).toBe("exhausted");
     expect(manager!.get(sessionId)?.attemptCount).toBe(MAX_AUTO_RESOLVE_ATTEMPTS);
-    const summary = app.prStatusPoller!.getStatusesFor([sessionId]).at(0);
-    if (summary?.autoResolve) {
-      expect(summary.autoResolve.status).toBe("exhausted");
-      expect(summary.autoResolve.attemptCount).toBe(MAX_AUTO_RESOLVE_ATTEMPTS);
-    }
+    expect(manager!.get(sessionId)?.lastError).toBe("Agent error during rebase conflict resolution");
   });
 
   it("5. timeout: agent never finishes → wrapper tears down + records error", { timeout: 10_000 }, async () => {

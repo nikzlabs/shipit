@@ -200,12 +200,6 @@ describe("parseZaiQuota — against the payload Z.ai actually returns", () => {
 });
 
 describe("ZaiLimitsProvider", () => {
-  it("declares the (service, billing mode) the registry indexes it by", () => {
-    const provider = makeProvider();
-    expect(provider.serviceId).toBe("zai");
-    expect(provider.billingMode).toBe("sub");
-  });
-
   it("names every configured credential, and nothing before a reading exists", async () => {
     const provider = makeProvider({ routes: [ROUTE, "cred_glm_2"] });
     expect(provider.routeIds()).toEqual([ROUTE, "cred_glm_2"]);

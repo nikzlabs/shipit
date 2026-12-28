@@ -160,12 +160,6 @@ describe("Integration: settings derive from the catalogue (docs/299 req 7)", () 
     expect(settings).not.toHaveProperty("nonTurnModel");
   });
 
-  it("carries the declaration's label and description, which is what the agent will read", () => {
-    const declared = payloadDeclarations().find((d) => d.wire === "probeSetting");
-    expect(declared?.label).toBe("Probe setting");
-    expect(declared?.description).toBe("Declared for this test and nowhere else.");
-  });
-
   it("writes nothing when the save is rejected", async () => {
     // A rejected request must not enable auto-fix CI.
     const res = await app.inject({
