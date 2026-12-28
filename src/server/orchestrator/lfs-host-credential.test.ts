@@ -6,7 +6,7 @@ import path from "node:path";
 import { execSync } from "node:child_process";
 import { GitManager } from "../shared/git.js";
 import { LfsUploadError } from "../shared/git-lfs-push.js";
-import { configureLfsHostCredentialResolver } from "../shared/git-remote-credential.js";
+import { LFS_PASSWORD_REFUSED, configureLfsHostCredentialResolver } from "../shared/git-remote-credential.js";
 import { initGlobalGitConfig, setGitIdentity } from "./git-config.js";
 import { createLfsHostCredentialResolver, parseLfsHostSecret } from "./lfs-host-credential.js";
 
@@ -107,6 +107,20 @@ describe("createLfsHostCredentialResolver", () => {
     expect(resolution && "refusal" in resolution && resolution.refusal).toContain("no record");
   });
 
+  it("reads a bare cache's declaration from a shipit.yaml longer than runGit keeps", async () => {
+    const work = makeCheckout(`${lfsYaml}${"# a comment line\n".repeat(1000)}`);
+    run("git add -A && git commit -q -m init", work);
+    const bare = path.join(root, "cache.git");
+    run(`git clone -q --bare ${work} ${bare}`, root);
+    const resolve = createLfsHostCredentialResolver({
+      loadSecrets: () => ({ LFS_CREDENTIAL: "https://alice:secret@lfs.example.com" }),
+      repoUrlForDir: () => "https://github.com/o/r.git",
+    });
+
+    expect(await resolve(work)).toMatchObject({ credential: { username: "alice" } });
+    expect(await resolve(bare)).toMatchObject({ credential: { username: "alice" } });
+  });
+
   it("reads a bare cache's declaration from the ref its LFS fetch uses", async () => {
     const work = makeCheckout(lfsYaml);
     run("git add -A && git commit -q -m init", work);
@@ -165,8 +179,7 @@ describe("GitManager.push to a declared LFS host", () => {
           return;
         }
         if (auth !== expected) {
-          // 403 once credentials arrive, so a wrong one cannot loop git-lfs.
-          res.writeHead(auth ? 403 : 401, { "WWW-Authenticate": "Basic realm=\"lfs\"" });
+          res.writeHead(401, { "WWW-Authenticate": "Basic realm=\"lfs\"" });
           res.end();
           return;
         }
@@ -245,6 +258,15 @@ describe("GitManager.push to a declared LFS host", () => {
     expect(seenCredentials).toContain("alice:s3cret");
     expect([...stored]).toEqual([oid]);
     expect(run("git rev-parse refs/heads/main", bareDir).trim()).toBe(run("git rev-parse HEAD", workDir).trim());
+  });
+
+  it("stops at the first refused password, where git-lfs would ask forever", async () => {
+    secret(`https://alice:wrong@127.0.0.1:${port}`);
+
+    await expect(new GitManager(workDir).push("origin", "main")).rejects.toThrow(LFS_PASSWORD_REFUSED);
+
+    expect(seenCredentials.length).toBeLessThan(50);
+    expect(stored.size).toBe(0);
   });
 
   it("presents nothing when the secret names another host, and says why in the refusal", async () => {

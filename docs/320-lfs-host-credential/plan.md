@@ -115,7 +115,9 @@ host gets the 404 it always got.
   warning already reaches a toast or the agent notice.
 - **The agent's own git:** the credential helper's stderr, whenever its `git lfs`
   asks for that host.
-- **The shared store's fill and the diff viewer:** their failure logs.
+- **The shared store's fill:** its failure log, and a notice above the header when the user can fix
+  the cause (docs/358-repo-attention-notice).
+- **The diff viewer:** its failure log.
 
 So the user always sees a refusal, as a toast after each provisioning pull and in
 the push notice. The agent sees it when its own git needs that host. A server

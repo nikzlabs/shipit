@@ -4,7 +4,7 @@ import {
   type GitRemoteCredential,
   type GitRemoteCredentialResolver,
   gitCredentialSpawnOverrides,
-  looksLikeAuthRejection,
+  lfsRefusedRemoteToken,
   resolveTreeRemoteCredential,
   sanitizeGitEnv,
   withPreemptiveAuthFallback,
@@ -139,7 +139,7 @@ export async function materializeLfsContent(
       lfsTransferTimeoutMs(),
       usedCredential ? { ...sanitizeGitEnv(process.env), ...cred.env } : undefined,
     );
-  }, (r) => r.code !== 0 && looksLikeAuthRejection(r.stderr || r.stdout));
+  }, (r) => r.code !== 0 && lfsRefusedRemoteToken(r.stderr || r.stdout, credential));
   const durationMs = Date.now() - startedAt;
 
   // Reported even when the pull succeeded: the host may allow anonymous reads but not uploads.

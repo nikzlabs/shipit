@@ -1,4 +1,4 @@
-import type { RepoInfo } from "../shared/types.js";
+import type { RepoInfo, RepoNotice } from "../shared/types.js";
 import type { DatabaseManager } from "../shared/database.js";
 import { isValidRepoColorIndex, pickRepoColorIndex } from "../shared/repo-colors.js";
 import { PREVIEW_MEDIA, type PreviewMediaField } from "../shared/preview-media.js";
@@ -57,7 +57,48 @@ export class RepoStore {
     for (const { field, column } of PREVIEW_MEDIA) info[field] = row[column] === 1;
     if (row.default_branch) info.defaultBranch = row.default_branch;
     if (isValidRepoColorIndex(row.color_index)) info.colorIndex = row.color_index;
+    const notices = this.db.prepare(
+      "SELECT notice FROM repo_notices WHERE repo_url = ? AND dismissed = 0 ORDER BY source",
+    ).all(row.url) as { notice: string }[];
+    if (notices.length > 0) info.notices = notices.map((n) => JSON.parse(n.notice) as RepoNotice);
     return info;
+  }
+
+  hasNotice(url: string, source: RepoNotice["source"]): boolean {
+    return this.db.prepare("SELECT 1 FROM repo_notices WHERE repo_url = ? AND source = ?")
+      .get(this.key(url), source) !== undefined;
+  }
+
+  // The same problem keeps its dismissal; a different one starts undismissed.
+  // The three writers return whether the notices a user sees changed.
+  setNotice(url: string, notice: RepoNotice): boolean {
+    const repoUrl = this.key(url);
+    if (!this.has(repoUrl)) return false;
+    const body = JSON.stringify(notice);
+    const result = this.db.prepare(
+      `INSERT INTO repo_notices (repo_url, source, problem, notice) VALUES (?, ?, ?, ?)
+       ON CONFLICT (repo_url, source) DO UPDATE SET
+         dismissed = CASE WHEN problem = excluded.problem THEN dismissed ELSE 0 END,
+         problem = excluded.problem,
+         notice = excluded.notice
+       WHERE notice <> excluded.notice
+       RETURNING dismissed`,
+    ).get(repoUrl, notice.source, notice.problem, body) as { dismissed: number } | undefined;
+    return result?.dismissed === 0;
+  }
+
+  clearNotice(url: string, source: RepoNotice["source"]): boolean {
+    const cleared = this.db.prepare(
+      "DELETE FROM repo_notices WHERE repo_url = ? AND source = ? RETURNING dismissed",
+    ).get(this.key(url), source) as { dismissed: number } | undefined;
+    return cleared?.dismissed === 0;
+  }
+
+  // `problem` keeps a click on an old notice from dismissing the one that replaced it.
+  dismissNotice(url: string, source: string, problem: string): boolean {
+    return this.db.prepare(
+      "UPDATE repo_notices SET dismissed = 1 WHERE repo_url = ? AND source = ? AND problem = ? AND dismissed = 0",
+    ).run(this.key(url), source, problem).changes > 0;
   }
 
   add(url: string): RepoInfo {

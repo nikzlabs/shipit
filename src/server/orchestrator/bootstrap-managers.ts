@@ -117,6 +117,7 @@ import {
   type BackgroundHarnessRunner,
 } from "./background-harness-run.js";
 import { createRepoPrefetcher, type RepoPrefetcher } from "./repo-prefetch.js";
+import { RepoNoticeReporter } from "./services/repo-notices.js";
 import { stopRetainedStack as stopRetainedStackOf } from "./retained-stack.js";
 import { announceEgressOnContainerStart } from "./egress-container-start.js";
 import { announceGpuOnContainerStart } from "./gpu-container-start.js";
@@ -872,6 +873,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
 
   const repoPrefetcher: RepoPrefetcher | null = isTestMode ? null : createRepoPrefetcher({
     repoStore, getBareCacheDir, createRepoGit, githubAuthManager,
+    notices: new RepoNoticeReporter(repoStore, sseBroadcast),
   });
   repoPrefetcher?.start();
 

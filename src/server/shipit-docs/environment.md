@@ -587,7 +587,9 @@ user allows it, and the storage host its server redirects downloads to (for
 Cloudflare R2, the bucket's `r2.cloudflarestorage.com` or custom-domain host),
 in the egress settings. Without the declaration, or when the secret names
 another host, an LFS server that requires authentication fails ShipIt's uploads
-and downloads, and the push refusal above says why.
+and downloads, and the push refusal above says why. The store's own background
+download reads the declaration from the default branch; when it keeps failing for
+a cause the user can fix, ShipIt shows them a bar above the header with the fix.
 
 ## Session container lifecycle — idle containers are destroyed, not paused
 

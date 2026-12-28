@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { killProcessTree } from "./kill-child.js";
 import { gitArgsWithHooksDisabled } from "./git-hooks-guard.js";
 import { gitSpawnOverridesForTree } from "./git-tree-uid.js";
+import { LFS_PASSWORD_REFUSED } from "./git-remote-credential.js";
 
 export interface RunResult {
   code: number | null;
@@ -10,12 +11,17 @@ export interface RunResult {
   timedOut: boolean;
 }
 
+/** By default runGit keeps this many characters from the end of each stream. */
+export const RUN_OUTPUT_LIMIT = 8192;
+
 export function runGit(
   args: string[],
   cwd: string,
   timeoutMs: number,
   // Replaces process.env so callers can remove inherited credential overrides.
   env?: NodeJS.ProcessEnv,
+  // For output that must be whole, such as a file's content.
+  stdoutLimit = RUN_OUTPUT_LIMIT,
 ): Promise<RunResult> {
   return new Promise((resolve) => {
     let proc;
@@ -33,9 +39,15 @@ export function runGit(
     let stdout = "";
     let stderr = "";
     let timedOut = false;
-    const append = (buf: string, chunk: Buffer) => (buf + chunk.toString()).slice(-8192);
-    proc.stdout.on("data", (c: Buffer) => (stdout = append(stdout, c)));
-    proc.stderr.on("data", (c: Buffer) => (stderr = append(stderr, c)));
+    const append = (buf: string, chunk: Buffer, limit: number) => (buf + chunk.toString()).slice(-limit);
+    proc.stdout.on("data", (c: Buffer) => (stdout = append(stdout, c, stdoutLimit)));
+    let watchForRefusal = args.includes("lfs");
+    proc.stderr.on("data", (c: Buffer) => {
+      stderr = append(stderr, c, RUN_OUTPUT_LIMIT);
+      if (!watchForRefusal || !stderr.includes(LFS_PASSWORD_REFUSED)) return;
+      watchForRefusal = false;
+      killProcessTree(proc, "SIGKILL", { label: "git" });
+    });
     // `close` waits on any descendant still holding these pipes, so killing the `git`
     // wrapper alone leaves this promise waiting on the runaway `git lfs` (planning#615).
     const timer = setTimeout(() => {
