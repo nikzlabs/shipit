@@ -70,6 +70,10 @@ export async function postTurnCommit(
     }
   });
 
+  function warnUser(sessionId: string, text: string): void {
+    emitNoticePostTurn(opts.emit, ctx.chatHistoryManager, sessionId, text, "warn");
+  }
+
   async function pushUnlessMerged(
     git: ReturnType<AppCtx["createGitManager"]>,
     commitHash: string | null,
@@ -98,13 +102,7 @@ export async function postTurnCommit(
         + `${commitHash ? `(${commitHash.slice(0, 7)}) ` : ""}is stacked on the merged tip.`,
     );
     try {
-      emitNoticePostTurn(
-        opts.emit,
-        ctx.chatHistoryManager,
-        sessionId,
-        formatMergedPushNotice(block, commitHash),
-        "warn",
-      );
+      warnUser(sessionId, formatMergedPushNotice(block, commitHash));
     } catch (err) {
       console.error(`[merged-push-guard] notice failed for ${sessionId}:`, err);
     }
@@ -140,13 +138,7 @@ export async function postTurnCommit(
       console.error(`[git] auto-commit failed for ${opts.sessionId ?? "(no session)"}:`, reason);
       if (opts.sessionId) {
         try {
-          emitNoticePostTurn(
-            opts.emit,
-            ctx.chatHistoryManager,
-            opts.sessionId,
-            formatUncommittedTurnNotice(reason),
-            "warn",
-          );
+          warnUser(opts.sessionId, formatUncommittedTurnNotice(reason));
         } catch (noticeErr) {
           console.error(`[git] uncommitted-turn notice failed for ${opts.sessionId}:`, noticeErr);
         }
@@ -194,22 +186,10 @@ export async function postTurnCommit(
     const { commitHash, conflictedFiles, rebaseInProgress, secretFindings, unreadable, hookFailure } =
       await autoCommitReportingFailure(git, firstLine);
     if (hookFailure && opts.sessionId) {
-      emitNoticePostTurn(
-        opts.emit,
-        ctx.chatHistoryManager,
-        opts.sessionId,
-        formatCommitHookNotice(hookFailure),
-        "warn",
-      );
+      warnUser(opts.sessionId, formatCommitHookNotice(hookFailure));
     }
     if (unreadable && opts.sessionId) {
-      emitNoticePostTurn(
-        opts.emit,
-        ctx.chatHistoryManager,
-        opts.sessionId,
-        formatUnreadableWorkspaceNotice(unreadable, { committed: commitHash !== null }),
-        "warn",
-      );
+      warnUser(opts.sessionId, formatUnreadableWorkspaceNotice(unreadable, { committed: commitHash !== null }));
     }
     const currentHeadHash = commitHash || await git.getHeadHash();
     const headMoved = Boolean(commitHash)
@@ -259,13 +239,7 @@ export async function postTurnCommit(
       await clearWorkspaceBlockIfRepaired(git, opts.sessionId);
     }
     if ((conflictedFiles.length > 0 || rebaseInProgress) && opts.sessionId) {
-      emitNoticePostTurn(
-        opts.emit,
-        ctx.chatHistoryManager,
-        opts.sessionId,
-        formatUnresolvedConflictNotice({ conflictedFiles, rebaseInProgress }),
-        "warn",
-      );
+      warnUser(opts.sessionId, formatUnresolvedConflictNotice({ conflictedFiles, rebaseInProgress }));
     }
     if (!commitHash) {
       if (pushHeld) return null;

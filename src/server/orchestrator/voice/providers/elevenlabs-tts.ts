@@ -1,4 +1,4 @@
-import { VoiceProviderError, type TtsProvider, type TtsSpeakOptions } from "./types.js";
+import { VoiceProviderError, voiceFetch, type TtsProvider, type TtsSpeakOptions } from "./types.js";
 
 const ELEVENLABS_TTS_URL = "https://api.elevenlabs.io/v1/text-to-speech";
 const ELEVENLABS_MODEL = "eleven_multilingual_v2";
@@ -7,30 +7,20 @@ export function createElevenLabsTtsProvider(apiKey: string, fetchImpl: typeof fe
   return {
     async speak(text: string, opts: TtsSpeakOptions): Promise<ReadableStream<Uint8Array>> {
       const url = `${ELEVENLABS_TTS_URL}/${encodeURIComponent(opts.voice)}`;
-      let res: Response;
-      try {
-        res = await fetchImpl(url, {
-          method: "POST",
-          headers: {
-            "xi-api-key": apiKey,
-            "Content-Type": "application/json",
-            Accept: "audio/mpeg",
-          },
-          body: JSON.stringify({
-            text,
-            model_id: ELEVENLABS_MODEL,
-            voice_settings: { speed: opts.speed },
-          }),
-        });
-      } catch (err) {
-        throw new VoiceProviderError(502, `ElevenLabs TTS request failed: ${(err as Error).message}`);
-      }
-
-      if (!res.ok || !res.body) {
-        const detail = await res.text().catch(() => "");
-        throw new VoiceProviderError(res.status || 502, `ElevenLabs TTS returned ${res.status}: ${detail.slice(0, 500)}`);
-      }
-
+      const res = await voiceFetch("ElevenLabs TTS", fetchImpl, url, {
+        method: "POST",
+        headers: {
+          "xi-api-key": apiKey,
+          "Content-Type": "application/json",
+          Accept: "audio/mpeg",
+        },
+        body: JSON.stringify({
+          text,
+          model_id: ELEVENLABS_MODEL,
+          voice_settings: { speed: opts.speed },
+        }),
+      });
+      if (!res.body) throw new VoiceProviderError(res.status, `ElevenLabs TTS returned ${res.status}: `);
       return res.body;
     },
   };

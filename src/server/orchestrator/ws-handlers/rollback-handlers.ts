@@ -285,11 +285,12 @@ export async function handleRewindAtGap(ctx: RewindCtx, msg: WsRewindAtGap): Pro
   // The pending point the undo restores: normally none, another rewind's when two run back to back.
   const priorResumeAt = ctx.sessionManager.get(sessionId)?.agentResumeAt ?? null;
   const uploadsStashId = randomUUID();
+  const rollbackHash = findCommitBeforeGap(allMessages, gapPosition);
 
   try {
     if (action !== "fork") clearQueuedMessages(ctx, sessionId);
 
-    if (action === "chat" && chatPlan) {
+    if (chatPlan && (action === "chat" || (action === "both" && !rollbackHash))) {
       const truncated = allMessages.slice(0, gapPosition);
       const removed = allMessages.slice(gapPosition);
       const snapshot = ctx.chatHistoryManager.createRewindSnapshot(sessionId, {
@@ -305,7 +306,7 @@ export async function handleRewindAtGap(ctx: RewindCtx, msg: WsRewindAtGap): Pro
       ctx.send({
         type: "rewind_complete",
         gapPosition,
-        action: "chat",
+        action,
         droppedMessageCount: removed.length,
         snapshotSessionId: snapshot.sessionId,
         snapshotExpiresAt: snapshot.expiresAt,
@@ -322,7 +323,7 @@ export async function handleRewindAtGap(ctx: RewindCtx, msg: WsRewindAtGap): Pro
       // Pin before cloning so a concurrent auto-commit cannot shift the fork base.
       const forkBase = gapPosition === allMessages.length
         ? await ctx.getActiveGitManager().getHeadHash()
-        : findCommitBeforeGap(allMessages, gapPosition) ?? (await ctx.getActiveGitManager().getHeadHash());
+        : rollbackHash ?? (await ctx.getActiveGitManager().getHeadHash());
 
       const parentBranch = ctx.sessionManager.get(sessionId)?.branch;
       const branchName = parentBranch?.startsWith("shipit/")
@@ -389,32 +390,7 @@ export async function handleRewindAtGap(ctx: RewindCtx, msg: WsRewindAtGap): Pro
       return;
     }
 
-    const rollbackHash = findCommitBeforeGap(allMessages, gapPosition);
     if (!rollbackHash) {
-      if (action === "both" && chatPlan) {
-        const truncated = allMessages.slice(0, gapPosition);
-        const removed = allMessages.slice(gapPosition);
-        const snapshot = ctx.chatHistoryManager.createRewindSnapshot(sessionId, {
-          action: "chat",
-          messages: allMessages,
-          resumeAt: priorResumeAt,
-          uploadsStashId,
-        });
-        ctx.chatHistoryManager.saveMessages(sessionId, truncated);
-        applyChatRewind(ctx, sessionId, chatPlan.resumeAt, runner);
-        // Last: a turn can start during it, and the save would delete that turn's rows.
-        if (sessionDir) await stashUploadsOfMessages(removed, truncated, path.join(path.dirname(sessionDir), "uploads"), uploadsStashId);
-        ctx.send({
-          type: "rewind_complete",
-          gapPosition,
-          action: "both",
-          droppedMessageCount: removed.length,
-          snapshotSessionId: snapshot.sessionId,
-          snapshotExpiresAt: snapshot.expiresAt,
-        });
-        emitSnapshotAvailable(ctx, snapshot);
-        return;
-      }
       ctx.send({ type: "error", message: "No code changes to rewind from this point." });
       return;
     }
