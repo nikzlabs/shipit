@@ -52,57 +52,57 @@ describe("ensureSessionAccountCredentials (docs/260-turn-level-account-routing r
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  it("provisions a fresh subtree and records the marker", () => {
+  it("provisions a fresh subtree and records the marker", async () => {
     seedAccount("acct_a", "tok-a");
 
-    const outcome = ensureSessionAccountCredentials(root, SESSION, "claude", "acct_a");
+    const outcome = await ensureSessionAccountCredentials(root, SESSION, "claude", "acct_a");
 
     expect(outcome).toBe("provisioned");
     expect(sessionToken()).toContain("tok-a");
     expect(readSessionAccountMarker(root, SESSION).claude).toBe("acct_a");
   });
 
-  it("is a no-op when the marker already names the chosen account", () => {
+  it("is a no-op when the marker already names the chosen account", async () => {
     seedAccount("acct_a", "tok-a");
-    ensureSessionAccountCredentials(root, SESSION, "claude", "acct_a");
+    await ensureSessionAccountCredentials(root, SESSION, "claude", "acct_a");
     fs.writeFileSync(
       path.join(sessionDir(), ".claude", ".credentials.json"),
       JSON.stringify({ claudeAiOauth: { accessToken: "tok-a-rotated" } }),
     );
 
-    const outcome = ensureSessionAccountCredentials(root, SESSION, "claude", "acct_a");
+    const outcome = await ensureSessionAccountCredentials(root, SESSION, "claude", "acct_a");
 
     expect(outcome).toBe("match");
     expect(sessionToken()).toContain("tok-a-rotated");
   });
 
-  it("REPLACES a subtree recorded to a different account — the poisoning class (req 4)", () => {
+  it("REPLACES a subtree recorded to a different account — the poisoning class (req 4)", async () => {
     seedAccount("acct_a", "tok-a");
     seedAccount("acct_b", "tok-b");
-    ensureSessionAccountCredentials(root, SESSION, "claude", "acct_a");
+    await ensureSessionAccountCredentials(root, SESSION, "claude", "acct_a");
 
-    const outcome = ensureSessionAccountCredentials(root, SESSION, "claude", "acct_b");
+    const outcome = await ensureSessionAccountCredentials(root, SESSION, "claude", "acct_b");
 
     expect(outcome).toBe("replaced");
     expect(sessionToken()).toContain("tok-b");
     expect(readSessionAccountMarker(root, SESSION).claude).toBe("acct_b");
   });
 
-  it("preserves conversation state across a replacement (req 7)", () => {
+  it("preserves conversation state across a replacement (req 7)", async () => {
     seedAccount("acct_a", "tok-a");
     seedAccount("acct_b", "tok-b");
-    ensureSessionAccountCredentials(root, SESSION, "claude", "acct_a");
+    await ensureSessionAccountCredentials(root, SESSION, "claude", "acct_a");
     const conv = path.join(sessionDir(), ".claude", "projects", "-workspace");
     fs.mkdirSync(conv, { recursive: true });
     fs.writeFileSync(path.join(conv, "conv-1.jsonl"), "turn1\n");
 
-    ensureSessionAccountCredentials(root, SESSION, "claude", "acct_b");
+    await ensureSessionAccountCredentials(root, SESSION, "claude", "acct_b");
 
     expect(fs.readFileSync(path.join(conv, "conv-1.jsonl"), "utf8")).toBe("turn1\n");
     expect(sessionToken()).toContain("tok-b");
   });
 
-  it("ADOPTS a pre-260 subtree whose token byte-matches the chosen account", () => {
+  it("ADOPTS a pre-260 subtree whose token byte-matches the chosen account", async () => {
     seedAccount("acct_a", "tok-a");
     fs.mkdirSync(path.join(sessionDir(), ".claude"), { recursive: true });
     fs.copyFileSync(
@@ -110,13 +110,13 @@ describe("ensureSessionAccountCredentials (docs/260-turn-level-account-routing r
       path.join(sessionDir(), ".claude", ".credentials.json"),
     );
 
-    const outcome = ensureSessionAccountCredentials(root, SESSION, "claude", "acct_a");
+    const outcome = await ensureSessionAccountCredentials(root, SESSION, "claude", "acct_a");
 
     expect(outcome).toBe("adopted");
     expect(readSessionAccountMarker(root, SESSION).claude).toBe("acct_a");
   });
 
-  it("REPLACES an unidentifiable pre-260 copy — the root is authoritative", () => {
+  it("REPLACES an unidentifiable pre-260 copy — the root is authoritative", async () => {
     seedAccount("acct_a", "tok-a");
     fs.mkdirSync(path.join(sessionDir(), ".claude"), { recursive: true });
     fs.writeFileSync(
@@ -124,7 +124,7 @@ describe("ensureSessionAccountCredentials (docs/260-turn-level-account-routing r
       JSON.stringify({ claudeAiOauth: { accessToken: "who-knows" } }),
     );
 
-    const outcome = ensureSessionAccountCredentials(root, SESSION, "claude", "acct_a");
+    const outcome = await ensureSessionAccountCredentials(root, SESSION, "claude", "acct_a");
 
     expect(outcome).toBe("replaced");
     expect(sessionToken()).toContain("tok-a");
@@ -162,15 +162,15 @@ describe("ensureSessionAccountCredentials (docs/260-turn-level-account-routing r
     expect(readSessionAccountMarker(root, SESSION).opencode2).toBeUndefined();
   });
 
-  it("revocation clears the marker so the next turn reprovisions", () => {
+  it("revocation clears the marker so the next turn reprovisions", async () => {
     seedAccount("acct_a", "tok-a");
-    ensureSessionAccountCredentials(root, SESSION, "claude", "acct_a");
+    await ensureSessionAccountCredentials(root, SESSION, "claude", "acct_a");
 
     revokeSessionProviderCredentials(root, SESSION, "claude");
 
     expect(readSessionAccountMarker(root, SESSION).claude).toBeUndefined();
     expect(sessionToken()).toBeNull();
-    expect(ensureSessionAccountCredentials(root, SESSION, "claude", "acct_a")).toBe("provisioned");
+    expect(await ensureSessionAccountCredentials(root, SESSION, "claude", "acct_a")).toBe("provisioned");
   });
 
   it("markers are per agent — one agent's write never touches the other's", () => {
@@ -216,7 +216,7 @@ describe("ensureSessionAccountCredentials (docs/260-turn-level-account-routing r
   });
 
   describe("credential directories exist even with nothing to copy", () => {
-    it("materializes every declared credential DIR for every agent", () => {
+    it("materializes every declared credential DIR for every agent", async () => {
       const allAgentIds = Object.keys(AGENT_CREDENTIAL_PATHS) as AgentId[];
       for (const agentId of allAgentIds) {
         // OpenCode account provisioning deliberately refuses absent source auth.
@@ -226,7 +226,7 @@ describe("ensureSessionAccountCredentials (docs/260-turn-level-account-routing r
           const access_token = `e30.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, "https://api.openai.com/auth": { chatgpt_account_id: "test-account" } })).toString("base64url")}.test`;
           fs.writeFileSync(path.join(source, "auth.json"), JSON.stringify({ tokens: { access_token } }));
         }
-        provisionProviderAccountCredentials(root, SESSION, agentId, `acct_${agentId}`);
+        await provisionProviderAccountCredentials(root, SESSION, agentId, `acct_${agentId}`);
         for (const rel of agentCredentialDirs(agentId)) {
           const dir = path.join(sessionDir(), rel);
           expect(fs.existsSync(dir), `${agentId}: ${rel} was not created`).toBe(true);
@@ -235,7 +235,7 @@ describe("ensureSessionAccountCredentials (docs/260-turn-level-account-routing r
       }
     });
 
-    it("never treats a FILE-shaped declared path as a directory, for any agent", () => {
+    it("never treats a FILE-shaped declared path as a directory, for any agent", async () => {
       const looksLikeAFile = (rel: string): boolean => {
         const leaf = rel.split("/").pop() ?? rel;
         return leaf.replace(/^\./, "").includes(".");
@@ -251,7 +251,7 @@ describe("ensureSessionAccountCredentials (docs/260-turn-level-account-routing r
       }
       expect(AGENT_CREDENTIAL_PATHS.claude).toContain(".claude.json");
       expect(agentCredentialDirs("claude")).not.toContain(".claude.json");
-      provisionProviderAccountCredentials(root, SESSION, "claude", "acct_a");
+      await provisionProviderAccountCredentials(root, SESSION, "claude", "acct_a");
       const claudeJson = path.join(sessionDir(), ".claude.json");
       expect(fs.statSync(claudeJson).isFile()).toBe(true);
     });
@@ -301,10 +301,10 @@ describe("copying a source root leaves its conversation state behind (planning#6
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  it.each(COPIED_AGENTS)("%s: a session provisioned from an account gets none of its state", (agentId) => {
+  it.each(COPIED_AGENTS)("%s: a session provisioned from an account gets none of its state", async (agentId) => {
     seedAccountRoot(agentId);
 
-    provisionProviderAccountCredentials(root, SESSION, agentId, ACCOUNT);
+    await provisionProviderAccountCredentials(root, SESSION, agentId, ACCOUNT);
 
     expectCredentialsWithoutState(agentId, path.join(root, "sessions", SESSION));
   });
@@ -319,16 +319,16 @@ describe("copying a source root leaves its conversation state behind (planning#6
 
   it.each(Object.keys(AGENT_CREDENTIAL_PATHS) as AgentId[])(
     "%s: a copy from the global credentials root gets none of its state",
-    (agentId) => {
+    async (agentId) => {
       seedAccountRoot(agentId, root);
 
-      provisionAgentCredentials(root, SESSION, agentId);
+      await provisionAgentCredentials(root, SESSION, agentId);
 
       expectCredentialsWithoutState(agentId, path.join(root, "sessions", SESSION));
     },
   );
 
-  it("leaves a naming run's Codex rollout and Claude transcript in the account root", () => {
+  it("leaves a naming run's Codex rollout and Claude transcript in the account root", async () => {
     const codexRoot = providerAccountCredentialRoot(root, "codex", ACCOUNT);
     const rollout = path.join(".codex", "sessions", "2026", "10", "15", "rollout-2026-10-15T00-00-00-t.jsonl");
     fs.mkdirSync(path.dirname(path.join(codexRoot, rollout)), { recursive: true });
@@ -339,8 +339,8 @@ describe("copying a source root leaves its conversation state behind (planning#6
     fs.mkdirSync(path.dirname(path.join(claudeRoot, transcript)), { recursive: true });
     fs.writeFileSync(path.join(claudeRoot, transcript), "{}\n");
 
-    provisionProviderAccountCredentials(root, SESSION, "codex", ACCOUNT);
-    provisionProviderAccountCredentials(root, SESSION, "claude", ACCOUNT);
+    await provisionProviderAccountCredentials(root, SESSION, "codex", ACCOUNT);
+    await provisionProviderAccountCredentials(root, SESSION, "claude", ACCOUNT);
 
     const sessionDir = path.join(root, "sessions", SESSION);
     expect(fs.existsSync(path.join(sessionDir, ".codex", "auth.json"))).toBe(true);
@@ -348,7 +348,7 @@ describe("copying a source root leaves its conversation state behind (planning#6
     expect(fs.existsSync(path.join(sessionDir, transcript))).toBe(false);
   });
 
-  it("skips state reached through symlinks, in the subtree root and in the state entry", () => {
+  it("skips state reached through symlinks, in the subtree root and in the state entry", async () => {
     const elsewhere = path.join(root, "elsewhere");
     fs.mkdirSync(path.join(elsewhere, "rollouts"), { recursive: true });
     fs.writeFileSync(path.join(elsewhere, "rollouts", "rollout.jsonl"), "{}\n");
@@ -359,14 +359,14 @@ describe("copying a source root leaves its conversation state behind (planning#6
     fs.mkdirSync(accountRoot, { recursive: true });
     fs.symlinkSync(path.join(elsewhere, "codex-home"), path.join(accountRoot, ".codex"));
 
-    provisionProviderAccountCredentials(root, SESSION, "codex", ACCOUNT);
+    await provisionProviderAccountCredentials(root, SESSION, "codex", ACCOUNT);
 
     const codexDir = path.join(root, "sessions", SESSION, ".codex");
     expect(fs.readFileSync(path.join(codexDir, "auth.json"), "utf8")).toBe("{}");
     expect(fs.existsSync(path.join(codexDir, "sessions"))).toBe(false);
   });
 
-  it("an account switch keeps the session's own history over the new account's", () => {
+  it("an account switch keeps the session's own history over the new account's", async () => {
     const sessionHistory = path.join(root, "sessions", SESSION, ".claude", "history.jsonl");
     for (const accountId of ["acct_a", "acct_b"]) {
       const claudeDir = path.join(providerAccountCredentialRoot(root, "claude", accountId), ".claude");
@@ -374,10 +374,10 @@ describe("copying a source root leaves its conversation state behind (planning#6
       fs.writeFileSync(path.join(claudeDir, ".credentials.json"), `{"token":"${accountId}"}`);
       fs.writeFileSync(path.join(claudeDir, "history.jsonl"), `${accountId}-history\n`);
     }
-    ensureSessionAccountCredentials(root, SESSION, "claude", "acct_a");
+    await ensureSessionAccountCredentials(root, SESSION, "claude", "acct_a");
     fs.writeFileSync(sessionHistory, "session-history\n");
 
-    expect(ensureSessionAccountCredentials(root, SESSION, "claude", "acct_b")).toBe("replaced");
+    expect(await ensureSessionAccountCredentials(root, SESSION, "claude", "acct_b")).toBe("replaced");
 
     expect(fs.readFileSync(sessionHistory, "utf8")).toBe("session-history\n");
   });

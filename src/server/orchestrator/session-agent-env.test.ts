@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
@@ -173,6 +174,7 @@ function turnFixture(tmpDir: string, opts: {
   credentials?: Parameters<typeof makeFakeCredentialStore>[0];
   session: Parameters<typeof makeFakeSessionManager>[0];
   manager?: ReturnType<typeof fakeAccountManager>;
+  ensureAgentTokenFresh?: () => Promise<boolean>;
 }) {
   const runner = new FakeContainerRunner();
   const credentialStore = makeFakeCredentialStore(opts.credentials);
@@ -187,6 +189,7 @@ function turnFixture(tmpDir: string, opts: {
       credentialStore,
       sessionManager: sm,
       ...(opts.manager ? { providerAccountManager: opts.manager as never } : {}),
+      ...(opts.ensureAgentTokenFresh ? { ensureAgentTokenFresh: opts.ensureAgentTokenFresh } : {}),
     },
   });
   return { runner, sm, state, prepare };
@@ -226,6 +229,97 @@ describe("prepareSessionAgentEnvironment", () => {
     expect(
       fs.readFileSync(path.join(tmpDir, "sessions", "s1", ".claude.json"), "utf8"),
     ).toBe("sentinel");
+  });
+
+  it("delivers nothing for a runner that is disposed while its credentials are copied", async () => {
+    const account = path.join(tmpDir, "provider-accounts", "claude", "acct-a", ".claude");
+    fs.mkdirSync(account, { recursive: true });
+    fs.writeFileSync(path.join(account, ".credentials.json"), "{}");
+    fs.writeFileSync(path.join(account, "settings.json"), "{}");
+    const manager = fakeAccountManager({ ok: true, route: { kind: "account", id: "acct-a" } });
+    const { runner, prepare } = turnFixture(tmpDir, { session: { agentPinned: false, model: "claude-opus-5" }, manager });
+    const copy = fsp.copyFile.bind(fsp);
+    const spy = vi.spyOn(fsp, "copyFile").mockImplementation(async (...args) => {
+      Object.assign(runner, { _disposed: true });
+      await copy(...args);
+    });
+
+    try {
+      expect(await prepare()).toEqual({});
+    } finally {
+      spy.mockRestore();
+    }
+    expect(fs.existsSync(path.join(tmpDir, "sessions", "s1", ".claude"))).toBe(false);
+    expect(readSessionAccountMarker(tmpDir, "s1")).toEqual({});
+  });
+
+  it("delivers nothing for a turn that another turn replaced while its credentials are copied", async () => {
+    const account = path.join(tmpDir, "provider-accounts", "claude", "acct-a", ".claude");
+    fs.mkdirSync(account, { recursive: true });
+    fs.writeFileSync(path.join(account, "settings.json"), "{}");
+    const manager = fakeAccountManager({ ok: true, route: { kind: "account", id: "acct-a" } });
+    const { runner, prepare } = turnFixture(tmpDir, { session: { agentPinned: true, model: "claude-opus-5" }, manager });
+    runner.residentAgent = { turn: "aborted" };
+    const copy = fsp.copyFile.bind(fsp);
+    const spy = vi.spyOn(fsp, "copyFile").mockImplementation(async (...args) => {
+      runner.residentAgent = { turn: "next" };
+      writeSessionAccountMarker(tmpDir, "s1", "claude", "acct-b");
+      await copy(...args);
+    });
+
+    try {
+      expect(await prepare()).toEqual({});
+    } finally {
+      spy.mockRestore();
+    }
+    expect(readSessionAccountMarker(tmpDir, "s1")).toEqual({ claude: "acct-b" });
+    expect(hasTokenWriteBackWatch("s1")).toBe(false);
+  });
+
+  it.each([
+    ["its runner is disposed", (runner: FakeContainerRunner) => { Object.assign(runner, { _disposed: true }); }],
+    ["another turn starts and ends", (runner: FakeContainerRunner) => { runner.residentAgent = null; }],
+  ])("does not touch the next turn's credentials when %s during a token refresh", async (_when, replace) => {
+    const account = path.join(tmpDir, "provider-accounts", "claude", "acct-a", ".claude");
+    fs.mkdirSync(account, { recursive: true });
+    fs.writeFileSync(path.join(account, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "a", expiresAt: 9_000_000_000_000 } }));
+    const manager = fakeAccountManager({ ok: true, route: { kind: "account", id: "acct-a" } });
+    const replacement = JSON.stringify({ claudeAiOauth: { accessToken: "b", expiresAt: 5_000_000_000_000 } });
+    const token = path.join(tmpDir, "sessions", "s1", ".claude", ".credentials.json");
+    const { runner, prepare } = turnFixture(tmpDir, {
+      session: { agentPinned: true, model: "claude-opus-5" },
+      manager,
+      ensureAgentTokenFresh: async () => {
+        replace(runner);
+        fs.writeFileSync(token, replacement);
+        return true;
+      },
+    });
+    runner.residentAgent = {};
+
+    expect(await prepare()).toEqual({});
+    expect(fs.readFileSync(token, "utf8")).toBe(replacement);
+    expect(hasTokenWriteBackWatch("s1")).toBe(false);
+  });
+
+  it("does not make a session's directory again when the session is removed while its credentials are copied", async () => {
+    fs.mkdirSync(path.join(tmpDir, ".claude"), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, ".claude", ".credentials.json"), "{}");
+    fs.writeFileSync(path.join(tmpDir, ".claude", "settings.json"), "{}");
+    const sessionDir = path.join(tmpDir, "sessions", "s1");
+    const copy = fsp.copyFile.bind(fsp);
+    const spy = vi.spyOn(fsp, "copyFile").mockImplementation(async (...args) => {
+      fs.rmSync(sessionDir, { recursive: true, force: true });
+      await copy(...args);
+    });
+    const { prepare } = turnFixture(tmpDir, { session: { agentPinned: false } });
+
+    try {
+      await expect(prepare()).rejects.toThrow(/session was removed/);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(fs.existsSync(sessionDir)).toBe(false);
   });
 
   it("syncs the freshest source token into the session before every turn (rotated-token freshness)", async () => {
@@ -1412,7 +1506,7 @@ describe("local-mode OpenCode on a Claude account (docs/340)", () => {
     const accountClaude = path.join(tmpDir, "provider-accounts", "claude", "acct-c", ".claude");
     fs.mkdirSync(accountClaude, { recursive: true });
     fs.writeFileSync(path.join(accountClaude, ".credentials.json"), "{}");
-    const runner = new EventEmitter() as unknown as { sessionId: string; sessionDir: string };
+    const runner = Object.assign(new EventEmitter(), { getAgent: () => null }) as unknown as { sessionId: string; sessionDir: string };
     runner.sessionId = "s1";
     runner.sessionDir = path.join(tmpDir, "sessions", "s1");
     const { sm } = makeFakeSessionManager({
@@ -1445,7 +1539,7 @@ describe("local-mode workspace trust (docs/118, planning#61)", () => {
   let agentHomeBefore: string | undefined;
 
   function makeLocalRunner(sessionDir: string): SessionRunnerInterface {
-    const runner = new EventEmitter() as unknown as { sessionId: string; sessionDir: string };
+    const runner = Object.assign(new EventEmitter(), { getAgent: () => null }) as unknown as { sessionId: string; sessionDir: string };
     runner.sessionId = "s1";
     runner.sessionDir = sessionDir;
     return runner as unknown as SessionRunnerInterface;
