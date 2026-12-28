@@ -51,6 +51,17 @@ describe("FileContentView dispatch", () => {
     expect(screen.getByText("Hello World")).toBeInTheDocument();
   });
 
+  it("lists comments that were made on the source of a markdown file", () => {
+    render(
+      <FileContentView
+        {...base}
+        codeComments={[{ id: "c1", kind: "line", line: 3, text: "From the source view" }]}
+        filePath="/tmp/plan.txt" content="# Plan" kind="markdown" viewMode="rendered"
+      />,
+    );
+    expect(screen.getByText("From the source view")).toBeInTheDocument();
+  });
+
   it("renders an image", () => {
     render(
       <FileContentView {...base} filePath="a/b.png" content="data:image/png;base64,abc" kind="image" viewMode="rendered" />,

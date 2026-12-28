@@ -1,7 +1,5 @@
-import { unified } from "unified";
-import remarkParse from "remark-parse";
-import remarkGfm from "remark-gfm";
-import type { Root, RootContent } from "mdast";
+import type { RootContent } from "mdast";
+import { parseMarkdownBlocks } from "../../../../server/shared/markdown-blocks.js";
 
 export type BlockSpacing = "lg" | "md" | "sm";
 
@@ -25,30 +23,10 @@ export function topSpacingFor(node: RootContent): BlockSpacing {
   return "md";
 }
 
-export function mdastToText(node: RootContent | Root): string {
-  if ("value" in node && typeof node.value === "string") return node.value;
-  if ("children" in node && Array.isArray(node.children)) {
-    return node.children.map(mdastToText).join("");
-  }
-  return "";
-}
-
-const docsParser = unified().use(remarkParse).use(remarkGfm);
-
 export function splitIntoTopLevelBlocks(content: string): MarkdownBlock[] {
-  const tree = docsParser.parse(content);
-  const blocks: MarkdownBlock[] = [];
-  for (const child of tree.children) {
-    const start = child.position?.start.offset ?? 0;
-    const end = child.position?.end.offset ?? content.length;
-    blocks.push({
-      source: content.slice(start, end),
-      textContent: mdastToText(child),
-      topSpacing: topSpacingFor(child),
-    });
-  }
-  if (blocks.length === 0 && content.trim() !== "") {
-    blocks.push({ source: content, textContent: content, topSpacing: "md" });
-  }
-  return blocks;
+  return parseMarkdownBlocks(content).map(({ node, source, textContent }) => ({
+    source,
+    textContent,
+    topSpacing: node ? topSpacingFor(node) : "md",
+  }));
 }

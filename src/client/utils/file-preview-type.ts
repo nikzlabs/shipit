@@ -1,7 +1,7 @@
 import { isPersistPath } from "./session-file-path.js";
 
 const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg"]);
-const MARKDOWN_EXTENSIONS = new Set(["md", "mdx"]);
+const MARKDOWN_EXTENSIONS = new Set(["md", "mdx", "markdown"]);
 
 export type FilePreviewType = "markdown" | "code" | "image" | "binary";
 

@@ -1,3 +1,6 @@
+/** A YAML frontmatter block at the start of a markdown document, with the line break after it. */
+export const FRONTMATTER_RE = /^---\s*\n([\s\S]*?)\n---\s*\n?/;
+
 /** The text of a one-line `key: value` frontmatter field, without its YAML quotes; undefined when empty. */
 export function frontmatterText(raw = ""): string | undefined {
   const value = raw.trim();

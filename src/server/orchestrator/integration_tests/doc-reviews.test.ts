@@ -142,6 +142,35 @@ Unit and integration tests.
     expect(body.fileType).toBe("code");
   });
 
+  it.each(["scratch:/persist", "uploads:/uploads"])("reviews a file outside the workspace (%s)", async (mapping) => {
+    const [dirName, mount] = mapping.split(":");
+    const workspace = path.join(tmpDir, "sessions", "full-layout", "workspace");
+    fs.mkdirSync(workspace, { recursive: true });
+    sessionId = "full-layout";
+    sessionManager.track(sessionId, "Full layout", workspace);
+    const dir = path.join(path.dirname(workspace), dirName);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "notes.md"), "# Notes\n\nShip it on Friday.\n");
+
+    const draft = await createDraft(`${mount}/notes.md`);
+    await addComment(draft.id, { kind: "selection", quotedText: "Friday", text: "Monday" });
+    const res = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/file-reviews/${draft.id}/send` });
+
+    expect(res.statusCode).toBe(200);
+    const { prompt } = res.json() as { prompt: string };
+    expect(prompt).toContain(`I've reviewed ${mount}/notes.md`);
+    expect(prompt).not.toContain("Comments on removed/edited text");
+  });
+
+  it("refuses an absolute path the session has not presented", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/sessions/${sessionId}/file-reviews/draft`,
+      payload: { filePath: "/etc/passwd" },
+    });
+    expect(res.statusCode).toBe(404);
+  });
+
   it("POST /file-reviews/draft is idempotent — returns the same draft on repeat calls", async () => {
     const first = await createDraft();
 
@@ -204,26 +233,22 @@ Unit and integration tests.
     expect(comment.line).toBe(2);
   });
 
-  it("POST /comments rejects line comment on a markdown review", async () => {
-    const draft = await createDraft();
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/${draft.id}/comments`,
-      payload: { kind: "line", line: 1, text: "no" },
-    });
-    expect(res.statusCode).toBe(400);
+  it("takes the comment kind the file is shown with, whatever its extension", async () => {
+    fs.writeFileSync(path.join(sessionDir, "plan.txt"), "Ship it on Friday.\n");
+    const draft = await createDraft("plan.txt");
+    await addComment(draft.id, { kind: "selection", quotedText: "Friday", text: "Monday" });
+    const res = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/file-reviews/${draft.id}/send` });
+    expect((res.json() as { prompt: string }).prompt).toContain("> Friday");
   });
 
-  it("POST /comments rejects selection comment on a code review", async () => {
-    const draft = await createDraft(codePath);
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/file-reviews/${draft.id}/comments`,
-      payload: { kind: "selection", quotedText: "anything", text: "x" },
-    });
-    expect(res.statusCode).toBe(400);
+  it("sends both kinds when a file was commented on as a document and as source", async () => {
+    const draft = await createDraft();
+    await addComment(draft.id, { kind: "selection", quotedText: "Plugin-based approach", text: "On the text" });
+    await addComment(draft.id, { kind: "line", line: 2, text: "On the source" });
+    const res = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/file-reviews/${draft.id}/send` });
+    const { prompt } = res.json() as { prompt: string };
+    expect(prompt).toContain("On the text");
+    expect(prompt).toContain("On the source");
   });
 
   it("POST /comments validates empty text", async () => {

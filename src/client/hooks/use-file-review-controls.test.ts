@@ -64,11 +64,11 @@ describe("useFileReviewControls — reviewable gate", () => {
     expect(result.current.reviewable).toBe(true);
   });
 
-  it("is false for an absolute (/persist) artifact", () => {
+  it("is true for a file outside the workspace", () => {
     const { result } = renderHook(() =>
       useFileReviewControls({ filePath: "/persist/x.html", kind: "html", content: "<h1/>" }),
     );
-    expect(result.current.reviewable).toBe(false);
+    expect(result.current.reviewable).toBe(true);
   });
 
   it("is false for a non-reviewable kind (image)", () => {
@@ -398,7 +398,7 @@ describe("useFileReviewControls — discardEmptyDraftNow", () => {
     act(() => { useFileReviewStore.setState({ discardEmptyDraft }); });
 
     const { result } = renderHook(() =>
-      useFileReviewControls({ filePath: "/persist/x.html", kind: "html", content: "<h1/>" }),
+      useFileReviewControls({ filePath: "docs/x.png", kind: "image", content: "data:..." }),
     );
     act(() => { result.current.discardEmptyDraftNow(); });
 

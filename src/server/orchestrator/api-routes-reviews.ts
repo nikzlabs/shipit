@@ -14,11 +14,14 @@ import {
   deleteDraftReview,
   sendReview,
 } from "./services/index.js";
+import { readPresentedFile } from "./presented-file-read.js";
 
 export async function registerReviewRoutes(
   app: FastifyInstance,
   deps: ApiDeps,
 ): Promise<void> {
+  const presentedReader = (sessionId: string) => (filePath: string) => readPresentedFile(deps, sessionId, filePath);
+
   app.get<{
     Params: { sessionId: string };
     Querystring: { filePath?: string };
@@ -71,7 +74,7 @@ export async function registerReviewRoutes(
       const dir = resolveSessionDir(deps.sessionManager, sessionId, reply);
       if (!dir) return;
       try {
-        return await ensureDraftReview(deps.reviewStore!, sessionId, filePath, dir);
+        return await ensureDraftReview(deps.reviewStore!, sessionId, filePath, dir, presentedReader(sessionId));
       } catch (err) {
         sendServiceError(reply, err, "Failed to ensure draft");
       }
@@ -170,7 +173,13 @@ export async function registerReviewRoutes(
         return;
       }
       try {
-        return await sendReview(deps.reviewStore!, request.params.reviewId, dir, note);
+        return await sendReview(
+          deps.reviewStore!,
+          request.params.reviewId,
+          dir,
+          note,
+          presentedReader(request.params.sessionId),
+        );
       } catch (err) {
         sendServiceError(reply, err, "Failed to send review");
       }

@@ -14,7 +14,10 @@ export interface PendingSelection {
   blockIndex: number;
 }
 
-export interface SelectionSnapshot extends PendingSelection {
+export interface SelectionSnapshot {
+  copiedText: string;
+  range: Range;
+  blockIndex: number;
   first: DOMRect;
   last: DOMRect;
 }

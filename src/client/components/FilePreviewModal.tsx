@@ -13,6 +13,7 @@ import { useFileStore } from "../stores/file-store.js";
 import { useFileReviewControls } from "../hooks/use-file-review-controls.js";
 import { kindFromPreviewType, supportsSourceToggle } from "../utils/file-content-kind.js";
 import { isEditableFilePath, type FilePreviewType } from "../utils/file-preview-type.js";
+import { viewerReviewPath } from "../utils/review-path.js";
 import { sessionFileUrlPath } from "../utils/session-file-path.js";
 import { WithTooltip } from "./ui/tooltip.js";
 import { Spinner } from "./Spinner.js";
@@ -83,8 +84,9 @@ export function FilePreviewModal({
   // eslint-disable-next-line no-restricted-syntax -- reset toggle when the previewed file changes
   useEffect(() => { setViewMode("rendered"); setPresentError(null); }, [filePath]);
 
+  const filePathForReview = viewerReviewPath(filePath);
   const review = useFileReviewControls({
-    filePath,
+    filePath: filePathForReview,
     kind,
     content,
     onSendComments,
@@ -251,7 +253,7 @@ export function FilePreviewModal({
           ) : (
             <FileContentView
               key={filePath}
-              filePath={filePath}
+              filePath={filePathForReview}
               content={content}
               kind={kind}
               sessionId={sessionId}
@@ -272,7 +274,7 @@ export function FilePreviewModal({
             composing={review.composing}
             onSend={review.handleSend}
             onCancel={handleClose}
-            sendDialog={<FileReviewSendDialog controls={review} filePath={filePath} />}
+            sendDialog={<FileReviewSendDialog controls={review} filePath={filePathForReview} />}
           />
         )}
       </DialogContent>

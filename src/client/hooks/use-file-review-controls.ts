@@ -4,7 +4,6 @@ import { useFileReviewStore } from "../stores/file-review-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useUiStore } from "../stores/ui-store.js";
 import {
-  isRepoReviewablePath,
   supportsKindReview,
   type ContentKind,
 } from "../utils/file-content-kind.js";
@@ -15,6 +14,7 @@ import type { ReviewComment, FileReview } from "../../server/shared/types.js";
 const EMPTY_HISTORY: FileReview[] = [];
 
 export interface UseFileReviewControlsArgs {
+  /** From `reviewPath` / `viewerReviewPath`: it is the key the comments are stored under. */
   filePath: string;
   kind: ContentKind;
   content: string | null;
@@ -88,9 +88,7 @@ export function useFileReviewControls({
   const sendDraft = useFileReviewStore((s) => s.sendDraft);
   const discardEmptyDraft = useFileReviewStore((s) => s.discardEmptyDraft);
 
-  // Reviews are offered only for workspace-relative paths.
-  const reviewable =
-    !!sessionId && !!filePath && isRepoReviewablePath(filePath) && supportsKindReview(kind);
+  const reviewable = !!sessionId && !!filePath && supportsKindReview(kind);
 
   // eslint-disable-next-line no-restricted-syntax -- one-shot fetch tied to (session, file) identity
   useEffect(() => {

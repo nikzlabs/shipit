@@ -3,11 +3,7 @@ import { usePresentStore, type Presentation } from "../stores/present-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useFileReviewStore } from "../stores/file-review-store.js";
 import { revealWorkspaceTab } from "./reveal-workspace-tab.js";
-
-/** The viewer opens `/docs/plan.md` from the repository root; the worker would read it from the container's. */
-function presentPath(filePath: string): string {
-  return /^\/(persist|uploads)\//.test(filePath) ? filePath : filePath.replace(/^\//, "");
-}
+import { viewerPathInContainer, viewerReviewPath } from "./review-path.js";
 
 /**
  * Show the file open in the viewer dialog in the Present tab instead, so the chat is reachable beside it.
@@ -23,13 +19,13 @@ export async function openInPresent(filePath: string): Promise<string | null> {
     const res = await fetch(`/api/sessions/${sessionId}/present`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ file: presentPath(filePath) }),
+      body: JSON.stringify({ file: viewerPathInContainer(filePath) }),
     });
     const body = (await res.json().catch(() => ({}))) as Partial<Presentation> & { error?: string };
     if (!res.ok || !body.presentId) throw new Error(body.error ?? `HTTP ${res.status}`);
     if (!stillWanted()) return null;
     // Closing the dialog now would discard a comment started during the request.
-    if (useFileReviewStore.getState().composingByKey[`${sessionId}::${filePath}`]?.length) {
+    if (useFileReviewStore.getState().composingByKey[`${sessionId}::${viewerReviewPath(filePath)}`]?.length) {
       return "Finish your comment, then press Present again.";
     }
     // The WebSocket announces the same entry; whichever copy is second is a replay.

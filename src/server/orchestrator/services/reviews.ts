@@ -6,7 +6,9 @@ import type {
   ReviewComment,
   SelectionReviewComment,
 } from "../../shared/types.js";
-import { readFileWithinRoot } from "../session-file-open.js";
+import { readFileWithinRoot, resolveSessionFilePath } from "../session-file-open.js";
+import { renderedMarkdownText } from "../../shared/markdown-blocks.js";
+import { indexForQuotes, locateQuote } from "../../shared/quote-match.js";
 import { ServiceError } from "./types.js";
 
 interface ReanchoredSplit {
@@ -14,35 +16,16 @@ interface ReanchoredSplit {
   orphaned: SelectionReviewComment[];
 }
 
-export function locateSelection(
-  content: string,
-  comment: Pick<SelectionReviewComment, "quotedText" | "contextBefore" | "contextAfter">,
-): number {
-  if (comment.quotedText === "") return -1;
-  let from = 0;
-  let firstMatch = -1;
-  while (from <= content.length) {
-    const idx = content.indexOf(comment.quotedText, from);
-    if (idx === -1) break;
-    if (firstMatch === -1) firstMatch = idx;
-    const before = content.slice(Math.max(0, idx - comment.contextBefore.length), idx);
-    const after = content.slice(idx + comment.quotedText.length, idx + comment.quotedText.length + comment.contextAfter.length);
-    if (
-      (comment.contextBefore === "" || before.endsWith(comment.contextBefore)) &&
-      (comment.contextAfter === "" || after.startsWith(comment.contextAfter))
-    ) {
-      return idx;
-    }
-    from = idx + 1;
-  }
-  return firstMatch;
-}
-
+/**
+ * `text` is the document as the reader sees it, because that is what a selection quotes. Anchored
+ * comments come back in document order.
+ */
 export function reanchorComments(
   comments: ReviewComment[],
-  content: string,
+  text: string,
 ): ReanchoredSplit & { lines: ReviewComment[] } {
-  const anchored: SelectionReviewComment[] = [];
+  const index = indexForQuotes(text);
+  const located: { comment: SelectionReviewComment; at: number }[] = [];
   const orphaned: SelectionReviewComment[] = [];
   const lines: ReviewComment[] = [];
 
@@ -51,13 +34,12 @@ export function reanchorComments(
       lines.push(comment);
       continue;
     }
-    if (locateSelection(content, comment) >= 0) {
-      anchored.push(comment);
-    } else {
-      orphaned.push(comment);
-    }
+    const at = locateQuote(index, comment);
+    if (at >= 0) located.push({ comment, at });
+    else orphaned.push(comment);
   }
 
+  const anchored = located.sort((a, b) => a.at - b.at).map(({ comment }) => comment);
   return { anchored, orphaned, lines };
 }
 
@@ -68,15 +50,22 @@ export function detectFileReviewType(filePath: string): FileReviewType {
   return MARKDOWN_EXTS.has(ext) ? "markdown" : "code";
 }
 
-async function readFileSafe(workspaceDir: string, filePath: string): Promise<string | null> {
-  const fullPath = path.resolve(workspaceDir, filePath);
-  if (!fullPath.startsWith(path.resolve(workspaceDir))) {
+/** Reads a file only the session's container can reach; null when there is none. */
+export type ReadPresentedFile = (filePath: string) => Promise<string | null>;
+
+async function readReviewedFile(
+  workspaceDir: string,
+  filePath: string,
+  readPresented?: ReadPresentedFile,
+): Promise<string | null> {
+  if (!path.isAbsolute(filePath) && !path.resolve(workspaceDir, filePath).startsWith(path.resolve(workspaceDir))) {
     throw new ServiceError(400, "Invalid file path");
   }
   try {
-    return (await readFileWithinRoot(workspaceDir, filePath)).toString("utf-8");
+    const { dir, relPath } = resolveSessionFilePath(workspaceDir, filePath);
+    return (await readFileWithinRoot(dir, relPath)).toString("utf-8");
   } catch {
-    return null;
+    return await readPresented?.(filePath) ?? null;
   }
 }
 
@@ -101,12 +90,13 @@ export async function ensureDraftReview(
   sessionId: string,
   filePath: string,
   workspaceDir: string,
+  readPresented?: ReadPresentedFile,
 ): Promise<FileReview> {
   const existing = reviewStore.getDraft(sessionId, filePath);
   if (existing) return existing;
 
   const fileType = detectFileReviewType(filePath);
-  const content = await readFileSafe(workspaceDir, filePath);
+  const content = await readReviewedFile(workspaceDir, filePath, readPresented);
   if (content === null) {
     throw new ServiceError(404, "File not found");
   }
@@ -135,10 +125,7 @@ export function addSelectionComment(
   if (!quotedText.trim()) {
     throw new ServiceError(400, "Selection text cannot be empty");
   }
-  const review = requireDraft(reviewStore, reviewId, "Cannot add comments to a sent review");
-  if (review.fileType !== "markdown") {
-    throw new ServiceError(400, "Selection comments are only valid on markdown files");
-  }
+  requireDraft(reviewStore, reviewId, "Cannot add comments to a sent review");
   return reviewStore.addSelectionComment(
     reviewId,
     quotedText,
@@ -160,10 +147,7 @@ export function addLineComment(
   if (!Number.isInteger(line) || line < 1) {
     throw new ServiceError(400, "Line must be a positive integer");
   }
-  const review = requireDraft(reviewStore, reviewId, "Cannot add comments to a sent review");
-  if (review.fileType !== "code") {
-    throw new ServiceError(400, "Line comments are only valid on code files");
-  }
+  requireDraft(reviewStore, reviewId, "Cannot add comments to a sent review");
   return reviewStore.addLineComment(reviewId, line, text);
 }
 
@@ -205,22 +189,30 @@ function noteBlock(note: string | undefined): string {
   return trimmed ? `${trimmed}\n\n` : "";
 }
 
+/**
+ * The comments decide the form, not the file's extension: the same file can be shown as a document
+ * in one place and as source in another, and a review can then hold both kinds.
+ */
 export function buildReviewPrompt(
   filePath: string,
-  fileType: FileReviewType,
   comments: ReviewComment[],
   fileContent: string,
   note?: string,
 ): string {
-  if (fileType === "markdown") {
-    return buildMarkdownPrompt(filePath, comments, fileContent, note);
-  }
-  return buildCodePrompt(filePath, comments, fileContent, note);
+  const selections = comments.filter((c) => c.kind === "selection");
+  const lines = comments.filter((c) => c.kind === "line");
+  if (selections.length === 0) return buildCodePrompt(filePath, lines, fileContent, note);
+  const prompt = buildMarkdownPrompt(filePath, selections, fileContent, note);
+  return lines.length === 0 ? prompt : `${prompt}\n\n${buildCodePrompt(filePath, lines, fileContent)}`;
 }
 
 function truncateForPrompt(text: string, max = 200): string {
   if (text.length <= max) return text;
   return `${text.slice(0, max)}…`;
+}
+
+function blockquote(text: string): string {
+  return text.split("\n").map((line) => `> ${line}`.trimEnd()).join("\n");
 }
 
 function buildMarkdownPrompt(
@@ -229,16 +221,13 @@ function buildMarkdownPrompt(
   fileContent: string,
   note?: string,
 ): string {
-  const { anchored, orphaned } = reanchorComments(comments, fileContent);
-  const inDocOrder = [...anchored].sort((a, b) => {
-    return locateSelection(fileContent, a) - locateSelection(fileContent, b);
-  });
+  const { anchored, orphaned } = reanchorComments(comments, renderedMarkdownText(fileContent));
 
   let prompt = `I've reviewed ${filePath} and have the following feedback:\n\n`;
   prompt += noteBlock(note);
 
-  for (const c of inDocOrder) {
-    prompt += `> ${truncateForPrompt(c.quotedText)}\n\n`;
+  for (const c of anchored) {
+    prompt += `${blockquote(truncateForPrompt(c.quotedText.trim()))}\n\n`;
     prompt += `${c.text}\n\n`;
   }
 
@@ -296,6 +285,7 @@ export async function sendReview(
   reviewId: string,
   workspaceDir: string,
   note?: string,
+  readPresented?: ReadPresentedFile,
 ): Promise<{ prompt: string; review: FileReview }> {
   const review = requireDraft(reviewStore, reviewId, "Review already sent");
   if (review.comments.length === 0) {
@@ -305,12 +295,11 @@ export async function sendReview(
     throw new ServiceError(400, `Note must be ${MAX_NOTE_LENGTH} characters or fewer`);
   }
 
-  const content = (await readFileSafe(workspaceDir, review.filePath)) ?? "";
+  const content = (await readReviewedFile(workspaceDir, review.filePath, readPresented)) ?? "";
   // Re-read after the await: a comment added meanwhile must be in the prompt, not only in the sent review.
   const current = reviewStore.getReview(reviewId) ?? review;
   const prompt = buildReviewPrompt(
     current.filePath,
-    current.fileType,
     current.comments,
     content,
     note,

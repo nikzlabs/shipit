@@ -7,7 +7,6 @@ import { DatabaseManager } from "../../shared/database.js";
 import { FileReviewStore } from "../review-store.js";
 import {
   reanchorComments,
-  locateSelection,
   buildReviewPrompt,
   detectFileReviewType,
   sendReview,
@@ -55,43 +54,6 @@ describe("detectFileReviewType", () => {
     expect(detectFileReviewType("src/foo.ts")).toBe("code");
     expect(detectFileReviewType("Makefile")).toBe("code");
     expect(detectFileReviewType("a/b.json")).toBe("code");
-  });
-});
-
-describe("locateSelection", () => {
-  it("returns the first occurrence when quoted text is unique", () => {
-    const content = "alpha beta gamma";
-    expect(locateSelection(content, { quotedText: "beta", contextBefore: "", contextAfter: "" })).toBe(6);
-  });
-
-  it("disambiguates by contextBefore/contextAfter when quoted text repeats", () => {
-    const content = "the cat sat. then the cat ran.";
-    const before = locateSelection(content, {
-      quotedText: "cat",
-      contextBefore: "the ",
-      contextAfter: " sat",
-    });
-    const after = locateSelection(content, {
-      quotedText: "cat",
-      contextBefore: "the ",
-      contextAfter: " ran",
-    });
-    expect(before).toBe(4);
-    expect(after).toBe(22);
-  });
-
-  it("returns -1 when quoted text is missing", () => {
-    expect(locateSelection("hello world", { quotedText: "absent", contextBefore: "", contextAfter: "" })).toBe(-1);
-  });
-
-  it("falls back to the first occurrence when no occurrence matches context", () => {
-    const content = "alpha beta gamma";
-    const idx = locateSelection(content, {
-      quotedText: "beta",
-      contextBefore: "wrong",
-      contextAfter: "context",
-    });
-    expect(idx).toBe(6);
   });
 });
 
@@ -150,7 +112,7 @@ describe("buildReviewPrompt (markdown)", () => {
       selectionComment({ id: "c2", quotedText: "Needs a diagram", text: "Add the diagram" }),
     ];
 
-    const prompt = buildReviewPrompt("docs/001-feature/plan.md", "markdown", comments, CONTENT);
+    const prompt = buildReviewPrompt("docs/001-feature/plan.md", comments, CONTENT);
 
     expect(prompt).toContain("> Scope is unclear");
     expect(prompt).toContain("Clarify scope");
@@ -166,7 +128,7 @@ describe("buildReviewPrompt (markdown)", () => {
       selectionComment({ id: "c2", quotedText: "deleted phrase", text: "Was important" }),
     ];
 
-    const prompt = buildReviewPrompt("plan.md", "markdown", comments, CONTENT);
+    const prompt = buildReviewPrompt("plan.md", comments, CONTENT);
 
     expect(prompt).toContain("### Comments on removed/edited text");
     expect(prompt).toContain("«deleted phrase»");
@@ -179,7 +141,7 @@ describe("buildReviewPrompt (markdown)", () => {
       selectionComment({ id: "c1", quotedText: "Scope is unclear", text: "first" }),
     ];
 
-    const prompt = buildReviewPrompt("plan.md", "markdown", comments, CONTENT);
+    const prompt = buildReviewPrompt("plan.md", comments, CONTENT);
 
     const idxFirst = prompt.indexOf("first");
     const idxSecond = prompt.indexOf("second");
@@ -205,7 +167,7 @@ describe("buildReviewPrompt (code)", () => {
       lineComment({ id: "c1", line: 3, text: "first comment" }),
     ];
 
-    const prompt = buildReviewPrompt("src/foo.ts", "code", comments, fileContent);
+    const prompt = buildReviewPrompt("src/foo.ts", comments, fileContent);
 
     const idxFirst = prompt.indexOf("first comment");
     const idxSecond = prompt.indexOf("second comment");
@@ -221,9 +183,62 @@ describe("buildReviewPrompt (code)", () => {
     const fileContent = "a\nb\nc\nd\ne";
     const comments = [lineComment({ id: "c1", line: 1, text: "first" })];
 
-    const prompt = buildReviewPrompt("a.ts", "code", comments, fileContent);
+    const prompt = buildReviewPrompt("a.ts", comments, fileContent);
     expect(prompt).toContain("→ 1 │ a");
     expect(prompt).not.toContain(" 0 │");
+  });
+});
+
+describe("buildReviewPrompt (selections over formatting)", () => {
+  const quoted = (content: string, quotedText: string) =>
+    !buildReviewPrompt("a.md", [selectionComment({ quotedText, text: "note" })], content).includes("removed/edited text");
+
+  it.each([
+    ["bold", "Ship it on **Friday**.", "Ship it on Friday"],
+    ["italic and strikethrough", "Ship _it_ on ~~Monday~~ Friday.", "Ship it on Monday Friday"],
+    ["a link", "See [the plan](https://example.com/plan) first.", "See the plan first"],
+    ["a reference link defined elsewhere", "See [the plan][p] first.\n\n[p]: https://example.com", "See [the plan][p] first"],
+    ["a reference link defined inside a quote", "See [the plan][p] first.\n\n> [p]: https://example.com", "See [the plan][p] first"],
+    ["an indented list with a code block", "  - first\n\n      Ship it on **Friday**", "Ship it on **Friday**"],
+    ["inline code", "Run `npm test` now.", "Run npm test now"],
+    ["a wrapped line", "Ship it\non Friday.", "Ship it on Friday"],
+    ["escapes and entities", "Fish \\& chips &amp; peas.", "Fish & chips & peas"],
+    ["hidden HTML", "Ship <b>it</b><!-- soon --> now.", "Ship it now"],
+    ["two paragraphs", "First **one**.\n\nSecond one.", "First one.\n\nSecond one."],
+    ["list items", "- alpha\n- **beta**", "alpha\nbeta"],
+    ["table cells", "| A | B |\n| - | - |\n| one | *two* |", "one\ttwo"],
+  ])("finds a selection over %s", (_name, content, quotedText) => {
+    expect(quoted(content, quotedText)).toBe(true);
+  });
+
+  it.each([
+    ["removed text", "Ship it on **Monday**.", "Ship it on Friday"],
+    ["text left only in a link address", "See [the plan](https://example.com/friday).", "friday"],
+    ["words that were joined", "It is nowhere.", "now here"],
+    ["a footnote the viewer does not show", "A[^1]\n\n[^1]: Friday", "Friday"],
+    ["a table cell beyond the header", "| A |\n| - |\n| one | Friday |", "Friday"],
+    ["text left only in a hidden comment", "Ship it.<!-- Friday -->", "Friday"],
+    ["text left only in the frontmatter", "---\ntitle: Friday\n---\nShip it.", "Friday"],
+  ])("still flags %s", (_name, content, quotedText) => {
+    expect(quoted(content, quotedText)).toBe(false);
+  });
+
+  it("orders repeated words by the occurrence each comment is on", () => {
+    const content = "The **big** cat sat.\n\nMiddle.\n\nThe **big** cat ran.";
+    const prompt = buildReviewPrompt("a.md", [
+      selectionComment({ id: "c1", quotedText: "big cat", contextBefore: "The ", contextAfter: " ran.", text: "third" }),
+      selectionComment({ id: "c2", quotedText: "Middle", text: "second" }),
+      selectionComment({ id: "c3", quotedText: "big cat", contextBefore: "The ", contextAfter: " sat.", text: "first" }),
+    ], content);
+    const at = ["first", "second", "third"].map((text) => prompt.indexOf(text));
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+  });
+
+  it("keeps a selection of several paragraphs in one quote block", () => {
+    const prompt = buildReviewPrompt(
+      "a.md", [selectionComment({ quotedText: "One.\n\nTwo.\n", text: "note" })], "One.\n\nTwo.",
+    );
+    expect(prompt).toContain("\n\n> One.\n>\n> Two.\n\nnote\n\n");
   });
 });
 
@@ -236,7 +251,7 @@ describe("buildReviewPrompt (note)", () => {
 
   it("puts the note after the lead-in line and before the first comment (markdown)", () => {
     const prompt = buildReviewPrompt(
-      "plan.md", "markdown", MARKDOWN_COMMENTS, CONTENT, "Overall this reads as a design doc.",
+      "plan.md", MARKDOWN_COMMENTS, CONTENT, "Overall this reads as a design doc.",
     );
 
     const leadIn = prompt.indexOf("I've reviewed plan.md");
@@ -249,7 +264,7 @@ describe("buildReviewPrompt (note)", () => {
 
   it("puts the note after the lead-in line and before the first comment (code)", () => {
     const prompt = buildReviewPrompt(
-      "src/foo.ts", "code", CODE_COMMENTS, "x", "Do not restructure the file.",
+      "src/foo.ts", CODE_COMMENTS, "x", "Do not restructure the file.",
     );
 
     const leadIn = prompt.indexOf("I have the following comments");
@@ -262,22 +277,22 @@ describe("buildReviewPrompt (note)", () => {
 
   it("keeps the closing instruction last", () => {
     for (const note of [undefined, "A note."]) {
-      const prompt = buildReviewPrompt("src/foo.ts", "code", CODE_COMMENTS, "x", note);
+      const prompt = buildReviewPrompt("src/foo.ts", CODE_COMMENTS, "x", note);
       expect(prompt.endsWith("Please address each comment.")).toBe(true);
     }
   });
 
   it("leaves the prompt byte-identical when there is no note", () => {
-    const withoutArg = buildReviewPrompt("plan.md", "markdown", MARKDOWN_COMMENTS, CONTENT);
-    expect(buildReviewPrompt("plan.md", "markdown", MARKDOWN_COMMENTS, CONTENT, undefined))
+    const withoutArg = buildReviewPrompt("plan.md", MARKDOWN_COMMENTS, CONTENT);
+    expect(buildReviewPrompt("plan.md", MARKDOWN_COMMENTS, CONTENT, undefined))
       .toBe(withoutArg);
-    expect(buildReviewPrompt("plan.md", "markdown", MARKDOWN_COMMENTS, CONTENT, "   \n  "))
+    expect(buildReviewPrompt("plan.md", MARKDOWN_COMMENTS, CONTENT, "   \n  "))
       .toBe(withoutArg);
   });
 
   it("trims the note", () => {
     const prompt = buildReviewPrompt(
-      "plan.md", "markdown", MARKDOWN_COMMENTS, CONTENT, "  padded  ",
+      "plan.md", MARKDOWN_COMMENTS, CONTENT, "  padded  ",
     );
     expect(prompt).toContain("feedback:\n\npadded\n\n");
   });

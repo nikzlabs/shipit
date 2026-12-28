@@ -1,7 +1,5 @@
 import { parseIssuePointers } from "../../server/shared/doc-issue-pointers.js";
-import { frontmatterText } from "../../server/shared/frontmatter-text.js";
-
-const FRONTMATTER_RE = /^---\s*\n([\s\S]*?)\n---\s*\n?/;
+import { FRONTMATTER_RE, frontmatterText } from "../../server/shared/frontmatter-text.js";
 
 export interface ParsedFrontmatter {
 

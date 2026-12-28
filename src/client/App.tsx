@@ -55,6 +55,7 @@ import { MessageInput, type SendPayload } from "./components/MessageInput.js";
 import { sendUserTurn } from "./utils/send-user-turn.js";
 import { answerRequestId } from "./utils/question-answers.js";
 import { openInPresent } from "./utils/open-in-present.js";
+import { viewerReviewPath } from "./utils/review-path.js";
 import {
   consumeMergeContinueIntent,
   mergeContinueFrameFields,
@@ -1056,7 +1057,7 @@ export default function App() {
       const { prompt, filePaths, commentCount } = payload;
       // Another file can have been opened while the review was sent.
       const { previewFile, closePreview } = useFileStore.getState();
-      if (previewFile && filePaths.includes(previewFile)) closePreview();
+      if (previewFile && filePaths.includes(viewerReviewPath(previewFile))) closePreview();
       useUiStore.getState().setMobilePanel("chat");
       const sid = useSessionStore.getState().sessionId;
       sendUserTurn({

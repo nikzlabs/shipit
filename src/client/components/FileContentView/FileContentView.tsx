@@ -50,6 +50,7 @@ export function FileContentView({
           content={content}
           sessionId={sessionId}
           comments={markdownComments}
+          lineComments={codeComments}
           readOnly={readOnly}
           shipitLinks={shipitLinks}
         />
