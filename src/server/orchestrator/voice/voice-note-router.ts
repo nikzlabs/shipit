@@ -84,6 +84,7 @@ export async function routeVoiceNote(
 ): Promise<RouteVoiceNoteResult> {
   const { runner, sessionId, credentialStore, source, chatHistoryManager } = deps;
   const state = stateFor(runner);
+  const id = (deps.idFactory ?? defaultId)();
   if (source === "authored") {
     state.authored = true;
     // Record before awaiting the webhook so observation and bridge delivery cannot race.
@@ -102,16 +103,9 @@ export async function routeVoiceNote(
         duplicate: true,
       };
     }
-    const id = (deps.idFactory ?? defaultId)();
     state.authoredPayloads.set(fingerprint, { id, path });
   }
 
-  const id = source === "authored"
-    ? state.authoredPayloads.get(JSON.stringify({
-        summary: payload.summary,
-        context: payload.context ?? null,
-      }))!.id
-    : (deps.idFactory ?? defaultId)();
   if (savedBeforeReplay(runner, ({ voiceNote: v }) => v?.headline === payload.summary && v.kind === source)) {
     return { id, native: false, webhook: false, duplicate: true };
   }

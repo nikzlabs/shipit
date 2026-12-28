@@ -19,7 +19,6 @@ import {
   getAgentCapabilities,
   getContextWindowForModel,
 } from "../../shared/agent-registry.js";
-import type { VoiceNotePayload, VoiceNoteSource } from "../../shared/types/voice-note-types.js";
 import { buildErrorRow, emitChatCard, emitNoticeInTurn, finalizeTurnRows, persistTurnInProgress, savedBeforeReplay } from "../chat-card-persistence.js";
 import { denyAbandonedPermissionCards, settlePermissionCard } from "../permission-cards.js";
 import { buildUnansweredPermissionNotice, watchPermissionWait } from "../permission-wait-notice.js";
@@ -43,7 +42,7 @@ import {
   stampLastGroup,
   steerToQueuedMessage,
 } from "./agent-message-builder.js";
-import { derivePermissionHeadline, observeVoiceNotes } from "./agent-voice-handler.js";
+import { derivePermissionHeadline, observeVoiceNotes, type DeliverVoiceNote } from "./agent-voice-handler.js";
 import { retireFinishedBackgroundSubagent } from "./subagent-retire.js";
 import { wireAuthRequiredHandler } from "./agent-auth-handler.js";
 import {
@@ -82,11 +81,7 @@ export interface AgentListenerDeps {
   markCredentialRouteAuthFailed?: (routeId: string) => void;
   clearCredentialRouteAuthFailed?: (routeId: string) => void;
   onAgentAuthRequired?: (agentId: AgentId, accountId?: string) => void;
-  deliverVoiceNote?: (
-    payload: VoiceNotePayload,
-    runner: SessionRunnerInterface,
-    source: VoiceNoteSource,
-  ) => void;
+  deliverVoiceNote?: DeliverVoiceNote;
 }
 
 // Whitespace-tolerant because the trimmed chunks it is matched across lose a split space.
