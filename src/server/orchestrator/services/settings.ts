@@ -33,7 +33,7 @@ import {
   resolveReviewerPinPatch,
 } from "./reviewer-settings.js";
 import { buildRoleSettings } from "./roles.js";
-import { planRoleWrites } from "./role-settings.js";
+import { applyRoleWrites, planRoleWrites } from "./role-settings.js";
 import type { ProviderAccountManager } from "../provider-account-manager.js";
 import type { SessionManager } from "../sessions.js";
 import type { SessionRunnerInterface, SessionRunnerRegistry } from "../session-runner.js";
@@ -529,20 +529,9 @@ export async function saveGlobalSettings(
         credentialStore.setSelectionMode(target.serviceId, target.billingMode, mode);
       }
       for (const [slot, pin] of reviewerWrites) credentialStore.setReviewerPin(slot, pin);
-      if (roleWrites) {
-        // Re-planned here, in one synchronous run with the writes: a role plan carries an
-        // existence check, and another save can land in an await since the validation above.
-        for (const plan of planRoleWrites(roleWrites, credentialStore, { credentialStore })) {
-          // Create before deleting the old name so a crash cannot lose both
-          // copies — and only delete once the create is DURABLE, because a
-          // rolled-back create followed by a successful delete loses the role
-          // outright.
-          const created = credentialStore.setRole(plan.name, plan.role);
-          if (created.status === "applied" && plan.previousName && plan.previousName !== plan.name) {
-            credentialStore.setRole(plan.previousName, null);
-          }
-        }
-      }
+      // It plans again, in one synchronous run with the writes: a role plan carries an
+      // existence check, and another save can land in an await since the validation above.
+      if (roleWrites) applyRoleWrites(roleWrites, credentialStore, { credentialStore });
     }).outcome);
   }
 

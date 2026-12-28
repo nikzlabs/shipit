@@ -14,7 +14,7 @@ import type {
 import { describeIssueEvent, describeIssueFilters, sameIssueEvent } from "../../shared/issue-rule-describe.js";
 import { isPluginFeedbackDestination, type TrackerDestination } from "../../shared/declared-tracker.js";
 import { resolveDestinationByName } from "../../shared/issue-ref-resolution.js";
-import { githubTrackerId, parseOwnerRepo, trackerKeyOf } from "../../shared/tracker-id.js";
+import { githubTrackerId, isLinearTracker, parseOwnerRepo, trackerKeyOf } from "../../shared/tracker-id.js";
 import type { PersistedMessage } from "../chat-history.js";
 import { emitChatCard } from "../chat-card-persistence.js";
 import type { IssueRuleProposal, IssueRuleProposalRecord, IssueRuleProposalStore } from "../issue-rule-proposal-store.js";
@@ -34,7 +34,8 @@ import {
 import { parseIssueRuleProposal, type ProposedIssueRule } from "./issue-rule-yaml.js";
 import { inheritedSelection, paramNames, paramValues, withParams } from "./schedule-proposal.js";
 import { readScheduleSpec, type ScheduleSpecDeps } from "./schedules.js";
-import { ServiceError } from "./types.js";
+import { getErrorMessage } from "../validation.js";
+import { refuse, ServiceError } from "./types.js";
 
 /** docs/350-issue-event-triggers → The rule: the agent proposes it, and it exists once the user confirms. */
 export interface IssueRuleDeps extends ScheduleSpecDeps {
@@ -68,16 +69,12 @@ function claimDeps(deps: IssueRuleDeps): CardClaimDeps<"issueRuleProposal", Issu
   return { chatHistoryManager: deps.chatHistoryManager, records: deps.proposals, getRunnerRegistry: deps.getRunnerRegistry };
 }
 
-function refuse(message: string): never {
-  throw new ServiceError(400, message);
-}
-
 const KIND_LABEL = { github: "GitHub", linear: "Linear" } as const;
 type ProposedTracker = IssueRuleProposal["trackers"][number];
 type ProposedAccount = IssueRuleProposal["accounts"][number];
 
 const kindOf = (tracker: Pick<IssueRuleTracker, "id">): "github" | "linear" =>
-  tracker.id.startsWith("linear") ? "linear" : "github";
+  isLinearTracker(tracker.id) ? "linear" : "github";
 const trackerText = (t: ProposedTracker): string => (t.name ? `${t.name} (${t.key})` : t.key);
 const trackersText = (list: readonly ProposedTracker[]): string => list.map(trackerText).join(", ");
 const accountsText = (list: readonly ProposedAccount[], alsoShown: readonly ProposedAccount[] = []): string =>
@@ -162,7 +159,7 @@ async function pickAccounts(
       if (err instanceof TrackerResolutionError) {
         refuse(err.options.length > 0 ? `${err.message} Accounts there: ${err.options.join(", ")}.` : err.message);
       }
-      throw new ServiceError(502, err instanceof Error ? err.message : String(err));
+      throw new ServiceError(502, getErrorMessage(err));
     }
   };
 
@@ -199,7 +196,7 @@ async function resolveNames(
       try {
         return (await (what === "label" ? tracker.listLabels() : tracker.listStatuses())).map((entry) => entry.name);
       } catch (err) {
-        throw new ServiceError(502, `Could not read ${trackerText(t)}: ${err instanceof Error ? err.message : String(err)}`);
+        throw new ServiceError(502, `Could not read ${trackerText(t)}: ${getErrorMessage(err)}`);
       }
     }));
     return [...new Set(lists.flat())];

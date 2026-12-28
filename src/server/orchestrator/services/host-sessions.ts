@@ -1,4 +1,5 @@
 import type { SessionInfo } from "../../shared/types.js";
+import { composeProjectName } from "../compose-stack-reaper.js";
 import type { SessionManager } from "../sessions.js";
 import { ServiceError } from "./types.js";
 
@@ -73,10 +74,6 @@ export function containerNameForSession(sessionId: string): string {
   return `agent-${sessionId.slice(0, CONTAINER_ID_SLICE)}`;
 }
 
-export function composeProjectForSession(sessionId: string): string {
-  return `shipit-${sessionId.slice(0, CONTAINER_ID_SLICE)}`;
-}
-
 export function sanitizeRemoteUrlForInventory(raw: string): string | undefined {
   const url = raw.trim();
   if (!url) return undefined;
@@ -115,7 +112,7 @@ export function buildHostSessionView(
     lastUsedAt: session.lastUsedAt,
     diskTier: session.diskTier ?? "hot",
     containerName: containerNameForSession(session.id),
-    composeProject: composeProjectForSession(session.id),
+    composeProject: composeProjectName(session.id),
   };
   if (session.kind) view.kind = session.kind;
   if (session.branch) view.branch = session.branch;

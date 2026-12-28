@@ -166,8 +166,8 @@ while it is on, so neither card can be written from the other side of a toggle.
   sets `fresh: true`), `markSessionStatusStale(sessionId,
   ifWriteSeq)` (no-op when `writeSeq` moved), `takeOfferedActions(sessionId,
   offerIds)` (stamps `takenAt`; an unknown `offerId` marks nothing). Each runs
-  inside `runStatusExclusive`, the `runGoalExclusive` chain copied from
-  `agent-goal.ts:31`.
+  inside `runStatusExclusive`, a queue of its own from `createKeyedQueue`
+  (`services/keyed-queue.ts`).
 
 **Delivery.** The card is NOT on the session lists (`SessionListRow`): every tab
 receives `session_list` again on each change, and a card with a few offers is

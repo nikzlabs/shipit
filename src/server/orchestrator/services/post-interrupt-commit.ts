@@ -1,24 +1,11 @@
 // Interrupts may produce neither process exit nor a turn result to trigger the normal commit.
 import type { GitManager } from "../../shared/git.js";
-import type { GitHubAuthManager } from "../github-auth.js";
-import type { ChatHistoryManager } from "../chat-history.js";
-import type { CredentialStore } from "../credential-store.js";
-import type { SessionManager } from "../sessions.js";
-import type { PrStatusPoller } from "../pr-status-poller.js";
 import type { SessionRunnerInterface } from "../session-runner.js";
 import { postTurnCommit } from "../ws-handlers/post-turn.js";
-import { emitPrLifecycleAfterCommit } from "./pr-lifecycle.js";
+import { emitPrLifecycleAfterCommit, type PrLifecycleDeps } from "./pr-lifecycle.js";
 import { getErrorMessage } from "../validation.js";
-import type { GenerateText } from "../non-turn-model.js";
 
-export interface PostInterruptCommitDeps {
-  sessionManager: SessionManager;
-  chatHistoryManager: ChatHistoryManager;
-  prStatusPoller: PrStatusPoller;
-  githubAuthManager: GitHubAuthManager;
-  credentialStore: CredentialStore;
-  generateText: GenerateText;
-  createGitManager: (dir: string) => GitManager;
+export interface PostInterruptCommitDeps extends PrLifecycleDeps {
   scheduleAutoPush?: (git: GitManager, sessionId?: string) => void;
   /** docs/298 — this path can be the one that clears a broken-workspace marker. */
   sseBroadcast?: (event: string, data: unknown) => void;
@@ -33,10 +20,10 @@ export function postInterruptCommitDepsFrom(
   deps: PostInterruptCommitDeps,
 ): { postInterruptCommitDeps: PostInterruptCommitDeps };
 export function postInterruptCommitDepsFrom(
-  deps: Partial<PostInterruptCommitDeps> & { prStatusPoller?: PrStatusPoller },
+  deps: Partial<PostInterruptCommitDeps>,
 ): { postInterruptCommitDeps: PostInterruptCommitDeps } | Record<string, never>;
 export function postInterruptCommitDepsFrom(
-  deps: Partial<PostInterruptCommitDeps> & { prStatusPoller?: PrStatusPoller },
+  deps: Partial<PostInterruptCommitDeps>,
 ): { postInterruptCommitDeps: PostInterruptCommitDeps } | Record<string, never> {
   const {
     prStatusPoller, sessionManager, chatHistoryManager, githubAuthManager,
@@ -96,15 +83,7 @@ export async function runPostInterruptCommit(args: {
     if (!commitHash || runner.disposed) return;
 
     await emitPrLifecycleAfterCommit({
-      deps: {
-        sessionManager: deps.sessionManager,
-        prStatusPoller: deps.prStatusPoller,
-        githubAuthManager: deps.githubAuthManager,
-        credentialStore: deps.credentialStore,
-        chatHistoryManager: deps.chatHistoryManager,
-        generateText: deps.generateText,
-        createGitManager: deps.createGitManager,
-      },
+      deps,
       sessionId,
       sessionDir,
       emit: (msg) => runner.emitMessage(msg),

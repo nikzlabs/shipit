@@ -180,6 +180,27 @@ export function createAutoPushScheduler(deps: AutoPushDeps): AutoPushScheduler {
     }
   };
 
+  const postNotice = (sessionId: string, notified: Set<string>, label: string, text: () => string): void => {
+    const runner = deps.getRunner(sessionId);
+    try {
+      emitNoticePostTurn(
+        // Emission precedes persistence; contain transport errors so the row still lands.
+        (m) => {
+          try {
+            runner?.emitMessage(m);
+          } catch (emitErr) {
+            console.error(`[auto-push] ${sessionId}: could not emit the ${label}:`, emitErr);
+          }
+        },
+        deps.chatHistory, sessionId, text(), "warn",
+      );
+    } catch (noticeErr) {
+      // Retry the notice on the next rejection if persistence failed.
+      notified.delete(sessionId);
+      console.error(`[auto-push] ${sessionId}: ${label} failed:`, noticeErr);
+    }
+  };
+
   const releaseHold = ({ runner, lease }: Pick<ArmedPush, "runner" | "lease">): void => {
     runner?.endPostTurnWork(lease);
   };
@@ -382,27 +403,8 @@ export function createAutoPushScheduler(deps: AutoPushDeps): AutoPushScheduler {
               + " discard commits that exist only on the remote, or the shape could not be measured.",
             );
           }
-          const runner = deps.getRunner(sessionId);
-          try {
-            emitNoticePostTurn(
-              // Emission precedes persistence; contain transport errors so the row still lands.
-              (m) => {
-                try {
-                  runner?.emitMessage(m);
-                } catch (emitErr) {
-                  console.error(`[auto-push] ${sessionId}: could not emit the diverged-push notice:`, emitErr);
-                }
-              },
-              deps.chatHistory,
-              sessionId,
-              formatDivergedPushNotice(shape, { forcePushBlocked: forcePushBlocked(sessionId) }),
-              "warn",
-            );
-          } catch (noticeErr) {
-            // Retry the notice on the next rejection if persistence failed.
-            notifiedDiverged.delete(sessionId);
-            console.error(`[auto-push] ${sessionId}: diverged-push notice failed:`, noticeErr);
-          }
+          postNotice(sessionId, notifiedDiverged, "diverged-push notice", () =>
+            formatDivergedPushNotice(shape, { forcePushBlocked: forcePushBlocked(sessionId) }));
           tellAgent(sessionId, DIVERGED_PUSH_AGENT_NOTICE);
         }
         return;
@@ -419,25 +421,7 @@ export function createAutoPushScheduler(deps: AutoPushDeps): AutoPushScheduler {
         reportGitText(sessionId, errMsg);
         if (!notifiedLfsUpload.has(sessionId)) {
           notifiedLfsUpload.add(sessionId);
-          const runner = deps.getRunner(sessionId);
-          try {
-            emitNoticePostTurn(
-              (m) => {
-                try {
-                  runner?.emitMessage(m);
-                } catch (emitErr) {
-                  console.error(`[auto-push] ${sessionId}: could not emit the LFS upload notice:`, emitErr);
-                }
-              },
-              deps.chatHistory,
-              sessionId,
-              formatLfsUploadNotice(err),
-              "warn",
-            );
-          } catch (noticeErr) {
-            notifiedLfsUpload.delete(sessionId);
-            console.error(`[auto-push] ${sessionId}: LFS upload notice failed:`, noticeErr);
-          }
+          postNotice(sessionId, notifiedLfsUpload, "LFS upload notice", () => formatLfsUploadNotice(err));
           tellAgent(sessionId, LFS_UPLOAD_AGENT_NOTICE);
         }
         return;
