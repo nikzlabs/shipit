@@ -362,9 +362,8 @@ export class ComposeCli {
   /** Keep sidecars when parent state is unknown; a false removal breaks DNS and HTTPS. */
   private async hasLiveNetnsParent(id: string): Promise<boolean> {
     try {
-      const parentId = netnsParentId((
-        await this.query(["inspect", "-f", "{{.HostConfig.NetworkMode}}", id], this.workspaceDir)
-      ).trim());
+      const mode = await this.query(["inspect", "-f", "{{.HostConfig.NetworkMode}}", id], this.workspaceDir);
+      const parentId = netnsParentId(mode.trim());
       if (!parentId) return true;
       // ps distinguishes absence from daemon failure and includes paused parents.
       const out = (
