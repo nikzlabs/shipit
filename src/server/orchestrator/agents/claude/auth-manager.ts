@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import * as pty from "node-pty";
 import type { IPty } from "node-pty";
@@ -17,10 +17,10 @@ import {
   type AgentAuthProgressPayload,
 } from "../auth-diagnostics.js";
 import {
+  ensureConfigDir,
   firstEpochMs,
   pickString,
   probeNestedString,
-  resolveSymlinkTarget,
 } from "../agent-auth-base.js";
 import { ensureClaudeUserConfigDefaults } from "./user-config.js";
 import type {
@@ -63,14 +63,7 @@ export function extractUrlFromBuffer(buffer: string): string | null {
 
   const joined = block.replace(/[\r\n]+/g, "");
 
-  let url = "";
-  for (const ch of joined) {
-    if (/[a-zA-Z0-9%=&?+\-_./:~!*'()]/.test(ch)) {
-      url += ch;
-    } else {
-      break;
-    }
-  }
+  const url = /^[a-zA-Z0-9%=&?+\-_./:~!*'()]+/.exec(joined)?.[0] ?? "";
   return url.length > 20 ? url : null;
 }
 
@@ -132,11 +125,7 @@ const CODE_PASTE_TRIGGER = /paste\s*code\s*here(?:\s*if\s*prompted)?/i;
 const LOGIN_COLS = 200;
 
 function ensureOnboardingComplete(userConfig: string, configDir: string): void {
-  try {
-    mkdirSync(resolveSymlinkTarget(configDir), { recursive: true });
-  } catch (err) {
-    console.warn("[auth] Failed to pre-create Claude config dir:", err);
-  }
+  ensureConfigDir(configDir, "[auth]");
   if (ensureClaudeUserConfigDefaults(userConfig)) {
     console.log("[auth] Updated", userConfig, "— onboarding + trust");
   }

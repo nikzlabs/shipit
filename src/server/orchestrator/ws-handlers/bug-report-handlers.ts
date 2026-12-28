@@ -35,13 +35,7 @@ function findBugCard(
   sessionId: string,
   cardId: string,
 ): { card: PersistedBugReport | undefined; terminal: boolean } {
-  let recorded: PersistedBugReport | undefined;
-  for (const entry of runner.recordedCards) {
-    if (entry.message.bugReport?.cardId === cardId) {
-      recorded = entry.message.bugReport;
-      break;
-    }
-  }
+  const recorded = runner.recordedCards.find((e) => e.message.bugReport?.cardId === cardId)?.message.bugReport;
   const stored = ctx.chatHistoryManager.getBugReportCard(sessionId, cardId);
   const card = runner.running ? (recorded ?? stored) : (stored ?? recorded);
   return { card, terminal: isTerminal(recorded) || isTerminal(stored) };

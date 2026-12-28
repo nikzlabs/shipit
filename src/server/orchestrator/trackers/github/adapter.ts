@@ -965,11 +965,8 @@ export class GitHubTracker implements Tracker {
   private async assertOk(res: Response): Promise<void> {
     const throttled = await this.throttleError(res);
     if (throttled) throw new Error(throttled);
-    if (res.status === 401 || res.status === 403) {
+    if (res.status === 401 || res.status === 403 || res.status === 404) {
       throw new Error(this.accessError(res.status));
-    }
-    if (res.status === 404) {
-      throw new Error(this.accessError(404));
     }
     if (!res.ok) {
       throw new Error(await parseGitHubError(res));
