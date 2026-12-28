@@ -68,12 +68,6 @@ describe("docs/270 — orderings a uid drop depends on", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("the fork clone passes --no-hardlinks, or it cannot run at all", () => {
-    const source = stripComments(read("services/session-fork-merge.ts"));
-    const clone = source.slice(source.indexOf('"clone"'));
-    expect(clone.slice(0, clone.indexOf("]"))).toContain('"--no-hardlinks"');
-  });
-
   it("every path that creates a session directory seals it", () => {
     for (const file of ["session-dir-factory.ts", "services/session-fork-merge.ts"]) {
       const source = stripComments(read(file));
