@@ -200,8 +200,17 @@ function audit(fields: AuditFields): void {
 function emitHostKeyCard(
   deps: SshServiceDeps,
   sessionId: string,
-  card: SshHostKeyCard,
+  host: Pick<SshHostPublic, "id" | "label" | "address">,
+  fields: Omit<SshHostKeyCard, "cardId" | "hostId" | "label" | "address" | "createdAt">,
 ): void {
+  const card: SshHostKeyCard = {
+    cardId: `ssh-host-key-${randomUUID()}`,
+    hostId: host.id,
+    label: host.label,
+    address: host.address,
+    ...fields,
+    createdAt: new Date().toISOString(),
+  };
   const persisted = { role: "assistant" as const, text: "", sshHostKey: card };
   const history = deps.chatHistoryManager;
   if (!history) return;
@@ -236,16 +245,11 @@ function refuseHostKeyMismatch(
   keyType: string,
   recordedFingerprint = host.hostKeyFingerprint,
 ): never {
-  emitHostKeyCard(deps, sessionId, {
-    cardId: `ssh-host-key-${randomUUID()}`,
-    hostId: host.id,
-    label: host.label,
-    address: host.address,
+  emitHostKeyCard(deps, sessionId, host, {
     kind: "mismatch",
     fingerprint: seenFingerprint,
     keyType,
     ...(recordedFingerprint ? { recordedFingerprint } : {}),
-    createdAt: new Date().toISOString(),
   });
   refuse(
     deps,
@@ -424,16 +428,11 @@ export async function signSshRequest(
     // agent failure, and without it the refusal has no explanation anywhere the
     // user looks (req 13, "the user can see why").
     if (current.address !== host.address || current.port !== host.port) {
-      emitHostKeyCard(deps, sessionId, {
-        cardId: `ssh-host-key-${randomUUID()}`,
-        hostId: host.id,
-        label: current.label,
-        address: current.address,
+      emitHostKeyCard(deps, sessionId, current, {
         kind: "unverified",
         fingerprint: seenFingerprint,
         keyType,
         scanFailure: "endpoint-changed",
-        createdAt: new Date().toISOString(),
       });
       refuse(
         deps,
@@ -451,18 +450,13 @@ export async function signSshRequest(
       if (!scan.keys.includes(bind.hostKeyBlob)) {
         const scanned = scan.keys[0];
         const scannedFingerprint = scanned ? fingerprintOf(scanned) : undefined;
-        emitHostKeyCard(deps, sessionId, {
-          cardId: `ssh-host-key-${randomUUID()}`,
-          hostId: host.id,
-          label: host.label,
-          address: host.address,
+        emitHostKeyCard(deps, sessionId, host, {
           kind: "unverified",
           fingerprint: seenFingerprint,
           keyType,
           ...(scannedFingerprint ? { scannedFingerprint } : {}),
           ...(scanned ? { scannedKeyType: blobType(Buffer.from(scanned, "base64")) ?? "unknown" } : {}),
           ...(scan.failure ? { scanFailure: scan.failure } : {}),
-          createdAt: new Date().toISOString(),
         });
         refuse(
           deps,
@@ -481,15 +475,10 @@ export async function signSshRequest(
         deps.credentialStore.recordSshHostKey(host.id, bind.hostKeyBlob, { fingerprint: seenFingerprint, keyType }));
       // Not saved: this signature stands on the scan, and the next connection records the key.
       if (recorded && outcome.status === "applied") {
-        emitHostKeyCard(deps, sessionId, {
-          cardId: `ssh-host-key-${randomUUID()}`,
-          hostId: host.id,
-          label: host.label,
-          address: host.address,
+        emitHostKeyCard(deps, sessionId, host, {
           kind: "recorded",
           fingerprint: seenFingerprint,
           keyType,
-          createdAt: new Date().toISOString(),
         });
       }
     }

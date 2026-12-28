@@ -18,8 +18,8 @@ export interface CardOutcomeKind<Outcome extends { cardId: string }, Deps> {
   readonly tag: string;
   /** The resolved cards this session owes the agent, oldest first, WITHOUT marking any. */
   pending(deps: Deps, sessionId: string): Outcome[];
-  /** Records that the agent has been told about these cards. */
-  markNotified(deps: Deps, sessionId: string, cardIds: readonly string[]): void;
+  /** Records that the agent has been told about these cards, in the state each outcome carried. */
+  markNotified(deps: Deps, sessionId: string, cardIds: readonly string[], outcomes: readonly Outcome[]): void;
   /** The notice's first line, for one outcome or several. */
   opener(count: number): string;
   /** One bullet per outcome. It carries no text the agent or the user supplied unless it is marked as data. */
@@ -83,7 +83,7 @@ export function prepareCardOutcomeNotice<Outcome extends { cardId: string }, Dep
     delivered() {
       if (acknowledged) return;
       try {
-        kind.markNotified(deps, sessionId, cardIds);
+        kind.markNotified(deps, sessionId, cardIds, outcomes);
         acknowledged = true;
       } catch (err) {
         console.error(`[${kind.tag}] marking ${cardIds.join(", ")} as told failed:`, err);

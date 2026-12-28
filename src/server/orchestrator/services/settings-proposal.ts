@@ -20,6 +20,7 @@ import {
   transitionDecisionCard,
   type CardClaimDeps,
   type DecisionCardKind,
+  type DecisionCardPatch,
   type DecisionCardPersister,
 } from "./card-claim.js";
 
@@ -172,6 +173,16 @@ export const SETTINGS_PROPOSAL_CARD: DecisionCardKind<"settingsProposal"> = {
   updated: (sessionId, cardId, card) => ({ type: "settings_proposal_update", sessionId, cardId, card }),
 };
 
+function cardPatch(transition: SettingsProposalTransition): DecisionCardPatch<"settingsProposal"> {
+  return {
+    phase: transition.phase,
+    ...(transition.resolvedAt ? { resolvedAt: transition.resolvedAt } : {}),
+    ...(transition.outcome ? { outcome: transition.outcome } : {}),
+    ...(transition.outcomeDetail ? { outcomeDetail: transition.outcomeDetail } : {}),
+    ...(transition.effect ? { effect: transition.effect } : {}),
+  };
+}
+
 function claimDeps(deps: SettingsProposalDeps): CardClaimDeps<"settingsProposal", SettingsProposalRow> {
   return {
     chatHistoryManager: deps.chatHistoryManager,
@@ -191,13 +202,7 @@ export function transitionSettingsProposal(
   cardId: string,
   transition: SettingsProposalTransition,
 ): SettingsProposalCard | null {
-  return transitionDecisionCard(SETTINGS_PROPOSAL_CARD, claimDeps(deps), sessionId, cardId, {
-    phase: transition.phase,
-    ...(transition.resolvedAt ? { resolvedAt: transition.resolvedAt } : {}),
-    ...(transition.outcome ? { outcome: transition.outcome } : {}),
-    ...(transition.outcomeDetail ? { outcomeDetail: transition.outcomeDetail } : {}),
-    ...(transition.effect ? { effect: transition.effect } : {}),
-  });
+  return transitionDecisionCard(SETTINGS_PROPOSAL_CARD, claimDeps(deps), sessionId, cardId, cardPatch(transition));
 }
 
 /**
@@ -211,11 +216,7 @@ export function claimSettingsProposal(
   from: SettingsProposalPhase,
   transition: SettingsProposalTransition,
 ): SettingsProposalCard | null {
-  return claimDecisionCard(SETTINGS_PROPOSAL_CARD, claimDeps(deps), sessionId, cardId, from, {
-    phase: transition.phase,
-    ...(transition.resolvedAt ? { resolvedAt: transition.resolvedAt } : {}),
-    ...(transition.outcome ? { outcome: transition.outcome } : {}),
-  });
+  return claimDecisionCard(SETTINGS_PROPOSAL_CARD, claimDeps(deps), sessionId, cardId, from, cardPatch(transition));
 }
 
 /**

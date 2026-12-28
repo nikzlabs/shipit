@@ -67,6 +67,16 @@ export interface StoredGlobalSettingsRead {
   unreadable: ReadonlySet<string>;
 }
 
+/** The payload with no store behind it: every setting at its declared default. */
+export function declaredDefaults(): StoredGlobalSettings {
+  const out: Record<string, unknown> = {};
+  for (const { wire, type, omitWhenNull } of payloadDeclarations()) {
+    if (type.defaultValue === null && omitWhenNull) continue;
+    out[wire] = type.defaultValue;
+  }
+  return out as StoredGlobalSettings;
+}
+
 export async function readStoredGlobalSettings(
   ctx: SettingsDerivationContext,
 ): Promise<StoredGlobalSettingsRead> {

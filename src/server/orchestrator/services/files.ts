@@ -173,21 +173,8 @@ export function sanitizeFilename(raw: string): string {
 }
 
 export async function getUploadsDirSize(uploadsDir: string): Promise<number> {
-  try {
-    const entries = await fs.readdir(uploadsDir);
-    let total = 0;
-    for (const entry of entries) {
-      try {
-        const stat = await fs.stat(path.join(uploadsDir, entry));
-        if (stat.isFile()) total += stat.size;
-      } catch {
-        // Skip files we can't stat
-      }
-    }
-    return total;
-  } catch {
-    return 0;
-  }
+  const uploads = await listUploads(uploadsDir);
+  return uploads.reduce((total, upload) => total + upload.size, 0);
 }
 
 export async function saveUploadedFile(
