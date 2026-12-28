@@ -329,19 +329,17 @@ export function PreviewFrame({
     source: MessageEventSource,
     origin: string,
   ): "sent" | "rejected" | "unmatched" => {
-    for (const [key, el] of iframeRefs.current.entries()) {
-      if (!el?.contentWindow || el.contentWindow !== source) continue;
-      const slot = slots.get(key);
-      const expectedOrigin = slot ? previewOrigin(slot.url) : null;
-      if (!expectedOrigin || origin !== expectedOrigin) return "rejected";
-      el.contentWindow.postMessage({
-        source: "shipit-preview",
-        type: "visibility",
-        visible: key === activeSlotKeyRef.current && !hideIframe,
-      }, expectedOrigin);
-      return "sent";
-    }
-    return "unmatched";
+    const key = slotKeyForWindow(source);
+    if (!key) return "unmatched";
+    const slot = slots.get(key);
+    const expectedOrigin = slot ? previewOrigin(slot.url) : null;
+    if (!expectedOrigin || origin !== expectedOrigin) return "rejected";
+    iframeRefs.current.get(key)?.contentWindow?.postMessage({
+      source: "shipit-preview",
+      type: "visibility",
+      visible: key === activeSlotKeyRef.current && !hideIframe,
+    }, expectedOrigin);
+    return "sent";
   };
 
   const drainPendingReady = () => {
@@ -471,28 +469,24 @@ export function PreviewFrame({
       }
       return;
     }
-    if (data.type !== "loaded") return;
+    if (data.type !== "loaded" || !event.source) return;
+    const key = slotKeyForWindow(event.source);
+    if (!key) return;
+    loadedSlotsRef.current.add(authKey(key));
+    reportedFramesRef.current.add(authKey(key));
+    reloadableWindowsRef.current.set(key, event.source);
+    setMediaRequests((prev) => {
+      if (!prev.has(authKey(key))) return prev;
+      const next = new Map(prev);
+      next.delete(authKey(key));
+      return next;
+    });
 
-    for (const [key, el] of iframeRefs.current.entries()) {
-      if (el?.contentWindow && el.contentWindow === event.source) {
-        loadedSlotsRef.current.add(authKey(key));
-        reportedFramesRef.current.add(authKey(key));
-        reloadableWindowsRef.current.set(key, el.contentWindow);
-        setMediaRequests((prev) => {
-          if (!prev.has(authKey(key))) return prev;
-          const next = new Map(prev);
-          next.delete(authKey(key));
-          return next;
-        });
-
-        // A late "loaded" overturns the verdict, or the overlay would come back on the next
-        // visit.
-        authSettledRef.current.delete(authKey(key));
-        markAuthBlocked(key, false);
-        if (key === activeSlotKeyRef.current) authRetryRef.current = 0;
-        return;
-      }
-    }
+    // A late "loaded" overturns the verdict, or the overlay would come back on the next
+    // visit.
+    authSettledRef.current.delete(authKey(key));
+    markAuthBlocked(key, false);
+    if (key === activeSlotKeyRef.current) authRetryRef.current = 0;
   });
 
   const isLocalPreview = /^(localhost|127\.\d+\.\d+\.\d+|::1)(:|$)/i.test(apiHost);

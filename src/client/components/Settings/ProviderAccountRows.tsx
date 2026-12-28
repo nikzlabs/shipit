@@ -18,6 +18,8 @@ import {
 } from "../../stores/settings-store.js";
 import { CredentialRowShell } from "./CredentialRowShell.js";
 import { credentialStatusWord, isUnconnectedAttempt } from "../../utils/credential-state.js";
+import { responseError } from "../../utils/response-error.js";
+import { SUB_AGENT_DISPLAY_NAMES } from "../../utils/subagent-runs.js";
 import { useRowDrag } from "./useRowDrag.js";
 
 /**
@@ -50,15 +52,6 @@ const CLI_DRIVEN_SIGN_INS: ReadonlySet<AgentId> = new Set<AgentId>([
   "codex",
   "grok",
 ]);
-
-const harnessNames: Record<AgentId, string> = {
-  claude: "Claude",
-  codex: "Codex",
-  opencode: "OpenCode",
-  opencode2: "OpenCode 2",
-  grok: "Grok Build",
-  antigravity: "Antigravity",
-};
 
 function NoticeLine({
   notice,
@@ -122,20 +115,16 @@ function signingInAccount(accounts: CredentialRoute[]): CredentialRoute | undefi
   return accounts.find((account) => account.status === "authenticating");
 }
 
-const messageOf = (err: unknown, fallback: string): string =>
+export const messageOf = (err: unknown, fallback: string): string =>
   err instanceof Error && err.message ? err.message : fallback;
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-
+export async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const hasBody = init?.body !== undefined && init?.body !== null;
   const res = await fetch(url, {
     ...init,
     headers: hasBody ? { "Content-Type": "application/json" } : {},
   });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({})) as { error?: string };
-    throw new Error(body.error ?? `HTTP ${res.status}`);
-  }
+  if (!res.ok) throw await responseError(res);
   return res.json() as Promise<T>;
 }
 
@@ -308,7 +297,7 @@ export function AuthCliOutput({
       data-testid={`provider-account-diagnostics-${accountId ?? "pending"}`}
     >
       <summary className="cursor-pointer select-none text-xs text-(--color-text-link) transition-colors hover:text-(--color-accent)">
-        {harnessNames[provider]} CLI output{entries.length > 0 ? ` (${entries.length})` : ""}
+        {SUB_AGENT_DISPLAY_NAMES[provider]} CLI output{entries.length > 0 ? ` (${entries.length})` : ""}
       </summary>
       {/* `flex-col-reverse` keeps the newest line in view without fighting a user who scrolled up. */}
       <div
@@ -592,7 +581,7 @@ export function ProviderAccountRows({
     <div className="space-y-2" data-testid={`provider-account-rows-${provider}`}>
       {!installed && (
         <NoticeLine
-          notice={{ kind: "error", message: `${harnessNames[provider]} CLI is not installed, so this subscription cannot be connected.` }}
+          notice={{ kind: "error", message: `${SUB_AGENT_DISPLAY_NAMES[provider]} CLI is not installed, so this subscription cannot be connected.` }}
           testId={`provider-not-installed-${provider}`}
         />
       )}

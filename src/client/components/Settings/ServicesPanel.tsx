@@ -40,7 +40,6 @@ import { useUiStore } from "../../stores/ui-store.js";
 import { ServiceLogo } from "../ServiceLogo.js";
 import { SubscriptionLimitPill } from "../SubscriptionLimitsBadge.js";
 import { isUnconnectedAttempt } from "../../utils/credential-state.js";
-import { responseError } from "../../utils/response-error.js";
 import { CredentialRowShell } from "./CredentialRowShell.js";
 import { useRowDrag, type RowDragProps } from "./useRowDrag.js";
 import {
@@ -60,7 +59,10 @@ import {
   startAccountLogin,
   useAllProviderAccounts,
   useProviderAccounts,
-  loginForProvider,} from "./ProviderAccountRows.js";
+  loginForProvider,
+  messageOf,
+  request,
+} from "./ProviderAccountRows.js";
 import { MODE_LABEL, ServiceCard } from "./ServiceCard.js";
 import { SupportedModelsDialog } from "./SupportedModelsDialog.js";
 import { CredentialSelectionModeControl, FailoverCutoffControls } from "./CredentialRouting.js";
@@ -334,16 +336,13 @@ function ServiceModeCard({
     setReordering(true);
     setReorderError("");
     try {
-      const res = await fetch(`/api/credential-routes/${service.id}/${billingMode}/order`, {
+      const data = await request<{ routes: CredentialRoute[] }>(`/api/credential-routes/${service.id}/${billingMode}/order`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ routeIds }),
       });
-      if (!res.ok) throw await responseError(res);
-      const data = (await res.json()) as { routes: CredentialRoute[] };
       useSettingsStore.getState().setCredentialRoutes(data.routes);
     } catch (err) {
-      setReorderError(err instanceof Error && err.message ? err.message : "Failed to reorder the credentials");
+      setReorderError(messageOf(err, "Failed to reorder the credentials"));
       console.error("[services] credential reorder failed:", err);
     } finally {
       setReordering(false);
@@ -490,12 +489,10 @@ function StringCredentialRow({
     setBusy(true);
     setError("");
     try {
-      const res = await fetch(`/api/credential-routes/${route.id}`, { method: "DELETE" });
-      if (!res.ok) throw await responseError(res);
-      const data = (await res.json()) as { routes: CredentialRoute[] };
+      const data = await request<{ routes: CredentialRoute[] }>(`/api/credential-routes/${route.id}`, { method: "DELETE" });
       useSettingsStore.getState().setCredentialRoutes(data.routes);
     } catch (err) {
-      setError(err instanceof Error && err.message ? err.message : "Failed to remove the credential");
+      setError(messageOf(err, "Failed to remove the credential"));
       console.error("[services] credential delete failed:", err);
     } finally {
       setBusy(false);
@@ -506,19 +503,16 @@ function StringCredentialRow({
     setBusy(true);
     setError("");
     try {
-      const res = await fetch(`/api/credential-routes/${route.id}`, {
+      const data = await request<{ routes: CredentialRoute[] }>(`/api/credential-routes/${route.id}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      if (!res.ok) throw await responseError(res);
-      const data = (await res.json()) as { routes: CredentialRoute[] };
       useSettingsStore.getState().setCredentialRoutes(data.routes);
       setValue("");
       setReplacing(false);
       setRenaming(false);
     } catch (err) {
-      setError(err instanceof Error && err.message ? err.message : "Failed to update the credential");
+      setError(messageOf(err, "Failed to update the credential"));
       console.error("[services] credential update failed:", err);
     } finally {
       setBusy(false);

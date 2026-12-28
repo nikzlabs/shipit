@@ -76,244 +76,160 @@ export interface MessageCardCallbacks {
   onAgentInterfaceMessage?: (text: string, provenance: AgentInterfaceProvenance) => Promise<void>;
 }
 
+function cardFrame(card: React.ReactNode): React.ReactNode {
+  return (
+    <div className="flex justify-start">
+      <div className="max-w-2xl w-full">{card}</div>
+    </div>
+  );
+}
+
 /**
  * The inline card for a card-carrying message, or `null` when it has none. The check order is
  * load-bearing.
  */
 export function renderMessageCard(msg: ChatMessage, cb: MessageCardCallbacks): React.ReactNode {
   if (msg.forkChild) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <SpawnedSessionCard
-            childSessionId={msg.forkChild.childSessionId}
-            title={msg.forkChild.title}
-            branch={msg.forkChild.branch}
-            {...(cb.onResumeSession ? { onOpen: cb.onResumeSession } : {})}
-          />
-        </div>
-      </div>
+    return cardFrame(
+      <SpawnedSessionCard
+        childSessionId={msg.forkChild.childSessionId}
+        title={msg.forkChild.title}
+        branch={msg.forkChild.branch}
+        {...(cb.onResumeSession ? { onOpen: cb.onResumeSession } : {})}
+      />,
     );
   }
 
   if (msg.spawnedSession) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <SpawnedSessionCard
-            childSessionId={msg.spawnedSession.childSessionId}
-            title={msg.spawnedSession.title}
-            {...(msg.spawnedSession.branch ? { branch: msg.spawnedSession.branch } : {})}
-            {...(msg.spawnedSession.shipitFix ? { shipitFix: msg.spawnedSession.shipitFix } : {})}
-            {...(cb.onResumeSession ? { onOpen: cb.onResumeSession } : {})}
-          />
-        </div>
-      </div>
+    return cardFrame(
+      <SpawnedSessionCard
+        childSessionId={msg.spawnedSession.childSessionId}
+        title={msg.spawnedSession.title}
+        {...(msg.spawnedSession.branch ? { branch: msg.spawnedSession.branch } : {})}
+        {...(msg.spawnedSession.shipitFix ? { shipitFix: msg.spawnedSession.shipitFix } : {})}
+        {...(cb.onResumeSession ? { onOpen: cb.onResumeSession } : {})}
+      />,
     );
   }
 
   if (msg.childMerged) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <ChildMergedCard
-            childSessionId={msg.childMerged.childSessionId}
-            childTitle={msg.childMerged.childTitle}
-            {...(msg.childMerged.branch ? { branch: msg.childMerged.branch } : {})}
-            outcome={msg.childMerged.outcome}
-            prNumber={msg.childMerged.prNumber}
-            prUrl={msg.childMerged.prUrl}
-            {...(msg.childMerged.prTitle ? { prTitle: msg.childMerged.prTitle } : {})}
-            {...(msg.childMerged.mergeSha ? { mergeSha: msg.childMerged.mergeSha } : {})}
-            {...(msg.childMerged.deliveryFailure ? { deliveryFailure: msg.childMerged.deliveryFailure } : {})}
-            {...(cb.onResumeSession ? { onOpen: cb.onResumeSession } : {})}
-          />
-        </div>
-      </div>
+    return cardFrame(
+      <ChildMergedCard
+        childSessionId={msg.childMerged.childSessionId}
+        childTitle={msg.childMerged.childTitle}
+        {...(msg.childMerged.branch ? { branch: msg.childMerged.branch } : {})}
+        outcome={msg.childMerged.outcome}
+        prNumber={msg.childMerged.prNumber}
+        prUrl={msg.childMerged.prUrl}
+        {...(msg.childMerged.prTitle ? { prTitle: msg.childMerged.prTitle } : {})}
+        {...(msg.childMerged.mergeSha ? { mergeSha: msg.childMerged.mergeSha } : {})}
+        {...(msg.childMerged.deliveryFailure ? { deliveryFailure: msg.childMerged.deliveryFailure } : {})}
+        {...(cb.onResumeSession ? { onOpen: cb.onResumeSession } : {})}
+      />,
     );
   }
 
   if (msg.selfMergeWatch) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <SelfMergeWatchCard card={msg.selfMergeWatch} sessionId={cb.sessionId ?? ""} />
-        </div>
-      </div>
-    );
+    return cardFrame(<SelfMergeWatchCard card={msg.selfMergeWatch} sessionId={cb.sessionId ?? ""} />);
   }
 
   if (msg.timerCard) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <TimerCard card={msg.timerCard} sessionId={cb.sessionId ?? ""} />
-        </div>
-      </div>
-    );
+    return cardFrame(<TimerCard card={msg.timerCard} sessionId={cb.sessionId ?? ""} />);
   }
 
   if (msg.sessionReport) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <SessionReportCard
-            fromSessionId={msg.sessionReport.fromSessionId}
-            fromTitle={msg.sessionReport.fromTitle}
-            {...(msg.sessionReport.fromBranch ? { fromBranch: msg.sessionReport.fromBranch } : {})}
-            relation={msg.sessionReport.relation}
-            {...(msg.sessionReport.severity ? { severity: msg.sessionReport.severity } : {})}
-            {...(msg.sessionReport.subject ? { subject: msg.sessionReport.subject } : {})}
-            body={msg.sessionReport.body}
-            {...(cb.onResumeSession ? { onOpen: cb.onResumeSession } : {})}
-          />
-        </div>
-      </div>
+    return cardFrame(
+      <SessionReportCard
+        fromSessionId={msg.sessionReport.fromSessionId}
+        fromTitle={msg.sessionReport.fromTitle}
+        {...(msg.sessionReport.fromBranch ? { fromBranch: msg.sessionReport.fromBranch } : {})}
+        relation={msg.sessionReport.relation}
+        {...(msg.sessionReport.severity ? { severity: msg.sessionReport.severity } : {})}
+        {...(msg.sessionReport.subject ? { subject: msg.sessionReport.subject } : {})}
+        body={msg.sessionReport.body}
+        {...(cb.onResumeSession ? { onOpen: cb.onResumeSession } : {})}
+      />,
     );
   }
 
   if (msg.nonTurnFailure && cb.sessionId) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <NonTurnFailureCard
-            sessionId={cb.sessionId}
-            cardId={msg.nonTurnFailure.cardId}
-            purpose={msg.nonTurnFailure.purpose}
-            {...(msg.nonTurnFailure.serviceName ? { serviceName: msg.nonTurnFailure.serviceName } : {})}
-            {...(msg.nonTurnFailure.billingMode ? { billingMode: msg.nonTurnFailure.billingMode } : {})}
-            {...(msg.nonTurnFailure.modelId ? { modelId: msg.nonTurnFailure.modelId } : {})}
-            {...(msg.nonTurnFailure.pinned ? { pinned: true } : {})}
-            fallback={msg.nonTurnFailure.fallback}
-            {...(msg.nonTurnFailure.detail ? { detail: msg.nonTurnFailure.detail } : {})}
-            {...(msg.nonTurnFailure.dismissedAt ? { dismissedAt: msg.nonTurnFailure.dismissedAt } : {})}
-          />
-        </div>
-      </div>
+    return cardFrame(
+      <NonTurnFailureCard
+        sessionId={cb.sessionId}
+        cardId={msg.nonTurnFailure.cardId}
+        purpose={msg.nonTurnFailure.purpose}
+        {...(msg.nonTurnFailure.serviceName ? { serviceName: msg.nonTurnFailure.serviceName } : {})}
+        {...(msg.nonTurnFailure.billingMode ? { billingMode: msg.nonTurnFailure.billingMode } : {})}
+        {...(msg.nonTurnFailure.modelId ? { modelId: msg.nonTurnFailure.modelId } : {})}
+        {...(msg.nonTurnFailure.pinned ? { pinned: true } : {})}
+        fallback={msg.nonTurnFailure.fallback}
+        {...(msg.nonTurnFailure.detail ? { detail: msg.nonTurnFailure.detail } : {})}
+        {...(msg.nonTurnFailure.dismissedAt ? { dismissedAt: msg.nonTurnFailure.dismissedAt } : {})}
+      />,
     );
   }
 
   if (msg.aiReview) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <ReviewCard card={msg.aiReview} />
-        </div>
-      </div>
-    );
+    return cardFrame(<ReviewCard card={msg.aiReview} />);
   }
 
   if (msg.voiceNote) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <VoiceNoteCard id={msg.voiceNote.id} headline={msg.voiceNote.headline} />
-        </div>
-      </div>
-    );
+    return cardFrame(<VoiceNoteCard id={msg.voiceNote.id} headline={msg.voiceNote.headline} />);
   }
 
   if (msg.compaction) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <CompactionCard card={msg.compaction} />
-        </div>
-      </div>
-    );
+    return cardFrame(<CompactionCard card={msg.compaction} />);
   }
 
   if (msg.bugReport) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <BugReportCard
-            cardId={msg.bugReport.cardId}
-            onSubmit={cb.onSubmitBugReport}
-            onDismiss={cb.onDismissBugReport}
-          />
-        </div>
-      </div>
+    return cardFrame(
+      <BugReportCard
+        cardId={msg.bugReport.cardId}
+        onSubmit={cb.onSubmitBugReport}
+        onDismiss={cb.onDismissBugReport}
+      />,
     );
   }
 
   if (msg.egressPrompt) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <EgressPromptCard cardId={msg.egressPrompt.cardId} onDecide={cb.onEgressDecision} />
-        </div>
-      </div>
-    );
+    return cardFrame(<EgressPromptCard cardId={msg.egressPrompt.cardId} onDecide={cb.onEgressDecision} />);
   }
 
   if (msg.permissionPrompt) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <PermissionRequestCard requestId={msg.permissionPrompt.requestId} onResolve={cb.onResolvePermission} />
-        </div>
-      </div>
-    );
+    return cardFrame(<PermissionRequestCard requestId={msg.permissionPrompt.requestId} onResolve={cb.onResolvePermission} />);
   }
 
   if (msg.issueWrite) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <IssueWriteCard cardId={msg.issueWrite.cardId} onUndo={cb.onUndoIssueWrite} onOpen={cb.onOpenIssue} />
-        </div>
-      </div>
-    );
+    return cardFrame(<IssueWriteCard cardId={msg.issueWrite.cardId} onUndo={cb.onUndoIssueWrite} onOpen={cb.onOpenIssue} />);
   }
 
   if (msg.issueRef) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <IssueRefCard card={msg.issueRef} onOpen={cb.onOpenIssue} />
-        </div>
-      </div>
-    );
+    return cardFrame(<IssueRefCard card={msg.issueRef} onOpen={cb.onOpenIssue} />);
   }
 
   if (msg.actionChecklist) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <ActionChecklistCard card={msg.actionChecklist} onSubmit={cb.onSendFollowUp} />
-        </div>
-      </div>
-    );
+    return cardFrame(<ActionChecklistCard card={msg.actionChecklist} onSubmit={cb.onSendFollowUp} />);
   }
 
   if (msg.repoSessionProposal) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <RepoSessionProposalCard
-            card={msg.repoSessionProposal}
-            onStart={cb.onStartRepoSession}
-            onDecline={cb.onDeclineRepoSession}
-            onOpenSession={cb.onResumeSession}
-          />
-        </div>
-      </div>
+    return cardFrame(
+      <RepoSessionProposalCard
+        card={msg.repoSessionProposal}
+        onStart={cb.onStartRepoSession}
+        onDecline={cb.onDeclineRepoSession}
+        onOpenSession={cb.onResumeSession}
+      />,
     );
   }
 
   if (msg.sessionMessageProposal) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <SessionMessageProposalCard
-            card={msg.sessionMessageProposal}
-            onDeliver={cb.onDeliverSessionMessage}
-            onDecline={cb.onDeclineSessionMessage}
-            onOpenSession={cb.onResumeSession}
-          />
-        </div>
-      </div>
+    return cardFrame(
+      <SessionMessageProposalCard
+        card={msg.sessionMessageProposal}
+        onDeliver={cb.onDeliverSessionMessage}
+        onDecline={cb.onDeclineSessionMessage}
+        onOpenSession={cb.onResumeSession}
+      />,
     );
   }
 
@@ -332,118 +248,68 @@ export function renderMessageCard(msg: ChatMessage, cb: MessageCardCallbacks): R
   }
 
   if (msg.branchAutoReset) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <BranchUpdatedCard card={msg.branchAutoReset} />
-        </div>
-      </div>
-    );
+    return cardFrame(<BranchUpdatedCard card={msg.branchAutoReset} />);
   }
 
   if (msg.sessionRenamed) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <SessionRenamedCard card={msg.sessionRenamed} />
-        </div>
-      </div>
-    );
+    return cardFrame(<SessionRenamedCard card={msg.sessionRenamed} />);
   }
 
   if (msg.sessionSettingsChange) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <SessionSettingsChangeCard card={msg.sessionSettingsChange} />
-        </div>
-      </div>
-    );
+    return cardFrame(<SessionSettingsChangeCard card={msg.sessionSettingsChange} />);
   }
 
   if (msg.sshHostKey) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <SshHostKeyCard card={msg.sshHostKey} />
-        </div>
-      </div>
-    );
+    return cardFrame(<SshHostKeyCard card={msg.sshHostKey} />);
   }
 
   if (msg.settingsProposal) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <SettingsProposalCard
-            card={msg.settingsProposal}
-            {...(cb.onSettingsProposalDecision ? { onDecide: cb.onSettingsProposalDecision } : {})}
-          />
-        </div>
-      </div>
+    return cardFrame(
+      <SettingsProposalCard
+        card={msg.settingsProposal}
+        {...(cb.onSettingsProposalDecision ? { onDecide: cb.onSettingsProposalDecision } : {})}
+      />,
     );
   }
 
   if (msg.scheduleProposal) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <ScheduleProposalCard
-            card={msg.scheduleProposal}
-            {...(cb.onScheduleProposalDecision ? { onDecide: cb.onScheduleProposalDecision } : {})}
-          />
-        </div>
-      </div>
+    return cardFrame(
+      <ScheduleProposalCard
+        card={msg.scheduleProposal}
+        {...(cb.onScheduleProposalDecision ? { onDecide: cb.onScheduleProposalDecision } : {})}
+      />,
     );
   }
 
   if (msg.issueRuleProposal) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <IssueRuleProposalCard
-            card={msg.issueRuleProposal}
-            {...(cb.onIssueRuleProposalDecision ? { onDecide: cb.onIssueRuleProposalDecision } : {})}
-          />
-        </div>
-      </div>
+    return cardFrame(
+      <IssueRuleProposalCard
+        card={msg.issueRuleProposal}
+        {...(cb.onIssueRuleProposalDecision ? { onDecide: cb.onIssueRuleProposalDecision } : {})}
+      />,
     );
   }
 
   if (msg.scheduleNotesAccess) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <ScheduleNotesAccessCard
-            card={msg.scheduleNotesAccess}
-            {...(cb.onScheduleNotesAccessDecision ? { onDecide: cb.onScheduleNotesAccessDecision } : {})}
-          />
-        </div>
-      </div>
+    return cardFrame(
+      <ScheduleNotesAccessCard
+        card={msg.scheduleNotesAccess}
+        {...(cb.onScheduleNotesAccessDecision ? { onDecide: cb.onScheduleNotesAccessDecision } : {})}
+      />,
     );
   }
 
   if (msg.branchSynced) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <BranchSyncedCard card={msg.branchSynced} />
-        </div>
-      </div>
-    );
+    return cardFrame(<BranchSyncedCard card={msg.branchSynced} />);
   }
 
   if (msg.releaseCard) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <ReleaseLifecycleCard
-            card={msg.releaseCard}
-            {...(cb.onReleaseConfirm ? { onConfirm: cb.onReleaseConfirm } : {})}
-            {...(cb.onReleaseCancel ? { onCancel: cb.onReleaseCancel } : {})}
-          />
-        </div>
-      </div>
+    return cardFrame(
+      <ReleaseLifecycleCard
+        card={msg.releaseCard}
+        {...(cb.onReleaseConfirm ? { onConfirm: cb.onReleaseConfirm } : {})}
+        {...(cb.onReleaseCancel ? { onCancel: cb.onReleaseCancel } : {})}
+      />,
     );
   }
 
@@ -462,19 +328,15 @@ export function renderMessageCard(msg: ChatMessage, cb: MessageCardCallbacks): R
   }
 
   if (msg.spawnFailed) {
-    return (
-      <div className="flex justify-start">
-        <div className="max-w-2xl w-full">
-          <SpawnFailedCard
-            {...(msg.spawnFailed.title ? { title: msg.spawnFailed.title } : {})}
-            reason={msg.spawnFailed.reason}
-            message={msg.spawnFailed.message}
-            statusCode={msg.spawnFailed.statusCode}
-            {...(msg.spawnFailed.promptPreview ? { promptPreview: msg.spawnFailed.promptPreview } : {})}
-            {...(msg.spawnFailed.shipitSource ? { shipitSource: true } : {})}
-          />
-        </div>
-      </div>
+    return cardFrame(
+      <SpawnFailedCard
+        {...(msg.spawnFailed.title ? { title: msg.spawnFailed.title } : {})}
+        reason={msg.spawnFailed.reason}
+        message={msg.spawnFailed.message}
+        statusCode={msg.spawnFailed.statusCode}
+        {...(msg.spawnFailed.promptPreview ? { promptPreview: msg.spawnFailed.promptPreview } : {})}
+        {...(msg.spawnFailed.shipitSource ? { shipitSource: true } : {})}
+      />,
     );
   }
 

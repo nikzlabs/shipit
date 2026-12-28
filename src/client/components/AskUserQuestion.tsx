@@ -272,14 +272,6 @@ export function AskUserQuestion({ toolUseId, questions, onAnswer, disabled: disa
     if (text.trim() === "") clearDictated(qIndex);
   }, [clearDictated]);
 
-  const submitOther = useCallback((qIndex: number) => {
-    if (disabled || submittedAnswers) return;
-    const text = otherTexts.get(qIndex)?.trim();
-    if (!text) return;
-    const answers: Record<string, string> = { [String(qIndex)]: text };
-    submitAnswers(answers, new Set([qIndex]));
-  }, [disabled, submittedAnswers, otherTexts, submitAnswers]);
-
   const handleSubmit = useCallback(() => {
     if (disabled || submittedAnswers) return;
 
@@ -394,7 +386,7 @@ export function AskUserQuestion({ toolUseId, questions, onAnswer, disabled: disa
                       onChange={(text) => handleOtherTextChange(qIndex, text)}
                       onDictated={() => markDictated(qIndex)}
                       allowEnterSubmit={allowEnterSubmit}
-                      onEnterSubmit={() => submitOther(qIndex)}
+                      onEnterSubmit={handleSubmit}
                     />
                   )}
                 </div>

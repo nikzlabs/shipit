@@ -1,5 +1,5 @@
 import type { ChatMessage, SubagentEvent, ToolResultBlock, ToolUseBlock } from "../components/MessageList.js";
-import type { SubAgentConsultCard } from "../../server/shared/types.js";
+import type { AgentId, SubAgentConsultCard } from "../../server/shared/types.js";
 import type { SubAgentSpawnChip } from "../stores/session-store.js";
 import { SUBAGENT_REPORT_TOOL_NAMES } from "../../server/shared/transcript-slice-tools.js";
 import { getHarness, getModel } from "../../server/shared/catalogue/index.js";
@@ -43,7 +43,7 @@ export interface ConsultSubagentRun extends SubagentRunBase {
 
 export type SubagentRun = NativeSubagentRun | ConsultSubagentRun;
 
-export const SUB_AGENT_DISPLAY_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode", opencode2: "OpenCode 2", grok: "Grok Build", antigravity: "Antigravity" };
+export const SUB_AGENT_DISPLAY_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode", opencode2: "OpenCode 2", grok: "Grok Build", antigravity: "Antigravity" } satisfies Record<AgentId, string>;
 
 /**
  * docs/261 phase 4 (req 9) — what a consult ran on. `subject` is the MODEL,

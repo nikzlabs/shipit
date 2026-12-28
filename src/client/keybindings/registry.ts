@@ -116,6 +116,9 @@ export const KEYBINDINGS: readonly KeybindingDef[] = [
   },
 ] as const;
 
+export const KEYBINDING_GROUPS = (["General", "Sessions", "Chat", "Search", "Voice"] satisfies KeybindingGroup[])
+  .map((group) => ({ group, defs: KEYBINDINGS.filter((d) => d.group === group) }));
+
 const BY_ID = new Map<KeybindingId, KeybindingDef>(KEYBINDINGS.map((d) => [d.id, d]));
 
 export function getKeybindingDef(id: KeybindingId): KeybindingDef {

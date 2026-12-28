@@ -103,13 +103,7 @@ export function MarkdownSelectionComments({
 
   // Use the captured selection because focus changes can clear the live one.
   const handleStartComment = useCallback((snap: SelectionSnapshot) => {
-    setPendingSelection({
-      quotedText: snap.quotedText,
-      contextBefore: snap.contextBefore,
-      contextAfter: snap.contextAfter,
-      range: snap.range,
-      blockIndex: snap.blockIndex,
-    });
+    setPendingSelection(snap);
     setSnapshot(null);
   }, [setSnapshot]);
 

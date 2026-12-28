@@ -93,6 +93,20 @@ export function UpdatePanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the channel is the change this watches; `updateStatus` is read, not watched
   }, [channel]);
 
+  /** An escape hatch: the inline changelog comes first (CLAUDE.md §2). */
+  const releaseLink = (margin: string) => updateStatus?.releaseUrl && (
+    <a
+      href={updateStatus.releaseUrl}
+      target="_blank"
+      rel="noreferrer"
+      className={`${margin} inline-flex items-center gap-1 text-xs text-(--color-text-tertiary) hover:text-(--color-text-secondary)`}
+      data-testid="settings-release-link"
+    >
+      View release on GitHub
+      <ArrowSquareOutIcon size={ICON_SIZE.XS} />
+    </a>
+  );
+
   return (
     <div className="space-y-3">
       <p className="text-sm text-(--color-text-secondary)">
@@ -263,36 +277,12 @@ export function UpdatePanel() {
                   )}
                 </ul>
               )}
-              {/* Overflow-only escape hatch — the inline changelog above
-                  is the primary affordance (CLAUDE.md §2). */}
-              {updateStatus.releaseUrl && (
-                <a
-                  href={updateStatus.releaseUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mt-2 inline-flex items-center gap-1 text-xs text-(--color-text-tertiary) hover:text-(--color-text-secondary)"
-                  data-testid="settings-release-link"
-                >
-                  View release on GitHub
-                  <ArrowSquareOutIcon size={ICON_SIZE.XS} />
-                </a>
-              )}
+              {releaseLink("mt-2")}
             </>
           ) : (
             <>
               <p>ShipIt is up to date ({updateStatus.currentVersion})</p>
-              {updateStatus.releaseUrl && (
-                <a
-                  href={updateStatus.releaseUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mt-1 inline-flex items-center gap-1 text-xs text-(--color-text-tertiary) hover:text-(--color-text-secondary)"
-                  data-testid="settings-release-link"
-                >
-                  View release on GitHub
-                  <ArrowSquareOutIcon size={ICON_SIZE.XS} />
-                </a>
-              )}
+              {releaseLink("mt-1")}
             </>
           )}
         </div>

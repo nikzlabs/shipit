@@ -8,6 +8,7 @@ import {
   lazy,
   Suspense,
   type ComponentProps,
+  type RefObject,
 } from "react";
 /* eslint-enable no-restricted-imports */
 import { Dialog, DialogContent } from "./components/ui/dialog.js";
@@ -203,6 +204,10 @@ import { deleteUploadFromServer } from "./hooks/useFileUpload.js";
 import { removeDraftUploads } from "./utils/local-storage.js";
 import { sessionFileUrlPath } from "./utils/session-file-path.js";
 import type { NotifyContext } from "./hooks/useNotification.js";
+
+function hideTemplates(): void {
+  useUiStore.getState().setShowTemplates(false);
+}
 
 // The components below read whole session lists, so that a list change re-renders them and not the app.
 function AttentionNotifications({
@@ -578,111 +583,52 @@ export default function App() {
     if (send({ type: "start_service", name })) embedStartsRef.current.set(key, now);
   }, [send]);
 
-  const handleSendErrors = useCallback(
-    (errors: PreviewError[]) => {
-      if (sendErrorsInFlight.current) return;
-      const sid = useSessionStore.getState().sessionId;
-      if (!sid) return;
-      const text = formatErrorForMessage(errors);
+  /** One message per press: `inFlight` holds each button until its dispatch ends. */
+  const dispatchFromButton = useCallback(
+    (inFlight: RefObject<boolean>, text: string, activity: string, prepareView: (sessionId: string) => void) => {
+      if (inFlight.current) return;
+      const sessionId = useSessionStore.getState().sessionId;
+      if (!sessionId) return;
       requestPermission();
-      useUiStore.getState().setShowTemplates(false);
-      sendErrorsInFlight.current = true;
-      void dispatchAgentMessage({
-        sessionId: sid,
-        text,
-        activity: "Fixing preview errors…",
-      // A ShipIt button the user pressed — carries their post-merge ticks.
-      userInitiated: true,
-        apiPost,
-      })
+      prepareView(sessionId);
+      inFlight.current = true;
+      // userInitiated: a ShipIt button the user pressed carries their post-merge ticks.
+      void dispatchAgentMessage({ sessionId, text, activity, userInitiated: true, apiPost })
         .catch(() => {
           /* helper surfaces toast */
         })
         .finally(() => {
-          sendErrorsInFlight.current = false;
+          inFlight.current = false;
         });
     },
     [requestPermission, apiPost],
   );
 
+  const showSessionChat = useCallback((sessionId: string) => {
+    if (isNewSessionRoute) {
+      void navigate(`/session/${sessionId}`, { replace: true });
+    }
+    useUiStore.getState().setMobilePanel("chat");
+  }, [isNewSessionRoute, navigate]);
+
+  const handleSendErrors = useCallback((errors: PreviewError[]) => {
+    dispatchFromButton(sendErrorsInFlight, formatErrorForMessage(errors), "Fixing preview errors…", hideTemplates);
+  }, [dispatchFromButton]);
+
   const handleCreatePr = useCallback(() => {
-    if (createPrInFlight.current) return;
-    const sid = useSessionStore.getState().sessionId;
-    if (!sid) return;
-    requestPermission();
-    useUiStore.getState().setShowTemplates(false);
-    createPrInFlight.current = true;
-    void dispatchAgentMessage({
-      sessionId: sid,
-      text: CREATE_PR_PROMPT,
-      activity: "Creating PR…",
-      // A ShipIt button the user pressed — carries their post-merge ticks.
-      userInitiated: true,
-      apiPost,
-    })
-      .catch(() => {
-        /* helper surfaces toast */
-      })
-      .finally(() => {
-        createPrInFlight.current = false;
-      });
-  }, [requestPermission, apiPost]);
+    dispatchFromButton(createPrInFlight, CREATE_PR_PROMPT, "Creating PR…", hideTemplates);
+  }, [dispatchFromButton]);
 
   const handleSendComposeErrorToAgent = useCallback(() => {
-    if (composeErrorInFlight.current) return;
     const { composeError } = usePreviewStore.getState();
     if (!composeError) return;
-    const sid = useSessionStore.getState().sessionId;
-    if (!sid) return;
     const text = `Docker Compose failed to start:\n\n\`\`\`\n${composeError.trim()}\n\`\`\`\n\nPlease fix this error so the services can start successfully.`;
-    requestPermission();
-    if (isNewSessionRoute) {
-      void navigate(`/session/${sid}`, { replace: true });
-    }
-    useUiStore.getState().setMobilePanel("chat");
-    composeErrorInFlight.current = true;
-    void dispatchAgentMessage({
-      sessionId: sid,
-      text,
-      activity: "Fixing compose error…",
-      // A ShipIt button the user pressed — carries their post-merge ticks.
-      userInitiated: true,
-      apiPost,
-    })
-      .catch(() => {
-        /* helper surfaces toast */
-      })
-      .finally(() => {
-        composeErrorInFlight.current = false;
-      });
-  }, [requestPermission, apiPost, isNewSessionRoute, navigate]);
+    dispatchFromButton(composeErrorInFlight, text, "Fixing compose error…", showSessionChat);
+  }, [dispatchFromButton, showSessionChat]);
 
   const handleSendComposeHintToAgent = useCallback(() => {
-    if (composeHintInFlight.current) return;
-    const sid = useSessionStore.getState().sessionId;
-    if (!sid) return;
-    const text = PREVIEW_SETUP_PROMPT;
-    requestPermission();
-    if (isNewSessionRoute) {
-      void navigate(`/session/${sid}`, { replace: true });
-    }
-    useUiStore.getState().setMobilePanel("chat");
-    composeHintInFlight.current = true;
-    void dispatchAgentMessage({
-      sessionId: sid,
-      text,
-      activity: "Setting up preview…",
-      // A ShipIt button the user pressed — carries their post-merge ticks.
-      userInitiated: true,
-      apiPost,
-    })
-      .catch(() => {
-        /* helper surfaces toast */
-      })
-      .finally(() => {
-        composeHintInFlight.current = false;
-      });
-  }, [requestPermission, apiPost, isNewSessionRoute, navigate]);
+    dispatchFromButton(composeHintInFlight, PREVIEW_SETUP_PROMPT, "Setting up preview…", showSessionChat);
+  }, [dispatchFromButton, showSessionChat]);
 
   const handleSendServiceLogsToAgent = useCallback(
     (serviceName: string, status: string, logs: string) => {

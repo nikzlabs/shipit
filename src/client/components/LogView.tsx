@@ -8,6 +8,7 @@ import { MagnifyingGlassIcon, CaretUpIcon, CaretDownIcon, XIcon } from "@phospho
 import { ICON_SIZE } from "../design-tokens.js";
 import type { WsClientMessage, WsLogRecord, LogSource } from "../../server/shared/types.js";
 import { useLogStore, EMPTY_CHANNEL } from "../stores/log-store.js";
+import { TERMINAL_FONT_FAMILY, TERMINAL_THEME } from "./terminal-theme.js";
 
 const SOURCE_ANSI: Record<LogSource, string> = {
   stderr: "\x1b[31m", // red
@@ -93,17 +94,9 @@ export function LogView({
       cursorBlink: false,
       disableStdin: true,
       fontSize: 13,
-      fontFamily: "'JetBrains Mono', 'Fira Code', 'Cascadia Code', Menlo, monospace",
-      theme: {
-        background: "#030712",
-        foreground: "#d1d5db",
-        cursor: "#030712",
-        selectionBackground: "#374151",
-        black: "#1f2937", red: "#f87171", green: "#4ade80", yellow: "#facc15",
-        blue: "#60a5fa", magenta: "#c084fc", cyan: "#22d3ee", white: "#d1d5db",
-        brightBlack: "#6b7280", brightRed: "#fca5a5", brightGreen: "#86efac", brightYellow: "#fde68a",
-        brightBlue: "#93c5fd", brightMagenta: "#d8b4fe", brightCyan: "#67e8f9", brightWhite: "#f9fafb",
-      },
+      fontFamily: TERMINAL_FONT_FAMILY,
+      // Read-only, so the cursor is not shown.
+      theme: { ...TERMINAL_THEME, cursor: TERMINAL_THEME.background },
       scrollback: 5000,
       convertEol: true,
       allowProposedApi: true,

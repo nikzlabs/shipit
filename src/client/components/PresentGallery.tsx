@@ -171,7 +171,7 @@ function GalleryTile({
   );
 }
 
-function basename(filePath: string): string {
+export function basename(filePath: string): string {
   const segment = filePath.replace(/\/+$/, "").split("/").pop();
   return segment && segment.length > 0 ? segment : filePath;
 }

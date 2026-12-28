@@ -32,24 +32,15 @@ export function useCommentAnchoring(
     const orphans: SelectionCommentData[] = [];
     for (const comment of comments) {
       const local = localAnchors[comment.id];
-      const localBlockIndex = local?.text === renderedText ? local.blockIndex : undefined;
-      if (
-        localBlockIndex !== undefined &&
-        localBlockIndex >= 0 &&
-        localBlockIndex < indexedBlocks.length
-      ) {
-        if (!byBlock.has(localBlockIndex)) byBlock.set(localBlockIndex, []);
-        byBlock.get(localBlockIndex)!.push(comment);
+      const trusted = local?.text === renderedText
+        && local.blockIndex >= 0 && local.blockIndex < indexedBlocks.length;
+      const blockIndex = trusted ? local.blockIndex : locateInBlocks(indexedBlocks, renderedText, comment);
+      if (blockIndex < 0) {
+        orphans.push(comment);
         continue;
       }
-
-      const blockIndex = locateInBlocks(indexedBlocks, renderedText, comment);
-      if (blockIndex >= 0) {
-        if (!byBlock.has(blockIndex)) byBlock.set(blockIndex, []);
-        byBlock.get(blockIndex)!.push(comment);
-      } else {
-        orphans.push(comment);
-      }
+      if (!byBlock.has(blockIndex)) byBlock.set(blockIndex, []);
+      byBlock.get(blockIndex)!.push(comment);
     }
     return { commentsByBlock: byBlock, orphaned: orphans };
   }, [comments, indexedBlocks, localAnchors, renderedText]);

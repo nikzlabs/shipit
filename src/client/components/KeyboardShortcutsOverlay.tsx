@@ -5,14 +5,11 @@ import { Button } from "./ui/button.js";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog.js";
 import { useSettingsStore } from "../stores/settings-store.js";
 import {
-  KEYBINDINGS,
+  KEYBINDING_GROUPS,
   chordToKeys,
   eventMatchesChord,
   type KeybindingDef,
-  type KeybindingGroup,
 } from "../keybindings/registry.js";
-
-const GROUP_ORDER: KeybindingGroup[] = ["General", "Sessions", "Chat", "Search", "Voice"];
 
 function KeyCombo({ keys }: { keys: string[] }) {
   return (
@@ -46,11 +43,6 @@ export function KeyboardShortcutsOverlay({ onClose, onEdit }: { onClose: () => v
     }
   });
 
-  const groups = GROUP_ORDER.map((group) => ({
-    group,
-    defs: KEYBINDINGS.filter((d) => d.group === group),
-  })).filter((g) => g.defs.length > 0);
-
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent className="max-w-lg w-full md:mx-4 md:max-h-[85vh] overflow-y-auto p-6 space-y-5">
@@ -66,7 +58,7 @@ export function KeyboardShortcutsOverlay({ onClose, onEdit }: { onClose: () => v
           )}
         </div>
 
-        {groups.map(({ group, defs }) => (
+        {KEYBINDING_GROUPS.map(({ group, defs }) => (
           <div key={group} className="space-y-2">
             <h3 className="text-xs font-medium uppercase tracking-wider text-(--color-text-secondary)">
               {group}
