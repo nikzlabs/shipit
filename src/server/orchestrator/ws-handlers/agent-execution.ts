@@ -406,17 +406,19 @@ async function composeAndRunAgentTurn(
   }
   const resetAgentPrefix = resetHook.agentPrefix;
 
-  const pendingAgentNotice =
-    capturedSessionId && !opts.compact && !ridesTurnAsCommand
-      ? ctx.sessionManager.consumePendingAgentNotice(capturedSessionId) ?? ""
-      : "";
+  // Compaction, whose result replaces the context, and a verbatim command have nowhere to put a
+  // notice, so it waits for the next turn.
+  const noticeSessionId = opts.compact || ridesTurnAsCommand ? undefined : capturedSessionId;
+  const pendingAgentNotice = noticeSessionId
+    ? ctx.sessionManager.consumePendingAgentNotice(noticeSessionId) ?? ""
+    : "";
   // Consumption clears the notice; a turn that never reaches an agent must put it back
   // (planning#609). Appended, so a notice recorded while this turn ran keeps its place.
   takes.add(resetHook.repark);
-  if (capturedSessionId && pendingAgentNotice) {
+  if (noticeSessionId && pendingAgentNotice) {
     takes.add(createPromptRepark(
-      `the pending agent notice for ${capturedSessionId}`,
-      () => { ctx.sessionManager.appendPendingAgentNotice(capturedSessionId, pendingAgentNotice); },
+      `the pending agent notice for ${noticeSessionId}`,
+      () => { ctx.sessionManager.appendPendingAgentNotice(noticeSessionId, pendingAgentNotice); },
     ));
   }
 
@@ -484,56 +486,42 @@ async function composeAndRunAgentTurn(
     existingAgent.removeAllListeners();
   }
 
-  const bugOutcomeNotice =
-    capturedSessionId && !opts.compact && !ridesTurnAsCommand
-      ? buildBugOutcomeNotice(ctx.chatHistoryManager.consumeUnreportedBugOutcomes(capturedSessionId))
-      : "";
+  const bugOutcomeNotice = noticeSessionId
+    ? buildBugOutcomeNotice(ctx.chatHistoryManager.consumeUnreportedBugOutcomes(noticeSessionId))
+    : "";
 
   // Read, never consumed here (docs/299-agent-settings-access req 8): the receipt
   // below is settled by the turn, so an outcome that never reaches the agent
   // rides the next turn instead of being lost.
-  //
-  // req 8 says "the next turn" and names no kind, so an automatic turn carries it
-  // too. The two exclusions are turns with nowhere to put it — compaction, whose
-  // prompt is an instruction to summarise and whose result replaces the context,
-  // and a verbatim command, which the harness reads only when the prompt is
-  // exactly the command.
-  const cardOutcomes =
-    capturedSessionId && !opts.compact && !ridesTurnAsCommand
-      ? prepareCardOutcomeNotices(
-          {
-            chatHistoryManager: ctx.chatHistoryManager,
-            settingsProposals: ctx.settingsProposals,
-            scheduleProposals: ctx.scheduleProposals,
-            scheduleNotesRequests: ctx.scheduleNotesRequests,
-            issueRuleProposals: ctx.issueTriggers?.proposals,
-          },
-          capturedSessionId,
-        )
-      : [];
-  // docs/303-cross-repo-session-proposal req 11 — at-least-once, with the same
-  // exclusions as the card outcomes above.
-  const repoSessionOutcome =
-    capturedSessionId && !opts.compact && !ridesTurnAsCommand
-      ? prepareRepoSessionOutcomeNotice({ chatHistoryManager: ctx.chatHistoryManager }, capturedSessionId)
-      : null;
-  // docs/314-session-message-proposal req 14 — the same again.
-  const sessionMessageOutcome =
-    capturedSessionId && !opts.compact && !ridesTurnAsCommand
-      ? prepareSessionMessageOutcomeNotice({ chatHistoryManager: ctx.chatHistoryManager }, capturedSessionId)
-      : null;
-  // docs/328-session-message-inbox — the same again.
-  const inboxNotice =
-    capturedSessionId && ctx.sessionInboxStore && !opts.compact && !ridesTurnAsCommand
-      ? prepareInboxNotice(ctx.sessionInboxStore, capturedSessionId, {
-          inline: containerPredatesShipIt(ctx.containerManager, capturedSessionId),
-        })
-      : null;
-  // docs/354-session-timers req 20 — the same again.
-  const disarmNotice =
-    capturedSessionId && !opts.compact && !ridesTurnAsCommand
-      ? ctx.disarmNotices?.prepare(capturedSessionId) ?? null
-      : null;
+  // req 8 names no kind of turn, so an automatic turn carries it too.
+  const cardOutcomes = noticeSessionId
+    ? prepareCardOutcomeNotices(
+        {
+          chatHistoryManager: ctx.chatHistoryManager,
+          settingsProposals: ctx.settingsProposals,
+          scheduleProposals: ctx.scheduleProposals,
+          scheduleNotesRequests: ctx.scheduleNotesRequests,
+          issueRuleProposals: ctx.issueTriggers?.proposals,
+        },
+        noticeSessionId,
+      )
+    : [];
+  // docs/303-cross-repo-session-proposal req 11 — at-least-once.
+  const repoSessionOutcome = noticeSessionId
+    ? prepareRepoSessionOutcomeNotice({ chatHistoryManager: ctx.chatHistoryManager }, noticeSessionId)
+    : null;
+  // docs/314-session-message-proposal req 14
+  const sessionMessageOutcome = noticeSessionId
+    ? prepareSessionMessageOutcomeNotice({ chatHistoryManager: ctx.chatHistoryManager }, noticeSessionId)
+    : null;
+  // docs/328-session-message-inbox
+  const inboxNotice = noticeSessionId && ctx.sessionInboxStore
+    ? prepareInboxNotice(ctx.sessionInboxStore, noticeSessionId, {
+        inline: containerPredatesShipIt(ctx.containerManager, noticeSessionId),
+      })
+    : null;
+  // docs/354-session-timers req 20
+  const disarmNotice = noticeSessionId ? ctx.disarmNotices?.prepare(noticeSessionId) ?? null : null;
   const noticeDeliveries = [...cardOutcomes, repoSessionOutcome, sessionMessageOutcome, inboxNotice, disarmNotice]
     .filter((d) => d !== null);
 
@@ -544,13 +532,12 @@ async function composeAndRunAgentTurn(
   const dependencyPrefix = opts.compact ? "" : dependencyGapAgentPrefix(runner?.dependencyGap);
   // docs/303 req 35 — read, never consumed: the card is standing state, so it rides
   // every turn. Last in the prefix, so the one-shot notices keep the top.
-  const statusContext =
-    capturedSessionId && !opts.compact && !ridesTurnAsCommand
-      ? sessionStatusTurnContext(
-          { sessionManager: ctx.sessionManager, credentialStore: ctx.credentialStore },
-          capturedSessionId,
-        )
-      : "";
+  const statusContext = noticeSessionId
+    ? sessionStatusTurnContext(
+        { sessionManager: ctx.sessionManager, credentialStore: ctx.credentialStore },
+        noticeSessionId,
+      )
+    : "";
   const agentPrefix = [
     pendingAgentNotice,
     bugOutcomeNotice,

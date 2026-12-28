@@ -9,6 +9,7 @@ import type {
   IssuePriority,
   IssuePriorityLevel,
 } from "../../../shared/types.js";
+import { getErrorMessage } from "../../../shared/utils.js";
 import { githubHeaders, parseGitHubError } from "../../github-api.js";
 import { parseOwnerRepo } from "../../../shared/tracker-id.js";
 import { formatIssueReference } from "../../../shared/issue-ref.js";
@@ -33,10 +34,10 @@ import {
 
 const GITHUB_PAGE_SIZE = 100;
 
-const GITHUB_AVAILABLE_STATUSES: { name: string; type?: string; color?: string }[] = [
-  { name: "Open", type: "started", color: "#3fb950" },
-  { name: "Closed", type: "completed", color: "#8957e5" },
-];
+const OPEN_STATUS = { name: "Open", type: "started", color: "#3fb950" };
+const CLOSED_STATUS = { name: "Closed", type: "completed", color: "#8957e5" };
+
+const GITHUB_AVAILABLE_STATUSES: { name: string; type?: string; color?: string }[] = [OPEN_STATUS, CLOSED_STATUS];
 
 export interface GitHubRepoRef {
   owner: string;
@@ -206,9 +207,7 @@ function toTrackerIssue(
     priority: mapGitHubPriority(labels.map((l) => l.name)),
     ...(labels.length > 0 ? { labels } : {}),
     status: {
-      name: isClosed ? "Closed" : "Open",
-      type: isClosed ? "completed" : "started",
-      color: isClosed ? "#8957e5" : "#3fb950",
+      ...(isClosed ? CLOSED_STATUS : OPEN_STATUS),
       ...(isClosed && node.state_reason === "not_planned" ? { restoreAs: "not_planned" } : {}),
     },
     ...(assigneeName
@@ -398,15 +397,10 @@ export class GitHubTracker implements Tracker {
 
   private async fetchIssueNode(id: string): Promise<GitHubIssueNode | null> {
     const ref = this.requireRepo();
-    let res: Response;
-    try {
-      res = await this.fetchImpl(
-        `https://api.github.com/repos/${ref.owner}/${ref.repo}/issues/${encodeURIComponent(id)}`,
-        { headers: githubHeaders(this.token!) },
-      );
-    } catch (err) {
-      throw new Error(`GitHub request failed: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
-    }
+    const res = await this.request(
+      `https://api.github.com/repos/${ref.owner}/${ref.repo}/issues/${encodeURIComponent(id)}`,
+      { headers: githubHeaders(this.token!) },
+    );
     if (res.status === 404) return null;
     await this.assertOk(res);
     const node = (await res.json()) as GitHubIssueNode;
@@ -580,16 +574,11 @@ export class GitHubTracker implements Tracker {
 
   /** The `repository` field of the answer. An issue that is gone is an error beside the others' data. */
   private async graphql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
-    let res: Response;
-    try {
-      res = await this.fetchImpl("https://api.github.com/graphql", {
-        method: "POST",
-        headers: { ...githubHeaders(this.token!), "Content-Type": "application/json" },
-        body: JSON.stringify({ query, variables }),
-      });
-    } catch (err) {
-      throw new Error(`GitHub request failed: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
-    }
+    const res = await this.request("https://api.github.com/graphql", {
+      method: "POST",
+      headers: { ...githubHeaders(this.token!), "Content-Type": "application/json" },
+      body: JSON.stringify({ query, variables }),
+    });
     await this.assertOk(res);
     const answer = (await res.json()) as { data?: { repository?: T | null } | null; errors?: { message?: string }[] };
     if (!answer.data?.repository) throw new Error(`GitHub: ${answer.errors?.[0]?.message ?? "the query returned nothing"}`);
@@ -605,14 +594,9 @@ export class GitHubTracker implements Tracker {
 
   private async fetchUser(login: string): Promise<{ id: number; login: string }> {
     if (!this.token) throw new Error("GitHub is not configured (missing token)");
-    let res: Response;
-    try {
-      res = await this.fetchImpl(`https://api.github.com/users/${encodeURIComponent(login)}`, {
-        headers: githubHeaders(this.token),
-      });
-    } catch (err) {
-      throw new Error(`GitHub request failed: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
-    }
+    const res = await this.request(`https://api.github.com/users/${encodeURIComponent(login)}`, {
+      headers: githubHeaders(this.token),
+    });
     if (res.status === 404) throw new TrackerResolutionError(`GitHub has no account "${login}".`, "account", []);
     await this.assertOk(res);
     return (await res.json()) as { id: number; login: string };
@@ -676,15 +660,10 @@ export class GitHubTracker implements Tracker {
   async deleteUnusedLabel(id: string, name: string): Promise<void> {
     const ref = this.requireRepo();
     // PRs also carry labels and must prevent deletion.
-    let res: Response;
-    try {
-      res = await this.fetchImpl(
-        `https://api.github.com/repos/${ref.owner}/${ref.repo}/issues?labels=${encodeURIComponent(id)}&state=all&per_page=1`,
-        { headers: githubHeaders(this.token!) },
-      );
-    } catch (err) {
-      throw new Error(`GitHub request failed: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
-    }
+    const res = await this.request(
+      `https://api.github.com/repos/${ref.owner}/${ref.repo}/issues?labels=${encodeURIComponent(id)}&state=all&per_page=1`,
+      { headers: githubHeaders(this.token!) },
+    );
     await this.assertOk(res);
     const carriers = (await res.json()) as { number: number }[];
     if (carriers.length > 0) {
@@ -741,15 +720,10 @@ export class GitHubTracker implements Tracker {
 
   private async fetchComment(commentId: string): Promise<GitHubCommentNode> {
     const ref = this.requireRepo();
-    let res: Response;
-    try {
-      res = await this.fetchImpl(
-        `https://api.github.com/repos/${ref.owner}/${ref.repo}/issues/comments/${encodeURIComponent(commentId)}`,
-        { headers: githubHeaders(this.token!) },
-      );
-    } catch (err) {
-      throw new Error(`GitHub request failed: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
-    }
+    const res = await this.request(
+      `https://api.github.com/repos/${ref.owner}/${ref.repo}/issues/comments/${encodeURIComponent(commentId)}`,
+      { headers: githubHeaders(this.token!) },
+    );
     if (res.status === 404) {
       throw new Error(`Comment ${commentId} not found in ${ref.owner}/${ref.repo}.`);
     }
@@ -883,14 +857,17 @@ export class GitHubTracker implements Tracker {
 
   private async fetchViewer(): Promise<{ id: number; login: string }> {
     if (!this.token) throw new Error("GitHub is not configured (missing token)");
-    let res: Response;
-    try {
-      res = await this.fetchImpl("https://api.github.com/user", { headers: githubHeaders(this.token) });
-    } catch (err) {
-      throw new Error(`GitHub request failed: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
-    }
+    const res = await this.request("https://api.github.com/user", { headers: githubHeaders(this.token) });
     await this.assertOk(res);
     return (await res.json()) as { id: number; login: string };
+  }
+
+  private async request(url: string, init: RequestInit): Promise<Response> {
+    try {
+      return await this.fetchImpl(url, init);
+    } catch (err) {
+      throw new Error(`GitHub request failed: ${getErrorMessage(err)}`, { cause: err });
+    }
   }
 
   private requireRepo(): GitHubRepoRef {
@@ -907,12 +884,7 @@ export class GitHubTracker implements Tracker {
       headers: { ...githubHeaders(this.token!), "Content-Type": "application/json" },
     };
     if (body !== undefined) init.body = JSON.stringify(body);
-    let res: Response;
-    try {
-      res = await this.fetchImpl(`https://api.github.com/repos/${ref.owner}/${ref.repo}/${path}`, init);
-    } catch (err) {
-      throw new Error(`GitHub request failed: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
-    }
+    const res = await this.request(`https://api.github.com/repos/${ref.owner}/${ref.repo}/${path}`, init);
     const throttled = await this.throttleError(res);
     if (throttled) throw new Error(throttled);
     if (res.status === 401 || res.status === 403) {
@@ -946,12 +918,7 @@ export class GitHubTracker implements Tracker {
       const url =
         `https://api.github.com/repos/${ref.owner}/${ref.repo}/${path}${sep}` +
         `per_page=${GITHUB_PAGE_SIZE}&page=${page}`;
-      let res: Response;
-      try {
-        res = await this.fetchImpl(url, { headers: githubHeaders(this.token!) });
-      } catch (err) {
-        throw new Error(`GitHub request failed: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
-      }
+      const res = await this.request(url, { headers: githubHeaders(this.token!) });
       await this.assertOk(res);
       const nodes = (await res.json()) as unknown[];
       items.push(...nodes);

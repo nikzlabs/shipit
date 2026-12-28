@@ -1,4 +1,4 @@
-import { VoiceProviderError, type SttProvider, type SttTranscribeOptions } from "./types.js";
+import { voiceFetch, type SttProvider, type SttTranscribeOptions } from "./types.js";
 import { DEEPGRAM_KEYWORDS } from "../vocabulary.js";
 
 const DEEPGRAM_LISTEN_URL = "https://api.deepgram.com/v1/listen";
@@ -13,24 +13,14 @@ export function createDeepgramProvider(apiKey: string, fetchImpl: typeof fetch =
       for (const term of DEEPGRAM_KEYWORDS) params.append("keywords", `${term}:2`);
       const url = `${DEEPGRAM_LISTEN_URL}?${params.toString()}`;
 
-      let res: Response;
-      try {
-        res = await fetchImpl(url, {
-          method: "POST",
-          headers: {
-            Authorization: `Token ${apiKey}`,
-            "Content-Type": opts.mimeType ?? "audio/webm",
-          },
-          body: new Uint8Array(audio),
-        });
-      } catch (err) {
-        throw new VoiceProviderError(502, `Deepgram request failed: ${(err as Error).message}`);
-      }
-
-      if (!res.ok) {
-        const detail = await res.text().catch(() => "");
-        throw new VoiceProviderError(res.status, `Deepgram returned ${res.status}: ${detail.slice(0, 500)}`);
-      }
+      const res = await voiceFetch("Deepgram", fetchImpl, url, {
+        method: "POST",
+        headers: {
+          Authorization: `Token ${apiKey}`,
+          "Content-Type": opts.mimeType ?? "audio/webm",
+        },
+        body: new Uint8Array(audio),
+      });
 
       const data = (await res.json()) as {
         results?: { channels?: { alternatives?: { transcript?: string }[] }[] };
