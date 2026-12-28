@@ -815,8 +815,8 @@ describe("MessageList", () => {
         { type: "tool_use", id: "t2", name: "Read", input: { file_path: "file.ts" } },
       ];
       const results: ToolResultBlock[] = [
-        { toolUseId: "t1", content: "output from cmd1" },
         { toolUseId: "t2", content: "file contents" },
+        { toolUseId: "t1", content: "output from cmd1" },
       ];
       render(
         <MessageList
@@ -1020,16 +1020,18 @@ describe("MessageList", () => {
   });
 
   describe("markdown rendering for assistant messages", () => {
-    it("renders bold text as <strong>", () => {
-      const { container } = render(
+    it("renders emphasis, list items and inline code as elements", () => {
+      render(
         <MessageList
-          messages={[msg("assistant", "This is **bold** text")]}
+          messages={[msg("assistant", "This is **bold** and *italic*\n\n- item one\n- run `console.log()`")]}
           isLoading={false}
         />
       );
-      const strong = container.querySelector("strong");
-      expect(strong).toBeInTheDocument();
-      expect(strong?.textContent).toBe("bold");
+      const content = screen.getByTestId("markdown-content");
+      expect(content.querySelector("strong")).toHaveTextContent(/^bold$/);
+      expect(content.querySelector("em")).toHaveTextContent(/^italic$/);
+      expect([...content.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["item one", "run console.log()"]);
+      expect(content.querySelector("li code")).toHaveTextContent(/^console\.log\(\)$/);
     });
 
     it("wraps tables in a horizontally-scrollable container so wide tables don't overflow the message bubble on narrow viewports", () => {

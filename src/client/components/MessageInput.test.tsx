@@ -238,7 +238,7 @@ describe("MessageInput", () => {
       expect(screen.getByText("Opus 4.8")).toBeInTheDocument();
     });
 
-    // docs/217-per-agent-reasoning — the pick is held in the selector until the session row has it.
+    // docs/217-per-agent-reasoning — a pick overrides the session row until the selector remounts.
     it("drops an unsaved reasoning pick when the session changes", async () => {
       const user = userEvent.setup();
       const agents: AgentOption[] = [{
@@ -1114,18 +1114,23 @@ describe("MessageInput", () => {
       });
     });
 
-    it("does not spend the untick on a `/goal`, which starts no turn", () => {
+    it.each([
+      ["reset-merged-branch-control", { reset: true }, false],
+      ["compact-context-control", {}, true],
+    ])("does not spend the untick of %s on a `/goal`, which starts no turn", (control, optedOut, compactionOff) => {
       // The composer used to clear on every accepted submit. A control command
       // carries no intent and starts no turn, so spending the user's choice
       // there handed their NEXT real message to the global setting. Reported by
       // review as reachable only through the composer, not the helper.
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
-      renderComposer(vi.fn().mockReturnValue(true));
-      fireEvent.click(screen.getByTestId("reset-merged-branch-control")); // untick
+      const onSend = renderComposer(vi.fn().mockReturnValue(true));
+      fireEvent.click(screen.getByTestId(control)); // untick
       const textarea = composerInput();
       fireEvent.change(textarea, { target: { value: "/goal clear" } });
       fireEvent.click(screen.getByLabelText("Send message"));
-      expect(optOut()).toEqual({ reset: true });
+      expect(onSend.mock.calls[0][0]).toMatchObject({ text: "/goal clear" });
+      expect(optOut()).toEqual(optedOut);
+      expect(compactOff()).toBe(compactionOff);
     });
 
     // The composer remounts on more than a reload (the mobile breakpoint, the home screen), so

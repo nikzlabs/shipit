@@ -215,6 +215,7 @@ describe("PrLifecycleCard", () => {
     render(<PrLifecycleCard sessionId="s1" onCreatePr={vi.fn()} />);
     await user.click(screen.getByLabelText("Pull request actions"));
     expect(screen.queryByText("Auto-merge")).toBeNull();
+    expect(screen.queryByText("Auto-fix")).toBeNull();
   });
 
   it("hides the create button in the ready phase when there are no diff stats", async () => {
@@ -557,6 +558,20 @@ describe("PrLifecycleCard", () => {
     expect(btn).toBeDisabled();
   });
 
+  it.each([["an open PR", failingPrCard], ["no PR", undefined]])("does NOT show a per-card auto-fix toggle for %s (docs/169 — it moved to global settings)", async (_name, card) => {
+    const user = userEvent.setup();
+    useSessionStore.setState({ sessions: [makeSession({ id: "s1" })] });
+    if (card) setCard("s1", card);
+
+    render(<PrLifecycleCard sessionId="s1" canAutoMerge />);
+
+    await user.click(screen.getByLabelText("Pull request actions"));
+
+    // The open PR has the toggle on the card, and any other state has it in the menu.
+    expect(await screen.findByText("Auto-merge")).toBeInTheDocument();
+    expect(screen.queryByText("Auto-fix")).toBeNull();
+  });
+
   it("shows auto-fix running state with the attempt counter as sent", () => {
     useSettingsStore.setState({ autoFixCi: true });
     setCard("s1", {
@@ -599,7 +614,8 @@ describe("PrLifecycleCard", () => {
     expect(screen.getByText("Fix CI")).toBeInTheDocument();
   });
 
-  it("hides Fix CI button when auto-fix is enabled and running", () => {
+  it.each([true, false])("hides the Fix CI button while a fix turn runs (auto-fix enabled: %s)", (autoFixCi) => {
+    useSettingsStore.setState({ autoFixCi });
     setCard("s1", {
       ...openPrCard,
       checks: { state: "failure", total: 3, passed: 1, failed: 2, pending: 0 },
@@ -664,6 +680,7 @@ describe("PrLifecycleCard", () => {
     render(<PrLifecycleCard sessionId="s1" />);
 
     expect(screen.queryByText("Fix CI")).toBeNull();
+    expect(screen.queryByText("Auto-fix")).toBeNull();
     fireEvent.click(screen.getByLabelText("Pull request actions"));
     expect(screen.queryByText("Auto-merge")).toBeNull();
   });
@@ -800,9 +817,9 @@ describe("PrLifecycleCard", () => {
 
   it("does not render Auto-merge in the top-bar overflow when the session has no remote", async () => {
     const user = userEvent.setup();
-    setCard("s1", greenPrCard);
+    useSessionStore.setState({ sessions: [makeSession({ id: "no-card", remoteUrl: "" })] });
 
-    render(<PrLifecycleCard sessionId="s1" />);
+    render(<PrLifecycleCard sessionId="no-card" canAutoMerge />);
 
     await user.click(screen.getByLabelText("Pull request actions"));
     expect(screen.queryByText("Auto-merge")).toBeNull();

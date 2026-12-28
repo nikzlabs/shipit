@@ -3,7 +3,9 @@ import { composeReviewMessage } from "./compose-review-body.js";
 
 describe("composeReviewMessage", () => {
   it("names the file in the request and in the reviewer's brief", () => {
-    expect(composeReviewMessage("docs/plan.md").match(/docs\/plan\.md/g)).toHaveLength(2);
+    const [request, brief] = composeReviewMessage("docs/plan.md").split("--- review brief");
+    expect(request).toContain("docs/plan.md");
+    expect(brief.split("--- end brief ---")[0]).toContain("docs/plan.md");
   });
 });
 

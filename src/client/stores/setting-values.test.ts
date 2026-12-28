@@ -127,15 +127,16 @@ describe("a browser value that was never saved", () => {
 });
 
 describe("the record covers the settings the converted tabs generate", () => {
-  it("generates a row for every setting that is not addressed", () => {
-    const missing = ALL_SETTINGS.filter((d) => !d.address && !isGeneratedRow(d)).map((d) => d.key);
+  it("holds every setting that is a row, and so every one that is not addressed", () => {
+    expect(GENERATED_SETTINGS).toEqual(ALL_SETTINGS.filter((d) => isGeneratedRow(d)));
+    const missing = ALL_SETTINGS.filter((d) => !d.address && !GENERATED_SETTINGS.includes(d)).map((d) => d.key);
     expect(missing).toEqual([]);
   });
 
   // A project value belongs to one repository, and the record is keyed by setting alone.
   it("generates every project row and holds a value for none of them", () => {
     const project = ALL_SETTINGS.filter((d) => d.tab.startsWith("project-"));
-    const rows = project.filter((d) => isGeneratedRow(d)).map((d) => d.key);
+    const rows = GENERATED_SETTINGS.filter((d) => project.includes(d)).map((d) => d.key);
 
     expect(rows).toEqual([
       "project.allowAgentMerge",

@@ -5,10 +5,11 @@ import { PreviewSetupInvite } from "./PreviewSetupInvite.js";
 afterEach(cleanup);
 
 describe("PreviewSetupInvite", () => {
-  it("names both app kinds the user might have", () => {
+  it("names both app kinds the user might have, and what they get", () => {
     render(<PreviewSetupInvite />);
     expect(screen.getByText("web")).toBeInTheDocument();
     expect(screen.getByText("Android")).toBeInTheDocument();
+    expect(screen.getByText(/runs in this panel while you build/)).toBeInTheDocument();
   });
 
   it("hides the decorative illustration from assistive tech", () => {

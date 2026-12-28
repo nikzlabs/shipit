@@ -22,6 +22,7 @@ function host(id: string, label: string, over: Partial<SshHostPublic> = {}): Ssh
 
 function stubFetch(view: unknown, onPut?: (granted: string[]) => void) {
   const puts: string[][] = [];
+  const readJson = vi.fn(async () => view);
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "PUT") {
       const granted = (JSON.parse(init.body as string) as { granted: string[] }).granted;
@@ -33,15 +34,15 @@ function stubFetch(view: unknown, onPut?: (granted: string[]) => void) {
         json: async () => ({ ...(view as SessionSshHostsView), granted }),
       } as Response;
     }
-    return { ok: true, status: 200, json: async () => view } as Response;
+    return { ok: true, status: 200, json: readJson } as unknown as Response;
   });
   vi.stubGlobal("fetch", fetchMock);
-  return { puts, fetchMock };
+  return { puts, fetchMock, readJson };
 }
 
-/** Waits until the answer to the first read has reached the component. */
-async function settleRead(fetchMock: ReturnType<typeof stubFetch>["fetchMock"]) {
-  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+/** Waits until the component has parsed the first answer, and has rendered what it made of it. */
+async function settleRead(readJson: ReturnType<typeof stubFetch>["readJson"]) {
+  await waitFor(() => expect(readJson).toHaveBeenCalled());
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 }
 
@@ -100,19 +101,19 @@ describe("SessionSshHostGrants (docs/305 req 6)", () => {
   });
 
   it("renders nothing when the registry is empty, rather than an empty heading", async () => {
-    const { fetchMock } = stubFetch({ sessionId: "s1", hosts: [], granted: [] });
-    render(<SessionSshHostGrants sessionId="s1" open />);
-    await settleRead(fetchMock);
-    expect(screen.queryByTestId("session-ssh-hosts")).toBeNull();
+    const { readJson } = stubFetch({ sessionId: "s1", hosts: [], granted: [] });
+    const { container } = render(<SessionSshHostGrants sessionId="s1" open />);
+    await settleRead(readJson);
+    expect(container).toBeEmptyDOMElement();
   });
 
   // It shares a dialog with two other sections; a throw here would take all of
   // them down with it.
   it("renders nothing, and does not throw, on a response of the wrong shape", async () => {
-    const { fetchMock } = stubFetch({ unexpected: true });
-    render(<SessionSshHostGrants sessionId="s1" open />);
-    await settleRead(fetchMock);
-    expect(screen.queryByTestId("session-ssh-hosts")).toBeNull();
+    const { readJson } = stubFetch({ unexpected: true });
+    const { container } = render(<SessionSshHostGrants sessionId="s1" open />);
+    await settleRead(readJson);
+    expect(container).toBeEmptyDOMElement();
   });
 
   it("says so when the grants cannot be read", async () => {

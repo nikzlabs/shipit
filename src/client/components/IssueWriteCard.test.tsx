@@ -134,7 +134,7 @@ describe("IssueWriteCard (docs/189)", () => {
 
   it("disables Undo while undoing", () => {
     seed({ undoState: "undoing" });
-    render(<IssueWriteCard cardId={CARD_ID} />);
+    render(<IssueWriteCard cardId={CARD_ID} onUndo={vi.fn()} />);
     const btn = screen.getByRole("button", { name: /undoing/i });
     expect(btn).toBeDisabled();
   });
@@ -177,11 +177,14 @@ describe("IssueWriteCard (docs/189)", () => {
     expect(onOpen.mock.calls[0][0]).not.toHaveProperty("anchorCommentId");
   });
 
-  it.each(["Enter", " "])("opens the issue on the %j key when the card is focused", (key) => {
+  it.each(["{Enter}", " "])("takes the focus from Tab, and opens the issue on %j", async (key) => {
+    const user = userEvent.setup();
     const onOpen = vi.fn();
     seed();
     render(<IssueWriteCard cardId={CARD_ID} onOpen={onOpen} />);
-    fireEvent.keyDown(screen.getByTestId("issue-write-card"), { key });
+    await user.tab();
+    expect(screen.getByTestId("issue-write-card")).toHaveFocus();
+    await user.keyboard(key);
     expect(onOpen).toHaveBeenCalledOnce();
   });
 

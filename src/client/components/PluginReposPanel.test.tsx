@@ -111,10 +111,11 @@ describe("PluginReposPanel", () => {
     expect(screen.queryByText("1 problem")).toBeNull();
   });
 
-  it("the active footer states the checkout as fact", () => {
+  it("the active footer states the checkout as fact, and where a failed update is reported", () => {
     setSnapshot({ ...FIXTURE, repos: [FIXTURE.repos[1]] });
     render(<PluginReposPanel />);
     expect(screen.getByText(/Checked out at this exact commit\./)).toBeTruthy();
+    expect(screen.getByText(/anything that could not be updated is reported above/)).toBeTruthy();
   });
 
   it("a files-only repo says so", () => {

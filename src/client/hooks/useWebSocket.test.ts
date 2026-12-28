@@ -305,6 +305,13 @@ describe("useWebSocket", () => {
       void act(() => vi.advanceTimersByTime(30_000));
       expect(FakeWebSocket.instances.length).toBe(count + 1);
     }
+
+    const count = FakeWebSocket.instances.length;
+    act(() => latestWs().simulateClose());
+    void act(() => vi.advanceTimersByTime(29_999));
+    expect(FakeWebSocket.instances.length).toBe(count);
+    void act(() => vi.advanceTimersByTime(1));
+    expect(FakeWebSocket.instances.length).toBe(count + 1);
   });
 
   it("reconnect() resets attempt counter", () => {

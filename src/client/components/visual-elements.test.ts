@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildVisualElements, STANDALONE_TOOLS, CARD_MESSAGE_FIELDS, type VisualElement } from "./visual-elements.js";
+import { buildVisualElements, STANDALONE_TOOLS, SUBAGENT_TOOLS, CARD_MESSAGE_FIELDS, type VisualElement } from "./visual-elements.js";
 import type { ChatMessage, ToolUseBlock, ToolResultBlock } from "./MessageList.js";
 
 function tool(id: string, name: string, input: Record<string, unknown> = {}): ToolUseBlock {
@@ -278,6 +278,10 @@ describe("buildVisualElements", () => {
     it("emits no panel when the list is empty", () => {
       const elements = buildVisualElements([toolMsg([tool("t1", "TodoWrite", { todos: [] })])]);
       expect(elements.some((el) => el.kind === "task-panel")).toBe(false);
+    });
+
+    it("SUBAGENT_TOOLS contains exactly Task, Skill, and Agent", () => {
+      expect(SUBAGENT_TOOLS).toEqual(new Set(["Task", "Skill", "Agent"]));
     });
 
     // docs/339 req 8 — a sub-agent (Task / Agent) is drawn above the input, so

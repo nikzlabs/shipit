@@ -125,5 +125,7 @@ describe("MobileTabBar", () => {
     for (const button of screen.getAllByRole("button")) {
       expect(button.querySelector("svg"), button.textContent).not.toBeNull();
     }
+    // The bolt of a quick session, and the microphone that tells it apart.
+    expect(screen.getByRole("button", { name: "Voice quick session" }).querySelectorAll("svg")).toHaveLength(2);
   });
 });
