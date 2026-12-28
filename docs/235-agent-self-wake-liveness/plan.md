@@ -750,8 +750,8 @@ with leave to start a turn. Two things are different on this path:
 - **The report starts no turn.** A one-shot turn commits in `done`, or before the drain
   when the queue is not empty. A process retired with an empty queue — a credential
   change does that — has committed nothing, and its `done` never comes: the `superseded`
-  handler releases its commit hold without a commit, and the displacing turn's own
-  commit is the only one its work gets. So the executor passes `mayWake: false` at every
+  handler starts that commit (docs/240-unlosable-turn-dispatch Fix G), but it has not
+  settled when the report is made. So the executor passes `mayWake: false` at every
   displacement, and the service parks the note. A wake that only "queues behind the
   displacing turn" was tried and taken out, because a displacing turn that fails during
   the wake's preparation let the wake start on uncommitted work. Since

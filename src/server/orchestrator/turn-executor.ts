@@ -1552,13 +1552,31 @@ export async function executeAgentTurn(
     });
   };
 
-  // The successor owns teardown. Release this turn's hold and arm any already-made commit.
+  let resultDrain: Promise<void> = Promise.resolve();
+  /**
+   * A one-shot turn's commit and pull request steps wait for the exit, which the runner drops
+   * once a successor has the slot. After the drain that started it, as on the streaming path.
+   */
+  const endDisplacedOneShotTurn = async (): Promise<void> => {
+    try {
+      await resultDrain;
+      await postTurnStep("commit", runCommitAndPr);
+    } finally {
+      releasePostTurn();
+    }
+  };
+
+  // The successor owns teardown, except for a one-shot turn that already has its result.
   agent.on("superseded", () => {
     if (automaticRecoveryInProgress || endedByAuthFailure || quotaRetryInProgress) return;
     wasSuperseded = true;
     finishTurn();
-    releasePostTurn();
-    armPendingPush();
+    if (!useStreaming && sawOwnResult) {
+      void endDisplacedOneShotTurn();
+    } else {
+      releasePostTurn();
+      armPendingPush();
+    }
     // The runner drops a displaced process's `done`, so the report cannot wait for it. This
     // turn's work can be uncommitted here, so the report must not start a turn.
     forgetJobsIfStopped();
@@ -2159,7 +2177,8 @@ export async function executeAgentTurn(
       // One-shot teardown spans result and done; done releases this hold.
       holdPostTurn();
       await postTurnStep("token-sync", trySyncToken);
-      await postTurnStep("drain", tryDrain);
+      resultDrain = postTurnStep("drain", tryDrain);
+      await resultDrain;
     }
   };
 

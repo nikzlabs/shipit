@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import type { WsClientMessage, ImageAttachment, FileAttachment, FileContextRef, UploadRef } from "../../shared/types.js";
+import type { AgentProcess, WsClientMessage, ImageAttachment, FileAttachment, FileContextRef, UploadRef } from "../../shared/types.js";
 import type { ConnectionCtx, RunnerCtx, AppCtx } from "./types.js";
 import { validateImages, imageAttachmentRefusal, resolveFileAttachments, resolveUploadRefs } from "../validation.js";
 import { parseCompactCommand } from "../../shared/compact-command.js";
@@ -12,7 +12,7 @@ import { pinIssueSeededSession } from "../services/issue-seeded-session.js";
 import { markIssueStartedFromSeed } from "../issue-lifecycle.js";
 import { attachSeededIssue } from "../services/issue-sessions.js";
 import { recordSteeredMessage, persistTurnInProgress } from "./agent-listeners.js";
-import { finalizeTurnRows, persistCardTransition } from "../chat-card-persistence.js";
+import { persistCardTransition } from "../chat-card-persistence.js";
 import type { SessionRunnerInterface } from "../session-runner.js";
 import { decideCompactBeforeTurn, runCompactionAhead, runAgentWithMessage } from "./agent-execution.js";
 import { resolveRunner } from "./resolve-runner.js";
@@ -587,6 +587,23 @@ function refuseArchived(ctx: FullCtx, sessionId: string): boolean {
   return true;
 }
 
+/**
+ * The process can outlive the question's interrupt, and a container runner drops the exit of
+ * one that left its slot. So it is killed, and the turn gets its exit here, which runs its
+ * terminal sequence (post-turn invariant 2).
+ */
+function endAskingTurn(runner: SessionRunnerInterface, agent: AgentProcess): void {
+  // A question that ended the turn without an interrupt is no crash either.
+  runner.wasInterrupted = true;
+  agent.emit("done", 0);
+  // The real exit, or a late result, must not reach the turn a second time.
+  agent.removeAllListeners();
+  agent.on("error", (err) => {
+    console.warn(`[answer] the replaced process of ${runner.sessionId} reported an error: ${err.message}`);
+  });
+  agent.kill();
+}
+
 export async function handleAnswerQuestion(ctx: FullCtx, msg: WsAnswerQuestion): Promise<void> {
   const sendOrder = nextSendOrder();
   const answerText = msg.text?.trim()
@@ -655,11 +672,15 @@ export async function handleAnswerQuestion(ctx: FullCtx, msg: WsAnswerQuestion):
       ctx.credentialStore.getLiveSteering() &&
       (runnerEarly?.isStreamingActive ?? false);
     if (!persistentStreaming) {
-      staleAgent.kill();
-      if (runnerEarly?.running && answeredSessionId) {
-        // The answer's turn resets the accumulators, and with them an unsaved question.
-        finalizeTurnRows(ctx.chatHistoryManager, runnerEarly, answeredSessionId, { skipEmpty: true });
+      if (runnerEarly?.running) {
+        // Queued first: the asking turn commits its work, then its drain starts the answer.
+        if (ensureActiveAgentAuthenticated(ctx)) {
+          runnerEarly.dispatch(answerDispatch(runnerEarly), { whenBusy: "queue" });
+        }
+        endAskingTurn(runnerEarly, staleAgent);
+        return;
       }
+      staleAgent.kill();
       if (runnerEarly?.getAgent() === staleAgent) {
         runnerEarly.setAgent(null);
         runnerEarly.isStreamingActive = false;

@@ -538,7 +538,10 @@ export interface AgentProcessEvents {
   auth_required: [];
   log: [source: string, text: string];
   mcp_status: [McpServerStatus[]];
-  /** Settle only: the newer spawn owns teardown, queue drain, and commit. */
+  /**
+   * Settle only: the newer spawn owns teardown, queue drain, and commit. A one-shot turn that
+   * has its result still runs its own commit and pull request steps.
+   */
   superseded: [];
   /** Settle only: the next turn takes this process, and its listeners with it. */
   reused: [];

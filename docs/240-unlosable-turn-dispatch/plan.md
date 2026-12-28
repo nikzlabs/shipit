@@ -596,6 +596,17 @@ its only reader was the rewind handler (planning#636).
   treats whatever agent it finds as stale, so a turn that started while it waited would be
   refused, taken for a duplicate, or killed. It takes the branch it already had for a merge
   hold instead: the answer is dispatched as the user's next message and waits in the queue.
+- **An answer that comes before the asking turn's result ends that turn.** Without live
+  steering the asking process does not stay for the answer, and it can outlive the question's
+  interrupt, so it is killed. The handler used to clear the slot as well, and a container
+  runner drops the exit of a process that left its slot, so the asking turn never committed.
+  `endAskingTurn` (`send-message.ts`) now queues the answer and gives the turn its exit
+  itself: the terminal sequence commits, and its drain starts the answer. Nothing waits for
+  the real exit.
+- **A one-shot turn displaced after its result ends itself.** Its commit, pull request and
+  release steps wait for the exit, which is dropped once a successor has the slot — also the
+  successor that the turn's own drain started. The `superseded` handler runs those steps after
+  that drain, under the turn's lease, and arms the push last, as the streaming path does.
 - **A steer that lost its turn.** The steer branch reads attachments before it writes to the
   agent. A turn that ended during those reads left the write going to an idle resident
   process, which starts a turn of its own on the uncommitted tree. The branch now decides
@@ -625,8 +636,8 @@ What this does not cover:
   half: the handover then waits for that flow with no hold open. A quota refusal carried in a
   result likewise takes the hold only after its stand-down, a microtask later.
 - **Work that no commit covers.** The gate waits for a commit that is pending, not for one
-  that will never run. A one-shot process that another turn displaced with an empty queue
-  committed nothing (its `superseded` handler releases the hold without a commit), and a
+  that will never run. A process that another turn displaced before its result commits
+  nothing (its `superseded` handler releases the hold without a commit), and a
   displacing turn that then fails in setup, before the executor takes a hold, commits
   nothing either; the next queued turn starts on that work. The stopped-background-jobs
   report keeps its wake off a displacement for this reason
