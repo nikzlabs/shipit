@@ -76,6 +76,8 @@ interface CredentialData extends DeclaredSettingsData {
   reviewers?: Partial<Record<ReviewerSlot, ReviewerPin>>;
   roles?: Record<string, StoredRole>;
   mcpServers?: Record<string, McpServerConfig>;
+  /** docs/358 — by server name. Apart from `agentEnv`, every `mcp__` value of which goes into sessions. */
+  mcpRelayKeys?: Record<string, string>;
   mcpOAuth?: Record<string, OAuthTokens>;
   // Registration can precede tokens and survives disconnects for reuse.
   mcpOAuthClients?: Record<string, McpOAuthRegisteredClient>;
@@ -577,8 +579,37 @@ export class CredentialStore {
     if (this.data.mcpServers) {
       // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- keyed by user-provided server name
       delete this.data.mcpServers[name];
+      this.dropMcpRelayKey(name);
       this.save();
     }
+  }
+
+  getMcpRelayKey(name: string): string | undefined {
+    return this.data.mcpRelayKeys?.[name];
+  }
+
+  setMcpRelayKey(name: string, key: string): void {
+    this.data.mcpRelayKeys = { ...this.data.mcpRelayKeys, [name]: key };
+    this.save();
+  }
+
+  /** docs/358 — one write, so the server is never stored without the key that it was given. */
+  setRelayedMcpServer(config: McpServerConfig, key: string | undefined, renamedFrom?: string): void {
+    const servers = { ...this.data.mcpServers };
+    if (renamedFrom !== undefined) {
+      // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- keyed by user-provided server name
+      delete servers[renamedFrom];
+      this.dropMcpRelayKey(renamedFrom);
+    }
+    this.data.mcpServers = { ...servers, [config.name]: config };
+    if (key !== undefined) this.data.mcpRelayKeys = { ...this.data.mcpRelayKeys, [config.name]: key };
+    this.save();
+  }
+
+  private dropMcpRelayKey(name: string): void {
+    if (this.data.mcpRelayKeys?.[name] === undefined) return;
+    const { [name]: _dropped, ...rest } = this.data.mcpRelayKeys;
+    this.data.mcpRelayKeys = rest;
   }
 
   setMcpSecret(key: string, value: string): void {

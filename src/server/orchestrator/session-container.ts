@@ -44,6 +44,7 @@ import {
   type HealthMonitorState,
 } from "./container-health.js";
 import { type HostMount } from "../shared/shipit-config.js";
+import { WORKER_PORT } from "../shared/service-mcp.js";
 import {
   resolveAgentDockerLimits,
   readAgentConfig,
@@ -250,7 +251,6 @@ const DEFAULT_NETWORK = process.env.DOCKER_NETWORK;
 const DEFAULT_MEMORY_LIMIT = 1536 * 1024 * 1024;
 const DEFAULT_CPU_QUOTA = 50_000;
 const DEFAULT_PIDS_LIMIT = 4096;
-const DEFAULT_WORKER_PORT = 9100;
 /** A cold container start, with room for a first image pull. */
 const GPU_DECISION_TIMEOUT_MS = 120_000;
 
@@ -373,7 +373,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     this.defaultMemoryLimit = opts.memoryLimit ?? DEFAULT_MEMORY_LIMIT;
     this.defaultCpuQuota = opts.cpuQuota ?? DEFAULT_CPU_QUOTA;
     this.defaultPidsLimit = opts.pidsLimit ?? DEFAULT_PIDS_LIMIT;
-    this.workerPort = opts.workerPort ?? DEFAULT_WORKER_PORT;
+    this.workerPort = opts.workerPort ?? WORKER_PORT;
     this.skipHealthCheck = opts.skipHealthCheck ?? false;
     this.workspaceVolume = opts.workspaceVolume;
     this.stateDir = opts.stateDir;

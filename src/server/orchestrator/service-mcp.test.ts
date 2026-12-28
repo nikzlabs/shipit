@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { expectInvalidShipitConfig } from "../shared/shipit-config-test-guard.js";
 import type { PluginComposeService } from "./plugin-compose.js";
-import { pluginServiceMcpServers, resolveServiceMcp } from "./service-mcp.js";
+import { pluginServiceMcpServers, relayedMcpServers, resolveServiceMcp } from "./service-mcp.js";
 
 let workspaceDir: string;
 
@@ -38,6 +38,31 @@ describe("resolveServiceMcp (docs/327)", () => {
 
     expect(resolveServiceMcp(workspaceDir, plugins({ name: "verseshot", url: "http://verseshot:4300/mcp" }))?.servers)
       .toEqual([{ name: "Verseshot", url: "http://api:8787/v1" }]);
+  });
+
+  const relayed = (name: string) => ({ name, url: `http://127.0.0.1:9100/agent-ops/mcp/relay/${name}` });
+
+  it("gives neither a project's nor a plugin's server the name of one that ShipIt calls (docs/358)", () => {
+    writeConfig([
+      "mcp:", "  Planner:", "    service: api", "    port: 8787", "  own:", "    service: api", "    port: 8788",
+      "plugins:", "  repos:", "    - repo: acme/tools", "      name: tools",
+      "  use:", "    - { plugin: wiki, from: tools }", "    - { plugin: verseshot, from: tools }", "",
+    ].join("\n"));
+
+    expect(resolveServiceMcp(workspaceDir, plugins({ name: "wiki", url: "http://wiki:1/mcp" }), [relayed("planner"), relayed("wiki")]))
+      .toEqual({
+        servers: [relayed("planner"), relayed("wiki"), { name: "own", url: "http://api:8788/mcp" }],
+        candidates: ["verseshot"],
+      });
+  });
+
+  it("gives only the servers that are on and that ShipIt calls, without their address", () => {
+    const server = { type: "http" as const, url: "http://100.64.0.1/mcp", enabled: true };
+    expect(relayedMcpServers({
+      planner: { ...server, name: "planner", viaShipIt: true },
+      off: { ...server, name: "off", viaShipIt: true, enabled: false },
+      public: { ...server, name: "public" },
+    })).toEqual([relayed("planner")]);
   });
 
   it("is empty for a session with no shipit.yaml and no service manager", () => {

@@ -258,6 +258,15 @@ be hostile.
   refused: a container that sends a request and resets the connection leaves none. See `docs/201-container-api-trust-boundary/`,
   and `docs/251-worker-trust-boundary/` for the matching guard at the worker end of the
   same channel.
+- **A private MCP server is called by the orchestrator, not by the session** (docs/358-private-mcp-servers). A
+  session cannot reach private networks, so for a server that the user marked, ShipIt passes the agent's
+  calls on. The session names the server and never an address; only the user's settings hold it. The server's
+  key is made by ShipIt, is stored apart from the values that go into sessions, and is added to each call in
+  the orchestrator together with the session's id and repository. The orchestrator does not connect to its own,
+  loopback or link-local addresses, and follows no redirect. So that such an address cannot lead back into
+  ShipIt, which has no sign-in, each passed-on request carries a mark in a header and in its query, and ShipIt refuses a
+  marked request before any route, preview or WebSocket upgrade. **Condition:** a proxy in front of ShipIt must keep one of the
+  two. Not covered: an agent that was led astray can call every tool of that server, from any repository.
 - **Preview proxy guards routing.** Browser previews reach containers through a reverse
   proxy (`preview-proxy.ts`) that validates the session-ID/port from the request, resolves
   the target container IP from **server-side session state** (not user input), and rewrites

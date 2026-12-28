@@ -26,6 +26,7 @@ export function McpServerSettings() {
   const updateServer = useMcpStore((s) => s.updateServer);
   const removeServer = useMcpStore((s) => s.removeServer);
   const testServer = useMcpStore((s) => s.testServer);
+  const renewRelayKey = useMcpStore((s) => s.renewRelayKey);
   const oauthProviders = useMcpStore((s) => s.oauthProviders);
   const oauthError = useMcpStore((s) => s.oauthError);
   const fetchOAuthProviders = useMcpStore((s) => s.fetchOAuthProviders);
@@ -74,11 +75,22 @@ export function McpServerSettings() {
     }
   }
 
+  /** An earlier test says nothing about a new key, or about a new server with the same name. */
+  function forgetTest(name: string) {
+    setTestResults((r) => Object.fromEntries(Object.entries(r).filter(([tested]) => tested !== name)));
+  }
+
+  async function newKey(name: string) {
+    forgetTest(name);
+    await renewRelayKey(name);
+  }
+
   async function deleteServer(name: string) {
     if (deleteInFlight[name]) return;
     setDeleteInFlight((r) => ({ ...r, [name]: true }));
     try {
       await removeServer(name);
+      forgetTest(name);
     } catch {
       /* error surfaced via store */
     } finally {
@@ -156,6 +168,7 @@ export function McpServerSettings() {
                   managedBy={managedBy}
                   onToggle={() => void toggleEnabled(server)}
                   onTest={() => void runTest(server)}
+                  onNewKey={() => void newKey(server.name)}
                   onEdit={() => startEdit(server)}
                   onDelete={() => void deleteServer(server.name)}
                 />

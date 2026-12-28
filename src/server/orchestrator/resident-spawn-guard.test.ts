@@ -220,6 +220,26 @@ describe("releaseResidentOnServiceMcpChange (docs/327)", () => {
     ).toBe(true);
   });
 
+  it("does not end background work for a server that ShipIt calls (docs/358), and does for a service", () => {
+    const planner = { name: "planner", url: "http://127.0.0.1:9100/agent-ops/mcp/relay/planner" };
+    const runner = makeRunner({ appliedSpawnIdentity: "claude-opus-5" });
+    runner.backgroundWorkDescriptions = ["watch the build"];
+    // A service name that Compose allows and a URL does not.
+    const dotted = { name: "api", url: "http://api.1:80/mcp" };
+    recordServiceMcpSpawn("s1", [verseshot, dotted]);
+    expect(releaseResidentOnServiceMcpChange(asRunner(runner), [planner, verseshot, dotted])).toBe(false);
+    recordServiceMcpSpawn("s1", [verseshot]);
+
+    expect(releaseResidentOnServiceMcpChange(asRunner(runner), [planner, verseshot])).toBe(false);
+    const sameName = { ...planner, name: "verseshot" };
+    expect(releaseResidentOnServiceMcpChange(asRunner(runner), [sameName])).toBe(false);
+    expect(releaseResidentOnServiceMcpChange(asRunner(runner), [planner])).toBe(true);
+    recordServiceMcpSpawn("s1", [verseshot]);
+    runner.setAgent(makeAgent());
+    runner.backgroundWorkDescriptions = [];
+    expect(releaseResidentOnServiceMcpChange(asRunner(runner), [planner, verseshot])).toBe(true);
+  });
+
   it("retires nothing while shipit.yaml cannot be read", () => {
     const runner = makeRunner({ appliedSpawnIdentity: "claude-opus-5" });
     recordServiceMcpSpawn("s1", [verseshot]);

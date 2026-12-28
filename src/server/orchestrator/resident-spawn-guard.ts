@@ -2,7 +2,7 @@ import type { ServiceMcpServer } from "../shared/types/mcp-types.js";
 import type { SessionRunnerInterface } from "./session-runner.js";
 import { forgetStatusCardSpawn, statusCardSpawnValue } from "./session-status-spawn-record.js";
 import { forgetMcpSignInSpawn, mcpSignInSpawnKey } from "./mcp-sign-in-spawn-record.js";
-import { forgetServiceMcpSpawn, serviceMcpSetKey, serviceMcpSpawnKey } from "./service-mcp.js";
+import { differOnlyByRelayed, forgetServiceMcpSpawn, serviceMcpSetKey, serviceMcpSpawnKey } from "./service-mcp.js";
 
 /** For a flow whose next turn needs a process of its own. False when there was none. */
 export function retireResident(runner: SessionRunnerInterface): boolean {
@@ -130,7 +130,8 @@ function releaseResidentForToggle(runner: SessionRunnerInterface): boolean {
  * added server normally reaches it while it runs (`syncServiceMcp`); this
  * catches a set it could not take that way: a changed or removed server, a name
  * outside its tool allowlist, or a worker that did not answer. Null (shipit.yaml
- * unreadable) retires nothing.
+ * unreadable) retires nothing. A change of only the servers that ShipIt calls (docs/358) comes from
+ * the account's settings and reaches every session, so it does not end background work.
  */
 export function releaseResidentOnServiceMcpChange(
   runner: SessionRunnerInterface | null | undefined,
@@ -143,12 +144,14 @@ export function releaseResidentOnServiceMcpChange(
     void runner.syncServiceMcp?.();
     return false;
   }
-  if (applied === serviceMcpSetKey(servers)) return false;
+  const desired = serviceMcpSetKey(servers);
+  if (applied === desired) return false;
+  if (runner.backgroundWorkDescriptions.length > 0 && differOnlyByRelayed(applied, desired)) return false;
   if (!retireResident(runner)) return false;
   forgetServiceMcpSpawn(runner.sessionId);
   console.log(
     `[spawn-switch] released resident agent for ${runner.sessionId}: `
-    + `its MCP servers on Compose services changed in a way a running process cannot take`,
+    + `the MCP servers ShipIt gives it changed in a way a running process cannot take`,
   );
   return true;
 }

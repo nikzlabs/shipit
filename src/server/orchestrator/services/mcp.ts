@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { CredentialStore } from "../credential-store.js";
 import type {
   McpServerConfig,
@@ -5,12 +6,13 @@ import type {
   McpHttpServerConfig,
 } from "../../shared/types/mcp-types.js";
 import { serverOAuthSource } from "../mcp-oauth-providers.js";
+import { isLocalRuntime } from "../local-agent-credentials.js";
 import { secretKeysReferencedIn } from "../../shared/mcp-placeholders.js";
 import { ServiceError } from "./types.js";
 
 export const MAX_ENABLED_MCP_SERVERS = 10;
 
-const RESERVED_NAMES = new Set(["playwright"]);
+const RESERVED_NAMES = new Set(["playwright", "shipit"]);
 
 // Names become part of mcp__<name>__<KEY> environment keys, so exclude hyphens.
 const NAME_RE = /^[a-z][a-z0-9]*$/;
@@ -74,6 +76,20 @@ export function validateMcpServerConfig(raw: unknown): McpServerConfig {
     }
     const headers = validateStringRecord(cfg.headers, "headers");
     const out: McpHttpServerConfig = { name, type: "http", url, enabled };
+    if (cfg.viaShipIt !== undefined && typeof cfg.viaShipIt !== "boolean") {
+      throw new ServiceError(400, "MCP server viaShipIt must be true or false");
+    }
+    if (cfg.viaShipIt === true) {
+      if (headers && Object.keys(headers).length > 0) {
+        throw new ServiceError(400, "A server that ShipIt calls takes no headers: ShipIt sends a key it makes itself");
+      }
+      const { username, password } = new URL(url);
+      if (username || password) {
+        throw new ServiceError(400, "The url of a server that ShipIt calls must not contain a user name or password");
+      }
+      out.viaShipIt = true;
+      return out;
+    }
     if (headers) out.headers = headers;
     return out;
   }
@@ -136,6 +152,27 @@ function requireEnabledCapacity(credentialStore: CredentialStore, excludeName?: 
   }
 }
 
+const isViaShipIt = (config: McpServerConfig): boolean => config.type === "http" && config.viaShipIt === true;
+
+/** docs/358-private-mcp-servers. ShipIt makes the key, so no session can have seen it before. */
+export function renewMcpRelayKey(credentialStore: CredentialStore, id: string): string {
+  const server = credentialStore.getMcpServer(id);
+  if (!server) throw new ServiceError(404, `MCP server "${id}" not found`);
+  if (!isViaShipIt(server)) throw new ServiceError(400, `ShipIt does not call the MCP server "${id}" itself`);
+  const key = newRelayKey();
+  credentialStore.setMcpRelayKey(id, key);
+  return key;
+}
+
+const newRelayKey = (): string => crypto.randomBytes(32).toString("base64url");
+
+/** Local mode has no session worker to pass a call on (docs/358). */
+export function requireRelaySupported(config: McpServerConfig): void {
+  if (isViaShipIt(config) && isLocalRuntime()) {
+    throw new ServiceError(400, "ShipIt cannot call an MCP server for its sessions in local mode");
+  }
+}
+
 export function addMcpServer(
   credentialStore: CredentialStore,
   rawConfig: unknown,
@@ -145,10 +182,15 @@ export function addMcpServer(
   if (credentialStore.getMcpServer(config.name)) {
     throw new ServiceError(409, `An MCP server named "${config.name}" already exists`);
   }
+  requireRelaySupported(config);
   const secrets = validateMcpSecrets(config.name, rawSecrets);
+  if (isViaShipIt(config) && Object.keys(secrets).length > 0) {
+    throw new ServiceError(400, "A server that ShipIt calls takes no secrets: ShipIt sends a key it makes itself");
+  }
   if (config.enabled) requireEnabledCapacity(credentialStore);
   credentialStore.deleteMcpOAuthTokens(serverOAuthSource(config.name));
-  credentialStore.setMcpServer(config.name, config);
+  if (isViaShipIt(config)) credentialStore.setRelayedMcpServer(config, newRelayKey());
+  else credentialStore.setMcpServer(config.name, config);
   for (const [k, v] of Object.entries(secrets)) {
     credentialStore.setMcpSecret(k, v);
   }
@@ -277,17 +319,27 @@ export function updateMcpServer(
     throw new ServiceError(404, `MCP server "${id}" not found`);
   }
   const validated = validateMcpServerConfig(rawConfig);
+  if (isViaShipIt(validated) !== isViaShipIt(existing)) {
+    throw new ServiceError(400, "Whether ShipIt calls the server is chosen when it is added. Delete it and add it again to change that");
+  }
   const isRename = validated.name !== id;
   if (isRename && credentialStore.getMcpServer(validated.name)) {
     throw new ServiceError(409, `An MCP server named "${validated.name}" already exists`);
   }
   const config = isRename ? renameOwnReferences(validated, id) : validated;
   const secrets = validateMcpSecrets(config.name, rawSecrets);
+  if (isViaShipIt(config) && Object.keys(secrets).length > 0) {
+    throw new ServiceError(400, "A server that ShipIt calls takes no secrets: ShipIt sends a key it makes itself");
+  }
 
   if (config.enabled) requireEnabledCapacity(credentialStore, id);
 
   const { keep, cleared } = reconcileSecrets(credentialStore, id, config, secrets);
   reconcileSignIn(credentialStore, id, config);
+  if (isViaShipIt(config)) {
+    credentialStore.setRelayedMcpServer(config, credentialStore.getMcpRelayKey(id), id);
+    return { config, clearedSecretKeys: cleared };
+  }
   if (isRename) credentialStore.deleteMcpServer(id);
   for (const key of cleared) {
     credentialStore.deleteMcpSecret(key);

@@ -419,4 +419,18 @@ describe("OrchestratorClient", () => {
 
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it("waits for an old address once, not at every forwarded request (docs/358)", async () => {
+    const { client, second } = await hungFirstName();
+    const forward = async (): Promise<number> => {
+      const started = performance.now();
+      (await client.forward("/mcp/relay/planner", Buffer.from("{}"), {}, new AbortController().signal)).resume();
+      return performance.now() - started;
+    };
+    // The agent's first tool list waits 3 s for three such requests.
+    expect(await forward()).toBeLessThan(2_000);
+    expect(await forward()).toBeLessThan(500);
+    expect(await forward()).toBeLessThan(500);
+    expect(second.requests).toBe(3);
+  });
 });

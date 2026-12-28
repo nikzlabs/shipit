@@ -322,6 +322,34 @@ which login page the server asks for and what it asks access to, and presses
 Read `mcp.servers[].connection` with `shipit settings get` before you say that a
 server is or is not signed in.
 
+**A server on the user's private network** (their tailnet or LAN) is out of a
+session's reach, also with outbound access open. It works when **ShipIt calls it
+for the session**: the form's option **Reach it through ShipIt**, for an http
+server. Things to know:
+
+- **ShipIt makes the key** and shows it once, after the server is added. The user
+  enters it on the server, which gets it as `Authorization: Bearer …`. **New key**
+  on the row makes another one, and ShipIt stops sending the old one at once, so
+  the tools fail until the user enters the new one. No session sees the key.
+- **The server is told who calls**: `X-ShipIt-Session` holds the session's id and
+  `X-ShipIt-Repository` its repository (`https://github.com/owner/repo`, in lower
+  case for GitHub), which is absent for a session without one. It must check the key before it trusts them.
+- **Every session gets its tools** with its next message, in every repository. What
+  a session may do is for the server to decide. A project's or a plugin's server
+  with the same name is not given, and no problem row says so.
+- **It must be a stateless Streamable HTTP server.** ShipIt follows no redirect,
+  takes calls up to 1 MiB and 15 minutes, adds `shipit-relay=1` to the address,
+  and never repeats a call. No other headers and no OAuth sign-in.
+- **The option is fixed** once the server is added. Delete the server and add it
+  again to change it.
+- **Test** runs in ShipIt itself, so it needs no session, and its error says what
+  is wrong: the name is not found (try the IP address), no route, a refused
+  connection, or a key the server does not accept. ShipIt never calls its own
+  address, a loopback address or a link-local one; a server on the same machine
+  needs that machine's tailnet or LAN address.
+- Its row and card have no **Connect**. What is said below about Connect and about
+  Test in a session is for the other servers.
+
 **You can propose the server instead of describing the form.**
 `shipit settings propose mcp.servers --add NAME --value-file -` posts a card with
 the whole configuration — command, arguments and npm package, or the URL — and

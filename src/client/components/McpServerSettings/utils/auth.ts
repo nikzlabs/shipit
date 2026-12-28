@@ -13,6 +13,7 @@ export function oauthSourceForServer(server: McpServerConfig): string | null {
 /** A hand-added HTTP server that has no credential of its own in its headers. */
 export function canSignIn(server: McpServerConfig): boolean {
   return server.type === "http"
+    && !server.viaShipIt
     && !Object.keys(server.headers ?? {}).some((name) => name.trim().toLowerCase() === "authorization");
 }
 

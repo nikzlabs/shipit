@@ -98,6 +98,17 @@ describe("applyLocalMcp", () => {
     expect(agent.writeCtx?.servers).toEqual([{ ...server, headers: { Authorization: "Bearer at" } }]);
   });
 
+  it("reports a server that ShipIt calls as failed, because there is no worker (docs/358)", () => {
+    const failed: string[] = [];
+    const agent = fakeAgent();
+    applyLocalMcp(agent, { credentialStore: credentialStore(), onServerFailed: (name) => failed.push(name) });
+    agent.run({
+      ...baseParams,
+      serviceMcpServers: [{ name: "planner", url: "http://127.0.0.1:9100/agent-ops/mcp/relay/planner" }],
+    });
+    expect(failed).toEqual(["planner"]);
+  });
+
   it("gives a local spawn no `shipit` bridge — its tools are worker transports", () => {
     const agent = fakeAgent();
     applyLocalMcp(agent, { credentialStore: credentialStore() });

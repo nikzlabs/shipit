@@ -55,7 +55,7 @@ import type { SessionRunnerRegistry } from "../session-runner.js";
 import { listConfiguredCredentials } from "../service-routing.js";
 import { listCredentialRoutes } from "./credential-routes.js";
 import { buildEffectiveAllowlist } from "../egress-allowlist.js";
-import { MAX_ENABLED_MCP_SERVERS, validateMcpServerConfig } from "./mcp.js";
+import { MAX_ENABLED_MCP_SERVERS, requireRelaySupported, validateMcpServerConfig } from "./mcp.js";
 import { listServerSignIns } from "./mcp-oauth.js";
 import {
   applyCredentialLabel,
@@ -830,6 +830,8 @@ interface McpEntry {
   url?: string;
   /** Header names, never values. */
   headers?: string[];
+  /** docs/358-private-mcp-servers. */
+  viaShipIt?: true;
   enabled: boolean;
 }
 
@@ -840,11 +842,12 @@ function secretNamesOf(entry: McpEntry): string[] {
 
 const MCP_ENTRY_SHAPE = 'A new MCP server is one JSON object: {"type": "stdio", "command": …, "args": [ … ], '
   + '"npmPackage": …, "env": ["VAR_NAME", …]} or {"type": "http", "url": …, "headers": ["Header-Name", …]}, '
-  + 'plus "enabled" if it should start off. "env" and "headers" are NAMES; the user types their values after Apply.';
+  + 'plus "enabled" if it should start off. "viaShipIt": true, on an http server without headers, makes ShipIt '
+  + 'itself call a server that only the user\'s private network can reach. "env" and "headers" are NAMES; the user types their values after Apply.';
 
 const MCP_ENTRY_KEYS = {
   stdio: ["type", "command", "args", "npmPackage", "env", "enabled"],
-  http: ["type", "url", "headers", "enabled"],
+  http: ["type", "url", "headers", "viaShipIt", "enabled"],
 } as const;
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -895,7 +898,11 @@ function readMcpEntry(raw: unknown): McpEntry {
   if (body.enabled !== undefined && typeof body.enabled !== "boolean") {
     throw new ServiceError(400, `"enabled" is true or false. ${MCP_ENTRY_SHAPE}`);
   }
+  if (body.viaShipIt !== undefined && typeof body.viaShipIt !== "boolean") {
+    throw new ServiceError(400, `"viaShipIt" is true or false. ${MCP_ENTRY_SHAPE}`);
+  }
   const entry: McpEntry = { type, enabled: body.enabled !== false };
+  if (body.viaShipIt === true) entry.viaShipIt = true;
   if (secretNames.length > 0) entry[secretField] = [...new Set(secretNames)];
   const command = text("command");
   const npmPackage = text("npmPackage");
@@ -946,7 +953,11 @@ function mcpConfigOf(deps: SettingsOperationDeps, name: string, entry: McpEntry)
         ...(entry.npmPackage ? { npmPackage: entry.npmPackage } : {}),
         ...secrets,
       }
-    : { name, type: "http", url: entry.url ?? "", enabled: entry.enabled, ...secrets };
+    : {
+        name, type: "http", url: entry.url ?? "", enabled: entry.enabled,
+        ...(entry.viaShipIt ? { viaShipIt: true } : {}),
+        ...secrets,
+      };
 }
 
 /**
@@ -980,7 +991,7 @@ const mcpCreateOperation: SettingsOperation = {
   entry: readMcpEntry,
   preflight: (deps, target, value) => {
     try {
-      validateMcpServerConfig(mcpConfigOf(deps, target.item ?? "", value as McpEntry));
+      requireRelaySupported(validateMcpServerConfig(mcpConfigOf(deps, target.item ?? "", value as McpEntry)));
     } catch (err) {
       if (err instanceof ServiceError) return renderLine(err.message);
       throw err;
@@ -1014,12 +1025,22 @@ const mcpCreateOperation: SettingsOperation = {
       writtenChange("mcp.servers[].npmPackage", entry.npmPackage),
       writtenChange("mcp.servers[].url", entry.url),
       names ? { key: secretKey, label: findSetting(secretKey)!.label, from: renderOwn("not set"), to: names } : null,
+      entry.viaShipIt ? {
+        key: "mcp.servers[].viaShipIt",
+        label: findSetting("mcp.servers[].viaShipIt")!.label,
+        from: renderOwn("off"),
+        to: renderOwn("on: ShipIt itself calls this address, also on your private network, for the agent of every session"),
+      } : null,
       sideChange("mcp.servers[].enabled", null, entry.enabled),
     ]);
   },
   wording: { from: "no such server", to: "created" },
   applied: (target, _display, _declaration, value) => {
     const created = `created the ${echoSupplied(target.item ?? "")} MCP server`;
+    if ((value as McpEntry).viaShipIt) {
+      return `${created}. It cannot work until you press New key on it under Settings › Integrations › MCP servers `
+        + "and enter that key on the server";
+    }
     const names = secretNamesOf(value as McpEntry);
     return names.length === 0
       ? created
@@ -1067,6 +1088,7 @@ const mcpDeleteOperation: SettingsOperation = {
       sideChange("mcp.servers[].url", http?.url, null),
       sideChange("mcp.servers[].env", stdio?.env, null),
       sideChange("mcp.servers[].headers", http?.headers, null),
+      sideChange("mcp.servers[].viaShipIt", http?.viaShipIt, null),
       sideChange("mcp.servers[].connection", listServerSignIns(requireCredentialStore(deps))[server.name], null),
       sideChange("mcp.servers[].enabled", server.enabled, null),
     ]);

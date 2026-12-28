@@ -644,6 +644,8 @@ export const BESPOKE_READERS: Record<BespokeSettingKey, StoreReader> = {
   "mcp.servers[].npmPackage": (ctx, cache) => mcpItems(ctx, cache, (s) => stdioField(s, "npmPackage")),
   "mcp.servers[].url": (ctx, cache) =>
     mcpItems(ctx, cache, (server) => (server.type === "http" ? server.url : null)),
+  "mcp.servers[].viaShipIt": (ctx, cache) =>
+    mcpItems(ctx, cache, (server) => (server.type === "http" ? server.viaShipIt ?? false : null)),
   "mcp.servers[].env": (ctx, cache) =>
     mcpReferringItems(ctx, cache, (server) => mcpBag(server.type === "stdio" ? server.env ?? null : null)),
   "mcp.servers[].headers": (ctx, cache) =>

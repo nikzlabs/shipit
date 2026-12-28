@@ -102,7 +102,7 @@ async function startShipIt(
   };
 }
 
-function connect(shipit: ShipIt, opts: { upgrade: boolean; early?: string }): {
+function connect(shipit: ShipIt, opts: { upgrade: boolean; early?: string; path?: string; header?: string }): {
   socket: net.Socket;
   received: () => string;
 } {
@@ -112,8 +112,9 @@ function connect(shipit: ShipIt, opts: { upgrade: boolean; early?: string }): {
   socket.on("data", (chunk) => { data += chunk.toString("latin1"); });
   socket.on("error", () => undefined);
   socket.write([
-    "GET / HTTP/1.1",
+    `GET ${opts.path ?? "/"} HTTP/1.1`,
     `Host: ${SESSION}--${shipit.servicePort}.localhost`,
+    ...(opts.header ? [opts.header] : []),
     ...(opts.upgrade
       ? ["Connection: Upgrade", "Upgrade: websocket", "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=="]
       : ["Connection: close"]),
@@ -165,6 +166,16 @@ describe("who may open a preview, over HTTP and as a WebSocket", () => {
     expect(await status(shipit, false)).toBe(allowed ? 200 : 403);
     expect(await status(shipit, true)).toBe(allowed ? 101 : 403);
     expect(shipit.upgrades()).toBe(allowed ? 1 : 0);
+  });
+
+  it.each([
+    ["the header", { header: "X-ShipIt-Relay: 1" }],
+    ["the query name", { path: "/mcp?a=b&shipit-relay=1" }],
+  ])("refuses an upgrade that ShipIt passed on for an agent, by %s (docs/358)", async (_mark, marked) => {
+    const shipit = await startShipIt(BROWSER);
+    const client = connect(shipit, { upgrade: true, ...marked });
+    await vi.waitFor(() => { expect(client.received()).toMatch(/^HTTP\/1\.1 403 /); });
+    expect(shipit.upgrades()).toBe(0);
   });
 
   it("refuses an address on an untrusted container network, such as the WebRTC relay's", async () => {

@@ -56,6 +56,7 @@ describe("services/mcp (docs/088)", () => {
         ServiceError,
       );
       expect(() => validateMcpServerConfig({ ...stdioConfig, name: "9lives" })).toThrow();
+      expect(() => validateMcpServerConfig({ ...stdioConfig, name: "shipit" })).toThrow(/reserved/);
       expect(() => validateMcpServerConfig({ ...stdioConfig, name: "playwright" })).toThrow(
         /reserved/,
       );

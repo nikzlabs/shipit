@@ -47,6 +47,7 @@ import {
   serviceMcpSpawnKey,
   type SessionServiceMcp,
 } from "./service-mcp.js";
+import type { ServiceMcpServer } from "../shared/types/mcp-types.js";
 import { getErrorMessage } from "../shared/utils.js";
 import type { WorkerServiceMcpBody, WorkerServiceMcpResult } from "../shared/types/agent-types.js";
 import {
@@ -171,6 +172,7 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
   // Without persistence, skip inline cards rather than emit cards that disappear on reload.
   private readonly _chatHistoryManager: InProgressPersister | undefined;
 
+  private readonly _relayedMcp: () => ServiceMcpServer[];
   private _serviceManager: ServiceManager | null = null;
   private _serviceManagerListeners: (() => void)[] = [];
   /** Called when config files change and no ServiceManager exists (e.g. after migration). */
@@ -214,8 +216,11 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     workerUrl: string;
     presentStore?: PresentStore;
     chatHistoryManager?: InProgressPersister;
+    /** docs/358 — the MCP servers that ShipIt calls for the session. */
+    relayedMcp?: () => ServiceMcpServer[];
   }) {
     super();
+    this._relayedMcp = opts.relayedMcp ?? (() => []);
     this.sessionId = opts.sessionId;
     this.sessionDir = opts.sessionDir;
     this._agentId = opts.defaultAgentId;
@@ -1439,7 +1444,7 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
   }
 
   serviceMcp(): SessionServiceMcp | null {
-    return resolveServiceMcp(this.sessionDir, this._serviceManager);
+    return resolveServiceMcp(this.sessionDir, this._serviceManager, this._relayedMcp());
   }
 
   /**

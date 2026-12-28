@@ -4,6 +4,8 @@ import { McpTestResult } from "./McpTestResult.js";
 import { SignInBadge, SignInButtons, SignInStepPanel } from "./McpServerSignIn.js";
 import { useMcpServerSignIn } from "./hooks/useMcpServerSignIn.js";
 import { canSignIn, isAuthRequired } from "./utils/auth.js";
+import { isViaShipIt } from "./utils/payload.js";
+import { RelayKeyPanel } from "./RelayKeyPanel.js";
 import type { McpServerConfig, McpTestResult as McpTestResultData } from "../../../server/shared/types.js";
 
 export function StatusBadge({ name }: { name: string }) {
@@ -34,6 +36,7 @@ export function McpServerRow({
   managedBy,
   onToggle,
   onTest,
+  onNewKey,
   onEdit,
   onDelete,
 }: {
@@ -45,6 +48,7 @@ export function McpServerRow({
   managedBy: string | null;
   onToggle: () => void;
   onTest: () => void;
+  onNewKey: () => void;
   onEdit: () => void;
   onDelete: () => void;
 }) {
@@ -53,6 +57,11 @@ export function McpServerRow({
   const status = useMcpStore((s) => s.statuses[server.name]);
   const { step, connect, proceed, finishFromAddress, cancel, disconnect } = useMcpServerSignIn(server.name);
   const offersSignIn = !managedBy && canSignIn(server);
+  const viaShipIt = isViaShipIt(server);
+  const newRelayKey = useMcpStore((s) => s.newRelayKeys[server.name]);
+  const forgetRelayKey = useMcpStore((s) => s.forgetRelayKey);
+  // ShipIt itself tests a server that no session can reach.
+  const canTest = hasActiveSession || viaShipIt;
   return (
     <li
       className="rounded-lg border border-(--color-border-secondary) bg-(--color-bg-secondary) p-3 flex flex-col gap-2"
@@ -72,6 +81,7 @@ export function McpServerRow({
               · via {managedBy} connection
             </span>
           )}
+          {viaShipIt && <span className="text-xs text-(--color-text-tertiary)">· through ShipIt</span>}
           {!server.enabled && (
             <span className="text-xs text-(--color-text-tertiary)">(disabled)</span>
           )}
@@ -103,12 +113,24 @@ export function McpServerRow({
             size="md"
             variant="ghost"
             onClick={onTest}
-            disabled={!hasActiveSession || isTesting || isDeleting}
-            title={hasActiveSession ? undefined : "Start a session to test"}
+            disabled={!canTest || isTesting || isDeleting}
+            title={canTest ? undefined : "Start a session to test"}
             aria-label={isTesting ? "Testing…" : "Test"}
           >
             {isTesting ? "Testing…" : "Test"}
           </Button>
+          {viaShipIt && (
+            <Button
+              size="md"
+              variant="ghost"
+              onClick={onNewKey}
+              disabled={isTesting || isDeleting}
+              title="Makes a new key. ShipIt stops using the old one at once."
+              aria-label={`New key for ${server.name}`}
+            >
+              New key
+            </Button>
+          )}
           {/* OAuth connections own their server configuration. */}
           {!managedBy && (
             <Button
@@ -145,6 +167,9 @@ export function McpServerRow({
           onFinishFromAddress={(address) => void finishFromAddress(address)}
           onCancel={cancel}
         />
+      )}
+      {newRelayKey !== undefined && (
+        <RelayKeyPanel name={server.name} relayKey={newRelayKey} onDone={() => forgetRelayKey(server.name)} />
       )}
       <McpTestResult result={result} />
     </li>
