@@ -56,11 +56,10 @@ describe("BugReportCard", () => {
     fireEvent.change(screen.getByLabelText("Bug report title"), {
       target: { value: "Edited title" },
     });
+    fireEvent.change(screen.getByLabelText("Bug report body"), { target: { value: "Edited body" } });
     fireEvent.click(screen.getByRole("button", { name: /submit report/i }));
 
-    expect(onSubmit).toHaveBeenCalledOnce();
-    expect(onSubmit.mock.calls[0][0]).toBe(CARD_ID);
-    expect(onSubmit.mock.calls[0][1]).toBe("Edited title");
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith(CARD_ID, "Edited title", "Edited body");
     expect(screen.getByRole("button", { name: /filing/i })).toBeDisabled();
   });
 

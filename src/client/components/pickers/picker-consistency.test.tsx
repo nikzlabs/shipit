@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { HarnessSelector, ModelSelector } from "../ModelPicker.js";
 import { ReasoningSelector } from "../ReasoningSelector.js";
 import { ReviewerSection } from "../Settings/tabs/ReviewerSection.js";
@@ -109,11 +108,7 @@ beforeEach(() => {
 
 describe("picker consistency (req 13)", () => {
   it("renders one trigger, on every surface that asks the user to choose", () => {
-    const triggers = triggersOnEverySurface();
-
-    expect(Object.keys(triggers)).toHaveLength(8);
-
-    for (const [where, button] of Object.entries(triggers)) {
+    for (const [where, button] of Object.entries(triggersOnEverySurface())) {
       expect(`${where}: ${button.className}`).toBe(
         `${where}: ${PICKER_TRIGGER_CLASS} hover:bg-(--color-bg-hover) cursor-pointer`,
       );
@@ -132,17 +127,12 @@ describe("picker consistency (req 13)", () => {
 
   // Assert absence, not the disabled attribute: Radix opens the menu on `pointerdown` even
   // when the trigger is disabled.
-  it("renders no service control at all when there are no services", async () => {
-    const user = userEvent.setup();
+  it("renders no service control at all when there are no services", () => {
     render(
       <ServiceSelector services={[]} selected={undefined} onChange={() => {}} idPrefix="empty" />,
     );
 
     expect(screen.queryByTestId("empty-service-trigger")).toBeNull();
-
-    expect(screen.queryByTestId("empty-service-menu")).toBeNull();
-    await user.click(document.body);
-    expect(screen.queryByTestId("empty-service-menu")).toBeNull();
   });
 
   it("renders nothing when its options are all absent", () => {

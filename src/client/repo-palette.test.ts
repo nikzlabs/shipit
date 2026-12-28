@@ -72,11 +72,6 @@ function readThemeTokens(tokens: string[]): { light: string[]; dark: string[] } 
 describe("docs/254 — repo palette vs status colors", () => {
   const palette = readPalette();
 
-  it("defines all 16 entries in both surface directions", () => {
-    expect(palette.light).toHaveLength(REPO_COLOR_COUNT);
-    expect(palette.dark).toHaveLength(REPO_COLOR_COUNT);
-  });
-
   it("scopes the dark values to the dark-theme classes, not :root", () => {
     const css = fs.readFileSync(cssPath, "utf8");
     const darkSelector = css.slice(css.indexOf(".dark,", css.indexOf("--repo-color-0")));

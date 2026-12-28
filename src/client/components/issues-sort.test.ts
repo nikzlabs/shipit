@@ -128,9 +128,9 @@ describe("buildIssueTree", () => {
   it("does not recurse forever on a parentId cycle", () => {
     const a = issue({ id: "a", identifier: "T-1", parentId: "b" });
     const b = issue({ id: "b", identifier: "T-2", parentId: "a" });
-    // Both reference each other; neither is a 'true' root, but the build must terminate.
+    // Neither is a 'true' root, but the build must terminate and keep both.
     const tree = buildIssueTree([a, b], DEFAULT_SORT_PREFS);
-    expect(tree.length).toBeGreaterThan(0);
+    expect(flattenTree(tree, () => false).map((row) => row.issue.id)).toEqual(["a", "b"]);
   });
 });
 

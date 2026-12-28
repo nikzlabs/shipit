@@ -239,7 +239,7 @@ describe("UsageModal", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it("calls onClose when backdrop is clicked", async () => {
+  it("calls onClose on Escape", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
     renderModal({ onClose });
@@ -337,8 +337,8 @@ describe("UsageModal", () => {
       />
     );
 
-    expect(screen.getByTestId("context-usage-section")).toBeInTheDocument();
-    expect(screen.getByTestId("context-usage-bar")).toBeInTheDocument();
+    expect(screen.getByTestId("context-usage-section")).toHaveTextContent("40%");
+    expect(screen.getByTestId("context-usage-bar")).toHaveStyle({ width: "40%" });
   });
 
   it("hides context usage when no contextTokens", () => {
@@ -353,7 +353,7 @@ describe("UsageModal", () => {
     expect(screen.queryByTestId("context-usage-section")).toBeNull();
   });
 
-  it("shows per-turn token breakdown", () => {
+  it("shows the token totals and the per-turn breakdown, newest first", () => {
     const turnUsage: TurnUsage[] = [
       { inputTokens: 5000, outputTokens: 1200, costUsd: 0.05, durationMs: 3000, timestamp: "2026-01-01T00:00:00Z" },
       { inputTokens: 8000, outputTokens: 2400, costUsd: 0.08, durationMs: 5000, timestamp: "2026-01-01T00:01:00Z" },
@@ -368,25 +368,11 @@ describe("UsageModal", () => {
       />
     );
 
-    expect(screen.getByTestId("turn-breakdown-section")).toBeInTheDocument();
-  });
-
-  it("shows token totals section", () => {
-    const turnUsage: TurnUsage[] = [
-      { inputTokens: 5000, outputTokens: 1200, costUsd: 0.05, durationMs: 3000, timestamp: "2026-01-01T00:00:00Z" },
-      { inputTokens: 8000, outputTokens: 2400, costUsd: 0.08, durationMs: 5000, timestamp: "2026-01-01T00:01:00Z" },
-    ];
-
-    render(
-      <UsageModal
-        currentSessionUsage={mockCurrentUsage}
-        allUsage={mockAllUsage}
-        onClose={vi.fn()}
-        turnUsage={turnUsage}
-      />
-    );
-
-    expect(screen.getByTestId("token-totals-section")).toBeInTheDocument();
+    expect(screen.getByTestId("token-totals-section")).toHaveTextContent("Input13.0K tokensOutput3.6K tokens");
+    const rows = within(screen.getByTestId("turn-breakdown-section")).getAllByTestId("turn-breakdown-row");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("#28.0K2.4K");
+    expect(rows[1]).toHaveTextContent("#15.0K1.2K");
   });
 
   it("hides per-turn breakdown when turnUsage is empty", () => {

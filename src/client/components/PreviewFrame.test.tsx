@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
-import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, act, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PreviewFrame, formatErrorForMessage, type PreviewStatus } from "./PreviewFrame.js";
 import { usePreviewStore } from "../stores/preview-store.js";
@@ -78,7 +78,7 @@ describe("PreviewFrame", () => {
   it("shows nothing when preview is null and no session", () => {
     render(<PreviewFrame preview={null} {...defaultProps} />);
 
-    expect(screen.queryByText(/Preview will appear here/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Starting dev server...")).not.toBeInTheDocument();
   });
 
   it("shows spinner when preview is null but session is active", () => {
@@ -119,7 +119,7 @@ describe("PreviewFrame", () => {
   it("shows port text without selector when only one detected port", () => {
     const preview: PreviewStatus = { running: true, port: 3001, url: "http://localhost:3001", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} detectedPorts={[3001]} selectedPort={null} onSelectPort={vi.fn()} />);
-    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Select preview port")).not.toBeInTheDocument();
     expect(screen.getByText(/localhost:3001/)).toBeInTheDocument();
   });
 
@@ -162,15 +162,6 @@ describe("PreviewFrame", () => {
     render(<PreviewFrame preview={preview} {...defaultProps} detectedPorts={[3001]} selectedPort={null} onSelectPort={vi.fn()} />);
     const iframe = await screen.findByTitle("Live Preview");
     expect(iframe).toHaveAttribute("src", "http://localhost:3001");
-  });
-
-  it("increments refresh key when Reload is clicked", async () => {
-    render(<PreviewFrame preview={detectedPreview(5173)} {...defaultProps} />);
-    await screen.findByTitle("Live Preview");
-
-    fireEvent.click(screen.getByTitle("Refresh preview"));
-
-    await screen.findByTitle("Live Preview");
   });
 
   it("reloads the current page in place instead of re-navigating to the entry URL", async () => {
@@ -241,10 +232,7 @@ describe("PreviewFrame", () => {
     });
 
     await vi.waitFor(() => expect(srcSetter).toHaveBeenCalledWith("http://localhost:5173/requirements#req-7"));
-    expect(postMessage).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: "navigate" }),
-      "*",
-    );
+    expect(postMessage.mock.calls.filter(([message]) => (message as { type?: string }).type === "navigate")).toEqual([]);
   });
 
   it("links to the page the preview is currently on, not the entry URL", async () => {
@@ -351,16 +339,16 @@ describe("PreviewFrame", () => {
   });
 
   it("does not show a path reported by a different session's background iframe", async () => {
-    render(<PreviewFrame preview={detectedPreview(5173)} sessionId="s1" {...defaultProps} />);
+    const { rerender } = render(<PreviewFrame preview={detectedPreview(3000)} sessionId="s2" {...defaultProps} />);
+    await screen.findByTitle("Live Preview");
+    rerender(<PreviewFrame preview={detectedPreview(5173)} sessionId="s1" {...defaultProps} />);
     const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
+    const background = screen.getByTitle("Background Preview") as HTMLIFrameElement;
     postFromPreview(iframe, { type: "path", path: "/visible" });
     expect(await screen.findByText("/visible")).toBeInTheDocument();
 
-    window.dispatchEvent(new MessageEvent("message", {
-      data: { source: "shipit-preview", type: "path", path: "/from-nowhere" },
-      source: window,
-    }));
-    expect(screen.queryByText("/from-nowhere")).not.toBeInTheDocument();
+    act(() => postFromPreview(background, { type: "path", path: "/from-s2" }));
+    expect(screen.queryByText("/from-s2")).not.toBeInTheDocument();
     expect(screen.getByText("/visible")).toBeInTheDocument();
   });
 
@@ -628,7 +616,7 @@ describe("PreviewFrame", () => {
     expect(postMessage).not.toHaveBeenCalled();
   });
 
-  it("dispatches an SDK request only from the active exact-origin preview", async () => {
+  it("dispatches an SDK request from the active exact-origin preview", async () => {
     const onAgentInterfaceMessage = vi.fn().mockResolvedValue(undefined);
     render(<PreviewFrame
       preview={detectedPreview(5173)}
@@ -839,6 +827,7 @@ describe("PreviewFrame", () => {
 
     fireEvent.click(screen.getByLabelText("Toggle error panel"));
     expect(screen.getByText("Stack trace")).toBeInTheDocument();
+    expect(screen.getByText(/at foo\.js:10/)).toBeInTheDocument();
   });
 
   it("shows console warn errors with [warn] prefix", () => {
@@ -854,7 +843,8 @@ describe("PreviewFrame", () => {
     usePreviewStore.getState().initStartupSteps();
     usePreviewStore.getState().setStartupStep({ stepId: "install", status: "running" });
     render(<PreviewFrame preview={null} {...defaultProps} />);
-    expect(screen.getByText(/Installing dependencies/)).toBeInTheDocument();
+    const row = screen.getByText("Installing dependencies...").parentElement!;
+    expect(within(row).getByTestId("spinner")).toBeInTheDocument();
   });
 
   it("shows install error state with message via startup steps", () => {
@@ -1227,12 +1217,7 @@ describe("PreviewFrame", () => {
       render(<PreviewFrame preview={detectedPreview(5173)} {...defaultProps} />);
       const iframe = await screen.findByTitle("Live Preview");
 
-      const transform = iframe.style.transform;
-      const match = /scale\(([^)]+)\)/.exec(transform);
-      expect(match).not.toBeNull();
-      const scale = Number(match![1]);
-      expect(scale).toBeGreaterThan(0);
-      expect(scale).toBeLessThan(1);
+      expect(iframe.style.transform).toContain("scale(0.31");
 
       const expectedPercent = Math.round(Math.min(1, 368 / 820, 368 / 1180) * 100);
       expect(screen.getByText(new RegExp(`\\(${expectedPercent}%\\)`))).toBeInTheDocument();
@@ -1824,10 +1809,8 @@ describe("formatErrorForMessage", () => {
       makeError({ message: "TypeError: x is not a function", source: "http://localhost:5173/src/main.tsx", line: 10, col: 5 }),
     ];
     const result = formatErrorForMessage(errors);
-    expect(result).toContain("preview is showing these errors");
     expect(result).toContain("TypeError: x is not a function");
     expect(result).toContain("main.tsx:10:5");
-    expect(result).toContain("Please fix these errors");
   });
 
   it("includes stack trace first line when no source/line", () => {

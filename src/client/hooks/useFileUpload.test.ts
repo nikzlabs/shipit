@@ -390,10 +390,9 @@ describe("useFileUpload — leaving a session is not removing an attachment", ()
     });
 
     await act(async () => { server.release(); await Promise.resolve(); });
-    await new Promise((r) => setTimeout(r, 20));
+    await vi.waitFor(() => expect(getSavedDraftUploads(SESSION)).toContain("/uploads/notes.txt"));
 
     expect(server.deletes).toEqual([]);
-    expect(getSavedDraftUploads(SESSION)).toContain("/uploads/notes.txt");
   });
 });
 
@@ -417,10 +416,9 @@ describe("useFileUpload — why a chip is missing (docs/294 req 7)", () => {
     act(() => { switchTo(SESSION); });
 
     await act(async () => { server.release(); await Promise.resolve(); });
-    await new Promise((r) => setTimeout(r, 20));
+    await vi.waitFor(() => expect(getSavedDraftUploads(SESSION)).toContain("/uploads/notes.txt"));
 
     expect(server.deletes).toEqual([]);
-    expect(getSavedDraftUploads(SESSION)).toContain("/uploads/notes.txt");
   });
 
   it("still deletes the file when the user REMOVED it and then left", async () => {

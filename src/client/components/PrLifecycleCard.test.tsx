@@ -218,7 +218,7 @@ describe("PrLifecycleCard", () => {
     expect(screen.queryByText("Auto-fix")).toBeNull();
   });
 
-  it("renders the create button in the ready phase even without diff stats only when stats exist", async () => {
+  it("hides the create button in the ready phase when there are no diff stats", async () => {
     setCard("s1", {
       cardId: "c1",
       phase: "ready",
@@ -558,15 +558,17 @@ describe("PrLifecycleCard", () => {
     expect(btn).toBeDisabled();
   });
 
-  it("does NOT show a per-card auto-fix toggle (docs/169 — it moved to global settings)", async () => {
+  it.each([["an open PR", failingPrCard], ["no PR", undefined]])("does NOT show a per-card auto-fix toggle for %s (docs/169 — it moved to global settings)", async (_name, card) => {
     const user = userEvent.setup();
-    setCard("s1", failingPrCard);
+    useSessionStore.setState({ sessions: [makeSession({ id: "s1" })] });
+    if (card) setCard("s1", card);
 
     render(<PrLifecycleCard sessionId="s1" canAutoMerge />);
 
     await user.click(screen.getByLabelText("Pull request actions"));
 
-    expect((await screen.findAllByText("Auto-merge")).length).toBeGreaterThan(0);
+    // The open PR has the toggle on the card, and any other state has it in the menu.
+    expect(await screen.findByText("Auto-merge")).toBeInTheDocument();
     expect(screen.queryByText("Auto-fix")).toBeNull();
   });
 
@@ -612,7 +614,8 @@ describe("PrLifecycleCard", () => {
     expect(screen.getByText("Fix CI")).toBeInTheDocument();
   });
 
-  it("hides Fix CI button when auto-fix is enabled and running", () => {
+  it.each([true, false])("hides the Fix CI button while a fix turn runs (auto-fix enabled: %s)", (autoFixCi) => {
+    useSettingsStore.setState({ autoFixCi });
     setCard("s1", {
       ...openPrCard,
       checks: { state: "failure", total: 3, passed: 1, failed: 2, pending: 0 },
@@ -621,7 +624,7 @@ describe("PrLifecycleCard", () => {
 
     render(<PrLifecycleCard sessionId="s1" />);
 
-    expect(screen.queryByText("Fix CI Issues")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Fix CI" })).toBeNull();
   });
 
   describe("auto-fix paused for this session", () => {
@@ -677,8 +680,8 @@ describe("PrLifecycleCard", () => {
     render(<PrLifecycleCard sessionId="s1" />);
 
     expect(screen.queryByText("Fix CI")).toBeNull();
-    fireEvent.click(screen.getByLabelText("Pull request actions"));
     expect(screen.queryByText("Auto-fix")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Pull request actions"));
     expect(screen.queryByText("Auto-merge")).toBeNull();
   });
 
@@ -810,17 +813,15 @@ describe("PrLifecycleCard", () => {
     render(<PrLifecycleCard sessionId="no-card" canAutoMerge />);
     await user.click(screen.getByLabelText("Pull request actions"));
     expect(await screen.findByText("Auto-merge")).toBeInTheDocument();
-    expect(screen.queryByText("Auto-fix")).toBeNull();
   });
 
-  it("renders neither Auto-fix nor Auto-merge in the top-bar overflow when the session has no remote", async () => {
+  it("does not render Auto-merge in the top-bar overflow when the session has no remote", async () => {
     const user = userEvent.setup();
-    setCard("s1", greenPrCard);
+    useSessionStore.setState({ sessions: [makeSession({ id: "no-card", remoteUrl: "" })] });
 
-    render(<PrLifecycleCard sessionId="s1" />);
+    render(<PrLifecycleCard sessionId="no-card" canAutoMerge />);
 
     await user.click(screen.getByLabelText("Pull request actions"));
-    expect(screen.queryByText("Auto-fix")).toBeNull();
     expect(screen.queryByText("Auto-merge")).toBeNull();
   });
 

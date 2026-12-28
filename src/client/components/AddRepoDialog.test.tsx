@@ -101,7 +101,7 @@ describe("AddRepoDialog", () => {
     expect(onCreateNew).toHaveBeenCalledTimes(1);
   });
 
-  it("shows cloning indicator when a pending repo is cloning", () => {
+  it("shows cloning indicator when a pending repo is cloning", async () => {
     const repos: RepoInfo[] = [
       { url: "https://github.com/test/repo.git", addedAt: new Date().toISOString(), lastUsedAt: new Date().toISOString(), status: "cloning" },
     ];
@@ -113,6 +113,7 @@ describe("AddRepoDialog", () => {
     fireEvent.click(screen.getByText("Add"));
 
     rerender(<AddRepoDialog {...defaultProps} onAdd={onAdd} repos={repos} />);
+    expect(await screen.findByText("Cloning repository...")).toBeInTheDocument();
   });
 
   it("calls onRepoReady and closes when pending repo becomes ready", async () => {
@@ -220,9 +221,11 @@ describe("AddRepoDialog", () => {
       expect(screen.queryByText("Add")).toBeNull();
     });
 
-    it("does not lazy-load the GitHub repo list when unauthenticated", () => {
+    it("does not lazy-load the GitHub repo list when unauthenticated", async () => {
       const onSearch = vi.fn();
       render(<AddRepoDialog {...defaultProps} githubAuthenticated={false} onSearch={onSearch} />);
+      // The dialog asks for the list in a microtask.
+      await Promise.resolve();
       expect(onSearch).not.toHaveBeenCalled();
     });
 

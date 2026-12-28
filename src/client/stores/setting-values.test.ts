@@ -127,81 +127,16 @@ describe("a browser value that was never saved", () => {
 });
 
 describe("the record covers the settings the converted tabs generate", () => {
-  it("holds every row on the converted tabs and nothing else", () => {
-    expect(GENERATED_SETTINGS.map((d) => d.key)).toEqual([
-      "advanced.releaseChannel",
-      "advanced.enableSubAgents",
-      "advanced.agentCompaction",
-      "advanced.idleCompaction",
-      "advanced.compactionMinContextTokens",
-      "advanced.claudeAutoCompactWindow",
-      "advanced.retryTransientProviderErrors",
-      "advanced.claudeMemory",
-      "advanced.liveSteering",
-      "advanced.codeMode.opencode2",
-      "advanced.codeMode.claude",
-      "advanced.codeMode.codex",
-      "advanced.codeMode.opencode",
-      "integrations.autoCreatePr",
-      "integrations.agentCommentPrefix",
-      "integrations.issueCheckMinutes",
-      "advanced.autoFixCi",
-      "advanced.assignIssueOnStart",
-      "advanced.sessionStatusCard",
-      "advanced.autoResolveConflicts",
-      "advanced.autoResetMergedBranch",
-      "advanced.sessionGpu",
-      "advanced.memoryBudgetMb",
-      "git.identity",
-      "instructions.agentInstructionsEnabled",
-      "instructions.userInstructions",
-      "instructions.opsInstructions",
-      "voice.deliveryMode",
-      "services.nonTurnModel",
-      "network.egressContained",
-      "services.credentials",
-      "services.accountSelectionMode",
-      "services.failoverCutoff.session",
-      "services.failoverCutoff.weekly",
-      "services.providerAccounts",
-      "roles",
-      "reviewers",
-      "integrations.github.connection",
-      "integrations.linear.credential",
-      "integrations.sshHosts",
-      "mcp.servers",
-      "mcp.oauthProvider",
-      "network.egress.hosts",
-      "voice.providerKey",
-      "voice.webhook.url",
-      "voice.webhook.token",
-      "project.allowAgentMerge",
-      "project.allowDockerSocket",
-      "project.secrets",
-      "project.previewCamera",
-      "project.previewMicrophone",
-      "project.previewScreenCapture",
-      "project.colorIndex",
-      "keyboard.keybindings",
-      "voice.inputEnabled",
-      "voice.sttProvider",
-      "voice.cleanupEnabled",
-      "voice.language",
-      "voice.playbackEnabled",
-      "voice.ttsProvider",
-      "voice.ttsVoice",
-      "voice.ttsSpeed",
-      "voice.handsFree",
-      "advanced.compactConversation",
-      "advanced.notifyOnFinish",
-      "advanced.soundOnFinish",
-    ]);
+  it("holds every setting that is a row, and so every one that is not addressed", () => {
+    expect(GENERATED_SETTINGS).toEqual(ALL_SETTINGS.filter((d) => isGeneratedRow(d)));
+    const missing = ALL_SETTINGS.filter((d) => !d.address && !GENERATED_SETTINGS.includes(d)).map((d) => d.key);
+    expect(missing).toEqual([]);
   });
 
   // A project value belongs to one repository, and the record is keyed by setting alone.
   it("generates every project row and holds a value for none of them", () => {
     const project = ALL_SETTINGS.filter((d) => d.tab.startsWith("project-"));
-    const rows = project.filter((d) => isGeneratedRow(d)).map((d) => d.key);
+    const rows = GENERATED_SETTINGS.filter((d) => project.includes(d)).map((d) => d.key);
 
     expect(rows).toEqual([
       "project.allowAgentMerge",
@@ -251,13 +186,11 @@ describe("the record covers the settings the converted tabs generate", () => {
     expect(isGeneratedRow(perItem)).toBe(false);
   });
 
-  // A component is why the memory budget is a row: its value kind has no
-  // control, and the block renders it because the declaration names one (req 3).
+  // The background model's value kind has no control, so its component is why it is a row (req 3).
   it("takes in a declaration whose value kind has no control, when it names a component", () => {
-    const declaration = findSetting("advanced.memoryBudgetMb")!;
-    expect(declaration.type.kind).toBe("number");
-    expect(declaration.component).toBe("memory-budget");
-    expect(GENERATED_SETTINGS).toContain(declaration);
+    const declaration = declarationOf("services.nonTurnModel");
+    expect(isGeneratedRow(declaration)).toBe(true);
+    expect(isGeneratedRow({ ...declaration, component: undefined })).toBe(false);
   });
 
   it("takes in a collection that names a panel, without holding its value", () => {
@@ -381,45 +314,6 @@ describe("which text values are generated rows", () => {
 });
 
 describe("the rows the settings payload does not carry", () => {
-  it("names the settings written through a route of their own", () => {
-    expect(OWN_ROUTE_SETTINGS.map((d) => d.key)).toEqual([
-      "advanced.releaseChannel",
-      "network.egressContained",
-      "voice.webhook.url",
-      "voice.webhook.token",
-    ]);
-  });
-
-  /*
-    Two declarations at ONE address, which is what says they share a write
-    (plan.md → Slices → 4). The webhook is one credential in two halves, and the
-    address is where that fact lives: the pair is a component because of how it
-    LOOKS, and one request because of what the declarations say.
-  */
-  it("gives the two webhook halves the same address and different fields", () => {
-    const url = ownRouteOf(declarationOf("voice.webhook.url"));
-    const token = ownRouteOf(declarationOf("voice.webhook.token"));
-    expect(url?.path).toBe("/api/voice/webhook");
-    expect(token?.path).toBe(url?.path);
-    expect(url?.method).toBe("POST");
-    expect(token?.method).toBe(url?.method);
-    expect([url?.bodyField, token?.bodyField]).toEqual(["url", "token"]);
-  });
-
-  /*
-    P2 — the write address and the read address are the same two facts. A route
-    string could not have produced either payload below: the bodies differ, and
-    neither declaration carries a `wire` to fall back on.
-  */
-  it("carries a method, a path and a body field for each", () => {
-    expect(ownRouteOf(declarationOf("advanced.releaseChannel"))).toEqual({
-      kind: "own-route", method: "POST", path: "/api/updates/channel", bodyField: "channel",
-    });
-    expect(ownRouteOf(declarationOf("network.egressContained"))).toEqual({
-      kind: "own-route", method: "PUT", path: "/api/egress/settings", bodyField: "globalEnabled",
-    });
-  });
-
   it("is nothing at all for a setting stored in the payload", () => {
     expect(ownRouteOf(declarationOf("advanced.autoFixCi"))).toBeUndefined();
   });

@@ -6,9 +6,8 @@ import type { TaskItem } from "./task-list.js";
 afterEach(cleanup);
 
 describe("TodoPanel", () => {
-  it("renders nothing when the list is empty", () => {
-    const { container } = render(<TodoPanel tasks={[]} />);
-    expect(container.querySelector('[data-testid="todo-panel"]')).toBeInTheDocument();
+  it("shows 0/0 for an empty list", () => {
+    render(<TodoPanel tasks={[]} />);
     expect(screen.getByText("Tasks")).toBeInTheDocument();
     expect(screen.getByText("0/0 completed")).toBeInTheDocument();
   });

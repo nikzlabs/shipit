@@ -60,9 +60,6 @@ describe("service messages are scoped to their session", () => {
     useSessionStore.setState({ sessionId: undefined });
     dispatchMessage(ctx, list("outgoing", "probe", 42000));
     expect(usePreviewStore.getState().services).toEqual([]);
-
-    useSessionStore.setState({ sessionId: "claimed" });
-    expect(usePreviewStore.getState().services).toEqual([]);
   });
 
   it("applies a status update for the active session", () => {

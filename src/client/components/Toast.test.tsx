@@ -124,9 +124,11 @@ describe("Toast", () => {
     expect(useUiStore.getState().toast).toBeNull();
   });
 
-  it("renders a checkmark icon", () => {
-    render(<Toast toast={makeToast()} />);
-    const toast = screen.getByTestId("toast");
-    expect(toast.querySelector("svg")).toBeInTheDocument();
+  it.each([
+    [undefined, "text-(--color-success)"],
+    ["error" as const, "text-(--color-error)"],
+  ])("colors the icon for the %s variant", (variant, color) => {
+    render(<Toast toast={makeToast({ variant })} />);
+    expect(screen.getByTestId("toast").querySelector("svg")).toHaveClass(color);
   });
 });

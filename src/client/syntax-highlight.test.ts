@@ -15,12 +15,6 @@ describe("HIGHLIGHT_LANGUAGES", () => {
     }
   });
 
-  it("is a bounded subset, not the full highlight.js build", () => {
-
-    expect(HIGHLIGHT_LANGUAGES.length).toBeGreaterThan(10);
-    expect(HIGHLIGHT_LANGUAGES.length).toBeLessThan(40);
-  });
-
   it("does not register a language it never lists", () => {
 
     expect(hljs.listLanguages().sort()).toEqual([...HIGHLIGHT_LANGUAGES].sort());

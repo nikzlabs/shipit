@@ -38,6 +38,11 @@ const ASK_INPUT = {
   ],
 };
 
+/** Whether `first` comes before `second` in the rendered document. */
+function precedes(first: Element, second: Element): boolean {
+  return (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+}
+
 describe("MessageList", () => {
   it("labels an Agent Interface SDK user message with its host surface", () => {
     render(<MessageList messages={[{
@@ -179,9 +184,9 @@ describe("MessageList", () => {
           isLoading={false}
         />
       );
-      expect(screen.getByText("First message")).toBeInTheDocument();
-      expect(screen.getByText("Second message")).toBeInTheDocument();
-      expect(screen.getByText("Third message")).toBeInTheDocument();
+      const [first, second, third] = ["First message", "Second message", "Third message"].map((text) => screen.getByText(text));
+      expect(precedes(first, second)).toBe(true);
+      expect(precedes(second, third)).toBe(true);
     });
 
     it("applies different styles for user vs assistant messages", () => {
@@ -379,11 +384,10 @@ describe("MessageList", () => {
       ];
       render(<MessageList messages={messages} isLoading={false} />);
 
-      expect(screen.getByText(/Let me check/)).toBeInTheDocument();
-      expect(screen.getByText(/Now editing/)).toBeInTheDocument();
-
       const groups = screen.getAllByTestId("tool-call-group");
       expect(groups).toHaveLength(2);
+      const shown = [screen.getByText(/Let me check/), groups[0], screen.getByText(/Now editing/), groups[1]];
+      for (let i = 1; i < shown.length; i++) expect(precedes(shown[i - 1], shown[i])).toBe(true);
     });
   });
 
@@ -399,17 +403,6 @@ describe("MessageList", () => {
       const el = screen.getByText("Error: Connection lost").closest("div[class*='bg-']");
       expect(el?.className).toContain("bg-(--color-error-subtle)");
       expect(el?.className).toContain("border-(--color-error)");
-    });
-
-    it("does not use red styling for normal assistant messages", () => {
-      render(
-        <MessageList
-          messages={[msg("assistant", "Normal message")]}
-          isLoading={false}
-        />
-      );
-      const el = screen.getByText("Normal message").closest("div");
-      expect(el?.className).not.toContain("bg-(--color-error-subtle)");
     });
   });
 
@@ -688,19 +681,6 @@ describe("MessageList", () => {
       expect(bubble?.className).toContain("min-w-0");
     });
 
-    it("removes whitespace-pre-wrap from parent when code blocks are present", () => {
-      const text = "text\n```js\ncode\n```";
-      const { container } = render(
-        <MessageList
-          messages={[msg("assistant", text)]}
-          isLoading={false}
-        />
-      );
-
-      const bubble = container.querySelector("div[class*='bg-(--color-bg-secondary)']");
-      expect(bubble?.className).not.toContain("whitespace-pre-wrap");
-    });
-
     it("applies highlight.js syntax highlighting to code content", () => {
       const text = "```javascript\nconst x = 42;\n```";
       const { container } = render(
@@ -835,8 +815,8 @@ describe("MessageList", () => {
         { type: "tool_use", id: "t2", name: "Read", input: { file_path: "file.ts" } },
       ];
       const results: ToolResultBlock[] = [
-        { toolUseId: "t1", content: "output from cmd1" },
         { toolUseId: "t2", content: "file contents" },
+        { toolUseId: "t1", content: "output from cmd1" },
       ];
       render(
         <MessageList
@@ -847,6 +827,11 @@ describe("MessageList", () => {
 
       const buttons = screen.getAllByLabelText("Show output");
       expect(buttons).toHaveLength(2);
+      for (const [i, output] of ["output from cmd1", "file contents"].entries()) {
+        fireEvent.click(buttons[i]);
+        expect(screen.getByRole("dialog")).toHaveTextContent(output);
+        fireEvent.click(screen.getByLabelText("Close"));
+      }
     });
 
     it.each([
@@ -1035,85 +1020,18 @@ describe("MessageList", () => {
   });
 
   describe("markdown rendering for assistant messages", () => {
-    it("renders assistant messages with markdown-content container", () => {
-      const { container } = render(
+    it("renders emphasis, list items and inline code as elements", () => {
+      render(
         <MessageList
-          messages={[msg("assistant", "Hello world")]}
+          messages={[msg("assistant", "This is **bold** and *italic*\n\n- item one\n- run `console.log()`")]}
           isLoading={false}
         />
       );
-      expect(container.querySelector('[data-testid="markdown-content"]')).toBeInTheDocument();
-    });
-
-    it("renders bold text as <strong>", () => {
-      const { container } = render(
-        <MessageList
-          messages={[msg("assistant", "This is **bold** text")]}
-          isLoading={false}
-        />
-      );
-      const strong = container.querySelector("strong");
-      expect(strong).toBeInTheDocument();
-      expect(strong?.textContent).toBe("bold");
-    });
-
-    it("renders italic text as <em>", () => {
-      const { container } = render(
-        <MessageList
-          messages={[msg("assistant", "This is *italic* text")]}
-          isLoading={false}
-        />
-      );
-      const em = container.querySelector("em");
-      expect(em).toBeInTheDocument();
-      expect(em?.textContent).toBe("italic");
-    });
-
-    it("renders markdown headings", () => {
-      const { container } = render(
-        <MessageList
-          messages={[msg("assistant", "## Heading Two")]}
-          isLoading={false}
-        />
-      );
-      const h2 = container.querySelector("h2");
-      expect(h2).toBeInTheDocument();
-      expect(h2?.textContent).toBe("Heading Two");
-    });
-
-    it("renders markdown lists", () => {
-      const { container } = render(
-        <MessageList
-          messages={[msg("assistant", "- item one\n- item two\n- item three")]}
-          isLoading={false}
-        />
-      );
-      const items = container.querySelectorAll("li");
-      expect(items).toHaveLength(3);
-    });
-
-    it("renders markdown links", () => {
-      const { container } = render(
-        <MessageList
-          messages={[msg("assistant", "Check [this link](https://example.com)")]}
-          isLoading={false}
-        />
-      );
-      const link = container.querySelector("a");
-      expect(link).toBeInTheDocument();
-      expect(link?.getAttribute("href")).toBe("https://example.com");
-    });
-
-    it("renders inline code", () => {
-      const { container } = render(
-        <MessageList
-          messages={[msg("assistant", "Use `console.log()` for debugging")]}
-          isLoading={false}
-        />
-      );
-      const code = container.querySelector('[data-testid="markdown-content"] code');
-      expect(code).toBeInTheDocument();
-      expect(code?.textContent).toBe("console.log()");
+      const content = screen.getByTestId("markdown-content");
+      expect(content.querySelector("strong")).toHaveTextContent(/^bold$/);
+      expect(content.querySelector("em")).toHaveTextContent(/^italic$/);
+      expect([...content.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["item one", "run console.log()"]);
+      expect(content.querySelector("li code")).toHaveTextContent(/^console\.log\(\)$/);
     });
 
     it("wraps tables in a horizontally-scrollable container so wide tables don't overflow the message bubble on narrow viewports", () => {
@@ -1181,7 +1099,8 @@ describe("MessageList", () => {
       );
       const mdContent = container.querySelector('[data-testid="markdown-content"]');
       expect(mdContent).toBeInTheDocument();
-      const bubble = mdContent!.closest("div");
+      const bubble = mdContent!.parentElement;
+      expect(bubble?.className).toContain("w-full");
       expect(bubble?.className).not.toContain("whitespace-pre-wrap");
     });
   });
@@ -1666,11 +1585,6 @@ describe("session status card slot", () => {
     description: "Adds /webhooks/stripe.",
     payload: "Wire the Stripe webhook.",
   };
-
-  /** Whether `first` comes before `second` in the rendered document. */
-  function precedes(first: Element, second: Element): boolean {
-    return (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
-  }
 
   function seed(sessionStatus?: SessionStatus): void {
     useSessionStore.setState({

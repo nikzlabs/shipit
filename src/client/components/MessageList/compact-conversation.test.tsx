@@ -326,11 +326,10 @@ describe("collapsed turns", () => {
 
   it("keeps the assistant rewind handle when its first prose is hidden", () => {
     compactOn();
-    const { container } = render(<MessageList messages={transcript()} isLoading={false} onRewindAtGap={vi.fn()} />);
+    render(<MessageList messages={transcript()} isLoading={false} onRewindAtGap={vi.fn()} />);
     const progress = screen.getByText("Checking files").closest("[data-compact-content]")!;
     expect(progress).not.toBeVisible();
     expect(progress.previousElementSibling).toBeVisible();
-    expect(container.querySelectorAll("[data-compact-content]").length).toBeGreaterThan(0);
   });
 
   it("says what the fold is holding — tool calls, messages and cards (req 8)", () => {

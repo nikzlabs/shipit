@@ -28,6 +28,7 @@ describe("SessionReportCard", () => {
     expect(screen.getByText("shipit/elem")).toBeInTheDocument();
     expect(screen.getByText("regen wipes data/catalogs")).toBeInTheDocument();
     expect(screen.getByText(/deletes every catalog/)).toBeInTheDocument();
+    expect(screen.getByText(/In this session's inbox/)).toBeInTheDocument();
   });
 
   it("renders a legacy persisted sibling report", () => {
@@ -49,11 +50,6 @@ describe("SessionReportCard", () => {
     expect(screen.getByText(/deletes every catalog/)).toBeInTheDocument();
     expect(screen.queryByText(/Report/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Open sending session/ })).toBeInTheDocument();
-  });
-
-  it("says that the agent reads it from the inbox", () => {
-    render(<SessionReportCard {...props} />);
-    expect(screen.getByText(/In this session's inbox/)).toBeInTheDocument();
   });
 
   it("opens the reporting session", () => {

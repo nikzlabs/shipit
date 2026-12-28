@@ -151,7 +151,7 @@ describe("usePreviewErrors", () => {
       });
     }
 
-    expect(result.current.errors.length).toBeLessThanOrEqual(50);
+    expect(result.current.errors).toHaveLength(50);
 
     expect(result.current.errors[0].message).toBe("Error 5");
   });

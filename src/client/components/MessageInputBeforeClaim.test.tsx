@@ -42,7 +42,7 @@ const claude: AgentOption = {
   name: "Claude Code",
   installed: true,
   hasRunnableModels: true,
-  models: ["claude-opus-5"],
+  models: ["claude-opus-5", "claude-sonnet-5"],
   eligibleModels: [
     {
       serviceId: "anthropic",
@@ -51,6 +51,14 @@ const claude: AgentOption = {
       modelId: "claude-opus-5",
       label: "Opus 5",
       canonicalModelKey: "claude-opus-5",
+    },
+    {
+      serviceId: "anthropic",
+      serviceName: "Anthropic",
+      billingMode: "sub",
+      modelId: "claude-sonnet-5",
+      label: "Sonnet 5",
+      canonicalModelKey: "claude-sonnet-5",
     },
   ],
   supportsReview: true,
@@ -70,6 +78,7 @@ afterEach(() => {
 });
 
 function renderComposer(props: { disabled: boolean; sessionId?: string; isLoading?: boolean }) {
+  const onModelChange = vi.fn();
   render(
     <MessageInput
       onSend={vi.fn().mockReturnValue(true)}
@@ -78,12 +87,13 @@ function renderComposer(props: { disabled: boolean; sessionId?: string; isLoadin
       agents={[claude]}
       activeAgentId="claude"
       onAgentChange={vi.fn()}
-      onModelChange={vi.fn()}
+      onModelChange={onModelChange}
       onReasoningChange={vi.fn()}
       onRoleChange={vi.fn()}
       {...(props.sessionId ? { sessionId: props.sessionId, hasActiveSession: true } : {})}
     />,
   );
+  return { onModelChange };
 }
 
 describe("the composer's settings before a session exists", () => {
@@ -112,24 +122,29 @@ describe("the composer's settings before a session exists", () => {
 });
 
 describe("leaving a role with no session bound", () => {
-  it("clears the saved role, not just the displayed one", async () => {
+  async function pickAnotherModel() {
     const user = userEvent.setup();
+    await user.click(screen.getByTestId("role-selector-trigger"));
+    await user.click(await screen.findByTestId("role-adjust-parameters"));
+    await user.click(screen.getByTestId("model-trigger"));
+    await user.click(await screen.findByTestId("model-option-claude-sonnet-5"));
+  }
+
+  it("clears the saved role, not just the displayed one", async () => {
     saveRoleName("deep dive");
     renderComposer({ disabled: true });
     expect(screen.getByTestId("role-selector-trigger")).toHaveTextContent("deep dive");
 
-    await user.click(screen.getByTestId("role-selector-trigger"));
-    await user.click(await screen.findByTestId("role-adjust-parameters"));
-    await user.click(screen.getByTestId("model-trigger"));
-    await user.click(await screen.findByTestId("model-option-claude-opus-5"));
+    await pickAnotherModel();
 
     expect(getSavedRoleName()).toBeUndefined();
   });
 
-  it("leaves a BOUND session's saved role to the server's answer", () => {
-
+  it("leaves a BOUND session's saved role to the server's answer", async () => {
     saveRoleName("deep dive");
-    renderComposer({ disabled: false, sessionId: SESSION_ID });
+    const { onModelChange } = renderComposer({ disabled: false, sessionId: SESSION_ID });
+    await pickAnotherModel();
+    expect(onModelChange).toHaveBeenCalledWith(expect.objectContaining({ modelId: "claude-sonnet-5" }));
     expect(getSavedRoleName()).toBe("deep dive");
   });
 });

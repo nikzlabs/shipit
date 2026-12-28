@@ -102,12 +102,17 @@ describe("PresentInlineCard", () => {
     expect(document.querySelector("iframe")).toBeNull();
   });
 
-  it("re-renders when the artifact is re-presented under it", () => {
+  // docs/280-present-inline req 9
+  it("fetches and shows the new bytes when the artifact is re-presented under it", async () => {
+    useSessionStore.setState({ sessionId: "s1" });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ content: "<h1>v2</h1>" }))));
     render(<PresentInlineCard card={seedArtifact({}, "<h1>v1</h1>")} />);
     expect(document.querySelector("iframe")?.getAttribute("srcdoc")).toContain("v1");
 
-    act(() => usePresentStore.getState().setContent(PRESENT_ID, "<h1>v2</h1>"));
-    expect(document.querySelector("iframe")?.getAttribute("srcdoc")).toContain("v2");
+    const { content: _content, ...entry } = usePresentStore.getState().presentations[0]!;
+    act(() => usePresentStore.getState().addOrReplace({ ...entry, createdAt: "2026-08-23T00:00:00.000Z" }));
+    await vi.waitFor(() =>
+      expect(document.querySelector("iframe")?.getAttribute("srcdoc")).toContain("v2"));
   });
 
   it("fetches the bytes for an artifact that has none cached", async () => {

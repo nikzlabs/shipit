@@ -5,6 +5,7 @@ import { makeVoice } from "./voice-input.testing.js";
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
 });
 
 describe("MicButton", () => {
@@ -93,10 +94,11 @@ describe("MicButton", () => {
     expect(screen.queryByTestId("voice-error-panel")).not.toBeInTheDocument();
   });
 
-  it("includes the hotkey label in the idle button accessible name when provided", () => {
-
+  it("shows the hotkey in the idle button's tooltip when provided", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     render(<MicButton voice={makeVoice()} hotkeyLabel="Ctrl+Shift+Space" />);
-    expect(screen.getByRole("button", { name: "Dictate a message" })).toBeInTheDocument();
+    fireEvent.focus(screen.getByRole("button", { name: "Dictate a message" }));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Dictate (Ctrl+Shift+Space)");
   });
 
   it("enlarges the idle tap target when `large` is set (mobile)", () => {

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, cleanup, waitFor } from "@testing-library/react";
+import { act, render, screen, cleanup, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SessionSshHostGrants } from "./SessionSshHostGrants.js";
 import type { SessionSshHostsView, SshHostPublic } from "../../server/shared/types.js";
@@ -22,6 +22,7 @@ function host(id: string, label: string, over: Partial<SshHostPublic> = {}): Ssh
 
 function stubFetch(view: unknown, onPut?: (granted: string[]) => void) {
   const puts: string[][] = [];
+  const readJson = vi.fn(async () => view);
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "PUT") {
       const granted = (JSON.parse(init.body as string) as { granted: string[] }).granted;
@@ -33,10 +34,16 @@ function stubFetch(view: unknown, onPut?: (granted: string[]) => void) {
         json: async () => ({ ...(view as SessionSshHostsView), granted }),
       } as Response;
     }
-    return { ok: true, status: 200, json: async () => view } as Response;
+    return { ok: true, status: 200, json: readJson } as unknown as Response;
   });
   vi.stubGlobal("fetch", fetchMock);
-  return { puts, fetchMock };
+  return { puts, fetchMock, readJson };
+}
+
+/** Waits until the component has parsed the first answer, and has rendered what it made of it. */
+async function settleRead(readJson: ReturnType<typeof stubFetch>["readJson"]) {
+  await waitFor(() => expect(readJson).toHaveBeenCalled());
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 }
 
 afterEach(() => {
@@ -77,31 +84,36 @@ describe("SessionSshHostGrants (docs/305 req 6)", () => {
 
   it("reverts the toggle when the write fails", async () => {
     const view = { sessionId: "s1", hosts: [host("a", "prod")], granted: [] };
+    let refuse!: (res: Response) => void;
     vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) =>
       init?.method === "PUT"
-        ? ({ ok: false, status: 500, json: async () => ({}) } as Response)
+        ? new Promise<Response>((resolve) => { refuse = resolve; })
         : ({ ok: true, status: 200, json: async () => view } as Response)));
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     render(<SessionSshHostGrants sessionId="s1" open />);
     await waitFor(() => expect(screen.getByTestId("session-ssh-hosts")).toBeTruthy());
 
     await userEvent.click(screen.getByRole("checkbox", { name: "prod" }));
+    expect(screen.getByRole("checkbox", { name: "prod" }).getAttribute("aria-checked")).toBe("true");
+    refuse({ ok: false, status: 500, json: async () => ({}) } as Response);
     await waitFor(() =>
       expect(screen.getByRole("checkbox", { name: "prod" }).getAttribute("aria-checked")).toBe("false"));
   });
 
   it("renders nothing when the registry is empty, rather than an empty heading", async () => {
-    stubFetch({ sessionId: "s1", hosts: [], granted: [] });
-    render(<SessionSshHostGrants sessionId="s1" open />);
-    await waitFor(() => expect(screen.queryByTestId("session-ssh-hosts")).toBeNull());
+    const { readJson } = stubFetch({ sessionId: "s1", hosts: [], granted: [] });
+    const { container } = render(<SessionSshHostGrants sessionId="s1" open />);
+    await settleRead(readJson);
+    expect(container).toBeEmptyDOMElement();
   });
 
   // It shares a dialog with two other sections; a throw here would take all of
   // them down with it.
   it("renders nothing, and does not throw, on a response of the wrong shape", async () => {
-    stubFetch({ unexpected: true });
-    render(<SessionSshHostGrants sessionId="s1" open />);
-    await waitFor(() => expect(screen.queryByTestId("session-ssh-hosts")).toBeNull());
+    const { readJson } = stubFetch({ unexpected: true });
+    const { container } = render(<SessionSshHostGrants sessionId="s1" open />);
+    await settleRead(readJson);
+    expect(container).toBeEmptyDOMElement();
   });
 
   it("says so when the grants cannot be read", async () => {

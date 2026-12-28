@@ -2,11 +2,6 @@ import { describe, expect, it } from "vitest";
 import { labelDotColor, labelHue } from "./issue-label-color.js";
 
 describe("labelHue", () => {
-  it("is deterministic for the same name", () => {
-    expect(labelHue("bug")).toBe(labelHue("bug"));
-    expect(labelHue("design")).toBe(labelHue("design"));
-  });
-
   it("differentiates distinct names", () => {
     expect(labelHue("bug")).not.toBe(labelHue("feature"));
   });
@@ -21,7 +16,8 @@ describe("labelHue", () => {
 });
 
 describe("labelDotColor", () => {
-  it("wraps the hue in a stable hsl() string", () => {
-    expect(labelDotColor("bug")).toBe(`hsl(${labelHue("bug")} 60% 55%)`);
+  it("gives a name the same color in every session", () => {
+    // By hand: "ab" is 97 * 31 + 98 = 3105, and 3105 % 360 = 225.
+    expect(labelDotColor("ab")).toBe("hsl(225 60% 55%)");
   });
 });

@@ -66,11 +66,12 @@ describe("useTheme", () => {
   });
 
   it("accepts custom stored theme name (extensible themes)", () => {
-    localStorage.setItem("shipit-theme", "solarized");
+    localStorage.setItem("shipit-theme", "my-theme");
     const { result } = renderHook(() => useTheme());
-    expect(result.current.theme).toBe("solarized");
+    expect(result.current.theme).toBe("my-theme");
 
-    expect(document.documentElement.classList.contains("solarized")).toBe(true);
+    expect(document.documentElement.classList.contains("my-theme")).toBe(true);
+    document.documentElement.classList.remove("my-theme");
   });
 
   it("switches from dark to light", () => {

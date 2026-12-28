@@ -54,17 +54,6 @@ const healthRunning = {
   containerId: "abcdef123456",
 };
 
-function queueResponses(responses: { status?: number; body: unknown }[]) {
-  for (const r of responses) {
-    fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify(r.body), {
-        status: r.status ?? 200,
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
-  }
-}
-
 function defaultPolls(body: unknown = healthMissing) {
   fetchMock.mockResolvedValue(
     new Response(JSON.stringify(body), {
@@ -239,20 +228,13 @@ describe("SessionHealthStrip", () => {
   describe("button click sets rescueState with startedAt", () => {
     it("sets rescueState with startedAt when Restart agent container is clicked", async () => {
 
-      queueResponses([
-        { body: healthMissing },
-        {
-          body: {
-            ok: true,
-            noContainer: false,
-            newContainerState: "starting",
-            error: null,
-          },
-        },
-      ]);
-      defaultPolls(healthMissing);                    
-
-      render(<SessionHealthStrip sessionId="sess-1" onReconnectWs={() => {}} />);
+      const restarted = { ok: true, noContainer: false, newContainerState: "starting", error: null };
+      fetchMock.mockImplementation(async (url: string) => new Response(
+        JSON.stringify(url.endsWith("/container/restart") ? restarted : healthMissing),
+        { headers: { "Content-Type": "application/json" } },
+      ));
+      const onReconnectWs = vi.fn();
+      render(<SessionHealthStrip sessionId="sess-1" onReconnectWs={onReconnectWs} />);
 
       await waitFor(() => {
 
@@ -263,12 +245,14 @@ describe("SessionHealthStrip", () => {
       const restartButton = screen.getByRole("button", { name: "Restart agent container" });
       fireEvent.click(restartButton);
 
-      await waitFor(() => {
-        const rs = useSessionStore.getState().rescueState;
-        expect(rs).not.toBeNull();
-        expect(rs?.startedAt).toBeTypeOf("number");
-        expect(rs!.startedAt!).toBeGreaterThan(0);
-      });
+      await waitFor(() => expect(onReconnectWs).toHaveBeenCalled());
+      const rescue = useSessionStore.getState().rescueState;
+      expect(rescue?.phase).toBe("restarting_agent");
+      expect(rescue?.startedAt).toBeGreaterThan(0);
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/sessions/sess-1/agent/container/restart",
+        expect.objectContaining({ method: "POST" }),
+      );
     });
   });
 

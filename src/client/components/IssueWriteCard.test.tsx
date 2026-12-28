@@ -129,12 +129,12 @@ describe("IssueWriteCard (docs/189)", () => {
     seed({ verb: "assignee", summary: "unassigned SHI-48", content: { assignee: null } });
     render(<IssueWriteCard cardId={CARD_ID} />);
     expect(screen.getByText(/Unassigned/)).toBeInTheDocument();
+    expect(screen.queryByText(/→/)).not.toBeInTheDocument();
   });
 
-  it("fires onUndo with the cardId and disables while undoing", () => {
-    const onUndo = vi.fn();
+  it("disables Undo while undoing", () => {
     seed({ undoState: "undoing" });
-    render(<IssueWriteCard cardId={CARD_ID} onUndo={onUndo} />);
+    render(<IssueWriteCard cardId={CARD_ID} onUndo={vi.fn()} />);
     const btn = screen.getByRole("button", { name: /undoing/i });
     expect(btn).toBeDisabled();
   });
@@ -177,11 +177,14 @@ describe("IssueWriteCard (docs/189)", () => {
     expect(onOpen.mock.calls[0][0]).not.toHaveProperty("anchorCommentId");
   });
 
-  it("opens the issue on Enter/Space when the card is focused (keyboard)", () => {
+  it.each(["{Enter}", " "])("takes the focus from Tab, and opens the issue on %j", async (key) => {
+    const user = userEvent.setup();
     const onOpen = vi.fn();
     seed();
     render(<IssueWriteCard cardId={CARD_ID} onOpen={onOpen} />);
-    fireEvent.keyDown(screen.getByTestId("issue-write-card"), { key: "Enter" });
+    await user.tab();
+    expect(screen.getByTestId("issue-write-card")).toHaveFocus();
+    await user.keyboard(key);
     expect(onOpen).toHaveBeenCalledOnce();
   });
 

@@ -178,10 +178,13 @@ describe("ActionChecklist", () => {
     expect(row.contains(field)).toBe(true);
   });
 
-  it("renders neither when the caller supplies neither", () => {
+  it("adds nothing to a row when the item and the caller supply nothing", () => {
     render(<Harness items={[item({ key: "a" })]} />);
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    const box = screen.getByRole("checkbox").closest("label")!;
+    const text = box.nextElementSibling!;
+    expect(text.children).toHaveLength(1);
+    expect(text.nextElementSibling).toBeNull();
+    expect(box.parentElement!.nextElementSibling).toBeNull();
   });
 
   it("shows an item's tag beside its label, on a taken row as well", () => {
@@ -193,11 +196,6 @@ describe("ActionChecklist", () => {
     rerender(<Harness items={[item({ key: "a", tag: "ANSWERED", taken: true })]} />);
     expect(screen.getByText("ANSWERED")).toBeInTheDocument();
     expect(screen.getByText("SENT")).toBeInTheDocument();
-  });
-
-  it("shows no tag when the item carries none", () => {
-    render(<Harness items={[item({ key: "a" })]} />);
-    expect(screen.queryByText("ANSWERED")).not.toBeInTheDocument();
   });
 
   // docs/303-session-status-card req 41
