@@ -153,6 +153,58 @@ describe("quickCreatePr refuses a shared branch as the PR head", () => {
   });
 });
 
+describe("quickCreatePr when GitHub refuses the lookup of an existing pull request", () => {
+  const REFUSED = "API rate limit exceeded";
+
+  // Like the real manager: a refusal reads as null unless the caller asks for the reason.
+  function makeRefusingGitHub(): GitHubAuthManager {
+    const github = makeGitHub();
+    github.findPullRequest = vi.fn<GitHubAuthManager["findPullRequest"]>(async (_owner, _repo, _head, opts) => {
+      if (opts?.throwOnRefusal) throw new Error(REFUSED);
+      return null;
+    });
+    return github;
+  }
+
+  it("gives GitHub's reason before anything is pushed", async () => {
+    const git = makeGit();
+    const github = makeRefusingGitHub();
+
+    await expect(quickCreatePr(
+      git, github, chatHistory, generateText, "s1", "Title", "/ws/s1", REMOTE,
+    )).rejects.toThrow(REFUSED);
+
+    expect(git.push).not.toHaveBeenCalled();
+    expect(git.forcePush).not.toHaveBeenCalled();
+    expect(github.createPullRequest).not.toHaveBeenCalled();
+  });
+
+  it("still pushes a re-armed branch, which the auto-push cannot do, and creates nothing", async () => {
+    const git = makeGit();
+    const github = makeRefusingGitHub();
+
+    await expect(quickCreatePr(
+      git, github, chatHistory, generateText, "s1", "Title", "/ws/s1", REMOTE,
+      { baseBranch: "release/v2", forceWithLease: true },
+    )).rejects.toThrow(REFUSED);
+
+    expect(git.forcePush).toHaveBeenCalledWith("origin", "shipit/x");
+    expect(github.createPullRequest).not.toHaveBeenCalled();
+  });
+
+  it("gives both reasons when the push of a re-armed branch fails too", async () => {
+    const git = makeGit({ forcePush: vi.fn(async () => { throw new Error("stale info"); }) });
+
+    const create = quickCreatePr(
+      git, makeRefusingGitHub(), chatHistory, generateText, "s1", "Title", "/ws/s1", REMOTE,
+      { baseBranch: "release/v2", forceWithLease: true },
+    );
+
+    await expect(create).rejects.toThrow("stale info");
+    await expect(create).rejects.toThrow(REFUSED);
+  });
+});
+
 describe("quickCreatePr — created vs discovered (docs/287)", () => {
   it("reports `alreadyExisted: false` and the repository when it creates the PR", async () => {
     const github = makeGitHub();
