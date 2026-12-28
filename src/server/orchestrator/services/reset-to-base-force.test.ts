@@ -168,7 +168,7 @@ describe("reset-to-base --force on a squash-merged, cherry-picked branch", () =>
     );
   });
 
-  it("still refuses under --force on a detached HEAD or a half-finished rebase", async () => {
+  it("still refuses under --force on a detached HEAD", async () => {
     strandViaCherryPick();
     inSession("checkout", "-q", "--detach", "HEAD");
 
@@ -177,6 +177,18 @@ describe("reset-to-base --force on a squash-merged, cherry-picked branch", () =>
     });
     expect(detached.outcome).toBe("refused");
     expect(detached.reason).toMatch(/detached/);
+  });
+
+  it("still refuses under --force during a half-finished rebase, and leaves it in progress", async () => {
+    strandViaCherryPick();
+    expect(() => inSession("rebase", "origin/main")).toThrow();
+
+    const outcome = await resetBranchToBaseExplicit(makeDeps(makeSession()), "s1", sessionDir, {
+      force: { reason: "recovering a stranded branch" },
+    });
+    expect(outcome.outcome).toBe("refused");
+    expect(outcome.reason).toMatch(/detached/);
+    expect(await new GitManager(sessionDir).isRebaseInProgress()).toBe(true);
   });
 
   it("rebase onto the squashed base conflicts, so it is NOT a recovery path", () => {

@@ -5,6 +5,7 @@ import type { RepoStore } from "../repo-store.js";
 import type { PrStatusPoller } from "../pr-status-poller.js";
 import type { GitManager } from "../../shared/git.js";
 import type { SessionInfo, SessionTitleSource, WsServerMessage } from "../../shared/types.js";
+import type { PrStatusSummary } from "../../shared/types/github-types.js";
 import { TEST_CREDENTIALS_DIR } from "../credentials-test-helpers.js";
 
 async function flush(predicate: () => boolean, maxTicks = 50): Promise<void> {
@@ -73,6 +74,7 @@ function buildDeps(initial: FakeSessionState) {
   const createGitManager = vi.fn(() => ({
     renameBranch,
     getCurrentBranch: vi.fn(async () => state.branch ?? ""),
+    getDefaultBranch: vi.fn(async () => "main"),
     diffStatVsBranch: vi.fn(async () => ({ insertions: 3, deletions: 1 })),
   } as unknown as GitManager));
 
@@ -521,29 +523,40 @@ describe("graduateSession", () => {
     graduateSession(deps, { sessionId: "s1", userText: "x", agentId: "claude" });
 
     await flush(() => state.branchRenamed === true);
-    expect(state.branchRenamed).toBe(true);
   });
 
-  it("skips the PR-ready card when a PR is already tracked", async () => {
-    vi.doMock("../session-namer.js", () => ({
-      generateSessionName: vi.fn(async () => ({ name: { slug: "thing", title: "Thing" } })),
-    }));
-    const { graduateSession } = await import("./graduate-session.js");
-    const { deps, spies, state } = buildDeps({
-      id: "s1",
-      title: "placeholder",
-      branch: "shipit/abc",
-      workspaceDir: "/tmp/ws",
-      remoteUrl: "https://github.com/x/y.git",
+  describe("the PR-ready card", () => {
+    async function graduate(tracked?: Partial<PrStatusSummary>): Promise<WsServerMessage[]> {
+      vi.doMock("../session-namer.js", () => ({
+        generateSessionName: vi.fn(async () => ({ name: { slug: "thing", title: "Thing" } })),
+      }));
+      const { graduateSession } = await import("./graduate-session.js");
+      const { deps, spies, state } = buildDeps({
+        id: "s1",
+        title: "placeholder",
+        branch: "shipit/abc",
+        workspaceDir: "/tmp/ws",
+        remoteUrl: "https://github.com/x/y.git",
+      });
+      (deps.prStatusPoller.getStatus as ReturnType<typeof vi.fn>).mockReturnValue(tracked);
+
+      graduateSession(deps, { sessionId: "s1", userText: "x", agentId: "claude" });
+
+      await flush(() => state.branchRenamed === true);
+      return spies.emitMessage.mock.calls.map((c) => c[0] as WsServerMessage);
+    }
+
+    it("is emitted with the diff stats when no PR is tracked", async () => {
+      expect(await graduate()).toContainEqual(expect.objectContaining({
+        type: "pr_lifecycle_update", phase: "ready", totalInsertions: 3, totalDeletions: 1,
+      }));
     });
-    (deps.prStatusPoller.getStatus as ReturnType<typeof vi.fn>).mockReturnValue({ phase: "open" });
 
-    graduateSession(deps, { sessionId: "s1", userText: "x", agentId: "claude" });
-
-    await flush(() => state.branchRenamed === true);
-    const messageTypes = spies.emitMessage.mock.calls.map((c) => (c[0] as WsServerMessage).type);
-    expect(messageTypes).toContain("session_renamed");
-    expect(messageTypes).not.toContain("pr_lifecycle_update");
+    it("is skipped when a PR is already tracked", async () => {
+      const messageTypes = (await graduate({ prState: "open" })).map((m) => m.type);
+      expect(messageTypes).toContain("session_renamed");
+      expect(messageTypes).not.toContain("pr_lifecycle_update");
+    });
   });
 
   it("skips AI naming when the session has no workspace directory", async () => {

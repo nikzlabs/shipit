@@ -212,8 +212,9 @@ describe("installers describe their own questions (docs/276)", () => {
     expect(token?.secret).toBe(true);
     expect(token?.variable).toBe("SHIPIT_CF_API_TOKEN");
     const src = fs.readFileSync(CLOUDFLARE, "utf8");
-    const written = src.slice(src.indexOf('cat > "$CONFIG_FILE"'), src.indexOf("EOC\n", src.indexOf('cat > "$CONFIG_FILE"')));
-    expect(written).not.toContain("CF_API_TOKEN");
+    const writes = [...src.matchAll(/> *"\$CONFIG_FILE" <<EOC\n[\s\S]*?^EOC$/gm)].map(([block]) => block);
+    expect(writes).not.toEqual([]);
+    expect(writes.join("\n")).not.toContain("CF_API_TOKEN");
   });
 
   it("names every question's variable in the operator documentation", () => {

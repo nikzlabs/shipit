@@ -141,12 +141,9 @@ describe("applyTemplate (service) — ops session", () => {
 
     expect(state.kinds["new-sess"]).toBe("ops");
     expect(state.sessions["new-sess"].title).toBe("Ops — debug: Flaky checkout flow");
-    expect(result.seedPrompt).toBeDefined();
     expect(result.seedPrompt).toBe(
       'Investigate the session "Flaky checkout flow" (id `target-sess`, branch `fix/checkout`, https://github.com/owner/shop.git). This is a read-only investigation.\n\nContext: ',
     );
-    expect(result.seedPrompt).not.toContain("docker");
-    expect(result.seedPrompt).not.toContain("journalctl");
   });
 
   it("ignores an unknown targetSessionId and falls back to a generic ops session", async () => {

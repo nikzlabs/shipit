@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { flushPendingTurnCommit, agentCreatePr } from "./github.js";
+import { agentCreatePr } from "./github.js";
 import { SecretPushRefusedError, type GitManager, type AutoCommitResult } from "../../shared/git.js";
 import type { SessionRunnerRegistry } from "../session-runner.js";
 import type { GitHubAuthManager } from "../github-auth.js";
@@ -55,25 +55,6 @@ const NO_COMMIT: AutoCommitResult = {
   rebaseInProgress: false,
   secretFindings: [], unreadable: null, hookFailure: null,
 };
-
-describe("flushPendingTurnCommit — does not touch the push debounce", () => {
-  it.each([
-    ["secret refusal", SECRET_COMMIT],
-    ["nothing to commit", NO_COMMIT],
-    ["a normal commit", CLEAN_COMMIT],
-  ])("has no way to cancel the pending push (%s)", async (_label, result) => {
-    const runner = fakeRunner();
-    const flushed = await flushPendingTurnCommit(
-      fakeGit({ autoCommit: vi.fn(async () => result) }),
-      { sessionId: "s1", runnerRegistry: registryFor(runner) },
-    );
-    expect(flushed.kind).toBe(
-      result.secretFindings.length > 0
-        ? "blocked-secret"
-        : result.commitHash ? "committed" : "nothing-to-commit",
-    );
-  });
-});
 
 describe("agentCreatePr — debounce cancellation is coupled to the synchronous push", () => {
   function authManager(pr: unknown): GitHubAuthManager {

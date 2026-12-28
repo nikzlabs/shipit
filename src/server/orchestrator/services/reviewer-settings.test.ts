@@ -78,20 +78,27 @@ describe("buildReviewerSettings (req 8)", () => {
     for (const view of views) {
       expect(view.pin).toBeUndefined();
       expect(view.unavailableReason).toBeUndefined();
-      expect(view.resolved).toEqual(
-        expect.objectContaining({
-          serviceId: expect.any(String),
-          billingMode: expect.stringMatching(/^(sub|key)$/),
-          modelId: expect.any(String),
-          serviceName: expect.any(String),
-          label: expect.any(String),
-          harnessId: expect.any(String),
-          harnessName: expect.any(String),
-          reasoningEffort: expect.any(String),
-        }),
-      );
-      expect(view.resolved?.reasoningEffort).toBeTruthy();
     }
+    expect(views[0].resolved).toMatchObject({
+      serviceId: "openai",
+      serviceName: "OpenAI",
+      billingMode: "key",
+      modelId: "gpt-6.1-sol",
+      label: "GPT-6.1 Sol",
+      harnessId: "codex",
+      harnessName: "Codex",
+      reasoningEffort: "high",
+    });
+    expect(views[1].resolved).toMatchObject({
+      serviceId: "deepseek",
+      serviceName: "DeepSeek",
+      billingMode: "key",
+      modelId: "deepseek-flash",
+      label: "V4.1 Flash",
+      harnessId: "claude",
+      harnessName: "Claude Code",
+      reasoningEffort: "high",
+    });
   });
 
   it("re-derives when the install gains a service, still labelled auto", async () => {

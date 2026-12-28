@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { formatSecretScanNotice } from "./secret-scan-notice.js";
-import type { SecretFinding } from "../../shared/secret-scan.js";
+import { scanNewLinesForSecrets, type SecretFinding } from "../../shared/secret-scan.js";
 
 const finding = (over: Partial<SecretFinding> = {}): SecretFinding => ({
   rule: "github-pat",
@@ -21,9 +21,12 @@ describe("formatSecretScanNotice", () => {
     expect(msg).toContain("gitleaks:allow");
   });
 
-  it("never echoes a raw token body (only the redacted form is present)", () => {
-    const msg = formatSecretScanNotice([finding({ redacted: "ghp_…[redacted, 40 chars]" })]);
-    expect(msg).not.toMatch(/ghp_[A-Za-z0-9]{36}/);
+  it("never echoes the token of a finding that the scanner made", () => {
+    const token = "ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"; // gitleaks:allow
+    const findings = scanNewLinesForSecrets("src/config.ts", `const token = "${token}";`, []);
+    const msg = formatSecretScanNotice(findings);
+    expect(msg).toContain("ghp_…[redacted, 40 chars]");
+    expect(msg).not.toContain(token.slice(4));
   });
 
   it("pluralizes and counts multiple findings", () => {

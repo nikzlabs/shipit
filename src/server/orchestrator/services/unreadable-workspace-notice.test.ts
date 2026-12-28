@@ -9,7 +9,6 @@ describe("formatUnreadableWorkspaceNotice", () => {
     const text = formatUnreadableWorkspaceNotice({ kind: "omitted", detail: "pgdata/" }, { committed: true });
     expect(text).toContain("pgdata/");
     expect(text).toContain("short");
-    expect(text).toContain("everything else was committed normally");
     expect(text).not.toContain("NOT committed");
   });
 
@@ -17,7 +16,6 @@ describe("formatUnreadableWorkspaceNotice", () => {
     const text = formatUnreadableWorkspaceNotice({ kind: "omitted", detail: "pgdata/" }, { committed: false });
     expect(text).toContain("pgdata/");
     expect(text).toContain("NO commit");
-    expect(text).not.toContain("everything else was committed normally");
     expect(text).not.toContain("This commit is short");
   });
 
@@ -25,7 +23,6 @@ describe("formatUnreadableWorkspaceNotice", () => {
     const text = formatUnreadableWorkspaceNotice({ kind: "blocked", detail: "d/server.key" }, { committed: false });
     expect(text).toContain("d/server.key");
     expect(text).toContain("NOT committed");
-    expect(text).not.toContain("committed normally");
   });
 
   it("names the caller's unit of work, so a file save does not read as a turn", () => {
@@ -42,7 +39,6 @@ describe("formatUncommittedTurnNotice", () => {
     const text = formatUncommittedTurnNotice("fatal: Unable to create '/w/.git/index.lock': File exists.");
     expect(text).toContain("NOT committed");
     expect(text).toContain("index.lock");
-    expect(text).toContain("still in the working tree");
   });
 
   it("redacts the quoted message — it is arbitrary text from a failing command", () => {

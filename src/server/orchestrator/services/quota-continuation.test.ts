@@ -5,7 +5,10 @@ import type { CredentialRoute, SessionInfo, SessionQuotaResume } from "../../sha
 import type { ModelSelection } from "../../shared/catalogue/types.js";
 import { allServices, harnessCanCarry, modeCredentialFor } from "../../shared/catalogue/index.js";
 import { MAX_QUOTA_REFUSALS } from "../quota-wait.js";
+import { loadPrompt } from "../load-prompt.js";
 import { TURN_COMPLETED, turnQuotaRefused, turnRefused, type TurnOutcome } from "../turn-settlement.js";
+
+const prompt = (name: string): string => loadPrompt(import.meta.url, `../prompts/${name}.md`);
 
 /**
  * Any subscription the catalogue delivers to this harness as a string rather than an
@@ -201,7 +204,7 @@ describe("quota continuation", () => {
     const dispatched = h.dispatch.mock.calls[0]![0] as { text: string };
     // A turn of its own, never steered into another and never queued behind one.
     expect(h.dispatch.mock.calls[0]![1]).toEqual({ whenBusy: "refuse" });
-    expect(dispatched.text).toContain("A quota limit stopped your previous turn");
+    expect(dispatched.text).toContain(prompt("quota-continuation-wake"));
   });
 
   // docs/140-live-steering Phase 6.13 — the same wake, for a turn a renewed sign-in cut short.
@@ -377,7 +380,7 @@ describe("quota continuation", () => {
       await manager.sweep();
       await manager.sweep();
       expect(h.dispatch).toHaveBeenCalledTimes(1);
-      expect((h.dispatch.mock.calls[0]![0] as { text: string }).text).toContain("never reached you");
+      expect((h.dispatch.mock.calls[0]![0] as { text: string }).text).toContain(prompt("refused-wake-continuation"));
       expect(h.notices).toEqual([
         { text: expect.stringContaining("ShipIt will continue it at 2026-10-11 17:01 UTC") as unknown, level: "info" },
       ]);
@@ -694,7 +697,7 @@ describe("a temporary provider error (docs/342-transient-provider-retry)", () =>
     expect(h.dispatch).toHaveBeenCalledTimes(1);
     const wake = dispatched(h, 0);
     // A short ShipIt prompt, never the user's message again.
-    expect(wake.text).toMatch(/^\[ShipIt\] The last model call failed with a temporary provider error/);
+    expect(wake.text).toBe(prompt("transient-error-continuation-wake"));
     expect(wake.automatic).toBe(true);
     expect(transientRetryOf(wake.deliveryId)).toBe(1);
     expect(h.resumes.has("s1")).toBe(false);

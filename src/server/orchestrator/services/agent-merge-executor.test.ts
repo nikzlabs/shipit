@@ -1045,11 +1045,8 @@ describe("runOneRequest — a merge and a turn are mutually exclusive (req 6)", 
     expect(sessions.get(SESSION)).toMatchObject({ mergedHeadSha: HEAD });
     expect(sessions.get(SESSION)?.mergedAt).toBeTruthy();
     expect(sessions.get(SESSION)?.pendingAgentNotice).toBeUndefined();
-    expect(notices()).toContain(
-      `Merged pull request #7 at ${HEAD.slice(0, 8)}. The branch stays on the merged commit for now; `
-      + "the next turn moves it to the latest base when that is safe and the “start from the latest base” "
-      + "setting is on.",
-    );
+    expect(notices().find((text) => text.startsWith(`Merged pull request #7 at ${HEAD.slice(0, 8)}.`)))
+      .toContain("the next turn moves it");
     // The message that waited under the hold is released to the turn path, which runs the pre-turn reset.
     expect(runner.dispatched).toHaveLength(1);
   });

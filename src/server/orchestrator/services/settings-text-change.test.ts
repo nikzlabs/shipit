@@ -68,7 +68,7 @@ describe("buildTextChange", () => {
     expect(change.before).toEqual({ chars: 0, lines: 0 });
   });
 
-  it("still shows both versions whole when the change is too large to align", () => {
+  it("still shows both versions whole, unaligned, when the change is too large to align", () => {
     // Exceeds MAX_DIFF_CELLS. A proposal this large is refused by its line limit, but only
     // after the diff is built.
     const before = Array.from({ length: 1200 }, (_, i) => String(i % 7)).join("\n");
@@ -76,6 +76,8 @@ describe("buildTextChange", () => {
 
     const change = buildTextChange(before, after);
 
+    expect(change.removed).toBe(1200);
+    expect(change.lines.some((line) => line.kind === "context")).toBe(false);
     expect(reconstruct(change.lines, "before")).toBe(before);
     expect(reconstruct(change.lines, "after")).toBe(after);
   });

@@ -584,7 +584,7 @@ describe("formatSessionStatusContext (docs/303 req 35)", () => {
     expect(block).toContain("id: webhook — offered this turn, ALREADY SENT to you");
     expect(block).toContain("payload: Add the webhook route.");
     expect(block).toContain("id: readme");
-    expect(block).not.toContain("readme — ALREADY SENT");
+    expect(block).not.toContain("id: readme — offered this turn, ALREADY SENT");
     expect(block.endsWith("</session_status_card>")).toBe(true);
   });
 

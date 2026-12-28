@@ -1,8 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import Fastify from "fastify";
 import { DatabaseManager } from "../../shared/database.js";
+import type { ApiDeps } from "../api-routes.js";
+import { registerSessionReposRoutes } from "../api-routes-session-repos.js";
 import { RepoStore } from "../repo-store.js";
 import { REPO_COLOR_COUNT } from "../../shared/repo-colors.js";
-import { addRepo, cloneFailureReason, cloneRepo, ensureRepoReady, grantRepoTrust, setRepoColorIndex, assertValidRepoColorIndex, setRepoHidden } from "./repos.js";
+import { addRepo, cloneFailureReason, cloneRepo, ensureRepoReady, grantRepoTrust, setRepoColorIndex } from "./repos.js";
 import { ServiceError } from "./types.js";
 
 let dbManager: DatabaseManager;
@@ -82,12 +85,19 @@ describe("setRepoColorIndex", () => {
     expect(repoStore.get("https://github.com/owner/same.git")?.status).toBe("ready");
   });
 
-  it("leaves hidden untouched when a combined update is rejected up front", () => {
-    setRepoHidden(repoStore, url, false);
+  it("leaves hidden untouched when a combined update has a bad index", async () => {
     setRepoColorIndex(repoStore, url, 5);
-    expect(() => assertValidRepoColorIndex(99)).toThrow(ServiceError);
-    expect(repoStore.get(url)?.hidden).toBe(false);
-    expect(repoStore.get(url)?.colorIndex).toBe(5);
+    const app = Fastify();
+    await registerSessionReposRoutes(app, { repoStore } as unknown as ApiDeps);
+
+    const response = await app.inject({
+      method: "PATCH",
+      url: `/api/repos/${encodeURIComponent(url)}`,
+      payload: { hidden: true, colorIndex: 99 },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(repoStore.get(url)).toMatchObject({ hidden: false, colorIndex: 5 });
   });
 });
 

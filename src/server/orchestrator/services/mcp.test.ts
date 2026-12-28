@@ -37,18 +37,18 @@ describe("services/mcp (docs/088)", () => {
   describe("validateMcpServerConfig", () => {
     it("accepts a valid stdio config and defaults enabled", () => {
       const cfg = validateMcpServerConfig({ ...stdioConfig, enabled: undefined });
-      expect(cfg.type).toBe("stdio");
-      expect(cfg.enabled).toBe(true);
+      expect(cfg).toEqual({ ...stdioConfig, enabled: true });
     });
 
     it("accepts a valid http config", () => {
-      const cfg = validateMcpServerConfig({
+      const httpConfig = {
         name: "sentry",
         type: "http",
         url: "https://mcp.sentry.dev/mcp",
+        headers: { "X-Team": "acme" },
         enabled: true,
-      });
-      expect(cfg.type).toBe("http");
+      };
+      expect(validateMcpServerConfig(httpConfig)).toEqual(httpConfig);
     });
 
     it("rejects bad names and reserved names", () => {

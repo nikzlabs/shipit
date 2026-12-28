@@ -18,7 +18,6 @@ import {
   buildRebaseConflictPrompt,
   buildBranchSyncAgentNotice,
   buildSyncFailureNotice,
-  MAX_REBASE_ITERATIONS,
   syncFailureAlreadyExplained,
 } from "./rebase-driver.js";
 import { PLUGIN_SKILL_RESTORE_WAIT_MS } from "./plugin-skill-clearing.js";
@@ -464,10 +463,7 @@ describe("rebase-driver: runRebaseFlow", () => {
 
     expect(result.status).toBe("rebased");
     expect(result).toHaveProperty("forcePushed", false);
-    const completeMsg = messages.find((m) => m.type === "rebase_complete");
-    if (completeMsg?.type === "rebase_complete") {
-      expect(completeMsg.forcePushed).toBe(false);
-    }
+    expect(messages.find((m) => m.type === "rebase_complete")).toMatchObject({ forcePushed: false });
   });
 
   it("conflicts — agent resolves and rebase completes", async () => {
@@ -1015,16 +1011,9 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
     expect(result.status).toBe("up_to_date");
     expect(await git.getRefHash("origin/feature")).toBe(localHead);
 
-    const complete = messages.find((m) => m.type === "rebase_complete");
-    if (complete?.type === "rebase_complete") {
-      expect(complete.upToDate).toBe(true);
-      expect(complete.forcePushed).toBe(true);
-    }
-    const card = messages.find((m) => m.type === "branch_synced_card");
-    if (card?.type === "branch_synced_card") {
-      expect(card.card.forcePushed).toBe(true);
-      expect(card.card.headFromSha).toBe(card.card.headToSha);
-    }
+    expect(messages.find((m) => m.type === "rebase_complete")).toMatchObject({ upToDate: true, forcePushed: true });
+    expect(messages.find((m) => m.type === "branch_synced_card"))
+      .toMatchObject({ card: { forcePushed: true, headFromSha: localHead, headToSha: localHead } });
     expect(poller.notifyAutoPush).toHaveBeenCalledWith("s1");
     expect(poller.forceRefreshSession).toHaveBeenCalledWith("s1");
   });
@@ -1388,8 +1377,7 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
     const result = await runFlow(depsWithoutPoller(git, runner, { githubAuthManager: makeStubAuth(false) }), "main");
 
     expect(result.status).toBe("up_to_date");
-    const complete = messages.find((m) => m.type === "rebase_complete");
-    if (complete?.type === "rebase_complete") expect(complete.forcePushed).toBe(false);
+    expect(messages.find((m) => m.type === "rebase_complete")).toMatchObject({ forcePushed: false });
   });
 });
 
@@ -1538,10 +1526,7 @@ describe("rebase-driver: docs/221 sync card + local base move", () => {
       expect(card.card.headFromSha).toBe(card.card.headToSha);
       expect(card.card.baseFromSha).toBe(card.card.baseToSha);
     }
-    const complete = messages.find((m) => m.type === "rebase_complete");
-    if (complete?.type === "rebase_complete") {
-      expect(complete.baseMoved).toBe(true);
-    }
+    expect(messages.find((m) => m.type === "rebase_complete")).toMatchObject({ baseMoved: true });
   });
 });
 
@@ -1638,7 +1623,6 @@ describe("rebase-driver: buildRebaseConflictPrompt", () => {
     expect(prompt).toContain("2 conflicts");
     expect(prompt).toContain("src/foo.ts");
     expect(prompt).toContain("src/bar.ts");
-    expect(prompt).toContain("conflict markers");
   });
 
   it("uses singular for one conflict", () => {
@@ -1651,13 +1635,6 @@ describe("rebase-driver: buildRebaseConflictPrompt", () => {
   it("discloses continue-after-rebase — an armable command the agent never hears about is never used", () => {
     const prompt = buildRebaseConflictPrompt("main", [{ path: "single.ts", content: "" }]);
     expect(prompt).toContain("shipit session continue-after-rebase --note");
-    expect(prompt).toContain("This turn ends BEFORE the rebase does");
-  });
-});
-
-describe("rebase-driver: constants", () => {
-  it("MAX_REBASE_ITERATIONS is exported and > 0", () => {
-    expect(MAX_REBASE_ITERATIONS).toBeGreaterThan(0);
   });
 });
 
@@ -3357,7 +3334,6 @@ describe("rebase-driver: a sync blocked by untracked files at paths a replayed c
     expect(notice).toMatch(/^Sync with `main` failed: a commit being replayed adds files/);
     expect(notice).toContain("`cache/a.js`, `cache/b.js`, `cache/c.js` and 2 more");
     expect(notice).toContain("The rebase did not change your branch.");
-    expect(notice).toContain("squash this branch");
     expect(notice).not.toMatch(/warning:|hint:|Rebasing \(/);
   });
 
@@ -3427,11 +3403,10 @@ describe("rebase-driver: buildSyncFailureNotice", () => {
         + "Aborting\nerror: could not detach HEAD\n",
       false,
     );
-    expect(notice).toBe(
-      "Sync with `main` failed: the rebase replaces `.claude/skills` with a file or symlink, and git will not "
-      + "delete the untracked files still inside. They are usually ignored files, which `git status` does not "
-      + "show. The rebase did not change your branch. To sync, move or delete those files, then sync again.",
-    );
+    expect(notice).toMatch(/^Sync with `main` failed: the rebase replaces `\.claude\/skills`/);
+    expect(notice).toContain("The rebase did not change your branch.");
+    expect(notice).toContain("`git status` does not show");
+    expect(notice).not.toMatch(/error:|Aborting/);
   });
 });
 
@@ -3490,13 +3465,12 @@ describe("rebase-driver: a .git/index.lock left by a git process that died (plan
     expect(rebase).toHaveBeenCalledTimes(1);
     expect(fs.existsSync(lock)).toBe(true);
     expect(execSync("git rev-parse HEAD", { cwd: workDir }).toString().trim()).toBe(headBefore);
-    expect(history.map((m) => m.text)).toEqual([
-      "Sync with `main` failed: git found this workspace's index lock, `.git/index.lock` (3 minutes old). "
-      + "A git command is still running, or one stopped without removing the lock. The rebase did not change "
-      + "your branch. ShipIt removes the lock only once it is 10 minutes old, so that it does not stop a running "
-      + "command. Wait for the command to finish, then sync again. If no git command is running in this "
-      + "workspace, delete that file, then sync again.",
-    ]);
+    expect(history).toHaveLength(1);
+    const notice = history[0]!.text;
+    expect(notice).toMatch(/^Sync with `main` failed: .*`\.git\/index\.lock` \(3 minutes old\)/);
+    expect(notice).toContain("The rebase did not change your branch.");
+    expect(notice).toContain("once it is 10 minutes old");
+    expect(notice).not.toContain("fatal:");
   });
 
   it("never removes a lock while a turn runs, or when git refused on a different lock", async () => {

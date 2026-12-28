@@ -45,6 +45,7 @@ interface HarnessOptions {
   priorStatus?: PrStatusSummary;
   headSha?: string | null;
   fetchFails?: boolean;
+  fetchBranchFails?: boolean;
 }
 
 function baseHarness(
@@ -56,12 +57,15 @@ function baseHarness(
   const reArm = vi.fn();
   const sseBroadcast = vi.fn();
   const probe = vi.fn(async () => (typeof answer === "function" ? answer() : answer));
+  const fetchBranch = vi.fn(async () => {
+    if (opts.fetchFails || opts.fetchBranchFails) throw new Error("fetch failed");
+  });
   const fetch = vi.fn(async () => {
     if (opts.fetchFails) throw new Error("fetch failed");
   });
   const getHeadHash = vi.fn(async () => opts.headSha ?? "headsha");
   const createGitManager = vi.fn(
-    () => ({ [probeName]: probe, fetch, getHeadHash }) as unknown as GitManager,
+    () => ({ [probeName]: probe, fetchBranch, fetch, getHeadHash }) as unknown as GitManager,
   );
 
   const sessionManager = {
@@ -81,7 +85,7 @@ function baseHarness(
       sessionDir: "/ws/s1",
     },
     probe,
-    mocks: { clearMerged, reArm, sseBroadcast, createGitManager, fetch, getHeadHash },
+    mocks: { clearMerged, reArm, sseBroadcast, createGitManager, fetchBranch, fetch, getHeadHash },
   };
 }
 
@@ -127,7 +131,8 @@ describe("detectAndReArmMergedSession (docs/202)", () => {
       advanced: true,
     });
     expect(await h.run()).toBe(true);
-    expect(h.fetch).toHaveBeenCalledWith("origin");
+    expect(h.fetchBranch).toHaveBeenCalledWith("origin", "release/v2");
+    expect(h.fetch).not.toHaveBeenCalled();
     expect(h.advancedBeyondMergedBase).toHaveBeenCalledWith("release/v2");
     expect(h.clearMerged).toHaveBeenCalledWith("s1", {
       number: 42,
@@ -169,6 +174,19 @@ describe("detectAndReArmMergedSession (docs/202)", () => {
         advanced: true,
       });
       expect(await h.run()).toBe(true);
+      expect(h.fetchBranch).toHaveBeenCalledWith("origin", "main");
+      expect(h.fetchBranch.mock.invocationCallOrder[0])
+        .toBeLessThan(h.advancedBeyondMergedBase.mock.invocationCallOrder[0]);
+    });
+
+    it("falls back to a full fetch when the base branch cannot be fetched alone", async () => {
+      const h = harness({
+        session: makeSession({ mergedAt: "2026-02-01" }),
+        priorStatus: makePrStatus(),
+        advanced: true,
+        fetchBranchFails: true,
+      });
+      expect(await h.run()).toBe(true);
       expect(h.fetch).toHaveBeenCalledWith("origin");
       expect(h.fetch.mock.invocationCallOrder[0])
         .toBeLessThan(h.advancedBeyondMergedBase.mock.invocationCallOrder[0]);
@@ -196,6 +214,7 @@ describe("detectAndReArmMergedSession (docs/202)", () => {
         advanced: true,
       });
       expect(await h.run()).toBe(false);
+      expect(h.fetchBranch).not.toHaveBeenCalled();
       expect(h.fetch).not.toHaveBeenCalled();
       expect(h.advancedBeyondMergedBase).not.toHaveBeenCalled();
       expect(h.clearMerged).not.toHaveBeenCalled();
@@ -337,8 +356,8 @@ describe("detectAndReArmResetSession (docs/216)", () => {
         atBase: true,
       });
       expect(await h.run()).toBe(true);
-      expect(h.fetch).toHaveBeenCalledWith("origin");
-      expect(h.fetch.mock.invocationCallOrder[0])
+      expect(h.fetchBranch).toHaveBeenCalledWith("origin", "main");
+      expect(h.fetchBranch.mock.invocationCallOrder[0])
         .toBeLessThan(h.headIsAtBase.mock.invocationCallOrder[0]);
     });
 
@@ -364,6 +383,7 @@ describe("detectAndReArmResetSession (docs/216)", () => {
         skipFetch: true,
       });
       expect(await h.run()).toBe(true);
+      expect(h.fetchBranch).not.toHaveBeenCalled();
       expect(h.fetch).not.toHaveBeenCalled();
       expect(h.headIsAtBase).toHaveBeenCalledWith("main");
     });
@@ -376,6 +396,7 @@ describe("detectAndReArmResetSession (docs/216)", () => {
         atBase: true,
       });
       expect(await h.run()).toBe(false);
+      expect(h.fetchBranch).not.toHaveBeenCalled();
       expect(h.fetch).not.toHaveBeenCalled();
       expect(h.headIsAtBase).not.toHaveBeenCalled();
     });

@@ -294,6 +294,25 @@ describe("session-fork-merge: forkSession base-branch inheritance", () => {
     expect(await forkGit.getCurrentBranch()).toBe("shipit/forkslug");
   });
 
+  // The fork's tree is chowned whole, and a hardlinked object would take the parent's file with it.
+  it("shares no git object file with the parent, unlike a plain local clone", async () => {
+    const { bareDir, parentDir } = setupParentOnFeatureBranch("main");
+    const objectLinkCounts = (dir: string) => {
+      const objects = path.join(dir, ".git", "objects");
+      return fs.readdirSync(objects, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => fs.statSync(path.join(entry.parentPath, entry.name)).nlink);
+    };
+    const { session } = await runFork({ parentDir, remoteUrl: bareDir, cacheDir: bareDir });
+    const forked = objectLinkCounts(session.workspaceDir!);
+    expect(forked).not.toEqual([]);
+    expect(new Set(forked)).toEqual(new Set([1]));
+
+    const control = path.join(path.dirname(session.workspaceDir!), "control");
+    execSync(`git clone --local ${parentDir} ${control}`, { stdio: "pipe" });
+    expect(Math.max(...objectLinkCounts(control))).toBeGreaterThan(1);
+  });
+
   // docs/303 — the fork's starting point is the parent's card, and only the fork's own
   // next turn can confirm it.
   it("copies the parent's status card, marked stale", async () => {

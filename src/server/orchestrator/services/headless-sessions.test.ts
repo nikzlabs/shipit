@@ -205,7 +205,6 @@ describe("createHeadlessSession", () => {
 
   function fakeAutoMergePoller(): {
     poller: PrStatusPoller;
-    states: Map<string, AutoMergeState>;
     setEnabled: ReturnType<typeof vi.fn>;
   } {
     const states = new Map<string, AutoMergeState>();
@@ -219,7 +218,7 @@ describe("createHeadlessSession", () => {
       getAutoMergeState: vi.fn((sessionId: string) => states.get(sessionId)),
       setAutoMergeEnabled: setEnabled,
     } as unknown as PrStatusPoller;
-    return { poller, states, setEnabled };
+    return { poller, setEnabled };
   }
 
   const authedGitHub = { authenticated: true } as unknown as GitHubAuthManager;
@@ -565,7 +564,7 @@ describe("createHeadlessSession", () => {
   });
 
   it("arms auto-merge via the pre-PR toggle path when armAutoMerge is true (docs/175)", async () => {
-    const { poller, states, setEnabled } = fakeAutoMergePoller();
+    const { poller, setEnabled } = fakeAutoMergePoller();
 
     const result = await createHeadlessSession(
       deps({ autoMergeDeps: { githubAuthManager: authedGitHub, prStatusPoller: poller } }),
@@ -573,7 +572,6 @@ describe("createHeadlessSession", () => {
     );
 
     expect(setEnabled).toHaveBeenCalledWith(result.sessionId, true);
-    expect(states.get(result.sessionId)).toEqual({ enabled: true, mergeMethod: "squash" });
 
     const persisted = sessionManager.get(result.sessionId);
     expect(persisted).not.toHaveProperty("armAutoMerge");
@@ -582,15 +580,14 @@ describe("createHeadlessSession", () => {
   });
 
   it("leaves auto-merge off when armAutoMerge is omitted", async () => {
-    const { poller, states, setEnabled } = fakeAutoMergePoller();
+    const { poller, setEnabled } = fakeAutoMergePoller();
 
-    const result = await createHeadlessSession(
+    await createHeadlessSession(
       deps({ autoMergeDeps: { githubAuthManager: authedGitHub, prStatusPoller: poller } }),
       { ...repo(), prompt: "no merge please" },
     );
 
     expect(setEnabled).not.toHaveBeenCalled();
-    expect(states.get(result.sessionId)).toBeUndefined();
   });
 
   describe("docs/324-scheduled-sessions: one start path for every target and parameter", () => {

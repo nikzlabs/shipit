@@ -19,7 +19,7 @@ describe("signOutProvider", () => {
   let dbManager: DatabaseManager;
   let sessions: SessionManager;
   let runningSessionIds: Set<string>;
-  let residentAgents: Map<string, { killed: boolean; cleared: boolean }>;
+  let residentAgents: Map<string, { killed: boolean; cleared: boolean; hadTokenAtKill?: boolean }>;
   let signedOutProviders: string[];
 
   const registry = () => ({
@@ -32,7 +32,9 @@ describe("signOutProvider", () => {
         running: runningSessionIds.has(id),
         backgroundWorkDescriptions: [] as string[],
         residentRoute: undefined,
-        getAgent: () => (resident ? { kill: () => { resident.killed = true; } } : null),
+        getAgent: () => (resident
+          ? { kill: () => { resident.killed = true; resident.hadTokenAtKill = fs.existsSync(sessionTokenPath(id)); } }
+          : null),
         setAgent: (agent: unknown) => { if (resident && agent === null) resident.cleared = true; },
       };
     },
@@ -126,7 +128,7 @@ describe("signOutProvider", () => {
 
     signOutProvider(accounts, sessions, registry(), "claude", { credentialsDir: root });
 
-    expect(residentAgents.get("s1")).toEqual({ killed: true, cleared: true });
+    expect(residentAgents.get("s1")).toEqual({ killed: true, cleared: true, hadTokenAtKill: true });
     expect(fs.existsSync(sessionTokenPath("s1"))).toBe(false);
   });
 

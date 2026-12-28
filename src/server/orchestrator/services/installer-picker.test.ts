@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 
 // A real PTY exposes key-sequence, cursor, and echo failures that piped input cannot.
 const SETUP_SH = fileURLToPath(
@@ -291,21 +291,14 @@ describe("deployment/vps/setup.sh — checkbox prompt (docs/271)", () => {
   });
 
   describe("env pre-answer validation", () => {
-    function check(fn: string, value: string): boolean {
-      const setup = fs.readFileSync(SETUP_SH, "utf8");
-      const body = new RegExp(`^${fn}\\(\\) \\{[\\s\\S]*?^\\}`, "m").exec(setup);
-      expect(body, `${fn}() not found in setup.sh`).not.toBeNull();
-      const script = [
-        'SUPPORTED_HARNESSES="claude codex opencode"',
-        body![0],
-        `v="$(printf '%s' "$1" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"`,
-        `if ${fn} "$v"; then echo VALID; else echo INVALID; fi`,
-      ].join("\n");
-      const out = execFileSync("bash", ["-s", value], {
-        input: script,
+    function accepts(variable: string, value: string): boolean {
+      const run = spawnSync("bash", [SETUP_SH, "--dry-run"], {
+        input: "",
         encoding: "utf8",
+        env: { PATH: process.env.PATH, HOME: root, [variable]: value },
       });
-      return out.includes("VALID") && !out.includes("INVALID");
+      if (run.status !== 0) expect(run.stderr).toContain(`Error: ${variable} must be`);
+      return run.status === 0;
     }
 
     it.each([
@@ -319,7 +312,7 @@ describe("deployment/vps/setup.sh — checkbox prompt (docs/271)", () => {
       ["bogus", false],
       ["claude,bogus", false],
     ])("SHIPIT_HARNESSES=%j -> %s", (value, expected) => {
-      expect(check("harnesses_valid", value)).toBe(expected);
+      expect(accepts("SHIPIT_HARNESSES", value)).toBe(expected);
     });
 
     it.each([
@@ -329,7 +322,7 @@ describe("deployment/vps/setup.sh — checkbox prompt (docs/271)", () => {
       [",", false],
       ["bogus", false],
     ])("SHIPIT_ACCESS=%j -> %s", (value, expected) => {
-      expect(check("access_valid", value)).toBe(expected);
+      expect(accepts("SHIPIT_ACCESS", value)).toBe(expected);
     });
   });
 });

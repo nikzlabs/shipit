@@ -3,6 +3,7 @@ import { DatabaseManager } from "../../shared/database.js";
 import { SessionManager } from "../sessions.js";
 import { SettingsProposalStore } from "../settings-proposal-store.js";
 import type { SettingsProposalCard, SettingsProposalPhase } from "../../shared/types.js";
+import { findSetting } from "../../shared/settings-catalogue/index.js";
 import { PROPOSAL_PHASE_GUIDANCE } from "../../shared/settings-proposal-guidance.js";
 import {
   pendingSettingsOutcomes,
@@ -102,15 +103,13 @@ describe("the settings outcome notice (docs/299-agent-settings-access req 8)", (
 
     const lines = notice.split("\n").filter((line) => line.startsWith("- "));
     expect(lines).toHaveLength(phases.length);
-    // A phase with no headline of its own would fall through to its raw name,
-    // which says "PARTIAL" where the truth is "PARTIALLY applied".
-    expect(notice).not.toMatch(/— (PARTIAL|UNCERTAIN|STALE|REFUSED|UNKNOWN|DISMISSED)\b\.?:/);
-    // The phases that change what to do next each say so.
-    expect(notice).toContain("Do not propose that value again unless they ask.");
-    expect(notice).toContain("ShipIt verified that nothing changed");
+    phases.forEach((phase, i) => {
+      const { headline, guidance } = PROPOSAL_PHASE_GUIDANCE[phase];
+      expect(lines[i]).toContain(`— ${headline}.`);
+      expect(lines[i]).toContain(guidance);
+      expect(guidance === "", phase).toBe(phase === "applied");
+    });
     expect(notice).toContain("never claim it worked");
-    expect(notice).toContain("propose again from the current value");
-    expect(notice).toContain("ShipIt restarted mid-apply");
   });
 
   it("carries no text the agent or the user supplied, whatever the card holds", () => {
@@ -184,7 +183,7 @@ describe("the settings outcome notice (docs/299-agent-settings-access req 8)", (
     const notice = prepareSettingsOutcomeNotice(deps(), SESSION)!.notice;
     // The declaration's own label, not the fixture's and not a bare key: the
     // setting survives its card.
-    expect(notice).toContain("Allow spawning another agent for a sub-task");
+    expect(notice).toContain(findSetting("advanced.enableSubAgents")!.label);
     expect(notice).toContain("advanced.enableSubAgents");
     expect(notice).toContain("APPLIED");
   });

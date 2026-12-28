@@ -801,13 +801,8 @@ describe("req 2 — nothing of a secret-bearing value reaches the agent", () => 
     return url.toString();
   }
 
-  it("covers every configured_only and withheld declaration the catalogue has", () => {
-    // A count, so a new secret-bearing declaration cannot arrive uncovered.
-    expect(withEmits("configured_only").length).toBeGreaterThan(0);
-    expect(withEmits("withheld").length).toBeGreaterThan(0);
-  });
-
   it("a configured_only setting says only whether it is configured", () => {
+    expect(withEmits("configured_only")).not.toEqual([]);
     for (const declaration of withEmits("configured_only")) {
       for (const raw of POISON) {
         for (const detail of [false, true]) {
@@ -821,6 +816,7 @@ describe("req 2 — nothing of a secret-bearing value reaches the agent", () => 
   });
 
   it("a withheld setting emits nothing of the value at all", () => {
+    expect(withEmits("withheld")).not.toEqual([]);
     for (const declaration of withEmits("withheld")) {
       for (const raw of POISON) {
         const projected = projectSettingValue(declaration, raw, true);
@@ -845,11 +841,16 @@ describe("req 2 — nothing of a secret-bearing value reaches the agent", () => 
   it("user_text is the ONE declared exception, and it is a short, named list", () => {
     // Named rather than blanket-excluded: these emit the user's own prose
     // because it is theirs, and review reads the declaration's reason.
-    const keys = withEmits("user_text").map((d) => d.key).sort();
-    expect(keys.length).toBeGreaterThan(0);
-    for (const declaration of withEmits("user_text")) {
-      expect(declaration.emits, declaration.key).toHaveProperty("reason");
-    }
+    expect(withEmits("user_text").map((d) => d.key).sort()).toEqual([
+      "git.identity",
+      "instructions.opsInstructions",
+      "instructions.userInstructions",
+      "integrations.agentCommentPrefix",
+      "roles[].description",
+      "roles[].prompt",
+      "services.credentials[].label",
+      "services.providerAccounts[].label",
+    ]);
   });
 
   it("emits nothing of a stored MCP entry through any of this read's own paths", async () => {

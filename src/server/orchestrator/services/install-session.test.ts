@@ -9,7 +9,6 @@ import { RepoStore } from "../repo-store.js";
 import { GitManager } from "../../shared/git.js";
 import { AgentRegistry } from "../../shared/agent-registry.js";
 import { MarketplaceStore } from "../marketplace-store.js";
-import { ServiceError } from "./types.js";
 import type { ClaimSessionService } from "./claim-session.js";
 import type { SessionRunnerRegistry } from "../session-runner.js";
 import type { PrStatusPoller } from "../pr-status-poller.js";
@@ -206,7 +205,7 @@ describe("installPluginAsSession (docs/149 v1c)", () => {
     const d = deps({ authenticated: false });
     await expect(
       installPluginAsSession(d, { repoUrl, marketplaceId: "test-catalog", pluginName: PLUGIN_NAME }),
-    ).rejects.toThrow(ServiceError);
+    ).rejects.toMatchObject({ name: "ServiceError", statusCode: 401 });
     expect(d.claimService.claim).not.toHaveBeenCalled();
     expect(agentCreatePrMock).not.toHaveBeenCalled();
   });

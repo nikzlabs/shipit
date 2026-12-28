@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
+import crypto from "node:crypto";
 import {
   _resetSshRateLimits,
   _resetSshScanState,
@@ -8,7 +9,8 @@ import {
   type SshSignRequest,
 } from "./ssh.js";
 import { ServiceError } from "./types.js";
-import { generateSshHostKey, fingerprintOf } from "../ssh-hosts.js";
+import { generateSshHostKey, fingerprintOf, sshPublicKeyToKeyObject } from "../ssh-hosts.js";
+import { SshReader } from "../../shared/ssh-wire.js";
 import type { SshHostKeyScanResult, SshHostKeyScanTarget } from "../ssh-keyscan.js";
 import {
   buildSessionBind,
@@ -192,8 +194,12 @@ describe("listSshIdentities", () => {
 describe("the signer contract", () => {
   it("signs a complete, bound, correctly-shaped request", async () => {
     const h = harness();
-    const { signature } = await signSshRequest(h.deps, SESSION, validRequest(h));
-    expect(Buffer.from(signature, "base64").length).toBeGreaterThan(0);
+    const request = validRequest(h);
+    const { signature } = await signSshRequest(h.deps, SESSION, request);
+    const reader = new SshReader(Buffer.from(signature, "base64"));
+    expect(reader.readText()).toBe("ssh-ed25519");
+    const publicKey = sshPublicKeyToKeyObject(Buffer.from(h.host.publicKeyBlob, "base64"));
+    expect(crypto.verify(null, Buffer.from(request.data, "base64"), publicKey, reader.readString())).toBe(true);
   });
 
   // Rule 1 — the grant gate.
@@ -687,7 +693,7 @@ describe("the first-use scan (req 13)", () => {
       release();
 
       await refusalOf(pending);
-      await refusalOf(second).catch(() => undefined);
+      await expect(second).resolves.toBeDefined();
       expect(h.scans.map((s) => s.address)).toEqual(["prod.example.com", "moved.example.com"]);
     });
 

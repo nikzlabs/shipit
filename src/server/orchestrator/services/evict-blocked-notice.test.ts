@@ -69,7 +69,6 @@ describe("formatEvictBlockedNotice", () => {
   it("still produces a message for an unattributed refusal", () => {
     const text = formatEvictBlockedNotice({ kind: "unknown" });
     expect(text).toContain("Disk cleanup paused");
-    expect(text.length).toBeGreaterThan(0);
   });
 
   it("always states that the work was preserved — the point of the notice", () => {

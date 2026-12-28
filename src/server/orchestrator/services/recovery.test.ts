@@ -173,15 +173,12 @@ describe("restartContainer (docs/124 §3.1, §3.2)", () => {
     const phases = oldRunner.emitted
       .filter((m): m is WsContainerRestarting => m.type === "container_restarting")
       .map((m) => m.phase);
-    expect(phases).toContain("stopping_stack");
-    expect(phases).toContain("destroying_container");
-    expect(phases).toContain("creating_container");
+    expect(phases).toEqual(["stopping_stack", "destroying_container", "creating_container"]);
 
     const freshPhases = freshRunner.emitted
       .filter((m): m is WsContainerRestarting => m.type === "container_restarting")
       .map((m) => m.phase);
-    expect(freshPhases).toContain("starting_stack");
-    expect(freshPhases).toContain("ready");
+    expect(freshPhases).toEqual(["starting_stack", "ready"]);
   });
 
   it("emits phase=failed with reason=create_failed when creation errors", async () => {

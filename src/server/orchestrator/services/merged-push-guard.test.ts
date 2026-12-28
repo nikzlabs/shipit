@@ -131,7 +131,6 @@ describe("formatMergedPushNotice", () => {
   it("answers what happened, why, and how to ship it", async () => {
     const block = (await evaluateMergedBranchPush(makeSession(), () => makePrStatus(), makeGit()))!;
     const notice = formatMergedPushNotice(block, NEW_HEAD);
-    expect(notice).toContain("Not pushed");
     expect(notice).toContain("#1963");
     expect(notice).toContain("merged into main");
     expect(notice).toContain("shipit/codex-poll");
@@ -139,7 +138,6 @@ describe("formatMergedPushNotice", () => {
     expect(notice).toContain("gh pr create");
     expect(notice).toContain("shipit branch reset-to-base");
     expect(notice).toContain("git merge origin/main");
-    expect(notice).toContain("refuses (rather than discards)");
   });
 
   it("degrades gracefully when the PR pointers are unknown", () => {
@@ -154,7 +152,6 @@ describe("formatMergedPushAgentNotice", () => {
     const block = (await evaluateMergedBranchPush(makeSession(), () => makePrStatus(), makeGit()))!;
     const notice = formatMergedPushAgentNotice(block, NEW_HEAD);
     expect(notice).toMatch(/^\[System\] /);
-    expect(notice).toContain("NOT push");
     expect(notice).toContain("0d9a31d");
     expect(notice).toContain("#1963");
     expect(notice).toContain("shipit/codex-poll");

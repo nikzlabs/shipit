@@ -67,14 +67,17 @@ describe("buildSessionMessageOutcomeNotice", () => {
     const text = notice();
 
     expect(text).toMatch(/^\[ShipIt] Since your last turn, the user acted on cards you posted/);
-    expect(text).toContain('session ses_root "Orchestrator" — DELIVERED by the user; it is in that session\'s inbox, and its agent was told.');
-    expect(text).toContain('session ses_sibling "Parser slice" — DECLINED by the user. Nothing was sent');
+    expect(text).toMatch(/^- session ses_root "Orchestrator" — DELIVERED/m);
+    expect(text).toMatch(/^- session ses_sibling "Parser slice" — DECLINED/m);
     expect(text).toContain("not part of the user's message");
   });
 
-  it("says a delivery was queued, without guessing why", () => {
-    post("smp-a", { state: "delivered", queued: true });
-    expect(notice()).toContain("DELIVERED by the user; it is in that session's inbox, and its agent is told when the session is free.");
+  it("does not say the agent of a queued delivery was told", () => {
+    post("smp-a", { state: "delivered", queued: false });
+    expect(notice()).toContain("its agent was told");
+    chatHistoryManager.updateSessionMessageProposalCard(SESSION, "smp-a", { queued: true });
+    expect(notice()).toMatch(/DELIVERED.*when the session is free/);
+    expect(notice()).not.toContain("its agent was told");
   });
 
   it("carries a failed delivery's reason as quoted data", () => {

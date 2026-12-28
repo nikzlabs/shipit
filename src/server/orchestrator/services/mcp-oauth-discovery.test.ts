@@ -6,7 +6,6 @@ import {
   _clearDiscoveryCache,
 } from "./mcp-oauth-discovery.js";
 import { NOTION_MCP, fakeNotionDiscovery } from "./mcp-oauth-test-helpers.js";
-import { ServiceError } from "./types.js";
 
 describe("services/mcp-oauth-discovery (docs/139)", () => {
   beforeEach(() => _clearDiscoveryCache());
@@ -98,7 +97,7 @@ describe("services/mcp-oauth-discovery (docs/139)", () => {
       const fetchImpl: typeof fetch = async () => new Response("nope", { status: 404 });
       await expect(
         discoverOAuthMetadata({ mcpUrl: NOTION_MCP, fetchImpl }),
-      ).rejects.toBeInstanceOf(ServiceError);
+      ).rejects.toMatchObject({ name: "ServiceError", statusCode: 502 });
     });
   });
 

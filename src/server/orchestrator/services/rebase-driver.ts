@@ -55,7 +55,7 @@ import {
   type RebaseFollowup,
 } from "./rebase-followup.js";
 
-export const MAX_REBASE_ITERATIONS = 10;
+const MAX_REBASE_ITERATIONS = 10;
 
 export interface RebaseDriverDeps {
   git: GitManager;

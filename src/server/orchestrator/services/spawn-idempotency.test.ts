@@ -36,7 +36,7 @@ describe("SpawnClaims", () => {
     expect(spawns).toBe(1);
     expect(a.result).toBe("session-1");
     expect(b.result).toBe("session-1");
-    expect([a.deduplicated, b.deduplicated]).toContain(true);
+    expect([a.deduplicated, b.deduplicated]).toEqual([false, true]);
   });
 
   it("does not replay a failure: the next attempt under that key really spawns", async () => {

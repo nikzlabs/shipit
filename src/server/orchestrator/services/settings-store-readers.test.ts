@@ -965,9 +965,12 @@ describe("the index", () => {
     hosts = Array.from({ length: 12 }, (_, i) => `h${i}.example.com`);
     const { settings } = await listSettingsForAgent(deps(), SESSION);
     const entry = settings.find((s) => s.key === "network.egress.hosts[].host");
-    expect(entry?.display).toContain("more)");
-    const all = await detail("network.egress.hosts[].host");
-    expect(all.items?.length).toBeGreaterThanOrEqual(12);
+    const total = (await detail("network.egress.hosts[].host")).items!.length;
+    expect(total).toBeGreaterThanOrEqual(hosts.length);
+    const [, shownTotal, named, left] = /^(\d+) items: (.*), … \(\+(\d+) more\)$/.exec(entry!.display)!;
+    expect(Number(shownTotal)).toBe(total);
+    expect(named!.split(", ")).toHaveLength(8);
+    expect(Number(left)).toBe(total - 8);
   });
 
   it("declares a reader for every bespoke setting, and finds one for each", async () => {

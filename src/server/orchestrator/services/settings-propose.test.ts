@@ -709,8 +709,8 @@ describe("a card shows every field its one operation writes", () => {
     expect(card.alsoChanges?.[0]).toMatchObject({
       label: findSetting("reviewers[].reasoningEffort")!.label,
       from: '"max"',
+      to: '"high"',
     });
-    expect(card.alsoChanges?.[0]?.to).not.toBe("max");
   });
 });
 
