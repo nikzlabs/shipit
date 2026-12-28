@@ -209,25 +209,16 @@ describe("Integration: AskUserQuestion / answer_question flow", () => {
     const firstClaude = lastClaude;
     firstClaude.finish(sessionId);
 
+    // While the first turn's commit is open, the answer is queued and starts as a dispatched turn.
+    const runner = app.runnerRegistry.get(sessionId)!;
+    await waitFor(() => !runner.running && !runner.turnCommitPending, "the first turn ended");
     // Discard status messages from the first turn.
     await client.drain({ quietMs: 200 });
 
     client.send({ type: "answer_question", toolUseId: "tool-2", answers: { "0": "PostgreSQL" } });
 
-    let sawRunning = false;
-    const deadline = Date.now() + 2000;
-    while (!sawRunning && Date.now() < deadline) {
-      let msg;
-      try {
-        msg = await client.receive(500);
-      } catch {
-        break;
-      }
-      if (msg.type === "session_status" && msg.running && msg.sessionId === sessionId) {
-        sawRunning = true;
-      }
-    }
-    expect(sawRunning).toBe(true);
+    await client.receiveUntil((msg) =>
+      msg.type === "session_status" && msg.running && msg.sessionId === sessionId);
 
     await waitForClaude(() => lastClaude, firstClaude);
 
