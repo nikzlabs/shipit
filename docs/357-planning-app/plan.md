@@ -118,8 +118,8 @@ writes a daily copy that can be read without the app. Where that copy is kept is
 
 ## 4. The planning data, and how agents reach it
 
-Decisions and issues are kinds of the same record: a title, a text, a state, links to other records, a history, and the
-sessions that work on it. Another kind, such as a requirement, can be added without a new store.
+Decisions, issues and requirements are kinds of the same record: a title, a text, a state, links to other records, a history, and the
+sessions that work on it. Another kind can be added without a new store.
 
 The data is in the app's own database, on the user's private network (req 4). Agents must read and write it too, and **a
 session cannot reach private networks or the tailnet** (`docker/egress-sidecar/init-firewall.sh`). So ShipIt has to
@@ -164,9 +164,11 @@ only. The app takes over what matters:
   of the pull requests it waits for when it starts.
 - When the user comments on a record, it sends the comment to the session that works on it.
 
-Whether requirements are in the app from the start is an open question. Proposed: yes. The first project is new, so there are
-no files to move, and the user named rebuilding "requirements management" for each repository as one of the two problems.
-The first version would hold their text, the user's approval and the work that serves them, not yet the evidence of how far each is met.
+### Requirements
+
+Requirements are records in the app from the first version (req 15). A requirement holds its text, the user's approval and links
+to the work that serves it. Only the user's page can approve one, and a change of the text needs a new approval. The
+evidence of how far each is met comes later.
 
 ## 5. Previews
 
@@ -195,23 +197,35 @@ Not tested, and the first thing to try:
 
 ## 6. First version
 
-Chats, decisions, previews and issues. Sessions appear under the coordinator that started them, which ShipIt already
+Chats, decisions, previews, issues and requirements. Sessions appear under the coordinator that started them, which ShipIt already
 records.
 
 | Step | Needs from ShipIt |
 |---|---|
 | 1. One page that embeds one preview, for the untested points in §5 | Nothing new |
 | 2. One chat, read and write | Nothing new |
-| 3. Decisions and issues: agents add them, the user answers and edits | The relay (§4), for every repository except the app's own |
+| 3. Decisions, issues and requirements: agents add them, the user answers and edits | The relay (§4), for every repository except the app's own |
 | 4. The project at a glance: what waits for the user, what is being built and by which session, what comes after what, what is done | Nothing new |
 
 The relay is needed for step 3, so it is built beside steps 1 and 2. The first real use is one new project. Existing issues in
 GitHub and Linear stay where they are.
 
-**When agents may build** is an open question, because the reference apps differ. In the older one, a new item is built only
-after the user switches on "Build it" or asks for that change in a message; fixes and follow-ups start by themselves. In the newer one, what the user asked for
-is agreed work; an agent's own proposals and choices that are hard to undo need a yes. Proposed: the rule of the older one, because it is the
-user's latest word on it (2026-12-27). It costs time when the user is away and nothing is marked.
+**When agents may build (req 16)** is a setting of each coordinator, and it holds for the sessions under it:
+
+| Setting | An agent may take an item |
+|---|---|
+| **After "Build it"** (proposed as the default) | When the user has switched on "Build it" for it |
+| **At once** | When the user asked for it. An agent's own proposal needs a yes first |
+
+Each item belongs to one coordinator. Only sessions under it can take the item, and its setting applies. The app checks this
+when a session takes an item, so it does not depend on an agent remembering the rule. Only the user can change the setting or
+move an item to another coordinator. A change holds for items that nobody has taken yet.
+
+Proposed, taken from the older reference app and not confirmed for this one: under both settings, fixes and follow-ups of an
+item that was allowed start by themselves, and what the user tells a session to do in its chat needs no item and no switch.
+
+**Limit:** whether an item is the user's request, an agent's proposal, a fix or a follow-up is what the agent says. The app shows it
+beside the item, and the user can correct it. This guards against mistakes, not against an agent that states it wrongly.
 
 **Passing on what the user said (reqs 12, 13)** uses what sessions have today, driven by their instructions: a separate
 chat reports to its coordinator what reaches beyond its own work (`shipit session report`), and the coordinator messages

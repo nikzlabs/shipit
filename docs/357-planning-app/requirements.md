@@ -23,11 +23,12 @@ which puts coordinators inside ShipIt. The user keeps both on purpose; neither r
 12. What the user says in one chat is taken into account by the other agents it applies to, also those under another coordinator, without the user repeating it. Whether to pass it on, to whom and how is the coordinator's judgment.
 13. Coordination takes none of the user's attention while there is no problem: no receipts and no similar boilerplate.
 14. A decision that waits for the user is tracked apart from the chats. The user picks an option or types, and presses send; that goes to the chat it came from, where further discussion happens. Only decisions from coordinators and the sessions under them are tracked.
+15. Requirements are in the app from the first version.
+16. When agents may start to build is a setting of each coordinator: only after the user marks an item "Build it", or at once for what the user asked for.
 
 ## Open questions
 
-- Are requirements part of the first version, or do they stay as files in the repository at first?
-- When may agents start to build: only after the user marks an item "Build it", or at once for what the user asked for? The user's two earlier planning apps have different rules.
+None.
 
 ## Resolved questions
 
@@ -44,3 +45,5 @@ which puts coordinators inside ShipIt. The user keeps both on purpose; neither r
 - 2026-12-28 — **Do coordinators behave as described for the other design?** "Yes, the same", with the part that spans repositories after the first version. Reqs 10–14 repeat `docs/280-fleet-coordination reqs 9, 39–42` for this app.
 - 2026-12-28 — **What happens to the issues that are in GitHub and Linear today?** Not decided, and not needed for the first version, which is used in a new project: "well I'll probably first try the new system in a new project".
 - 2026-12-28 — **What should the app be modelled on?** The user named two planning apps that they made for earlier projects as the reference, an older and a newer one. What they have in common is in [plan.md](./plan.md) §3.
+- 2026-12-28 — **Are requirements part of the first version?** "Yes", as recommended: their text, the user's approval and the linked work, not yet the evidence of how far each is met. (req 15)
+- 2026-12-28 — **When may agents start to build?** Neither rule for everything: "configurable in the coordinator settings". (req 16)
