@@ -93,7 +93,7 @@ export function UpdatePanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the channel is the change this watches; `updateStatus` is read, not watched
   }, [channel]);
 
-  /** Overflow-only escape hatch — the inline changelog is the primary affordance (CLAUDE.md §2). */
+  /** An escape hatch: the inline changelog comes first (CLAUDE.md §2). */
   const releaseLink = (margin: string) => updateStatus?.releaseUrl && (
     <a
       href={updateStatus.releaseUrl}

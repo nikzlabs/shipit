@@ -62,7 +62,7 @@ and, crucially, "what's different" (the divergence the API must absorb).
 
 ### 2. `src/client/components/SessionDiagnosticsPanel.tsx` (~117–146)
 
-- **Poll body** (`poll`, `119-128`): `api.get<DiagnosticsPayload>(…/diagnostics)`,
+- **Poll body** (`poll`, `119-128`): `api.get<SessionDiagnostics>(…/diagnostics)`,
   `setData`, `setError(null)`. Uses `useApi` + `ApiError`.
 - **State shape** (`116-117`): `data`, `error` — **no `loading`** (a static
   "Loading…" placeholder renders while `!data && !error`).
@@ -247,11 +247,11 @@ the refresh button. The separate `refreshSource` one-shot stays untouched.
 ### SessionDiagnosticsPanel → migrate
 
 ```ts
-const { data, error } = usePolling<DiagnosticsPayload>({
+const { data, error } = usePolling<SessionDiagnostics>({
   enabled: open && !!sessionId,
   intervalMs: POLL_INTERVAL_MS,
   resetOnDisable: true,
-  poll: () => api.get<DiagnosticsPayload>(`/api/sessions/${sessionId}/diagnostics`),
+  poll: () => api.get<SessionDiagnostics>(`/api/sessions/${sessionId}/diagnostics`),
 });
 ```
 

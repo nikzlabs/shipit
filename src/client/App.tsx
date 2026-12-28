@@ -585,12 +585,12 @@ export default function App() {
 
   /** One message per press: `inFlight` holds each button until its dispatch ends. */
   const dispatchFromButton = useCallback(
-    (inFlight: RefObject<boolean>, text: string, activity: string, openChat: () => void) => {
+    (inFlight: RefObject<boolean>, text: string, activity: string, prepareView: (sessionId: string) => void) => {
       if (inFlight.current) return;
       const sessionId = useSessionStore.getState().sessionId;
       if (!sessionId) return;
       requestPermission();
-      openChat();
+      prepareView(sessionId);
       inFlight.current = true;
       // userInitiated: a ShipIt button the user pressed carries their post-merge ticks.
       void dispatchAgentMessage({ sessionId, text, activity, userInitiated: true, apiPost })
@@ -604,9 +604,9 @@ export default function App() {
     [requestPermission, apiPost],
   );
 
-  const showSessionChat = useCallback(() => {
+  const showSessionChat = useCallback((sessionId: string) => {
     if (isNewSessionRoute) {
-      void navigate(`/session/${useSessionStore.getState().sessionId}`, { replace: true });
+      void navigate(`/session/${sessionId}`, { replace: true });
     }
     useUiStore.getState().setMobilePanel("chat");
   }, [isNewSessionRoute, navigate]);
