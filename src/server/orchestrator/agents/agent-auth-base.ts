@@ -27,7 +27,7 @@ export function probeNestedString(
   return null;
 }
 
-/** The claims, unverified. Null for anything that is not a JWT with an object payload. */
+/** Unverified: reads the second segment only. Null when it does not decode to an object. */
 export function decodeJwtPayload(jwt: unknown): Record<string, unknown> | null {
   if (typeof jwt !== "string") return null;
   const parts = jwt.split(".");

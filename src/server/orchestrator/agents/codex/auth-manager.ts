@@ -84,7 +84,7 @@ function extractCodexExpiresAt(obj: Record<string, unknown>): number | null {
 
 const OPENAI_AUTH_CLAIM = "https://api.openai.com/auth";
 
-/** Reads the id token before the access token; the first value found wins. */
+/** The first value found wins, in the order of the token keys below. */
 function firstClaim(
   obj: Record<string, unknown>,
   pick: (payload: Record<string, unknown>) => unknown,
