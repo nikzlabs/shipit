@@ -38,6 +38,7 @@ import type { SessionManager } from "../sessions.js";
 import type { SessionRunnerInterface, SessionRunnerRegistry } from "../session-runner.js";
 import { readSessionAccountMarker } from "../session-credentials.js";
 import { removeSubAgentSpawnHomesOf, revokeSessionProviderCredentials } from "../session-agent-credentials.js";
+import { abortStagedSpawnHomes } from "../spawn-home-staging.js";
 
 export function computeCanRunTurns(agentRegistry: AgentRegistry): boolean {
   return agentRegistry.list().some((a) => a.installed && a.hasRunnableModels);
@@ -740,6 +741,8 @@ function revokeRecordedAccountCopies(
     console.warn(`[provider-accounts] no credentialsDir: sessions keep their copies of ${context}`);
     return;
   }
+  // Before the sessions, because background work copies an account for a run that has no session row.
+  abortStagedSpawnHomes(provider, { accountIds });
   if (provider === "codex") {
     for (const id of accountIds) revokeOpenCodeSource(path.join(credentialsDir, "provider-accounts", "codex", id));
   }

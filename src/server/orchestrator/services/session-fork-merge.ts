@@ -183,7 +183,7 @@ export async function forkSession(
   if (bareCacheDir) {
     ensureSharedTreeOwnedByShipIt(bareCacheDir, "fork LFS seed from bare cache");
     linkLfsObjectsIntoClone(bareCacheDir, newWorkspaceDir);
-    chownWorkspaceGitToSessionWorker(newWorkspaceDir);
+    await chownWorkspaceGitToSessionWorker(newWorkspaceDir);
   }
 
   const newGit = safeSimpleGit(newWorkspaceDir);
@@ -371,7 +371,7 @@ export async function mergeSession(
     await restoreLfsAfterTreeRewrite(activeSessionDir, "Merge", (message) =>
       console.warn(`[fork-merge] ${message}`),
     );
-    handWorkspaceBackToWorker(activeSessionDir);
+    await handWorkspaceBackToWorker(activeSessionDir);
   }
 
   if (result.success) {

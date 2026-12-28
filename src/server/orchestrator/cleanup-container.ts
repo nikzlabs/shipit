@@ -66,7 +66,7 @@ export class CleanupContainerManager implements BackgroundHarnessRunner {
    * this process created on its first failed run.
    */
   private adoptedUnverifiedId: string | null = null;
-  /** Spawns awaiting the worker right now; a replacement waits for zero. */
+  /** Runs that prepare their credentials or await the worker right now; a replacement waits for zero. */
   private inFlightSpawns = 0;
   private stopped = false;
   private readonly onContainerExited: (sessionId: string) => void;
@@ -266,16 +266,25 @@ export class CleanupContainerManager implements BackgroundHarnessRunner {
     if (req.signal?.aborted) {
       return failedRun("The cleanup run was abandoned before it started.", startedAt);
     }
+    this.inFlightSpawns += 1;
+    let outcome: SubAgentRunResult | undefined;
     try {
       return await withSpawnHome(
         this.deps.credentialsDir,
         CLEANUP_CONTAINER_SESSION_ID,
         req.harnessId,
         req.accountId,
-        async (spawnId) => this.spawn(sc, spawnId, req, startedAt),
+        req.signal,
+        async (spawnId) => {
+          outcome = await this.spawn(sc, spawnId, req, startedAt);
+          return outcome;
+        },
       );
     } catch (err) {
       return failedRun(getErrorMessage(err), startedAt);
+    } finally {
+      this.inFlightSpawns -= 1;
+      if (outcome) this.noteRunOutcome(sc, outcome);
     }
   }
 
@@ -292,10 +301,8 @@ export class CleanupContainerManager implements BackgroundHarnessRunner {
     // waiting so the spawn home is released only once the CLI has actually gone.
     const onAbort = (): void => { void this.cancelSpawn(sc, spawnId); };
     req.signal?.addEventListener("abort", onAbort, { once: true });
-    this.inFlightSpawns += 1;
-    let outcome: SubAgentRunResult;
     try {
-      outcome = await workerPost(
+      return await workerPost(
         sc.workerUrl,
         "/agent/spawn",
         {
@@ -319,13 +326,10 @@ export class CleanupContainerManager implements BackgroundHarnessRunner {
       ) as SubAgentRunResult;
     } catch (err) {
       await this.forgetIfGone(sc);
-      outcome = failedRun(getErrorMessage(err), startedAt);
+      return failedRun(getErrorMessage(err), startedAt);
     } finally {
       req.signal?.removeEventListener("abort", onAbort);
-      this.inFlightSpawns -= 1;
     }
-    this.noteRunOutcome(sc, outcome);
-    return outcome;
   }
 
   /**

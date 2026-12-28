@@ -18,7 +18,7 @@ import { releaseQueuedTurn } from "./queue-drain.js";
 import type { PreparedDispatch } from "./prepared-dispatch.js";
 import type { TurnHandle } from "./turn-settlement.js";
 import type { SSEEvent } from "./sse-client.js";
-import { workerPost, workerGet, workerInstall, workerPushAgentSecrets, workerPostMessage, PLACEHOLDER_WORKER_URL, WorkerUnavailableError } from "./worker-http.js";
+import { workerPost, workerGet, workerInstall, workerPushAgentSecrets, workerPostMessage, PLACEHOLDER_WORKER_URL, WorkerAbortedError, WorkerUnavailableError } from "./worker-http.js";
 import { AgentStartCancelledError, ProxyAgentProcess } from "./proxy-agent-process.js";
 import type { ProxyAgentRunner, WorkerTurnIdentity } from "./proxy-agent-process.js";
 import { adoptInFlightTurn, type InFlightTurnInfo } from "./turn-adoption.js";
@@ -397,12 +397,14 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     const controller = new AbortController();
     this._subAgentAborts.set(req.spawnId, { controller, agentId: req.agentId });
     this.announceBackgroundWork();
-    const startedAt = Date.now();
-    console.log(
-      `[sub-agent] worker-post session=${this.sessionId} spawn=${req.spawnId} agent=${req.agentId} `
-      + `promptBytes=${Buffer.byteLength(req.prompt)} transportTimeoutMs=${SUB_AGENT_TRANSPORT_TIMEOUT_MS}`,
-    );
+    let startedAt = Date.now();
     try {
+      if (req.prepareHome) await this.prepareSpawnHome(req.prepareHome, controller.signal);
+      startedAt = Date.now();
+      console.log(
+        `[sub-agent] worker-post session=${this.sessionId} spawn=${req.spawnId} agent=${req.agentId} `
+        + `promptBytes=${Buffer.byteLength(req.prompt)} transportTimeoutMs=${SUB_AGENT_TRANSPORT_TIMEOUT_MS}`,
+      );
       const result = await workerPost(
         this.workerUrl,
         "/agent/spawn",
@@ -438,6 +440,21 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     } finally {
       this._subAgentAborts.delete(req.spawnId);
       this.announceBackgroundWork();
+    }
+  }
+
+  private async prepareSpawnHome(
+    prepare: NonNullable<SubAgentSpawnRequest["prepareHome"]>,
+    signal: AbortSignal,
+  ): Promise<void> {
+    try {
+      await prepare(signal);
+    } catch (err) {
+      if (!signal.aborted) throw err;
+    }
+    // A shutdown disposes the runner without the abort, to keep runs that a CLI already serves.
+    if (signal.aborted || this._disposed) {
+      throw new WorkerAbortedError("/agent/spawn", signal.aborted ? String(signal.reason) : "runner disposed");
     }
   }
 

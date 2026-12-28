@@ -477,20 +477,22 @@ async function runNonTurnSpawn(
   const credentialsDir = deps.credentialsDir;
   const provisioned = (runner instanceof ContainerSessionRunner || isOpenCodeHarness(target.harnessId)) && !!credentialsDir;
   const accountId = target.route?.kind === "account" ? target.route.id : undefined;
-  try {
-    // Provision inside try so a partial failure still releases the home.
+  // A private home for each run, as in runSubAgent: runs that share one home break each other's CLI state.
+  const prepareHome = async (signal?: AbortSignal): Promise<void> => {
     // docs/340 — OpenCode on a Claude account gets Claude's files, copied like a Claude run's.
     const credentialAgentId = accountId ? accountCredentialHarness(target.harnessId, deps.credentialStore.getCredentialRoute(accountId)?.serviceId) : target.harnessId;
     if (credentialAgentId === target.harnessId && isOpenCodeHarness(target.harnessId) && accountId && deps.ensureAgentTokenFresh && !await deps.ensureAgentTokenFresh("codex", accountId)) throw new Error("ChatGPT account renewal failed.");
-    // A private home for each run, as in runSubAgent: runs that share one home break each other's CLI state.
     if (provisioned && credentialsDir) {
-      provisionSubAgentSpawnHome(credentialsDir, sessionId, spawnId, credentialAgentId, accountId);
+      await provisionSubAgentSpawnHome(credentialsDir, sessionId, spawnId, credentialAgentId, accountId, signal);
     }
+  };
+  try {
     const result = await runner.spawnSubAgent({
       agentId: target.harnessId,
       prompt: args.prompt,
       spawnId,
       depth: 0,
+      prepareHome,
       model: target.selection.modelId,
       ...(target.serviceRouting ? { serviceRouting: target.serviceRouting } : {}),
       ...(provisioned

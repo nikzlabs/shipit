@@ -651,6 +651,26 @@ describe("postTurnCommit — .git is reconciled before the commit, not only afte
     expect(chown.mock.invocationCallOrder[0]).toBeLessThan(autoCommit.mock.invocationCallOrder[0]);
   });
 
+  it("commits only when the repair has ended, and not at all when its runner was replaced meanwhile", async () => {
+    for (const replaced of [false, true]) {
+      let repaired = (): void => {};
+      chown.mockImplementationOnce(() => new Promise<void>((resolve) => { repaired = resolve; }));
+      const autoCommit = vi.fn(async () => ({
+        commitHash: "abc123", conflictedFiles: [], rebaseInProgress: false, secretFindings: [],
+      }));
+      let stale = false;
+      const commit = postTurnCommit(makeCtxWithCommit(autoCommit), {
+        sessionDir: "/workspace", sessionId: "s1", emit: vi.fn(), turnSummary: "a turn", abortIfStale: () => stale,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(autoCommit).not.toHaveBeenCalled();
+      stale = replaced;
+      repaired();
+      await commit;
+      expect(autoCommit).toHaveBeenCalledTimes(replaced ? 0 : 1);
+    }
+  });
+
   it("does not touch .git at all for a kind that never commits", async () => {
     chown.mockClear();
     const { ctx } = makePostTurnCtx({ session: { kind: "ops" } });

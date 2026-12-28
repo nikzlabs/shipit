@@ -106,6 +106,44 @@ describe("SessionRunner", () => {
     runner.dispose({ force: true });
   });
 
+  it("reads as busy without a gap from a spawn's preparation to its CLI", async () => {
+    const runner = newRunner();
+    const agent = Object.assign(new EventEmitter(), {
+      run: () => { setImmediate(() => agent.emit("done", 0)); },
+      kill: vi.fn(),
+    });
+    runner.setSystemTurnDeps({ agentFactory: () => agent } as never);
+    const inFlight: number[] = [];
+    runner.on("background_work", () => { inFlight.push(runner.subAgentSpawnsInFlight); });
+
+    await runner.spawnSubAgent({
+      agentId: "opencode" as AgentId, prompt: "review", spawnId: "sp-4", depth: 0, model: "m",
+      prepareHome: async () => undefined,
+    });
+
+    expect(inFlight).toEqual([1, 0]);
+    runner.dispose({ force: true });
+  });
+
+  it("starts no sub-agent CLI on a runner that was disposed while the spawn's home was prepared", async () => {
+    const runner = newRunner();
+    const agentFactory = vi.fn();
+    runner.setSystemTurnDeps({ agentFactory } as never);
+    let prepared = (): void => {};
+    const spawn = runner.spawnSubAgent({
+      agentId: "opencode" as AgentId, prompt: "review", spawnId: "sp-3", depth: 0, model: "m",
+      prepareHome: () => new Promise<void>((resolve) => { prepared = resolve; }),
+    });
+
+    runner.dispose();
+    expect(runner.disposed).toBe(false);
+    runner.dispose({ force: true });
+    prepared();
+
+    await expect(spawn).rejects.toThrow(/disposed/);
+    expect(agentFactory).not.toHaveBeenCalled();
+  });
+
   it("manages message queue", () => {
     const runner = newRunner();
     expect(runner.queueLength).toBe(0);

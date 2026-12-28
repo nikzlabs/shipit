@@ -131,11 +131,11 @@ describe("session credentials stay inside the session", () => {
     expect(msWithFifoAt(path.join(own, name), run)).toBeLessThan(FIFO_WAIT_MS);
   });
 
-  it("releases only spawn homes that are the session's own", () => {
+  it("releases only spawn homes that are the session's own", async () => {
     fs.symlinkSync("..", path.join(own, "sub-agent-homes"));
     sweepSubAgentSpawnHomes(root, "own");
     expect(fs.existsSync(own)).toBe(true);
-    provisionSubAgentSpawnHome(root, "own", "other", "claude", "acct");
+    await provisionSubAgentSpawnHome(root, "own", "other", "claude", "acct");
     expect(fs.lstatSync(path.join(own, "sub-agent-homes")).isDirectory()).toBe(true);
   });
 
@@ -166,8 +166,8 @@ describe("session credentials stay inside the session", () => {
     };
     let restoreRead = (): void => undefined;
 
-    it.each([".claude/.credentials.json", ".shipit-spawn-home.json"])("of a rotated token when %s cannot be read", (name) => {
-      provisionSubAgentSpawnHome(root, "own", "run", "claude", "acct");
+    it.each([".claude/.credentials.json", ".shipit-spawn-home.json"])("of a rotated token when %s cannot be read", async (name) => {
+      await provisionSubAgentSpawnHome(root, "own", "run", "claude", "acct");
       const token = path.join(own, "sub-agent-homes", "run", ".claude", ".credentials.json");
       fs.writeFileSync(token, creds("rotated", 8_000_000_000_000));
       failOpenOf(`run/${name}`);
@@ -424,8 +424,8 @@ describe("session credentials stay inside the session", () => {
       expect(readSessionAccountMarker(root, "own").claude).toBe("second");
     });
 
-    it("of a rotated token when the account's own token cannot be read", () => {
-      provisionSubAgentSpawnHome(root, "own", "run", "claude", "acct");
+    it("of a rotated token when the account's own token cannot be read", async () => {
+      await provisionSubAgentSpawnHome(root, "own", "run", "claude", "acct");
       const token = path.join(own, "sub-agent-homes", "run", ".claude", ".credentials.json");
       fs.writeFileSync(token, creds("rotated", 8_000_000_000_000));
       failReadOf((file) => file.startsWith(accountRoot()));
@@ -434,8 +434,8 @@ describe("session credentials stay inside the session", () => {
       expect(fs.readFileSync(token, "utf8")).toContain("token-rotated");
     });
 
-    it.each([1, 2])("of a rotated token when reading it fails from read %i on", (failing) => {
-      provisionSubAgentSpawnHome(root, "own", "run", "claude", "acct");
+    it.each([1, 2])("of a rotated token when reading it fails from read %i on", async (failing) => {
+      await provisionSubAgentSpawnHome(root, "own", "run", "claude", "acct");
       const token = path.join(own, "sub-agent-homes", "run", ".claude", ".credentials.json");
       fs.writeFileSync(token, creds("rotated", 8_000_000_000_000));
       const { ino } = fs.statSync(token);

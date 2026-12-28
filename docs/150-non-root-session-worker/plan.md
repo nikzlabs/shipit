@@ -503,6 +503,12 @@ Helpers in `session-worker-uid.ts` (all no-ops when the flag is unset):
   `DEFAULT_DEP_DIRS`). Use it from every path where the root orchestrator rewrote
   the worktree as well as `.git`: **session setup, rebase, fork-merge**.
 
+All three are async, and callers await them: a slow disk once held the event loop
+for 6.6 s here. The session can change the tree while the walk runs, so
+`handOver` (`session-worker-uid.ts`) reaches each entry through an open
+directory descriptor and follows no link. It skips a chown that would change
+nothing. `tree-walk.ts` limits all such walks together to 3 of libuv's 4 threads.
+
 **Cost — bounded by the object fanout, not the object count.** This runs on the
 post-turn auto-commit *every turn*, so it can't be O(objects). Session clones run
 `gc.auto=0`, so loose objects accumulate unboundedly over a session's life
@@ -551,7 +557,7 @@ it can't be what made it root-owned — ruling out hypothesis A as the trigger.
 workspaceVolume)` → `handWorkspaceBackToWorker(workspaceDir)` before the worker
 boots (and its install runs), on **every** create. It is bounded (the same
 `.git`-object-fanout + dep-dir skip as §7.1) and idempotent (an already-1000 tree
-costs a no-op `lchown` per node), so the steady-state cost is negligible while a
+costs an `lstat` per node), so the steady-state cost is negligible while a
 recreated session is always left with a writable worktree. Gated twice: no-op when
 `SHIPIT_SESSION_WORKER_UID` is unset (legacy root), and skipped entirely in dev
 bind-mount mode (no `workspaceVolume`) so it never rewrites the developer's host

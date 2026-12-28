@@ -357,14 +357,14 @@ describe("session-credentials", () => {
   describe("same-harness spawn home isolation", () => {
     const spawnId = "spawn-1234";
 
-    it("provisions into the per-spawn home and leaves the session subtree byte-identical", () => {
+    it("provisions into the per-spawn home and leaves the session subtree byte-identical", async () => {
       writeClaudeToken(path.join(root, "provider-accounts", "claude", "acct-a"), "A", 12_000);
       writeClaudeToken(path.join(root, "provider-accounts", "claude", "acct-b"), "B", 5_000);
       provisionProviderAccountCredentials(root, sid, "claude", "acct-b");
       const sessionFile = path.join(perSessionCredentialsDir(root, sid), ".claude", ".credentials.json");
       const before = fs.readFileSync(sessionFile, "utf-8");
 
-      provisionSubAgentSpawnHome(root, sid, spawnId, "claude", "acct-a");
+      await provisionSubAgentSpawnHome(root, sid, spawnId, "claude", "acct-a");
 
       expect(fs.readFileSync(sessionFile, "utf-8")).toBe(before);
       expect(readSessionAccountMarker(root, sid).claude).toBe("acct-b");
@@ -373,10 +373,10 @@ describe("session-credentials", () => {
       expect(fs.existsSync(path.join(home, ".claude.json"))).toBe(true);
     });
 
-    it("provisions the flat root's copy when no account routes the spawn (the GLM shape)", () => {
+    it("provisions the flat root's copy when no account routes the spawn (the GLM shape)", async () => {
       writeClaudeToken(perSessionCredentialsDir(root, sid), "SESSION-LIVE", 9_000);
 
-      provisionSubAgentSpawnHome(root, sid, spawnId, "claude");
+      await provisionSubAgentSpawnHome(root, sid, spawnId, "claude");
 
       const home = subAgentSpawnHomeDir(root, sid, spawnId);
       expect(fs.existsSync(path.join(home, ".claude", ".credentials.json"))).toBe(true);
@@ -384,9 +384,9 @@ describe("session-credentials", () => {
         .toBe("SESSION-LIVE");
     });
 
-    it("release never regresses a target the refresher moved past the spawn's copy", () => {
+    it("release never regresses a target the refresher moved past the spawn's copy", async () => {
       writeClaudeToken(path.join(root, "provider-accounts", "claude", "acct-a"), "A", 12_000);
-      provisionSubAgentSpawnHome(root, sid, spawnId, "claude", "acct-a");
+      await provisionSubAgentSpawnHome(root, sid, spawnId, "claude", "acct-a");
       writeClaudeToken(path.join(root, "provider-accounts", "claude", "acct-a"), "A-NEWER", 20_000);
 
       releaseSubAgentSpawnHome(root, sid, spawnId);
@@ -395,10 +395,10 @@ describe("session-credentials", () => {
         .toBe("A-NEWER");
     });
 
-    it("release publishes to the provenance-named root, whatever the caller's world says", () => {
+    it("release publishes to the provenance-named root, whatever the caller's world says", async () => {
       writeClaudeToken(path.join(root, "provider-accounts", "claude", "acct-a"), "A", 12_000);
       writeClaudeToken(path.join(root, "provider-accounts", "claude", "acct-b"), "B", 5_000);
-      provisionSubAgentSpawnHome(root, sid, spawnId, "claude", "acct-a");
+      await provisionSubAgentSpawnHome(root, sid, spawnId, "claude", "acct-a");
       const home = subAgentSpawnHomeDir(root, sid, spawnId);
       writeClaudeToken(home, "A-ROTATED", 15_000);
 
@@ -411,9 +411,9 @@ describe("session-credentials", () => {
       expect(fs.existsSync(home)).toBe(false);
     });
 
-    it("release publishes NOTHING from a home with no provenance (a torn provision)", () => {
+    it("release publishes NOTHING from a home with no provenance (a torn provision)", async () => {
       writeClaudeToken(path.join(root, "provider-accounts", "claude", "acct-a"), "A", 12_000);
-      provisionSubAgentSpawnHome(root, sid, spawnId, "claude", "acct-a");
+      await provisionSubAgentSpawnHome(root, sid, spawnId, "claude", "acct-a");
       const home = subAgentSpawnHomeDir(root, sid, spawnId);
       writeClaudeToken(home, "A-ROTATED", 15_000);
       fs.rmSync(path.join(home, ".shipit-spawn-home.json"));
@@ -425,10 +425,10 @@ describe("session-credentials", () => {
       expect(fs.existsSync(home)).toBe(false);
     });
 
-    it("container-create sweep publishes a stranded rotation, then removes the homes", () => {
+    it("container-create sweep publishes a stranded rotation, then removes the homes", async () => {
       writeClaudeToken(path.join(root, "provider-accounts", "claude", "acct-a"), "A", 12_000);
-      provisionSubAgentSpawnHome(root, sid, spawnId, "claude", "acct-a");
-      provisionSubAgentSpawnHome(root, sid, "spawn-flat", "claude");
+      await provisionSubAgentSpawnHome(root, sid, spawnId, "claude", "acct-a");
+      await provisionSubAgentSpawnHome(root, sid, "spawn-flat", "claude");
       const home = subAgentSpawnHomeDir(root, sid, spawnId);
       writeClaudeToken(home, "A-ROTATED", 15_000);
 
@@ -452,10 +452,10 @@ describe("session-credentials", () => {
       };
       const unorderableCreds = (tail: string) => `{"claudeAiOauth":{"accessToken":"tok-${tail}"}}`;
 
-      it("keeps a rotation whose OWN copy cannot be ordered", () => {
+      it("keeps a rotation whose OWN copy cannot be ordered", async () => {
         const accountRoot = path.join(root, "provider-accounts", "claude", "acct-a");
         writeClaudeToken(accountRoot, "A", 12_000);
-        provisionSubAgentSpawnHome(root, sid, spawnId, "claude", "acct-a");
+        await provisionSubAgentSpawnHome(root, sid, spawnId, "claude", "acct-a");
         const home = subAgentSpawnHomeDir(root, sid, spawnId);
         fs.writeFileSync(path.join(home, ".claude", ".credentials.json"), unorderableCreds("ROTATED"));
 
@@ -468,10 +468,10 @@ describe("session-credentials", () => {
         expect(readTail(path.join(strandedDir(accountRoot), kept[0]))).toBe("ROTATED");
       });
 
-      it("keeps a rotation the TARGET's own unreadability refused", () => {
+      it("keeps a rotation the TARGET's own unreadability refused", async () => {
         const accountRoot = path.join(root, "provider-accounts", "claude", "acct-a");
         writeClaudeToken(accountRoot, "A", 12_000);
-        provisionSubAgentSpawnHome(root, sid, spawnId, "claude", "acct-a");
+        await provisionSubAgentSpawnHome(root, sid, spawnId, "claude", "acct-a");
         const home = subAgentSpawnHomeDir(root, sid, spawnId);
         writeClaudeToken(home, "A-ROTATED", 15_000);
         fs.writeFileSync(path.join(accountRoot, ".claude", ".credentials.json"), unorderableCreds("A"));
@@ -484,10 +484,10 @@ describe("session-credentials", () => {
         expect(readTail(path.join(strandedDir(accountRoot), kept[0]))).toBe("A-ROTATED");
       });
 
-      it("leaves nothing behind when the publish succeeds", () => {
+      it("leaves nothing behind when the publish succeeds", async () => {
         const accountRoot = path.join(root, "provider-accounts", "claude", "acct-a");
         writeClaudeToken(accountRoot, "A", 12_000);
-        provisionSubAgentSpawnHome(root, sid, spawnId, "claude", "acct-a");
+        await provisionSubAgentSpawnHome(root, sid, spawnId, "claude", "acct-a");
         writeClaudeToken(subAgentSpawnHomeDir(root, sid, spawnId), "A-ROTATED", 15_000);
 
         releaseSubAgentSpawnHome(root, sid, spawnId);
@@ -496,7 +496,7 @@ describe("session-credentials", () => {
         expect(strandedFiles(accountRoot)).toEqual([]);
       });
 
-      it("carries an adapter's own in-home quarantine out before the removal", () => {
+      it("carries an adapter's own in-home quarantine out before the removal", async () => {
         const accountRoot = path.join(root, "provider-accounts", "grok", "acct-x");
         const writeGrokAuth = (dir: string, tail: string, expiresAt: string) => {
           const p = path.join(dir, ".grok", "auth.json");
@@ -504,7 +504,7 @@ describe("session-credentials", () => {
           fs.writeFileSync(p, JSON.stringify({ "xai:api": { access_token: `tok-${tail}`, expires_at: expiresAt } }));
         };
         writeGrokAuth(accountRoot, "X", "2026-08-23T18:00:00.000Z");
-        provisionSubAgentSpawnHome(root, sid, spawnId, "grok", "acct-x");
+        await provisionSubAgentSpawnHome(root, sid, spawnId, "grok", "acct-x");
         const home = subAgentSpawnHomeDir(root, sid, spawnId);
         fs.writeFileSync(
           path.join(home, ".grok", "auth.json.stranded-1756000000000"),
@@ -534,10 +534,10 @@ describe("session-credentials", () => {
           .toEqual(["3", "4", "5", "6", "7"]);
       });
 
-      it("does not fan the quarantined bearer out into later provisions", () => {
+      it("does not fan the quarantined bearer out into later provisions", async () => {
         const accountRoot = path.join(root, "provider-accounts", "claude", "acct-a");
         writeClaudeToken(accountRoot, "A", 12_000);
-        provisionSubAgentSpawnHome(root, sid, spawnId, "claude", "acct-a");
+        await provisionSubAgentSpawnHome(root, sid, spawnId, "claude", "acct-a");
         fs.writeFileSync(
           path.join(subAgentSpawnHomeDir(root, sid, spawnId), ".claude", ".credentials.json"),
           unorderableCreds("ROTATED"),
@@ -546,7 +546,7 @@ describe("session-credentials", () => {
         expect(strandedFiles(accountRoot)).toHaveLength(1);
 
         provisionProviderAccountCredentials(root, sid, "claude", "acct-a");
-        provisionSubAgentSpawnHome(root, sid, "spawn-next", "claude", "acct-a");
+        await provisionSubAgentSpawnHome(root, sid, "spawn-next", "claude", "acct-a");
 
         for (const dir of [perSessionCredentialsDir(root, sid), subAgentSpawnHomeDir(root, sid, "spawn-next")]) {
           expect(fs.existsSync(path.join(dir, ".shipit-stranded-tokens"))).toBe(false);
@@ -554,10 +554,10 @@ describe("session-credentials", () => {
         }
       });
 
-      it("KEEPS the home when the rotation could be neither published nor quarantined", () => {
+      it("KEEPS the home when the rotation could be neither published nor quarantined", async () => {
         const accountRoot = path.join(root, "provider-accounts", "claude", "acct-a");
         writeClaudeToken(accountRoot, "A", 12_000);
-        provisionSubAgentSpawnHome(root, sid, spawnId, "claude", "acct-a");
+        await provisionSubAgentSpawnHome(root, sid, spawnId, "claude", "acct-a");
         const home = subAgentSpawnHomeDir(root, sid, spawnId);
         const homeToken = path.join(home, ".claude", ".credentials.json");
         fs.writeFileSync(homeToken, unorderableCreds("ROTATED"));
@@ -576,13 +576,13 @@ describe("session-credentials", () => {
         expect(strandedFiles(accountRoot)).toHaveLength(1);
       });
 
-      it("does not let two rescues in the same millisecond overwrite each other", () => {
+      it("does not let two rescues in the same millisecond overwrite each other", async () => {
         const accountRoot = path.join(root, "provider-accounts", "claude", "acct-a");
         writeClaudeToken(accountRoot, "A", 12_000);
         const now = vi.spyOn(Date, "now").mockReturnValue(1_756_000_000_000);
         try {
           for (const id of ["spawn-1", "spawn-2"]) {
-            provisionSubAgentSpawnHome(root, sid, id, "claude", "acct-a");
+            await provisionSubAgentSpawnHome(root, sid, id, "claude", "acct-a");
             fs.writeFileSync(
               path.join(subAgentSpawnHomeDir(root, sid, id), ".claude", ".credentials.json"),
               unorderableCreds(id.toUpperCase()),
@@ -597,11 +597,11 @@ describe("session-credentials", () => {
         expect(kept.sort()).toEqual(["SPAWN-1", "SPAWN-2"]);
       });
 
-      it("keeps a bounded number of artifacts, newest first", () => {
+      it("keeps a bounded number of artifacts, newest first", async () => {
         const accountRoot = path.join(root, "provider-accounts", "claude", "acct-a");
         writeClaudeToken(accountRoot, "A", 12_000);
         for (let i = 0; i < 8; i++) {
-          provisionSubAgentSpawnHome(root, sid, `spawn-${i}`, "claude", "acct-a");
+          await provisionSubAgentSpawnHome(root, sid, `spawn-${i}`, "claude", "acct-a");
           fs.writeFileSync(
             path.join(subAgentSpawnHomeDir(root, sid, `spawn-${i}`), ".claude", ".credentials.json"),
             unorderableCreds(`R${i}`),

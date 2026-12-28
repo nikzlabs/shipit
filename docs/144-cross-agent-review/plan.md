@@ -438,6 +438,23 @@ in a home of its own.
   carries the container path of that home as `homeDir`, and each adapter prefers
   it over its own home. The session's own subtree is never written: not the
   pinned agent's (docs/138 §"write-once"), and not another harness's.
+- **Copied off the event loop, outside the session.** An account's directory can
+  hold thousands of files: one start of the Codex app-server puts a plugin
+  catalogue of about 5,900 files (120 MB) in `.codex/.tmp/plugins`. The home is
+  therefore built with async file calls in `<credentialsRoot>/sub-agent-staging/<id>`,
+  which no session can reach, is given to the session's user there, and moves in
+  with one rename. In the same tick as the rename, the code checks that the
+  session still has its directory and that the credentials were not revoked
+  during the copy. The catalogue is copied and not left out, because Codex
+  downloads it from GitHub again at each start in a home without it. A release
+  takes the home out of the session with a rename to the same directory, and
+  deletes it there off the event loop. A copy or a delete that
+  an orchestrator restart cut off is removed at the next start
+  (`sweepSpawnHomeStaging`). The OpenCode account projection is a few files and
+  is still written in place.
+- **The run is registered before its home is prepared.** The copy runs in the
+  spawn request's `prepareHome`, so the idle enforcer does not reclaim the
+  runner under it, and a forced teardown aborts it.
 - **A Claude spawn runs under the managed settings.** `buildSubAgentRunParams`
   passes `--settings /etc/shipit/managed-settings.json`, as a main turn does, so
   the deny list (docs/097-explicit-session-agent-permissions) and the
@@ -474,7 +491,8 @@ in a home of its own.
   `sign-out` for `agentX`), the orchestrator removes, in every session where
   `agentX` is *not* the pinned agent, the homes provisioned for `agentX` and
   any `agentX` subtree an older build left in the session's own directory. A
-  run still in flight loses its home and can fail.
+  run still in flight loses its home and can fail; one that is still being
+  prepared stops, and its card names the reason.
 
 **Why not one subtree for each (session, harness).** That was the design for
 cross-provider spawns until 2026-10-13: they borrowed the session's subtree for

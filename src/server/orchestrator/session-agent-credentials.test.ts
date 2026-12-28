@@ -311,10 +311,10 @@ describe("copying a source root leaves its conversation state behind (planning#6
     expectCredentialsWithoutState(agentId, path.join(root, "sessions", SESSION));
   });
 
-  it.each(COPIED_AGENTS)("%s: a consultation spawn home gets none of the account's state", (agentId) => {
+  it.each(COPIED_AGENTS)("%s: a consultation spawn home gets none of the account's state", async (agentId) => {
     seedAccountRoot(agentId);
 
-    provisionSubAgentSpawnHome(root, SESSION, "spawn-1", agentId, ACCOUNT);
+    await provisionSubAgentSpawnHome(root, SESSION, "spawn-1", agentId, ACCOUNT);
 
     expectCredentialsWithoutState(agentId, subAgentSpawnHomeDir(root, SESSION, "spawn-1"));
   });

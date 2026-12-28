@@ -481,9 +481,9 @@ describe("session-fork-merge: forkSession reports unresolved LFS content (planni
       record("full chown", target);
       actualUid.chownTreeToSessionWorker(target, owner);
     });
-    vi.mocked(chownWorkspaceGitToSessionWorker).mockImplementationOnce((target, deps) => {
+    vi.mocked(chownWorkspaceGitToSessionWorker).mockImplementationOnce(async (target, deps) => {
       record("git handback", target);
-      actualUid.chownWorkspaceGitToSessionWorker(target, deps);
+      await actualUid.chownWorkspaceGitToSessionWorker(target, deps);
     });
     // eslint-disable-next-line no-restricted-syntax -- vitest's importActual generic requires an inline import() type
     const actualLfs = await vi.importActual<typeof import("../git-lfs.js")>("../git-lfs.js");

@@ -114,6 +114,23 @@ describe("createClaimSessionService", () => {
     expect([warm.sessionId, warm.claimPath, slowClones]).toEqual(["warm-1", "warm", 1]);
   });
 
+  it("does not return a warm session whose repository was removed while the claim refreshed it", async () => {
+    const url = "https://github.com/example/app.git";
+    addReadyRepo(url);
+    addWarmSession(url);
+    const service = createClaimSessionService({
+      sessionManager,
+      repoStore,
+      createGitManager: () => { repoStore.remove(url); throw new Error("no git here"); },
+      createRepoGit: () => { throw new Error("not reached"); },
+      githubAuthManager: { authenticated: false } as unknown as GitHubAuthManager,
+      getSharedRepoDir: () => path.join(tmpDir, "repo-cache", "app"),
+      createSessionDirFull: () => Promise.reject(new Error("not reached")),
+      chatHistoryManager: { setNotice: () => {} },
+    });
+    await expect(service.claim(url)).rejects.toThrow("Repository not found");
+  });
+
   it("brings the warm clone up to the cache's default branch, and never a session a claim took (docs/288 req 13)", async () => {
     const url = "https://github.com/example/app.git";
     addReadyRepo(url);
