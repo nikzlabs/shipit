@@ -5,6 +5,7 @@ import { ProviderRouteUnavailableError } from "../provider-route-preflight.js";
 import { recordSteeredMessage } from "../ws-handlers/agent-message-builder.js";
 import {
   makeDispatchTurnDeps,
+  flushTurn,
   testDispatch,
   waitForTurn as waitFor,
   type FakeAgent,
@@ -552,5 +553,166 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
     await waitFor(() => autoCommit.mock.calls.length > 0, "retry committed");
 
     runner.dispose({ force: true });
+  });
+
+  describe("when the retry cannot start", () => {
+    /** The next process fails: it cannot be made, or the setup of its turn throws. */
+    function setupFailingRetry(opts: { streaming: boolean; failure?: "factory" | "setup" }) {
+      const context = setup();
+      const { agents, deps, autoCommit } = context;
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      if (opts.streaming) deps.steerInputs = () => ({ liveSteering: true, steeringCapable: true });
+      const createAgent = deps.agentFactory;
+      deps.agentFactory = (agentId) => {
+        const attempt = agents.length;
+        if (attempt === 1 && opts.failure !== "setup") {
+          deps.agentFactory = createAgent;
+          throw new Error("no agent for the retry");
+        }
+        const agent = createAgent(agentId);
+        if (attempt === 1) {
+          const on = agents[1]!.on.bind(agents[1]);
+          agents[1]!.on = ((event: string, listener: (...args: unknown[]) => void) => {
+            if (event === "superseded") throw new Error("the retry's setup failed");
+            return on(event, listener);
+          }) as FakeAgent["on"];
+        }
+        return agent;
+      };
+      const commits = { done: 0 };
+      const commitResult = (autoCommit.getMockImplementation() as () => Promise<unknown>);
+      autoCommit.mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        commits.done += 1;
+        return commitResult();
+      });
+      const outcomes: TurnOutcome[] = [];
+      const start = async () => {
+        context.runner.dispatch(testDispatch({ text: "do work", onTurnComplete: (outcome) => outcomes.push(outcome) }));
+        await waitFor(() => agents[0]?.run.mock.calls.length === 1, "first agent run");
+      };
+      return { ...context, commits, outcomes, start };
+    }
+
+    function refuse(agent: FakeAgent, via: "error result" | "notice text" | "process error"): void {
+      if (via === "process error") {
+        agent.emit("error", new Error(QUOTA_ERROR));
+      } else if (via === "error result") {
+        agent.emit("event", { type: "agent_result", error: QUOTA_ERROR, sessionId: "agent-sid" });
+      } else {
+        agent.emit("event", { type: "agent_assistant", content: [{ type: "text", text: QUOTA_NOTICE_TEXT }] });
+        agent.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
+      }
+    }
+
+    for (const streaming of [true, false]) {
+      const mode = streaming ? "streaming" : "one-shot";
+      for (const via of ["error result", "notice text", "process error"] as const) {
+        it(`commits, then starts the queued message on a new process (${via}, ${mode})`, async () => {
+          const { runner, agents, deps, commits, outcomes, start } = setupFailingRetry({ streaming });
+          await start();
+          runner.dispatch(testDispatch({ text: "queued work" }), { whenBusy: "queue" });
+          const commitsAtQueuedTurn: number[] = [];
+          deps.buildRunParams = vi.fn(async (_sessionId: string, _agentId: AgentId, prompt: string) => {
+            commitsAtQueuedTurn.push(commits.done);
+            return { prompt, cwd: "/tmp/s1" };
+          });
+
+          refuse(agents[0]!, via);
+          agents[0]!.emit("done", 0);
+
+          await waitFor(() => agents[1]?.run.mock.calls.length === 1, "queued turn on a new process");
+          expect(runPrompts(agents)[1]).toContain("queued work");
+          expect(commitsAtQueuedTurn).toEqual([1]);
+          await waitFor(() => outcomes.length === 1, "settlement");
+          expect(outcomes[0]?.status).toBe("errored");
+          expect(runner.running).toBe(true);
+          runner.dispose({ force: true });
+        });
+      }
+
+      it(`commits and settles with an empty queue, and a late error starts nothing (${mode})`, async () => {
+        const { runner, agents, deps, commits, outcomes, start } = setupFailingRetry({ streaming });
+        await start();
+        const commitsAtIdle: number[] = [];
+        const finishedAtIdle: number[] = [];
+        const finished = () => vi.mocked(deps.listenerDeps.sseBroadcast).mock.calls
+          .filter(([event]) => event === "session_agent_finished").length;
+        const finishedBefore = finished();
+        runner.on("idle", () => {
+          commitsAtIdle.push(commits.done);
+          finishedAtIdle.push(finished() - finishedBefore);
+        });
+
+        refuse(agents[0]!, "error result");
+        await waitFor(() => outcomes.length === 1 && !runner.agentBusy, "turn finished");
+        expect(commits.done).toBe(1);
+        expect(commitsAtIdle).toEqual([1]);
+
+        agents[0]!.emit("error", new Error(QUOTA_ERROR));
+        agents[0]!.emit("done", 1);
+        for (let i = 0; i < 10; i += 1) await flushTurn();
+        expect(agents).toHaveLength(1);
+        expect(commits.done).toBe(1);
+        expect(outcomes.map((outcome) => outcome.status)).toEqual(["errored"]);
+        expect(finished()).toBe(finishedBefore + 1);
+        expect(finishedAtIdle).toEqual([1]);
+        expect(commitsAtIdle).toEqual([1]);
+        runner.dispose({ force: true });
+      });
+
+      it(`does not send the queued message to a retry process whose setup failed (${mode})`, async () => {
+        const { runner, agents, commits, start } = setupFailingRetry({ streaming, failure: "setup" });
+        await start();
+        runner.dispatch(testDispatch({ text: "queued work" }), { whenBusy: "queue" });
+
+        refuse(agents[0]!, "error result");
+        await waitFor(() => !runner.running, "the failure is handled");
+        expect(runner.turnCommitPending).toBe(true);
+
+        await waitFor(() => agents[2]?.run.mock.calls.length === 1, "queued turn on a new process");
+        expect(runPrompts(agents)[2]).toContain("queued work");
+        expect(agents[1]!.run).not.toHaveBeenCalled();
+        expect(agents[1]!.sendUserMessage).not.toHaveBeenCalled();
+        expect(commits.done).toBe(1);
+        runner.dispose({ force: true });
+      });
+    }
+
+    for (const streaming of [true, false]) {
+      it(`starts the queued message when the retry ends in its own setup (${streaming ? "streaming" : "one-shot"})`, async () => {
+        const { runner, agents, deps, prepareAgentEnv } = setup();
+        if (streaming) deps.steerInputs = () => ({ liveSteering: true, steeringCapable: true });
+        runner.dispatch(testDispatch({ text: "do work" }));
+        await waitFor(() => agents[0]?.run.mock.calls.length === 1, "first agent run");
+        runner.dispatch(testDispatch({ text: "queued work" }), { whenBusy: "queue" });
+        prepareAgentEnv.mockImplementationOnce(() => { throw new Error("the environment is not ready"); });
+
+        refuse(agents[0]!, "error result");
+
+        await waitFor(() => agents[2]?.run.mock.calls.length === 1, "queued turn");
+        expect(runPrompts(agents)[2]).toContain("queued work");
+        await waitFor(() => !runner.turnCommitPending, "no hold is left");
+        runner.dispose({ force: true });
+      });
+
+      it(`keeps a message sent during the failure waiting for the commit (${streaming ? "streaming" : "one-shot"})`, async () => {
+        const { runner, agents, deps, commits, start } = setupFailingRetry({ streaming });
+        await start();
+        const commitsAtNewerTurn: number[] = [];
+        deps.buildRunParams = vi.fn(async (_sessionId: string, _agentId: AgentId, prompt: string) => {
+          commitsAtNewerTurn.push(commits.done);
+          return { prompt, cwd: "/tmp/s1" };
+        });
+
+        refuse(agents[0]!, "error result");
+        runner.dispatch(testDispatch({ text: "newer work" }));
+
+        await waitFor(() => agents[1]?.run.mock.calls.length === 1, "the newer turn's run");
+        expect(commitsAtNewerTurn).toEqual([1]);
+        expect(runner.running).toBe(true);
+        runner.dispose({ force: true });
+      });
+    }
   });
 });
