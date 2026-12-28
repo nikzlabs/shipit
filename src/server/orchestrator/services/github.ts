@@ -553,7 +553,15 @@ export async function quickCreatePr(
 
   const head = await git.getCurrentBranch();
 
-  const existingPr = await githubAuthManager.findPullRequest(resolved.owner, resolved.repo, head);
+  let refusal: Error | undefined;
+  const existingPr = await githubAuthManager
+    .findPullRequest(resolved.owner, resolved.repo, head, { throwOnRefusal: true })
+    .catch((err: unknown) => {
+      // A re-armed branch is still pushed first: the auto-push cannot replace its old remote branch.
+      if (!reArm?.forceWithLease) throw err;
+      refusal = err instanceof Error ? err : new Error(getErrorMessage(err));
+      return null;
+    });
   if (existingPr) {
     const stats = await git.diffStatVsBranch(existingPr.base);
     return {
@@ -580,7 +588,11 @@ export async function quickCreatePr(
     // A branch that is not the session's own has nothing new here: `findUnownedPushRefusal` passed it.
     if (await isForeignBranch(git, head, reArm?.sessionBranch)) return;
     await (reArm?.forceWithLease ? git.forcePush("origin", head) : git.push("origin", head));
+  }).catch((err: unknown) => {
+    if (!refusal || !(err instanceof ServiceError)) throw err;
+    throw new ServiceError(err.statusCode, `${err.message}\nThe pull request lookup failed too: ${refusal.message}`);
   });
+  if (refusal) throw refusal;
 
   let baseBranch = reArm?.baseBranch?.trim();
   if (!baseBranch) {
