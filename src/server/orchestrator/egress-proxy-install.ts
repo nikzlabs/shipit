@@ -2,6 +2,7 @@ import type Docker from "dockerode";
 import { EGRESS_DEFAULT_ALLOWLIST } from "./egress-allowlist.js";
 import { egressDnsEnabled, orchestratorCallbackHost } from "./egress-dns-install.js";
 import {
+  EGRESS_DECISION_PATH,
   EGRESS_DECISION_TOKEN_ENV,
   mintEgressDecisionToken,
   tokenFromContainerEnv,
@@ -20,7 +21,7 @@ export function egressProxyEnabled(env: NodeJS.ProcessEnv = process.env): boolea
 }
 
 export function agentEgressDecisionUrl(port: string = process.env.PORT || "3000"): string {
-  return `http://${orchestratorCallbackHost()}:${port}/api/egress/decision`;
+  return `http://${orchestratorCallbackHost()}:${port}${EGRESS_DECISION_PATH}`;
 }
 
 export interface ProxyAllowedOpts {

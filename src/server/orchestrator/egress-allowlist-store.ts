@@ -67,14 +67,7 @@ export class EgressAllowlistStore {
   }
 
   effectiveHosts(sessionId: string): string[] {
-    const seen = new Set<string>();
-    const out: string[] = [];
-    for (const h of [...this.listHosts(EGRESS_GLOBAL_SCOPE), ...this.listHosts(sessionId)]) {
-      if (seen.has(h)) continue;
-      seen.add(h);
-      out.push(h);
-    }
-    return out;
+    return [...new Set([...this.listHosts(EGRESS_GLOBAL_SCOPE), ...this.listHosts(sessionId)])];
   }
 
   listSuppressedDefaults(): string[] {

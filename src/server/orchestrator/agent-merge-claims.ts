@@ -53,7 +53,7 @@ function fromRow(row: ClaimRow): AgentMergeClaim {
     prNumber: row.pr_number,
     expectedSha: row.expected_sha,
     state: row.state === "settling" ? "settling" : row.state === "pending" ? "pending" : "merging",
-    method: row.method === "squash" ? "squash" : row.method === "rebase" ? "rebase" : "merge",
+    method: mergeMethodFor(row.method),
     origin: row.origin === "auto" ? "auto" : "direct",
     createdAt: row.created_at,
     armId: row.arm_id,

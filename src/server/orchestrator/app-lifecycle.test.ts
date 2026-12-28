@@ -611,6 +611,26 @@ describe("createIdleEnforcer", () => {
       expect(services.stop).toHaveBeenCalledWith("b");
     });
 
+    it("tier 2 keeps the other stacks once the first one covered the shortfall", () => {
+      const cm = makeContainerManager({ containers: [{ sessionId: "b" }, { sessionId: "c" }] });
+      idleRunner("b");
+      idleRunner("c");
+      const services = makeServiceHooks(["b", "c"]);
+
+      createIdleEnforcer({
+        containerManager: cm,
+        runnerRegistry: registry,
+        getMemoryStats: () => overBudgetWith({
+          b: { agentBytes: 1, serviceBytes: 20 },
+          c: { agentBytes: 1, serviceBytes: 20 },
+        }),
+        services: services.hooks,
+      })();
+
+      expect(registry.get("c")).toBeUndefined();
+      expect(services.stop.mock.calls).toEqual([["b"]]);
+    });
+
     it("never stops a stack it did not orphan itself (agent restart in flight)", () => {
       const destroy = vi.fn().mockResolvedValue(undefined);
       const cm = makeContainerManager({ containers: [], destroy });
@@ -713,6 +733,23 @@ describe("createIdleEnforcer", () => {
       expect(destroy).toHaveBeenCalledWith("warm");
       expect(destroyAgentContainer).not.toHaveBeenCalled();
       expect(registry.get("mine")?.disposed).toBe(false);
+    });
+
+    it("keeps the other standby containers once the first one covered the shortfall", () => {
+      const destroy = vi.fn().mockResolvedValue(undefined);
+      const cm = makeContainerManager({
+        containers: [{ sessionId: "warm-1" }, { sessionId: "warm-2" }],
+        standby: new Set(["warm-1", "warm-2"]),
+        destroy,
+      });
+
+      createIdleEnforcer({
+        containerManager: cm,
+        runnerRegistry: registry,
+        getMemoryStats: () => overBudgetWith({ "warm-1": { agentBytes: 20 }, "warm-2": { agentBytes: 20 } }),
+      })();
+
+      expect(destroy.mock.calls).toEqual([["warm-1"]]);
     });
 
     it("takes the warm preview with the standby, and counts both", () => {

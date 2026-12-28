@@ -52,7 +52,7 @@ export function getMessage(err: unknown): string {
 
 // Delete only these children; uploads and other durable siblings must survive.
 export const REGENERABLE_SESSION_SUBDIRS = [
-  "workspace",
+  SESSION_WORKSPACE_SUBDIR,
   OVERLAY_SESSION_SUBDIR,
   // The install marker must not outlive the checkout it describes.
   SESSION_STATE_SUBDIR,

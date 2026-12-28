@@ -9,6 +9,7 @@ import {
   withPreemptiveAuthFallback,
 } from "../shared/git-remote-credential.js";
 import type { GitManager } from "../shared/git.js";
+import { getErrorMessage } from "../shared/utils.js";
 import { findUnownedPushRefusal } from "./services/push-target-guard.js";
 
 export function generateBranchSlug(): string {
@@ -157,7 +158,7 @@ const FETCH_STALL_TIMEOUT_MS = 30_000;
 
 // Missing local credentials must not invalidate an otherwise valid stored token.
 export function isGitAuthError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err);
+  const msg = getErrorMessage(err);
   return (
     msg.includes("Authentication failed") ||
     msg.includes("Invalid username or token") ||
@@ -212,7 +213,7 @@ export async function fetchAndResolveDefaultBranch(
   } catch (err) {
     console.warn(
       `[git] fetchAndResolveDefaultBranch: origin fetch failed for ${workspaceDir} ` +
-        `(resolving from local refs instead): ${err instanceof Error ? err.message : String(err)}`,
+        `(resolving from local refs instead): ${getErrorMessage(err)}`,
     );
     authError = isGitAuthError(err);
     noAccess = authError || isNoAccessError(err);
@@ -295,7 +296,7 @@ export async function syncLocalDefaultBranchToOrigin(workspaceDir: string): Prom
   } catch (err) {
     console.warn(
       `[git] syncLocalDefaultBranchToOrigin: could not move ${branch} to origin/${branch} ` +
-        `for ${workspaceDir}: ${err instanceof Error ? err.message : String(err)}`,
+        `for ${workspaceDir}: ${getErrorMessage(err)}`,
     );
   }
 }

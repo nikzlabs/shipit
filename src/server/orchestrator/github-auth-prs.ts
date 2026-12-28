@@ -130,11 +130,7 @@ export async function findPullRequestAnyState(
   owner: string,
   repo: string,
   head: string,
-): Promise<{
-  url: string; number: number; base: string; title: string; body: string;
-  state: "open" | "closed"; merged_at: string | null; closed_at?: string | null; merge_commit_sha: string | null;
-  head_sha: string | null; additions: number; deletions: number;
-} | null> {
+): Promise<BranchPrFacts | null> {
   const prs = await listPullsByHead<{
     html_url: string; number: number; base: PullBase; title: string; body: string | null;
     state: "open" | "closed"; merged_at: string | null; closed_at?: string | null; merge_commit_sha: string | null;
@@ -179,10 +175,14 @@ export async function findPullRequestAnyState(
   };
 }
 
-export interface TerminalPrFacts {
+export interface BranchPrFacts {
   url: string; number: number; base: string; title: string; body: string;
   state: "open" | "closed"; merged_at: string | null; closed_at?: string | null; merge_commit_sha: string | null;
-  head_sha: string | null; head_ref: string; additions: number; deletions: number;
+  head_sha: string | null; additions: number; deletions: number;
+}
+
+export interface TerminalPrFacts extends BranchPrFacts {
+  head_ref: string;
 }
 
 // Settlement uses the PR number: a reused branch can point to a different PR.
@@ -259,7 +259,7 @@ export async function mergePullRequestAttempt(
       outcome: "indeterminate",
       message:
         `ShipIt did not hear back from GitHub about merging PR #${pullNumber} `
-        + `(${err instanceof Error ? err.message : String(err)}). It may or may not have merged.`,
+        + `(${getErrorMessage(err)}). It may or may not have merged.`,
     };
   }
 

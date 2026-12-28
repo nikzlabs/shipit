@@ -1,8 +1,10 @@
 import fs from "node:fs";
 import { withTreeDir } from "../shared/session-tree.js";
-import { perSessionCredentialsDir } from "./session-credentials-scaffold.js";
+import { perSessionCredentialsDir, SUB_AGENT_HOME_SUBDIR } from "./session-credentials-scaffold.js";
 import { restoreOpenCodeAccount } from "./openai-account-delivery.js";
-import { accountCredentialHarness, accountOwnerHarness } from "./provider-account-manager.js";
+import {
+  accountCredentialHarness, accountOwnerHarness, accountServiceForHarness,
+} from "./provider-account-manager.js";
 import { AgentMergeClaimStore } from "./agent-merge-claims.js";
 import { SettingsProposalStore } from "./settings-proposal-store.js";
 import { reconcileAgentMergeClaims } from "./services/agent-merge-settlement.js";
@@ -10,8 +12,7 @@ import { AgentMergeExecutor } from "./services/agent-merge-executor.js";
 import { serviceForLoginIntegration } from "../shared/catalogue/index.js";
 import path from "node:path";
 import { createDockerClient } from "./docker-client.js";
-import type { AgentId, DockerMemoryStats, HostCpuStats } from "../shared/types.js";
-import type { SessionInfo } from "../shared/types.js";
+import type { AgentId, DockerMemoryStats, HostCpuStats, SessionInfo, VersionInfo } from "../shared/types.js";
 import { globalSystemPromptForTurn, type SystemPromptScope } from "./global-system-prompt.js";
 import { LogStore } from "./log-store.js";
 import type { PrStatusPoller } from "./pr-status-poller.js";
@@ -22,15 +23,13 @@ import { releaseQueuedTurn } from "./queue-drain.js";
 import type { ServiceManager } from "./service-manager.js";
 import type { ResolvedEgressConfig } from "./egress-allowlist.js";
 import type { AppCtx } from "./ws-handlers/types.js";
-import type { AppDeps } from "./app-di.js";
-import type { ManagerSet } from "./app-di.js";
+import type { AppDeps, ManagerSet } from "./app-di.js";
 import { buildAgentRuntime } from "./agents/index.js";
 import { LimitsRegistry } from "./limits-registry.js";
 import { ZaiLimitsProvider, ZAI_SERVICE_ID } from "./limits/zai-limits-provider.js";
 import { XaiLimitsProvider, XAI_SERVICE_ID } from "./limits/xai-limits-provider.js";
 import { limitsModeKey } from "../shared/types/usage-limits-types.js";
 import { credentialOwnerForRouteId } from "./service-routing.js";
-import { accountServiceForHarness } from "./provider-account-manager.js";
 import {
   setupContainerManager,
   buildRunnerFactory,
@@ -134,7 +133,6 @@ import { CodexOAuthRefresher } from "./agents/codex/oauth-refresher.js";
 import { createOAuthAccountRepush } from "./oauth-account-repush.js";
 import { MarketplaceStore } from "./marketplace-store.js";
 import type { UpdateMode } from "./services/updates.js";
-import type { VersionInfo } from "../shared/types.js";
 import type { GenerateText } from "./non-turn-model.js";
 import { makeNonTurnGenerateText } from "./services/non-turn-work.js";
 import { createAutoPushScheduler } from "./services/auto-push-scheduler.js";
@@ -900,10 +898,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
       sessionId: id,
       transientRetryAt: sessionManager.get(id)?.transientRetryAt ?? null,
     }),
-    restoreWorkspace: (sessionId: string) =>
-      restoreSessionWorkspace(
-        sessionManager, createRepoGit, getBareCacheDir, githubAuthManager, repoStore, sessionId,
-      ),
+    restoreWorkspace,
   });
   quotaContinuationRef.ref = quotaContinuationManager;
 
@@ -932,10 +927,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     credentialStore,
     providerAccountManager,
     containerManager,
-    restoreWorkspace: (sessionId: string) =>
-      restoreSessionWorkspace(
-        sessionManager, createRepoGit, getBareCacheDir, githubAuthManager, repoStore, sessionId,
-      ),
+    restoreWorkspace,
   });
   mergeWatchManagerRef.ref = mergeWatchManager;
 
@@ -1084,10 +1076,10 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
       const home = perSessionCredentialsDir(credentialsDir, session.id);
       const sourceForAccount = (id: string) => providerAccountManager.resolveCredentialRoot("codex", id);
       restoreOpenCodeAccount(home, sourceForAccount);
-      const spawns = withTreeDir(home, "sub-agent-homes", (dir) => fs.readdirSync(dir, { withFileTypes: true })) ?? [];
+      const spawns = withTreeDir(home, SUB_AGENT_HOME_SUBDIR, (dir) => fs.readdirSync(dir, { withFileTypes: true })) ?? [];
       for (const entry of spawns) {
         if (entry.isDirectory()) {
-          restoreOpenCodeAccount(path.join(home, "sub-agent-homes", entry.name), sourceForAccount);
+          restoreOpenCodeAccount(path.join(home, SUB_AGENT_HOME_SUBDIR, entry.name), sourceForAccount);
         }
       }
     }

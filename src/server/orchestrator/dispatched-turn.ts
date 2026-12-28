@@ -183,6 +183,9 @@ async function runDispatchedTurnInner(
     return;
   }
 
+  const warnUser = (text: string): void => emitNoticePostTurn(
+    (m) => runner.emitMessage(m), deps.listenerDeps.chatHistoryManager, runner.sessionId, text, "warn",
+  );
   let validatedFiles: FileAttachment[] = [];
   let images: ImageAttachment[] | undefined =
     opts.images && opts.images.length > 0 ? opts.images : undefined;
@@ -191,13 +194,7 @@ async function runDispatchedTurnInner(
     if (opts.files && opts.files.length > 0) {
       const result = await resolveFileAttachments(opts.files, sessionDir);
       if (result.error) {
-        emitNoticePostTurn(
-          (m) => runner.emitMessage(m),
-          deps.listenerDeps.chatHistoryManager,
-          runner.sessionId,
-          `Some attached files couldn't be read: ${result.error}`,
-          "warn",
-        );
+        warnUser(`Some attached files couldn't be read: ${result.error}`);
       } else {
         validatedFiles = result.files;
       }
@@ -205,13 +202,7 @@ async function runDispatchedTurnInner(
     if (opts.uploads && opts.uploads.length > 0) {
       const uploadResult = await resolveUploadRefs(opts.uploads, sessionDir);
       if (uploadResult.error) {
-        emitNoticePostTurn(
-          (m) => runner.emitMessage(m),
-          deps.listenerDeps.chatHistoryManager,
-          runner.sessionId,
-          `Some attached uploads couldn't be read: ${uploadResult.error}`,
-          "warn",
-        );
+        warnUser(`Some attached uploads couldn't be read: ${uploadResult.error}`);
       } else {
         validatedFiles = [...validatedFiles, ...uploadResult.files];
         if (uploadResult.images.length > 0) {
@@ -231,13 +222,7 @@ async function runDispatchedTurnInner(
       undefined,
     );
     if (blindNotice) {
-      emitNoticePostTurn(
-        (m) => runner.emitMessage(m),
-        deps.listenerDeps.chatHistoryManager,
-        runner.sessionId,
-        blindNotice,
-        "warn",
-      );
+      warnUser(blindNotice);
       images = undefined;
     }
   }
@@ -565,13 +550,7 @@ async function runDispatchedTurnInner(
               `retrying (attempt ${noResultRetries}/${MAX_NO_RESULT_RETRIES})`,
           );
           try {
-            emitNoticePostTurn(
-              (m) => runner.emitMessage(m),
-              deps.listenerDeps.chatHistoryManager,
-              runner.sessionId,
-              "The agent didn't start on the first attempt — retrying…",
-              "warn",
-            );
+            warnUser("The agent didn't start on the first attempt — retrying…");
             await runOnce(attempt + 1);
             return true;
           } catch (err) {

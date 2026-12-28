@@ -5,33 +5,20 @@ import { chownToSessionWorker, sessionWorkerUid } from "./session-worker-uid.js"
 import { gitArgsWithHooksDisabled } from "../shared/git-hooks-guard.js";
 import { APPLIED, applyFailed, applyPartial } from "../shared/settings-catalogue/index.js";
 import type { ApplyOutcome } from "../shared/settings-catalogue/index.js";
+import { getErrorMessage } from "../shared/utils.js";
 
 // Creation modes do not repair files or directories from older installations.
 function tightenMode(target: string, mode: number): void {
   try {
     fs.chmodSync(target, mode);
   } catch (err) {
-    console.warn(
-      `[git-config] could not tighten mode on ${target}:`,
-      err instanceof Error ? err.message : String(err),
-    );
+    console.warn(`[git-config] could not tighten mode on ${target}:`, getErrorMessage(err));
   }
 }
 
 export interface GitIdentity {
   name: string;
   email: string;
-}
-
-// Repair persistent grants from older builds; merely stopping writes would leave them active.
-function removeSafeDirectoryGrant(): void {
-  try {
-    execFileSync("git", gitArgsWithHooksDisabled(["config", "--global", "--unset-all", "safe.directory"]), {
-      stdio: "ignore",
-    });
-  } catch {
-    // Absent key or unavailable git.
-  }
 }
 
 // Avoid .git-credentials, which git's credential-store helper may discover automatically.
@@ -83,7 +70,8 @@ export function initGlobalGitConfig(credentialsDir: string): void {
     // git may not be installed yet.
   }
 
-  removeSafeDirectoryGrant();
+  // Repair persistent grants from older builds; merely stopping writes would leave them active.
+  unsetGlobalKey("safe.directory");
 
   // The orchestrator has no SSH keys; HTTPS uses its credential helper.
   const GITHUB_HTTPS_INSTEAD_OF = "url.https://github.com/.insteadOf";
@@ -188,10 +176,7 @@ function pinGlobalFile(credentialsDir: string, key: string, filename: string): v
     // Root-side git reads it too, so the worker must not be able to edit it.
     restoreRootOwnership(target);
   } catch (err) {
-    console.warn(
-      `[git-config] could not create the ${key} file at ${target}:`,
-      err instanceof Error ? err.message : String(err),
-    );
+    console.warn(`[git-config] could not create the ${key} file at ${target}:`, getErrorMessage(err));
     return;
   }
   try {
@@ -216,10 +201,7 @@ function restoreRootOwnership(target: string): void {
   try {
     fs.lchownSync(target, 0, 0);
   } catch (err) {
-    console.warn(
-      `[git-config] could not restore root ownership of ${target}:`,
-      err instanceof Error ? err.message : String(err),
-    );
+    console.warn(`[git-config] could not restore root ownership of ${target}:`, getErrorMessage(err));
   }
 }
 
@@ -343,10 +325,7 @@ export function clearGlobalCredentialHelper(): void {
   try {
     fs.rmSync(globalCredentialFilePath(), { force: true });
   } catch (err) {
-    console.warn(
-      "[git-config] could not remove the global credential file:",
-      err instanceof Error ? err.message : String(err),
-    );
+    console.warn("[git-config] could not remove the global credential file:", getErrorMessage(err));
   }
   reshareGlobalGitConfig();
 }

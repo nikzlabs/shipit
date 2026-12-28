@@ -1546,16 +1546,12 @@ function validateServiceSettings(
     );
   }
   if (containEgress && !trustedProxyShape) {
-    const containedUser = declaredUser;
     // Missing users get ShipIt's UID; a legacy root UID cannot satisfy containment.
     const fillInUid = sessionWorkerUid();
-    const shipitFillsIn = containedUser === "" && fillInUid !== null && fillInUid > 0;
-    const containedUid = /^\d+(?::\d+)?$/.test(containedUser)
-      ? Number(containedUser.split(":", 1)[0])
-      : NaN;
+    const shipitFillsIn = declaredUser === "" && fillInUid !== null && fillInUid > 0;
     if (!shipitFillsIn
-      && (!Number.isInteger(containedUid) || containedUid <= 0
-        || containedUid === EGRESS_RESOLVER_UID || containedUid === EGRESS_PROXY_UID)) {
+      && (!Number.isInteger(declaredUid) || declaredUid <= 0
+        || declaredUid === EGRESS_RESOLVER_UID || declaredUid === EGRESS_PROXY_UID)) {
       throw new ComposeValidationError(
         `Service \`${name}\`: contained services must declare a numeric, non-root \`user:\` `
         + `that is not reserved UID ${EGRESS_RESOLVER_UID} or ${EGRESS_PROXY_UID}. `

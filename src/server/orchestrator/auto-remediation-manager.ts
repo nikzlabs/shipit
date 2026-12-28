@@ -166,8 +166,7 @@ export abstract class AutoRemediationManager<TSignal> {
         if (state.status === "running") {
           state.pendingReset = true;
         } else {
-          this.states.delete(sessionId);
-          this.onDelete(sessionId);
+          this.delete(sessionId);
           this.onChange(sessionId);
         }
       }
@@ -182,8 +181,7 @@ export abstract class AutoRemediationManager<TSignal> {
 
     // Clear resolved state before the running/exhausted checks. Let an active turn finish.
     if (kind !== "fire") {
-      this.states.delete(sessionId);
-      this.onDelete(sessionId);
+      this.delete(sessionId);
       this.onChange(sessionId);
       return;
     }
@@ -264,9 +262,7 @@ export abstract class AutoRemediationManager<TSignal> {
     }
     if (runner.running) {
       // verifyRunningState can synchronously emit idle and re-enter; set deferred first.
-      const wasDeferred = state.status === "deferred";
-      state.status = "deferred";
-      if (!wasDeferred) this.onChange(sessionId);
+      this.defer(sessionId, state);
       const stillRunning = await runner.verifyRunningState();
       if (stillRunning) return;
       // The idle handler may already have fired the attempt.
@@ -294,8 +290,7 @@ export abstract class AutoRemediationManager<TSignal> {
   async onRunnerIdle(sessionId: string): Promise<void> {
     const state = this.states.get(sessionId);
     if (state?.status !== "deferred") return;
-    if (!this.cfg.isGlobalEnabled()) return;
-    if (this.cfg.isSessionEnabled && !this.cfg.isSessionEnabled(sessionId)) return;
+    if (!this.isEnabledFor(sessionId)) return;
 
     if (!this.cachedTriggerActive(sessionId)) {
       state.status = "idle";

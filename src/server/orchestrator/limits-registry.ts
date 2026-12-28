@@ -4,6 +4,7 @@ import type {
   SubscriptionLimitsMap,
 } from "../shared/types.js";
 import type { LimitsProvider } from "./agents/types.js";
+import { getErrorMessage } from "../shared/utils.js";
 
 export interface LimitsRegistryOptions {
   /** Keyed by `${serviceId}:${billingMode}`, not CLI identity. */
@@ -53,7 +54,7 @@ export class LimitsRegistry {
         results.push(await provider.refreshNow(reason, route));
       } catch (err) {
         console.error(`[limits] on-demand refresh for ${modeKey}/${route} failed:`, err);
-        results.push({ routeId: route, outcome: "failed", detail: errMsg(err) });
+        results.push({ routeId: route, outcome: "failed", detail: getErrorMessage(err) });
       }
     }
     await this.refreshOne(modeKey);
@@ -121,10 +122,6 @@ export class LimitsRegistry {
   private broadcast(): void {
     this.sseBroadcast("subscription_limits", { limits: this.getSnapshot() });
   }
-}
-
-function errMsg(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 function windowEqual(

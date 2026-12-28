@@ -1,5 +1,6 @@
 import { createSign } from "node:crypto";
 import { getErrorMessage } from "../shared/utils.js";
+import { githubHeaders } from "./github-api.js";
 
 export interface GitHubAppConfig {
   appId: string;
@@ -143,12 +144,7 @@ export class GitHubAppTokenMinter {
     const config = this.config;
     if (!config) return { ok: false, reason: "not_configured" };
     const jwt = buildAppJwt(config, Math.floor(this.now() / 1000));
-    const headers = {
-      Authorization: `Bearer ${jwt}`,
-      Accept: "application/vnd.github+json",
-      "User-Agent": "ShipIt",
-      "X-GitHub-Api-Version": "2022-11-28",
-    };
+    const headers = { ...githubHeaders(jwt), "X-GitHub-Api-Version": "2022-11-28" };
 
     const instRes = await this.fetchImpl(
       `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/installation`,

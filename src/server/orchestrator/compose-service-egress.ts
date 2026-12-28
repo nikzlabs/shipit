@@ -16,6 +16,7 @@ import {
   EGRESS_RESOLVER_LABEL,
 } from "./egress-dns-install.js";
 import { avoidsClientPorts, EGRESS_RESOLVER_LISTEN, EGRESS_RESOLVER_UID } from "./egress-dns.js";
+import { EGRESS_DECISION_PATH } from "./egress-decision-auth.js";
 import { netnsParentId } from "./egress-orphan-reaper.js";
 import { COMPOSE_NETNS_HOLDER_LABEL, waitForHolderListeners } from "./compose-netns-holder.js";
 import {
@@ -123,8 +124,7 @@ export async function ensureEgressNetwork(
       Labels: { ...labels, "shipit-parent-session": sessionId },
     });
   } catch (error) {
-    const code = error && typeof error === "object" && "statusCode" in error ? Number(error.statusCode) : 0;
-    if (code !== 409) throw error;
+    if (statusCodeOf(error) !== 409) throw error;
   }
   return docker.getNetwork(name);
 }
@@ -448,7 +448,7 @@ async function containRunningServices(opts: ContainComposeServicesOptions): Prom
             ...(opts.config.base ? { base: opts.config.base } : {}),
           }),
           sessionId: opts.sessionId,
-          decisionUrl: `http://${host}:${port}/api/egress/decision`,
+          decisionUrl: `http://${host}:${port}${EGRESS_DECISION_PATH}`,
           ...(opts.config.identityRules ? { identityRules: opts.config.identityRules } : {}),
           labels: { ...sidecarLabels, [EGRESS_PROXY_LABEL]: opts.sessionId },
         });
@@ -476,11 +476,8 @@ async function containRunningServices(opts: ContainComposeServicesOptions): Prom
         await network.disconnect({ Container: info.Id, Force: true });
         routeDetached = true;
       } catch (disconnectError) {
-        const code = disconnectError && typeof disconnectError === "object" && "statusCode" in disconnectError
-          ? Number(disconnectError.statusCode)
-          : 0;
         const message = disconnectError instanceof Error ? disconnectError.message : String(disconnectError);
-        routeDetached = code === 404 || /not connected|no such network|not found/i.test(message);
+        routeDetached = statusCodeOf(disconnectError) === 404 || /not connected|no such network|not found/i.test(message);
       }
       if (finished && await isOffEgressNetwork(container, opts.sessionId)) {
         // The service ended after the listing. Without a route it is safe until the pass of its next start.

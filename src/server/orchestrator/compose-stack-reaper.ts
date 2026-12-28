@@ -9,6 +9,8 @@ import { reapParentlessEgressSidecars } from "./egress-orphan-reaper.js";
 import { releaseSessionNetwork } from "./session-network-release.js";
 
 export const COMPOSE_PROJECT_LABEL = "com.docker.compose.project";
+export const COMPOSE_SERVICE_LABEL = "com.docker.compose.service";
+export const COMPOSE_ONEOFF_LABEL = "com.docker.compose.oneoff";
 export const PARENT_SESSION_LABEL = "shipit-parent-session";
 /** "true" on a service container that Docker restarts by the policy ShipIt gave it. */
 export const DOCKER_RESTARTS_LABEL = "shipit-docker-restarts";
