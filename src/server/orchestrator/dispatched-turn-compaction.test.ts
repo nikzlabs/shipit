@@ -248,8 +248,7 @@ describe("dispatched turn — the docs/295 compaction takeover (req 13)", () => 
     expect(runner.running).toBe(true);
     agents[1]?.emit("event", { type: "agent_result", status: "success", sessionId: "after" });
     agents[1]?.emit("done", 0);
-    await new Promise((r) => setTimeout(r, 50));
-    expect(runner.running).toBe(false);
+    await waitForTurn(() => !runner.running, "the wake ended");
   });
 
   it("does not let the compaction's result count for an ID-less dispatch either", async () => {

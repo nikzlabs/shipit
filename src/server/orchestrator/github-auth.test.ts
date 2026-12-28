@@ -512,7 +512,13 @@ describe("GitHubAuthManager.configureGitCredentials (docs/172 Gap 2 / planning#7
 
     const gone = path.join(tmpDir, "reclaimed-session", "workspace");
     expect(fs.existsSync(gone)).toBe(false);
-    expect(() => mgr.configureGitCredentials(gone)).not.toThrow();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      mgr.configureGitCredentials(gone);
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      error.mockRestore();
+    }
   });
 });
 

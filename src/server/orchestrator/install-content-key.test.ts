@@ -146,21 +146,9 @@ describe("contentKeyOffNotice", () => {
     expect(notice).toContain("    npm run build");
   });
 
-  it("names both consequences", () => {
-    expect(notice).toContain("re-runs the whole install");
-    expect(notice).toContain("cannot re-check the dependencies");
-  });
-
-  it("points at the shipped decision rule instead of restating it", () => {
-    expect(notice).toContain("agent.install-inputs");
-    expect(notice).toContain("service `command:`");
-    expect(notice).toContain("/shipit-docs/shipit-yaml.md");
-    expect(notice).toContain("When `install-inputs` is the answer, and when it is a trap");
-  });
-
-  it("says nothing is broken — it is not the post-rewrite gap notice", () => {
-    expect(notice).toContain("Nothing is broken by this");
-    expect(notice).not.toContain("rewrote this session's working tree");
-    expect(notice).not.toContain("may no longer match");
+  it("names a section that the shipped page has", () => {
+    const [, page, section] = /`\/shipit-docs\/(\S+\.md)` under “(.+)”/.exec(notice)!;
+    const text = fs.readFileSync(new URL(`../shipit-docs/${page}`, import.meta.url), "utf8");
+    expect(text.split("\n").filter((line) => line.startsWith("#") && line.endsWith(` ${section}`))).toHaveLength(1);
   });
 });

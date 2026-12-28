@@ -54,8 +54,8 @@ describe("LogStore", () => {
   });
 
   it("rotates at the cap and a snapshot spans rotated + active", async () => {
-    const chunk = `${"x".repeat(100_000)}\n`;
-    for (let i = 0; i < 15; i++) store.append("s1", "service:big", chunk);
+    const chunks = Array.from({ length: 15 }, (_, i) => `${String(i).padStart(2, "0").repeat(50_000)}\n`);
+    for (const chunk of chunks) store.append("s1", "service:big", chunk);
     await flush();
 
     const active = path.join(root, "s1", "logs", "service-big.log");
@@ -64,7 +64,8 @@ describe("LogStore", () => {
     expect(fs.statSync(active).size).toBeLessThanOrEqual(1_000_000);
     const snap = store.snapshotText("s1", "service:big");
     expect(snap.length).toBeLessThanOrEqual(1_000_000);
-    expect(snap.length).toBeGreaterThan(0);
+    expect(snap.length).toBeGreaterThan(fs.statSync(active).size);
+    expect(chunks.join("").endsWith(snap)).toBe(true);
   });
 
   it("clear() empties a channel; remove() drops the whole logs dir", async () => {

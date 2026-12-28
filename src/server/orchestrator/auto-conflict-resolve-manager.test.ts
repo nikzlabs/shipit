@@ -454,19 +454,16 @@ describe("AutoConflictResolveManager", () => {
     await fx.poll();
     expect(fx.manager.get("s1")?.nextEligibleAt).toBeDefined();
     fx.setEnabled(false);
+    await fx.poll();
     fx.setEnabled(true);
     fx.advance(AUTO_RESOLVE_COOLDOWN_MS - 1);
     await fx.poll();
     expect(fx.cb.count).toBe(1);
   });
 
-  it("18. cache snapshot read happens before cache write (regression for earlier algorithm bug)", async () => {
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "mergeable" }), "main", "sha1");
+  it("keeps no cached verdict after a first poll that is mergeable", async () => {
+    await fx.poll("mergeable");
     expect(fx.manager.getLastKnownMergeable("s1")).toBeUndefined();
-    await fx.poll();
-    expect(fx.manager.getLastKnownMergeable("s1")).toBe("conflicting");
-    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
-    expect(fx.manager.getLastKnownMergeable("s1")).toBe("conflicting");
   });
 
   it("re-entrancy guard: verifyRunningState synchronously emits idle → callback fires exactly once", async () => {

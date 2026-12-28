@@ -149,7 +149,9 @@ describe("connectContainerViaApi", () => {
       return () => { steps.push("end"); };
     });
 
-    try { await connect("shipit-session-s1", "c1"); } catch (err) { expect(err).toBe(failure); }
+    const outcome = connect("shipit-session-s1", "c1");
+    if (failure) await expect(outcome).rejects.toBe(failure);
+    else await outcome;
 
     expect(steps).toEqual(["begin", "connect", "end"]);
   });

@@ -585,6 +585,7 @@ describe("ChatHistoryManager", () => {
         { status: "cancelled", statusDetail: "ShipIt restarted" },
         { finalize: true },
       )).toBe(true);
+      expect(mgr.load("sess-1").find((m) => m.subAgentConsult)?.inProgress).toBeUndefined();
 
       mgr.replaceInProgress("sess-1", [{ role: "assistant", text: "the adopted turn", inProgress: true }]);
 
@@ -592,6 +593,7 @@ describe("ChatHistoryManager", () => {
       expect(cards).toHaveLength(1);
       expect(cards[0]).toMatchObject({ status: "cancelled", statusDetail: "ShipIt restarted" });
     });
+
 
     it("survives the next replaceInProgress even when the patch omits finalize", () => {
       const mgr = new ChatHistoryManager(dbManager);

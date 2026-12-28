@@ -70,10 +70,12 @@ describe("container-origin index", () => {
 
   afterEach(async () => {
     await manager.dispose();
+    vi.useRealTimers();
     vi.unstubAllEnvs();
   });
 
   it("stops asking dockerd about a browser IP once the index is warm", async () => {
+    vi.useFakeTimers();
     const { docker, listContainers } = createFakeDocker([entry("svc", SESSION, SERVICE_IP)]);
     manager = createManager(docker);
 
@@ -86,7 +88,7 @@ describe("container-origin index", () => {
     expect(listContainers.mock.calls.length).toBe(afterFirst);
 
     // Cross the old one-second negative-cache window; immediate repeats would also pass before the fix.
-    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    await vi.advanceTimersByTimeAsync(1_200);
     expect(await manager.getSessionByAnyContainerIp(BROWSER_IP)).toBeUndefined();
     expect(listContainers.mock.calls.length).toBe(afterFirst);
   });

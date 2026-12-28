@@ -159,7 +159,7 @@ const SAFE_ADDED_CAPABILITIES: ReadonlySet<string> = new Set([
  * Service keys ShipIt accepts besides `x-` ones: each has no effect outside the service's
  * container, or is checked in this file (docs/318 req 7, requirements Q15). Others are refused.
  */
-export const CLASSIFIED_SERVICE_FIELDS: ReadonlySet<string> = new Set([
+const CLASSIFIED_SERVICE_FIELDS: ReadonlySet<string> = new Set([
   "attach", "build", "cap_add", "cap_drop", "cgroup", "command", "configs", "container_name",
   "cpu_count", "cpu_percent", "cpu_period", "cpu_quota", "cpu_shares", "cpus", "cpuset",
   "depends_on", "deploy", "develop", "device_cgroup_rules", "devices", "dns", "dns_opt",

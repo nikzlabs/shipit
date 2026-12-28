@@ -519,12 +519,6 @@ describe("registerContainerOriginGuard — cost of the hook", () => {
       expect(res.statusCode).toBe(200);
     }
     expect(listContainers.mock.calls.length).toBe(afterFirst);
-
-    // Cross the old one-second negative-cache window to detect repeated Docker queries.
-    await new Promise((resolve) => setTimeout(resolve, 1_200));
-    const later = await app.inject({ method: "GET", url: "/api/bootstrap", remoteAddress: BROWSER_IP });
-    expect(later.statusCode).toBe(200);
-    expect(listContainers.mock.calls.length).toBe(afterFirst);
   });
 
   it("still denies the Compose service IP the API it resolves through that index", async () => {

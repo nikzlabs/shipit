@@ -52,8 +52,12 @@ describe("buildDnsmasqConfig", () => {
       internalDomains: ["orch.internal"],
       unqualifiedInternalNames: true,
     });
-    expect(cfg).toContain("server=//127.0.0.11");
-    expect(cfg).not.toContain("server=/com/");
+    expect(cfg.split("\n").filter((l) => l.startsWith("server="))).toEqual([
+      "server=/anthropic.com/1.1.1.1",
+      "server=/github.com/1.1.1.1",
+      "server=//127.0.0.11",
+      "server=/orch.internal/127.0.0.11",
+    ]);
   });
 
   it("gives an exact single-label entry no public route, and keeps a suffix entry", () => {

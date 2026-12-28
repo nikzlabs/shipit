@@ -626,19 +626,27 @@ describe("createIdleEnforcer", () => {
       expect(services.stop).not.toHaveBeenCalled();
     });
 
-    it("never stops the stack of a session that still has a viewer", () => {
-      const destroy = vi.fn().mockResolvedValue(undefined);
-      const cm = makeContainerManager({ containers: [], destroy });
-      const busy = registry.getOrCreate("busy", "/tmp/busy", "claude" as AgentId);
-      busy.attachViewer();
-      const services = makeServiceHooks(["busy"]);
-
-      createIdleEnforcer({
+    it("never stops the stack of a reclaimed session that a viewer opened again", async () => {
+      vi.useFakeTimers();
+      const containers = [{ sessionId: "back" }];
+      const cm = makeContainerManager({ containers });
+      idleRunner("back");
+      const services = makeServiceHooks(["back"]);
+      let stats = overBudgetWith({ back: { agentBytes: 12, serviceBytes: 5 } });
+      const enforce = createIdleEnforcer({
         containerManager: cm,
         runnerRegistry: registry,
-        getMemoryStats: overBudget,
+        getMemoryStats: () => stats,
         services: services.hooks,
-      })();
+      });
+      enforce();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(registry.get("back")).toBeUndefined();
+
+      containers.length = 0;
+      registry.getOrCreate("back", "/tmp/back", "claude" as AgentId).attachViewer();
+      stats = overBudgetWith({ back: { serviceBytes: 5 } });
+      enforce();
 
       expect(services.stop).not.toHaveBeenCalled();
     });
@@ -761,7 +769,7 @@ describe("createIdleEnforcer", () => {
       expect(services.stop).not.toHaveBeenCalled();
     });
 
-    it("does not act twice on the same memory snapshot", () => {
+    it("does not act twice on the same memory snapshot", async () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
       const destroy = vi.fn().mockResolvedValue(undefined);
@@ -780,10 +788,12 @@ describe("createIdleEnforcer", () => {
         getMemoryStats: () => snapshot,
       });
       enforce();
-      const afterFirst = destroy.mock.calls.length;
+      expect(destroy).toHaveBeenCalledTimes(2);
+      // Lets both teardowns finish, so that only the snapshot check stops the second pass.
+      await vi.advanceTimersByTimeAsync(0);
       enforce();
 
-      expect(destroy.mock.calls.length).toBe(afterFirst);
+      expect(destroy).toHaveBeenCalledTimes(2);
     });
   });
 

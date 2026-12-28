@@ -749,12 +749,14 @@ describe("changing an ungraduated session's mode rebuilds its container (docs/28
   it("serializes two concurrent writes, so two rebuilds never interleave", async () => {
     let inFlight = 0;
     let maxConcurrent = 0;
+    const storedPerRebuild: (boolean | null)[] = [];
     const localApp = await egressApp(store, sessions, {
       containerManager: { get: () => undefined, resolveEgress: () => undefined },
       reconcileSessionEgress: async () => {
         inFlight += 1;
         maxConcurrent = Math.max(maxConcurrent, inFlight);
         await new Promise((r) => setTimeout(r, 25));
+        storedPerRebuild.push(store.getSessionOverride("warm-1"));
         inFlight -= 1;
         return { action: "restarted" };
       },
@@ -770,7 +772,8 @@ describe("changing an ungraduated session's mode rebuilds its container (docs/28
     ]);
 
     expect(maxConcurrent).toBe(1);
-    expect([true, false]).toContain(store.getSessionOverride("warm-1"));
+    expect(new Set(storedPerRebuild)).toEqual(new Set([true, false]));
+    expect(store.getSessionOverride("warm-1")).toBe(storedPerRebuild.at(-1));
     await localApp.close();
   });
 

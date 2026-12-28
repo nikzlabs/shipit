@@ -295,7 +295,7 @@ describe("isWorkspaceCloneInSyncWithCache", () => {
     git(tmpDir, `clone --bare "${remoteDir}" "${cacheDir}"`);
     git(tmpDir, `clone --local "${cacheDir}" "${workspaceDir}"`);
 
-    try { git(workspaceDir, "symbolic-ref -d refs/remotes/origin/HEAD"); } catch { /* ok */ }
+    git(workspaceDir, "symbolic-ref -d refs/remotes/origin/HEAD");
 
     expect(await isWorkspaceCloneInSyncWithCache(workspaceDir, cacheDir)).toBe(true);
   });
@@ -393,7 +393,12 @@ describe("syncLocalDefaultBranchToOrigin", () => {
     git(workspaceDir, "config user.name test");
     commitFile(workspaceDir, "a.txt", "a\n", "a");
 
-    await expect(syncLocalDefaultBranchToOrigin(workspaceDir)).resolves.toBeUndefined();
+    const refs = git(workspaceDir, "for-each-ref");
+
+    await syncLocalDefaultBranchToOrigin(workspaceDir);
+
+    expect(refs).toContain("refs/heads/shipit/test");
+    expect(git(workspaceDir, "for-each-ref")).toBe(refs);
   });
 });
 

@@ -19,11 +19,9 @@ import {
   ComposeValidationError,
   validateDevices,
   isDevKvmAllowed,
-  ALLOWED_DEVICE,
   parseStopGracePeriodMs,
   UNKNOWN_STOP_GRACE_PERIOD_MS,
   TRUSTED_OPS_PROXY_IMAGE,
-  CLASSIFIED_SERVICE_FIELDS,
   SERVICE_HOME,
   declaresHome,
   dockerDesktopRefusal,
@@ -1415,6 +1413,14 @@ describe("settings that reach outside the service (docs/318 req 7)", () => {
     }
   });
 
+  it("refuses every added capability in a network-restricted session, safe ones too", () => {
+    for (const cap of ["NET_ADMIN", "SYS_PTRACE", "CHOWN"]) {
+      const p = service(`    cap_add: [${cap}]\n`);
+      expect(() => parseComposeFile(p, { dockerSocket: false, containEgress: true }), cap)
+        .toThrow("`cap_add` is not allowed for contained services");
+    }
+  });
+
   describe("an Open session with the local block (docs/319-api-reach-through-host)", () => {
     const isolated = { dockerSocket: false, isolateNetwork: true };
 
@@ -1539,7 +1545,6 @@ describe("settings that reach outside the service (docs/318 req 7)", () => {
     }
     const extension = service("    x-anything: { free: form }\n");
     expect(() => parseComposeFile(extension, { dockerSocket: false })).not.toThrow();
-    expect([...CLASSIFIED_SERVICE_FIELDS].filter((key) => key.startsWith("x-"))).toEqual([]);
   });
 
   describe("a service holding the socket cannot be joined", () => {
@@ -2296,14 +2301,17 @@ describe("writeRootOnlyFile", () => {
   });
 
   it("does not chown the file, even with the worker-uid flag set", () => {
-    const myUid = process.getuid?.();
-    if (myUid === undefined) return;
-    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", String(myUid));
-    const file = path.join(setup(), "override.yml");
-    writeRootOnlyFile(file, "services: {}\n");
-    const before = fs.lstatSync(file).uid;
-    writeRootOnlyFile(file, "services: {}\n");
-    expect(fs.lstatSync(file).uid).toBe(before);
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", "4321");
+    const spies = [
+      vi.spyOn(fs, "chownSync").mockImplementation(() => {}),
+      vi.spyOn(fs, "lchownSync").mockImplementation(() => {}),
+    ];
+    try {
+      writeRootOnlyFile(path.join(setup(), "override.yml"), "services: {}\n");
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
   });
 });
 
@@ -2498,8 +2506,9 @@ describe("generateComposeOverride env_file injection", () => {
         },
       },
     );
-    expect(override).toContain(`${ENV_ROOT}/.env.web`);
-    expect(override).toContain(`${ENV_ROOT}/.env.api`);
+    const { services } = parseYaml(override) as { services: Record<string, { env_file?: string[] }> };
+    expect(services.web.env_file).toEqual([`${ENV_ROOT}/.env.web`]);
+    expect(services.api.env_file).toEqual([`${ENV_ROOT}/.env.api`]);
   });
 
   it("uses supplied absolute env-file paths when serviceEnvFiles is present", () => {
@@ -2669,8 +2678,9 @@ describe("generateComposeOverride — Docker-secrets mode", () => {
         }),
       },
     );
-    expect(override).toContain("shipit-STRIPE_KEY");
-    expect(override).toContain("shipit-DATABASE_URL");
+    const { services } = parseYaml(override) as { services: Record<string, { secrets?: string[] }> };
+    expect(services.web.secrets).toEqual(["shipit-STRIPE_KEY"]);
+    expect(services.api.secrets).toEqual(["shipit-DATABASE_URL", "shipit-STRIPE_KEY"]);
   });
 
   it("does NOT emit env_file when Docker-secrets mode is active", () => {
@@ -2706,12 +2716,11 @@ describe("generateComposeOverride — Docker-secrets mode", () => {
         dockerSecrets: dockerSecretsOpts({ api: ["DATABASE_URL"] }),
       },
     );
-    const redisIdx = override.indexOf("redis:");
-    const apiIdx = override.indexOf("api:");
-    expect(redisIdx).toBeGreaterThan(0);
-    expect(apiIdx).toBeGreaterThan(0);
-    const afterRedis = override.slice(redisIdx, redisIdx + 200);
-    expect(afterRedis).not.toContain("secrets-entrypoint");
+    const { services } = parseYaml(override) as { services: Record<string, Record<string, unknown>> };
+    expect(services.api).toHaveProperty("secrets");
+    expect(services.redis).toBeDefined();
+    expect(services.redis).not.toHaveProperty("secrets");
+    expect(services.redis).not.toHaveProperty("entrypoint");
   });
 
   it("bind-mounts the wrapper from its absolute staged path, even with a workspace volume", () => {
@@ -3020,7 +3029,6 @@ describe("validateDevices (docs/213 — only /dev/kvm)", () => {
     for (const dev of forms) {
       expect(() => validateDevices("emulator", { devices: [dev] }, true)).not.toThrow();
     }
-    expect(ALLOWED_DEVICE).toBe("/dev/kvm");
   });
 
   it("rejects any other device, and a /dev/kvm host remapped to another container device", () => {

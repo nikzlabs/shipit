@@ -9,7 +9,7 @@ import type { McpServerConfig } from "../shared/types/mcp-types.js";
 import type { CredentialRoute } from "../shared/types.js";
 import type { AccountAgentEnvSource } from "./session-agent-env.js";
 import { readCredential } from "../shared/held-credentials.js";
-import { applyLocalMcp, localMcpSpawnEnv, LOCAL_SHIPIT_BRIDGE } from "./local-agent-mcp.js";
+import { applyLocalMcp, localMcpSpawnEnv } from "./local-agent-mcp.js";
 
 function credentialStore(
   agentEnv: Record<string, string> = {},
@@ -103,7 +103,6 @@ describe("applyLocalMcp", () => {
     applyLocalMcp(agent, { credentialStore: credentialStore() });
     agent.run(baseParams);
     expect(agent.writeCtx?.shipitBridge).toBeNull();
-    expect(LOCAL_SHIPIT_BRIDGE).toBeNull();
   });
 
   it("holds the MCP credentials for the placeholder resolution AND the spawn, outside process.env", () => {

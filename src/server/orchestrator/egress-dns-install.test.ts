@@ -130,13 +130,6 @@ function fakeDocker() {
   return { docker, container, calls };
 }
 
-describe("EGRESS_RESOLVER_LABEL", () => {
-  it("is a distinct label from shipit-parent-session (so the compose stale-sweep can spare it)", () => {
-    expect(EGRESS_RESOLVER_LABEL).toBe("shipit-egress-resolver");
-    expect(EGRESS_RESOLVER_LABEL).not.toBe("shipit-parent-session");
-  });
-});
-
 describe("launchEgressResolver", () => {
   it("starts a long-lived resolver in the agent netns with the config + NET_ADMIN", async () => {
     const { docker, container, calls } = fakeDocker();

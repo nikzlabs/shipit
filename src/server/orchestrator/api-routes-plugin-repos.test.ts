@@ -102,8 +102,13 @@ describe("the plugin exec routes — stdin", () => {
   });
 
   it("does not run a call again that it has, while the command runs and after, and leaves the first its input", async () => {
+    let started = false;
+    run = (request) => {
+      started = true;
+      return cat(request);
+    };
     const running = exec({ stdinId: "call-5" });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await vi.waitFor(() => expect(started).toBe(true));
 
     const second = await exec({ stdinId: "call-5" });
     expect(second.statusCode).toBe(409);

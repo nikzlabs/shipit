@@ -314,8 +314,13 @@ describe("same-turn quota failover (docs/252 phase 5, req 12)", () => {
     await waitFor(() => agents.length === 1, "retry dispatched");
 
     const history = deps.listenerDeps.chatHistoryManager;
-    expect(history.replaceInProgress).toHaveBeenCalledWith("s1", expect.any(Array));
+    expect(history.replaceInProgress).toHaveBeenLastCalledWith(
+      "s1",
+      expect.arrayContaining([expect.objectContaining({ text: "partial work" })]),
+    );
     expect(history.finalizeInProgress).toHaveBeenCalledWith("s1");
+    expect(vi.mocked(history.finalizeInProgress).mock.invocationCallOrder.at(-1)!)
+      .toBeGreaterThan(vi.mocked(history.replaceInProgress).mock.invocationCallOrder.at(-1)!);
     runner.dispose({ force: true });
   });
 

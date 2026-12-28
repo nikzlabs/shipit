@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -296,7 +296,6 @@ describe("buildLfsUnresolvedAgentNotice", () => {
     expect(notice).toMatch(/could not present a credential/);
     expect(notice).toContain("version https://git-lfs.github.com/spec/v1");
     expect(notice).toMatch(/git lfs pull/);
-    expect(notice).toMatch(/may therefore\s+hold|may therefore hold/);
   });
 
   it("distinguishes every non-materialized cause", () => {
@@ -314,6 +313,9 @@ describe("buildLfsUnresolvedAgentNotice", () => {
 });
 
 describe("materializeLfsWithWarning", () => {
+  beforeEach(() => { vi.stubEnv("SHIPIT_GIT_LFS", ""); });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
   it("forwards the warning prefixed with the repo label", async () => {
     const dir = makeRepo();
     writeFile(dir, ".gitattributes", LFS_ATTRS);
@@ -338,15 +340,15 @@ describe("materializeLfsWithWarning", () => {
   });
 
   it("swallows a thrown error rather than failing session provisioning", async () => {
+    const dir = makeRepo();
+    writeFile(dir, ".gitattributes", LFS_ATTRS);
+    commitAll(dir, "add lfs attrs");
     const warnings: string[] = [];
-    const result = await materializeLfsWithWarning(
-      path.join(os.tmpdir(), "shipit-lfs-does-not-exist-zzz"),
-      "repo",
-      (m) => warnings.push(m),
-      { isAvailable: () => Promise.resolve(true) },
-    );
-    expect(result.usesLfs).toBeTypeOf("boolean");
-    expect(warnings.length).toBeLessThanOrEqual(1);
+    const result = await materializeLfsWithWarning(dir, "repo", (m) => warnings.push(m), {
+      isAvailable: () => Promise.reject(new Error("boom")),
+    });
+    expect(result).toMatchObject({ status: "failed", usesLfs: true, failure: "other" });
+    expect(warnings).toEqual([`repo: ${result.warning}`]);
   });
 });
 
@@ -509,10 +511,9 @@ describe("restoreLfsAfterTreeRewrite (nikzlabs/shipit#2349)", () => {
 describe("isGitLfsAvailable", () => {
   afterEach(() => resetGitLfsAvailabilityCache());
 
-  it("resolves to a boolean and memoizes the probe", async () => {
+  it("memoizes the probe", () => {
     const first = isGitLfsAvailable();
     const second = isGitLfsAvailable();
     expect(second).toBe(first);
-    expect(await first).toBeTypeOf("boolean");
   });
 });

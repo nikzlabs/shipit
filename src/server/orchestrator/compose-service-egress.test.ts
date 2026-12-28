@@ -195,15 +195,27 @@ describe("containComposeServices", () => {
     expect(events).toEqual(["pause", "connect", "unpause", "stop"]);
   });
 
-  it("force-removes a service when stop and NAT detach both fail", async () => {
+  it("force-removes a service that does not stop", async () => {
+    const events: string[] = [];
+    const { docker, container } = fakeDocker(events);
+    installFirewall.mockRejectedValueOnce(new Error("iptables failed"));
+    container.stop.mockRejectedValueOnce(new Error("stop failed"));
+
+    await expect(contain(docker, { dnsEnabled: true, proxyEnabled: true })).rejects.toThrow("egress containment failed for 1 Compose service");
+
+    expect(container.stop).toHaveBeenCalled();
+    expect(container.remove).toHaveBeenCalledWith({ force: true });
+  });
+
+  it("force-removes a service whose NAT route cannot be detached, without resuming it", async () => {
     const events: string[] = [];
     const { docker, container, network } = fakeDocker(events);
     installFirewall.mockRejectedValueOnce(new Error("iptables failed"));
-    container.stop.mockRejectedValueOnce(new Error("stop failed"));
     network.disconnect = vi.fn(async () => { throw new Error("disconnect failed"); });
 
     await expect(contain(docker, { dnsEnabled: true, proxyEnabled: true })).rejects.toThrow("egress containment failed for 1 Compose service");
 
+    expect(container.unpause).not.toHaveBeenCalled();
     expect(container.remove).toHaveBeenCalledWith({ force: true });
   });
 
