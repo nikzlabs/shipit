@@ -252,10 +252,7 @@ export function useWebSocket(url: string | null): UseWebSocketReturn {
       // The socket this probe was asking about is gone; its answer decides nothing.
       settleProbe("abandoned");
       messageQueueRef.current = [];
-      if (reconnectTimerRef.current) {
-        clearTimeout(reconnectTimerRef.current);
-        reconnectTimerRef.current = null;
-      }
+      clearReconnectTimer();
       if (wsRef.current === ws) {
         wsRef.current = null;
       }
@@ -266,7 +263,7 @@ export function useWebSocket(url: string | null): UseWebSocketReturn {
         ws.close();
       }
     };
-  }, [url, connectAttempt, armHiddenRelease, clearForegroundRetryTimers, settleProbe]);
+  }, [url, connectAttempt, armHiddenRelease, clearForegroundRetryTimers, clearReconnectTimer, settleProbe]);
 
   const send = useCallback((data: unknown): boolean => {
     // Refuse while a probe is open: the socket may be dead, and the caller would show a false

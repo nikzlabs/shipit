@@ -2,7 +2,7 @@ import type { ScheduleTiming, SessionCapabilities, SessionStartTarget } from "./
 
 /** docs/324-scheduled-sessions — a schedule's values in words, for the cards and `shipit schedule list`. */
 
-const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+export const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const clock = (time: { hour: number; minute: number }) => `${pad(time.hour)}:${pad(time.minute)}`;

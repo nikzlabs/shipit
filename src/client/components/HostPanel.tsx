@@ -5,22 +5,12 @@ import { ArrowClockwiseIcon, WarningIcon } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../design-tokens.js";
 import { Button } from "./ui/button.js";
 import { formatRelativeDate } from "../utils/dates.js";
-import { ShipitSourceStatusCard } from "./ShipitSourceStatusCard.js";
+import { ShipitSourceStatusCard, type SourceStatus } from "./ShipitSourceStatusCard.js";
 import { useSessionStore } from "../stores/session-store.js";
 import type { HostOverview, HostContainerInfo } from "../../server/shared/types.js";
 
 interface HostPanelProps {
   isActiveTab: boolean;
-}
-
-interface SourceStatus {
-  available: boolean;
-  ref?: string;
-  shortRef?: string;
-  exact: boolean;
-  refSource?: "build-id" | "checkout-head";
-  remoteUrl?: string;
-  reason?: string;
 }
 
 const POLL_MS = 5000;

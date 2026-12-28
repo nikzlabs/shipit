@@ -6,7 +6,7 @@ import type { ModelInfo } from "../utils/model-info.js";
 import { formatTokenCount, getContextLevel } from "../utils/model-info.js";
 import type { TurnUsage, UsageTotals } from "../../server/shared/types.js";
 import { turnContextTokens } from "../../server/shared/types.js";
-import { sessionRunningFigure } from "../../server/shared/types/usage-types.js";
+import { EMPTY_USAGE_TOTALS, sessionRunningFigure } from "../../server/shared/types/usage-types.js";
 import {
   RUNNING_FIGURE_TITLE, formatCost, formatEstimate, turnCostDisplay,
 } from "../utils/format-cost.js";
@@ -26,11 +26,7 @@ const levelBarColors: Record<string, string> = {
 };
 
 function fallbackTotals(turns: TurnUsage[]): UsageTotals {
-  const totals: UsageTotals = {
-    meteredCostUsd: 0, meteredTurns: 0, meteredTokens: 0,
-    atApiRatesUsd: 0, includedTurns: 0, includedTokens: 0,
-    legacyCostUsd: 0, legacyTurns: 0, legacyTokens: 0,
-  };
+  const totals: UsageTotals = { ...EMPTY_USAGE_TOTALS };
   for (const t of turns) {
     const tokens = t.inputTokens + t.outputTokens + (t.cacheRead ?? 0) + (t.cacheCreate ?? 0);
     if (t.billingMode === "sub") {

@@ -3,7 +3,7 @@
 import { CheckCircleIcon, GitCommitIcon, WarningIcon } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../design-tokens.js";
 
-interface SourceStatus {
+export interface SourceStatus {
   available: boolean;
   ref?: string;
   shortRef?: string;

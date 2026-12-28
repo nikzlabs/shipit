@@ -30,6 +30,7 @@ import { useSurfaceLuminance } from "../hooks/useSurfaceLuminance.js";
 import { adaptColorForSurface } from "../utils/status-color.js";
 import { ICON_SIZE } from "../design-tokens.js";
 import { linkOfIssue } from "../stores/issue-rule-store.js";
+import { issueLookupId } from "../stores/issues-store.js";
 import { isGitHubTracker } from "../../server/shared/tracker-id.js";
 import type {
   IssueLabel,
@@ -90,11 +91,6 @@ export interface IssuesViewerProps {
 const INCOMPLETE_LIST_TITLE =
   "ShipIt stopped reading before this tracker's oldest issues, so they are not shown, searched " +
   "or counted. Open an older one by its reference.";
-
-function shortIdentifier(identifier: string): string {
-  const hash = identifier.indexOf("#");
-  return hash === -1 ? identifier : identifier.slice(hash + 1);
-}
 
 function AssigneeLabel({ assignee }: { assignee: NonNullable<TrackerIssue["assignee"]> }) {
   return (
@@ -218,7 +214,7 @@ function IssueRow({
       className={`${ROW_GRID} group relative py-3 pr-3 pl-[calc(0.75rem+var(--mind,0px))] @md:pl-[calc(0.75rem+var(--dind,0))] cursor-pointer transition-colors focus:outline-none hover:bg-(--color-bg-hover) focus-visible:bg-(--color-bg-hover) before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:rounded-r before:bg-(--color-accent) before:opacity-0 before:transition-opacity group-hover:before:opacity-100 focus-visible:before:opacity-100`}
     >
       <span className={`[grid-area:id] ${FIRST_LINE} text-[11px] font-mono text-(--color-text-tertiary) group-hover:text-(--color-text-secondary) transition-colors min-w-0`}>
-        <span className="truncate">{shortIdentifier(issue.identifier)}</span>
+        <span className="truncate">{issueLookupId(issue.identifier)}</span>
       </span>
 
       <div className="[grid-area:title] min-w-0">

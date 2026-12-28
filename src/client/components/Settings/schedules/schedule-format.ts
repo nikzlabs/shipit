@@ -3,8 +3,6 @@ import type { SessionStartTarget } from "../../../../server/shared/types.js";
 
 /** docs/324-scheduled-sessions — how Settings → Schedules and the run banner put a schedule into words. */
 
-export const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-
 /** The sandbox grants the target names, in the Sandbox dialog's order. */
 export function targetInWords(target: SessionStartTarget): string {
   if (target.kind === "repo") return parseRepoLabel(target.repoUrl);

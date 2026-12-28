@@ -29,6 +29,7 @@ import {
   NETWORK_MODE_LABEL,
   enforcementWarning,
   notifySessionNetworkModeChanged,
+  resolvesToContained,
   useSessionNetworkMode,
 } from "../../hooks/useSessionNetworkMode.js";
 import type {
@@ -44,8 +45,6 @@ import type {
  * never restarts it: the restart is a button, disabled during a turn, because it would kill the
  * agent.
  */
-
-type Mode = "inherit" | "contained" | "open";
 
 export function SessionSettingsDialog({
   sessionId,
@@ -77,7 +76,7 @@ export function SessionSettingsDialog({
    * closed or for a sandbox.
    */
   const net = useSessionNetworkMode(open && !isSandbox ? sessionId : null);
-  const mode: Mode | undefined = net.loaded ? net.mode : undefined;
+  const mode = net.loaded ? net.mode : undefined;
 
   // eslint-disable-next-line no-restricted-syntax -- external system sync: read this sandbox's grants when the dialog opens
   useEffect(() => {
@@ -156,10 +155,10 @@ export function SessionSettingsDialog({
   };
 
   const pendingRestart = isSandbox ? capabilityPendingRestart : net.pendingRestart;
-  const sessionContained = mode === "open" ? false : mode === "contained" ? true : net.globalEnabled;
 
-  const enforcementNotice =
-    mode !== undefined && sessionContained ? enforcementWarning(net.enforcementStatus) : null;
+  const enforcementNotice = mode !== undefined && resolvesToContained(mode, net.globalEnabled)
+    ? enforcementWarning(net.enforcementStatus)
+    : null;
 
   const globalLabel = net.globalEnabled ? "Contained" : "Open";
 

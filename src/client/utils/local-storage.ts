@@ -2,7 +2,7 @@ import type { AgentId, IssuePriorityLevel, PermissionMode } from "../../server/s
 import type { IssueFilters } from "../components/issues-filter.js";
 import { DEFAULT_SORT_PREFS, type GroupKey, type SortDir, type SortKey, type SortPrefs } from "../components/issues-sort.js";
 import type { BillingMode, ModelSelection } from "../../server/shared/catalogue/index.js";
-import { parseSelection, resolveModelSelection, selectionExists, serializeSelection } from "../../server/shared/catalogue/index.js";
+import { knownAgentId, parseSelection, resolveModelSelection, selectionExists, serializeSelection } from "../../server/shared/catalogue/index.js";
 import { BROWSER_SETTINGS } from "../../server/shared/settings-catalogue/browser-settings.js";
 
 export function parseJsonWithFallback<T>(
@@ -102,11 +102,8 @@ export function saveRightTab(tab: SavedRightTab): void {
 
 export function getSavedAgentId(): AgentId {
   try {
-    const saved = localStorage.getItem(AGENT_PREFERENCE_KEY);
-    if (
-      saved === "claude" || saved === "codex" || saved === "opencode"
-      || saved === "opencode2" || saved === "grok" || saved === "antigravity"
-    ) return saved;
+    const saved = knownAgentId(localStorage.getItem(AGENT_PREFERENCE_KEY) ?? undefined);
+    if (saved) return saved;
   } catch {
     // localStorage may be unavailable
   }
@@ -139,15 +136,9 @@ export function getParkedHarness(): ParkedHarness | undefined {
     (parsed) => {
       if (typeof parsed !== "object" || parsed === null) return undefined;
       const value = parsed as Partial<ParkedHarness>;
-      if (
-        // eslint-disable-next-line no-restricted-syntax -- runtime input validation: localStorage is user-writable and outlives a build, so a value that is not a known harness id must be rejected before it is handed back as one (same check as `getSavedAgentId`)
-        value.agentId !== "claude" && value.agentId !== "codex"
-        // eslint-disable-next-line no-restricted-syntax -- same validation, continued across the wrapped condition
-        && value.agentId !== "opencode" && value.agentId !== "grok"
-        // eslint-disable-next-line no-restricted-syntax -- same validation, continued across the wrapped condition
-        && value.agentId !== "opencode2" && value.agentId !== "antigravity"
-      ) return undefined;
-      return { agentId: value.agentId, ...(value.model ? { model: value.model } : {}) };
+      const agentId = knownAgentId(value.agentId);
+      if (!agentId) return undefined;
+      return { agentId, ...(value.model ? { model: value.model } : {}) };
     },
   );
 }

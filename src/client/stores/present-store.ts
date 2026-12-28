@@ -37,14 +37,7 @@ export interface Presentation {
   content?: string;
 }
 
-interface PresentationMeta {
-  presentId: string;
-  mimeType: string;
-  title?: string;
-  filePath: string;
-  createdAt: string;
-  inline?: boolean;
-}
+type PresentationMeta = Omit<Presentation, "content">;
 
 /**
  * A place inside a presented artifact that a `shipit-present:` pointer asked to

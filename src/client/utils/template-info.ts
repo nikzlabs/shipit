@@ -1,9 +1,3 @@
+import type { ProjectTemplate } from "../../server/shared/types.js";
 
-
-export interface TemplateInfo {
-  id: string;
-  name: string;
-  description: string;
-  category: "frontend" | "fullstack" | "backend" | "utility";
-  icon: string;
-}
+export type TemplateInfo = Omit<ProjectTemplate, "files">;

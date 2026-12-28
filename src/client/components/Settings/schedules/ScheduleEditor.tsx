@@ -10,13 +10,14 @@ import { RoleSelector, useRolePickerState } from "../../MessageInput/RoleSelecto
 import { PermissionModeSelector } from "../../PermissionModeSelector.js";
 import { SandboxCapabilityToggles } from "../../SandboxCapabilityToggles.js";
 import { ToggleSwitch } from "../ToggleSwitch.js";
-import { eligibleModelsOf, harnessesForModel, serviceKeyOf } from "../../pickers/model-choice.js";
+import { eligibleModelsOf, harnessesForModel, modelsOfService, serviceKeyOf, servicesOf } from "../../pickers/model-choice.js";
 import { modeFromOverride, overrideFromMode, useComposerNetworkMode } from "../../../hooks/useSessionNetworkMode.js";
 import { useUiStore } from "../../../stores/ui-store.js";
 import { useRepoStore } from "../../../stores/repo-store.js";
 import { saveSchedule } from "../../../stores/schedule-store.js";
 import { parseRepoLabel } from "../../../utils/repo-label.js";
 import { errorText, responseError } from "../../../utils/response-error.js";
+import { WEEKDAY_NAMES } from "../../../../server/shared/schedule-describe.js";
 import { nextRuns, timingProblem, timingToCron } from "../../../../server/shared/schedule-timing.js";
 import { START_PARAM_LABELS } from "../../../../server/shared/session-start-labels.js";
 import { reasoningOptionsFor } from "../../../../server/shared/catalogue/index.js";
@@ -31,7 +32,7 @@ import {
   type SshHostPublic,
 } from "../../../../server/shared/types.js";
 import type { AgentOption, EligibleModelOption } from "../../../agent-types.js";
-import { WEEKDAYS, browserTimeZone, formatRunTime } from "./schedule-format.js";
+import { browserTimeZone, formatRunTime } from "./schedule-format.js";
 
 /**
  * docs/324-scheduled-sessions reqs 11, 19 — everything a schedule holds, edited in one place.
@@ -366,7 +367,7 @@ function TimingFields({ timing, onChange }: { timing: ScheduleTiming; onChange: 
           className={INPUT_CLASS}
           data-testid="schedule-editor-weekday"
         >
-          {WEEKDAYS.map((day, i) => <option key={day} value={i}>{day}</option>)}
+          {WEEKDAY_NAMES.map((day, i) => <option key={day} value={i}>{day}</option>)}
         </select>
       )}
       {timing.kind === "once" && (
@@ -503,7 +504,9 @@ function ModelFields({
   const harnesses = agents.filter((a) => a.installed);
   const harness = agents.find((a) => a.id === params.agent);
   const models = harness ? (harness.eligibleModels ?? []) : eligibleModelsOf(agents);
-  const groups = groupByService(models);
+  const groups = servicesOf(models).map((service) => (
+    { ...service, key: serviceKeyOf(service), models: modelsOfService(models, service) }
+  ));
   const selection = selectionOf(params);
   const levels = levelsFor(params, agents);
   const levelHarness = agents.find((a) => a.id === effectiveHarness(params, agents));
@@ -636,19 +639,6 @@ function ModelFields({
   );
 }
 
-function groupByService(models: EligibleModelOption[]) {
-  const groups: { key: string; serviceId: string; serviceName: string; billingMode: "sub" | "key"; models: EligibleModelOption[] }[] = [];
-  for (const model of models) {
-    const key = serviceKeyOf(model);
-    let group = groups.find((g) => g.key === key);
-    if (!group) {
-      group = { key, serviceId: model.serviceId, serviceName: model.serviceName, billingMode: model.billingMode, models: [] };
-      groups.push(group);
-    }
-    group.models.push(model);
-  }
-  return groups;
-}
 
 /** As Session settings grants them (docs/305-ssh-hosts); shown only when the registry has any. */
 function SshHostsField({ selected, onChange }: { selected: string[]; onChange: (ids: string[]) => void }) {

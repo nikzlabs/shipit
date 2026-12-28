@@ -10,6 +10,7 @@
 
 import { useEventListener } from "../hooks/useEventListener.js";
 import { Spinner } from "./Spinner.js";
+import { formatElapsed } from "./MicButton.js";
 import { createPortal } from "react-dom";
 import {
   StopIcon, XIcon,
@@ -19,13 +20,6 @@ import {
 import { ICON_SIZE } from "../design-tokens.js";
 import { Dialog } from "./ui/dialog.js";
 import type { VoiceInputApi } from "../voice/use-voice-input.js";
-
-function formatElapsed(ms: number): string {
-  const total = Math.floor(ms / 1000);
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-}
 
 export function MobileRecordingOverlay({ voice }: { voice: VoiceInputApi }) {
   const { state, elapsedMs, errorMessage, canRetryTranscription } = voice;

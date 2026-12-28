@@ -21,7 +21,7 @@ import { Popover, PopoverAnchor, PopoverContent } from "./ui/popover.js";
 import { VoiceErrorPanel } from "./VoiceErrorPanel.js";
 import type { VoiceInputApi } from "../voice/use-voice-input.js";
 
-function formatElapsed(ms: number): string {
+export function formatElapsed(ms: number): string {
   const total = Math.floor(ms / 1000);
   const m = Math.floor(total / 60);
   const s = total % 60;
