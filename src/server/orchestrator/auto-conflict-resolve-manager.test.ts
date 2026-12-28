@@ -461,6 +461,11 @@ describe("AutoConflictResolveManager", () => {
     expect(fx.cb.count).toBe(1);
   });
 
+  it("keeps no cached verdict after a first poll that is mergeable", async () => {
+    await fx.poll("mergeable");
+    expect(fx.manager.getLastKnownMergeable("s1")).toBeUndefined();
+  });
+
   it("re-entrancy guard: verifyRunningState synchronously emits idle → callback fires exactly once", async () => {
     const runner = makeRunner(true);
     runner.onVerify = () => {

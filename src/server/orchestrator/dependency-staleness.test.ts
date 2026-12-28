@@ -95,7 +95,7 @@ describe("dependencyGapAgentPrefix", () => {
 });
 
 describe("dependencyGapSummary", () => {
-  it("is a complete sentence that contradicts the service row beside it", () => {
+  it("names the rewrite on one line", () => {
     const summary = dependencyGapSummary(NOT_KEYED);
     expect(summary).toContain("a sync onto the latest base");
     expect(summary).not.toContain("\n");

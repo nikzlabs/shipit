@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -313,6 +313,9 @@ describe("buildLfsUnresolvedAgentNotice", () => {
 });
 
 describe("materializeLfsWithWarning", () => {
+  beforeEach(() => { vi.stubEnv("SHIPIT_GIT_LFS", ""); });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
   it("forwards the warning prefixed with the repo label", async () => {
     const dir = makeRepo();
     writeFile(dir, ".gitattributes", LFS_ATTRS);

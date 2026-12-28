@@ -9,8 +9,10 @@ import {
   lfsObjectPath,
   createLfsBlobResolver,
 } from "./git-lfs-blob.js";
+import { isGitLfsAvailable } from "./git-lfs.js";
 
 const MB = 1_048_576;
+const hasGitLfs = await isGitLfsAvailable();
 
 function pointerFor(content: Buffer): string {
   const oid = crypto.createHash("sha256").update(content).digest("hex");
@@ -148,13 +150,13 @@ describe("createLfsBlobResolver", () => {
 });
 
 describe("createLfsBlobResolver with the real git-lfs binary", () => {
-  it("reports a real smudge miss as null", async () => {
+  it.skipIf(!hasGitLfs)("reports a real smudge miss as null", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const dir = makeRepo();
     execSync("git lfs install --local", { cwd: dir, stdio: "ignore" });
     fs.writeFileSync(path.join(dir, ".gitattributes"), "*.png filter=lfs diff=lfs merge=lfs -text\n");
 
-    const resolve = createLfsBlobResolver(dir);
+    const resolve = createLfsBlobResolver(dir, { networkBudget: 1 });
     const missing = await resolve(pointerFor(Buffer.from("never uploaded")), "a.png", 2 * MB);
     expect(missing).toBeNull();
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("Could not fetch LFS content for a.png"));

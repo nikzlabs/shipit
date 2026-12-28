@@ -48,8 +48,7 @@ No new polling, no new API calls. The mergeable field is already in the existing
 
 **Headless gating — the poll must stay alive with no viewer.** "Piggyback on the existing per-repo poll" carries a hidden dependency: the poll loop only runs while `PollingGlobalGate.isOpen()` is true (`polling-global-gate.ts`), and with no browser viewer attached the gate is open only if `anyAutonomousActionInFlight()` finds a reason. Auto-resolve must register as one of those reasons — exactly like auto-fix does (planning#64) — or a viewerless session with a conflict is never polled, the conflict is never observed, and the rebase never fires. The gate therefore checks `autoConflictResolve.isEnabledFor(sessionId)` (armed) and `status === "running"`, mirroring the auto-fix armed/running checks. Without this the feature silently only worked while a tab was open (the same chicken-and-egg the planning#64 auto-fix fix described, on a path that fix didn't touch). Covered by `polling-global-gate.test.ts` ("armed auto-resolve … keeps the gate open").
 
-**`mergeable === "unknown"` handling.** GitHub returns `UNKNOWN` while it's computing mergeability — common right after a push (mapped to `"unknown"` in `pr-status-poller.ts`, near the REST fallback at line ~693). If we naively edge-detect, a single sticky conflict will oscillate `conflicting → unknown → conflicting` and re-fire on every flop-back. The manager carries forward the **last non-unknown value** of `mergeable` per session in `lastKnownMergeable` and runs the edge test against *that*, not the raw `prev` summary. An `unknown` poll is treated as "no change" and never triggers, never resets. (The filter has to live in the manager — not the poller — because UNKNOWN-flop-back protection needs the cached history, not just the raw `prev` summary.)
-
+**`mergeable === "unknown"` handling.** GitHub returns `UNKNOWN` while it's computing mergeability — common right after a push (mapped to `"unknown"` in `pr-status-poller.ts`, near the REST fallback at line ~693). The manager carries forward the **last non-unknown value** of `mergeable` per session in `lastKnownMergeable`. An `unknown` poll is treated as "no change" and never triggers, never resets.
 ### Manager: `AutoConflictResolveManager`
 
 Mirrors `AutoFixManager` in shape so future readers map between them on sight. Lives in `src/server/orchestrator/auto-conflict-resolve-manager.ts`.
@@ -103,7 +102,7 @@ export class AutoConflictResolveManager {
 
 `handleTransition` logic:
 
-The algorithm relies on the cap + cooldown to prevent runaway firing, NOT on edge detection. There is no "fire only on the mergeable→conflicting edge" rule — that turns out to be both unnecessary (cap+cooldown gate it) and incompatible with retry semantics (a sticky conflict after the cooldown expires would be unable to re-fire). The `lastKnownMergeable` cache exists only to filter UNKNOWN polls.
+The algorithm relies on the cap + cooldown to prevent runaway firing, NOT on edge detection. There is no "fire only on the mergeable→conflicting edge" rule — that turns out to be both unnecessary (cap+cooldown gate it) and incompatible with retry semantics (a sticky conflict after the cooldown expires would be unable to re-fire). The `lastKnownMergeable` cache filters UNKNOWN polls, and the idle and manual-retry paths read it.
 
 1. If `current.mergeable === "unknown"` → return. Do not touch the cache. Only the polled head counts: another head than the last one ends a deferral and the arbiter's suppression (see "Settle window after a successful force-push").
 2. (Removed: no step reads the previous value.)

@@ -40,7 +40,7 @@ describe("buildAgentSystemInstructions", () => {
     expect(new Set(rendered).size).toBe(rendered.length);
   });
 
-  it("tells Codex, but not Claude, to execute clearly implied in-scope actions", () => {
+  it("includes the implied-action fragment for Codex, but not for Claude or without an agent", () => {
     const fragment = fs.readFileSync(
       new URL("./agents/codex/implied-action.md", import.meta.url),
       "utf8",

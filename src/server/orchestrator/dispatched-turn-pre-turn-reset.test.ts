@@ -68,6 +68,7 @@ describe("dispatched turn — pre-turn merged-branch reset (planning#333)", () =
     const { deps } = makeDispatchTurnDeps(agents, []);
     const { hook, delivered } = makeResetHook();
     deps.preTurnReset = hook;
+    deps.listenerDeps.chatHistoryManager.append = (_sid, msg) => delivered.push(msg.role);
 
     runner = makeRunner();
     runner.setSystemTurnDeps(deps);
@@ -75,7 +76,7 @@ describe("dispatched turn — pre-turn merged-branch reset (planning#333)", () =
     await flushTurn();
 
     // The real hook deduplicates delivery; this stub checks both triggers.
-    expect(delivered).toEqual(["anchor", "ensure"]);
+    expect(delivered).toEqual(["user", "anchor", "ensure"]);
   });
 
   it("still delivers the record when the turn dies during setup", async () => {

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ContainerSessionRunner } from "./container-session-runner.js";
-import { WorkerAbortedError } from "./worker-http.js";
+import { WorkerAbortedError, WorkerTimeoutError } from "./worker-http.js";
 import { clearActivationState, getPluginPrepareFailures } from "./services/plugin-activation.js";
 import {
   forgetServiceMcpSpawn,
@@ -684,10 +684,11 @@ describe("ContainerSessionRunner — sub-agent spawn cancellation (planning#280)
       expect(request.mock.calls[0][0]).toMatchObject({ timeout: SUB_AGENT_TRANSPORT_TIMEOUT_MS });
       expect(SUB_AGENT_TRANSPORT_TIMEOUT_MS).toBeGreaterThan(DEFAULT_SUB_AGENT_TIMEOUT_MS);
 
-      runner.dispose({ force: true });
-      await expect(spawn).rejects.toBeInstanceOf(WorkerAbortedError);
+      request.mock.results[0].value.emit("timeout");
+      await expect(spawn).rejects.toBeInstanceOf(WorkerTimeoutError);
     } finally {
       request.mockRestore();
+      runner.dispose({ force: true });
       await worker.close();
     }
   });

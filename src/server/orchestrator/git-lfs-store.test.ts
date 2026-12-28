@@ -81,6 +81,20 @@ describe("git-lfs-store", () => {
       expect(fs.statSync(dstPath).ino).toBe(fs.statSync(srcPath).ino);
     });
 
+    it("shares one inode across two clones of the same cache", () => {
+      const oid = "1122334455667788";
+      const srcPath = writeCacheObject(cacheDir, oid, "shared");
+      const other = path.join(tmpDir, "sessions", "s2");
+      fs.mkdirSync(path.join(other, ".git"), { recursive: true });
+
+      linkLfsObjectsIntoClone(cacheDir, sessionDir);
+      linkLfsObjectsIntoClone(cacheDir, other);
+
+      for (const clone of [sessionDir, other]) {
+        expect(fs.statSync(clonePathFor(clone, oid)).ino).toBe(fs.statSync(srcPath).ino);
+      }
+    });
+
     it("survives the cache dropping its link — kernel refcounting, not a shared store", () => {
       const oid = "deadbeefdeadbeef";
       const srcPath = writeCacheObject(cacheDir, oid, "still-here");

@@ -262,6 +262,16 @@ describe("findMarkdownFiles", () => {
       const docs = await findMarkdownFiles(tmpDir);
       expect(docs[0].issues).toEqual(["planning#1"]);
     });
+
+    it("ignores unrecognized frontmatter fields, parsing only the known ones", async () => {
+      fs.writeFileSync(
+        path.join(tmpDir, "feature.md"),
+        "---\nissue: octocat/hello-world#9\nwhatever: high\npath: elsewhere.md\n---\n# Feature",
+      );
+      const docs = await findMarkdownFiles(tmpDir);
+      expect(docs[0]).toMatchObject({ path: "feature.md", issues: ["octocat/hello-world#9"] });
+      expect(docs[0]).not.toHaveProperty("whatever");
+    });
   });
 
   describe("checklist progress", () => {
