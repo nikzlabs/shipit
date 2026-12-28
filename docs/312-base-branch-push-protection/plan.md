@@ -171,7 +171,7 @@ Each force-push site applies it in the way that costs least:
   one; `checkResetPreconditions` now also refuses one with no record.
 - **`release-prepare.ts`** has its own check, unchanged: it force-pushes only the
   `release/<version>` head it has just built, after it has verified that the
-  remote tip it fetched is a version bump of the release flow.
+  remote tip, if this clone fetched it, is a version bump of the release flow.
 
 **Layer 3 — the agent-side hook** (`docker/agent-hooks/block-branch-ops.mjs`).
 `git checkout <branch>` now reads the same as `git switch <branch>`. Only the
@@ -257,7 +257,22 @@ somebody asked for that branch by name or the branch is recorded: `gitPush`, and
 
 A refused commit is only in the checkout, also after the session goes back to its
 own branch. So `ensureCheckoutDurable` also keeps a checkout in which any local
-branch that origin has holds commits that origin does not.
+branch that origin has holds commits that origin does not. The refusal fetches the
+branch, so its tracking ref normally shows that origin has it. When the remote was
+unreachable at that moment, there is no such ref. So for each local branch that has
+commits of its own and no tracking ref, the live remote is asked:
+
+- the remote has the branch: it is fetched, and the rule above decides;
+- the remote cannot be read: the checkout is kept, and the next pass asks again;
+- the remote does not have it: it is an ordinary leftover and keeps nothing, as
+  before. Keeping these too was rejected, because a branch that was squash-merged
+  and deleted always looks like this, and its checkout would never be reclaimed.
+
+**The first release branch is created only where the remote has none.**
+`shipit release prepare --bootstrap` takes its branch list from what the clone
+fetched, and a single-branch clone does not fetch every branch. So
+`release-prepare.ts` asks the live remote before it creates and pushes the release
+branch. It refuses if the branch exists or the remote cannot be read.
 
 **The fork is the only way to start a session on a shared branch**, and it is
 refused as well (req 8). `forkSession` takes its branch name
@@ -310,11 +325,9 @@ test — and it moved to a `shipit/*` branch. The rest are untouched.
 
 ## Known gaps, deliberately not closed here
 
-- **Cleanup knows a branch of origin only by its tracking ref.** The refusal fetches
-  that ref. When the remote could not be reached at that moment and the branch was
-  never fetched, commits on it are not seen after the session leaves the branch.
-- **`shipit release prepare --bootstrap` trusts the fetched branch list** when it
-  decides that the release branch does not exist yet, and then pushes it.
+- **Commits on a local branch that the remote does not have** do not keep a checkout.
+  If this clone fetched the branch before it was deleted there, they do: the tracking
+  ref is still evidence of refused work.
 - **A remote with a separate `pushurl` is asked at its fetch address.** A branch
   that only the push address has then counts as new.
 - **A fork or a headless start can record a name that the remote already uses.**
@@ -327,6 +340,8 @@ test — and it moved to a `shipit/*` branch. The rest are untouched.
   clone's first push of that name, or deletes and recreates it after this clone
   published it. Sync still refuses over commits that the session never had; the
   push that opens a pull request past a merged one does not check that.
+- **`shipit release prepare` looks for an existing `release/<version>` branch in the
+  fetched list**, so a single-branch clone skips the check for commits made by hand.
 - **A release branch pushed by someone else while `shipit release prepare` runs**
   can be overwritten: its check and its push are not one step.
 
@@ -367,7 +382,8 @@ test — and it moved to a `shipit/*` branch. The rest are untouched.
 - `src/server/orchestrator/services/rebase-driver.ts` — `refuseForeignCheckout`, `tryForcePush`,
   `pushIfAheadOfRemote`
 - `src/server/orchestrator/services/release-prepare.ts` — the head check runs
-  before the force-push, not inside `agentCreatePr` after it
+  before the force-push, not inside `agentCreatePr` after it; `--bootstrap` asks
+  the live remote before it creates the release branch
 - `docker/agent-hooks/block-branch-ops.mjs` — `offends`, `offendsDestructive`,
   `unquote`
 - `src/server/orchestrator/git-utils.ts` — `pushToOrigin`, `PushSkip`

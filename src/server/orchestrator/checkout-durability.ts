@@ -1,6 +1,7 @@
 import { lstat } from "node:fs/promises";
 import type { GitManager, UnreadableWorkspace, WorkingTreeState } from "../shared/git.js";
 import type { SecretFinding } from "../shared/secret-scan.js";
+import { getErrorMessage } from "../shared/utils.js";
 import type { EvictBlockReason } from "./services/evict-blocked-notice.js";
 import { findUnownedPushRefusal } from "./services/push-target-guard.js";
 
@@ -118,13 +119,31 @@ async function ensureBranchTipOnOrigin(
     }
     sha = await originTipWith(git, branch, head);
   }
-  // A refused push leaves commits on a branch that need not be checked out any more.
-  const other = (await git.publishedBranchesWithLocalCommits()).find((name) => name !== branch);
+  // A refused push leaves commits on a branch that need not be checked out any more. If the remote was
+  // unreachable then, no tracking ref shows that the branch is shared, so the remote is asked now
+  // (docs/312-base-branch-push-protection). A branch that it does not have is an ordinary leftover.
+  let ahead = await git.branchesWithLocalCommits();
+  try {
+    let fetchedNow = false;
+    for (const { branch: name, fetched } of ahead) {
+      if (fetched || name === branch || !(await git.remoteHasBranch(name))) continue;
+      await git.fetchBranch("origin", name);
+      fetchedNow = true;
+    }
+    if (fetchedNow) ahead = await git.branchesWithLocalCommits();
+  } catch (err) {
+    return {
+      state: "blocked-by-push",
+      cause: "push-failed",
+      message: `could not check the other local branches against the remote: ${getErrorMessage(err)}`,
+    };
+  }
+  const other = ahead.find((b) => b.fetched && b.branch !== branch);
   if (other) {
     return {
       state: "blocked-by-push",
       cause: "shared-branch",
-      message: `the local branch \`${other}\` has commits that are not on the remote`,
+      message: `the local branch \`${other.branch}\` has commits that are not on the remote`,
     };
   }
   return { state: "durable", ...(sha ? { published: { branch, sha } } : {}) };

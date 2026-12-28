@@ -71,6 +71,8 @@ async function canonicalRepo(
   }
 }
 
+type PullListRead<T> = { ok: true; prs: T[] } | { ok: false; error: string };
+
 /**
  * GitHub's redirect for a moved repo keeps the query string, so a `head` filter that still
  * names the old owner selects that owner's branches, never the repo's own
@@ -82,25 +84,29 @@ async function listPullsByHead<T extends { base: PullBase }>(
   repo: string,
   head: string,
   params: string,
-): Promise<T[] | null> {
+): Promise<PullListRead<T>> {
   const list = (o: string, r: string) => fetchGitHub(
     `https://api.github.com/repos/${o}/${r}/pulls?head=${encodeURIComponent(`${o}:${head}`)}&${params}`,
     token,
   );
 
   const res = await list(owner, repo);
-  if (!res.ok) return null;
+  if (!res.ok) return { ok: false, error: await parseGitHubError(res) };
   const prs = (await res.json()) as T[];
-  if (!res.redirected) return prs;
+  if (!res.redirected) return { ok: true, prs };
 
   // A PR names its repo, so only an empty answer costs a request to learn the owner.
   const moved = repoIdentity(prs[0]?.base.repo) ?? await canonicalRepo(token, owner, repo);
-  if (!moved || moved.owner.toLowerCase() === owner.toLowerCase()) return prs;
+  if (!moved && prs.length === 0) {
+    return { ok: false, error: `${owner}/${repo} has moved, and GitHub did not give its new name` };
+  }
+  if (!moved || moved.owner.toLowerCase() === owner.toLowerCase()) return { ok: true, prs };
   try {
     const retry = await list(moved.owner, moved.repo);
-    return retry.ok ? ((await retry.json()) as T[]) : null;
-  } catch {
-    return null;
+    if (!retry.ok) return { ok: false, error: await parseGitHubError(retry) };
+    return { ok: true, prs: (await retry.json()) as T[] };
+  } catch (err) {
+    return { ok: false, error: getErrorMessage(err) };
   }
 }
 
@@ -110,12 +116,12 @@ export async function findPullRequest(
   repo: string,
   head: string,
 ): Promise<{ url: string; number: number; base: string; title: string; body: string } | null> {
-  const prs = await listPullsByHead<{
+  const read = await listPullsByHead<{
     html_url: string; number: number; base: PullBase; title: string; body: string | null;
   }>(token, owner, repo, head, "state=open");
-  if (!prs || prs.length === 0) return null;
+  if (!read.ok || read.prs.length === 0) return null;
 
-  const pr = prs[0];
+  const pr = read.prs[0];
   return {
     url: pr.html_url,
     number: pr.number,
@@ -125,20 +131,27 @@ export async function findPullRequest(
   };
 }
 
+export interface PrLookupOptions {
+  /** Throw GitHub's reason when it refuses the lookup. Without it, a refusal reads as no pull request. */
+  throwOnRefusal?: boolean;
+}
+
 export async function findPullRequestAnyState(
   token: string,
   owner: string,
   repo: string,
   head: string,
+  opts: PrLookupOptions = {},
 ): Promise<BranchPrFacts | null> {
-  const prs = await listPullsByHead<{
+  const read = await listPullsByHead<{
     html_url: string; number: number; base: PullBase; title: string; body: string | null;
     state: "open" | "closed"; merged_at: string | null; closed_at?: string | null; merge_commit_sha: string | null;
     head: { sha: string } | null; additions: number; deletions: number;
   }>(token, owner, repo, head, "state=all&sort=updated&direction=desc&per_page=1");
-  if (!prs || prs.length === 0) return null;
+  if (!read.ok && opts.throwOnRefusal) throw new Error(read.error);
+  if (!read.ok || read.prs.length === 0) return null;
 
-  const pr = prs[0];
+  const pr = read.prs[0];
 
   // The list endpoint can omit change counts.
   let additions = pr.additions ?? 0;

@@ -10,7 +10,7 @@ import { GITHUB_READ_TIMEOUT_MS } from "./github-api.js";
 import { createRepo as createRepoImpl, listUserRepos as listUserReposImpl, searchRepos as searchReposImpl, checkRepoWriteAccess as checkRepoWriteAccessImpl, listOrgs as listOrgsImpl } from "./github-auth-repos.js";
 import type { GitHubRepoSummary } from "./github-auth-repos.js";
 import { createPullRequest as createPullRequestImpl, findPullRequest as findPullRequestImpl, findPullRequestAnyState as findPullRequestAnyStateImpl, mergePullRequest as mergePullRequestImpl, mergePullRequestAttempt as mergePullRequestAttemptImpl, findPullRequestByNumber as findPullRequestByNumberImpl, enableAutoMerge as enableAutoMergeImpl, disableAutoMerge as disableAutoMergeImpl, updatePullRequest as updatePullRequestImpl, addPullRequestComment as addPullRequestCommentImpl, addLabelsToPullRequest as addLabelsToPullRequestImpl, removeLabelFromPullRequest as removeLabelFromPullRequestImpl, markPullRequestReady as markPullRequestReadyImpl, convertPullRequestToDraft as convertPullRequestToDraftImpl, listPullRequests as listPullRequestsImpl, viewPullRequest as viewPullRequestImpl, viewPullRequestResult as viewPullRequestResultImpl, viewPullRequestConversation as viewPullRequestConversationImpl, getPullRequestNodeId as getPullRequestNodeIdImpl } from "./github-auth-prs.js";
-import type { BranchPrFacts, PullRequestDetail, PrConversation, PrListState, ListPullRequestsResult, MergeAttempt, TerminalPrFacts } from "./github-auth-prs.js";
+import type { BranchPrFacts, PrLookupOptions, PullRequestDetail, PrConversation, PrListState, ListPullRequestsResult, MergeAttempt, TerminalPrFacts } from "./github-auth-prs.js";
 import { getCheckStatus as getCheckStatusImpl, getCheckRunAnnotations as getCheckRunAnnotationsImpl, getJobLogs as getJobLogsImpl } from "./github-auth-checks.js";
 import {
   listWorkflowRuns as listWorkflowRunsImpl,
@@ -410,9 +410,13 @@ export class GitHubAuthManager extends EventEmitter {
     owner: string,
     repo: string,
     head: string,
+    opts?: PrLookupOptions,
   ): Promise<BranchPrFacts | null> {
-    if (!this._token) return null;
-    return findPullRequestAnyStateImpl(this._token, owner, repo, head);
+    if (!this._token) {
+      if (opts?.throwOnRefusal) throw new Error("Not authenticated with GitHub");
+      return null;
+    }
+    return findPullRequestAnyStateImpl(this._token, owner, repo, head, opts);
   }
 
   async mergePullRequest(

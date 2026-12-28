@@ -2,7 +2,7 @@ import path from "node:path";
 import { SecretPushRefusedError, type GitManager } from "../../shared/git.js";
 import type { GitHubAuthManager } from "../github-auth.js";
 import type { WorkflowRunSummary, WorkflowJobSummary, WorkflowSummary } from "../github-auth-actions.js";
-import type { PullRequestDetail, PrConversation, PrListState, ListedPullRequest } from "../github-auth-prs.js";
+import type { PrLookupOptions, PullRequestDetail, PrConversation, PrListState, ListedPullRequest } from "../github-auth-prs.js";
 import type { ChatHistoryManager, PersistedMessage } from "../chat-history.js";
 import type { AutoMergeManagedReason, AutoMergeState, PrAutoMergeError } from "../../shared/types/github-types.js";
 import type { PrStatusPoller } from "../pr-status-poller.js";
@@ -73,6 +73,7 @@ async function findBranchPr(
   owner: string,
   repo: string,
   head: string,
+  opts?: PrLookupOptions,
 ): Promise<{
   number: number; url: string; base: string; title: string; body: string;
   state: "open" | "closed"; merged: boolean; headSha: string | null;
@@ -80,7 +81,7 @@ async function findBranchPr(
   const open = await githubAuthManager.findPullRequest(owner, repo, head);
   if (open) return { ...open, state: "open", merged: false, headSha: null };
 
-  const any = await githubAuthManager.findPullRequestAnyState(owner, repo, head);
+  const any = await githubAuthManager.findPullRequestAnyState(owner, repo, head, opts);
   if (!any) return null;
   return {
     number: any.number,
@@ -154,18 +155,24 @@ export async function searchGitHubRepos(
   return rankRepoSearchResults(trimmed, personalRepos, searchResults);
 }
 
+/** `null` means that the branch has no pull request. A lookup that could not be made throws. */
 export async function getPrStatus(
   githubAuthManager: GitHubAuthManager,
   git: GitManager,
   remoteUrl?: string,
 ) {
-  if (!githubAuthManager.authenticated) return null;
-
+  if (!githubAuthManager.authenticated) {
+    // Not `resolveGitHubRemote`: it can repoint origin.
+    const remotes = await git.getRemotes().catch(() => []);
+    const origin = remotes.find((r) => r.name === "origin")?.url;
+    if (![remoteUrl, origin].some((url) => url && parseGitHubRemote(url))) return null;
+    throw new ServiceError(401, "Not authenticated with GitHub");
+  }
   const resolved = await resolveGitHubRemote(git, remoteUrl);
   if ("error" in resolved) return null;
 
   const head = await git.getCurrentBranch();
-  const pr = await findBranchPr(githubAuthManager, resolved.owner, resolved.repo, head);
+  const pr = await findBranchPr(githubAuthManager, resolved.owner, resolved.repo, head, { throwOnRefusal: true });
   if (!pr) return null;
 
   const stats = await git.diffStatVsBranch(pr.base);

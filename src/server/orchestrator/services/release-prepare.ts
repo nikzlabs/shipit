@@ -501,6 +501,16 @@ async function prepareFinalRelease(
     const detected = await git.getDefaultBranch();
     const base = remoteBranches.includes(detected) ? detected : null;
     if (!base) throw new ServiceError(400, "Could not resolve the repository's default branch to bootstrap from.");
+    // `remoteBranches` lists what this clone fetches, and a single-branch clone does not fetch them all.
+    if (await git.remoteHasBranch(releaseBranch)) {
+      const ref = safeRefForCommand(releaseBranch);
+      throw new ServiceError(
+        409,
+        `The release branch "${releaseBranch}" already exists on the remote, but this clone has not fetched it. ` +
+          `Nothing was changed. Run \`git fetch origin +refs/heads/${ref}:refs/remotes/origin/${ref}\`, then ` +
+          "re-run without --bootstrap.",
+      );
+    }
     await treeStep(git, args, `check out \`${releaseBranch}\``, () => afterRefusedCheckout(git, releaseBranch), () =>
       git.createBranchFrom(releaseBranch, `origin/${base}`),
     );
