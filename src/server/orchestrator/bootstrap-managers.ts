@@ -1326,7 +1326,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
   // Adopt surviving turns before merge automation can mistake the empty registry for idle sessions.
   try {
     await reattachInFlightTurns({
-      containerManager, runnerRegistry, sessionManager, defaultAgentId, chatHistoryManager,
+      containerManager, runnerRegistry, sessionManager, defaultAgentId, chatHistoryManager, sessionInbox,
       orchestratorBuildId: process.env.SHIPIT_BUILD_ID,
     });
   } catch (err: unknown) {

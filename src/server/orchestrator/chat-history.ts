@@ -1437,6 +1437,24 @@ export class ChatHistoryManager {
     this.stmtFinalizeInProgress.run(sessionId);
   }
 
+  /**
+   * docs/357-interrupted-turn-notice — keeps the inherited rows of a turn that a restart cut off
+   * and adds a warning after them; `alongside` writes in the same transaction. False when there
+   * was nothing inherited to close, so a second call adds no second notice.
+   */
+  closeInterruptedTurn(sessionId: string, notice: string, alongside?: () => void): boolean {
+    if (this.inProgressWrittenHere.has(sessionId)) return false;
+    return this.db.transaction(() => {
+      if (this.stmtHasInProgress.get(sessionId) === undefined) return false;
+      this.stmtFinalizeInProgress.run(sessionId);
+      this.append(sessionId, {
+        role: "assistant", text: notice, notice: true, noticeLevel: "warn", noticeId: `notice-${crypto.randomUUID()}`,
+      });
+      alongside?.();
+      return true;
+    })();
+  }
+
   delete(sessionId: string): boolean {
     this.savedTurnRows.delete(sessionId);
     const result = this.stmtDeleteBySession.run(sessionId);

@@ -139,6 +139,10 @@ holding. That never touches an adopted turn: the two branches are exclusive on
 the worker publishes. A worker older than planning#639 needs them for a
 self-woken turn, which it reports with `selfWakeActive` and not `turnActive` (§6).
 
+A turn whose container did not survive either — a host shutdown stops every session
+container, and none has a restart policy — is not adopted. The same sweep closes its rows
+with a notice in the session and tells its parent: docs/357-interrupted-turn-notice.
+
 ### 4. Exactly-once persistence
 
 The pre-restart orchestrator wrote the turn's partial rows as `in_progress=1`

@@ -11,13 +11,20 @@ import { getErrorMessage } from "./validation.js";
 import { getContainerFreshness } from "./container-freshness.js";
 import { sleep } from "./disk-utils.js";
 import { isArchived } from "./archived-session.js";
+import { noticeInterruptedTurns } from "./interrupted-turn-notice.js";
+import type { SessionInbox } from "./services/session-inbox.js";
 
 export interface ReattachDeps {
   containerManager: SessionContainerManager | null;
   runnerRegistry: SessionRunnerRegistry;
   sessionManager: SessionManager;
   defaultAgentId: AgentId;
-  chatHistoryManager?: Pick<ChatHistoryManager, "sessionsWithInProgressRows" | "finalizeInheritedInProgress">;
+  chatHistoryManager?: Pick<
+    ChatHistoryManager, "sessionsWithInProgressRows" | "finalizeInheritedInProgress" | "closeInterruptedTurn"
+  >;
+  /** Where a child's interrupted turn is reported to its parent (docs/357-interrupted-turn-notice). */
+  sessionInbox?: Pick<SessionInbox, "add">;
+  now?: () => Date;
   orchestratorBuildId?: string;
   confirmDelayMs?: number;
   followRetryDelaysMs?: number[];
@@ -56,12 +63,16 @@ export function workerReportsNoTurn(status: WorkerAgentStatus): boolean {
 
 // A turn's rows stay in progress until the orchestrator sees it end, and the next turn's
 // replaceInProgress deletes them, so a turn that ended while no orchestrator listened is finalized.
-function finalizeEndedTurnRows(deps: ReattachDeps, ended: ReadonlySet<string> | null): void {
+function finalizeEndedTurnRows(
+  deps: ReattachDeps,
+  ended: ReadonlySet<string> | null,
+  keep: ReadonlySet<string>,
+): void {
   const { chatHistoryManager } = deps;
   if (!chatHistoryManager) return;
   try {
     const sessionIds = chatHistoryManager.sessionsWithInProgressRows()
-      .filter((id) => ended === null || ended.has(id));
+      .filter((id) => (ended === null || ended.has(id)) && !keep.has(id));
     for (const sessionId of sessionIds) chatHistoryManager.finalizeInheritedInProgress(sessionId);
     if (sessionIds.length > 0) {
       console.log(`[turn-reattach] Finalized the saved rows of ${sessionIds.length} turn(s) that ended during the restart`);
@@ -259,8 +270,12 @@ export async function reattachInFlightTurns(deps: ReattachDeps): Promise<number>
   // runner then adopts, and a session with no container finalizes when it gets a new one.
   const ended = new Set<string>();
   const adopted = await reattach(deps, ended);
+  // Before the ended rows close: rows still open after it belong to a turn the restart cut off.
+  const keep = deps.chatHistoryManager
+    ? await noticeInterruptedTurns({ ...deps, chatHistoryManager: deps.chatHistoryManager }, ended)
+    : new Set<string>();
   // Without containers, no agent outlives the restart.
-  finalizeEndedTurnRows(deps, deps.containerManager ? ended : null);
+  if (keep) finalizeEndedTurnRows(deps, deps.containerManager ? ended : null, keep);
   return adopted;
 }
 
