@@ -1,4 +1,5 @@
 import { CONTAINER_WORKSPACE_DIR } from "../../server/shared/fs-constants.js";
+import { normalizeContainerPath } from "./repo-file-link.js";
 
 /**
  * The one name a file's review is kept under, so `docs/a.md`, `./docs/a.md` and
@@ -6,15 +7,7 @@ import { CONTAINER_WORKSPACE_DIR } from "../../server/shared/fs-constants.js";
  */
 export function reviewPath(filePath: string): string {
   if (!filePath) return "";
-  const absolute = filePath.startsWith("/") ? filePath : `${CONTAINER_WORKSPACE_DIR}/${filePath}`;
-  const segments: string[] = [];
-  for (const segment of absolute.split("/")) {
-    if (segment === "..") segments.pop();
-    else if (segment !== "" && segment !== ".") segments.push(segment);
-  }
-  const resolved = `/${segments.join("/")}`;
-  const workspacePrefix = `${CONTAINER_WORKSPACE_DIR}/`;
-  return resolved.startsWith(workspacePrefix) ? resolved.slice(workspacePrefix.length) : resolved;
+  return normalizeContainerPath(filePath.startsWith("/") ? filePath : `${CONTAINER_WORKSPACE_DIR}/${filePath}`);
 }
 
 /** The viewer opens `/docs/plan.md` from the repository root; the worker would read it from the container's. */

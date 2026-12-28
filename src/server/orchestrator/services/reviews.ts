@@ -143,10 +143,7 @@ export function addSelectionComment(
   if (!quotedText.trim()) {
     throw new ServiceError(400, "Selection text cannot be empty");
   }
-  const review = requireDraft(reviewStore, reviewId, "Cannot add comments to a sent review");
-  if (review.fileType !== "markdown") {
-    throw new ServiceError(400, "Selection comments are only valid on markdown files");
-  }
+  requireDraft(reviewStore, reviewId, "Cannot add comments to a sent review");
   return reviewStore.addSelectionComment(
     reviewId,
     quotedText,
@@ -168,10 +165,7 @@ export function addLineComment(
   if (!Number.isInteger(line) || line < 1) {
     throw new ServiceError(400, "Line must be a positive integer");
   }
-  const review = requireDraft(reviewStore, reviewId, "Cannot add comments to a sent review");
-  if (review.fileType !== "code") {
-    throw new ServiceError(400, "Line comments are only valid on code files");
-  }
+  requireDraft(reviewStore, reviewId, "Cannot add comments to a sent review");
   return reviewStore.addLineComment(reviewId, line, text);
 }
 
@@ -213,17 +207,21 @@ function noteBlock(note: string | undefined): string {
   return trimmed ? `${trimmed}\n\n` : "";
 }
 
+/**
+ * The comments decide the form, not the file's extension: the same file can be shown as a document
+ * in one place and as source in another, and a review can then hold both kinds.
+ */
 export function buildReviewPrompt(
   filePath: string,
-  fileType: FileReviewType,
   comments: ReviewComment[],
   fileContent: string,
   note?: string,
 ): string {
-  if (fileType === "markdown") {
-    return buildMarkdownPrompt(filePath, comments, fileContent, note);
-  }
-  return buildCodePrompt(filePath, comments, fileContent, note);
+  const selections = comments.filter((c) => c.kind === "selection");
+  const lines = comments.filter((c) => c.kind === "line");
+  if (selections.length === 0) return buildCodePrompt(filePath, lines, fileContent, note);
+  const prompt = buildMarkdownPrompt(filePath, selections, fileContent, note);
+  return lines.length === 0 ? prompt : `${prompt}\n\n${buildCodePrompt(filePath, lines, fileContent)}`;
 }
 
 function truncateForPrompt(text: string, max = 200): string {
@@ -319,7 +317,6 @@ export async function sendReview(
   const current = reviewStore.getReview(reviewId) ?? review;
   const prompt = buildReviewPrompt(
     current.filePath,
-    current.fileType,
     current.comments,
     content,
     note,

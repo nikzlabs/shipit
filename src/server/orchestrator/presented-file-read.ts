@@ -22,7 +22,9 @@ export async function readPresentedFile(
   const runner = deps.runnerRegistry.get(sessionId) as
     | { proxyPresentRaw?: (presentId: string) => Promise<{ content: string }> }
     | undefined;
-  if (typeof runner?.proxyPresentRaw !== "function") return null;
+  if (typeof runner?.proxyPresentRaw !== "function") {
+    throw new ServiceError(503, `Could not read ${filePath}: the session is not active`);
+  }
   try {
     return (await runner.proxyPresentRaw(record.presentId)).content;
   } catch (err) {

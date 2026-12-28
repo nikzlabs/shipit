@@ -38,5 +38,7 @@ describe("readPresentedFile", () => {
     expect(await read("s1", "/tmp/a.md")).toBeNull();
     proxyPresentRaw.mockRejectedValueOnce(new Error("socket hang up"));
     await expect(read("s1", "/tmp/a.md")).rejects.toMatchObject({ statusCode: 503 });
+    await expect(readPresentedFile({ presentStore, runnerRegistry: { get: () => undefined } }, "s1", "/tmp/a.md"))
+      .rejects.toMatchObject({ statusCode: 503 });
   });
 });

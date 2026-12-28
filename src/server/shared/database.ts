@@ -1504,6 +1504,38 @@ export const MIGRATIONS: Migration[] = [
       "CREATE INDEX IF NOT EXISTS idx_messages_release_card ON messages(session_id) WHERE release_card IS NOT NULL",
     );
   },
+  // A review is kept under the workspace-relative path, so `./docs/a.md` becomes `docs/a.md`.
+  // Drafts under both names are merged, because a file has one draft.
+  (db) => {
+    db.exec(`
+      DELETE FROM file_reviews
+       WHERE status = 'draft'
+         AND id NOT IN (SELECT review_id FROM file_review_comments)
+         AND (file_path LIKE './%' OR EXISTS (
+           SELECT 1 FROM file_reviews old
+            WHERE old.session_id = file_reviews.session_id
+              AND old.status = 'draft'
+              AND old.file_path = './' || file_reviews.file_path
+         ));
+      UPDATE file_review_comments
+         SET review_id = (
+           SELECT kept.id FROM file_reviews old JOIN file_reviews kept
+             ON kept.session_id = old.session_id AND kept.status = 'draft'
+            AND kept.file_path = substr(old.file_path, 3)
+            WHERE old.id = file_review_comments.review_id
+         )
+       WHERE review_id IN (
+         SELECT old.id FROM file_reviews old JOIN file_reviews kept
+           ON kept.session_id = old.session_id AND kept.status = 'draft'
+          AND kept.file_path = substr(old.file_path, 3)
+          WHERE old.status = 'draft' AND old.file_path LIKE './%'
+       );
+      DELETE FROM file_reviews
+       WHERE status = 'draft' AND file_path LIKE './%'
+         AND id NOT IN (SELECT review_id FROM file_review_comments);
+      UPDATE file_reviews SET file_path = substr(file_path, 3) WHERE file_path LIKE './%';
+    `);
+  },
 ];
 
 /** Guard tests that rewind user_version and replay later migrations. */
@@ -1543,6 +1575,7 @@ export const AT_API_RATES_MIGRATION = 114;
 export const ISSUE_RULES_MIGRATION = 123;
 
 export const OLD_QUESTIONS_MIGRATION = 124;
+export const REVIEW_PATH_MIGRATION = 133;
 
 export const ISSUE_RULE_EVENTS_MIGRATION = 126;
 

@@ -150,7 +150,7 @@ describe("buildReviewPrompt (markdown)", () => {
       selectionComment({ id: "c2", quotedText: "Needs a diagram", text: "Add the diagram" }),
     ];
 
-    const prompt = buildReviewPrompt("docs/001-feature/plan.md", "markdown", comments, CONTENT);
+    const prompt = buildReviewPrompt("docs/001-feature/plan.md", comments, CONTENT);
 
     expect(prompt).toContain("> Scope is unclear");
     expect(prompt).toContain("Clarify scope");
@@ -166,7 +166,7 @@ describe("buildReviewPrompt (markdown)", () => {
       selectionComment({ id: "c2", quotedText: "deleted phrase", text: "Was important" }),
     ];
 
-    const prompt = buildReviewPrompt("plan.md", "markdown", comments, CONTENT);
+    const prompt = buildReviewPrompt("plan.md", comments, CONTENT);
 
     expect(prompt).toContain("### Comments on removed/edited text");
     expect(prompt).toContain("«deleted phrase»");
@@ -179,7 +179,7 @@ describe("buildReviewPrompt (markdown)", () => {
       selectionComment({ id: "c1", quotedText: "Scope is unclear", text: "first" }),
     ];
 
-    const prompt = buildReviewPrompt("plan.md", "markdown", comments, CONTENT);
+    const prompt = buildReviewPrompt("plan.md", comments, CONTENT);
 
     const idxFirst = prompt.indexOf("first");
     const idxSecond = prompt.indexOf("second");
@@ -205,7 +205,7 @@ describe("buildReviewPrompt (code)", () => {
       lineComment({ id: "c1", line: 3, text: "first comment" }),
     ];
 
-    const prompt = buildReviewPrompt("src/foo.ts", "code", comments, fileContent);
+    const prompt = buildReviewPrompt("src/foo.ts", comments, fileContent);
 
     const idxFirst = prompt.indexOf("first comment");
     const idxSecond = prompt.indexOf("second comment");
@@ -221,7 +221,7 @@ describe("buildReviewPrompt (code)", () => {
     const fileContent = "a\nb\nc\nd\ne";
     const comments = [lineComment({ id: "c1", line: 1, text: "first" })];
 
-    const prompt = buildReviewPrompt("a.ts", "code", comments, fileContent);
+    const prompt = buildReviewPrompt("a.ts", comments, fileContent);
     expect(prompt).toContain("→ 1 │ a");
     expect(prompt).not.toContain(" 0 │");
   });
@@ -236,7 +236,7 @@ describe("buildReviewPrompt (note)", () => {
 
   it("puts the note after the lead-in line and before the first comment (markdown)", () => {
     const prompt = buildReviewPrompt(
-      "plan.md", "markdown", MARKDOWN_COMMENTS, CONTENT, "Overall this reads as a design doc.",
+      "plan.md", MARKDOWN_COMMENTS, CONTENT, "Overall this reads as a design doc.",
     );
 
     const leadIn = prompt.indexOf("I've reviewed plan.md");
@@ -249,7 +249,7 @@ describe("buildReviewPrompt (note)", () => {
 
   it("puts the note after the lead-in line and before the first comment (code)", () => {
     const prompt = buildReviewPrompt(
-      "src/foo.ts", "code", CODE_COMMENTS, "x", "Do not restructure the file.",
+      "src/foo.ts", CODE_COMMENTS, "x", "Do not restructure the file.",
     );
 
     const leadIn = prompt.indexOf("I have the following comments");
@@ -262,22 +262,22 @@ describe("buildReviewPrompt (note)", () => {
 
   it("keeps the closing instruction last", () => {
     for (const note of [undefined, "A note."]) {
-      const prompt = buildReviewPrompt("src/foo.ts", "code", CODE_COMMENTS, "x", note);
+      const prompt = buildReviewPrompt("src/foo.ts", CODE_COMMENTS, "x", note);
       expect(prompt.endsWith("Please address each comment.")).toBe(true);
     }
   });
 
   it("leaves the prompt byte-identical when there is no note", () => {
-    const withoutArg = buildReviewPrompt("plan.md", "markdown", MARKDOWN_COMMENTS, CONTENT);
-    expect(buildReviewPrompt("plan.md", "markdown", MARKDOWN_COMMENTS, CONTENT, undefined))
+    const withoutArg = buildReviewPrompt("plan.md", MARKDOWN_COMMENTS, CONTENT);
+    expect(buildReviewPrompt("plan.md", MARKDOWN_COMMENTS, CONTENT, undefined))
       .toBe(withoutArg);
-    expect(buildReviewPrompt("plan.md", "markdown", MARKDOWN_COMMENTS, CONTENT, "   \n  "))
+    expect(buildReviewPrompt("plan.md", MARKDOWN_COMMENTS, CONTENT, "   \n  "))
       .toBe(withoutArg);
   });
 
   it("trims the note", () => {
     const prompt = buildReviewPrompt(
-      "plan.md", "markdown", MARKDOWN_COMMENTS, CONTENT, "  padded  ",
+      "plan.md", MARKDOWN_COMMENTS, CONTENT, "  padded  ",
     );
     expect(prompt).toContain("feedback:\n\npadded\n\n");
   });

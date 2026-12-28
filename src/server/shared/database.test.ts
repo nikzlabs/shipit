@@ -20,6 +20,7 @@ import {
   SELF_MERGE_WATCH_MIGRATION,
   AT_API_RATES_MIGRATION,
   OLD_QUESTIONS_MIGRATION,
+  REVIEW_PATH_MIGRATION,
   DatabaseManager,
   MIGRATIONS,
 } from "./database.js";
@@ -1377,6 +1378,37 @@ describe("docs/316-done-sessions-return-memory req 12 — old questions on resol
       .toEqual(["open", "reopened", "reopened-old-format", "scheduled"]);
     expect(migrated.db.prepare("SELECT session_id, delivery_id, entry FROM held_turns").all())
       .toEqual([{ session_id: "merged", delivery_id: "w:1", entry: '{"text":"Resume","execution":"dispatched"}' }]);
+    migrated.close();
+  });
+});
+
+describe("file reviews kept under one path (real migration)", () => {
+  it("moves reviews from ./docs/a.md to docs/a.md and merges two drafts of one file", () => {
+    const m = new DatabaseManager(file);
+    m.db.exec(`
+      INSERT INTO file_reviews (id, session_id, file_path, file_type, status, created_at, updated_at) VALUES
+        ('sent', 's', './docs/a.md', 'markdown', 'sent', 'x', 'x'),
+        ('old', 's', './docs/a.md', 'markdown', 'draft', 'x', 'x'),
+        ('empty', 's', 'docs/a.md', 'markdown', 'draft', 'x', 'x'),
+        ('old-b', 's', './b.md', 'markdown', 'draft', 'x', 'x'),
+        ('new-b', 's', 'b.md', 'markdown', 'draft', 'x', 'x');
+      INSERT INTO file_review_comments (id, review_id, kind, quoted_text, text) VALUES
+        ('c0', 'sent', 'selection', 'q', 't'), ('c1', 'old', 'selection', 'q', 't'),
+        ('c2', 'old-b', 'selection', 'q', 't'), ('c3', 'new-b', 'selection', 'q', 't');
+    `);
+    m.db.pragma(`user_version = ${REVIEW_PATH_MIGRATION}`);
+    m.close();
+
+    const migrated = new DatabaseManager(file);
+    expect(migrated.db.prepare("SELECT id, file_path FROM file_reviews ORDER BY id").all()).toEqual([
+      { id: "new-b", file_path: "b.md" },
+      { id: "old", file_path: "docs/a.md" },
+      { id: "sent", file_path: "docs/a.md" },
+    ]);
+    expect(migrated.db.prepare("SELECT id, review_id FROM file_review_comments ORDER BY id").all()).toEqual([
+      { id: "c0", review_id: "sent" }, { id: "c1", review_id: "old" },
+      { id: "c2", review_id: "new-b" }, { id: "c3", review_id: "new-b" },
+    ]);
     migrated.close();
   });
 });
