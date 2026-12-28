@@ -212,16 +212,22 @@ describe("Integration: the warning that a merge will not publish", () => {
   });
 });
 
-describe("Integration: release prepare for a package.json project that tracks no package-lock.json", () => {
-  it.each(["is absent", "is an ignored leftover"])("opens the release PR when the file %s", async (lockfile) => {
+describe("Integration: release prepare and package-lock.json", () => {
+  it.each([
+    { lockfile: "is absent", ships: ["package.json"] },
+    { lockfile: "is an ignored leftover", ships: ["package.json"] },
+    { lockfile: "comes with --from", ships: ["package-lock.json", "package.json"] },
+  ])("opens the release PR when the file $lockfile", async ({ lockfile, ships }) => {
     const { sessionId, sessionDir } = await createSession();
     setupRemoteWithStable(sessionDir);
     const opts = { cwd: sessionDir, env: { ...process.env, HOME: tmpDir }, stdio: "pipe" as const };
-    if (lockfile !== "is absent") {
+    const lock = JSON.stringify({ name: "app", version: "0.2.0" });
+    if (lockfile === "is an ignored leftover") {
       fs.appendFileSync(path.join(sessionDir, ".gitignore"), "\npackage-lock.json\n");
       execSync("git add -A && git commit -m 'Ignore the npm lockfile' && git push origin main main:stable", opts);
-      fs.writeFileSync(path.join(sessionDir, "package-lock.json"), JSON.stringify({ name: "app", version: "0.2.0" }));
+      fs.writeFileSync(path.join(sessionDir, "package-lock.json"), lock);
     }
+    if (lockfile === "comes with --from") fs.writeFileSync(path.join(sessionDir, "package-lock.json"), lock);
     fs.writeFileSync(path.join(sessionDir, "fix.txt"), "fix\n");
     execSync("git add -A && git commit -m 'Fix' && git push origin main", opts);
     execSync(`git config url.${path.join(tmpDir, "bare-remote.git")}.insteadOf ${REPO_URL}`, opts);
@@ -230,8 +236,11 @@ describe("Integration: release prepare for a package.json project that tracks no
     const res = await postPrepare(sessionId, { from: "main" });
     expect(res.status, res.body.error).toBe(200);
     expect(res.body).toMatchObject({ kind: "pr-opened" });
-    const shipped = execSync("git show --name-only --format= release/0.2.1", { ...opts, cwd: path.join(tmpDir, "bare-remote.git") });
-    expect(shipped.toString().trim()).toBe("package.json");
+    const remote = { ...opts, cwd: path.join(tmpDir, "bare-remote.git") };
+    expect(execSync("git show --name-only --format= release/0.2.1", remote).toString().trim().split("\n")).toEqual(ships);
+    for (const file of ships) {
+      expect(JSON.parse(execSync(`git show release/0.2.1:${file}`, remote).toString())).toMatchObject({ version: "0.2.1" });
+    }
   });
 });
 
