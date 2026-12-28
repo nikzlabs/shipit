@@ -167,6 +167,24 @@ describe("a resident process retired while its turn's post-turn sequence runs", 
     );
   });
 
+  it("keeps both holds when the process is retired before the commit starts", async () => {
+    const h = setup();
+    h.runner.dispatch(testDispatch({ text: "first" }));
+    await started(h, 1);
+    result(h.agents[0]!);
+    expect(order).toEqual([]);
+
+    h.agents[0]!.emit("superseded");
+
+    expect(h.runner.postTurnWorkInFlight).toBe(true);
+    expect(h.runner.turnCommitPending).toBe(true);
+    releasePrFlow();
+    await waitFor(() => !h.runner.postTurnWorkInFlight, "the lease ended");
+    expect(order).toEqual(["commit-1", "pr-start-1", "pr-end-1", "release-flow", "push-1"]);
+    expect(h.runner.turnCommitPending).toBe(false);
+    h.runner.dispose({ force: true });
+  });
+
   it("keeps the lease and the push behind the release step too", async () => {
     const h = setup();
     let releaseReleaseFlow: () => void = () => {};

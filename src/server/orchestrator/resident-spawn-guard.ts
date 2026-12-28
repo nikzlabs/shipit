@@ -40,7 +40,7 @@ export function releaseResidentThatEndsWithTurn(
   const resident = runner?.getAgent();
   if (!runner?.isStreamingActive || !resident) return false;
   if (!getAgentCapabilities(resident.agentId)?.processEndsWithTurn) return false;
-  // `reused` and not `superseded`: the finished turn's commit, pull request and push go on.
+  // `reused` never touches the finished turn's lease and push; `superseded` can, outside its sequence.
   resident.emit("reused");
   resident.removeAllListeners();
   return retireResident(runner);
