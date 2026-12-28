@@ -148,6 +148,19 @@ describe("arming a self merge-watch (docs/239)", () => {
     expect(ctx.sessionManager.getSelfMergeWatch(SESSION_ID)).toBeUndefined();
   });
 
+  it("gives GitHub's reason when it refuses the lookup, and keeps the watch it had", async () => {
+    await armSelfMergeWatch(ctx.armDeps, SESSION_ID);
+    const before = ctx.sessionManager.getSelfMergeWatch(SESSION_ID);
+    // Like the real manager: a refusal reads as null unless the caller asks for the reason.
+    vi.mocked(ctx.armDeps.githubAuthManager.findPullRequest).mockImplementation(async (_owner, _repo, _head, opts) => {
+      if (opts?.throwOnRefusal) throw new Error("API rate limit exceeded");
+      return null;
+    });
+
+    await expect(armSelfMergeWatch(ctx.armDeps, SESSION_ID)).rejects.toThrow("API rate limit exceeded");
+    expect(ctx.sessionManager.getSelfMergeWatch(SESSION_ID)).toEqual(before);
+  });
+
   it("anchors to the LIVE open PR, not the stale pr_status snapshot", async () => {
     ctx.sessionManager.setPrStatus(SESSION_ID, makePrStatus({ prNumber: 42, prState: "merged" }));
     const result = await armSelfMergeWatch(ctx.armDeps, SESSION_ID);

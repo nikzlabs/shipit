@@ -3,7 +3,8 @@ import type { GitManager } from "../../shared/git.js";
 import type { CredentialStore } from "../credential-store.js";
 import { GitHubAuthManager } from "../github-auth.js";
 import { mockGitHubPulls } from "../github-pulls-test-helpers.js";
-import { agentCreatePr, findBranchPullRequest, getPrStatus, mergePullRequest, viewPullRequest } from "./github.js";
+import { addIssueComment, agentCreatePr, commentOnPullRequest, findBranchPullRequest, getPrStatus, mergePullRequest, viewPullRequest } from "./github.js";
+import { submitReviewComments } from "./github-pr-comments.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -112,6 +113,35 @@ describe("the other lookups of the branch's pull request", () => {
     vi.restoreAllMocks();
     mockAnswer([], 200);
     expect(await findBranchPullRequest(git, connected, "release/1.0.0", REMOTE)).toBeNull();
+  });
+
+  it("sending review comments gives GitHub's reason, and still says when there is no pull request", async () => {
+    const send = () => submitReviewComments(connected, git, [{ path: "a.ts", line: 1, body: "x" }], REMOTE);
+    mockAnswer({ message: REFUSED }, 403);
+    await expect(send()).rejects.toThrow(REFUSED);
+
+    vi.restoreAllMocks();
+    mockAnswer([], 200);
+    await expect(send()).rejects.toMatchObject({ statusCode: 404, message: "No active PR for current branch" });
+  });
+
+  it("the comment box gives GitHub's reason, and still says when there is no pull request", async () => {
+    const send = () => addIssueComment(git, connected, "hello", { remoteUrl: REMOTE });
+    mockAnswer({ message: REFUSED }, 403);
+    await expect(send()).rejects.toThrow(REFUSED);
+
+    vi.restoreAllMocks();
+    mockAnswer([], 200);
+    await expect(send()).rejects.toMatchObject({ statusCode: 404, message: "No open PR for the current branch" });
+  });
+
+  it("a comment on a given number does not depend on the lookup", async () => {
+    const url = "https://github.com/o/r/pull/7#issuecomment-1";
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => init?.method === "POST"
+      ? new Response(JSON.stringify({ html_url: url }), { status: 201 })
+      : new Response(JSON.stringify({ message: REFUSED }), { status: 403 }));
+    expect(await commentOnPullRequest(git, connected, "hello", { number: 7, remoteUrl: REMOTE }))
+      .toEqual({ number: 7, commentUrl: url });
   });
 
   it("agentCreatePr pushes and creates nothing after a refused lookup", async () => {
