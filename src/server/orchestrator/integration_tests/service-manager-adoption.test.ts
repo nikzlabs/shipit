@@ -149,13 +149,15 @@ describe("adoptExistingServiceManager (docs/127)", () => {
   });
 
   describe("joining a session network no service has created yet", () => {
-    async function adoptWithConnectError(err: Error): Promise<Error[]> {
+    async function adoptWithConnectError(err: Error, mgr = makeStubServiceManager()): Promise<Error[]> {
       const runner = makeRunner("s1");
-      const mgr = makeStubServiceManager();
       const reported: Error[] = [];
       mgr.on("stack_error", (e: Error) => reported.push(e));
 
-      adopt(runner, mgr, { containerManager: buildContainerManager(err) });
+      adopt(runner, mgr, {
+        containerManager: buildContainerManager(err),
+        serviceManagers: new Map([["s1", mgr as unknown as ServiceManager]]),
+      });
 
       runner.setWorkerUrl("http://10.0.0.42:4000");
       for (let i = 0; i < 50; i++) await Promise.resolve();
@@ -172,12 +174,15 @@ describe("adoptExistingServiceManager (docs/127)", () => {
     });
 
     it("still reports a join that failed for any other reason", async () => {
+      const mgr = makeStubServiceManager();
       const reported = await adoptWithConnectError(new Error(
         "(HTTP code 404) network or container is not found - container 9f3a1b2c is not running ",
-      ));
+      ), mgr);
 
       expect(reported).toHaveLength(1);
       expect(reported[0]?.message).toContain("container 9f3a1b2c");
+      // For a viewer that attaches later.
+      expect((mgr as unknown as ServiceManager).startError).toContain("container 9f3a1b2c");
     });
   });
 

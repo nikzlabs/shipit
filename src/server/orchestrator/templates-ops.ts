@@ -131,7 +131,8 @@ Paste one of these into chat instead of reconstructing the commands from memory:
   on a freshly-provisioned ops host).
 - [\`prompts/remediate-shipit-bug.md\`](prompts/remediate-shipit-bug.md) — when
   the incident looks like a ShipIt bug: read the deployed source read-only, then
-  spawn a targeted fix session that opens a PR (docs/162).
+  spawn a targeted fix session that opens a PR, or file a bug report when the
+  operator's GitHub account cannot write to the ShipIt repository (docs/162).
 
 ## How to act
 
@@ -608,16 +609,18 @@ The current incident looks like it's caused by a bug in ShipIt itself (a
 lifecycle loop, stale runner, preview failure, GitHub-polling issue, deployment
 bug, etc.), not by a user's project. Diagnose it against the **deployed source**
 read-only, then — only if you have a concrete fix hypothesis — spawn a targeted
-fix session that owns the edits and opens a PR. This is the docs/162 flow.
+fix session that owns the edits and opens a PR. Without write access to the
+ShipIt repository, file a bug report instead. This is the docs/162 flow.
 
 ## 1. Confirm what's deployed
 \`\`\`
-shipit source status            # which commit is running, and is it exact or approximate?
+shipit source status            # which commit is running, is it exact, and is a fix session possible?
 \`\`\`
 If \`status\` reports the source is unavailable, you can't reliably tie logs to
-code — say so and fall back to a written incident report. If it reports
-**approximate**, note that: a fix session off an approximate ref needs
-\`--approximate\` and the PR is explicitly marked as such.
+code — say so, file what you know with the \`report_shipit_bug\` tool, and stop. If it
+reports **approximate**, note that: a fix session off an approximate ref needs
+\`--approximate\` and the PR is explicitly marked as such. Unless it says
+\`fix-session: yes\`, do not offer a fix session: do step 2, then step 4.
 
 ## 2. Tie the symptom to code (read-only)
 Use the host signals you already have (Docker state, container/orchestrator
@@ -633,7 +636,7 @@ shipit source show <commit>                                # inspect a suspect c
 Reads run against the deployed ref, so what you see is the code actually
 running. Secrets (\`.env\`, keys, \`.git\` internals) are redacted.
 
-## 3. Spawn a fix session (only with a real hypothesis)
+## 3. With \`fix-session: yes\`, spawn a fix session (only with a real hypothesis)
 Write a tight diagnosis: the symptom, the suspected root cause, the candidate
 files/symbols, what to preserve, and what tests to run. Then:
 \`\`\`
@@ -649,10 +652,12 @@ bug, rebases onto the default branch before opening its PR, and owns all edits,
 commits, push, and PR creation. You can't edit its files or push its branch —
 use \`shipit session view/wait/message\` to follow up.
 
-If the spawn is refused with a write-access error, you don't have push access to
-the ShipIt repo. Don't retry — produce a structured incident report with the
-source references and a recommended patch outline so someone with write access
-can land it.
+## 4. Without write access, file a bug report
+When \`shipit source status\` does not say \`fix-session: yes\`, or the spawn is refused with
+a write-access error, don't retry. Call the \`report_shipit_bug\` tool with the root
+cause, the source references, the redacted evidence and a patch outline. ShipIt
+posts a card, and nothing is filed until the operator submits it. The issue is
+public: see /shipit-docs/bug-filing.md for what must stay out of it.
 `;
 
 // Seed only durable context; the operator supplies symptoms and the request.

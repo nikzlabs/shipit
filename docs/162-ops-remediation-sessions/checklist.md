@@ -22,7 +22,7 @@
 - [x] Base the spawned fix session on the exact inspected source ref, not default branch head. (`repoUrlOverride` + `base = ref`)
 - [x] Add ShipIt source repo write permission checks before fix-session creation. (`checkRepoWriteAccess`)
 - [x] Build incident packets for spawned ShipIt fix sessions. (`buildShipitFixPrompt`)
-- [x] Enforce a clear failure mode when the operator lacks write access to the ShipIt repo. (403 with a "produce an incident report" hint.)
+- [x] Enforce a clear failure mode when the operator lacks write access to the ShipIt repo. (403 with a "file a bug report" hint.)
 - [x] Reconcile the fix child's base with the default branch for PR mergeability. (Child branches from the exact deployed commit to reproduce; incident packet instructs it to rebase onto the latest default branch before opening the PR. GitHub's three-dot diff keeps the displayed diff clean since merge-base = deployed commit.)
 - [x] Add an Ops-specific per-turn quota for `--shipit-source` fix spawns. (`MAX_SHIPIT_FIX_SESSIONS_PER_TURN`, default 6 — sized for an investigation that finds several independent defects, not as a containment boundary.)
 - [x] Don't cascade archive from an Ops session to its spawned fix sessions (`archiveSession` skips the child loop when `kind === "ops"`; the breadcrumb survives for unarchive).
@@ -34,7 +34,7 @@
 
 - [x] Render ShipIt source ref/status in Ops context. (`ShipitSourceStatusCard` in the Host tab, fed by `GET /api/sessions/:id/source/status`; shows the deployed ref + exact/approximate badge.)
 - [x] Render an Ops remediation spawned-session card with source ref and diagnosis summary. (`SpawnedSessionCard` "ShipIt fix" variant: wrench header, source ref + exact/approximate badge, target repo, diagnosis. `session_spawned` now carries an optional `shipitFix` payload.)
-- [x] Surface source/write-permission failures inline in the Ops transcript. (`SpawnFailedCard` `shipitSource` variant: a 403 reads "No write access to the ShipIt repo" + an incident-report hint instead of a generic rejection. `session_spawn_failed` now carries `shipitSource`.)
+- [x] Surface source/write-permission failures inline in the Ops transcript. (`SpawnFailedCard` `shipitSource` variant: a 403 reads "No write access to the ShipIt repo" + a bug-report hint instead of a generic rejection. `session_spawn_failed` now carries `shipitSource`.)
 
 ## Docs
 

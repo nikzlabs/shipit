@@ -26,6 +26,7 @@ async function startProxy(
     connectRetryMs?: number;
     webrtcRelay?: Parameters<typeof registerPreviewProxy>[1]["webrtcRelay"];
     beforeProxy?: (rawRes: http.ServerResponse) => Promise<void>;
+    serviceManager?: Partial<ServiceManager>;
   } = {},
 ): Promise<string> {
   const app: FastifyInstance = Fastify();
@@ -35,7 +36,7 @@ async function startProxy(
     containerManager: {
       get: () => ({ containerIp: opts.containerIp ?? "127.0.0.1" }),
     } as unknown as SessionContainerManager,
-    serviceManagers: new Map<string, ServiceManager>(),
+    serviceManagers: new Map(opts.serviceManager ? [[SESSION, opts.serviceManager as ServiceManager]] : []),
     upgradeRefusal: async () => undefined,
     ...(opts.connectRetryMs !== undefined ? { connectRetryMs: opts.connectRetryMs } : {}),
     ...(opts.webrtcRelay ? { webrtcRelay: opts.webrtcRelay } : {}),
@@ -257,6 +258,27 @@ describe("preview proxy — connect retry", () => {
     expect(body).toContain('postMessage({source:"shipit-preview",type:"loaded"}');
   });
 
+  it("names the Compose error when the port has no service, not the agent container's refusal", async () => {
+    const base = await startProxy({
+      connectRetryMs: 0,
+      serviceManager: {
+        startError: "Compose file is not valid YAML: TOKEN: s3cret",
+        resolvePreviewTarget: () => undefined,
+        getServices: () => [],
+      },
+    });
+
+    const { body, headers } = await previewRequest(base, NEVER_LISTENING_PORT);
+
+    expect(body).toContain("could not start the Compose services");
+    expect(body).not.toContain("ECONNREFUSED");
+    // The preview's own origin can read this page, and a YAML error quotes the file.
+    expect(body).not.toContain("s3cret");
+    const reason = decodeURIComponent(headers["x-shipit-connect-error"] as string);
+    expect(reason).toContain("could not start the Compose services");
+    expect(reason).not.toContain("s3cret");
+  });
+
   it("gives an asset the JSON error, not an HTML page", async () => {
     const port = NEVER_LISTENING_PORT;
     const base = await startProxy({ connectRetryMs: 0 });
@@ -444,7 +466,7 @@ describe("buildConnectingPage", () => {
     const fetched: string[] = [];
     vm.runInNewContext(page.slice(page.indexOf("<script>") + "<script>".length, page.indexOf("</script>")), {
       document: { getElementById: () => ({ hidden: true }) },
-      fetch: async (url: string) => { fetched.push(url); return { status: statuses.shift() }; },
+      fetch: async (url: string) => { fetched.push(url); return { status: statuses.shift(), headers: new Headers() }; },
       location: { href, reload },
       setTimeout: (poll: () => void) => { polls.push(poll); },
     });
@@ -457,5 +479,29 @@ describe("buildConnectingPage", () => {
     await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
     expect(fetched).toEqual([href, href]);
     expect(polls).toEqual([]);
+  });
+
+  it("shows the newest reason on a page that is already open", async () => {
+    const page = buildConnectingPage(3000, "ECONNREFUSED");
+    const detail = { hidden: true, textContent: "" };
+    const polls: (() => void)[] = [];
+    let now = 0;
+    vm.runInNewContext(page.slice(page.indexOf("<script>") + "<script>".length, page.indexOf("</script>")), {
+      document: { getElementById: () => detail },
+      Date: { now: () => now },
+      fetch: async () => ({
+        status: 503,
+        headers: new Headers({ "x-shipit-connect-error": encodeURIComponent("Compose — refused") }),
+      }),
+      location: { href: "http://preview.example/", reload: vi.fn() },
+      setTimeout: (poll: () => void) => { polls.push(poll); },
+    });
+
+    now = 60_000;
+    polls.shift()!();
+    await vi.waitFor(() => expect(polls).toHaveLength(1));
+
+    expect(detail.hidden).toBe(false);
+    expect(detail.textContent).toContain("Compose — refused");
   });
 });

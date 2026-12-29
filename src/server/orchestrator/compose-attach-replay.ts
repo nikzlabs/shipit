@@ -3,7 +3,7 @@ import type { WsServerMessage } from "../shared/types.js";
 
 export type ComposeReplaySource = Pick<
   ServiceManager,
-  "startError" | "getServices" | "getSecretsSnapshot" | "secretsSynced"
+  "startError" | "startupComplete" | "getServices" | "getSecretsSnapshot" | "secretsSynced"
 >;
 
 export function buildComposeAttachReplay(
@@ -14,8 +14,9 @@ export function buildComposeAttachReplay(
 
   const services = mgr.getServices();
   // Empty with a start error: it clears a "not configured" that the viewer kept from before the
-  // project had a stack, which would hide the error behind a hosted preview.
-  if (services.length > 0 || mgr.startError) {
+  // project had a stack, which would hide the error behind a hosted preview. Empty after a finished
+  // start: it clears services that the viewer kept from the previous definition.
+  if (services.length > 0 || mgr.startError || mgr.startupComplete) {
     messages.push({
       type: "service_list",
       sessionId,

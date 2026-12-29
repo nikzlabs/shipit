@@ -87,6 +87,13 @@ the delta:
 recorded even for an empty command list (an empty list still means "no
 auto-reinstall", exactly as before).
 
+That reconcile can refuse the edited **compose file** (invalid YAML, or a rule such as
+no merge keys in a contained session). Unlike an invalid `shipit.yaml`, this empties the
+service list: `ServiceManager.start()` records `startError` and emits `stack_error` for
+every failure, also one before `compose up`, so the runner drops the old ports and the
+preview shows the error, live and on reattach. The old containers are not stopped; the
+next reconcile that succeeds takes them over.
+
 ### Watcher self-heal
 
 Independently of the above, `/files/watch` is re-issued on **every** SSE stream

@@ -30,6 +30,7 @@ describe("Integration: read-only ShipIt source surface (docs/162)", () => {
   let sessionManager: SessionManager;
   let dbManager: DatabaseManager;
   let headSha: string;
+  let github: StubGitHubAuthManager;
 
   beforeEach(async () => {
     dbManager = createTestDatabaseManager();
@@ -54,13 +55,14 @@ describe("Integration: read-only ShipIt source surface (docs/162)", () => {
     const repoStore = new RepoStore(dbManager);
     const credentialStore = createTestCredentialStore(tmpDir);
 
+    github = new StubGitHubAuthManager();
     app = await buildApp({
       credentialStore,
       createGitManager: (dir: string) => new GitManager(dir),
       sessionManager,
       repoStore,
       authManager: new StubAuthManager() as unknown as AuthManager,
-      githubAuthManager: new StubGitHubAuthManager() as unknown as GitHubAuthManager,
+      githubAuthManager: github as unknown as GitHubAuthManager,
       agentFactory: () => new FakeClaudeProcess() as never,
       workspaceDir: tmpDir,
       serveStatic: false,
@@ -96,6 +98,16 @@ describe("Integration: read-only ShipIt source surface (docs/162)", () => {
     expect(body.ref).toBe(headSha);
     expect(body.refSource).toBe("build-id");
     expect(body.remoteUrl).toBe("https://github.com/acme/shipit.git");
+  });
+
+  it("status says in advance whether a fix session can be started", async () => {
+    const id = await createSession("ops");
+    const status = async () =>
+      (await app.inject({ method: "GET", url: `/api/sessions/${id}/source/status` })).json().fixSession as unknown;
+
+    expect(await status()).toEqual({ canSpawn: true });
+    github.setRepoWriteAccess(false);
+    expect(await status()).toEqual({ canSpawn: false, reason: "the connected account has read-only access" });
   });
 
   it("tree lists directory entries at the source ref", async () => {

@@ -623,7 +623,7 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     // Failed starts can also rebuild the service map.
     const onStackError = (err: Error) => {
       onReady();
-      // The list clears the client's error. Use this event; mgr.startError is written later.
+      // The list clears the client's error, so the error follows it.
       this.emitMessage({
         type: "compose_error",
         sessionId: this.sessionId,
