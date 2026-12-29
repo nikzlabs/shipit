@@ -21,7 +21,10 @@ agent-written card just above the composer with the session's status, what
 needs you and the offered follow-up actions; while on, the agent offers
 actions through that card instead of the follow-up-actions card.
 
-The flag gates one point per surface. Off is today, byte for byte.
+The flag gates one point per surface. Off is today, byte for byte. A session can
+also have neither card: [docs/359-agent-cards-per-session](../359-agent-cards-per-session/plan.md)
+turns both off for a session and all below it, and the code reads one card mode
+(`agent-card-mode.ts`) instead of this setting alone.
 
 | Surface | On | Off |
 |---|---|---|
@@ -57,7 +60,7 @@ spawning path writes it), and `releaseResidentOnStatusCardChange`
 (`ws-handlers/agent-execution.ts`) retires a resident whose record disagrees
 with the setting. A *dispatched* turn makes its own reuse decision
 (`dispatched-turn.ts`) and calls the same helper on the same comparison, reading
-the setting through `SystemTurnDeps.statusCardEnabled`, so a session that was
+the mode through `SystemTurnDeps.agentCardMode`, so a session that was
 mid-turn at the toggle is brought in line whichever kind of turn comes next. A
 toggle therefore applies from the next turn on every harness.
 
@@ -68,7 +71,7 @@ stored card is marked stale, and each write reaches that session's open viewers
 next turn refreshes it. Off hides the
 card and changes nothing stored.
 
-**Prompt.** Two variants of the system prompt, both rendered once at module
+**Prompt.** One variant of the system prompt per card mode, all rendered once at module
 load and picked per turn by the flag — the prompt-cache contract of the
 `prompt-architecture` skill, unchanged.
 
@@ -429,8 +432,8 @@ appends to the existing group unless a boundary happens to be armed
 (`accumulateAssistantGroups`). `requeueUndeliveredSteers` does not close the gap either:
 it re-queues only steers with no output after them.
 
-**The flag.** The settlement reads the setting through `SystemTurnDeps.statusCardEnabled`
-(`credentialStore.getSessionStatusCard()`, wired in `runner-registry-factory.ts` and
+**The flag.** The settlement reads the mode through `SystemTurnDeps.agentCardMode`
+(`agentCardMode()`, wired in `runner-registry-factory.ts` and
 `ws-handlers/agent-execution.ts`). With it off, neither the freshness mark nor the ask
 runs, and `sessionStatusTurnContext` sends nothing, so a session never sees the block.
 
@@ -1401,7 +1404,7 @@ turn.
 **Wiring.** `SystemTurnDeps.sessionStatusContext?: (sessionId) => string` — the
 gate and the read together, so a dispatched turn needs neither the session
 manager nor the credential store — is wired at the two sites that already supply
-`statusCardEnabled` (`runner-registry-factory.ts`, `ws-handlers/agent-execution.ts`)
+`agentCardMode` (`runner-registry-factory.ts`, `ws-handlers/agent-execution.ts`)
 from the shared `sessionStatusTurnContext` helper, which `runAgentWithMessage`
 calls directly.
 

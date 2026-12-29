@@ -111,7 +111,7 @@ describe("Integration: a turn the CLI starts on its own after an orchestrator re
           return `commit-${commits.length}`;
         },
         steerInputs: () => ({ liveSteering: true, steeringCapable: true }),
-        statusCardEnabled: () => false,
+        agentCardMode: () => "actions",
         answerHold: sessionManager,
       },
     ));

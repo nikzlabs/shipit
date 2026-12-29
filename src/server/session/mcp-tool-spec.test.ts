@@ -21,6 +21,15 @@ describe("shipitToolSpec (docs/303 req 21)", () => {
       }),
     ).toBe("present,voice,bug,ask,session_status,propose_repo_session,propose_session_message");
   });
+
+  it("drops the offer tool from a bridge list and from Claude's allowlist while the cards are off (docs/359)", () => {
+    for (const sessionStatusCard of [false, true]) {
+      const ctx = { agentCardsOff: true, sessionStatusCard };
+      expect(shipitToolSpec("ask,propose_actions,propose_repo_session", ctx)).toBe("ask,propose_repo_session");
+      expect(shipitToolSpec("Read,mcp__shipit__propose_actions,mcp__shipit__propose_repo_session", ctx))
+        .toBe("Read,mcp__shipit__propose_repo_session");
+    }
+  });
 });
 
 /** The spec each harness hands its bridge, read without spawning the CLI. */
@@ -57,5 +66,13 @@ describe.each([
     });
     const spec = bridgeSpec(pendingServers(adapter));
     expect(spec).toBe(offSpec.replace("propose_actions", "session_status"));
+  });
+
+  it("offers neither while the agent cards are off (docs/359)", () => {
+    const adapter = make();
+    adapter.writeMcpConfig({
+      servers: [], shipitBridge: bridge, agentCardsOff: true, onServerFailed: () => undefined,
+    });
+    expect(bridgeSpec(pendingServers(adapter))).toBe(offSpec.replace("propose_actions,", ""));
   });
 });

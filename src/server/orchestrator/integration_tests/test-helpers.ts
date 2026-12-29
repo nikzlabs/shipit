@@ -656,6 +656,7 @@ export class FakeClaudeProcess extends EventEmitter {
   public lastServiceMcpServers: unknown[] | undefined;
   public lastAutoCreatePr: boolean | undefined;
   public lastSessionStatusCard: boolean | undefined;
+  public lastAgentCardsOff: boolean | undefined;
   public lastServiceRouting: { serviceId: string; billingMode: string; baseUrl: string } | undefined;
   public killed = false;
   /** A real process exits on kill; tests of abort paths rely on the old silent kill. */
@@ -700,6 +701,7 @@ export class FakeClaudeProcess extends EventEmitter {
     serviceMcpServers?: unknown[];
     autoCreatePr?: boolean;
     sessionStatusCard?: boolean;
+    agentCardsOff?: boolean;
     compact?: boolean;
     serviceRouting?: { serviceId: string; billingMode: string; baseUrl: string };
   }) {
@@ -720,6 +722,7 @@ export class FakeClaudeProcess extends EventEmitter {
     this.lastServiceMcpServers = params.serviceMcpServers;
     this.lastAutoCreatePr = params.autoCreatePr;
     this.lastSessionStatusCard = params.sessionStatusCard;
+    this.lastAgentCardsOff = params.agentCardsOff;
     this.lastServiceRouting = params.serviceRouting;
   }
 

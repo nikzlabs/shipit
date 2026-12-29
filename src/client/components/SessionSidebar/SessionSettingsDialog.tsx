@@ -23,6 +23,7 @@ import { useUiStore } from "../../stores/ui-store.js";
 import { useSessionStore } from "../../stores/session-store.js";
 import { useApi, ApiError } from "../../hooks/useApi.js";
 import { SandboxCapabilityToggles } from "../SandboxCapabilityToggles.js";
+import { SessionAgentCardsOff } from "../SessionAgentCardsOff.js";
 import { SessionSshHostGrants } from "../SessionSshHostGrants.js";
 import { DEFAULT_SANDBOX_CAPABILITIES } from "../../../server/shared/types.js";
 import {
@@ -222,6 +223,8 @@ export function SessionSettingsDialog({
         <div className="px-5 pt-2 pb-1">
           <SessionSshHostGrants sessionId={sessionId} open={open} />
         </div>
+
+        <SessionAgentCardsOff sessionId={sessionId} />
 
         {pendingRestart && (
           <div

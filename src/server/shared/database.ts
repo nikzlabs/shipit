@@ -1548,6 +1548,10 @@ export const MIGRATIONS: Migration[] = [
       );
     `);
   },
+  // docs/359-agent-cards-per-session — the user turned the agent cards off here, and so below.
+  (db) => {
+    addSessionColumnIfMissing(db, "agent_cards_off", "INTEGER NOT NULL DEFAULT 0");
+  },
 ];
 
 /** Guard tests that rewind user_version and replay later migrations. */

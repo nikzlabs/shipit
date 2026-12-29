@@ -10,6 +10,7 @@ import {
 } from "./agent-run-params-prep.js";
 import { serviceRoutingForSelection } from "./service-routing.js";
 import { selectionFrom } from "./model-switch.js";
+import { agentCardMode } from "./agent-card-mode.js";
 import { recordStatusCardSpawn } from "./session-status-spawn-record.js";
 import { codeModeFor, codeModePerConversation } from "./code-mode.js";
 import { autoMemoryFor } from "./claude-memory.js";
@@ -95,7 +96,7 @@ export async function buildAgentRunParams(
   const autoCreatePr = !isSandbox
     && deps.credentialStore.getAutoCreatePr()
     && deps.githubAuthManager.authenticated;
-  const sessionStatusCard = deps.credentialStore.getSessionStatusCard();
+  const cardMode = agentCardMode(deps, sessionId);
   const codeMode = codeModeFor(agentId, deps.credentialStore, sessionInfo);
   if (codeMode !== undefined && agentSessionId === undefined && codeModePerConversation(agentId)) {
     deps.sessionManager.setAgentCodeMode(sessionId, codeMode);
@@ -104,14 +105,14 @@ export async function buildAgentRunParams(
   const autoCompactWindow = autoCompactWindowFor(agentId, deps.credentialStore);
   // Only a spawning turn builds run params, so this is the value the process
   // about to start will hold until it is retired.
-  recordStatusCardSpawn(sessionId, sessionStatusCard);
+  recordStatusCardSpawn(sessionId, cardMode);
   recordServiceMcpSpawn(sessionId, serviceMcpServers);
   recordMcpSignInSpawn(sessionId, mcpSignInKey(deps.credentialStore));
 
   const userSystemPrompt = await deps.readSystemPrompt(isOps ? "ops" : "standard");
 
   const agentInstructions = agentInstructionsEnabled
-    ? buildAgentSystemInstructions({ agentId, isOps, isSandbox, sessionStatusCard })
+    ? buildAgentSystemInstructions({ agentId, isOps, isSandbox, cardMode })
     : undefined;
   const systemPrompt: string | undefined =
     [agentInstructions, userSystemPrompt].filter(Boolean).join("\n\n") || undefined;
@@ -134,7 +135,8 @@ export async function buildAgentRunParams(
     ...(signedInMcpServers.length > 0 ? { signedInMcpServers } : {}),
     ...(serviceMcpServers.length > 0 ? { serviceMcpServers } : {}),
     ...(serviceMcpCandidates.length > 0 ? { serviceMcpCandidates } : {}),
-    ...(sessionStatusCard ? { sessionStatusCard: true } : {}),
+    ...(cardMode === "status" ? { sessionStatusCard: true } : {}),
+    ...(cardMode === "none" ? { agentCardsOff: true } : {}),
     ...(compact && !compactsNothing ? { compact: true } : {}),
     ...(codeMode !== undefined ? { codeMode } : {}),
     ...(autoMemory !== undefined ? { autoMemory } : {}),

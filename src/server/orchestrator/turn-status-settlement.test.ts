@@ -81,10 +81,10 @@ function harness(opts: {
       return null;
     },
     scheduleAutoPush: vi.fn(),
-    statusCardEnabled: () =>
-      (typeof opts.statusCardEnabled === "function"
+    agentCardMode: () =>
+      ((typeof opts.statusCardEnabled === "function"
         ? opts.statusCardEnabled()
-        : opts.statusCardEnabled) ?? true,
+        : opts.statusCardEnabled) ?? true) ? "status" : "actions",
     // req 38 — the ask rides this, so the prompts below are what the agent actually reads.
     sessionStatusContext: () => formatSessionStatusContext(cards.get("s1")),
     ...(opts.streaming ? { steerInputs: () => ({ liveSteering: true, steeringCapable: true }) } : {}),
@@ -337,6 +337,21 @@ describe("settleTurnFacts and the status-card ask (docs/303 req 11–15, 38)", (
 
     expect(h.card()!.turnSeq).toBe(1);
     h.runner.dispose({ force: true });
+  });
+
+  it("commits the turn when the card mode cannot be read", async () => {
+    let closed = false;
+    const h = harness({
+      statusCardEnabled: () => { if (closed) throw new Error("database closed"); return true; },
+      card: { ...seeded },
+    });
+
+    h.runner.dispatch(testDispatch({ text: "do the thing" }));
+    await waitFor(() => h.agents.length === 1, "turn started");
+    closed = true;
+    finishTurn(h.agents[0]!);
+    await waitFor(() => h.state.commits === 1, "turn committed");
+    expect(h.card()!.fresh).toBe(true);
   });
 
   it("with the setting off, nothing is marked and nothing is asked", async () => {

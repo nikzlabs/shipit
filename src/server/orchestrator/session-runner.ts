@@ -4,6 +4,7 @@ import { EventEmitter } from "node:events";
 import type { AgentProcess, AgentId, AgentRunParams, SessionInfo, SessionMessageOrigin } from "../shared/types.js";
 import type { WsServerMessage, WsQueueRow, ImageAttachment, FileContextRef, UploadRef, PermissionMode, ClaudeContentBlockToolUse, SkillInfo } from "../shared/types.js";
 import type { PresentStateEntry } from "../shared/types/ws-server-messages.js";
+import type { AgentCardMode } from "./agent-card-mode.js";
 import type { SessionServiceMcp } from "./service-mcp.js";
 import type { ServiceManager } from "./service-manager.js";
 import type { DependencyGap } from "./dependency-staleness.js";
@@ -598,8 +599,8 @@ export interface SystemTurnDeps {
     deferPushArm?: (arm: () => void) => void;
   }) => Promise<string | null>;
   steerInputs?: () => { liveSteering: boolean; steeringCapable: boolean };
-  /** docs/303 req 21 — with the setting off, the freshness mark and the nudge do not run. */
-  statusCardEnabled?: () => boolean;
+  /** docs/303-session-status-card req 21 — in every mode but "status", the freshness mark and the nudge do not run. */
+  agentCardMode?: (sessionId: string) => AgentCardMode;
   /** docs/344 — the MCP sign-ins a process must have to be reused for this turn. */
   mcpSignInKey?: () => string;
   /** docs/341-code-mode-setting reqs 6, 7 — the value a resident must have been spawned with. */

@@ -117,7 +117,7 @@ describe("Integration: the next turn after a restart takes over the idle residen
         compactNext = false;
         return compact;
       },
-      statusCardEnabled: () => false,
+      agentCardMode: () => "actions",
       codeModeFor: () => codeModeOn,
       answerHold: sessionManager,
     }));
@@ -159,6 +159,7 @@ describe("Integration: the next turn after a restart takes over the idle residen
     spawnIdentity?: string | null;
     permissionMode?: PermissionMode;
     sessionStatusCard?: boolean;
+    agentCardsOff?: boolean;
     ends?: boolean;
   } = {}): Promise<void> {
     const spawnIdentity = opts.spawnIdentity === undefined ? identity() : opts.spawnIdentity;
@@ -175,6 +176,7 @@ describe("Integration: the next turn after a restart takes over the idle residen
           useStreaming: true,
           ...(opts.permissionMode ? { permissionMode: opts.permissionMode } : {}),
           ...(opts.sessionStatusCard ? { sessionStatusCard: true } : {}),
+          ...(opts.agentCardsOff ? { agentCardsOff: true } : {}),
         },
       }),
     });
@@ -259,7 +261,18 @@ describe("Integration: the next turn after a restart takes over the idle residen
     await turnOfThePreviousOrchestrator({ sessionStatusCard: true });
     const runner = makeRunner();
     expect(await runner.attachIdleResident()).toBe(true);
-    expect(statusCardSpawnValue(SESSION_ID)).toBe(true);
+    expect(statusCardSpawnValue(SESSION_ID)).toBe("status");
+  });
+
+  it("replaces a process that was started while its session's agent cards were off (docs/359)", async () => {
+    await turnOfThePreviousOrchestrator({ agentCardsOff: true });
+    const runner = makeRunner();
+    expect(await runner.attachIdleResident()).toBe(true);
+    expect(statusCardSpawnValue(SESSION_ID)).toBe("none");
+
+    runner.dispatch(testDispatch({ text: "next task" }));
+    await waitFor(() => allAgents.length === 2 && allAgents[1]!.runCalled, 3000, "a new process started");
+    expect(resident().killed).toBe(true);
   });
 
   it("applies the turn's permission mode to a process started in another (req 3)", async () => {

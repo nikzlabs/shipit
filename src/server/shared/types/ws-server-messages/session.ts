@@ -22,7 +22,7 @@ export interface WsSessionRenamed {
   session: SessionListRow;
 }
 
-/** The open session's status card, goal and compaction choice: sent when it attaches and on each change. */
+/** What only the open session's viewer reads: sent when it attaches and on each change. */
 export interface WsSessionDetails {
   type: "session_details";
   sessionId: string;
@@ -30,6 +30,11 @@ export interface WsSessionDetails {
   agentGoal: AgentGoal | null;
   /** docs/295-compact-context-on-merge req 5. Absent means on. */
   compactAfterMergeOff?: boolean;
+  /**
+   * docs/359-agent-cards-per-session — the session, this one or one above it, whose agent cards
+   * the user turned off. Absent means on.
+   */
+  agentCardsOffBy?: { sessionId: string; title: string };
 }
 
 export type RescuePhase =

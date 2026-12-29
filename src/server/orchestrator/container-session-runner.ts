@@ -1051,7 +1051,10 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     if (!spawn) return;
     this._appliedSpawnIdentity = spawn.spawnIdentity;
     this._appliedPermissionMode = spawn.permissionMode;
-    recordStatusCardSpawn(this.sessionId, spawn.sessionStatusCard);
+    recordStatusCardSpawn(
+      this.sessionId,
+      spawn.agentCardsOff ? "none" : spawn.sessionStatusCard ? "status" : "actions",
+    );
     recordServiceMcpSpawn(this.sessionId, spawn.serviceMcpServers);
   }
 

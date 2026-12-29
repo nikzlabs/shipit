@@ -158,6 +158,7 @@ import { createGenerationDeletionLease } from "./plugin-leases.js";
 import {
   runPluginCommand, PLUGIN_CLI_NETWORK, type PluginCliRequest, type PluginCliResult,
 } from "./plugin-cli-run.js";
+import { agentCardMode } from "./agent-card-mode.js";
 import { sessionStateDirForWorkspace } from "./session-state-dir.js";
 import { pinStorePath } from "./plugin-pins.js";
 import { createPluginRepoFetcher } from "./plugin-fetch.js";
@@ -1283,7 +1284,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
         sseBroadcast,
       },
     }, runnerRegistry.get(sessionId) ?? null) === "turn",
-    statusCardEnabled: () => credentialStore.getSessionStatusCard(),
+    statusCardEnabled: (sessionId) => agentCardMode({ sessionManager, credentialStore }, sessionId) === "status",
     notes: scheduleNotes,
   });
   scheduleRunnerRef.ref = scheduleRunner;

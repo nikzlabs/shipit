@@ -1666,6 +1666,15 @@ describe("session status card slot", () => {
     expect(screen.queryByTestId("session-status-card")).toBeNull();
   });
 
+  it("renders nothing while the session's agent cards are off (docs/359)", () => {
+    seed(status);
+    useSessionStore.setState({
+      sessionDetails: { s1: { sessionStatus: status, agentGoal: null, agentCardsOffBy: { sessionId: "s0", title: "Parent" } } },
+    });
+    render(<MessageList messages={[msg("assistant", "done")]} isLoading={false} />);
+    expect(screen.queryByTestId("session-status-card")).toBeNull();
+  });
+
   it("renders nothing while the setting is off", () => {
     seed(status);
     useSettingsStore.setState({ sessionStatusCard: false });

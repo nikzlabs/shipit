@@ -100,8 +100,8 @@ describe("a resident process retired while its turn's post-turn sequence runs", 
     ["a changed model", (h) => { h.runner.appliedSpawnIdentity = "claude::fable::default"; }],
     ["a pending rewind", (h) => { h.session.agentResumeAt = "msg-1"; }],
     ["a changed status card setting", (h) => {
-      recordStatusCardSpawn(SESSION, false);
-      h.deps.statusCardEnabled = () => true;
+      recordStatusCardSpawn(SESSION, "actions");
+      h.deps.agentCardMode = () => "status";
     }],
     ["changed service MCP servers", (h) => {
       recordServiceMcpSpawn(SESSION, [{ name: "gone" }] as never);

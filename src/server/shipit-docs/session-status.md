@@ -136,3 +136,14 @@ becomes a button, two or more become a checklist the user submits once.
 - **Post it last, after your closing text.** The card is anchored where the tool
   fired, so calling it before you write your reply puts it above the prose that
   explains it.
+
+## Where both cards are off
+
+The user, or a client that shows the chats itself, can turn both cards off for a
+session and every session under it. You then have neither `session_status` nor
+`propose_actions`, and your prompt carries no card. Put follow-ups and manual steps
+where the user's instructions say; if they name no place, write them in your reply.
+`shipit session status` and a call from an earlier tool list are refused with the
+same advice. A stored card is kept. When the cards are on again, the global setting
+decides which one you have, and a stored status card comes back marked "Stale". You cannot change this: the user turns the cards on in **Session
+settings**.

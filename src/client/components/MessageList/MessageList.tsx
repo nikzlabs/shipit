@@ -130,9 +130,10 @@ export function MessageList({
   const { containerRef, contentRef, currentMatchRef, canRestoreReadingAnchor, canPreserveAcrossCardMove } = useMessageScroll(messages, isLoading, currentMatch, deferred.sessionId ?? null, prMerged);
 
   const sessionStatusCardEnabled = useSettingsStore((s) => s.sessionStatusCard);
-  const sessionStatus = useSessionStore((s) =>
-    s.sessionId ? s.sessionDetails[s.sessionId]?.sessionStatus ?? undefined : undefined,
-  );
+  const sessionStatus = useSessionStore((s) => {
+    const details = s.sessionId ? s.sessionDetails[s.sessionId] : undefined;
+    return details?.agentCardsOffBy ? undefined : details?.sessionStatus ?? undefined;
+  });
   // The session the card was read from, so its collapsed state (docs/303
   // req 42) is keyed on the same session and never on a neighbouring id.
   const statusSessionId = useSessionStore((s) => s.sessionId);

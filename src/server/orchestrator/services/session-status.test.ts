@@ -804,6 +804,7 @@ describe("sessionStatusTurnContext (docs/303 req 21, 35)", () => {
       id === "s1"
         ? { id, sessionStatus: { status: "Billing service.", actions: [], fresh: true, writeSeq: 1, turnSeq: 0 } }
         : undefined,
+    agentCardsOffBy: () => undefined,
   } as unknown as SessionManager;
 
   it("sends nothing while the setting is off", () => {

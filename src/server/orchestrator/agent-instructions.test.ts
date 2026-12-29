@@ -29,8 +29,8 @@ describe("buildAgentSystemInstructions", () => {
     const rendered: string[] = [];
     for (const agentId of [undefined, "claude", "codex", "opencode", "opencode2", "grok", "antigravity"] as const) {
       for (const mode of [{}, { isOps: true }, { isSandbox: true }]) {
-        for (const sessionStatusCard of [false, true]) {
-          const opts = { agentId, ...mode, sessionStatusCard };
+        for (const cardMode of ["status", "actions", "none"] as const) {
+          const opts = { agentId, ...mode, cardMode };
           const out = buildAgentSystemInstructions(opts);
           expect(buildAgentSystemInstructions(opts)).toBe(out);
           rendered.push(out);
@@ -71,7 +71,7 @@ describe("buildAgentSystemInstructions", () => {
     expect(buildAgentSystemInstructions({ isSandbox: false })).toBe(
       buildAgentSystemInstructions(),
     );
-    expect(buildAgentSystemInstructions({ sessionStatusCard: false })).toBe(
+    expect(buildAgentSystemInstructions({ cardMode: "actions" })).toBe(
       buildAgentSystemInstructions(),
     );
   });
@@ -123,8 +123,8 @@ describe("buildAgentSystemInstructions", () => {
   it("tells every session kind to ask with the question tool (docs/322-question-holds-automatic-turns)", () => {
     for (const agentId of [undefined, "claude", "codex", "opencode", "opencode2", "grok", "antigravity"] as const) {
       for (const mode of [{}, { isOps: true }, { isSandbox: true }]) {
-        for (const sessionStatusCard of [false, true]) {
-          expect(buildAgentSystemInstructions({ agentId, ...mode, sessionStatusCard })).toContain("## Asking the user\n");
+        for (const cardMode of ["status", "actions", "none"] as const) {
+          expect(buildAgentSystemInstructions({ agentId, ...mode, cardMode })).toContain("## Asking the user\n");
         }
       }
     }
@@ -169,9 +169,13 @@ describe("buildAgentSystemInstructions", () => {
       expect(off).toContain(proposeActions);
       expect(off).not.toContain(sessionStatus);
 
-      const on = buildAgentSystemInstructions({ ...opts, sessionStatusCard: true });
+      const on = buildAgentSystemInstructions({ ...opts, cardMode: "status" });
       expect(on).toContain(sessionStatus);
       expect(on).not.toContain(proposeActions);
+
+      const none = buildAgentSystemInstructions({ ...opts, cardMode: "none" });
+      expect(none).not.toContain(sessionStatus);
+      expect(none).not.toContain(proposeActions);
     }
   });
 
@@ -186,8 +190,8 @@ describe("buildAgentSystemInstructions", () => {
     const kindOf = { "=": "set", " --add": "add", " --remove": "remove" } as const;
     for (const agentId of [undefined, "claude", "codex"] as const) {
       for (const mode of [{}, { isOps: true }, { isSandbox: true }]) {
-        for (const sessionStatusCard of [false, true]) {
-          const out = buildAgentSystemInstructions({ agentId, ...mode, sessionStatusCard });
+        for (const cardMode of ["status", "actions", "none"] as const) {
+          const out = buildAgentSystemInstructions({ agentId, ...mode, cardMode });
           expect(out).toContain("## ShipIt's own settings");
           expect(out).toContain("shipit settings propose");
 

@@ -522,6 +522,15 @@ transcript. Your own tool list is the answer to which one applies — do not
 assume, and read the setting with `shipit settings get advanced.sessionStatusCard`
 if you need to say what it is set to.
 
+You can also have **neither**. A client that shows the chats itself can turn both
+cards off for one session and every session under it. The user then sees no
+status card there, whatever the setting says. **Session settings** on that session
+says "Agent cards are off", and its **Turn on** button brings back the card that
+the setting selects. When the cards were turned off in a session above this one, the
+line names that session, and the button turns them on there and in the sessions
+under it, except where one was also turned off by itself. If a second session above
+is off too, the line then names that one, and needs another click.
+
 **Work for another repository.** When a change belongs in a different
 repository, `propose_repo_session` puts a card in the transcript naming the
 repository and showing your prompt. **Start in owner/repo** starts an

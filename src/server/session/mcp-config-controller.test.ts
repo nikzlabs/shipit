@@ -33,6 +33,12 @@ describe("McpConfigController.invokeAgentMcpWriter", () => {
     expect(seen[0]?.sessionStatusCard).toBe(true);
   });
 
+  it("docs/359 — passes on that the agent cards are off", () => {
+    const { agent, seen } = fakeAgent();
+    controller.invokeAgentMcpWriter(agent, { prompt: "p", cwd: "/w", agentCardsOff: true } as AgentRunParams);
+    expect(seen[0]?.agentCardsOff).toBe(true);
+  });
+
   it("passes false when the turn carries no flag, and with no params at all", () => {
     const withParams = fakeAgent();
     controller.invokeAgentMcpWriter(withParams.agent, { prompt: "p", cwd: "/w" } as AgentRunParams);

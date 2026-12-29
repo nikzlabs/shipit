@@ -53,8 +53,8 @@ export interface ScheduleRunnerDeps extends ScheduleSpecDeps {
   interruptTurn?: (sessionId: string) => boolean;
   /** Ends the agent work a session's worker still does with no runner to stop it (req 33). */
   stopLiveWork?: (sessionId: string) => Promise<unknown>;
-  /** `advanced.sessionStatusCard`: a run's manual steps count only while the card is on. */
-  statusCardEnabled?: () => boolean;
+  /** A run's manual steps count only while its session has the status card. */
+  statusCardEnabled?: (sessionId: string) => boolean;
   /** The runs' notes folders (req 13); without them a run starts with none. */
   notes?: Pick<ScheduleNotes, "prepareRun" | "existingRunDir">;
   /** The identity a run session's folder is handed to; the session's own by default. */
@@ -432,7 +432,7 @@ export class ScheduleRunner implements ScheduleQueue {
       const { sessionManager, runnerRegistry } = this.deps;
       const session = sessionManager.get(sessionId);
       if (!session?.scheduleId || runnerRegistry.get(sessionId)?.agentBusy) return false;
-      const statusCardOn = this.deps.statusCardEnabled?.() ?? false;
+      const statusCardOn = this.deps.statusCardEnabled?.(sessionId) ?? false;
       const row = session.scheduleRunId ? this.deps.store.getRun(session.scheduleRunId) : null;
       const finished = isRunFinished({
         run: session,
@@ -560,7 +560,6 @@ export class ScheduleRunner implements ScheduleQueue {
    */
   viewRuns(runs: ScheduleRun[]): ScheduleRunView[] {
     const { sessionManager, chatHistoryManager } = this.deps;
-    const statusCardOn = this.deps.statusCardEnabled?.() ?? false;
     return runs.map((run) => {
       const sessionId = run.sessionId ?? sessionManager.sessionIdForScheduleRun(run.id);
       if (!sessionId) return run;
@@ -570,7 +569,7 @@ export class ScheduleRunner implements ScheduleQueue {
       if (!session) return { ...run, sessionId, sessionDeleted: true, ...notes };
       const result = session.runFinishedAt
         ? run.result
-        : runResult(session, statusCardOn, chatHistoryManager.load(sessionId)) ?? run.result;
+        : runResult(session, this.deps.statusCardEnabled?.(sessionId) ?? false, chatHistoryManager.load(sessionId)) ?? run.result;
       return { ...run, sessionId, session: toListRow(session), ...(result ? { result } : {}), ...notes };
     });
   }

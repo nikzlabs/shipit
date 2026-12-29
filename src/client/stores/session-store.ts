@@ -48,6 +48,8 @@ export interface SessionDetails {
   agentGoal: AgentGoal | null;
   /** docs/295-compact-context-on-merge req 5 — the server's saved choice. Absent means on. */
   compactAfterMergeOff?: boolean;
+  /** docs/359-agent-cards-per-session — whose switch hides the status card here, if one does. */
+  agentCardsOffBy?: { sessionId: string; title: string };
 }
 
 export interface RewindRecovery {

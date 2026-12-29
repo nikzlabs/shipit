@@ -18,6 +18,15 @@ beforeEach(() => {
 });
 
 describe("session_details", () => {
+  it("keeps whose switch turned the agent cards off, until a frame without it (docs/359)", () => {
+    const offBy = { sessionId: "parent", title: "Parent" };
+    const frame = { type: "session_details" as const, sessionId: "s1", sessionStatus: null, agentGoal: null };
+    dispatchMessage(ctx, { ...frame, agentCardsOffBy: offBy });
+    expect(useSessionStore.getState().sessionDetails.s1?.agentCardsOffBy).toEqual(offBy);
+    dispatchMessage(ctx, frame);
+    expect(useSessionStore.getState().sessionDetails.s1?.agentCardsOffBy).toBeUndefined();
+  });
+
   it("stores the card and the goal under the session they belong to", () => {
     dispatchMessage(ctx, { type: "session_details", sessionId: "s1", sessionStatus: card("Mine."), agentGoal: goal });
     expect(useSessionStore.getState().sessionDetails.s1).toEqual({ sessionStatus: card("Mine."), agentGoal: goal });

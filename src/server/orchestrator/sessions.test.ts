@@ -2048,5 +2048,61 @@ describe("docs/239-self-merge-wake — a self-watch stored by older code moves t
       expect(mgr.get("sess-1")!.transientRetryAt).toBeUndefined();
     });
   });
-});
 
+  describe("docs/359-agent-cards-per-session", () => {
+    const card = { status: "s", needsYou: ["Paste the key."], actions: [], fresh: true, writeSeq: 1, turnSeq: 1 };
+
+    function tree(): SessionManager {
+      const mgr = new SessionManager(dbManager);
+      for (const id of ["root", "child", "grandchild", "other"]) mgr.track(id, id);
+      mgr.setParentSession("child", "root", undefined, "root");
+      mgr.setParentSession("grandchild", "child", undefined, "root");
+      return mgr;
+    }
+
+    it("names the nearest session whose switch is off, and reports only what changed", () => {
+      const mgr = tree();
+      expect(mgr.setAgentCardsOff("child", true).sort()).toEqual(["child", "grandchild"]);
+      expect(mgr.setAgentCardsOff("child", true)).toEqual([]);
+      expect(mgr.setAgentCardsOff("root", true)).toEqual(["root"]);
+      expect(mgr.agentCardsOffBy("grandchild")).toEqual({ sessionId: "child", title: "child" });
+      expect(mgr.agentCardsOffBy("other")).toBeUndefined();
+
+      expect(mgr.setAgentCardsOff("child", false)).toEqual([]);
+      expect(mgr.agentCardsOffBy("grandchild")).toEqual({ sessionId: "root", title: "root" });
+      expect(mgr.setAgentCardsOff("root", false).sort()).toEqual(["child", "grandchild", "root"]);
+    });
+
+    it("reaches past an archived session", () => {
+      const mgr = tree();
+      mgr.archive("child");
+      mgr.setAgentCardsOff("root", true);
+      expect(mgr.agentCardsOffBy("grandchild")?.sessionId).toBe("root");
+    });
+
+    it("ends on a parent cycle", () => {
+      const mgr = tree();
+      mgr.setParentSession("root", "grandchild");
+      expect(mgr.agentCardsOffBy("root")).toBeUndefined();
+      expect(mgr.setAgentCardsOff("root", true).sort()).toEqual(["child", "grandchild", "root"]);
+    });
+
+    it("marks a card stale only when it comes back", () => {
+      const mgr = tree();
+      mgr.setSessionStatus("child", card);
+      mgr.setAgentCardsOff("root", true);
+      expect(mgr.get("child")?.sessionStatus).toEqual(card);
+      mgr.setAgentCardsOff("root", false);
+      expect(mgr.get("child")?.sessionStatus).toEqual({ ...card, fresh: false });
+    });
+
+    it("leaves a run's manual steps out of its list row while the card is off", () => {
+      const mgr = tree();
+      mgr.setScheduleRun("root", "sched", "run", "UTC");
+      mgr.setSessionStatus("root", card);
+      expect(mgr.get("root")?.manualStepCount).toBe(1);
+      mgr.setAgentCardsOff("root", true);
+      expect(mgr.get("root")?.manualStepCount).toBeUndefined();
+    });
+  });
+});

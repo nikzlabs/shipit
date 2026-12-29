@@ -47,6 +47,7 @@ export class McpConfigController {
       servers: params?.mcpServers ?? [],
       shipitBridge: this.shipitBridgePaths(),
       sessionStatusCard: params?.sessionStatusCard === true,
+      agentCardsOff: params?.agentCardsOff === true,
       onServerFailed: (name, reason) => {
         this.deps.broadcast({
           type: "mcp_server_status",

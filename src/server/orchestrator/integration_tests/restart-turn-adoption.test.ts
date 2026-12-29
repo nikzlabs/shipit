@@ -96,7 +96,7 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
           pushes.push(sessionDir);
           return "commit-hash-1";
         },
-        statusCardEnabled: () => statusCard,
+        agentCardMode: () => statusCard ? "status" : "actions",
       },
     ));
     runners.push(runner);
