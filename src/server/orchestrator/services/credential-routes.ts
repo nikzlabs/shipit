@@ -202,22 +202,18 @@ function deliveredValueFor(
 }
 
 // Deletion retires resident processes; refuse while one still has work on this route.
-export function deleteCredentialRoute(
-  credentialStore: CredentialStore,
+export function requireIdleCredentialRoute(
   routeId: string,
-  runnerRegistry?: Pick<SessionRunnerRegistry, "ids" | "get">,
-): { routes: CredentialRoute[] } {
-  const route = requireStringRoute(credentialStore, routeId);
-  const busy = runnerRegistry
-    ? runnerRegistry.ids().filter((sessionId: string) => {
-        const runner = runnerRegistry.get(sessionId);
-        return (
-          !!runner
-          && runner.residentRoute?.id === routeId
-          && (runner.running || runner.turnCommitPending || runner.backgroundWorkDescriptions.length > 0)
-        );
-      })
-    : [];
+  runnerRegistry: Pick<SessionRunnerRegistry, "ids" | "get">,
+): void {
+  const busy = runnerRegistry.ids().filter((sessionId: string) => {
+    const runner = runnerRegistry.get(sessionId);
+    return (
+      !!runner
+      && runner.residentRoute?.id === routeId
+      && (runner.running || runner.turnCommitPending || runner.backgroundWorkDescriptions.length > 0)
+    );
+  });
   if (busy.length > 0) {
     const named = busy.slice(0, 3).map((id: string) => `"${id}"`).join(", ");
     const rest = busy.length - Math.min(busy.length, 3);
@@ -227,6 +223,15 @@ export function deleteCredentialRoute(
         + "Wait for them to finish or stop them, then remove it.",
     );
   }
+}
+
+export function deleteCredentialRoute(
+  credentialStore: CredentialStore,
+  routeId: string,
+  runnerRegistry?: Pick<SessionRunnerRegistry, "ids" | "get">,
+): { routes: CredentialRoute[] } {
+  const route = requireStringRoute(credentialStore, routeId);
+  if (runnerRegistry) requireIdleCredentialRoute(routeId, runnerRegistry);
   const before = deliveredValueFor(credentialStore, route.serviceId, route.billingMode);
   // Remember adopted-variable removal so the next boot cannot import it again.
   const envName = storageEnvFor(route.serviceId, route.billingMode);

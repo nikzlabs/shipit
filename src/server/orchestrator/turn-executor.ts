@@ -1483,6 +1483,22 @@ export async function executeAgentTurn(
     turnCommitHold = runner.beginTurnCommit();
     armCommitHoldExpiry();
   };
+  // A one-shot process can run a turn of its own after its result, and outlast the holds from it.
+  const holdPostTurnAfresh = (): void => {
+    if (runner && postTurnLease !== undefined) {
+      const lease = postTurnLease;
+      postTurnLease = runner.beginPostTurnWork();
+      runner.endPostTurnWork(lease);
+    }
+    if (runner && turnCommitHeld) {
+      const hold = turnCommitHold;
+      turnCommitHold = runner.beginTurnCommit();
+      runner.endTurnCommit(hold);
+      if (commitHoldExpiry) clearTimeout(commitHoldExpiry);
+      armCommitHoldExpiry();
+    }
+    holdPostTurn();
+  };
   const armCommitHoldExpiry = (): void => {
     commitHoldExpiry = setTimeout(onCommitHoldExpired, POST_TURN_HOLD_MAX_MS + COMMIT_HOLD_EXPIRY_MARGIN_MS);
     commitHoldExpiry.unref?.();
@@ -2183,7 +2199,7 @@ export async function executeAgentTurn(
       await streamingPostTurn;
     } else {
       // One-shot teardown spans result and done; done releases this hold, unless the drain commits.
-      holdPostTurn();
+      holdPostTurnAfresh();
       await postTurnStep("token-sync", trySyncToken);
       await postTurnStep("drain", tryDrain);
       // A drain that found a queue has committed. The rest cannot wait for the exit: the runner

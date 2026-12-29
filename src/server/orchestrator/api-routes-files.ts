@@ -392,9 +392,12 @@ export async function registerFileRoutes(
         return;
       }
 
-      const runner = runnerRegistry.get(request.params.id) as
-        | { running?: boolean } | undefined;
-      if (runner?.running) {
+      // The install ends the process, and a one-shot one still commits its turn at its exit.
+      const agentWorks = (): boolean => {
+        const runner = runnerRegistry.get(request.params.id);
+        return !!runner && (runner.running || runner.turnCommitPending);
+      };
+      if (agentWorks()) {
         reply.code(409).send({
           error: "Agent is working — install will become available when it's done.",
         });
@@ -418,14 +421,17 @@ export async function registerFileRoutes(
         });
 
         // Restart persistent backends so they read the installed skills.
+        // A turn can start during the install; it keeps its process, which may lack the new skills.
         try {
-          await killAgent({
-            sessionManager,
-            containerManager: deps.containerManager ?? null,
-            runnerRegistry,
-            defaultAgentId: deps.defaultAgentId,
-            ...postInterruptCommitDepsFrom(deps),
-          }, request.params.id);
+          if (!agentWorks()) {
+            await killAgent({
+              sessionManager,
+              containerManager: deps.containerManager ?? null,
+              runnerRegistry,
+              defaultAgentId: deps.defaultAgentId,
+              ...postInterruptCommitDepsFrom(deps),
+            }, request.params.id);
+          }
         } catch (err) {
           console.warn("[marketplace] post-install killAgent failed:", getErrorMessage(err));
         }

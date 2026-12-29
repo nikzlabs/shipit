@@ -12,9 +12,11 @@ import type { AuthManager } from "../agents/claude/auth-manager.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { ContainerSessionRunner } from "../container-session-runner.js";
 import type { CredentialStore } from "../credential-store.js";
+import { POST_TURN_HOLD_MAX_MS } from "../post-turn-hold.js";
 import { nextSendOrder } from "../queue-identity.js";
 import { buildApp } from "../index.js";
 import { SessionRunner, type SessionRunnerInterface, type SystemTurnDeps } from "../session-runner.js";
+import { takeSessionHold } from "../session-hold.js";
 import { SessionManager } from "../sessions.js";
 import type { TurnOutcome } from "../turn-settlement.js";
 import { recordSteeredMessage } from "../ws-handlers/agent-message-builder.js";
@@ -74,6 +76,7 @@ describe.each(RUNNERS)("an answer sent before the asking one-shot turn's result 
   let commitGate: Promise<void>;
   let committing: boolean;
   let headGate: Promise<void>;
+  let duringInstall: (() => Promise<void>) | null;
   let dbManager: DatabaseManager;
   let sessionManager: SessionManager;
   let credentialStore: CredentialStore;
@@ -87,10 +90,15 @@ describe.each(RUNNERS)("an answer sent before the asking one-shot turn's result 
     commitGate = Promise.resolve();
     committing = false;
     headGate = Promise.resolve();
+    duringInstall = null;
     class GatedGit extends GitManager {
       override async getHeadHash(): ReturnType<GitManager["getHeadHash"]> {
         await headGate;
         return super.getHeadHash();
+      }
+      override async commitPaths(...args: Parameters<GitManager["commitPaths"]>): ReturnType<GitManager["commitPaths"]> {
+        await duringInstall?.();
+        return super.commitPaths(...args);
       }
       override async autoCommit(...args: Parameters<GitManager["autoCommit"]>): ReturnType<GitManager["autoCommit"]> {
         committing = true;
@@ -273,6 +281,75 @@ describe.each(RUNNERS)("an answer sent before the asking one-shot turn's result 
     expect((await app.inject({ method: "DELETE", url })).statusCode).toBe(409);
     await exitAndExpectCommit();
     expect((await app.inject({ method: "DELETE", url })).statusCode).toBe(200);
+  });
+
+  it.each([false, true])("leaves a finished turn alone when a rebase abort finds no rebase (a sync prepares: %s)", async (preparing) => {
+    await finishWithoutExit();
+    const hold = preparing ? takeSessionHold(runner()) : null;
+    const res = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/git/rebase/abort` });
+    expect(res.statusCode).toBe(200);
+    hold?.release();
+    await exitAndExpectCommit();
+  });
+
+  it("still ends a conflict-resolution process on a rebase abort after its result", async () => {
+    await finishWithoutExit();
+    const hold = takeSessionHold(runner());
+    fs.mkdirSync(path.join(sessionDir, ".git", "rebase-merge"));
+    await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/git/rebase/abort` });
+    await waitFor(() => agents[0]!.killed, 5000, "the process ends");
+    hold.release();
+  });
+
+  const installPlugin = () => {
+    const catalog = path.join(tmpDir, "marketplace-cache", "claude-plugins-official");
+    const skill = path.join(catalog, "plugins", "demo", "skills", "hello");
+    fs.mkdirSync(skill, { recursive: true });
+    fs.mkdirSync(path.join(catalog, ".claude-plugin"), { recursive: true });
+    fs.writeFileSync(path.join(catalog, ".claude-plugin", "marketplace.json"), JSON.stringify({
+      name: "claude-plugins-official",
+      plugins: [{ name: "demo", description: "Demo", source: "./plugins/demo" }],
+    }));
+    fs.writeFileSync(path.join(skill, "SKILL.md"), "---\nname: hello\ndescription: say hi\n---\n\nSay hi.\n");
+    return app.inject({
+      method: "POST",
+      url: `/api/sessions/${sessionId}/plugins/install`,
+      payload: { marketplaceId: "claude-plugins-official", pluginName: "demo" },
+    });
+  };
+
+  it("refuses to install a plugin until the finished turn is committed", async () => {
+    await finishWithoutExit();
+    expect((await installPlugin()).statusCode).toBe(409);
+    await exitAndExpectCommit();
+    expect((await installPlugin()).statusCode).toBe(200);
+  });
+
+  it("leaves a turn alone that started while a plugin was installed", async () => {
+    duringInstall = finishWithoutExit;
+    expect((await installPlugin()).statusCode).toBe(200);
+    await exitAndExpectCommit();
+  });
+
+  it.each([-1000, 1])("holds the commit afresh at a later result, %i ms from the first hold's end", async (offset) => {
+    await finishWithoutExit();
+    agents[0]!.emit("event", { type: "agent_self_wake", taskId: "bg-1", status: "completed" });
+    await waitFor(() => runner().running, 5000, "the process starts a turn of its own");
+    const held = () => [runner().turnCommitPending, runner().postTurnWorkInFlight];
+    const later = Date.now() + POST_TURN_HOLD_MAX_MS + offset;
+    vi.useFakeTimers({ now: later, toFake: ["Date"] });
+    try {
+      agents[0]!.result();
+      await vi.waitFor(() => expect(runner().running).toBe(false), { timeout: 5000 });
+      await quiet();
+      vi.setSystemTime(later + 5000);
+      expect(held()).toEqual([true, true]);
+      agents[0]!.emit("done", 0);
+      await vi.waitFor(() => expect(subjects()).toEqual(["Prepared the palette"]), { timeout: 5000 });
+      await vi.waitFor(() => expect(held()).toEqual([false, false]), { timeout: 5000 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows the question, then the answer, and no error", async () => {
