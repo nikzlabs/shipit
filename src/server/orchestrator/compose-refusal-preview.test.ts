@@ -8,8 +8,8 @@ import { ContainerSessionRunner } from "./container-session-runner.js";
 import { buildComposeAttachReplay } from "./compose-attach-replay.js";
 import type { WsServerMessage } from "../shared/types.js";
 
-const RUNNING = "services:\n  web:\n    image: node:20\n    ports: ['3000:3000']\n";
-const MERGE_KEY = `x-base: &base\n  image: node:20\nservices:\n  web:\n    <<: *base\n    ports: ['3000:3000']\n`;
+const RUNNING = "services:\n  web:\n    image: node:20\n    user: '1001:1001'\n    ports: ['3000:3000']\n";
+const MERGE_KEY = `x-base: &base\n  image: node:20\nservices:\n  web:\n    <<: *base\n    user: '1001:1001'\n    ports: ['3000:3000']\n`;
 
 describe("a compose file refused on a reconcile (#3697)", () => {
   let tmpDir: string | undefined;
