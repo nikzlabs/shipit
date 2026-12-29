@@ -5,6 +5,7 @@ import { resolveSessionDir } from "./api-routes.js";
 import { emitChatCard } from "./chat-card-persistence.js";
 import type { ActionChecklistCard } from "../shared/types.js";
 import { validateProposeActions } from "../shared/propose-actions-validation.js";
+import { AGENT_CARDS_OFF, agentCardMode } from "./agent-card-mode.js";
 import { runnerForContainerCall } from "./restart-turn-reattach.js";
 
 export async function registerProposeActionsRoutes(
@@ -23,9 +24,10 @@ export async function registerProposeActionsRoutes(
       // docs/303 req 21 — the tool is absent from the agent's context while the
       // card is on, so this only answers a resident process spawned before the
       // toggle; it must not post a transcript card the card has replaced.
-      if (deps.credentialStore.getSessionStatusCard()) {
+      const mode = agentCardMode(deps, sessionId);
+      if (mode !== "actions") {
         reply.code(409).send({
-          error:
+          error: mode === "none" ? AGENT_CARDS_OFF :
             "The session status card is on, so follow-up actions are offered through it: "
             + "call session_status with `actions` instead.",
         });
@@ -56,6 +58,12 @@ export async function registerProposeActionsRoutes(
         headSha = head ? head.slice(0, 8) : undefined;
       } catch {
         // No git / detached / fresh repo — provenance is best-effort.
+      }
+
+      // The user can turn the cards off during the awaits above.
+      if (agentCardMode(deps, sessionId) === "none") {
+        reply.code(409).send({ error: AGENT_CARDS_OFF });
+        return;
       }
 
       const card: ActionChecklistCard = {

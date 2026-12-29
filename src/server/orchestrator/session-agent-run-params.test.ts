@@ -36,6 +36,7 @@ function setup(
   connectionReasoning?: string,
   opts: {
     sessionStatusCard?: boolean;
+    agentCardsOff?: boolean;
     agentInstructions?: boolean;
     accountMcp?: Record<string, McpServerConfig>;
     serviceMcp?: SessionServiceMcp;
@@ -69,6 +70,7 @@ function setup(
     githubAuthManager: { authenticated: true },
     sessionManager: {
       get: () => session,
+      agentCardsOffBy: () => opts.agentCardsOff ? { sessionId: "s1", title: "" } : undefined,
       setAgentCodeMode: (_id: string, codeMode: boolean) => { codeModeWrites.push(codeMode); },
     },
     readSystemPrompt: async () => undefined,
@@ -189,11 +191,11 @@ describe("buildAgentRunParams — docs/303 session status card", () => {
     forgetStatusCardSpawn("s1");
     const { run } = setup(makeSession(), undefined, undefined, { sessionStatusCard: true });
     await run();
-    expect(statusCardSpawnValue("s1")).toBe(true);
+    expect(statusCardSpawnValue("s1")).toBe("status");
 
     const off = setup(makeSession());
     await off.run();
-    expect(statusCardSpawnValue("s1")).toBe(false);
+    expect(statusCardSpawnValue("s1")).toBe("actions");
     forgetStatusCardSpawn("s1");
   });
 
@@ -214,6 +216,21 @@ describe("buildAgentRunParams — docs/303 session status card", () => {
     expect(params.sessionStatusCard).toBeUndefined();
     expect(params.systemPrompt).toContain(promptSection("propose-actions.md"));
     expect(params.systemPrompt).not.toContain(promptSection("session-status.md"));
+  });
+});
+
+describe("buildAgentRunParams — docs/359 agent cards per session", () => {
+  it.each([true, false])("sends neither tool nor section while the cards are off, with the setting %s", async (sessionStatusCard) => {
+    const { run } = setup(makeSession(), undefined, undefined, {
+      sessionStatusCard, agentCardsOff: true, agentInstructions: true,
+    });
+    const params = await run();
+    expect(params.agentCardsOff).toBe(true);
+    expect(params.sessionStatusCard).toBeUndefined();
+    expect(params.systemPrompt).not.toContain(promptSection("session-status.md"));
+    expect(params.systemPrompt).not.toContain(promptSection("propose-actions.md"));
+    expect(statusCardSpawnValue("s1")).toBe("none");
+    forgetStatusCardSpawn("s1");
   });
 });
 

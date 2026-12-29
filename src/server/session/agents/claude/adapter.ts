@@ -492,6 +492,7 @@ export class ClaudeAdapter
         : params.settingsPath,
       autoCreatePr: params.autoCreatePr,
       sessionStatusCard: params.sessionStatusCard,
+      agentCardsOff: params.agentCardsOff,
       sandbox: params.sandbox,
       guardDestructiveGit: params.guardDestructiveGit,
       permissionPromptTool: this._permissionPromptTool,

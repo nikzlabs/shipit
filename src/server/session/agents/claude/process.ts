@@ -118,6 +118,7 @@ export interface ClaudeRunOptions {
   settingsPath?: string;
   autoCreatePr?: boolean;
   sessionStatusCard?: boolean;
+  agentCardsOff?: boolean;
   sandbox?: boolean;
   guardDestructiveGit?: boolean;
   permissionPromptTool?: string;
@@ -190,11 +191,11 @@ export class ClaudeProcess extends EventEmitter {
 
   // Stdin avoids the per-argument size limit; EOF makes this process one-shot.
   run(opts: ClaudeRunOptions): void {
-    const { prompt, sessionId, systemPrompt, cwd, permissionMode, mcpConfigPath, mcpServerNames, model, reasoningEffort, settingsPath, autoCreatePr, sessionStatusCard, sandbox, guardDestructiveGit, permissionPromptTool, serviceRouting, homeDir } = opts;
+    const { prompt, sessionId, systemPrompt, cwd, permissionMode, mcpConfigPath, mcpServerNames, model, reasoningEffort, settingsPath, autoCreatePr, sessionStatusCard, agentCardsOff, sandbox, guardDestructiveGit, permissionPromptTool, serviceRouting, homeDir } = opts;
     this.authRaisedThisTurn = false;
 
-    const AUTO_TOOLS = shipitToolSpec(AUTO_TOOL_SPEC, { sessionStatusCard });
-    const PLAN_TOOLS = shipitToolSpec(PLAN_TOOL_SPEC, { sessionStatusCard });
+    const AUTO_TOOLS = shipitToolSpec(AUTO_TOOL_SPEC, { sessionStatusCard, agentCardsOff });
+    const PLAN_TOOLS = shipitToolSpec(PLAN_TOOL_SPEC, { sessionStatusCard, agentCardsOff });
 
     // Third-party MCP tools cannot be assumed read-only in plan mode.
     const userMcpGlobs = (mcpServerNames ?? [])
@@ -498,10 +499,10 @@ export class StreamingClaudeProcess extends EventEmitter {
   }
 
   run(opts: ClaudeRunOptions): void {
-    const { prompt, sessionId, systemPrompt, cwd, permissionMode, mcpConfigPath, mcpServerNames, model, reasoningEffort, settingsPath, autoCreatePr, sessionStatusCard, sandbox, guardDestructiveGit, permissionPromptTool, serviceRouting, homeDir } = opts;
+    const { prompt, sessionId, systemPrompt, cwd, permissionMode, mcpConfigPath, mcpServerNames, model, reasoningEffort, settingsPath, autoCreatePr, sessionStatusCard, agentCardsOff, sandbox, guardDestructiveGit, permissionPromptTool, serviceRouting, homeDir } = opts;
 
-    const AUTO_TOOLS = shipitToolSpec(AUTO_TOOL_SPEC, { sessionStatusCard });
-    const PLAN_TOOLS = shipitToolSpec(PLAN_TOOL_SPEC, { sessionStatusCard });
+    const AUTO_TOOLS = shipitToolSpec(AUTO_TOOL_SPEC, { sessionStatusCard, agentCardsOff });
+    const PLAN_TOOLS = shipitToolSpec(PLAN_TOOL_SPEC, { sessionStatusCard, agentCardsOff });
 
     const userMcpGlobs = (mcpServerNames ?? []).map((name) => `mcp__${name}__*`).join(",");
     const withUserMcp = (base: string): string => userMcpGlobs ? `${base},${userMcpGlobs}` : base;

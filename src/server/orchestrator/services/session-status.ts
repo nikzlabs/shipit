@@ -3,6 +3,7 @@ import type { ActionChecklistItem, OfferedAction, SessionStatus } from "../../sh
 import type { ValidatedSessionStatus } from "../../shared/session-status-validation.js";
 import type { SessionManager } from "../sessions.js";
 import { loadPrompt } from "../load-prompt.js";
+import { agentCardMode, type AgentCardModeDeps } from "../agent-card-mode.js";
 import { createKeyedQueue } from "./keyed-queue.js";
 
 const RECONCILE = loadPrompt(import.meta.url, "../prompts/status-card-reconcile.md").trim();
@@ -463,14 +464,26 @@ export function refreshStatusContextInPrompt(
   return prompt.slice(0, inserted.at) + current + prompt.slice(after);
 }
 
-export interface StatusContextDeps {
-  sessionManager: Pick<SessionManager, "get">;
-  credentialStore: { getSessionStatusCard(): boolean };
+/**
+ * docs/359-agent-cards-per-session req 4 — for a retry whose process has no card tool, because the
+ * cards were turned off since the prompt was composed.
+ */
+export function dropStatusContextFromPrompt(
+  prompt: string,
+  inserted: InsertedStatusContext | undefined,
+): string {
+  if (!inserted || !prompt.startsWith(inserted.text, inserted.at)) return prompt;
+  // The block ends the prefix, and a blank line parts it from the message.
+  return prompt.slice(0, inserted.at) + prompt.slice(inserted.at + inserted.text.length).replace(/^\n\n/, "");
+}
+
+export interface StatusContextDeps extends AgentCardModeDeps {
+  sessionManager: Pick<SessionManager, "get" | "agentCardsOffBy">;
 }
 
 /** The setting gate and the read together, so a caller needs neither (req 21, 35). */
 export function sessionStatusTurnContext(deps: StatusContextDeps, sessionId: string): string {
-  if (!deps.credentialStore.getSessionStatusCard()) return "";
+  if (agentCardMode(deps, sessionId) !== "status") return "";
   return formatSessionStatusContext(deps.sessionManager.get(sessionId)?.sessionStatus);
 }
 

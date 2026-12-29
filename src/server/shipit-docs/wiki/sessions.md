@@ -99,7 +99,8 @@ Every row has an overflow menu. In order:
   (any internet host, no allowlist, no prompts). In both modes a session cannot
   reach the machine that runs ShipIt, private networks (the LAN) or the tailnet;
   an SSH destination granted in the same dialog is reachable on its own port
-  only. Changing the mode restarts the session's container to apply. The same
+  only. When the agent cards are off for the session, the dialog says so and turns
+  them on ([chat.md](chat.md)). Changing the mode restarts the session's container to apply. The same
   dialog also opens from the composer's permission-mode control, **including on
   a new session before its first message**, so the user can pick the network
   mode and grant SSH destinations in advance.

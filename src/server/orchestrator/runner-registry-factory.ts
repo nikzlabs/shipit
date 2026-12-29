@@ -84,6 +84,7 @@ import { getErrorMessage } from "../shared/utils.js";
 import { goalAgentFor, refreshAgentGoalAfterTurn } from "./services/agent-goal.js";
 import { residentRouteNeedsRelease} from "./service-routing.js";
 import type { GenerateText } from "./non-turn-model.js";
+import { agentCardMode } from "./agent-card-mode.js";
 import { sessionStatusTurnContext } from "./services/session-status.js";
 import { mcpSignInKey } from "./mcp-sign-in-spawn-record.js";
 import { denyAbandonedPermissionCards } from "./permission-cards.js";
@@ -531,7 +532,8 @@ export function createRunnerRegistry(
               ...(deferPushArm ? { deferPushArm } : {}),
             },
           ),
-        statusCardEnabled: () => credentialStore?.getSessionStatusCard() ?? false,
+        agentCardMode: (sessionId) =>
+          credentialStore ? agentCardMode({ sessionManager, credentialStore }, sessionId) : "actions",
         ...(credentialStore ? { mcpSignInKey: () => mcpSignInKey(credentialStore) } : {}),
         codeModeFor: (agentId) => codeModeFor(agentId, credentialStore, sessionManager.get(runner.sessionId)),
         autoMemoryFor: (agentId) => autoMemoryFor(agentId, credentialStore),

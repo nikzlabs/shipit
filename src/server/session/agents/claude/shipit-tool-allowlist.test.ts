@@ -36,13 +36,15 @@ function createMockChildProcess() {
   return proc;
 }
 
+interface Cards { sessionStatusCard?: boolean; agentCardsOff?: boolean }
+
 /** The tools the shipit MCP bridge actually serves this harness. */
-function bridgeToolNames(sessionStatusCard: boolean): string[] {
+function bridgeToolNames(cards: Cards): string[] {
   const adapter = new ClaudeAdapter(new EventEmitter() as never);
   const result = adapter.writeMcpConfig({
     servers: [],
     shipitBridge: { tsxBin: "/opt/node", bridgePath: "/opt/mcp-shipit-bridge.js" },
-    sessionStatusCard,
+    ...cards,
     onServerFailed: vi.fn(),
   });
   const config = JSON.parse(fs.readFileSync(result.mcpConfigPath!, "utf-8")) as {
@@ -55,11 +57,11 @@ function bridgeToolNames(sessionStatusCard: boolean): string[] {
 function allowlistFor(
   kind: "one-shot" | "streaming",
   permissionMode: PermissionMode | undefined,
-  sessionStatusCard: boolean,
+  cards: Cards,
 ): string[] {
   mockSpawn.mockReturnValue(createMockChildProcess() as never);
   const proc = kind === "streaming" ? new StreamingClaudeProcess() : new ClaudeProcess();
-  proc.run({ prompt: "test", permissionMode, sessionStatusCard });
+  proc.run({ prompt: "test", permissionMode, ...cards });
   const args = mockSpawn.mock.calls[0][1] as string[];
   return args[args.indexOf("--allowedTools") + 1].split(",");
 }
@@ -81,10 +83,14 @@ describe("Claude allowlists every shipit bridge tool it serves", () => {
   });
 
   it("serves a bridge list the allowlist can be checked against", () => {
-    expect(bridgeToolNames(false)).toEqual(
+    expect(bridgeToolNames({})).toEqual(
       expect.arrayContaining(["present", "voice_note", "report_shipit_bug", "permission_prompt", "propose_actions", "propose_repo_session"]),
     );
-    expect(bridgeToolNames(true)).toContain("session_status");
+    expect(bridgeToolNames({ sessionStatusCard: true })).toContain("session_status");
+    const off = bridgeToolNames({ agentCardsOff: true });
+    expect(off).toContain("propose_repo_session");
+    expect(off).not.toContain("propose_actions");
+    expect(off).not.toContain("session_status");
   });
 
   const cases = [
@@ -97,15 +103,19 @@ describe("Claude allowlists every shipit bridge tool it serves", () => {
   ] as const;
 
   it.each(cases)("%s process, %s mode", (kind, _label, permissionMode) => {
-    for (const sessionStatusCard of [false, true]) {
-      const allowed = allowlistFor(kind, permissionMode as PermissionMode | undefined, sessionStatusCard);
-      for (const name of bridgeToolNames(sessionStatusCard)) {
+    for (const cards of [{}, { sessionStatusCard: true }, { agentCardsOff: true }]) {
+      const allowed = allowlistFor(kind, permissionMode as PermissionMode | undefined, cards);
+      for (const name of bridgeToolNames(cards)) {
         const qualified = `mcp__shipit__${name}`;
         if (CLI_ONLY_TOOLS.has(name)) {
           expect(allowed).not.toContain(qualified);
         } else {
           expect(allowed).toContain(qualified);
         }
+      }
+      if ("agentCardsOff" in cards) {
+        expect(allowed).not.toContain("mcp__shipit__propose_actions");
+        expect(allowed).not.toContain("mcp__shipit__session_status");
       }
       vi.clearAllMocks();
     }

@@ -203,6 +203,23 @@ describe("Integration: session-status route", () => {
     expect(sessionManager.get(sessionId)?.sessionStatus).toBeUndefined();
   });
 
+  it("writes nothing when the agent cards go off while the call is under way (docs/359)", async () => {
+    await connectViewer();
+    duringGitRead = () => { sessionManager.setAgentCardsOff(sessionId, true); };
+
+    expect((await post({ status: "Late." })).statusCode).toBe(409);
+    expect(sessionManager.get(sessionId)?.sessionStatus).toBeUndefined();
+
+    sessionManager.setAgentCardsOff(sessionId, false);
+    credentialStore.setSessionStatusCard(false);
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/sessions/${sessionId}/propose-actions`,
+      payload: { actions: [{ id: "a1", label: "Open a PR", payload: "Open a PR for this change." }] },
+    });
+    expect(res.statusCode).toBe(409);
+  });
+
   it("does not credit a successor turn with a write the stopped turn made", async () => {
     await connectViewer();
     const runner = app.runnerRegistry.get(sessionId)!;

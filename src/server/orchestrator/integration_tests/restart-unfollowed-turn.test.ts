@@ -155,7 +155,7 @@ describe("Integration: a sent turn that continues across an orchestrator restart
         return `commit-${commits.length}`;
       },
       steerInputs: () => ({ liveSteering: true, steeringCapable: true }),
-      statusCardEnabled: () => false,
+      agentCardMode: () => "actions",
       answerHold: sessionManager,
     });
   }

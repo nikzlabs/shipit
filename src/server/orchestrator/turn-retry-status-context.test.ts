@@ -51,7 +51,7 @@ function seededCard(): SessionStatus {
   };
 }
 
-function harness(opts: { card?: SessionStatus; statusCardEnabled?: () => boolean } = {}) {
+function harness(opts: { card?: SessionStatus; statusCardEnabled?: () => boolean; cardsOff?: () => boolean; duringSetup?: () => void } = {}) {
   const cards = new Map<string, SessionStatus | undefined>();
   if (opts.card) cards.set("s1", opts.card);
 
@@ -75,13 +75,14 @@ function harness(opts: { card?: SessionStatus; statusCardEnabled?: () => boolean
   const deps: SystemTurnDeps = {
     ...makeDispatchTurnDeps(agents, []).deps,
     prepareAgentEnv: (async () => undefined) as never,
-    statusCardEnabled: opts.statusCardEnabled ?? (() => true),
+    agentCardMode: () => opts.cardsOff?.() ? "none" : (opts.statusCardEnabled?.() ?? true) ? "status" : "actions",
     sessionStatusContext: () =>
       (opts.statusCardEnabled?.() ?? true)
         ? formatSessionStatusContext(cards.get("s1"))
         : "",
     listenerDeps: makeListenerDeps({ sessionManager }),
   };
+  if (opts.duringSetup) deps.prepareAgentEnv = (async () => { opts.duringSetup!(); }) as never;
   const prompts = capturePrompts(deps);
   runner.setSystemTurnDeps(deps);
 
@@ -193,6 +194,36 @@ describe("a retried attempt reads the card as it stands (docs/303 req 35)", () =
     // With the card off it is not ShipIt's to edit, so the attempt keeps what it had,
     // behind the failover note (planning#712).
     expect(h.prompts[1]).toBe(`${buildAccountFailoverNote([])}\n\n${h.prompts[0]}`);
+
+    await h.finish();
+  });
+});
+
+describe("a prompt composed before the session's agent cards went off (docs/359)", () => {
+  it("loses the block when they go off during the turn's setup", async () => {
+    let off = false;
+    const h = harness({ card: seededCard(), cardsOff: () => off, duringSetup: () => { off = true; } });
+
+    h.runner.dispatch(testDispatch({ text: SUBMIT_MESSAGE }));
+    await h.attemptStarted(1);
+    expect(h.prompts[0]).toBe(SUBMIT_MESSAGE);
+
+    h.runner.dispose({ force: true });
+  });
+
+  it("loses the block on a retry, and keeps the message", async () => {
+    let off = false;
+    const h = harness({ card: seededCard(), cardsOff: () => off });
+
+    h.runner.dispatch(testDispatch({ text: SUBMIT_MESSAGE }));
+    await h.attemptStarted(1);
+    expect(h.prompts[0]).toContain("<session_status_card>");
+
+    off = true;
+    h.refuseOnQuota();
+    await h.attemptStarted(2);
+    expect(h.prompts[1]).not.toContain("session_status");
+    expect(h.prompts[1]).toBe(`${buildAccountFailoverNote([])}\n\n${SUBMIT_MESSAGE}`);
 
     await h.finish();
   });

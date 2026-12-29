@@ -742,12 +742,14 @@ export async function registerRoutes(
       // Read when sent, and sent on this socket only, so the last one to arrive is the newest.
       const sendSessionDetails = (sid: string) => {
         const session = sessionManager.get(sid);
+        const agentCardsOffBy = sessionManager.agentCardsOffBy(sid);
         send({
           type: "session_details",
           sessionId: sid,
           sessionStatus: session?.sessionStatus ?? null,
           agentGoal: session?.agentGoal ?? null,
           compactAfterMergeOff: session?.compactAfterMergeOff === true,
+          ...(agentCardsOffBy ? { agentCardsOffBy } : {}),
         });
       };
       const offDetailsChanged = sessionManager.onDetailsChanged((sid) => {

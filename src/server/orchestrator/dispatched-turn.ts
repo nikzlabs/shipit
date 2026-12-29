@@ -450,8 +450,8 @@ async function runDispatchedTurnInner(
     releaseResidentOnPendingRewind(runner, deps.listenerDeps.sessionManager.get(runner.sessionId)?.agentResumeAt);
     // docs/303 req 21, the same comparison the interactive path makes. Skipped when the
     // dep is unwired, where the setting cannot be read at all.
-    if (deps.statusCardEnabled) {
-      releaseResidentOnStatusCardChange(runner, deps.statusCardEnabled());
+    if (deps.agentCardMode) {
+      releaseResidentOnStatusCardChange(runner, deps.agentCardMode(runner.sessionId));
     }
     releaseResidentOnServiceMcpChange(runner, runner.serviceMcp?.()?.servers ?? null);
     releaseResidentOnMcpSignInChange(runner, deps.mcpSignInKey?.());

@@ -57,6 +57,7 @@ import { autoCompactWindowFor, withAutoCompactWindow } from "../claude-compact-w
 import { saveImagesToUploadsDir, assembleAgentPrompt } from "../prompt-assembly.js";
 import { takeRoleStandingInstructions } from "../services/session-role.js";
 import { dependencyGapAgentPrefix } from "../dependency-staleness.js";
+import { agentCardMode } from "../agent-card-mode.js";
 import { locateStatusContext, sessionStatusTurnContext } from "../services/session-status.js";
 import { imageHash, imageUrl } from "../transcript-projection.js";
 
@@ -476,7 +477,7 @@ async function composeAndRunAgentTurn(
     releaseResidentOnPendingRewind(runner, ctx.sessionManager.get(capturedSessionId)?.agentResumeAt);
   }
   if (useStreaming) {
-    releaseResidentOnStatusCardChange(runner, ctx.credentialStore.getSessionStatusCard());
+    if (runner) releaseResidentOnStatusCardChange(runner, agentCardMode(ctx, runner.sessionId));
     releaseResidentOnServiceMcpChange(runner, runner?.serviceMcp?.()?.servers ?? null);
     releaseResidentOnMcpSignInChange(runner, mcpSignInKey(ctx.credentialStore));
   }
@@ -620,7 +621,7 @@ async function composeAndRunAgentTurn(
       };
     },
     scheduleAutoPush: (sessionDir, sessionId) => ctx.scheduleAutoPush(ctx.createGitManager(sessionDir), sessionId),
-    statusCardEnabled: () => ctx.credentialStore.getSessionStatusCard(),
+    agentCardMode: (sessionId) => agentCardMode(ctx, sessionId),
     steerInputs: () => ({
       liveSteering: ctx.credentialStore.getLiveSteering(),
       steeringCapable: agentInfo?.capabilities.supportsSteering ?? false,

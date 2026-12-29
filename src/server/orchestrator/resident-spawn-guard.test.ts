@@ -16,6 +16,7 @@ import {
   recordStatusCardSpawn,
 } from "./session-status-spawn-record.js";
 import type { SessionRunnerInterface } from "./session-runner.js";
+import type { AgentCardMode } from "./agent-card-mode.js";
 
 function makeAgent(order: string[] = [], agentId = "claude") {
   return {
@@ -169,15 +170,15 @@ describe("releaseResidentOnPendingRewind (docs/007 req 7)", () => {
 });
 
 describe("releaseResidentOnStatusCardChange (docs/303 req 21)", () => {
-  const note = (value: boolean): void => { recordStatusCardSpawn("s1", value); };
+  const note = (value: AgentCardMode): void => { recordStatusCardSpawn("s1", value); };
   afterEach(() => { forgetStatusCardSpawn("s1"); });
 
   it("ends a resident spawned with the other tool list, so the next turn spawns fresh", () => {
     const order: string[] = [];
     const runner = makeRunner({ appliedSpawnIdentity: "claude-opus-5", order });
-    note(false);
+    note("actions");
 
-    expect(releaseResidentOnStatusCardChange(asRunner(runner), true)).toBe(true);
+    expect(releaseResidentOnStatusCardChange(asRunner(runner), "status")).toBe(true);
 
     expect(order).toEqual(["emit:superseded", "removeAllListeners", "kill"]);
     expect(runner.getAgent()).toBeNull();
@@ -186,36 +187,45 @@ describe("releaseResidentOnStatusCardChange (docs/303 req 21)", () => {
     expect(runner.clearBackgroundTasks).toHaveBeenCalledOnce();
   });
 
+  it.each(["status", "actions"] as const)("ends a resident when the cards go from %s to off, and back (docs/359)", (other) => {
+    for (const [spawned, now] of [[other, "none"], ["none", other]] as const) {
+      const runner = makeRunner({ appliedSpawnIdentity: "claude-opus-5" });
+      note(spawned);
+      expect(releaseResidentOnStatusCardChange(asRunner(runner), now)).toBe(true);
+      expect(runner.getAgent()).toBeNull();
+    }
+  });
+
   it("reuses a resident spawned with the same value", () => {
     const runner = makeRunner({ appliedSpawnIdentity: "claude-opus-5" });
     const agent = runner.agent!;
-    note(true);
+    note("status");
 
-    expect(releaseResidentOnStatusCardChange(asRunner(runner), true)).toBe(false);
+    expect(releaseResidentOnStatusCardChange(asRunner(runner), "status")).toBe(false);
     expect(agent.kill).not.toHaveBeenCalled();
     expect(runner.getAgent()).toBe(agent);
   });
 
   it("forgets the record when it releases, so a failed spawn does not retire the next process", () => {
     const runner = makeRunner({ appliedSpawnIdentity: "claude-opus-5" });
-    note(false);
-    expect(releaseResidentOnStatusCardChange(asRunner(runner), true)).toBe(true);
+    note("actions");
+    expect(releaseResidentOnStatusCardChange(asRunner(runner), "status")).toBe(true);
 
     runner.setAgent(makeAgent());
-    expect(releaseResidentOnStatusCardChange(asRunner(runner), true)).toBe(false);
+    expect(releaseResidentOnStatusCardChange(asRunner(runner), "status")).toBe(false);
   });
 
   it("leaves an unrecorded session alone rather than respawning it every turn", () => {
     const runner = makeRunner({ appliedSpawnIdentity: "claude-opus-5" });
     const agent = runner.agent!;
 
-    expect(releaseResidentOnStatusCardChange(asRunner(runner), true)).toBe(false);
+    expect(releaseResidentOnStatusCardChange(asRunner(runner), "status")).toBe(false);
     expect(agent.kill).not.toHaveBeenCalled();
   });
 
   it("does nothing without a runner or a resident", () => {
-    expect(releaseResidentOnStatusCardChange(null, true)).toBe(false);
-    expect(releaseResidentOnStatusCardChange(asRunner(makeRunner({ agent: null })), true)).toBe(false);
+    expect(releaseResidentOnStatusCardChange(null, "status")).toBe(false);
+    expect(releaseResidentOnStatusCardChange(asRunner(makeRunner({ agent: null })), "status")).toBe(false);
   });
 });
 
@@ -308,6 +318,17 @@ describe("releaseResidentsOnStatusCardToggle (docs/303 req 21)", () => {
     expect(agent.kill).toHaveBeenCalledOnce();
     expect(idle.getAgent()).toBeNull();
     expect(idle.isStreamingActive).toBe(false);
+  });
+
+  it("leaves a one-shot process whose turn still has to commit at its exit", () => {
+    const oneShot = makeRunner({ appliedSpawnIdentity: "claude-opus-5" });
+    oneShot.isStreamingActive = false;
+    const agent = oneShot.agent!;
+
+    expect(releaseResidentsOnStatusCardToggle(registryOf({ s1: oneShot }), false)).toBe(0);
+
+    expect(agent.removeAllListeners).not.toHaveBeenCalled();
+    expect(oneShot.getAgent()).toBe(agent);
   });
 
   it("leaves a session mid-turn alone: killing it would lose the turn", () => {

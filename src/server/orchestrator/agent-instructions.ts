@@ -1,4 +1,5 @@
 import type { AgentId } from "../shared/types.js";
+import type { AgentCardMode } from "./agent-card-mode.js";
 import { loadPrompt, fillPromptTokens } from "./load-prompt.js";
 import { CLAUDE_PARALLEL_SESSIONS_SECTION } from "./agents/claude/system-prompt.js";
 import { CODEX_PARALLEL_SESSIONS_SECTION } from "./agents/codex/system-prompt.js";
@@ -21,8 +22,8 @@ export interface AgentSystemInstructionOptions {
   agentId?: AgentId;
   isOps?: boolean;
   isSandbox?: boolean;
-  /** docs/303 req 21, 25 — the status card's section replaces the action card's. */
-  sessionStatusCard?: boolean;
+  /** docs/303-session-status-card req 21, 25, docs/359-agent-cards-per-session req 4 — which card's section, if any. Absent is "actions". */
+  cardMode?: AgentCardMode;
 }
 
 const SKELETON = loadPrompt(import.meta.url, "./prompts/skeleton.md");
@@ -45,6 +46,11 @@ const COMPOSE_SERVICES = loadPrompt(import.meta.url, "./prompts/compose-services
 const SSH_HOSTS = loadPrompt(import.meta.url, "./prompts/ssh-hosts.md");
 const PROPOSE_ACTIONS = loadPrompt(import.meta.url, "./prompts/propose-actions.md");
 const SESSION_STATUS = loadPrompt(import.meta.url, "./prompts/session-status.md");
+const FOLLOW_UP_SECTIONS: Record<AgentCardMode, string> = {
+  status: SESSION_STATUS,
+  actions: PROPOSE_ACTIONS,
+  none: "",
+};
 const CODEX_IMPLIED_ACTION = loadPrompt(
   import.meta.url,
   "./agents/codex/implied-action.md",
@@ -64,7 +70,7 @@ function sessionMode(isOps: boolean, isSandbox: boolean): SessionMode {
 function renderInstructions(
   agentId: AgentId | undefined,
   mode: SessionMode,
-  sessionStatusCard: boolean,
+  cardMode: AgentCardMode,
 ): string {
   const isOps = mode === "ops";
   const isSandbox = mode === "sandbox";
@@ -84,17 +90,17 @@ function renderInstructions(
     PARALLEL_SESSIONS: parallelSessionsSection,
     IMPLIED_ACTION: agentId ? IMPLIED_ACTION_SECTIONS.get(agentId) ?? "" : "",
     NEW_PROJECT_BEST_PRACTICE: isOps || isSandbox ? "" : NEW_PROJECT_BEST_PRACTICE,
-    FOLLOW_UP_ACTIONS: sessionStatusCard ? SESSION_STATUS : PROPOSE_ACTIONS,
+    FOLLOW_UP_ACTIONS: FOLLOW_UP_SECTIONS[cardMode],
   });
 }
 
 function variantKey(
   agentId: AgentId | undefined,
   mode: SessionMode,
-  sessionStatusCard: boolean,
+  cardMode: AgentCardMode,
 ): string {
   const idPart = agentId && PARALLEL_SESSIONS_SECTIONS.has(agentId) ? agentId : "";
-  return `${idPart}|${mode}|${sessionStatusCard ? "status" : "actions"}`;
+  return `${idPart}|${mode}|${cardMode}`;
 }
 
 // Precompute session-fixed variants to keep system prompts byte-stable across turns.
@@ -107,8 +113,8 @@ const PRECOMPUTED_INSTRUCTIONS: ReadonlyMap<string, string> = (() => {
   const map = new Map<string, string>();
   for (const id of agentIds) {
     for (const mode of modes) {
-      for (const statusCard of [false, true]) {
-        map.set(variantKey(id, mode, statusCard), renderInstructions(id, mode, statusCard));
+      for (const cardMode of Object.keys(FOLLOW_UP_SECTIONS) as AgentCardMode[]) {
+        map.set(variantKey(id, mode, cardMode), renderInstructions(id, mode, cardMode));
       }
     }
   }
@@ -122,7 +128,7 @@ export function buildAgentSystemInstructions(
     variantKey(
       options.agentId,
       sessionMode(options.isOps ?? false, options.isSandbox ?? false),
-      options.sessionStatusCard === true,
+      options.cardMode ?? "actions",
     ),
   )!;
 }

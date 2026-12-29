@@ -69,6 +69,7 @@ import {
 } from "./turn-stop-request.js";
 import { deliverWaitingMessages, syncPermissionMode } from "./dispatch-steering.js";
 import {
+  dropStatusContextFromPrompt,
   refreshStatusContextInPrompt,
   settleSessionStatusCard,
   shouldCarryStatusNudge,
@@ -95,6 +96,8 @@ import { TURN_COMPLETED, resultIsTheAgentsOwn, turnDropped, turnErrored, turnInt
 import type { AgentInterfaceProvenance } from "../shared/agent-interface-sdk/protocol.js";
 import { getAgentCapabilities } from "../shared/agent-registry.js";
 import { transientProviderErrorKind } from "../shared/provider-errors.js";
+import type { AgentCardMode } from "./agent-card-mode.js";
+import { statusCardSpawnValue } from "./session-status-spawn-record.js";
 
 export interface TurnInput {
   agentId: AgentId;
@@ -208,6 +211,16 @@ function readStatusContext(deps: SystemTurnDeps, sessionId: string): string {
   }
 }
 
+/** Never throws: `settleTurnFacts` runs before the commit, and this reads SQLite. */
+function readCardMode(deps: SystemTurnDeps, sessionId: string): AgentCardMode | undefined {
+  try {
+    return deps.agentCardMode?.(sessionId);
+  } catch (err) {
+    console.error(`[turn] reading the agent card mode for ${sessionId} failed:`, err);
+    return undefined;
+  }
+}
+
 /** The worker can put a Node runtime notice before the prompt, or after a slash command (`prefixPromptWithNotice`). */
 function wrapsPrompt(echoed: string, sent: string): boolean {
   return echoed.endsWith(`\n\n${sent}`) || echoed.startsWith(`${sent}\n\n`);
@@ -252,15 +265,16 @@ export async function executeAgentTurn(
   // Per ATTEMPT, not per turn: this function is re-entered by every retry with the prompt
   // the first attempt was given, and the card has moved since (docs/303 req 35). Read
   // before the closures below capture it, so the echo check compares what was submitted.
-  const refreshedPrompt = refreshStatusContextInPrompt(
-    input.prompt,
-    input.statusContext,
-    readStatusContext(deps, sessionId),
-  );
-  // Added after the swap, whose offset is into `input.prompt`.
-  const prompt = input.accountFailover
-    ? withAccountFailoverNote(refreshedPrompt, buildAccountFailoverNote(input.accountFailover.stoppedTasks))
-    : refreshedPrompt;
+  const composePrompt = (): string => {
+    const refreshed = readCardMode(deps, sessionId) === "none"
+      ? dropStatusContextFromPrompt(input.prompt, input.statusContext)
+      : refreshStatusContextInPrompt(input.prompt, input.statusContext, readStatusContext(deps, sessionId));
+    // Added after the swap, whose offset is into `input.prompt`.
+    return input.accountFailover
+      ? withAccountFailoverNote(refreshed, buildAccountFailoverNote(input.accountFailover.stoppedTasks))
+      : refreshed;
+  };
+  let prompt = composePrompt();
   // The prompt as spawned: a fork's replay leads its first one (docs/007 req 8).
   let submittedPrompt = prompt;
   // docs/333-idle-compaction piece 4 — a silent compaction is maintenance: it does not move the
@@ -1296,7 +1310,10 @@ export async function executeAgentTurn(
   // ---- docs/303 — status-card settlement (req 11–15, 38) ----
   // Read at the settlement rather than captured at turn start: the user can turn the
   // setting off mid-turn, and with it off the card is not ShipIt's to touch (req 21).
-  const statusCardOn = (): boolean => deps.statusCardEnabled?.() ?? false;
+  // A process started with the cards off had no tool to write the card with
+  // (docs/359-agent-cards-per-session req 7).
+  const statusCardOn = (): boolean =>
+    readCardMode(deps, sessionId) === "status" && statusCardSpawnValue(sessionId) !== "none";
   const statusDeps: SessionStatusDeps = { sessionManager: deps.listenerDeps.sessionManager };
   const storedStatus = () => deps.listenerDeps.sessionManager.get(sessionId)?.sessionStatus;
 
@@ -2447,6 +2464,13 @@ export async function executeAgentTurn(
       console.warn(`[turn] the turn for ${sessionId} was settled during its setup; the prompt is not submitted`);
       return true;
     };
+
+    // The setup can take as long as a container start, and the user can turn the agent cards off
+    // meanwhile (docs/359-agent-cards-per-session req 4); the run parameters read the mode next.
+    if (readCardMode(deps, sessionId) === "none") {
+      prompt = composePrompt();
+      submittedPrompt = prompt;
+    }
 
     if (input.reuseExistingAgent) {
       if (settledDuringSetup() || stoppedDuringSetup()) return;

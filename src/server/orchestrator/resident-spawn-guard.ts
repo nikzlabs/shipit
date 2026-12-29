@@ -1,5 +1,6 @@
 import type { ServiceMcpServer } from "../shared/types/mcp-types.js";
 import type { SessionRunnerInterface } from "./session-runner.js";
+import type { AgentCardMode } from "./agent-card-mode.js";
 import { forgetStatusCardSpawn, statusCardSpawnValue } from "./session-status-spawn-record.js";
 import { forgetMcpSignInSpawn, mcpSignInSpawnKey } from "./mcp-sign-in-spawn-record.js";
 import { getAgentCapabilities } from "../shared/agent-registry.js";
@@ -82,26 +83,25 @@ export function releaseResidentOnSpawnChange(
 }
 
 /**
- * docs/303-session-status-card req 21: the tool list and the prompt are fixed at spawn, so a changed
- * setting needs a new process.
+ * docs/303-session-status-card req 21, docs/359-agent-cards-per-session req 4: the tool list and the
+ * prompt are fixed at spawn, so a changed card mode needs a new process.
  */
 export function releaseResidentOnStatusCardChange(
   runner: SessionRunnerInterface | null | undefined,
-  sessionStatusCard: boolean,
+  mode: AgentCardMode,
 ): boolean {
   if (!runner) return false;
   const applied = statusCardSpawnValue(runner.sessionId);
   // An adopted process, or one from before a restart, has no record; the next
   // spawn writes one rather than this retiring it every turn.
-  if (applied === undefined || applied === sessionStatusCard) return false;
+  if (applied === undefined || applied === mode) return false;
   if (!retireResident(runner)) return false;
   // The record is rewritten by the spawn this turn makes; forgetting it keeps a
   // failed spawn from retiring the next process on a value it never had.
   forgetStatusCardSpawn(runner.sessionId);
   console.log(
     `[spawn-switch] released resident agent for ${runner.sessionId}: `
-    + `spawned with the session status card ${applied ? "on" : "off"}, `
-    + `the setting is now ${sessionStatusCard ? "on" : "off"}`,
+    + `spawned with the agent card mode "${applied}", which is now "${mode}"`,
   );
   return true;
 }
@@ -119,23 +119,32 @@ export function releaseResidentsOnStatusCardToggle(
   },
   enabled: boolean,
 ): number {
+  return releaseIdleResidents(
+    registry,
+    registry.listActive(),
+    `the session status card setting is now ${enabled ? "on" : "off"}`,
+  );
+}
+
+export function releaseIdleResidents(
+  registry: { get(sessionId: string): SessionRunnerInterface | undefined },
+  sessionIds: readonly string[],
+  reason: string,
+): number {
   let released = 0;
-  for (const sessionId of registry.listActive()) {
+  for (const sessionId of sessionIds) {
     const runner = registry.get(sessionId);
-    if (!runner) continue;
-    if (releaseResidentForToggle(runner)) released += 1;
+    if (runner && releaseResidentForToggle(runner)) released += 1;
   }
-  if (released > 0) {
-    console.log(
-      `[spawn-switch] released ${released} idle resident agent(s): the session status card `
-      + `setting is now ${enabled ? "on" : "off"}`,
-    );
-  }
+  if (released > 0) console.log(`[spawn-switch] released ${released} idle resident agent(s): ${reason}`);
   return released;
 }
 
 function releaseResidentForToggle(runner: SessionRunnerInterface): boolean {
   if (runner.running) return false;
+  // A one-shot process commits its turn when it exits, after its result cleared `running`.
+  // It serves no later turn, so it needs no release.
+  if (!runner.isStreamingActive) return false;
   if (runner.backgroundWorkDescriptions.length > 0) return false;
   if (!retireResident(runner)) return false;
   forgetStatusCardSpawn(runner.sessionId);

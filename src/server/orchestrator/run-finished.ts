@@ -11,7 +11,7 @@ export interface RunFinishedInputs {
   /** Its row is still `starting`: the session exists, but its prompt has not gone out. */
   starting: boolean;
   prOpen: boolean;
-  /** With the status card off, a run has no manual steps to show (`advanced.sessionStatusCard`). */
+  /** Without the status card, a run has no manual steps to show. */
   statusCardOn: boolean;
 }
 

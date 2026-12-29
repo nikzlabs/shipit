@@ -74,7 +74,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  useSessionStore.setState({ isLoading: false, sessions: [] });
+  useSessionStore.setState({ isLoading: false, sessions: [], sessionDetails: {} });
 });
 
 describe("SessionSettingsDialog (docs/172)", () => {
@@ -199,6 +199,40 @@ describe("SessionSettingsDialog (docs/172)", () => {
       // …but the restart route was never called by the toggle.
       expect(impl.mock.calls.some(([url]) => url.includes("/container/restart"))).toBe(false);
     });
+  });
+});
+
+describe("SessionSettingsDialog — agent cards (docs/359)", () => {
+  const cardsOffBy = (agentCardsOffBy?: { sessionId: string; title: string }) =>
+    useSessionStore.setState({
+      sessionDetails: { s1: { sessionStatus: null, agentGoal: null, ...(agentCardsOffBy ? { agentCardsOffBy } : {}) } },
+    });
+  const turnedOn = (impl: ReturnType<typeof stubFetch>) =>
+    impl.mock.calls.filter(([, init]) => init?.method === "PUT").map(([url, init]) => [url, init?.body]);
+
+  it("says nothing while the cards are on", () => {
+    stubFetch();
+    cardsOffBy();
+    renderDialog();
+    expect(screen.queryByTestId("session-agent-cards-off")).not.toBeInTheDocument();
+  });
+
+  it("says that they are off, and turns them on", async () => {
+    const impl = stubFetch();
+    cardsOffBy({ sessionId: "s1", title: "Mine" });
+    renderDialog();
+    expect(screen.getByText("Agent cards are off")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    await waitFor(() => expect(turnedOn(impl)).toEqual([["/api/sessions/s1/agent-cards", '{"enabled":true}']]));
+  });
+
+  it("names the parent session that turned them off, and turns them on there", async () => {
+    const impl = stubFetch();
+    cardsOffBy({ sessionId: "parent-1", title: "Release work" });
+    renderDialog();
+    expect(screen.getByTestId("session-agent-cards-off")).toHaveTextContent("Release work");
+    await userEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    await waitFor(() => expect(turnedOn(impl)).toEqual([["/api/sessions/parent-1/agent-cards", '{"enabled":true}']]));
   });
 });
 

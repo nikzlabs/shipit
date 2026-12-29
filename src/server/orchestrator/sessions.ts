@@ -95,6 +95,7 @@ interface SessionRow {
   pr_number: number | null;
   agent_goal: string | null;
   session_status: string | null;
+  agent_cards_off: number;
   awaiting_answer: number;
   timer_due_at: string | null;
   schedule_id: string | null;
@@ -492,7 +493,9 @@ export class SessionManager {
     if (row.schedule_id) {
       info.scheduleId = row.schedule_id;
       const steps = row.session_status ? parseSessionStatus(row.session_status)?.needsYou?.length ?? 0 : 0;
-      if (steps > 0) info.manualStepCount = steps;
+      // Most runs have no parent, so the list needs no lookup for them.
+      const cardsOff = row.agent_cards_off === 1 || (!!row.parent_session_id && !!this.agentCardsOffBy(row.id));
+      if (steps > 0 && !cardsOff) info.manualStepCount = steps;
     }
     if (row.schedule_run_id) info.scheduleRunId = row.schedule_run_id;
     if (row.issue_rule_id) info.issueRuleId = row.issue_rule_id;
@@ -1224,6 +1227,54 @@ export class SessionManager {
   setCompactAfterMergeOff(id: string, off: boolean): void {
     this.db.prepare("UPDATE sessions SET compact_after_merge_off = ? WHERE id = ?").run(off ? 1 : 0, id);
     this.detailsChanged(id);
+  }
+
+  /**
+   * docs/359-agent-cards-per-session — the nearest session, from this one up its parents, whose
+   * agent cards the user turned off. `UNION` drops a repeated row, so a parent cycle ends.
+   */
+  agentCardsOffBy(id: string): { sessionId: string; title: string } | undefined {
+    return this.db.prepare(`
+      WITH RECURSIVE up(id, title, parent, off) AS (
+        SELECT id, title, parent_session_id, agent_cards_off FROM sessions WHERE id = ?
+        UNION
+        SELECT s.id, s.title, s.parent_session_id, s.agent_cards_off
+          FROM sessions s JOIN up ON s.id = up.parent WHERE up.off = 0
+      )
+      SELECT id AS sessionId, title FROM up WHERE off = 1
+    `).get(id) as { sessionId: string; title: string } | undefined;
+  }
+
+  /**
+   * Returns the sessions, of this one and all below it, for which the cards are now on or off
+   * and were not before. A card that comes back is marked stale (docs/303 req 23).
+   */
+  setAgentCardsOff(id: string, off: boolean): string[] {
+    const tree = (this.db.prepare(`
+      WITH RECURSIVE down(id) AS (
+        SELECT id FROM sessions WHERE id = ?
+        UNION
+        SELECT s.id FROM sessions s JOIN down ON s.parent_session_id = down.id
+      )
+      SELECT id FROM down
+    `).all(id) as { id: string }[]).map((row) => row.id);
+    const changed = this.db.transaction(() => {
+      const wasOff = new Set(tree.filter((s) => this.agentCardsOffBy(s)));
+      this.db.prepare("UPDATE sessions SET agent_cards_off = ? WHERE id = ?").run(off ? 1 : 0, id);
+      const now = tree.filter((s) => wasOff.has(s) !== !!this.agentCardsOffBy(s));
+      if (!off) {
+        for (const s of now) {
+          const card = this.get(s)?.sessionStatus;
+          if (!card?.fresh) continue;
+          this.db.prepare("UPDATE sessions SET session_status = ? WHERE id = ?")
+            .run(JSON.stringify({ ...card, fresh: false }), s);
+        }
+      }
+      return now;
+    })();
+    // All of them: the session a viewer is told to turn on can change where the mode does not.
+    for (const s of tree) this.detailsChanged(s);
+    return changed;
   }
 
   /** docs/322 — the agent's last turn ended waiting for the user, so automatic turns wait too. */

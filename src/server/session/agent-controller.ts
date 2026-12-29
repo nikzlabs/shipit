@@ -186,6 +186,7 @@ export class AgentController {
                 spawn: {
                   spawnIdentity,
                   sessionStatusCard: params.sessionStatusCard === true,
+                  ...(params.agentCardsOff === true ? { agentCardsOff: true } : {}),
                   ...(params.permissionMode !== undefined ? { permissionMode: params.permissionMode } : {}),
                 },
               }

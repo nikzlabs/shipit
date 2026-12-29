@@ -496,6 +496,8 @@ export interface AgentRunParams {
   autoCreatePr?: boolean;
   /** docs/303 req 21 — picks `session_status` over `propose_actions` in every tool list. */
   sessionStatusCard?: boolean;
+  /** docs/359-agent-cards-per-session — neither tool in any list; never set together with `sessionStatusCard`. */
+  agentCardsOff?: boolean;
   sandbox?: boolean;
   guardDestructiveGit?: boolean;
   useStreaming?: boolean;
@@ -523,6 +525,8 @@ export interface AgentMcpWriteContext {
   shipitBridge: AgentMcpBridge | null;
   /** docs/303 req 21 — the offer tool the bridge exposes, chosen per turn. */
   sessionStatusCard?: boolean;
+  /** docs/359-agent-cards-per-session — the bridge exposes no offer tool. */
+  agentCardsOff?: boolean;
   onServerFailed: (name: string, reason: string) => void;
 }
 
@@ -629,6 +633,8 @@ export interface WorkerAgentStartBody {
 export interface WorkerResidentSpawn {
   spawnIdentity: string;
   sessionStatusCard: boolean;
+  /** Absent also from an older worker, whose process has `propose_actions`. */
+  agentCardsOff?: boolean;
   /** The current mode: the start params', then each change requested or reported. Absent is the CLI default. */
   permissionMode?: PermissionMode;
   /** docs/327 — the declared MCP servers the process holds. */

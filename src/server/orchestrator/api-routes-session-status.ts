@@ -8,6 +8,7 @@ import {
   recordSessionStatus,
   turnsAgoCount,
 } from "./services/session-status.js";
+import { AGENT_CARDS_OFF, agentCardMode } from "./agent-card-mode.js";
 import { runnerForContainerCall } from "./restart-turn-reattach.js";
 
 const CARD_OFF =
@@ -24,8 +25,9 @@ export async function registerSessionStatusRoutes(
     "/api/sessions/:sessionId/session-status",
     { config: { containerAccessible: true } },
     async (request, reply: FastifyReply) => {
-      if (!deps.credentialStore.getSessionStatusCard()) {
-        reply.code(409).send({ error: CARD_OFF });
+      const mode = agentCardMode(deps, request.params.sessionId);
+      if (mode !== "status") {
+        reply.code(409).send({ error: mode === "none" ? AGENT_CARDS_OFF : CARD_OFF });
         return;
       }
       const session = deps.sessionManager.get(request.params.sessionId);
@@ -91,9 +93,10 @@ export async function registerSessionStatusRoutes(
 
       // docs/303-session-status-card req 21: a resident spawned before the toggle must not write a card
       // the user cannot see. `api-routes-propose-actions.ts` refuses the opposite case.
-      if (!deps.credentialStore.getSessionStatusCard()) {
+      const mode = agentCardMode(deps, sessionId);
+      if (mode !== "status") {
         reply.code(409).send({
-          error:
+          error: mode === "none" ? AGENT_CARDS_OFF :
             "The session status card is off, so there is no card to write: "
             + "offer follow-up actions with propose_actions instead.",
         });
@@ -143,6 +146,11 @@ export async function registerSessionStatusRoutes(
         // No git / detached / fresh repo — provenance is best-effort.
       }
 
+      // The user can turn the cards off during the awaits above.
+      if (agentCardMode(deps, sessionId) === "none") {
+        reply.code(409).send({ error: AGENT_CARDS_OFF });
+        return;
+      }
       const card = await recordSessionStatus(
         { sessionManager: deps.sessionManager },
         sessionId,

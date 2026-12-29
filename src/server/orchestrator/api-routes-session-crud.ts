@@ -28,6 +28,7 @@ import { isAgentWorking } from "./session-runner.js";
 import { getErrorMessage } from "./validation.js";
 import { markIssueStartedFromSeed } from "./issue-lifecycle.js";
 import { attachSeededIssue } from "./services/issue-sessions.js";
+import { setSessionAgentCards } from "./services/agent-cards.js";
 import { dismissNonTurnFailure } from "./services/non-turn-work.js";
 
 /** `POST /api/sessions/headless`, as a JSON body or as multipart field names. */
@@ -232,6 +233,21 @@ export async function registerSessionCrudRoutes(
         return { session: result.session };
       } catch (err) {
         sendServiceError(reply, err, "Failed to update session mute");
+      }
+    },
+  );
+
+  // docs/359-agent-cards-per-session — browser side only, so not `containerAccessible`.
+  app.put<{ Params: { id: string }; Body: { enabled?: unknown } }>(
+    "/api/sessions/:id/agent-cards",
+    async (request, reply) => {
+      try {
+        if (typeof request.body?.enabled !== "boolean") {
+          throw new ServiceError(400, "enabled must be a boolean");
+        }
+        return setSessionAgentCards(deps, request.params.id, request.body.enabled);
+      } catch (err) {
+        sendServiceError(reply, err, "Failed to update the agent cards");
       }
     },
   );
