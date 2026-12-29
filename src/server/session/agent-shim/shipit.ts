@@ -561,6 +561,7 @@ passing your own id doesn't work — use \`whoami\`.)
 In an Ops session, use \`shipit source *\` to read the ShipIt source code that
 runs this host, then \`shipit session create --shipit-source --title "..."\` to
 spawn a repo-backed fix session branched from the exact inspected commit.
+Unless \`shipit source status\` says \`fix-session: yes\`, call \`report_shipit_bug\` instead.
 With \`--shipit-source\` the diagnosis is wrapped in an incident packet and
 can't name the session, so the \`--title\` describes what the fix is for.
 
@@ -985,6 +986,7 @@ async function dispatchSource(args: string[], deps: RunDeps, io: ShimIO): Promis
       io,
       `${SHIM_NAME} does not support \`shipit source ${sub}\` — source access is read-only.\n` +
         "To change ShipIt source, spawn a fix session: shipit session create --shipit-source --title \"...\" --prompt-file - <<'EOF' ... EOF.\n" +
+        "Unless `shipit source status` says `fix-session: yes`, call the `report_shipit_bug` tool instead.\n" +
         "See /shipit-docs/sessions.md.",
     );
   }

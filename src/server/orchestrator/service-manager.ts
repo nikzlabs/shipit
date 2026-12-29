@@ -870,6 +870,11 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     return this._started;
   }
 
+  /** The service list is the answer of a finished start, also when it is empty. */
+  get startupComplete(): boolean {
+    return this._startupComplete;
+  }
+
   getServices(): ManagedService[] {
     return [...this.services.values()].map((svc) =>
       hasLiveAddress(svc)
@@ -1084,8 +1089,26 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   }
 
   async start(opts: { sweepStaleContainers?: boolean; reconcile?: boolean } = {}): Promise<void> {
-    this._disposed = false;
     const stops = this._stops;
+    this.startError = null;
+    try {
+      await this.startStack(opts, stops);
+    } catch (err) {
+      if (stops !== this._stops) throw err;
+      // Also for a file refused before any `up`: a reconcile has emptied the service map by then,
+      // and listeners must drop the ports of the previous definition.
+      const error = err instanceof Error ? err : new Error(String(err));
+      this.startError = error.message;
+      this.emit("stack_error", error);
+      throw err;
+    }
+  }
+
+  private async startStack(
+    opts: { sweepStaleContainers?: boolean; reconcile?: boolean },
+    stops: number,
+  ): Promise<void> {
+    this._disposed = false;
     // Invalidate old gate releases before an await lets one act on partially rebuilt state.
     this._gateGeneration++;
     await this.ensureSessionNetworkModeFn?.(Boolean(this.containServicesFn));
@@ -1106,6 +1129,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       this.startedPastGate.clear();
       if (opts.reconcile) await this.removeOrphans([]);
       this._startupComplete = true;
+      // Viewers drop the services and the error of the previous definition.
+      if (opts.reconcile) this.emit("stack_ready");
       return;
     }
 
@@ -1231,7 +1256,6 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
         this.updateServiceStatus(svc.name, "error", error.message);
       }
       this.reportPortRefusals();
-      this.emit("stack_error", error);
       throw err;
     } finally {
       // Arms the optional test-only interval, after a failed start too. Production relies on Docker
@@ -1447,7 +1471,6 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     this.logBuffers.clear();
     this._started = false;
     this._startupComplete = false;
-    this.startError = null;
     // Preserve projectComposeFailure until a new parse answers; start can fail before parsing.
     await this.start({ sweepStaleContainers: false, reconcile: true });
   }

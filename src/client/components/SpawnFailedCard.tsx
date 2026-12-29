@@ -54,7 +54,7 @@ export function SpawnFailedCard({
   const headline = headlineForReason(reason, statusCode, shipitSource);
   const displayTitle = title?.trim() || (shipitSource ? "ShipIt fix session" : "Spawned session");
 
-  const showIncidentHint = shipitSource && statusCode === 403;
+  const showBugReportHint = shipitSource && statusCode === 403;
 
   return (
     <div
@@ -109,13 +109,12 @@ export function SpawnFailedCard({
         </div>
       )}
 
-      {showIncidentHint && (
+      {showBugReportHint && (
         <div
           className="text-(--color-text-tertiary) text-[11px]"
-          data-testid="spawn-failed-incident-hint"
+          data-testid="spawn-failed-bug-report-hint"
         >
-          Ask the Ops agent to produce a structured incident report with source
-          references and a patch outline instead.
+          Ask the Ops agent to file the diagnosis as a ShipIt bug report instead.
         </div>
       )}
     </div>

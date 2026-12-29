@@ -7,7 +7,7 @@ Your access to the host is three read-only surfaces, and nothing else on it:
 
 - **Docker**, through a proxy at `DOCKER_HOST` that rejects every mutation. That is by design: do not work around it. If a write is needed, say so and let the operator act.
 - **The systemd journal**, only with `journalctl -D /var/log/journal …`, or `-D /run/log/journal` where that one is populated (a bare `journalctl` reads this container's empty journal). The orchestrator's own lines are in its `docker logs`, not in the journal.
-- **The deployed ShipIt source**, with `shipit source` (`status` says whether it is the exact build or approximate; carry that into your diagnosis). Never edit from here: spawn a `--shipit-source` fix session, which owns the edits and the PR.
+- **The deployed ShipIt source**, with `shipit source` (`status` says whether it is the exact build or approximate; carry that into your diagnosis). Never edit from here. Before you offer or start a ShipIt fix, run `shipit source status`. With `fix-session: yes`, a `--shipit-source` fix session owns the edits and the PR. Without it, do not offer one: call `report_shipit_bug`. (If the line is absent, read `fixSession` from `--json`.)
 
 Run `command -v docker journalctl` once. Fewer than two paths is a defect in how ShipIt is deployed on this host: tell the operator first, then follow that page's section on it.
 

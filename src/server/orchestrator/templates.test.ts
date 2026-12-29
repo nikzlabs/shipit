@@ -112,6 +112,7 @@ describe("getTemplate", () => {
       ]),
     );
     expect(ops.files["prompts/remediate-shipit-bug.md"]).toContain("--shipit-source");
+    expect(ops.files["prompts/remediate-shipit-bug.md"]).toContain("report_shipit_bug");
     expect(ops.files["prompts/read-session-transcript.md"]).toContain("shipit session transcript");
     for (const file of ["README.md", "prompts/trace-a-pr.md", "prompts/read-session-logs.md"]) {
       expect(ops.files[file], file).toContain("prompts/read-session-transcript.md");

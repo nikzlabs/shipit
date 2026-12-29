@@ -20,6 +20,13 @@ export async function handleSourceStatus(args: string[], deps: RunDeps): Promise
     `ref-source: ${asString(body.refSource) || "unknown"}`,
   ];
   if (body.remoteUrl) lines.push(`remote:     ${asString(body.remoteUrl)}`);
+  const fixSession = body.fixSession as { canSpawn?: boolean; reason?: string } | undefined;
+  if (fixSession) {
+    lines.push(`fix-session: ${fixSession.canSpawn === true ? "yes" : `no — ${asString(fixSession.reason) || "no write access"}`}`);
+    if (fixSession.canSpawn !== true) {
+      lines.push("", "NOTE: do not offer a ShipIt fix session. File the diagnosis with the `report_shipit_bug` tool instead.");
+    }
+  }
   if (body.exact !== true) {
     lines.push(
       "",

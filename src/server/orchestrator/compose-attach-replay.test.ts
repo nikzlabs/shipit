@@ -18,9 +18,11 @@ function makeSource(overrides: {
   services?: ManagedService[];
   secrets?: Partial<SecretsStatusInternalSnapshot>;
   secretsSynced?: boolean;
+  startupComplete?: boolean;
 } = {}): ComposeReplaySource {
   return {
     startError: overrides.startError,
+    startupComplete: overrides.startupComplete ?? false,
     getServices: () => overrides.services ?? [],
     getSecretsSnapshot: () => ({ ...emptySnapshot, ...overrides.secrets }),
     secretsSynced: overrides.secretsSynced ?? overrides.secrets !== undefined,
@@ -94,6 +96,12 @@ describe("buildComposeAttachReplay", () => {
 
   it("sends nothing when the manager has no state to replay", () => {
     expect(buildComposeAttachReplay(makeSource(), "s1")).toEqual([]);
+  });
+
+  it("sends an empty list after a finished start, so the viewer drops the services it kept", () => {
+    expect(buildComposeAttachReplay(makeSource({ startupComplete: true }), "s1")).toEqual([
+      { type: "service_list", sessionId: "s1", services: [] },
+    ]);
   });
 
   it("orders compose_error after service_list so it isn't swallowed", () => {
