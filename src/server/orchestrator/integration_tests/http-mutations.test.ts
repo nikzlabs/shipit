@@ -820,6 +820,27 @@ describe("Integration: HTTP mutation endpoints", () => {
       expect((await app.inject({ method: "DELETE", url: "/api/auth/api-key" })).statusCode).toBe(200);
     });
 
+    it("refuses while a process on the API key is mid-turn, and then keeps the accounts too", async () => {
+      await app.inject({ method: "POST", url: "/api/auth/api-key", payload: { key: "sk-ant-test123" } });
+      const now = Date.now();
+      credentialStore.upsertCredentialRoute({
+        id: "acct_idle", serviceId: "anthropic", billingMode: "sub", via: "account", label: "Idle", isPrimary: true,
+        priority: 0, status: "ready", createdAt: now, updatedAt: now,
+      });
+      await createSession("signout-key", "Mid-turn session");
+      const runner = app.runnerRegistry.getOrCreate("signout-key", "/tmp/signout-key", "claude");
+      const key = credentialStore.listCredentialRoutes("anthropic", "key")[0]!;
+      runner.residentRoute = { kind: "reserved", id: key.id };
+      runner.running = true;
+
+      expect((await app.inject({ method: "DELETE", url: "/api/auth/api-key" })).statusCode).toBe(409);
+      expect(credentialStore.listCredentialRoutes("anthropic", "key")).toHaveLength(1);
+      expect(credentialStore.listCredentialRoutes("anthropic", "sub")).toHaveLength(1);
+
+      runner.running = false;
+      expect((await app.inject({ method: "DELETE", url: "/api/auth/api-key" })).statusCode).toBe(200);
+    });
+
     it("still signs out with an idle session holding the account's copy, revoking it by marker", async () => {
       const now = Date.now();
       credentialStore.upsertCredentialRoute({

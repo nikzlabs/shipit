@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { sendServiceError } from "./api-route-errors.js";
 import type { ApiDeps } from "./api-routes.js";
@@ -353,7 +355,14 @@ export async function registerGitRoutes(
       if (!dir) return;
       try {
         const runner = deps.runnerRegistry.get(request.params.id);
-        const agent = runner?.getAgent();
+        // A late or early click finds no rebase, and a finished one-shot turn still commits at its exit.
+        // The flow's own process looks the same after its result, but commits nothing and must end.
+        const held = !!runner?.sessionHold;
+        const finishing = !!runner && !runner.running && runner.turnCommitPending;
+        // Synchronous: during a wait the flow could go on to its push, or another turn take the slot.
+        const rebasing = ["rebase-merge", "rebase-apply"].some((name) => fs.existsSync(path.join(dir, ".git", name)));
+        const ends = rebasing ? held || !finishing : held && !finishing;
+        const agent = ends ? runner?.getAgent() : null;
         if (agent) {
           agent.kill();
           // Settle the driver's wait before clearing the agent drops its terminal events.

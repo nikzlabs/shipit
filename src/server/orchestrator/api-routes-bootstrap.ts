@@ -33,6 +33,7 @@ import {
   createStringCredential,
   adoptVoiceKeyAsCredential,
   deleteCredentialRoute,
+  requireIdleCredentialRoute,
   pickDeclaredSettings,
 } from "./services/index.js";
 import {
@@ -500,7 +501,10 @@ export async function registerBootstrapRoutes(
     "/api/auth/api-key",
     async (_request, reply) => {
       try {
-        // Sign-out can refuse an active turn; clear the API key only after it succeeds.
+        // Both can refuse an active turn; clear neither unless both can be cleared.
+        for (const route of deps.credentialStore.listCredentialRoutes("anthropic", "key")) {
+          requireIdleCredentialRoute(route.id, deps.runnerRegistry);
+        }
         signOutProvider(
           deps.providerAccountManager,
           deps.sessionManager,
