@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { SessionRunner } from "./session-runner.js";
+import { SessionRunner, resetRunnerTurnState } from "./session-runner.js";
 import type { SystemTurnDeps } from "./session-runner.js";
 import type { AgentId } from "../shared/types.js";
 import { POST_TURN_HOLD_MAX_MS } from "./post-turn-hold.js";
@@ -19,13 +19,15 @@ import {
 describe("a self-started turn that ends during the pull request step of the turn before it", () => {
   let releasePrFlow: () => void;
   let tree: string[];
-  let commits: { summary: string; edits: string[]; whileRunning: boolean }[];
+  let commits: { summary: string; edits: string[] }[];
 
-  function setup() {
+  function setup(extraDeps: Partial<SystemTurnDeps> = {}) {
     const agents: FakeAgent[] = [];
     const idles: number[] = [];
     let prFlows = 0;
-    const gate = new Promise<void>((resolve) => { releasePrFlow = resolve; });
+    let commitCalls = 0;
+    const commitGates = new Map<number, Promise<void>>();
+    const prGates = new Map([[1, new Promise<void>((resolve) => { releasePrFlow = resolve; })]]);
     const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/none-s1", defaultAgentId: "claude" as AgentId });
     runner.on("idle", () => idles.push(commits.length));
     runner.setSystemTurnDeps({
@@ -38,15 +40,21 @@ describe("a self-started turn that ends during the pull request step of the turn
       scheduleAutoPush: vi.fn(),
       steerInputs: () => ({ liveSteering: true, steeringCapable: true }),
       commitTurn: vi.fn(async ({ summary, deferPushArm }) => {
-        commits.push({ summary, edits: tree.splice(0), whileRunning: runner.running });
+        await commitGates.get(++commitCalls);
+        commits.push({ summary, edits: tree.splice(0) });
         deferPushArm?.(() => {});
         return `abc${commits.length}`;
       }),
-      postTurnPrFlow: vi.fn(async () => { if (++prFlows === 1) await gate; }),
+      postTurnPrFlow: vi.fn(async () => { await prGates.get(++prFlows); }),
       listenerDeps: makeListenerDeps({ sessionManager: { get: vi.fn(() => ({ model: "opus" })), setLastTurnOutcome: vi.fn() } }),
       buildRunParams: vi.fn().mockResolvedValue({ prompt: "p", cwd: "/tmp" }),
+      ...extraDeps,
     } as unknown as SystemTurnDeps);
-    return { runner, agents, idles, prFlows: () => prFlows };
+    return {
+      runner, agents, idles, prFlows: () => prFlows, commitCalls: () => commitCalls,
+      holdCommit: (nth: number, until: Promise<void>) => { commitGates.set(nth, until); },
+      holdPrFlow: (nth: number, until: Promise<void>) => { prGates.set(nth, until); },
+    };
   }
   type Harness = ReturnType<typeof setup>;
 
@@ -180,7 +188,7 @@ describe("a self-started turn that ends during the pull request step of the turn
     await until(() => tree.length === 0 && !h.runner.agentBusy, "turn C ended");
 
     // The first of the two takes both: they were in the tree before either could commit.
-    expect(commits.map((c) => c.edits).filter((e) => e.length > 0)).toEqual([["A"], ["B", "B2"], ["C"]]);
+    expect(commits.map((c) => c.edits)).toEqual([["A"], ["B", "B2"], [], ["C"]]);
     await settle();
     expectNothingHeld(h);
     h.runner.dispose({ force: true });
@@ -200,7 +208,109 @@ describe("a self-started turn that ends during the pull request step of the turn
     h.runner.dispose({ force: true });
   });
 
-  it.each(["result", "error"])("starts the next turn when the step hangs past the hold, and never commits over it (%s)", async (how) => {
+  it("commits a second self-started turn that ends after the first one has committed", async () => {
+    const h = setup();
+    const agent = await selfStartedTurnRuns(h);
+    result(agent);
+    agent.emit("event", { type: "agent_self_wake", summary: "another job done" });
+    says(agent, "B2");
+    releasePrFlow();
+    await until(() => h.prFlows() === 2, "the first one's pull request step");
+    await settle();
+    tree.push("B2, last edit");
+    result(agent);
+    expect(h.runner.dispatch(testDispatch({ text: "third" })).admitted).toBe("queued");
+    await until(() => agent.sendUserMessage.mock.calls.length === 1, "turn C started");
+    expect(commits.at(-1)!.edits).toEqual(["B2, last edit"]);
+    result(agent);
+    await until(() => !h.runner.agentBusy, "turn C ended");
+    await settle();
+    expectNothingHeld(h);
+    h.runner.dispose({ force: true });
+  });
+
+  it("protects the runner by itself when the lease of the turn before has expired", async () => {
+    const h = setup();
+    const agent = await selfStartedTurnRuns(h);
+    await vi.advanceTimersByTimeAsync(POST_TURN_HOLD_MAX_MS + 5000);
+    expect(h.runner.postTurnWorkInFlight).toBe(false);
+    result(agent);
+    expect(h.runner.postTurnWorkInFlight).toBe(true);
+    releasePrFlow();
+    await until(() => commits.length === 2 && !h.runner.agentBusy, "turn B committed");
+    expectNothingHeld(h);
+    h.runner.dispose({ force: true });
+  });
+
+  it.each([true, false])("starts the queue when a rebase step overtakes a sign-in repair behind a hung step (repaired: %s)", async (repaired) => {
+    const h = setup({ ensureAgentTokenFresh: async () => repaired });
+    const agent = await selfStartedTurnRuns(h);
+    result(agent);
+    agent.emit("auth_required");
+    await settle();
+    h.runner.running = true;
+    resetRunnerTurnState(h.runner);
+    expect(h.runner.dispatch(testDispatch({ text: "third" })).admitted).toBe("queued");
+    h.runner.running = false;
+    await vi.advanceTimersByTimeAsync(POST_TURN_HOLD_MAX_MS + 5000);
+    await until(() => h.agents[1]?.run.mock.calls.length === 1, "turn C started");
+    h.runner.dispose({ force: true });
+  });
+
+  it.each(["result, then error", "error, then result"])("starts the queued turn after both a result and a process error (%s)", async (how) => {
+    const h = setup();
+    const agent = await selfStartedTurnRuns(h);
+    if (how === "result, then error") result(agent);
+    agent.emit("error", new Error("the process broke"));
+    if (how === "error, then result") result(agent);
+    expect(h.runner.dispatch(testDispatch({ text: "third" })).admitted).toBe("queued");
+    let endSecond: () => void = () => {};
+    h.holdPrFlow(2, new Promise<void>((resolve) => { endSecond = resolve; }));
+    releasePrFlow();
+    // It does not wait for the self-started turn's own pull request step either.
+    await until(() => h.agents[1]?.run.mock.calls.length === 1, "turn C started");
+    expect(commits.map((c) => c.edits)).toEqual([["A"], ["B"]]);
+    endSecond();
+    result(h.agents[1]!);
+    await until(() => !h.runner.agentBusy, "turn C ended");
+    await settle();
+    expectNothingHeld(h);
+    h.runner.dispose({ force: true });
+  });
+
+  it("commits before the queue starts when the process then fails sign-in and the step hangs", async () => {
+    const h = setup();
+    const agent = await selfStartedTurnRuns(h);
+    result(agent);
+    await vi.advanceTimersByTimeAsync(100);
+    agent.emit("auth_required");
+    expect(h.runner.dispatch(testDispatch({ text: "third" })).admitted).toBe("queued");
+    await vi.advanceTimersByTimeAsync(POST_TURN_HOLD_MAX_MS + 5000);
+    await until(() => h.agents[1]?.run.mock.calls.length === 1, "turn C started");
+    expect(commits.map((c) => c.edits)).toEqual([["A"], ["B"]]);
+    h.runner.dispose({ force: true });
+  });
+
+  it("holds the next turn through its commit, but not through its own pull request step", async () => {
+    const h = setup();
+    let land: () => void = () => {};
+    h.holdCommit(2, new Promise<void>((resolve) => { land = resolve; }));
+    h.holdPrFlow(2, new Promise<void>(() => {}));
+    const agent = await selfStartedTurnRuns(h);
+    result(agent);
+    h.runner.dispatch(testDispatch({ text: "third" }));
+    releasePrFlow();
+    await until(() => h.commitCalls() === 2, "turn B commits");
+    await settle();
+    expect(agent.sendUserMessage).not.toHaveBeenCalled();
+
+    land();
+    await until(() => agent.sendUserMessage.mock.calls.length === 1, "turn C started");
+    expect(commits.map((c) => c.edits)).toEqual([["A"], ["B"]]);
+    h.runner.dispose({ force: true });
+  });
+
+  it.each(["result", "error"])("starts the next turn when the step hangs past the hold (%s)", async (how) => {
     const h = setup();
     const agent = await selfStartedTurnRuns(h);
     if (how === "result") result(agent);
@@ -212,19 +322,29 @@ describe("a self-started turn that ends during the pull request step of the turn
 
     await vi.advanceTimersByTimeAsync(5000);
     await until(() => h.agents[1]?.run.mock.calls.length === 1, "turn C started");
-    says(h.agents[1]!, "C, half done");
-
-    releasePrFlow();
-    await settle();
-    expect(commits.map((c) => c.edits)).toEqual([["A"]]);
-    expect(h.runner.running).toBe(true);
-
     says(h.agents[1]!, "C");
-    result(h.agents[1]!);
-    await until(() => tree.length === 0 && !h.runner.agentBusy, "turn C ended");
-    expect(commits.map((c) => c.edits)).toEqual([["A"], ["B", "C, half done", "C"]]);
-    expect(commits.every((c) => !c.whileRunning)).toBe(true);
+
+    // The late sequence ends neither turn C nor its hold.
+    let land: () => void = () => {};
+    if (how === "result") {
+      h.holdCommit(2, new Promise<void>((resolve) => { land = resolve; }));
+      result(h.agents[1]!);
+      await until(() => h.commitCalls() === 2, "turn C commits");
+      releasePrFlow();
+      await settle();
+      expect(h.runner.turnCommitPending).toBe(true);
+      land();
+    } else {
+      releasePrFlow();
+      await settle();
+      expect(h.runner.running).toBe(true);
+      result(h.agents[1]!);
+    }
+    await until(() => !h.runner.agentBusy, "turn C ended");
     await settle();
+    expect(commits.flatMap((c) => c.edits)).toEqual(["A", "B", "C"]);
+    // The late sequence does not stand down: a newer turn is no proof of a later commit.
+    expect(h.commitCalls()).toBe(3);
     expectNothingHeld(h);
     h.runner.dispose({ force: true });
   });

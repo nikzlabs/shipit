@@ -297,7 +297,6 @@ export async function executeAgentTurn(
   let turnCompleteFired = false;
   let wasSuperseded = false;
   let takenByNextTurn = false;
-  let epochAtProcessLoss: number | undefined;
 
   // Arm after PR/release pushes, preventing a plain push racing their force-push.
   let pendingPushArm: (() => void) | null = null;
@@ -752,6 +751,8 @@ export async function executeAgentTurn(
   const settleFailedPrompt = (): void => {
     if (!ownResultSeen()) agentErrored = true;
     finishTurn();
+    // The newer turn can have ended while this turn's holds kept the queue closed.
+    releaseQueueBehindCommit();
   };
   const recoverAuth = async (surfaceFailure: () => void): Promise<boolean> => {
     // Not `turnIsCurrent`: during a handover the executor still has the epoch of the turn before.
@@ -878,7 +879,7 @@ export async function executeAgentTurn(
         deps.listenerDeps.onAgentAuthRequired?.(agentId, routeId);
         await finalizeAttemptOutput();
         // The retry does not wait for the turn before, whose late result would commit the retry's work.
-        handoverAbandoned = true;
+        abandonHandover();
         await retryOnNextAccount(
           {
             routeId,
@@ -918,6 +919,7 @@ export async function executeAgentTurn(
       // Not `wasInterrupted`, here or in the notice: a Stop is the newer turn's by now.
       takenByNextTurn = true;
       finishTurn();
+      releaseQueueBehindCommit();
       return true;
     }
     if (promptUnknown() || ownTurnIsOver) {
@@ -1408,13 +1410,8 @@ export async function executeAgentTurn(
       const erroredEpoch = runner?.turnEpoch;
       const endHandoverHold = handoverPending() ? holdForHandover() : undefined;
       await settleHandovers();
-      // The hold expired and a newer turn runs: its commit takes these edits too.
-      if (endHandoverHold && runner?.turnEpoch !== erroredEpoch) {
-        endHandoverHold();
-        releaseQueueBehindCommit();
-        finishTurn();
-        return;
-      }
+      // The handover ends at whatever turn is current then, which can be a newer one.
+      if (endHandoverHold) thisTurnEpoch = erroredEpoch;
       // After the handover, so the record belongs to the turn the error ended. A pending
       // docs/306 continuation is a new turn, which records how it ends.
       const quota = isQuotaRefusal(lastAgentError);
@@ -1435,8 +1432,7 @@ export async function executeAgentTurn(
         // A quota refusal can reach the executor as an adapter error; continue from here too.
         await postTurnStep("continuation", runContinuation);
         } finally {
-        releasePostTurn();
-      }
+        releasePostTurn();      }
     },
     ...(input.useStreaming !== undefined ? { useStreaming: input.useStreaming } : {}),
     ...(adoptsCliStartedTurns ? { adoptsCliStartedTurns: true } : {}),
@@ -1571,7 +1567,6 @@ export async function executeAgentTurn(
   agent.on("superseded", () => {
     if (automaticRecoveryInProgress || endedByAuthFailure || quotaRetryInProgress) return;
     wasSuperseded = true;
-    epochAtProcessLoss = runner?.turnEpoch;
     finishTurn();
     if (useStreaming ? !streamingSequenceRuns : commitPromise === null) {
       releasePostTurn();
@@ -1587,7 +1582,6 @@ export async function executeAgentTurn(
   // here. Its post-turn work goes on.
   agent.on("reused", () => {
     takenByNextTurn = true;
-    epochAtProcessLoss = runner?.turnEpoch;
     finishTurn();
   });
 
@@ -1828,8 +1822,8 @@ export async function executeAgentTurn(
   // Idle triggers remediation, so it must follow commit/PR work.
   const signalIdleIfIdle = (): void => {
     if (runner?.running) return;
-    // A self-started turn has ended and is not committed yet; it signals idle itself.
-    if (postTurn !== "none" && runner?.turnCommitPending) return;
+    // A turn that ended meanwhile is not committed yet; idle comes after it.
+    if (handoverHolds.size > 0) return;
     runner?.onAgentFinished();
   };
 
@@ -1926,34 +1920,45 @@ export async function executeAgentTurn(
   /**
    * For a turn that ended while the one before it still runs its sequence: `running` is false, and
    * nothing else says that the work is not committed. A sequence that hangs does not hold the queue
-   * past the hold's deadline. Returns the release, which only the first call does.
+   * past the hold's deadline. A result and an error of one turn share one hold. Returns the release,
+   * which only the first call does, and which starts the queue unless a commit is pending.
    */
-  const holdForHandover = (): (() => boolean) => {
+  const handoverHolds = new Set<(startQueue?: boolean) => boolean>();
+  let lastHandoverHold: { epoch: number; end: (startQueue?: boolean) => boolean } | undefined;
+  const holdForHandover = (): ((startQueue?: boolean) => boolean) => {
     if (!runner) return () => false;
+    if (lastHandoverHold?.epoch === runner.turnEpoch) return lastHandoverHold.end;
     const commitHold = runner.beginTurnCommit();
     const lease = runner.beginPostTurnWork();
-    const cancelExpiry = whenCommitHoldExpires(() => { releaseQueueBehindCommit(); });
-    let held = true;
-    return () => {
-      if (!held) return false;
-      held = false;
+    const cancelExpiry = whenCommitHoldExpires(() => {
+      // After a failed sign-in, that path commits first and starts the queue itself.
+      if (!automaticRecoveryInProgress && endedByAuthFailure === null) releaseQueueBehindCommit();
+    });
+    const end = (startQueue = true): boolean => {
+      if (!handoverHolds.delete(end)) return false;
       cancelExpiry();
       runner.endTurnCommit(commitHold);
       runner.endPostTurnWork(lease);
+      if (startQueue && !runner.turnCommitPending) releaseQueueBehindCommit();
       return true;
     };
+    handoverHolds.add(end);
+    lastHandoverHold = { epoch: runner.turnEpoch, end };
+    return end;
   };
-  /** A process that left this executor starts no more turns here, so a moved epoch is another turn's. */
-  const nextTurnHasWorkspace = (): boolean =>
-    epochAtProcessLoss !== undefined && runner !== null && runner.turnEpoch !== epochAtProcessLoss;
   let handoverAbandoned = false;
+  /** The gated results do nothing more: whoever abandons the handover commits their work. */
+  const abandonHandover = (): void => {
+    handoverAbandoned = true;
+    for (const end of handoverHolds) end(false);
+  };
   /** False when the turn before still hangs at the moment its post-turn hold expires. */
   const handoversSettledInTime = async (): Promise<boolean> => {
     if (!handoverPending()) return true;
     let cancel = (): void => {};
     const expired = new Promise<void>((resolve) => {
       cancel = whenCommitHoldExpires(() => {
-        handoverAbandoned = true;
+        abandonHandover();
         resolve();
       });
     });
@@ -2009,7 +2014,8 @@ export async function executeAgentTurn(
     const settlesThisTurn = answersThisPrompt
       || (input.reuseExistingAgent !== true && input.adopt !== true && resultsObserved === 1);
     const endedMode = modeNow();
-    if (rearmInFlight === null && gatedResults === 0) {
+    // An owed adoption: the turn began while an earlier result waited, and has had no handover yet.
+    if (rearmInFlight === null && gatedResults === 0 && !adoptionOwed()) {
       // Capture before an await lets adoption reset the live summary.
       if (runner && resultTurnSummary === null) resultTurnSummary = runner.turnSummary;
       snapshotTurnText();
@@ -2030,8 +2036,8 @@ export async function executeAgentTurn(
       for (let pending = rearmInFlight; pending !== null; pending = rearmInFlight) await pending;
       // The previous result's flow already fired, so this turn needs a handover of its own.
       if (streamingPostTurnFired) await beginRearm("cli-started turn ended during a handover");
-      // The turn that has the workspace by now commits these edits too.
-      if (handoverAbandoned || newerTurnClaimedAfterAuthFailure() || nextTurnHasWorkspace()) return;
+      // After a failed sign-in, the turn that has the workspace by now commits these edits too.
+      if (handoverAbandoned || newerTurnClaimedAfterAuthFailure()) return;
       thisTurnEpoch = endedEpoch;
       resultTurnSummary ??= endedSummary;
       resultTurnText ??= endedText;
@@ -2039,7 +2045,8 @@ export async function executeAgentTurn(
     } finally {
       gatedResults -= 1;
       openGate();
-      if (endHandoverHold()) releaseQueueBehindCommit();
+      // Only where the result was not handled, so nothing else signals idle.
+      if (endHandoverHold()) signalIdleIfIdle();
     }
   });
 

@@ -629,8 +629,9 @@ its only reader was the rewind handler (planning#636).
   takes a hold and a lease of its own at that result or process error (`holdForHandover`), and
   ends them when the turn takes its regular ones. The turn before does not signal idle meanwhile,
   because conflict repair starts on idle and does not pass admission. If its step hangs, the hold
-  expires and the queue starts; the late sequence then sees that a newer turn has the workspace
-  and commits nothing over it. The cost: the next message can wait for that step's GitHub calls.
+  expires and the queue starts; as for every expired hold, the late commit can then take edits of
+  a turn that runs by that time. Standing down instead was tried and rejected: a newer turn is no
+  proof of a later commit, and the ended turn's release step was lost. The cost: the next message can wait for that step's GitHub calls.
   Guard: `self-started-turn-commit-hold.test.ts`.
 
 What this does not cover:
