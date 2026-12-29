@@ -2302,8 +2302,7 @@ export async function executeAgentTurn(
         && !agentErrored
         && !input.onInterruptedTurn
         && !wasSuperseded
-        && runner !== null
-        && runner.getAgent() === null
+        && runner?.getAgent() === null
       ) {
         await postTurnStep("finalize-partial-turn-fallback", () => {
           finalizeTurnRows(deps.listenerDeps.chatHistoryManager, runner, sessionId);
