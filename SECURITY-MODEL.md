@@ -422,13 +422,27 @@ Sessions are independent all the way down:
   who takes over the relay's process reaches the marked media servers of all sessions running at that
   time, and can watch or cut their encrypted media, but nothing else.
 - **Capability-scoped sandbox sessions (docs/211).** A *sandbox* session is a bare container
-  with an empty `/workspace` and an explicit, immutable per-session set of granted
-  capabilities (`SessionCapabilities`): `git` (the GitHub credential broker), `docker`
+  with an empty `/workspace` and an explicit per-session set of granted capabilities
+  (`SessionCapabilities`), which only the user can set or change: `git` (the GitHub credential broker), `docker`
   (session-scoped Docker — its own containers/networks/volumes, never the host socket), and
   `network` (how contained egress is — `true` = the standard allowlist, `false` =
   lifeline-only; it only ever tightens). The defaults are least-privilege —
   `{ git: false, docker: false, network: true }` — and untrusted creation payloads are
   coerced against them (`normalizeCapabilities`), so a missing flag never reads as a grant.
+  Two more grants are off by default: `dangerousGitHubOps` (merging) and `sessions` (next item).
+- **A sandbox with the `sessions` grant starts work in every trusted repository without a click
+  (docs/359).** Its agent names any repository that you added and trust, and ShipIt starts an ordinary
+  session there with the agent's prompt. **So text that leads this agent astray reaches further than in
+  a repository session**, whose agent can only start sessions on its own repository and must
+  propose anything else as a card that you click. A child has its repository's own access, not the
+  sandbox's: the grant therefore also goes around `git: false` and `network: false` on the
+  sandbox itself, because a child can push, open pull requests and use the normal network. Grant it to a
+  sandbox that reads little untrusted content. What still holds: only you set the grant (the
+  route refuses containers, and a schedule that asks for it needs your click), the path never adds
+  or trusts a repository, an untrusted one is refused before anything is created, a child
+  inherits no grant, the caps per turn and per parent apply, and each child is visible in the
+  sidebar and as a card in the sandbox's chat. A `--detached` session gets no card and does not count
+  against the cap per parent, as from any other session.
 
 ## Network exposure and access control
 

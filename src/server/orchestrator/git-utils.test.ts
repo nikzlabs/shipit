@@ -15,6 +15,7 @@ import {
   ownerRepoFromRepoId,
   parseGitHubRemote,
   repoId,
+  repoIdFromSpelling,
   repositoryAddress,
   repoUrlToHash,
   syncLocalDefaultBranchToOrigin,
@@ -125,6 +126,17 @@ describe("stripUrlCredentials", () => {
     expect(stripUrlCredentials("git@github.com:acme/shipit.git")).toBe(
       "git@github.com:acme/shipit.git",
     );
+  });
+});
+
+describe("repoIdFromSpelling", () => {
+  it("reads the shorthand and every spelling repoId reads", () => {
+    for (const text of ["Acme/ShipIt", "acme/shipit.git", " acme/shipit/ ", "git@github.com:acme/shipit.git", "https://github.com/acme/shipit"]) {
+      expect(repoIdFromSpelling(text), text).toBe("github:acme/shipit");
+    }
+    for (const text of ["", "shipit", "a/b/c", "https://evil.example/github.com/acme/shipit"]) {
+      expect(repoIdFromSpelling(text), text).toBeNull();
+    }
   });
 });
 

@@ -408,7 +408,10 @@ Restore is on the archived row's menu, or from **All sessions**.
 ## Sessions that spawn sessions
 
 A session can have children — separate sessions, nested under it in the sidebar,
-each with its own branch, container and pull request. That is how a large piece
+each with its own branch, container and pull request. They are on the parent's
+repository; only a sandbox starts children in other repositories, when the user
+allows it, and those are listed under their own repository
+([repos-and-sandboxes.md](repos-and-sandboxes.md)). That is how a large piece
 of work is split so each part can be reviewed on its own. You create them, and
 coordinate with them, through `shipit session` — see `/shipit-docs/sessions.md`
 for when that is the right shape and when a sub-agent or a consult is better.
@@ -568,7 +571,7 @@ others exist for a reason worth knowing:
 | Kind | For |
 |---|---|
 | **Warm** | A prepared, empty session so "New session" is instant. Becomes ordinary on first message. |
-| **Sandbox** | An empty workspace with no repository, and its own capability switches — a scratchpad that can still clone and open pull requests. See `/shipit-docs/sandbox-session.md`. |
+| **Sandbox** | An empty workspace with no repository, and its own capability switches — a scratchpad that can still clone and open pull requests, and that can start and coordinate sessions in the user's repositories when the user allows it. See `/shipit-docs/sandbox-session.md`. |
 | **Ops** | ShipIt's own operations session, for looking at ShipIt itself and at other sessions. Its agent can read the chat of any session on the host — read-only, with credentials redacted — and cannot write to one. Reached from a session's menu. See `/shipit-docs/ops-session.md`. |
 
 ## Who does what

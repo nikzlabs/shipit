@@ -37,6 +37,8 @@ export {
   MAX_WAIT_FOR_CHILD_IDLE_MS,
   spawnChildSession,
   SpawnRepositoryUntrustedError,
+  resolveNamedSpawnRepo,
+  listSpawnRepos,
   listSpawnedChildren,
   getSpawnedChild,
   sendChildMessage,

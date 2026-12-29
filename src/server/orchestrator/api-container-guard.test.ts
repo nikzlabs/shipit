@@ -695,6 +695,8 @@ const GOLDEN_CONTAINER_ROUTES = [
   // are absent on purpose, so only the user's click grants access.
   "GET /api/sessions/:id/schedule-notes",
   "POST /api/sessions/:parentId/spawn",
+  // docs/359-sandbox-child-sessions — names only, and only for a sandbox with the `sessions` grant.
+  "GET /api/sessions/:sessionId/spawn-repos",
   "GET /api/sessions/:parentId/children",
   "GET /api/sessions/:parentId/children/:childId",
   "POST /api/sessions/:parentId/children/:childId/message",

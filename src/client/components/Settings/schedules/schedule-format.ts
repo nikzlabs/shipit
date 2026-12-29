@@ -12,6 +12,7 @@ export function targetInWords(target: SessionStartTarget): string {
     ...(capabilities.git && capabilities.dangerousGitHubOps ? ["Merge PRs"] : []),
     ...(capabilities.docker ? ["Docker"] : []),
     ...(capabilities.network ? ["Network"] : []),
+    ...(capabilities.sessions ? ["Start sessions"] : []),
   ];
   return granted.length > 0 ? `Sandbox · ${granted.join(", ")}` : "Sandbox · no access";
 }

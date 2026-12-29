@@ -25,7 +25,7 @@ you never touch, so it is the only place you can learn it. Start at
 | [github.md](github.md) | Branches, PRs, auto-push, CI |
 | [ssh.md](ssh.md) | SSH destinations granted to this session — `~/.ssh/config` is the list, `ssh <alias> '<cmd>'` is the use, and why the key is unreadable |
 | [sessions.md](sessions.md) | Agent-spawned sibling sessions — `shipit session create`, when to use it |
-| [sandbox-session.md](sandbox-session.md) | Sandbox session — empty `/workspace`, the git/docker/network capabilities, how to clone & open PRs per-repo, persistence |
+| [sandbox-session.md](sandbox-session.md) | Sandbox session — empty `/workspace`, its capabilities, how to clone & open PRs per-repo, starting sessions in other repositories, persistence |
 | [agent.md](agent.md) | One-shot sub-agents — `shipit agent run --role NAME`, relaying an override the user asked for, and the two reads that say what exists here (`shipit agent roles` / `shipit agent params`) |
 | [issues.md](issues.md) | Tracker-neutral issue access — `shipit issue view/list/comment/edit/status/assign` (GitHub + Linear), do-then-surface writes with Undo, and issue rules: a comment, label or status on an issue that wakes a session or starts one |
 | [settings.md](settings.md) | Reading ShipIt's own settings — `shipit settings list/get`, what a projection shows, and why saved is not the same as in effect |

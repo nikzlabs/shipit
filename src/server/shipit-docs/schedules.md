@@ -58,7 +58,7 @@ enabled: true                    # optional; false proposes it paused
 | `name` | One line, at most 120 characters. |
 | `when` | `hourly :MM`, `daily HH:MM`, `weekdays HH:MM`, `weekly <weekday> HH:MM` (`monday` or `mon`), `once YYYY-MM-DD HH:MM` for one run that does not repeat, or a five-field cron expression as `{ cron: "0 9 * * 1-5" }`. The time is wall-clock time in the schedule's time zone. Runs must come at least one hour apart. A `once` time must still be to come; if the proposal names no `timeZone`, ShipIt checks it in the user's zone when they confirm. |
 | `timeZone` | An IANA name such as `Europe/Berlin`. A new schedule without one gets the time zone of the user's browser when they confirm. |
-| `target` | `{ repo: <URL> }` for a repository added to ShipIt, or `sandbox`, or `{ sandbox: { git, docker, network, dangerousGitHubOps } }` with `true` or `false` for each grant you name. Grants you leave out are `git: false`, `docker: false`, `network: true`, `dangerousGitHubOps: false` (it needs `git`). |
+| `target` | `{ repo: <URL> }` for a repository added to ShipIt, or `sandbox`, or `{ sandbox: { git, docker, network, dangerousGitHubOps, sessions } }` with `true` or `false` for each grant you name. Grants you leave out are `git: false`, `docker: false`, `network: true`, `dangerousGitHubOps: false` (it needs `git`), `sessions: false` (start sessions in the user's trusted repositories, [sandbox-session.md](sandbox-session.md)). |
 | `params` | The session-start parameters, below. `null` means not set. |
 | `prompt` | The task for each run. For more than one line, use a YAML block scalar, as in the example above. |
 | `enabled` | `true` (the default) or `false`. |

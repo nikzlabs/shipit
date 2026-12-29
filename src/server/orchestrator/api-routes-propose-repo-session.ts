@@ -4,7 +4,7 @@ import type { ApiDeps } from "./api-routes.js";
 import { emitChatCard, persistCardTransition } from "./chat-card-persistence.js";
 import type { RepoSessionProposalCard } from "../shared/types.js";
 import { validateRepoSessionProposal } from "../shared/repo-session-proposal-validation.js";
-import { repoId, repoIdFromOwnerRepo } from "./git-utils.js";
+import { repoId, repoIdFromOwnerRepo, repoIdFromSpelling } from "./git-utils.js";
 import { ensureBareCache } from "./repo-git.js";
 import {
   discardSpawnedChild,
@@ -32,11 +32,7 @@ const SHIPIT_REPO_ID = repoIdFromOwnerRepo(UPSTREAM_REPO.owner, UPSTREAM_REPO.re
  * the own-repository guard cannot be stepped around by respelling the remote.
  */
 function resolveTarget(repo: string): { owner: string; name: string; id: string; cloneUrl: string } | null {
-  const trimmed = repo.trim().replace(/\/+$/, "");
-  const shorthand = /^([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)$/.exec(trimmed);
-  const id = shorthand
-    ? repoIdFromOwnerRepo(shorthand[1], shorthand[2].replace(/\.git$/i, ""))
-    : repoId(trimmed);
+  const id = repoIdFromSpelling(repo);
   if (!id) return null;
 
   const [owner, name] = id.slice("github:".length).split("/");

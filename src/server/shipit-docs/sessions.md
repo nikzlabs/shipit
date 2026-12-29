@@ -11,17 +11,17 @@ when the user explicitly asks for *another session*, *a parallel branch*, or
 
 > A **sandbox session** is a different shape: a repo-less workspace where you
 > clone and manage your own repos with capability toggles for git/docker/network.
-> If you are *in* one (empty `/workspace`, no PR card), **none of this page
-> applies**: spawning claims the parent's repo, and a sandbox has no bound repo,
-> so `shipit session create` is refused. See
-> [sandbox-session.md](sandbox-session.md).
+> If you are *in* one (empty `/workspace`, no PR card), `shipit session create`
+> works only when the user granted "Start sessions in your repositories", and
+> then it needs `--repo <owner/name>`. The rest of this page then applies to the
+> children you start. See [sandbox-session.md](sandbox-session.md).
 
 ## Work that belongs in a DIFFERENT repository — `propose_repo_session`
 
 Everything else on this page is about sessions on **your own** repository. When
 the work belongs somewhere else — the API repo you consume, a shared library,
 an infrastructure repo — `shipit session create` cannot do it: a spawn always
-claims the parent's repo, and there is no `--repo` flag.
+claims the parent's repo, and `--repo` is refused outside a sandbox session.
 
 Use the **`propose_repo_session`** MCP tool instead. It posts a card in the
 chat; one click starts an ordinary session on that repository with your prompt
@@ -220,7 +220,8 @@ override the parent.
 | Subcommand | Notes |
 |---|---|
 | `shipit session create` … | **Same repository only.** There is no `--repo`/`--owner`; a spawn claims the parent's repo. For work in a *different* repository, use `propose_repo_session` (top of this page). |
-| `shipit session create --prompt-file FILE --title T [--role NAME\|--no-role] [OVERRIDE…] [--turn ID] [--detached] [--json]` | Spawn a sibling session with the prompt from `FILE` (or `-` for stdin) as its first user message. The child always branches off the parent repo's freshly-fetched `origin/main`, so a change you just merged (e.g. a design doc) is visible to it — there is no `--base` to pin it elsewhere. `--title` is **required** — you name the session. There is no inline `-p`/`--prompt` — the prompt must come from a file or stdin so backticks and `$(...)` aren't evaluated by the shell. The child's branch is auto-generated (`shipit/<random>`) — you cannot name it. `--detached` makes the new session **completely separate** instead of a child — see *Child vs detached* below. Returns the child's id, branch, and status on stdout. **What the child runs on** is named the same way as for `shipit agent run` — see *What the child runs on* below. |
+| `shipit session create --prompt-file FILE --title T [--role NAME\|--no-role] [OVERRIDE…] [--repo OWNER/NAME] [--turn ID] [--detached] [--json]` | Spawn a sibling session with the prompt from `FILE` (or `-` for stdin) as its first user message. The child always branches off the parent repo's freshly-fetched `origin/main`, so a change you just merged (e.g. a design doc) is visible to it — there is no `--base` to pin it elsewhere. `--title` is **required** — you name the session. There is no inline `-p`/`--prompt` — the prompt must come from a file or stdin so backticks and `$(...)` aren't evaluated by the shell. The child's branch is auto-generated (`shipit/<random>`) — you cannot name it. `--repo` is **for a sandbox session only**: required there, once the user granted "Start sessions in your repositories", and refused in every other session (see [sandbox-session.md](sandbox-session.md)). `--detached` makes the new session **completely separate** instead of a child — see *Child vs detached* below. Returns the child's id, branch, and status on stdout. **What the child runs on** is named the same way as for `shipit agent run` — see *What the child runs on* below. |
+| `shipit session repos [--json]` | **Sandbox sessions with the grant only.** The repositories that `--repo` can name: those the user added to ShipIt that are ready and trusted. Refused in every other session. |
 | `shipit session list [--turn ID] [--json]` | List sessions spawned by this parent. With `--turn`, sessions spawned in the given turn bubble to the top. |
 | `shipit session view <id> [--json]` | Read a child session: status (`running`/`idle`/`error`), whether it is `resolved` (its pull request merged or closed after its last turn; `shipit session message` still reaches it), branch, queue length, spawn timestamp, latest assistant message preview, PR URL when available, and the resolved `agent` + `model` the child actually runs on (use these to confirm the backend/model rather than trusting the child's own self-report, which models are unreliable at). |
 | `shipit session message <id> -m "TEXT" \| --body-file FILE\|- [--json]` | Send a message to a child this parent spawned. `--body-file` reads the text from `FILE`, or from stdin with `-`: use a single-quoted heredoc for a long message, so the shell does not change backticks and `$(...)`. The limit is 50,000 characters. It goes to the child's **inbox**: the message is not a turn of its own. The output says how the child's agent learns of it — during its running turn, by a turn that starts for it, or later, when the child is free. If it says ShipIt could not start the child, the message is still stored and ShipIt tries again, so do not send it a second time. Every child that is not archived gets the message, also a *resolved* one (its pull request merged or closed after its last turn): ShipIt starts its stopped container, and the message gives a multi-PR child its next piece of work. **Direct children only** — a root session, a sibling and a grandchild are all unreachable here; for those, use `propose_session_message` (above). See *Your inbox* below. |
@@ -405,8 +406,9 @@ explicitly declined to ship in v1:
   (`rename` **is** available, but only for your own session — see above.)
 - `shipit session adopt <id>` — adopting an unrelated session into the
   parent's tree is not supported.
-- `--repo`, `--owner` on any subcommand — spawned sessions inherit the
-  parent's repo and owner. No cross-repo spawns in v1.
+- `--repo` in a session that has a repository, and `--owner` anywhere — a spawned
+  session is on the parent's repository. Only a sandbox session names another one
+  ([sandbox-session.md](sandbox-session.md)); elsewhere use `propose_repo_session`.
 
 If you try one, the shim exits non-zero with an error pointing back to this
 file.

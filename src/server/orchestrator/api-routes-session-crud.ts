@@ -21,7 +21,7 @@ import {
   headlessSessionDeps,
   ServiceError,
 } from "./services/index.js";
-import type { AgentId, IssueRef, PermissionMode } from "../shared/types.js";
+import type { AgentId, IssueRef, PermissionMode, SessionCapabilities } from "../shared/types.js";
 import { readPermissionMode } from "../shared/session-start-spec.js";
 import type { BillingMode } from "../shared/catalogue/index.js";
 import { isAgentWorking } from "./session-runner.js";
@@ -49,7 +49,7 @@ export interface HeadlessSessionBody {
 }
 
 export interface SandboxSessionBody {
-  capabilities?: { git?: boolean; docker?: boolean; network?: boolean; dangerousGitHubOps?: boolean };
+  capabilities?: Partial<SessionCapabilities>;
 }
 
 export interface SessionCapabilitiesBody {

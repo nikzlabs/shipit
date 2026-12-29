@@ -598,7 +598,7 @@ describe("createHeadlessSession", () => {
 
     it("starts a sandbox with its grants and title, without a claim, a branch or automatic naming", async () => {
       const claim = claimService();
-      const capabilities = { git: true, docker: false, network: true, dangerousGitHubOps: true };
+      const capabilities = { git: true, docker: false, network: true, dangerousGitHubOps: true, sessions: false };
 
       const result = await createHeadlessSession(deps({ claimService: claim }), {
         target: { kind: "sandbox", capabilities },

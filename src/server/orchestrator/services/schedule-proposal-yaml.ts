@@ -33,7 +33,7 @@ const FIELDS = ["name", "when", "timeZone", "target", "params", "prompt", "enabl
 
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 
-const CAPABILITY_KEYS: readonly (keyof SessionCapabilities)[] = ["git", "docker", "network", "dangerousGitHubOps"];
+const CAPABILITY_KEYS: readonly (keyof SessionCapabilities)[] = ["git", "docker", "network", "dangerousGitHubOps", "sessions"];
 
 const WHEN_HELP =
   'when must be a preset — "hourly :15", "daily 09:00", "weekdays 09:00", "weekly monday 09:00" — '
@@ -41,7 +41,7 @@ const WHEN_HELP =
 
 const TARGET_HELP =
   "target must be { repo: <repository URL> }, sandbox, or { sandbox: { git, docker, network, "
-  + "dangerousGitHubOps } } with true or false for each grant it names.";
+  + "dangerousGitHubOps, sessions } } with true or false for each grant it names.";
 
 function weekdayOf(word: string): number | null {
   const index = WEEKDAYS.findIndex((day) => day === word || day.slice(0, 3) === word);

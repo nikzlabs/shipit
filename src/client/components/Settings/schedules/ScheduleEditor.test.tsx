@@ -277,7 +277,7 @@ describe("ScheduleEditor — the rest of a schedule (req 11)", () => {
       timing: { kind: "weekly", weekday: 3, hour: 22, minute: 15 },
       timeZone: "Europe/Berlin",
       spec: {
-        target: { kind: "sandbox", capabilities: { git: true, docker: false, network: true, dangerousGitHubOps: false } },
+        target: { kind: "sandbox", capabilities: { git: true, docker: false, network: true, dangerousGitHubOps: false, sessions: false } },
         params: {},
         prompt: "Sweep.",
       },

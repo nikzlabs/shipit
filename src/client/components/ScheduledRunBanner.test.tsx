@@ -136,7 +136,7 @@ describe("ScheduledRunBanner", () => {
   it("shares one bar with the sandbox banner in a sandbox run", () => {
     const { container } = render(
       <SandboxBanner
-        capabilities={{ git: true, docker: false, network: true, dangerousGitHubOps: false }}
+        capabilities={{ git: true, docker: false, network: true, dangerousGitHubOps: false, sessions: false }}
         run={runSession({ kind: "sandbox" })}
       />,
     );

@@ -6,7 +6,7 @@ const caps = (over: Partial<SessionCapabilities> = {}): SessionCapabilities => (
   git: false,
   docker: false,
   network: true,
-  dangerousGitHubOps: false,
+  dangerousGitHubOps: false, sessions: false,
   ...over,
 });
 
@@ -33,6 +33,7 @@ describe("capabilitiesPendingRestart", () => {
     ["git granted", caps(), caps({ git: true })],
     ["git revoked", caps({ git: true }), caps()],
     ["merge sub-grant granted", caps({ git: true }), caps({ git: true, dangerousGitHubOps: true })],
+    ["sessions granted", caps(), caps({ sessions: true })],
     ["merge sub-grant revoked", caps({ git: true, dangerousGitHubOps: true }), caps({ git: true })],
   ])("does not pend for a broker-side grant while Network is on: %s", (_label, started, next) => {
     expect(capabilitiesPendingRestart(started, next)).toBe(false);

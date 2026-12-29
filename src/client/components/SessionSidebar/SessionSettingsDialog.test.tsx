@@ -204,7 +204,7 @@ describe("SessionSettingsDialog (docs/172)", () => {
 
 describe("SessionSettingsDialog — sandbox capabilities (docs/279)", () => {
   const CAPS: SessionCapabilities = {
-    git: false, docker: false, network: true, dangerousGitHubOps: false,
+    git: false, docker: false, network: true, dangerousGitHubOps: false, sessions: false,
   };
 
   function asSandbox() {

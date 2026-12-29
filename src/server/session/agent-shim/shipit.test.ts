@@ -217,16 +217,44 @@ describe("runShim — allowlist", () => {
     expect(out.stderr).toContain("Unsupported shipit session subcommand");
   });
 
-  it("rejects --repo / --owner on create", async () => {
+  it("rejects --owner on create, and --repo beside --shipit-source", async () => {
     const { run } = makeRunner();
     const pf = await promptFile("x");
-    const repoOut = await run(["session", "create", "--prompt-file", pf, "--repo", "other/r"]);
-    expect(repoOut.exitCode).not.toBe(0);
-    expect(repoOut.stderr).toContain("--repo/--owner");
-
     const ownerOut = await run(["session", "create", "--prompt-file", pf, "--owner", "other"]);
     expect(ownerOut.exitCode).not.toBe(0);
-    expect(ownerOut.stderr).toContain("--repo/--owner");
+    expect(ownerOut.stderr).toContain("--owner");
+
+    const bothOut = await run(["session", "create", "--prompt-file", pf, "--title", "T", "--repo", "o/r", "--shipit-source"]);
+    expect(bothOut.exitCode).not.toBe(0);
+    expect(bothOut.stderr).toContain("--repo cannot be combined");
+    expect(bothOut.calls).toHaveLength(0);
+  });
+
+  it("docs/359 — forwards --repo, and prints the server's refusal", async () => {
+    const { run } = makeRunner();
+    const pf = await promptFile("x");
+    const create = (repo: string) => run(
+      ["session", "create", "--prompt-file", pf, "--title", "T", "--repo", repo],
+      { "POST /agent-ops/session/create": { status: 400, body: { error: "the grant is off" } } },
+    );
+    const first = await create("acme/api");
+    expect(first.exitCode).not.toBe(0);
+    expect(first.stderr).toContain("the grant is off");
+    const second = await create("acme/web");
+    const [a, b] = [first, second].map((out) => out.calls[0].body as Record<string, unknown>);
+    expect([a.repoUrl, b.repoUrl]).toEqual(["acme/api", "acme/web"]);
+    // The same prompt for two repositories is two sessions.
+    expect(a.idempotencyKey).not.toBe(b.idempotencyKey);
+  });
+
+  it("docs/359 — repos prints one name per line, and says so when there is none", async () => {
+    const { run } = makeRunner();
+    const list = (repos: unknown[]) => run(
+      ["session", "repos"],
+      { "GET /agent-ops/session/repos": { status: 200, body: { repos } } },
+    );
+    expect((await list([{ name: "acme/api" }, { name: "acme/web" }])).stdout).toBe("acme/api\nacme/web\n");
+    expect((await list([])).stdout).toContain("no repository");
   });
 
   it("rejects unsupported flags on create", async () => {

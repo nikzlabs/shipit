@@ -217,7 +217,7 @@ describe("mergeDisposition", () => {
     expect(
       mergeDisposition({
         kind: "sandbox",
-        capabilities: { git: true, docker: false, network: true, dangerousGitHubOps: true },
+        capabilities: { git: true, docker: false, network: true, dangerousGitHubOps: true, sessions: false },
       } as SessionInfo, false),
     ).toBe("allowed");
   });
@@ -226,7 +226,7 @@ describe("mergeDisposition", () => {
     expect(
       mergeDisposition({
         kind: "sandbox",
-        capabilities: { git: true, docker: false, network: true, dangerousGitHubOps: false },
+        capabilities: { git: true, docker: false, network: true, dangerousGitHubOps: false, sessions: false },
       } as SessionInfo, true),
     ).toBe("not-granted");
   });

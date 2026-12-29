@@ -4,7 +4,9 @@ import { isLiveMergeWatch, type SessionManager } from "../sessions.js";
 import { addUnreportedPr, mergedAfterReport, samePrOutcome, unreportedPrs, withUnreportedPrs } from "../merge-watch-prs.js";
 import type { SessionRunnerRegistry, SessionRunnerInterface } from "../session-runner.js";
 import { REPOSITORY_UNTRUSTED_CODE, isAgentWorking } from "../session-runner.js";
-import { parseGitHubRemote, stripUrlCredentials } from "../git-utils.js";
+import { ownerRepoFromRepoId, parseGitHubRemote, repoId, stripRemoteUrlCredentials, stripUrlCredentials } from "../git-utils.js";
+import type { RepoStore } from "../repo-store.js";
+import { SANDBOX_GRANT_LABELS } from "../../shared/schedule-describe.js";
 import type {
   SessionInfo,
   AgentId,
@@ -79,6 +81,82 @@ export class SpawnRepositoryUntrustedError extends ServiceError {
         + 'and select "Trust this repository". Then try again.',
     );
   }
+}
+
+function requireSessionsGrant(session: SessionInfo): void {
+  if (session.kind !== "sandbox") {
+    throw new ServiceError(
+      400,
+      "Only a sandbox session can name the repository of a session that it starts (--repo). A session "
+        + "that you start from here is always on your own repository. For work that belongs in another "
+        + "one, call the `propose_repo_session` tool: it posts a card that the user starts with one click.",
+    );
+  }
+  if (session.capabilities?.sessions !== true) {
+    throw new ServiceError(
+      400,
+      `This sandbox session cannot start other sessions: the grant "${SANDBOX_GRANT_LABELS.sessions}" is off. `
+        + "Only the user can turn it on, with Change on the sandbox banner or in Session settings; it applies "
+        + "at once. Until then, do the work in this session: in-turn subagents and `shipit agent run` still work here.",
+    );
+  }
+}
+
+/**
+ * docs/359-sandbox-child-sessions — the repository that a sandbox names for its child, as the URL
+ * ShipIt stored for it, never as the caller's text. Undefined when the child takes its parent's.
+ */
+export function resolveNamedSpawnRepo(
+  sessionManager: SessionManager,
+  repoStore: Pick<RepoStore, "find">,
+  parentSessionId: string,
+  named: unknown,
+): string | undefined {
+  const parent = sessionManager.get(parentSessionId);
+  if (!parent) throw new ServiceError(404, "Parent session not found");
+  if (parent.kind !== "sandbox" && named === undefined) return undefined;
+  requireSessionsGrant(parent);
+  if (typeof named !== "string" || !named.trim()) {
+    throw new ServiceError(
+      400,
+      "A sandbox session must name the repository of the session that it starts: pass --repo <owner/name>. "
+        + "`shipit session repos` lists the ones you can name.",
+    );
+  }
+  const repo = repoStore.find(named);
+  if (!repo) {
+    throw new ServiceError(
+      400,
+      `ShipIt did not create the session: ${stripRemoteUrlCredentials(named)} is not a repository that the user `
+        + "added to ShipIt. `shipit session repos` lists the ones you can name. If the right one is not "
+        + "there, ask the user to add it with Add Repository.",
+    );
+  }
+  return repo.url;
+}
+
+export interface SpawnRepoView {
+  /** What `--repo` takes: `owner/name` on GitHub, the URL elsewhere. */
+  name: string;
+  url: string;
+}
+
+/** The repositories that a sandbox with the grant can start a session in. */
+export function listSpawnRepos(
+  sessionManager: SessionManager,
+  repoStore: Pick<RepoStore, "list" | "isStartable">,
+  sessionId: string,
+): SpawnRepoView[] {
+  const session = sessionManager.get(sessionId);
+  if (!session) throw new ServiceError(404, "Session not found");
+  requireSessionsGrant(session);
+  const byName = new Map<string, SpawnRepoView>();
+  for (const { url } of repoStore.list().filter((r) => repoStore.isStartable(r))) {
+    const github = ownerRepoFromRepoId(repoId(url) ?? "");
+    const name = github ? `${github.owner}/${github.repo}` : url;
+    if (!byName.has(name)) byName.set(name, { name, url });
+  }
+  return [...byName.values()];
 }
 
 /** Removes a session that a failed spawn created. It must throw if the session still exists. */
@@ -374,15 +452,6 @@ async function claimAndStartChild(
   const explicitTitle = opts.title?.trim();
   const claimUrl = opts.repoUrlOverride ?? parent.remoteUrl;
   if (!claimUrl) {
-    if (parent.kind === "sandbox") {
-      throw new ServiceError(
-        400,
-        "Cannot spawn a session from a sandbox session: spawning claims the parent's repo and " +
-          "branches the child off it, and a sandbox has no repo bound to it. " +
-          "Do the work in this session, or ask the user to start a repo-backed session from the sidebar. " +
-          "In-turn subagents and `shipit agent run` need no repo and still work here.",
-      );
-    }
     throw new ServiceError(
       400,
       "Cannot spawn a child session: the parent has no remote URL. Spawn requires the parent's repo to be registered.",

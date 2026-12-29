@@ -28,7 +28,7 @@ function schedule(id: string, over: Partial<ScheduleView> = {}): ScheduleView {
     timing: { kind: "weekdays", hour: 9, minute: 0 },
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     spec: {
-      target: { kind: "sandbox", capabilities: { git: true, docker: false, network: true, dangerousGitHubOps: true } },
+      target: { kind: "sandbox", capabilities: { git: true, docker: false, network: true, dangerousGitHubOps: true, sessions: false } },
       params: { permissionMode: "plan" },
       prompt: "Check the security PRs.",
     },

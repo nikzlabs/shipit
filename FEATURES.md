@@ -153,7 +153,8 @@ start at the [README](README.md).
   its Compose services are held to that same policy, so a service cannot reach somewhere its own
   agent is not allowed to
 - **Sandbox sessions** — start a repo-less session from an empty workspace; the agent clones what it
-  needs, with Git and session-scoped Docker granted as explicit capability toggles at creation
+  needs, with Git and session-scoped Docker granted as explicit capability toggles. One more toggle
+  lets it start and coordinate ordinary sessions in the repositories you trust
 - **Permission modes** — choose how much autonomy the agent has per session
 - **Live steering** — interrupt and redirect the agent mid-turn without losing context
 - **Session sidebar** — pinned sessions, AI-generated session names the agent keeps current as the

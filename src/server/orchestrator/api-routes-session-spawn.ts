@@ -15,6 +15,8 @@ import {
   getChatHistory,
   spawnChildSession,
   SpawnRepositoryUntrustedError,
+  resolveNamedSpawnRepo,
+  listSpawnRepos,
   discardSpawnedChild,
   parseSpawnTarget,
   listSpawnedChildren,
@@ -246,6 +248,8 @@ export async function registerSessionSpawnRoutes(
       shipitSource?: boolean;
       approximateSource?: boolean;
       idempotencyKey?: string;
+      /** Required for a sandbox with the `sessions` grant, refused for any other parent (docs/359). */
+      repoUrl?: unknown;
     };
   }>(
     "/api/sessions/:parentId/spawn",
@@ -260,7 +264,10 @@ export async function registerSessionSpawnRoutes(
         ? `${request.params.parentId}:${body.idempotencyKey}`
         : null;
       const runSpawn = async (): Promise<SpawnOutcome> => {
-        const { effectivePrompt, sourceBase, repoUrlOverride, shipitFixMeta } =
+        const namedRepoUrl = resolveNamedSpawnRepo(
+          sessionManager, deps.repoStore, request.params.parentId, body.repoUrl,
+        );
+        const { effectivePrompt, sourceBase, repoUrlOverride = namedRepoUrl, shipitFixMeta } =
           await prepareShipitFixSpawn(deps, request.params.parentId, body);
 
         // Preserve empty overrides so the shared parser rejects them instead of inheriting defaults.
@@ -396,6 +403,18 @@ export async function registerSessionSpawnRoutes(
         });
 
         reply.code(statusCode).send({ error: errorMessage, ...(code ? { code } : {}) });
+      }
+    },
+  );
+
+  app.get<{ Params: { sessionId: string } }>(
+    "/api/sessions/:sessionId/spawn-repos",
+    { config: { containerAccessible: true } },
+    async (request, reply) => {
+      try {
+        return { repos: listSpawnRepos(sessionManager, deps.repoStore, request.params.sessionId) };
+      } catch (err) {
+        sendServiceError(reply, err, "Failed to list the repositories");
       }
     },
   );

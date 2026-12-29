@@ -21,6 +21,7 @@ import {
   handleSessionNotifyOnMerge,
   handleSessionRename,
   handleSessionReport,
+  handleSessionRepos,
   handleSessionRestart,
   handleSessionStatus,
   handleSessionView,
@@ -92,12 +93,19 @@ Supported subcommands:
                           [--role NAME | --no-role]
                           [--agent claude|codex|opencode|opencode2|grok|antigravity] [--model M]
                           [--service S] [--billing-mode sub|key] [--effort E]
-                          [--turn ID] [--detached] [--shipit-source] [--approximate] [--json]
+                          [--repo OWNER/NAME] [--turn ID] [--detached]
+                          [--shipit-source] [--approximate] [--json]
+                          --repo works only in a sandbox session, which must
+                          pass it, and only once the user granted "Start
+                          sessions in your repositories" there. Any other
+                          session's child is on the session's own repository.
                           Name no role and the child inherits what YOU run on —
                           including the role you are running, whole, standing
                           instructions and all. '--no-role' declines it: the
                           child takes your parameters and no brief. Use it when
                           the child's work is not the role's work.
+  shipit session repos   [--json]
+                          The repositories that --repo can name.
   shipit session list    [--turn ID] [--json]
   shipit session view    <id> [--json]
   shipit session message <id> -m "TEXT" | --body-file FILE|- [--json]
@@ -566,7 +574,7 @@ timestamps against container names — the orchestrator already knows the answer
 
 See /shipit-docs/sessions.md for the full reference, including allowed
 flags and the list of intentionally-rejected operations
-(\`shipit session delete\`, \`shipit source edit\`, cross-repo spawns, etc.).`;
+(\`shipit session delete\`, \`shipit source edit\`, etc.).`;
 
 /** Own keys only: a plain index also resolves inherited names such as `__proto__` (planning#537). */
 function handlerFor<T>(table: Record<string, T>, sub: string): T | undefined {
@@ -691,6 +699,7 @@ const SESSION_HANDLERS: Record<
   (args: string[], deps: RunDeps) => Promise<void>
 > = {
   create: handleSessionCreate,
+  repos: handleSessionRepos,
   list: handleSessionList,
   find: handleSessionFind,
   logs: handleSessionLogs,

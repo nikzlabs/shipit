@@ -146,7 +146,7 @@ the absence of a remote:
 | Session-level auto-commit | Off — **explicitly** skipped for sandbox (not auto-off: `post-turn.ts` commits the session dir unconditionally today; the non-repo root would error otherwise) |
 | Branch-op blocking shim | Off — the agent owns its own branches/PRs (see PR brokering) |
 | `RELEASES` / `NEW_PROJECT` prompt fragments | Dropped, like ops |
-| Spawning sibling sessions (`shipit session create`) | Off — refused with a sandbox-specific 400 (see below) |
+| Spawning sessions (`shipit session create`) | Off unless the user grants `sessions` (docs/359-sandbox-child-sessions); refused with a sandbox-specific 400 otherwise |
 | UI | PR lifecycle card replaced by the orientation banner (same chat-panel slot); side-panel Preview & PR tabs removed (Files + Terminal remain) |
 | Sidebar | Own group + badge, like the Host / Ops group |
 | Warm pool | Cheaper to warm — no clone needed |
@@ -162,6 +162,10 @@ PRs per-repo with `gh` from inside each clone; the workspace persists between
 turns on disk but treat pushed state as the source of truth.
 
 ### Spawning is off, and the prompt must say so
+
+**Superseded by docs/359-sandbox-child-sessions**: the user can grant `sessions`, and the agent
+then names the child's repository. Without the grant, a spawn is still refused. This section
+describes the design before that grant.
 
 `spawnChildSession` resolves the repo to claim as
 `opts.repoUrlOverride ?? parent.remoteUrl` and refuses when it is empty. A

@@ -3,8 +3,9 @@
  * words (docs/211, docs/279).
  */
 
-import { GitBranchIcon, ShippingContainerIcon, GlobeIcon } from "@phosphor-icons/react";
+import { GitBranchIcon, ShippingContainerIcon, GlobeIcon, TreeStructureIcon } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../design-tokens.js";
+import { SANDBOX_GRANT_LABELS } from "../../server/shared/schedule-describe.js";
 import type { SessionCapabilities } from "../../server/shared/types.js";
 
 export function SandboxCapabilityToggles({
@@ -75,6 +76,18 @@ export function SandboxCapabilityToggles({
         checked={capabilities.network}
         disabled={disabled}
         onToggle={() => toggle("network")}
+      />
+      <ToggleRow
+        icon={<TreeStructureIcon size={ICON_SIZE.SM} />}
+        title={SANDBOX_GRANT_LABELS.sessions}
+        desc="Let the agent start ordinary sessions in the repositories you trust, and coordinate them."
+        note={{
+          tone: "warn",
+          text: "No click per session. Text that leads the agent astray can then start work in every repository you trust — with that repository's own access, even where GitHub or Network access is off here.",
+        }}
+        checked={capabilities.sessions}
+        disabled={disabled}
+        onToggle={() => toggle("sessions")}
       />
     </>
   );

@@ -1248,7 +1248,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     const spawnRes = await spawn(parentId, { prompt: "spin up a sibling", title: "Sibling" });
     expect(spawnRes.statusCode).toBe(400);
     const error = spawnRes.json().error as string;
-    expect(error).toMatch(/sandbox/i);
+    expect(error).toContain("Start sessions in your repositories");
     expect(error).not.toMatch(/no remote URL/i);
     expect(error).toMatch(/shipit agent run/);
   });

@@ -37,6 +37,23 @@ describe("RepoStore", () => {
     expect(repo2.url).toBe("https://github.com/owner/repo.git");
   });
 
+  it("finds a repository in any spelling, and prefers the row a session can start in", () => {
+    const https = "https://github.com/Owner/Repo.git";
+    const ssh = "git@github.com:owner/repo.git";
+    store.add(https);
+    store.add(ssh);
+    store.setReady(ssh);
+    store.setTrusted(ssh, true);
+    for (const spelling of ["owner/repo", "OWNER/repo.git", "https://github.com/owner/repo/", https, ssh]) {
+      expect(store.find(spelling)?.url, spelling).toBe(ssh);
+    }
+    expect(store.find("owner/other")).toBeUndefined();
+    expect(store.find("https://evil.example/github.com/owner/repo.git")).toBeUndefined();
+
+    store.add("https://git.example.com/team/tool.git");
+    expect(store.find("https://git.example.com/team/tool")?.url).toBe("https://git.example.com/team/tool.git");
+  });
+
   it("treats a credentialed URL and its clean twin as one row", () => {
     const credentialed = "https://x-access-token:pw@github.com/owner/repo.git";
     const clean = "https://github.com/owner/repo.git";
