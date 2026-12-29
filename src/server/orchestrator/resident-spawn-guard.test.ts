@@ -51,7 +51,7 @@ const asRunner = (r: ReturnType<typeof makeRunner>): SessionRunnerInterface =>
 describe("releaseResidentThatEndsWithTurn", () => {
   it.each(["codex", "opencode2"])("frees the slot of a finished %s process without giving up its post-turn work", (agentId) => {
     const agent = Object.assign(new EventEmitter(), { agentId, kill: vi.fn() });
-    // The executor settles at `reused`; at `superseded` it also lets go of the lease and the push.
+    // The executor settles at `reused`; at `superseded` it can also let go of the lease and the push.
     const heard: string[] = [];
     agent.on("reused", () => heard.push("reused"));
     agent.on("superseded", () => heard.push("superseded"));

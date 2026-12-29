@@ -112,8 +112,10 @@ uses).
   own result only, for the same reason.
 - **When the next turn takes the process.** A reuse removes the listeners of
   the turn before it. The process emits `reused` first, and a turn that has not
-  settled settles then, by the rule above. Its post-turn work goes on; only
-  `superseded` gives that up.
+  settled settles then, by the rule above. Its post-turn work goes on. So does
+  that of a turn whose process is retired (`superseded`) while its post-turn
+  sequence runs; without a running sequence, `superseded` only releases the
+  lease and arms the push of a commit already made.
 - **A turn of the CLI's own during another turn's setup keeps the process**
   (planning#703). The CLI can start a turn (a background task's wake) after a
   turn claimed `running` and before it takes the process. That turn is
