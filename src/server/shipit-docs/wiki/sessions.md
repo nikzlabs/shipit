@@ -100,7 +100,9 @@ Every row has an overflow menu. In order:
   reach the machine that runs ShipIt, private networks (the LAN) or the tailnet;
   an SSH destination granted in the same dialog is reachable on its own port
   only. When the agent cards are off for the session, the dialog says so and turns
-  them on ([chat.md](chat.md)). Changing the mode restarts the session's container to apply. The same
+  them on ([chat.md](chat.md)). When the session has
+  [instructions of its own](#instructions-for-one-session), the dialog shows and
+  removes them. Changing the mode restarts the session's container to apply. The same
   dialog also opens from the composer's permission-mode control, **including on
   a new session before its first message**, so the user can pick the network
   mode and grant SSH destinations in advance.
@@ -108,6 +110,18 @@ Every row has an overflow menu. In order:
 **Recover recent rewind**, **Download chat** and **Session settings** are on the
 **open** session's row only, not on every row in the list. An archived row
 offers **Restore** instead of all of it.
+
+## Instructions for one session
+
+An app that uses ShipIt's API can give one session its own instructions. They are
+part of your system prompt there, after the user's own instructions from Settings →
+Instructions. Sessions started from that session and forks of it do not get them.
+
+**Session settings** then says "This session has its own instructions". **Show**
+opens the text, and **Remove** deletes it. There is no place in ShipIt to write such a
+text, and you cannot set it: for standing instructions of the user's own, offer
+Settings → Instructions, which reach every session. In a Claude Code conversation that
+already runs, a change or removal can take effect only after the conversation compacts.
 
 ## "Where did my session go?"
 

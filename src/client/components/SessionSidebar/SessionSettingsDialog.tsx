@@ -24,6 +24,7 @@ import { useSessionStore } from "../../stores/session-store.js";
 import { useApi, ApiError } from "../../hooks/useApi.js";
 import { SandboxCapabilityToggles } from "../SandboxCapabilityToggles.js";
 import { SessionAgentCardsOff } from "../SessionAgentCardsOff.js";
+import { SessionInstructions } from "../SessionInstructions.js";
 import { SessionSshHostGrants } from "../SessionSshHostGrants.js";
 import { DEFAULT_SANDBOX_CAPABILITIES } from "../../../server/shared/types.js";
 import {
@@ -225,6 +226,8 @@ export function SessionSettingsDialog({
         </div>
 
         <SessionAgentCardsOff sessionId={sessionId} />
+
+        <SessionInstructions sessionId={sessionId} />
 
         {pendingRestart && (
           <div

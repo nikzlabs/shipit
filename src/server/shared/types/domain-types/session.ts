@@ -144,6 +144,8 @@ export interface SessionInfo {
   mergeContinueCompactedAnchor?: string;
   /** docs/295-compact-context-on-merge req 5 — the user turned the post-merge compaction off for this session. */
   compactAfterMergeOff?: boolean;
+  /** docs/360-session-instructions — an API client's text for this session's system prompt. */
+  instructions?: string;
   /** Durable, last-write-wins notice consumed atomically by the next interactive turn. */
   pendingAgentNotice?: string;
   /** Pair witnessed by ShipIt opening the PR; never derive from general PR status. */
@@ -194,7 +196,7 @@ export interface SessionInfo {
  */
 export type SessionListRow = Omit<
   SessionInfo,
-  "sessionStatus" | "agentGoal" | "conversationReplay" | "agentResumeAt" | "agentCodeMode" | "pendingAgentNotice" | "compactAfterMergeOff"
+  "sessionStatus" | "agentGoal" | "conversationReplay" | "agentResumeAt" | "agentCodeMode" | "pendingAgentNotice" | "compactAfterMergeOff" | "instructions"
 >;
 
 /**

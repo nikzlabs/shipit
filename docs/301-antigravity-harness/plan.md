@@ -216,8 +216,9 @@ so the text would reach the model only when it decides to read it.
   cuts a hook message near 50 KB). Each starts with `[shipit-instructions:<hash>]`.
 - `instructions-hook.ts` runs before each model call. It reads the conversation's
   `transcript_full.jsonl` after its last `CHECKPOINT` (a compaction) and injects each
-  message whose token is not there. So a resumed turn repeats nothing, a changed
-  message is sent again, and an older conversation gets the text. It also fires in a
+  message whose token is not there, or whose title and part came again later with another
+  token. So a resumed turn repeats nothing, a changed message is sent again, also when it
+  changes back, and an older conversation gets the text. It also fires in a
   subagent's conversation.
 - A two-sentence rule names the messages and the directory they are in, for the one
   model call after a compaction.

@@ -17,6 +17,7 @@ import { autoMemoryFor } from "./claude-memory.js";
 import { autoCompactWindowFor } from "./claude-compact-window.js";
 import { recordServiceMcpSpawn, relayedMcpServers, type SessionServiceMcp } from "./service-mcp.js";
 import { mcpSignInKey, recordMcpSignInSpawn } from "./mcp-sign-in-spawn-record.js";
+import { sessionInstructionsKey } from "./session-instructions-key.js";
 import { boundOAuthSource } from "./services/mcp-oauth.js";
 import { boundStoredReplay } from "./services/replay.js";
 
@@ -97,6 +98,7 @@ export async function buildAgentRunParams(
     && deps.credentialStore.getAutoCreatePr()
     && deps.githubAuthManager.authenticated;
   const cardMode = agentCardMode(deps, sessionId);
+  const instructionsKey = sessionInstructionsKey(sessionInfo?.instructions);
   const codeMode = codeModeFor(agentId, deps.credentialStore, sessionInfo);
   if (codeMode !== undefined && agentSessionId === undefined && codeModePerConversation(agentId)) {
     deps.sessionManager.setAgentCodeMode(sessionId, codeMode);
@@ -115,7 +117,7 @@ export async function buildAgentRunParams(
     ? buildAgentSystemInstructions({ agentId, isOps, isSandbox, cardMode })
     : undefined;
   const systemPrompt: string | undefined =
-    [agentInstructions, userSystemPrompt].filter(Boolean).join("\n\n") || undefined;
+    [agentInstructions, userSystemPrompt, sessionInfo?.instructions].filter(Boolean).join("\n\n") || undefined;
 
   // A compaction before a fork's first turn has nothing to compact, and the CLI reads
   // `/compact` only as the whole message: the replay goes alone and starts the conversation.
@@ -141,6 +143,7 @@ export async function buildAgentRunParams(
     ...(codeMode !== undefined ? { codeMode } : {}),
     ...(autoMemory !== undefined ? { autoMemory } : {}),
     ...(autoCompactWindow !== undefined ? { autoCompactWindow } : {}),
+    ...(instructionsKey !== undefined ? { sessionInstructionsKey: instructionsKey } : {}),
   };
   const prepare = getPrepareRunParams(deps.runParamsPreps, agentId);
   return prepare(baseParams, {

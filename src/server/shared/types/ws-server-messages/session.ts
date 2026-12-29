@@ -35,6 +35,8 @@ export interface WsSessionDetails {
    * the user turned off. Absent means on.
    */
   agentCardsOffBy?: { sessionId: string; title: string };
+  /** docs/360-session-instructions req 6. Absent means none. */
+  instructions?: string;
 }
 
 export type RescuePhase =

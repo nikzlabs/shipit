@@ -57,7 +57,8 @@ If a file is missing or blank, that scope contributes no user prompt.
    per turn from persisted session state, not from the connection.
 3. **Composing**: the same file joins ShipIt's own
    `buildAgentSystemInstructions()` output and the chosen user block with a
-   blank line, and passes the result as the run's `systemPrompt`.
+   blank line, and passes the result as the run's `systemPrompt`. A session can have a
+   text of its own after them: [docs/360-session-instructions](../360-session-instructions/plan.md).
 4. **Delivering**: `ClaudeProcess.run()` writes that text to a temp file and
    passes `--append-system-prompt-file` (plus
    `--exclude-dynamic-system-prompt-sections`). It deliberately does **not** use

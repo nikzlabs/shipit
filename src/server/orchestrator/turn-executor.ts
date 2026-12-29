@@ -3,6 +3,7 @@ import { desiredSpawnIdentity } from "./service-routing.js";
 import { withCodeMode } from "./code-mode.js";
 import { withAutoMemory } from "./claude-memory.js";
 import { withAutoCompactWindow } from "./claude-compact-window.js";
+import { withSessionInstructions } from "./session-instructions-key.js";
 import { requeueUndeliveredSteers, saveAttemptOutput, wireAgentListeners } from "./ws-handlers/agent-listeners.js";
 import { createAgentStderrTail } from "./agent-stderr-tail.js";
 import {
@@ -2517,15 +2518,18 @@ export async function executeAgentTurn(
       console.log(`[turn] build-run-params for ${sessionId} took ${Date.now() - paramsBegan}ms; spawning agent`);
       submittedPrompt = runParams.prompt;
       if (settledDuringSetup() || stoppedDuringSetup()) return;
-      const spawnIdentity = withAutoCompactWindow(
-        withAutoMemory(
-          withCodeMode(
-            desiredSpawnIdentity(deps.listenerDeps.sessionManager, sessionId, agentId),
-            runParams.codeMode,
+      const spawnIdentity = withSessionInstructions(
+        withAutoCompactWindow(
+          withAutoMemory(
+            withCodeMode(
+              desiredSpawnIdentity(deps.listenerDeps.sessionManager, sessionId, agentId),
+              runParams.codeMode,
+            ),
+            runParams.autoMemory,
           ),
-          runParams.autoMemory,
+          runParams.autoCompactWindow,
         ),
-        runParams.autoCompactWindow,
+        runParams.sessionInstructionsKey,
       );
       // planning#700 — the worker keeps it with the process, for an orchestrator that restarts.
       if (spawnIdentity !== undefined) agent.setSpawnIdentity?.(spawnIdentity);

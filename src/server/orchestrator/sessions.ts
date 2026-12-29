@@ -96,6 +96,7 @@ interface SessionRow {
   agent_goal: string | null;
   session_status: string | null;
   agent_cards_off: number;
+  instructions: string | null;
   awaiting_answer: number;
   timer_due_at: string | null;
   schedule_id: string | null;
@@ -243,6 +244,7 @@ export function toListRow(session: SessionInfo): SessionListRow {
     agentResumeAt: _agentResumeAt,
     agentCodeMode: _agentCodeMode,
     pendingAgentNotice: _pendingAgentNotice,
+    instructions: _instructions,
     ...row
   } = session;
   return row;
@@ -392,6 +394,7 @@ export class SessionManager {
     if (row.agent_code_mode === 1) info.agentCodeMode = true;
     if (row.pending_agent_notice) info.pendingAgentNotice = row.pending_agent_notice;
     if (row.compact_after_merge_off) info.compactAfterMergeOff = true;
+    if (row.instructions) info.instructions = row.instructions;
     if (row.agent_goal) {
       const goal = parseAgentGoal(row.agent_goal);
       if (goal) info.agentGoal = goal;
@@ -1226,6 +1229,11 @@ export class SessionManager {
 
   setCompactAfterMergeOff(id: string, off: boolean): void {
     this.db.prepare("UPDATE sessions SET compact_after_merge_off = ? WHERE id = ?").run(off ? 1 : 0, id);
+    this.detailsChanged(id);
+  }
+
+  setInstructions(id: string, text: string | undefined): void {
+    this.db.prepare("UPDATE sessions SET instructions = ? WHERE id = ?").run(text ?? null, id);
     this.detailsChanged(id);
   }
 

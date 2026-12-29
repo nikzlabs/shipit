@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, cleanup, waitFor } from "@testing-library/react";
+import { act, render, screen, cleanup, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SessionSettingsDialog } from "./SessionSettingsDialog.js";
 import { useSessionStore } from "../../stores/session-store.js";
@@ -233,6 +233,37 @@ describe("SessionSettingsDialog — agent cards (docs/359)", () => {
     expect(screen.getByTestId("session-agent-cards-off")).toHaveTextContent("Release work");
     await userEvent.click(screen.getByRole("button", { name: "Turn on" }));
     await waitFor(() => expect(turnedOn(impl)).toEqual([["/api/sessions/parent-1/agent-cards", '{"enabled":true}']]));
+  });
+});
+
+describe("SessionSettingsDialog — session instructions (docs/360)", () => {
+  const withInstructions = (instructions?: string) =>
+    useSessionStore.setState({
+      sessionDetails: { s1: { sessionStatus: null, agentGoal: null, ...(instructions ? { instructions } : {}) } },
+    });
+
+  it("says nothing for a session without instructions", () => {
+    stubFetch();
+    withInstructions();
+    renderDialog();
+    expect(screen.queryByTestId("session-instructions")).not.toBeInTheDocument();
+  });
+
+  it("shows the text on request, and removes it", async () => {
+    const impl = stubFetch();
+    withInstructions("Answer in French.");
+    renderDialog();
+    expect(screen.queryByText("Answer in French.")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Show" }));
+    expect(screen.getByText("Answer in French.")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() =>
+      expect(impl.mock.calls.filter(([, init]) => init?.method === "PUT").map(([url, init]) => [url, init?.body]))
+        .toEqual([["/api/sessions/s1/instructions", '{"text":""}']]),
+    );
+    act(() => withInstructions());
+    expect(screen.queryByTestId("session-instructions")).not.toBeInTheDocument();
   });
 });
 

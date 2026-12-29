@@ -28,6 +28,14 @@ function liveTranscript(file: string | undefined): string | undefined {
   }
 }
 
+/** False also when a later message with the same title and part replaced it: a text can change back. */
+function isCurrent(transcript: string, message: string, token: string): boolean {
+  const title = /^ .*?, part \d+\./.exec(message.slice(token.length))?.[0];
+  const latest = title === undefined ? -1 : transcript.lastIndexOf(`]${title}`);
+  if (latest === -1) return transcript.includes(token);
+  return transcript.slice(0, latest + 1).endsWith(token);
+}
+
 const dir = process.argv[2];
 const input = readInput();
 const transcript = liveTranscript(input.transcriptPath);
@@ -37,7 +45,7 @@ for (const file of fs.readdirSync(dir).sort()) {
   const message = fs.readFileSync(path.join(dir, file), "utf8");
   const token = message.slice(0, message.indexOf("]") + 1);
   // With no transcript to read, once per turn: repeating it per model call would fill the context.
-  const present = transcript === undefined ? (input.invocationNum ?? 0) > 0 : transcript.includes(token);
+  const present = transcript === undefined ? (input.invocationNum ?? 0) > 0 : isCurrent(transcript, message, token);
   if (!present) injectSteps.push({ systemMessage: { systemMessage: message } });
 }
 process.stdout.write(JSON.stringify(injectSteps.length > 0 ? { injectSteps } : {}));

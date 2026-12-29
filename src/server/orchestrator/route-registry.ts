@@ -750,6 +750,7 @@ export async function registerRoutes(
           agentGoal: session?.agentGoal ?? null,
           compactAfterMergeOff: session?.compactAfterMergeOff === true,
           ...(agentCardsOffBy ? { agentCardsOffBy } : {}),
+          ...(session?.instructions ? { instructions: session.instructions } : {}),
         });
       };
       const offDetailsChanged = sessionManager.onDetailsChanged((sid) => {

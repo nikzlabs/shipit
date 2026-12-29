@@ -110,6 +110,21 @@ describe("the instructions hook", () => {
     expect(hook(after, { transcriptPath: file, invocationNum: 0 })).toEqual([after[1]]);
   });
 
+  it("injects a text again when it changed and then changed back", () => {
+    const [a, b] = ["A prompt", "B prompt"].map((text) => antigravityInstructionMessages(text, dir));
+    const seen = (sent: string[]): string => transcript(sent.map((m) => step("SYSTEM_MESSAGE", m)).join(""));
+    expect(hook(a, { transcriptPath: seen([...a, ...b]), invocationNum: 0 })).toEqual(a);
+    expect(hook(a, { transcriptPath: seen([...a, ...b, ...a]), invocationNum: 1 })).toEqual([]);
+  });
+
+  it("tells the parts of one text apart", () => {
+    fs.writeFileSync(path.join(dir, "AGENTS.md"), lines(1500, "L"));
+    const messages = antigravityInstructionMessages(lines(1000, "P"), dir);
+    expect(messages.length).toBeGreaterThan(3);
+    const file = transcript(messages.map((m) => step("SYSTEM_MESSAGE", m)).join(""));
+    expect(hook(messages, { transcriptPath: file, invocationNum: 1 })).toEqual([]);
+  });
+
   it("injects once per turn when the transcript cannot be read", () => {
     const messages = antigravityInstructionMessages("A prompt", dir);
     expect(hook(messages, { transcriptPath: path.join(dir, "none"), invocationNum: 0 })).toEqual(messages);

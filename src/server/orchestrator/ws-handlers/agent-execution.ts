@@ -54,6 +54,7 @@ import { desiredSpawnIdentity, residentRouteNeedsRelease } from "../service-rout
 import { codeModeFor, withCodeMode } from "../code-mode.js";
 import { autoMemoryFor, withAutoMemory } from "../claude-memory.js";
 import { autoCompactWindowFor, withAutoCompactWindow } from "../claude-compact-window.js";
+import { sessionInstructionsKey, withSessionInstructions } from "../session-instructions-key.js";
 import { saveImagesToUploadsDir, assembleAgentPrompt } from "../prompt-assembly.js";
 import { takeRoleStandingInstructions } from "../services/session-role.js";
 import { dependencyGapAgentPrefix } from "../dependency-staleness.js";
@@ -463,15 +464,18 @@ async function composeAndRunAgentTurn(
   if (useStreaming && capturedSessionId) {
     releaseResidentOnSpawnChange(
       runner,
-      withAutoCompactWindow(
-        withAutoMemory(
-          withCodeMode(
-            desiredSpawnIdentity(ctx.sessionManager, capturedSessionId, agentId),
-            codeModeFor(agentId, ctx.credentialStore, ctx.sessionManager.get(capturedSessionId)),
+      withSessionInstructions(
+        withAutoCompactWindow(
+          withAutoMemory(
+            withCodeMode(
+              desiredSpawnIdentity(ctx.sessionManager, capturedSessionId, agentId),
+              codeModeFor(agentId, ctx.credentialStore, ctx.sessionManager.get(capturedSessionId)),
+            ),
+            autoMemoryFor(agentId, ctx.credentialStore),
           ),
-          autoMemoryFor(agentId, ctx.credentialStore),
+          autoCompactWindowFor(agentId, ctx.credentialStore),
         ),
-        autoCompactWindowFor(agentId, ctx.credentialStore),
+        sessionInstructionsKey(ctx.sessionManager.get(capturedSessionId)?.instructions),
       ),
     );
     releaseResidentOnPendingRewind(runner, ctx.sessionManager.get(capturedSessionId)?.agentResumeAt);

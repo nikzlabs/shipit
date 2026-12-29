@@ -17,6 +17,7 @@ import {
   buildAgentRunParams,
   type BuildAgentRunParamsDeps,
 } from "./session-agent-run-params.js";
+import { sessionInstructionsKey } from "./session-instructions-key.js";
 import type {
   PrepareRunParamsFn,
   PrepareRunParamsInput,
@@ -365,6 +366,23 @@ describe("buildAgentRunParams — a replay only starts a conversation (docs/007)
     const sent = params.prompt.slice(0, -"\n\nhi".length);
     expect(Buffer.byteLength(sent, "utf8")).toBeLessThanOrEqual(REPLAY_INLINE_BUDGET_BYTES);
     expect(params.prompt).toContain("message 19999 ");
+  });
+});
+
+describe("buildAgentRunParams — the session's instructions (docs/360-session-instructions)", () => {
+  it("puts them in the system prompt, also for an ops session and a compaction, and marks the process", async () => {
+    const { run } = setup(makeSession({ instructions: "Answer in French.", kind: "ops" }), undefined, undefined, {
+      agentSessionId: "stored-conversation", compact: true,
+    });
+    const params = await run();
+    expect(params.systemPrompt).toBe("Answer in French.");
+    expect(params.sessionInstructionsKey).toBe(sessionInstructionsKey("Answer in French."));
+  });
+
+  it("adds nothing for a session without them", async () => {
+    const params = await setup(makeSession()).run();
+    expect(params).not.toHaveProperty("systemPrompt");
+    expect(params).not.toHaveProperty("sessionInstructionsKey");
   });
 });
 
