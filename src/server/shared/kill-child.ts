@@ -115,7 +115,7 @@ export function killProcessTree(
   // Reject exited handles and test doubles before trusting a possibly reused pid.
   const live = child.exitCode === null && child.signalCode === null;
   const rootStat = live ? readProcStat(rootPid) : null;
-  const ours = rootStat !== null && rootStat.ppid === process.pid;
+  const ours = rootStat?.ppid === process.pid;
   if (rootStat && !ours) {
     console.warn(
       `[kill-tree] ${label} pid=${String(rootPid)} is not our child (ppid=${String(rootStat.ppid)})`

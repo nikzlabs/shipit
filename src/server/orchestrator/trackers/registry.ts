@@ -96,8 +96,7 @@ export function buildTrackerRegistry(
   const declared = github?.declared ?? [];
   const sessionRepo = github?.repo ?? null;
   const sameAsSessionRepo = (owner: string, repo: string): boolean =>
-    sessionRepo !== null &&
-    sessionRepo.owner.toLowerCase() === owner.toLowerCase() &&
+    sessionRepo?.owner.toLowerCase() === owner.toLowerCase() &&
     sessionRepo.repo.toLowerCase() === repo.toLowerCase();
 
   const sessionRepoTracker = new GitHubTracker({ token, repo: sessionRepo, ...fetchOpt });

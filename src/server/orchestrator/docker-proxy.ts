@@ -361,7 +361,7 @@ function buildRoutes(getDocker: () => Docker): Route[] {
         forbidden(ctx.res, `Network name "${body.Name}" is reserved for ShipIt's own networks`); return;
       }
       // ShipIt finds the preview relay's network by its label (docs/352-preview-webrtc).
-      const reservedLabel = Object.keys((body.Labels ?? {}) as Record<string, string>)
+      const reservedLabel = Object.keys(body.Labels ?? {})
         .find((key) => key.startsWith(RESERVED_EGRESS_LABEL_PREFIX));
       if (reservedLabel) {
         forbidden(ctx.res, `Label "${reservedLabel}" uses ShipIt's reserved egress namespace`); return;

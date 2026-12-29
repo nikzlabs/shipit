@@ -177,7 +177,7 @@ async function blockedEvict<T extends "blocked-by-push" | "blocked-by-dirty">(
 
 async function isEmptyDir(dir: string): Promise<boolean> {
   const entries = await readdir(dir).catch(() => null);
-  return entries !== null && entries.length === 0;
+  return entries?.length === 0;
 }
 
 function warnStuck(
