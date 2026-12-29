@@ -6,7 +6,7 @@
   "dependencies": {
     "@anthropic-ai/claude-code": "2.1.355",
     "@openai/codex": "0.179.0",
-    "@opencode/cli": "2.6.6",
+    "@opencode/cli": "2.3.0",
     "@playwright/mcp": "0.0.88",
     "@xai-official/grok": "1.0.118",
     "opencode-ai": "1.19.6",
