@@ -29,6 +29,7 @@ import { getErrorMessage } from "./validation.js";
 import { markIssueStartedFromSeed } from "./issue-lifecycle.js";
 import { attachSeededIssue } from "./services/issue-sessions.js";
 import { setSessionAgentCards } from "./services/agent-cards.js";
+import { setSessionInstructions } from "./services/session-instructions.js";
 import { dismissNonTurnFailure } from "./services/non-turn-work.js";
 
 /** `POST /api/sessions/headless`, as a JSON body or as multipart field names. */
@@ -248,6 +249,18 @@ export async function registerSessionCrudRoutes(
         return setSessionAgentCards(deps, request.params.id, request.body.enabled);
       } catch (err) {
         sendServiceError(reply, err, "Failed to update the agent cards");
+      }
+    },
+  );
+
+  // docs/360-session-instructions req 4 — not `containerAccessible`, so no agent can set it.
+  app.put<{ Params: { id: string }; Body: { text?: unknown } | null }>(
+    "/api/sessions/:id/instructions",
+    async (request, reply) => {
+      try {
+        return setSessionInstructions(deps, request.params.id, request.body?.text);
+      } catch (err) {
+        sendServiceError(reply, err, "Failed to update the session's instructions");
       }
     },
   );

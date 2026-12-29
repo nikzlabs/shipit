@@ -50,6 +50,8 @@ export interface SessionDetails {
   compactAfterMergeOff?: boolean;
   /** docs/359-agent-cards-per-session — whose switch hides the status card here, if one does. */
   agentCardsOffBy?: { sessionId: string; title: string };
+  /** docs/360-session-instructions — the text an API client set for this session. */
+  instructions?: string;
 }
 
 export interface RewindRecovery {

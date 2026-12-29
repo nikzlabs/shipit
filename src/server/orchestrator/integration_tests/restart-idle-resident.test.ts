@@ -9,6 +9,7 @@ import type { SessionRunnerRegistry } from "../session-runner.js";
 import type { SessionContainerManager } from "../session-container.js";
 import { reattachInFlightTurns } from "../restart-turn-reattach.js";
 import { sessionSpawnIdentity } from "../service-routing.js";
+import { sessionInstructionsKey, withSessionInstructions } from "../session-instructions-key.js";
 import { forgetStatusCardSpawn, statusCardSpawnValue } from "../session-status-spawn-record.js";
 import { forgetServiceMcpSpawn, serviceMcpSetKey, serviceMcpSpawnKey } from "../service-mcp.js";
 import { residentBackgroundWork } from "../turn-admission.js";
@@ -255,6 +256,27 @@ describe("Integration: the next turn after a restart takes over the idle residen
     await waitFor(() => allAgents.length === 2 && allAgents[1]!.runCalled, 3000, "a new process started");
     expect(resident().killed).toBe(true);
     expect(resident().sentMessages).toEqual([]);
+  });
+
+  it("replaces a process that started before the session's instructions changed (docs/360)", async () => {
+    await turnOfThePreviousOrchestrator();
+    sessionManager.setInstructions(SESSION_ID, "Answer in French.");
+    const runner = makeRunner();
+    runner.dispatch(testDispatch({ text: "next task" }));
+
+    await waitFor(() => allAgents.length === 2 && allAgents[1]!.runCalled, 3000, "a new process started");
+    expect(resident().killed).toBe(true);
+  });
+
+  it("keeps a process that started with the session's instructions (docs/360)", async () => {
+    sessionManager.setInstructions(SESSION_ID, "Answer in French.");
+    const key = sessionInstructionsKey("Answer in French.");
+    await turnOfThePreviousOrchestrator({ spawnIdentity: withSessionInstructions(identity(), key)! });
+    const runner = makeRunner();
+    runner.dispatch(testDispatch({ text: "next task" }));
+
+    await waitFor(() => resident().sentMessages.length === 1, 3000, "the turn reached the surviving process");
+    expect(allAgents).toHaveLength(1);
   });
 
   it("restores the status-card value the process was started with (req 3)", async () => {

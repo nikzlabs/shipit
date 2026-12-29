@@ -158,12 +158,14 @@ describe("session-fork-merge: mergeSession ownership handoff (planning#146 analo
 interface StubRow {
   id: string; title: string; workspaceDir?: string; branch?: string; remoteUrl?: string;
   sessionStatus?: SessionStatus;
+  instructions?: string;
 }
 
 interface ForkOptions {
   parentDir: string;
   remoteUrl?: string;
   sessionStatus?: SessionStatus;
+  instructions?: string;
   cacheDir?: string;
   branchName?: string;
   resolveRemoteCredential?: GitRemoteCredentialResolver;
@@ -172,9 +174,9 @@ interface ForkOptions {
 
 /** Forks "parent-id", a session on `shipit/parent-desc` in `parentDir`. No bare cache is on disk by default. */
 async function runFork(opts: ForkOptions) {
-  const { parentDir, remoteUrl, sessionStatus } = opts;
+  const { parentDir, remoteUrl, sessionStatus, instructions } = opts;
   const rows = new Map<string, StubRow>([["parent-id", {
-    id: "parent-id", title: "Parent", workspaceDir: parentDir, branch: "shipit/parent-desc", remoteUrl, sessionStatus,
+    id: "parent-id", title: "Parent", workspaceDir: parentDir, branch: "shipit/parent-desc", remoteUrl, sessionStatus, instructions,
   }]]);
   const upsert = (id: string, patch: Partial<StubRow>) =>
     rows.set(id, { id, title: "", ...rows.get(id), ...patch });
@@ -329,6 +331,12 @@ describe("session-fork-merge: forkSession base-branch inheritance", () => {
     expect(rows.get(session.id)?.sessionStatus).toEqual({ ...card, fresh: false });
     // The parent's own card is untouched.
     expect(rows.get("parent-id")?.sessionStatus).toEqual(card);
+  });
+
+  it("starts without the parent's instructions (docs/360-session-instructions)", async () => {
+    const { bareDir, parentDir } = setupParentOnFeatureBranch("main");
+    const { session } = await runFork({ parentDir, remoteUrl: bareDir, instructions: "Answer in French.", cacheDir: bareDir });
+    expect(session.instructions).toBeUndefined();
   });
 
   it("leaves a fork of a card-less parent with no card at all (req 22)", async () => {

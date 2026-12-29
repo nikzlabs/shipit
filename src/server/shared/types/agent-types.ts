@@ -510,6 +510,8 @@ export interface AgentRunParams {
   autoMemory?: boolean;
   /** Claude Code's auto-compact window in tokens; undefined leaves the CLI's default. */
   autoCompactWindow?: number;
+  /** docs/360-session-instructions — which session instructions `systemPrompt` holds; for the spawn identity only. */
+  sessionInstructionsKey?: string;
 }
 
 export interface AgentMcpBridge {

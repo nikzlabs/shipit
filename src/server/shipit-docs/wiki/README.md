@@ -138,7 +138,7 @@ is. Nobody says "rewind" or "Tailscale" until after they have learned to.
 | "can it run GPT / Gemini / Grok" | [settings-and-accounts.md](settings-and-accounts.md) — harnesses are a build input, and `shipit agent params` |
 | "who's reviewing this", "get a different reviewer" | [settings-and-accounts.md](settings-and-accounts.md) — the reviewer |
 | "set up a researcher I can call", "what are these roles" | [settings-and-accounts.md](settings-and-accounts.md) — roles |
-| "tell it to always do X", "give it standing instructions" | [settings-and-accounts.md](settings-and-accounts.md) — Settings → Instructions, and roles for a per-job brief |
+| "tell it to always do X", "give it standing instructions" | [settings-and-accounts.md](settings-and-accounts.md) — Settings → Instructions, and roles for a per-job brief. For a text that only one session has: [sessions.md](sessions.md#instructions-for-one-session) |
 | "that key does the wrong thing", "change my shortcuts" | [settings-and-accounts.md](settings-and-accounts.md) — keyboard shortcuts |
 | "why does it name my sessions", "what writes the PR description" | [settings-and-accounts.md](settings-and-accounts.md) — background work |
 | "change the colours", "dark mode", "it's too bright" | The palette button in the app header — 20 themes, light and dark. [settings-and-accounts.md](settings-and-accounts.md) — themes |

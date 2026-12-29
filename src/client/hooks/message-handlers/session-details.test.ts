@@ -27,6 +27,14 @@ describe("session_details", () => {
     expect(useSessionStore.getState().sessionDetails.s1?.agentCardsOffBy).toBeUndefined();
   });
 
+  it("keeps the session's instructions, until a frame without them (docs/360)", () => {
+    const frame = { type: "session_details" as const, sessionId: "s1", sessionStatus: null, agentGoal: null };
+    dispatchMessage(ctx, { ...frame, instructions: "Answer in French." });
+    expect(useSessionStore.getState().sessionDetails.s1?.instructions).toBe("Answer in French.");
+    dispatchMessage(ctx, frame);
+    expect(useSessionStore.getState().sessionDetails.s1?.instructions).toBeUndefined();
+  });
+
   it("stores the card and the goal under the session they belong to", () => {
     dispatchMessage(ctx, { type: "session_details", sessionId: "s1", sessionStatus: card("Mine."), agentGoal: goal });
     expect(useSessionStore.getState().sessionDetails.s1).toEqual({ sessionStatus: card("Mine."), agentGoal: goal });

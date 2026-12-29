@@ -1552,6 +1552,10 @@ export const MIGRATIONS: Migration[] = [
   (db) => {
     addSessionColumnIfMissing(db, "agent_cards_off", "INTEGER NOT NULL DEFAULT 0");
   },
+  // docs/360-session-instructions
+  (db) => {
+    addSessionColumnIfMissing(db, "instructions");
+  },
 ];
 
 /** Guard tests that rewind user_version and replay later migrations. */
