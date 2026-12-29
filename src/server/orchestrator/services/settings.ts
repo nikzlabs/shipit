@@ -646,8 +646,9 @@ export function reorderProviderAccounts(
   }
 }
 
+// A one-shot process commits its turn at its exit, after `running` clears; ending it before loses the commit.
 function runnerBusy(runner: SessionRunnerInterface): boolean {
-  return runner.running || runner.backgroundWorkDescriptions.length > 0;
+  return runner.running || runner.turnCommitPending || runner.backgroundWorkDescriptions.length > 0;
 }
 
 // Prefer the live process route; markers cover processes adopted after restart.
