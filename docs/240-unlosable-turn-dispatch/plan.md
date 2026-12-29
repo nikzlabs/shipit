@@ -622,19 +622,28 @@ its only reader was the rewind handler (planning#636).
   during the reads, for one. `isSteerableDispatch` now refuses a dispatch that carries
   images, files or uploads; behind a running turn it queues, and the drain resolves them.
 
+- **A self-started turn that ends early holds the next one.** A turn the CLI starts for itself
+  can end while the turn before it is still in its pull request step, and its commit waits for
+  that step. The first turn's hold is gone by then, so nothing said that work was uncommitted: a
+  next turn started, and the self-started turn's commit took the edits of both. The executor now
+  takes a hold and a lease of its own at that result or process error (`holdForHandover`), and
+  ends them when the turn takes its regular ones. The turn before does not signal idle meanwhile,
+  because conflict repair starts on idle and does not pass admission. If its step hangs, the hold
+  expires and the queue starts; the late sequence then sees that a newer turn has the workspace
+  and commits nothing over it. The cost: the next message can wait for that step's GitHub calls.
+  Guard: `self-started-turn-commit-hold.test.ts`.
+
 What this does not cover:
 
 - **A turn the CLI starts for itself** (a self-wake, `agent-listeners.ts`) is already
-  running when ShipIt hears of it; nothing can hold it. On the streaming path its own
+  running when ShipIt hears of it; nothing can hold its start. On the streaming path its own
   post-turn flow waits for the finished turn's (docs/235-agent-self-wake-liveness §7).
 - **`runRebaseFlow`** is not a turn and does not pass admission. It saves uncommitted work
   itself before it rebases, so the work is not lost, but it can race the turn's commit for
   the same edits.
 - **Before the hold is taken.** On the adapter-`error` path `agent-listeners.ts` clears
   `running` before `onError` reaches `holdPostTurn`, with `settleHandovers` in between. That
-  is a few microtasks, which no timer or I/O callback fits in — except when the turn that
-  errored is one the CLI started for itself while the turn before it was still in its network
-  half: the handover then waits for that flow with no hold open. A quota refusal carried in a
+  is a few microtasks, which no timer or I/O callback fits in. A quota refusal carried in a
   result likewise takes the hold only after its stand-down, a microtask later.
 - **Work that no commit covers.** The gate waits for a commit that is pending, not for one
   that will never run. A one-shot process that another turn displaced with an empty queue

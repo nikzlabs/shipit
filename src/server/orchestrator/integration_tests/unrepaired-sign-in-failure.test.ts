@@ -562,6 +562,8 @@ describe("a sign-in failure that ShipIt cannot repair, in a container session (d
     const { releases, outcomes, endPrFlow } = await repairBehindHandover();
     const commits = order.filter((step) => step === "commit").length;
     const { reset, release } = holdNextTurnReset();
+    // Until then, the uncommitted result behind the pull request step keeps the turn queued.
+    pastTheHold();
     runner.dispatch(testDispatch({ text: "third" }));
     await waitFor(() => reset.mock.calls.length === 1, "third turn prepares");
     // As when the third turn is stopped, or asks for a plan approval.
