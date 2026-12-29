@@ -10,7 +10,7 @@ when the user explicitly asks for *another session*, *a parallel branch*, or
 *a separate workspace*, you can spawn one without making the user leave chat.
 
 > A **sandbox session** is a different shape: a repo-less workspace where you
-> clone and manage your own repos with capability toggles for git/docker/network.
+> clone and manage your own repos with capability toggles.
 > If you are *in* one (empty `/workspace`, no PR card), `shipit session create`
 > works only when the user granted "Start sessions in your repositories", and
 > then it needs `--repo <owner/name>`. The rest of this page then applies to the
@@ -219,7 +219,7 @@ override the parent.
 
 | Subcommand | Notes |
 |---|---|
-| `shipit session create` … | **Same repository only.** There is no `--repo`/`--owner`; a spawn claims the parent's repo. For work in a *different* repository, use `propose_repo_session` (top of this page). |
+| `shipit session create` … | **The parent's repository.** `--repo` is refused in a session that has one: for work in a *different* repository, use `propose_repo_session` (top of this page). **In a sandbox session** it is the other way round: with the grant "Start sessions in your repositories", `--repo <owner/name>` is required, and it can name any repository that `shipit session repos` lists. |
 | `shipit session create --prompt-file FILE --title T [--role NAME\|--no-role] [OVERRIDE…] [--repo OWNER/NAME] [--turn ID] [--detached] [--json]` | Spawn a sibling session with the prompt from `FILE` (or `-` for stdin) as its first user message. The child always branches off the parent repo's freshly-fetched `origin/main`, so a change you just merged (e.g. a design doc) is visible to it — there is no `--base` to pin it elsewhere. `--title` is **required** — you name the session. There is no inline `-p`/`--prompt` — the prompt must come from a file or stdin so backticks and `$(...)` aren't evaluated by the shell. The child's branch is auto-generated (`shipit/<random>`) — you cannot name it. `--repo` is **for a sandbox session only**: required there, once the user granted "Start sessions in your repositories", and refused in every other session (see [sandbox-session.md](sandbox-session.md)). `--detached` makes the new session **completely separate** instead of a child — see *Child vs detached* below. Returns the child's id, branch, and status on stdout. **What the child runs on** is named the same way as for `shipit agent run` — see *What the child runs on* below. |
 | `shipit session repos [--json]` | **Sandbox sessions with the grant only.** The repositories that `--repo` can name: those the user added to ShipIt that are ready and trusted. Refused in every other session. |
 | `shipit session list [--turn ID] [--json]` | List sessions spawned by this parent. With `--turn`, sessions spawned in the given turn bubble to the top. |
@@ -853,11 +853,10 @@ Notes:
 
 Under the hood, `shipit session create`:
 
-1. Asks the orchestrator to clone a fresh workspace (from the parent's bare
-   cache, or by copying the parent's local repo when there's no remote).
-2. Cuts the child's branch off the parent's current `HEAD` — so the child
-   sees the parent's committed work but **not** any uncommitted edits in
-   the parent's working tree.
+1. Asks the orchestrator to clone a fresh workspace of the child's repository.
+2. Cuts the child's branch off that repository's freshly fetched default branch
+   — so the child sees what is merged, and **not** the parent's own branch or
+   any uncommitted edits.
 3. Persists a parent linkage on the child's session row, so the sidebar can
    group it under the parent and `shipit session list` can scope by parent.
    **With `--detached` this step is skipped** — no parent linkage is written, so

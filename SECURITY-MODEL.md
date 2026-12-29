@@ -440,9 +440,10 @@ Sessions are independent all the way down:
   sandbox that reads little untrusted content. What still holds: only you set the grant (the
   route refuses containers, and a schedule that asks for it needs your click), the path never adds
   or trusts a repository, an untrusted one is refused before anything is created, a child
-  inherits no grant, the caps per turn and per parent apply, and each child is visible in the
-  sidebar and as a card in the sandbox's chat. A `--detached` session gets no card and does not count
-  against the cap per parent, as from any other session.
+  inherits no grant, and a session it starts is listed under its repository in the sidebar, unless you
+  hid that repository. The agent's own children also get a card in the sandbox's chat; a `--detached`
+  session does not. The caps on spawned sessions are those of any session: they stop an accidental
+  loop, not a determined agent.
 
 ## Network exposure and access control
 

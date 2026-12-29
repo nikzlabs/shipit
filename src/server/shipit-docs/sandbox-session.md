@@ -142,8 +142,8 @@ EOF
   `shipit session repos` lists exactly those. This command never adds or trusts a repository:
   if the right one is missing, ask the user to add it (**Add Repository**) or, for
   `repository_untrusted`, to trust it. Spelling does not matter: `owner/name`, an `https` or SSH
-  address, with or without `.git`, in any case. A repository that is not on GitHub is named by
-  its full address.
+  address, with or without `.git`, in any letter case. A repository that is not on GitHub is named by
+  its full address, as `shipit session repos` prints it.
 - **Cloning a repository into `/workspace/<name>` changes nothing here.** The child gets its own
   clone, from the repository's default branch. It does not see your workspace, so put what it
   needs in the prompt.

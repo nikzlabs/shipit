@@ -360,7 +360,7 @@ full operating contract is `/shipit-docs/sandbox-session.md`.
 **Start sessions in your repositories** on, you start ordinary child sessions in
 the repositories the user has added and trusts, with no click per session, and
 message, watch and wait for them as any parent does. Each child appears in the
-sidebar under its own repository, and the sandbox's chat has a card that opens
+sidebar under its own repository (not when the user hid that repository), and the sandbox's chat has a card that opens
 it. With the switch off, a sandbox cannot start sessions.
 
 ### The five capability switches

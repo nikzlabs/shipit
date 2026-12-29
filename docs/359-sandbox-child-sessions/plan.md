@@ -46,8 +46,15 @@ the spawn telemetry.
 repositories, and the child is created from the stored URL. So a text cannot make ShipIt clone
 from another host, and the path cannot add a repository. GitHub repositories compare by `repoId`,
 which joins HTTPS, SSH, `.git` and letter case, as the merge permission does; others compare
-by `canonicalRepoKey`, as trust does. When two rows hold one repository, the row that is ready and
-trusted wins.
+by `repositoryAddress`, which drops `.git` and keeps an SSH login and the letter case of the path,
+because there these can tell two repositories apart. When two rows hold one
+GitHub repository, the row that is ready and trusted wins.
+
+Trust itself is unchanged: `RepoStore.isTrusted` answers for a canonical key, so outside GitHub two
+addresses that differ only in the SSH login, or in letter case in the `git@host:path` form, share
+one trust decision, here as in every other session.
+
+The check runs before the idempotency claim, so a repeated key does not get past a revoked grant.
 
 The rule is in the server and not in the shim: the shim cannot know the session's kind on every
 harness, and the user calls the route too. A repository session's `--repo` is therefore now refused

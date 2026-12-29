@@ -2,7 +2,7 @@ import type { RepoInfo, RepoNotice } from "../shared/types.js";
 import type { DatabaseManager } from "../shared/database.js";
 import { isValidRepoColorIndex, pickRepoColorIndex } from "../shared/repo-colors.js";
 import { PREVIEW_MEDIA, type PreviewMediaField } from "../shared/preview-media.js";
-import { canonicalRepoKey, hasUrlCredentials, repoId, repoIdFromSpelling, stripRemoteUrlCredentials } from "./git-utils.js";
+import { canonicalRepoKey, hasUrlCredentials, repoId, repoIdFromSpelling, repositoryAddress, stripRemoteUrlCredentials } from "./git-utils.js";
 
 interface RepoRow {
   url: string;
@@ -230,7 +230,9 @@ export class RepoStore {
    */
   find(spelling: string): RepoInfo | undefined {
     const id = repoIdFromSpelling(spelling);
-    const same = id ? (url: string) => repoId(url) === id : sameCanonicalRepo(spelling);
+    // Outside GitHub the canonical key can join two repositories: an SSH login or letter case is lost.
+    const address = repositoryAddress(spelling);
+    const same = (url: string) => (id ? repoIdFromSpelling(url) === id : repositoryAddress(url) === address);
     const matches = this.list().filter((r) => same(r.url));
     return matches.find((r) => this.isStartable(r)) ?? matches[0];
   }

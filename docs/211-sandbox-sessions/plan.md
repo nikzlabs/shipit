@@ -71,7 +71,9 @@ brokering capabilities on request instead of automatically.
 
 - Reuse the existing `SessionInfo.kind` field. New value: `kind = "sandbox"`
   (alongside `"ops"`; normal repo-backed sessions leave `kind` undefined).
-- Add a `capabilities` set on the session, chosen at creation:
+- Add a `capabilities` set on the session, chosen at creation (two more came later:
+  `dangerousGitHubOps`, docs/224-sandbox-merge-capability, and `sessions`,
+  docs/359-sandbox-child-sessions):
   - `git` (UI label **"GitHub access"**) — the agent gets the GitHub credential
     broker (clone/push **private** repos, brokered PR ops). Off ⇒ no GitHub
     credentials: plain public `git clone` over HTTPS may still work, and the

@@ -291,7 +291,7 @@ export function SessionSidebar({
           <span className="min-w-0">
             <span className="block text-[13px] font-semibold text-(--color-text-primary)">Sandbox session</span>
             <span className="block text-[11.5px] text-(--color-text-secondary) leading-snug">
-              Empty workspace. Choose GitHub, Docker &amp; network access. The agent clones what it needs.
+              Empty workspace. Choose what the agent may use: GitHub, Docker, network, sessions in your repositories.
             </span>
           </span>
         </DropdownMenuItem>

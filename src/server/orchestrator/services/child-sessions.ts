@@ -4,7 +4,7 @@ import { isLiveMergeWatch, type SessionManager } from "../sessions.js";
 import { addUnreportedPr, mergedAfterReport, samePrOutcome, unreportedPrs, withUnreportedPrs } from "../merge-watch-prs.js";
 import type { SessionRunnerRegistry, SessionRunnerInterface } from "../session-runner.js";
 import { REPOSITORY_UNTRUSTED_CODE, isAgentWorking } from "../session-runner.js";
-import { ownerRepoFromRepoId, parseGitHubRemote, repoId, stripRemoteUrlCredentials, stripUrlCredentials } from "../git-utils.js";
+import { ownerRepoFromRepoId, parseGitHubRemote, repoIdFromSpelling, stripUrlCredentials } from "../git-utils.js";
 import type { RepoStore } from "../repo-store.js";
 import { SANDBOX_GRANT_LABELS } from "../../shared/schedule-describe.js";
 import type {
@@ -125,9 +125,12 @@ export function resolveNamedSpawnRepo(
   }
   const repo = repoStore.find(named);
   if (!repo) {
+    // The refusal is stored in the chat, and other text could carry a credential.
+    const github = ownerRepoFromRepoId(repoIdFromSpelling(named) ?? "");
+    const label = github ? `${github.owner}/${github.repo}` : "the text after --repo";
     throw new ServiceError(
       400,
-      `ShipIt did not create the session: ${stripRemoteUrlCredentials(named)} is not a repository that the user `
+      `ShipIt did not create the session: ${label} is not a repository that the user `
         + "added to ShipIt. `shipit session repos` lists the ones you can name. If the right one is not "
         + "there, ask the user to add it with Add Repository.",
     );
@@ -135,28 +138,20 @@ export function resolveNamedSpawnRepo(
   return repo.url;
 }
 
-export interface SpawnRepoView {
-  /** What `--repo` takes: `owner/name` on GitHub, the URL elsewhere. */
-  name: string;
-  url: string;
-}
-
-/** The repositories that a sandbox with the grant can start a session in. */
+/** What `--repo` takes for each repository that a sandbox with the grant can start a session in. */
 export function listSpawnRepos(
   sessionManager: SessionManager,
   repoStore: Pick<RepoStore, "list" | "isStartable">,
   sessionId: string,
-): SpawnRepoView[] {
+): { name: string }[] {
   const session = sessionManager.get(sessionId);
   if (!session) throw new ServiceError(404, "Session not found");
   requireSessionsGrant(session);
-  const byName = new Map<string, SpawnRepoView>();
-  for (const { url } of repoStore.list().filter((r) => repoStore.isStartable(r))) {
-    const github = ownerRepoFromRepoId(repoId(url) ?? "");
-    const name = github ? `${github.owner}/${github.repo}` : url;
-    if (!byName.has(name)) byName.set(name, { name, url });
-  }
-  return [...byName.values()];
+  const names = repoStore.list().filter((r) => repoStore.isStartable(r)).map(({ url }) => {
+    const github = ownerRepoFromRepoId(repoIdFromSpelling(url) ?? "");
+    return github ? `${github.owner}/${github.repo}` : url;
+  });
+  return [...new Set(names)].map((name) => ({ name }));
 }
 
 /** Removes a session that a failed spawn created. It must throw if the session still exists. */

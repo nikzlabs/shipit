@@ -24,6 +24,7 @@ it is what req 2 and req 3 partition on:
 |---|---|---|
 | `git` | `gitCredentialAllowed` (`pr-target.ts`), per request | **live** |
 | `dangerousGitHubOps` | `prMergeAllowed` (`pr-target.ts`), per request | **live** |
+| `sessions` (docs/359-sandbox-child-sessions) | `resolveNamedSpawnRepo` (`child-sessions.ts`), per spawn | **live** |
 | `docker` | `buildConfigForWorkspace({ dockerAccess })` → `DOCKER_HOST` + the session bridge network, at container creation | **restart** |
 | `network` | `sandboxLifelineEgressConfig` → the Tier A/B/C egress topology installed into the netns at container creation | **restart** |
 | `git`, when `network` is off | *also* `sandboxLifelineBase({ git })` — whether `github.com` is in the lifeline allowlist, likewise plumbed at creation | **restart** |

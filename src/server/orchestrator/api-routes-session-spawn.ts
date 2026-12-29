@@ -263,10 +263,7 @@ export async function registerSessionSpawnRoutes(
       const claimKey = body.idempotencyKey
         ? `${request.params.parentId}:${body.idempotencyKey}`
         : null;
-      const runSpawn = async (): Promise<SpawnOutcome> => {
-        const namedRepoUrl = resolveNamedSpawnRepo(
-          sessionManager, deps.repoStore, request.params.parentId, body.repoUrl,
-        );
+      const runSpawn = async (namedRepoUrl: string | undefined): Promise<SpawnOutcome> => {
         const { effectivePrompt, sourceBase, repoUrlOverride = namedRepoUrl, shipitFixMeta } =
           await prepareShipitFixSpawn(deps, request.params.parentId, body);
 
@@ -352,8 +349,12 @@ export async function registerSessionSpawnRoutes(
       };
 
       try {
-        if (!claimKey) return await runSpawn();
-        const { result, deduplicated } = await spawnClaims.run(claimKey, runSpawn);
+        // Before the idempotency claim: a revoked grant is refused also on a repeated key.
+        const namedRepoUrl = resolveNamedSpawnRepo(
+          sessionManager, deps.repoStore, request.params.parentId, body.repoUrl,
+        );
+        if (!claimKey) return await runSpawn(namedRepoUrl);
+        const { result, deduplicated } = await spawnClaims.run(claimKey, () => runSpawn(namedRepoUrl));
         // The caller is retrying a spawn whose response it never saw; tell it so, so it
         // can report the session as created rather than as newly created.
         return deduplicated ? { ...result, deduplicated: true } : result;

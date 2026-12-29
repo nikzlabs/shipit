@@ -50,6 +50,16 @@ describe("RepoStore", () => {
     expect(store.find("owner/other")).toBeUndefined();
     expect(store.find("https://evil.example/github.com/owner/repo.git")).toBeUndefined();
 
+    const alice = "ssh://alice@git.example.com/team/app.git";
+    const bob = "ssh://bob@git.example.com/team/app.git";
+    store.add(alice);
+    store.add(bob);
+    for (const url of [alice, bob]) {
+      expect(store.find(url)?.url).toBe(url);
+      expect(store.find(url.replace(/\.git$/, ""))?.url).toBe(url);
+    }
+    expect(store.find("ssh://carol@git.example.com/team/app.git")).toBeUndefined();
+
     store.add("https://git.example.com/team/tool.git");
     expect(store.find("https://git.example.com/team/tool")?.url).toBe("https://git.example.com/team/tool.git");
   });

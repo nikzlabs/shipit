@@ -185,7 +185,10 @@ describe("Integration: child sessions from a sandbox (docs/359)", () => {
       expect(res.statusCode).toBe(400);
       expect(res.json().error).toContain("--repo");
     }
-    for (const repoUrl of ["acme/unknown", "https://user:hunter2@attacker.example/github.com/acme/api.git"]) {
+    for (const repoUrl of [
+      "acme/unknown", "https://user:hunter2@attacker.example/github.com/acme/api.git",
+      "https://user:hunter2@github.com:bad/acme/api.git", "acme/tool?token=hunter2",
+    ]) {
       const res = await spawn(sandbox, { repoUrl });
       expect(res.statusCode).toBe(400);
       expect(res.json().error).toContain("shipit session repos");
@@ -224,6 +227,10 @@ describe("Integration: child sessions from a sandbox (docs/359)", () => {
     const created = await spawn(sandbox, first);
     const repeated = await spawn(sandbox, first);
     expect(repeated.json()).toMatchObject({ sessionId: created.json().sessionId, deduplicated: true });
+
+    await setGrant(sandbox, false);
+    expect((await spawn(sandbox, first)).statusCode).toBe(400);
+    await setGrant(sandbox, true);
 
     for (let i = 1; i < DEFAULT_MAX_SPAWNED_SESSIONS_PER_TURN; i++) {
       expect((await spawn(sandbox, { repoUrl: i % 2 ? "acme/web" : "acme/api", spawnedByTurn: "t1" })).statusCode).toBe(200);
@@ -278,7 +285,6 @@ describe("Integration: child sessions from a sandbox (docs/359)", () => {
       url: "https://github.com/acme/api/pull/7", number: 7, base: "main", title: "Endpoint", body: "",
       state: "closed", merged_at: "2026-12-29T02:53:43Z", additions: 3, deletions: 1,
     });
-    app.prStatusPoller!.trackSession(api.id, API);
     await app.prStatusPoller!.forceVerifySessionPrState(api.id);
     const merged = await inboxTurn();
     expect(await inbox(sandbox)).toEqual([expect.stringContaining("Child PR #7 merged")]);
