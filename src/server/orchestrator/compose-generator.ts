@@ -283,7 +283,10 @@ export function parseComposeContent(content: string | Buffer, opts: ComposeParse
         throw new ComposeValidationError("Custom YAML tags are not supported for contained services.");
       }
       if (hasMergeKey) {
-        throw new ComposeValidationError("YAML merge keys are not supported for contained services.");
+        throw new ComposeValidationError(
+          "YAML merge keys (`<<`) are not supported for contained services. "
+            + "Write the merged keys out in each service, or use a session in Open network mode.",
+        );
       }
     }
     doc = parseYaml(text, { merge: true }) as Record<string, unknown> | null;

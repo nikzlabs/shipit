@@ -53,4 +53,10 @@ describe("Integration: Preview config and session-switch cleanup", () => {
     expect((msg as any).running).toBe(false);
     client.close();
   });
+
+  it("clears on connect a Compose error that the browser kept from before", async () => {
+    const client = await TestClient.connect(port);
+    expect(await client.receiveType("compose_error")).toMatchObject({ message: "" });
+    client.close();
+  });
 });

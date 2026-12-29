@@ -305,15 +305,17 @@ export function adoptExistingServiceManager(
       appendAgentLog(broadcastLog, runner.sessionId, runner, "server", CONTAINMENT_CHANGE_STOP_LINE);
     }
   }
+  // Also for a failure outside `start()`, which records its own: a viewer that attaches later needs it.
+  const reportStackError = (err: unknown): void => {
+    if (serviceManagers.get(runner.sessionId) === mgr) mgr.startError = getErrorMessage(err);
+    mgr.emit("stack_error", err instanceof Error ? err : new Error(getErrorMessage(err)));
+  };
   const reconcileStack = async (restoreManual: boolean): Promise<void> => {
     await serializeStackOp(runner.sessionId, async () => {
       await deps.refreshDefinition?.();
       if (!ownsStack(serviceManagers, runner.sessionId, mgr)) return;
       try {
         await mgr.reconcile();
-      } catch (err) {
-        mgr.startError = getErrorMessage(err);
-        throw err;
       } finally {
         // A failed automatic service must not keep the manual ones down.
         if (restoreManual) await restartServicesStoppedByTransition(runner, mgr, runningAtAdoption, broadcastLog);
@@ -377,17 +379,14 @@ export function adoptExistingServiceManager(
       .catch((err: unknown) => {
         const msg = getErrorMessage(err);
         if (msg.includes("already exists")) return;
-        const error = err instanceof Error ? err : new Error(msg);
-        mgr.emit("stack_error", error);
+        reportStackError(err);
       });
   } else if (containmentChanged || definitionStale) {
     void (async () => {
       await policyTransition;
       if (serviceManagers.get(runner.sessionId) === mgr) await deps.resetSessionNetwork?.();
       await reconcileStack(containmentChanged);
-    })().catch((error: unknown) => {
-      mgr.emit("stack_error", error instanceof Error ? error : new Error(getErrorMessage(error)));
-    });
+    })().catch(reportStackError);
   }
 
   // A skipped install must not stop an already-running warm stack.
@@ -1034,7 +1033,8 @@ export function setupServiceManager(
       } catch (err) {
         const errMsg = getErrorMessage(err);
         console.error(`[compose:${runner.sessionId}] Failed to start compose stack:`, errMsg);
-        mgr.startError = errMsg;
+        // Taken out and stopped meanwhile: the failure is not the session's any more.
+        if (serviceManagers.get(runner.sessionId) !== mgr) return;
         runner.emitMessage({
           type: "compose_error",
           sessionId: runner.sessionId,
@@ -1219,6 +1219,9 @@ export function applyShipitConfigChange(
     runner.setServiceManager?.(null);
     trackComposeStop(composeStopPromises, runner.sessionId, mgr);
     composeNotConfigured.add(runner.sessionId);
+    if (!composeWarnings.has(runner.sessionId)) {
+      runner.emitMessage({ type: "compose_error", sessionId: runner.sessionId, message: "" });
+    }
     runner.emitMessage({ type: "compose_not_configured", sessionId: runner.sessionId });
     return;
   }
@@ -1235,11 +1238,17 @@ export function applyShipitConfigChange(
     if ((await resolvePluginServicesInto(runner, workspaceDir, mgr, deps)).changed) {
       runner.emitMessage({ type: "plugin_repos_updated", sessionId: runner.sessionId });
     }
-    if (ownsStack(serviceManagers, runner.sessionId, mgr)) await mgr.reconcile();
+    if (!ownsStack(serviceManagers, runner.sessionId, mgr)) return;
+    await mgr.reconcile();
+    // The empty service list cleared it, and nothing else fills the pane.
+    const warning = composeWarnings.get(runner.sessionId);
+    if (warning && mgr.getServices().length === 0) {
+      runner.emitMessage({ type: "compose_error", sessionId: runner.sessionId, message: warning });
+    }
   }).catch((err: unknown) => {
     const errMsg = getErrorMessage(err);
     console.error(`[compose:${runner.sessionId}] Reconcile after config change failed:`, errMsg);
-    mgr.startError = errMsg;
+    if (serviceManagers.get(runner.sessionId) !== mgr) return;
     runner.emitMessage({ type: "compose_error", sessionId: runner.sessionId, message: errMsg });
     deps.broadcastLog?.(runner.sessionId, "server", `[compose] Reconcile failed: ${errMsg}`);
   });

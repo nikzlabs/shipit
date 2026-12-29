@@ -10,6 +10,7 @@ import {
   blameShipitSource,
   showShipitSource,
 } from "./services/index.js";
+import { getShipitFixAccess } from "./api-routes-shipit-fix.js";
 import type { SessionManager } from "./sessions.js";
 
 function requireOpsSession(
@@ -41,7 +42,9 @@ export async function registerSourceRoutes(
     async (request, reply) => {
       if (!requireOpsSession(sessionManager, request.params.id, reply)) return;
       try {
-        return await getShipitSourceStatus();
+        const status = await getShipitSourceStatus();
+        if (!status.available) return status;
+        return { ...status, fixSession: await getShipitFixAccess(deps, status.remoteUrl) };
       } catch (err) {
         sendServiceError(reply, err, "Failed to read source status");
       }

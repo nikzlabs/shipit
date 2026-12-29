@@ -662,6 +662,48 @@ describe("applyShipitConfigChange", () => {
     );
   });
 
+  it("reports no failure of a reconcile that ends after the compose block was removed", async () => {
+    writeConfig("compose: docker-compose.yml\n");
+    const runner = makeRunner();
+    let fail = (_err: Error): void => undefined;
+    const mgr = { ...makeFakeManager(), reconcile: vi.fn(() => new Promise<void>((_resolve, reject) => { fail = reject; })) };
+    const deps = makeLiveDeps(mgr);
+    applyShipitConfigChange(runner, deps);
+    await vi.waitFor(() => expect(mgr.reconcile).toHaveBeenCalled());
+
+    writeConfig("agent:\n  install: npm ci\n");
+    applyShipitConfigChange(runner, deps);
+    fail(new Error("late refusal"));
+    await serializeStackOp("s1", async () => {});
+
+    expect(runner.emitMessage).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "compose_error", message: "late refusal" }),
+    );
+  });
+
+  it("shows a shipit.yaml warning again after the empty service list of a reconcile", async () => {
+    writeConfig("compose: docker-compose.yml\nno-such-key: 1\n");
+    const runner = makeRunner();
+    const mgr = makeFakeManager();
+    mgr.reconcile.mockImplementation(async () => { runner.emitMessage({ type: "service_list", sessionId: "s1", services: [] }); });
+
+    applyShipitConfigChange(runner, makeLiveDeps(mgr));
+    await vi.waitFor(() => expect(mgr.reconcile).toHaveBeenCalled());
+    await serializeStackOp("s1", async () => {});
+
+    const sent = (runner.emitMessage.mock.calls as [{ type: string; message?: string }][]).map(([m]) => m);
+    expect(sent.at(-1)).toMatchObject({ type: "compose_error", message: expect.stringContaining("no-such-key") as string });
+  });
+
+  it("clears the error of a failed stack when the compose block is removed", () => {
+    writeConfig("agent:\n  install: npm ci\n");
+    const runner = makeRunner();
+
+    applyShipitConfigChange(runner, makeLiveDeps(Object.assign(makeFakeManager(), { startError: "refused" })));
+
+    expect(runner.emitMessage).toHaveBeenCalledWith({ type: "compose_error", sessionId: "s1", message: "" });
+  });
+
   it("keeps the running stack when the incoming shipit.yaml is invalid", () => {
     expectInvalidShipitConfig(() => {
       writeConfig("compose: [not, a, path]\n");

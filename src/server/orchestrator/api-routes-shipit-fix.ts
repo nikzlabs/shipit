@@ -24,6 +24,24 @@ export interface ShipitFixSpawnPrep {
   shipitFixMeta: ShipitFixMeta | undefined;
 }
 
+export interface ShipitFixAccess {
+  canSpawn: boolean;
+  reason?: string;
+}
+
+/** Lets the Ops agent learn before it offers a fix session what the spawn would refuse. */
+export async function getShipitFixAccess(
+  deps: Pick<ApiDeps, "githubAuthManager">,
+  remoteUrl: string | undefined,
+): Promise<ShipitFixAccess> {
+  const parsed = remoteUrl ? parseGitHubRemote(remoteUrl) : null;
+  if (!parsed) return { canSpawn: false, reason: "The ShipIt source repository is not a known GitHub repository." };
+  const access = await deps.githubAuthManager.checkRepoWriteAccess(parsed.owner, parsed.repo);
+  return access.canWrite
+    ? { canSpawn: true }
+    : { canSpawn: false, reason: access.reason ?? "no write access" };
+}
+
 export async function prepareShipitFixSpawn(
   deps: ApiDeps,
   parentId: string,

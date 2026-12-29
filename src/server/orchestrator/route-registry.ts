@@ -901,12 +901,12 @@ export async function registerRoutes(
             presentations: runner.presentations,
           });
         }
-        const warning = composeWarnings.get(runner.sessionId);
-        if (warning && !mgr?.startError) {
+        // Also when empty: the browser can hold an error from before it left the session.
+        if (!mgr?.startError) {
           send({
             type: "compose_error",
             sessionId: runner.sessionId,
-            message: warning,
+            message: composeWarnings.get(runner.sessionId) ?? "",
           });
         }
         if (!mgr && composeNotConfigured.has(runner.sessionId)) {

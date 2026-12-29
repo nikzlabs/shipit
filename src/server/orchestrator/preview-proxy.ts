@@ -483,6 +483,9 @@ function toScriptLiteral(value: string): string {
   return JSON.stringify(value).replace(/</g, "\\u003c");
 }
 
+/** Carries the newest reason to a connecting page that is already open. */
+const CONNECT_ERROR_HEADER = "x-shipit-connect-error";
+
 // Poll before reloading to avoid flashing the page throughout a slow boot.
 export function buildConnectingPage(port: number, lastError: string): string {
   return `<!doctype html>
@@ -516,9 +519,10 @@ export function buildConnectingPage(port: number, lastError: string): string {
 (function () {
   var started = Date.now();
   var detail = document.getElementById("shipit-connect-detail");
+  var lastError = ${toScriptLiteral(lastError)};
   function schedule() {
-    if (Date.now() - started > ${CONNECTING_PAGE_DETAIL_MS} && detail.hidden) {
-      detail.textContent = "The dev server has not answered yet. Last error: " + ${toScriptLiteral(lastError)};
+    if (Date.now() - started > ${CONNECTING_PAGE_DETAIL_MS}) {
+      detail.textContent = "The dev server has not answered yet. Last error: " + lastError;
       detail.hidden = false;
     }
     setTimeout(tick, ${CONNECTING_PAGE_POLL_MS});
@@ -528,6 +532,8 @@ export function buildConnectingPage(port: number, lastError: string): string {
       .then(function (res) {
         // 503 is this page again — still unreachable. Anything else is the app.
         if (res.status !== 503) { location.reload(); return; }
+        var newest = res.headers.get("${CONNECT_ERROR_HEADER}");
+        if (newest) lastError = decodeURIComponent(newest);
         schedule();
       })
       .catch(schedule);
@@ -767,6 +773,14 @@ export function registerPreviewProxy(
     return sc?.containerIp ? { ip: sc.containerIp, port } : null;
   }
 
+  // Without a service on the port, the address tried was the agent container's: name the real cause.
+  // Not `startError` itself: it can quote the Compose file, and the preview's origin can read this page.
+  function connectFailureReason(sessionId: string, port: number, message: string): string {
+    const mgr = serviceManagers.get(sessionId);
+    if (!mgr?.startError || mgr.resolvePreviewTarget(port)) return message;
+    return "ShipIt could not start the Compose services. The Preview pane in ShipIt shows the reason.";
+  }
+
   function proxyPreviewRequest(
     sessionId: string,
     originPort: number,
@@ -825,13 +839,15 @@ export function registerPreviewProxy(
         return;
       }
       // Report only exhausted requests, using the browser-facing port.
-      reportError(sessionId, originPort, message, false);
+      const reason = connectFailureReason(sessionId, originPort, message);
+      reportError(sessionId, originPort, reason, false);
       if (wantsHtmlDocument(method, headers)) {
-        const body = injectPreviewBootstrap(buildConnectingPage(originPort, message));
+        const body = injectPreviewBootstrap(buildConnectingPage(originPort, reason));
         rawRes.writeHead(503, withOriginIsolation({
           "Content-Type": "text/html; charset=utf-8",
           "Cache-Control": "no-store",
           "Content-Length": String(Buffer.byteLength(body)),
+          [CONNECT_ERROR_HEADER]: encodeURIComponent(reason),
         }));
         rawRes.end(body);
         return;

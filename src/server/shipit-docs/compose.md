@@ -943,6 +943,9 @@ also rejected in contained sessions because ShipIt cannot safely validate and ov
 definitions from a second file. Compose `include:` is rejected in **every**
 session for the same reason — the effective model would be the root file plus
 files ShipIt never validated.
+YAML merge keys (`<<: *base`) and custom YAML tags are rejected in contained
+sessions, also in a file that worked in an Open session. Write the merged keys out
+in each service.
 ShipIt replaces `dns:` and removes `SETUID` and `SETGID` for contained services.
 Every contained service runs as a numeric, non-root UID that is neither of the
 reserved UIDs 911 and 912. **You do not have to declare it** — a service with no

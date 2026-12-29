@@ -1,6 +1,6 @@
 import type { GitHubRepoResult } from "./github-auth.js";
 import { getErrorMessage } from "../shared/utils.js";
-import { fetchGitHub, parseGitHubError } from "./github-api.js";
+import { fetchGitHub, parseGitHubError, GITHUB_READ_TIMEOUT_MS } from "./github-api.js";
 
 export async function createRepo(
   token: string,
@@ -184,6 +184,7 @@ export async function checkRepoWriteAccess(
     const res = await fetchGitHub(
       `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
       token,
+      { signal: AbortSignal.timeout(GITHUB_READ_TIMEOUT_MS) },
     );
     if (res.status === 404) {
       return { canWrite: false, reachable: false, reason: `Repository ${owner}/${repo} is not visible to this account.` };

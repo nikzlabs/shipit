@@ -268,8 +268,8 @@ In that case:
 - `shipit session create --shipit-source` should fail before creating a child,
   because the user cannot push a fix branch or open a PR against the source
   repo.
-- The Ops agent should produce a structured incident report with source
-  references and a recommended patch outline.
+- The Ops agent should file a bug report (`report_shipit_bug`) with source
+  references and a recommended patch outline, and not offer a fix session.
 
 Future work can add an explicit fork or downstream repo target, but v1 should
 not silently choose a fork. The user should see where code will be changed.
@@ -545,7 +545,10 @@ Inline UX (built):
   diagnosis. Ordinary fan-out spawns still render the plain card.
 - `session_spawn_failed` carries `shipitSource`. The `SpawnFailedCard` tailors
   its copy for fix-session failures: a 403 reads "No write access to the ShipIt
-  repo" with an incident-report hint, rather than the generic rejection.
+  repo" with a bug-report hint, rather than the generic rejection.
+- `shipit source status` ends with `fix-session: yes` or `fix-session: no — <reason>`
+  (`getShipitFixAccess`), so the agent knows before it offers a fix session. On `no`
+  the Ops prompts and the recipe send the diagnosis to `report_shipit_bug`.
 - The Ops template ships `prompts/remediate-shipit-bug.md`, which walks the
   agent through inspect-host → read-deployed-source → spawn-fix-session.
 
@@ -563,7 +566,7 @@ complete.
    Recommendation: CLI-only first; add read-only generated snapshots later if
    the agent needs local tooling.
 3. Should users without upstream write access be able to target a fork?
-   Recommendation: not in v1. Produce a structured incident report until the
+   Recommendation: not in v1. File a bug report until the
    fork/downstream repo target is explicit.
 4. How much raw log context should be copied into the child prompt?
    Recommendation: aggressively trim and redact; link the child back to the Ops

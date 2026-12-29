@@ -2270,6 +2270,21 @@ describe("shipit source", () => {
     expect(out.exitCode).toBe(0);
   });
 
+  it.each([
+    [{ canSpawn: true }, "fix-session: yes", false],
+    [{ canSpawn: false, reason: "read-only access to acme/shipit" }, "fix-session: no — read-only access to acme/shipit", true],
+  ])("status says whether a fix session is possible: %o", async (fixSession, line, pointsToReport) => {
+    const { run } = makeRunner();
+    const out = await run(["source", "status"], {
+      "GET /agent-ops/source/status": {
+        status: 200,
+        body: { available: true, ref: "abc123def456", exact: true, refSource: "build-id", fixSession },
+      },
+    });
+    expect(out.stdout).toContain(line);
+    expect(out.stdout.includes("report_shipit_bug")).toBe(pointsToReport);
+  });
+
   it("status warns and exits non-zero when unavailable", async () => {
     const { run } = makeRunner();
     const out = await run(["source", "status"], {

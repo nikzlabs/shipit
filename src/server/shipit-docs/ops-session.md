@@ -79,7 +79,8 @@ dropped unless the session was created as an ops session.
   whether the snapshot is the **exact** deployed build or only an **approximate**
   checkout HEAD — carry that distinction into any fix you propose. For a
   regression, `log`/`blame`/`show` are the fastest way to connect a symptom to
-  the change that introduced it.
+  the change that introduced it. The `fix-session:` line says whether the
+  operator's GitHub account can write to the ShipIt repository.
 - **Read-only session inventory.** The orchestrator knows which session owns
   every branch, PR, and container on this host. Ask it instead of correlating
   journal timestamps against container names:
@@ -263,8 +264,10 @@ dropped unless the session was created as an ops session.
   investigation needs. A fix-session prompt becomes a pull request and a bug
   report becomes a public issue, so quote only what the diagnosis needs there.
 
-- **Spawn a ShipIt fix session.** Once you have a root-cause hypothesis and the
-  suspect files, delegate the fix to a normal repo-backed session branched from
+- **Spawn a ShipIt fix session.** Run `shipit source status` before you offer or
+  start one. Unless it says `fix-session: yes`, do not offer it: file a bug report
+  (below). With `yes`, once you have a root-cause hypothesis and the suspect
+  files, delegate the fix to a normal repo-backed session branched from
   the exact commit you inspected:
   ```bash
   shipit session create --shipit-source --prompt-file - --title "Fix container recreate loop" <<'EOF'
@@ -431,7 +434,7 @@ apply here.
 - **No writes to ShipIt source.** `shipit source` is read-only — there is no
   `edit`, `commit`, `push`, `checkout`, or `git` subcommand. Change ShipIt only
   through a spawned `--shipit-source` fix session, which goes through the normal
-  Git + PR machinery.
+  Git + PR machinery, or a bug report when a fix session is not possible.
 
 ## Where to look first
 

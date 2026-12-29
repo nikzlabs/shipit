@@ -349,7 +349,8 @@ picker hasn't surfaced yet is still accepted — the CLI forwards it as-is.
 `--shipit-source` to `shipit session create` to spawn a fix session that targets
 the **ShipIt repository itself**, branched from the exact deployed commit you
 inspected with `shipit source`. The orchestrator verifies the operator's GitHub
-account can push to the ShipIt repo before creating the child, seeds the child
+account can push to the ShipIt repo before creating the child (`shipit source
+status` says it in advance, as `fix-session: yes` or `no`), seeds the child
 with an incident packet (source ref, exactness, your diagnosis, constraints),
 and otherwise behaves like a normal spawn — the child owns all edits, tests,
 commits, push, and the PR. Add `--approximate` to acknowledge a non-exact source
