@@ -226,6 +226,55 @@ describe.each(RUNNERS)("an answer sent before the asking one-shot turn's result 
     expect(agents).toHaveLength(1);
   });
 
+  async function finishWithoutExit(): Promise<void> {
+    client.send({ type: "send_message", text: "Start the work", sessionId });
+    await waitFor(() => agents[0]?.runCalled ?? false, 5000, "the turn runs");
+    fs.writeFileSync(path.join(sessionDir, "asking.txt"), "work");
+    agents[0]!.say("Prepared the palette");
+    agents[0]!.result();
+    await waitFor(() => !runner().running, 5000, "the result ends the turn");
+    expect(subjects()).toEqual([]);
+  }
+
+  async function exitAndExpectCommit(): Promise<void> {
+    expect(agents[0]!.killed).toBe(false);
+    agents[0]!.emit("done", 0);
+    await waitFor(() => subjects().length === 1 && !runner().agentBusy, 5000, "the turn's work is committed");
+    expect(subjects()).toEqual(["Prepared the palette"]);
+  }
+
+  const addKey = () => app.inject({
+    method: "POST",
+    url: "/api/credential-routes",
+    payload: { serviceId: "deepseek", billingMode: "key", secret: "test-key" },
+  });
+
+  it("commits a turn when a credential changes between its result and its exit", async () => {
+    await finishWithoutExit();
+    expect((await addKey()).statusCode).toBe(200);
+    await quiet();
+    await exitAndExpectCommit();
+  });
+
+  it.each(["disconnect", "sign out", "remove key"])("refuses to %s until the finished turn is committed", async (action) => {
+    let id: string;
+    let url: string;
+    if (action === "remove key") {
+      id = (await addKey()).json<{ route: { id: string } }>().route.id;
+      url = `/api/credential-routes/${id}`;
+    } else {
+      const created = await app.inject({ method: "POST", url: "/api/provider-accounts", payload: { provider: "claude", label: "A" } });
+      id = created.json<{ account: { id: string } }>().account.id;
+      url = action === "disconnect" ? `/api/provider-accounts/claude/${id}` : "/api/provider-accounts/claude";
+    }
+    await finishWithoutExit();
+    runner().residentRoute = { kind: action === "remove key" ? "reserved" : "account", id };
+
+    expect((await app.inject({ method: "DELETE", url })).statusCode).toBe(409);
+    await exitAndExpectCommit();
+    expect((await app.inject({ method: "DELETE", url })).statusCode).toBe(200);
+  });
+
   it("shows the question, then the answer, and no error", async () => {
     await askWithWork();
     answer();

@@ -209,6 +209,8 @@ export function releaseResidentForCredentialChange(
   runner: SessionRunnerInterface | null | undefined,
 ): boolean {
   if (!runner || runner.running) return false;
+  // As in `releaseResidentForToggle`: a one-shot process still commits its turn at its exit.
+  if (!runner.isStreamingActive) return false;
   if (runner.backgroundWorkDescriptions.length > 0) return false;
   if (!retireResident(runner)) return false;
   console.log(

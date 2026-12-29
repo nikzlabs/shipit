@@ -214,7 +214,7 @@ export function deleteCredentialRoute(
         return (
           !!runner
           && runner.residentRoute?.id === routeId
-          && (runner.running || runner.backgroundWorkDescriptions.length > 0)
+          && (runner.running || runner.turnCommitPending || runner.backgroundWorkDescriptions.length > 0)
         );
       })
     : [];
