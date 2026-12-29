@@ -2,7 +2,7 @@ import type { RepoInfo, RepoNotice } from "../shared/types.js";
 import type { DatabaseManager } from "../shared/database.js";
 import { isValidRepoColorIndex, pickRepoColorIndex } from "../shared/repo-colors.js";
 import { PREVIEW_MEDIA, type PreviewMediaField } from "../shared/preview-media.js";
-import { canonicalRepoKey, hasUrlCredentials, repoId, stripRemoteUrlCredentials } from "./git-utils.js";
+import { canonicalRepoKey, hasUrlCredentials, repoId, repoIdFromSpelling, repositoryAddress, stripRemoteUrlCredentials } from "./git-utils.js";
 
 interface RepoRow {
   url: string;
@@ -222,6 +222,23 @@ export class RepoStore {
   get(url: string): RepoInfo | undefined {
     const row = this.db.prepare("SELECT * FROM repos WHERE url = ?").get(this.key(url)) as RepoRow | undefined;
     return row ? this.fromRow(row) : undefined;
+  }
+
+  /**
+   * The added repository that a caller names in any spelling. Two rows can hold one GitHub
+   * repository (SSH and HTTPS); the one that a session can start in goes first.
+   */
+  find(spelling: string): RepoInfo | undefined {
+    const id = repoIdFromSpelling(spelling);
+    // Outside GitHub the canonical key can join two repositories: an SSH login or letter case is lost.
+    const address = repositoryAddress(spelling);
+    const same = (url: string) => (id ? repoIdFromSpelling(url) === id : repositoryAddress(url) === address);
+    const matches = this.list().filter((r) => same(r.url));
+    return matches.find((r) => this.isStartable(r)) ?? matches[0];
+  }
+
+  isStartable(repo: RepoInfo): boolean {
+    return repo.status === "ready" && this.isTrusted(repo.url);
   }
 
   private anyRowGrants(column: GrantColumn, matches: (rowUrl: string) => boolean): boolean {

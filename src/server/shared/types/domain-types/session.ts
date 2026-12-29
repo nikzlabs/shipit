@@ -15,6 +15,8 @@ export interface SessionCapabilities {
   /** False tightens egress to lifelines; true retains normal containment. */
   network: boolean;
   dangerousGitHubOps: boolean;
+  /** Start child sessions in the user's trusted repositories (docs/359-sandbox-child-sessions). */
+  sessions: boolean;
 }
 
 export const DEFAULT_SANDBOX_CAPABILITIES: SessionCapabilities = {
@@ -22,6 +24,7 @@ export const DEFAULT_SANDBOX_CAPABILITIES: SessionCapabilities = {
   docker: false,
   network: true,
   dangerousGitHubOps: false,
+  sessions: false,
 };
 
 export function normalizeCapabilities(input: unknown): SessionCapabilities {
@@ -36,6 +39,7 @@ export function normalizeCapabilities(input: unknown): SessionCapabilities {
     docker: flag("docker"),
     network: flag("network"),
     dangerousGitHubOps: git && flag("dangerousGitHubOps"),
+    sessions: flag("sessions"),
   };
 }
 

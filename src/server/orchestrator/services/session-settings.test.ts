@@ -35,7 +35,7 @@ describe("sandbox capability editing", () => {
     sessionManager.setKind("s1", kind);
     if (kind === "sandbox") {
       sessionManager.setCapabilities("s1", {
-        git: false, docker: false, network: true, dangerousGitHubOps: false,
+        git: false, docker: false, network: true, dangerousGitHubOps: false, sessions: false,
       });
     }
 
@@ -57,7 +57,7 @@ describe("sandbox capability editing", () => {
   }
 
   const full = (over: Partial<SessionCapabilities> = {}): SessionCapabilities => ({
-    git: false, docker: false, network: true, dangerousGitHubOps: false, ...over,
+    git: false, docker: false, network: true, dangerousGitHubOps: false, sessions: false, ...over,
   });
 
   it("persists the new grants and reports them back", () => {

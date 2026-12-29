@@ -398,6 +398,12 @@ describe("agent-ops routes", () => {
     expect((res.json() as { children: unknown[] }).children).toHaveLength(1);
   });
 
+  it("GET /agent-ops/session/repos forwards to /spawn-repos", async () => {
+    client.setResponse("GET", "/spawn-repos", { ok: true, status: 200, body: { repos: [] } });
+    await app.inject({ method: "GET", url: "/agent-ops/session/repos" });
+    expect(client.calls[0]).toMatchObject({ method: "GET", path: "/spawn-repos" });
+  });
+
   it("GET /agent-ops/session/list forwards ?turn=", async () => {
     client.setResponse("GET", "/children", {
       ok: true, status: 200, body: { children: [] },

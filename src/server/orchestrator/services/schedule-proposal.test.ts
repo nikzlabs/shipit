@@ -156,7 +156,7 @@ describe("proposeSchedule — a new schedule", () => {
       { label: "Target", after: "Sandbox" },
       {
         label: "Sandbox grants",
-        after: "GitHub access: off · Allow merging PRs: off · Docker access: on · Network access: on",
+        after: "GitHub access: off · Allow merging PRs: off · Docker access: on · Network access: on · Start sessions in your repositories: off",
       },
       { label: "SSH destinations", after: "prod" },
       { label: "State", after: "Paused" },
@@ -285,8 +285,8 @@ describe("proposeSchedule — a change", () => {
       { label: "When", before: "Every day at 09:00", after: "Weekdays at 10:00" },
       {
         label: "Sandbox grants",
-        before: "GitHub access: on · Allow merging PRs: off · Docker access: off · Network access: on",
-        after: "GitHub access: on · Allow merging PRs: off · Docker access: on · Network access: on",
+        before: "GitHub access: on · Allow merging PRs: off · Docker access: off · Network access: on · Start sessions in your repositories: off",
+        after: "GitHub access: on · Allow merging PRs: off · Docker access: on · Network access: on · Start sessions in your repositories: off",
       },
       { label: "SSH destinations", before: "prod", after: "Not set" },
     ]);
@@ -297,7 +297,7 @@ describe("proposeSchedule — a change", () => {
       changes: {
         timing: { kind: "weekdays", hour: 10, minute: 0 },
         spec: {
-          target: { kind: "sandbox", capabilities: { git: true, docker: true, network: true, dangerousGitHubOps: false } },
+          target: { kind: "sandbox", capabilities: { git: true, docker: true, network: true, dangerousGitHubOps: false, sessions: false } },
           params: { permissionMode: "auto" },
           prompt: "Check the PRs.",
         },
@@ -486,7 +486,7 @@ describe("listSchedulesForAgent", () => {
       when: "daily 09:00",
       timeZone: "Europe/Berlin",
       target: "Sandbox",
-      grants: "GitHub access: on · Allow merging PRs: off · Docker access: off · Network access: on",
+      grants: "GitHub access: on · Allow merging PRs: off · Docker access: off · Network access: on · Start sessions in your repositories: off",
       params: [
         { key: "permissionMode", label: "Permission mode", value: "Auto" },
         { key: "sshHosts", label: "SSH destinations", value: "host-1" },

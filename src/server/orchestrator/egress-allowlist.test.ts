@@ -358,7 +358,7 @@ describe("sandboxLifelineBase", () => {
 describe("sandboxLifelineEgressConfig", () => {
   const sandbox = (caps: Partial<SessionInfo["capabilities"]>): Pick<SessionInfo, "kind" | "capabilities"> => ({
     kind: "sandbox",
-    capabilities: { git: false, docker: false, network: true, dangerousGitHubOps: false, ...caps },
+    capabilities: { git: false, docker: false, network: true, dangerousGitHubOps: false, sessions: false, ...caps },
   });
 
   it("returns null for a non-sandbox session (normal store-driven path)", () => {
@@ -433,7 +433,7 @@ describe("sshEgressTargets", () => {
 describe("sandboxLifelineEgressConfig with SSH grants", () => {
   const networkOff: Pick<SessionInfo, "kind" | "capabilities"> = {
     kind: "sandbox",
-    capabilities: { git: false, docker: false, network: false, dangerousGitHubOps: false },
+    capabilities: { git: false, docker: false, network: false, dangerousGitHubOps: false, sessions: false },
   };
 
   it("adds a granted hostname to the lifeline base and an IP to the CIDR input", () => {

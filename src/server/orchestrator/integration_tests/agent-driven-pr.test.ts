@@ -644,7 +644,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
     const { sessionId, sessionDir } = await createBareSession();
     sessionManager.setKind(sessionId, "sandbox");
     sessionManager.setCapabilities(sessionId, {
-      git: true, docker: false, network: true, dangerousGitHubOps: opts.dangerousGitHubOps ?? false,
+      git: true, docker: false, network: true, dangerousGitHubOps: opts.dangerousGitHubOps ?? false, sessions: false,
     });
     const cloneDir = path.join(sessionDir, opts.dir);
     fs.mkdirSync(cloneDir, { recursive: true });
@@ -734,7 +734,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
       const { sessionId } = await createBareSession();
       sessionManager.setKind(sessionId, "sandbox");
 
-      sessionManager.setCapabilities(sessionId, { git: false, docker: false, network: true, dangerousGitHubOps: false });
+      sessionManager.setCapabilities(sessionId, { git: false, docker: false, network: true, dangerousGitHubOps: false, sessions: false });
       const denied = await app.inject({
         method: "POST",
         url: `/api/sessions/${sessionId}/git/credential`,
@@ -742,7 +742,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
       });
       expect(denied.statusCode).toBe(403);
 
-      sessionManager.setCapabilities(sessionId, { git: true, docker: false, network: true, dangerousGitHubOps: false });
+      sessionManager.setCapabilities(sessionId, { git: true, docker: false, network: true, dangerousGitHubOps: false, sessions: false });
       const allowed = await app.inject({
         method: "POST",
         url: `/api/sessions/${sessionId}/git/credential`,
@@ -796,7 +796,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
       await githubAuth.setToken("test-token");
       const { sessionId } = await createBareSession();
       sessionManager.setKind(sessionId, "sandbox");
-      sessionManager.setCapabilities(sessionId, { git: false, docker: false, network: true, dangerousGitHubOps: false });
+      sessionManager.setCapabilities(sessionId, { git: false, docker: false, network: true, dangerousGitHubOps: false, sessions: false });
 
       const calls: { method: "GET" | "POST" | "PATCH"; url: string; payload: Record<string, unknown> }[] = [
         { method: "POST", url: `/api/sessions/${sessionId}/pr/agent-create`, payload: { title: "x", body: "y" } },
@@ -836,7 +836,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
       const { sessionId, sessionDir } = await createBareSession();
       git(sessionDir, "git remote add origin https://github.com/test-user/test-repo.git");
       sessionManager.setKind(sessionId, "sandbox");
-      sessionManager.setCapabilities(sessionId, { git: true, docker: false, network: true, dangerousGitHubOps: false });
+      sessionManager.setCapabilities(sessionId, { git: true, docker: false, network: true, dangerousGitHubOps: false, sessions: false });
 
       const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/pr/list` });
       expect({ status: res.statusCode, body: res.json() }).toEqual({ status: 200, body: { prs: [] } });
@@ -1517,7 +1517,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
       await githubAuth.setToken("test-token");
       const { sessionId } = await createBareSession();
       sessionManager.setKind(sessionId, "sandbox");
-      sessionManager.setCapabilities(sessionId, { git: true, docker: false, network: true, dangerousGitHubOps: false });
+      sessionManager.setCapabilities(sessionId, { git: true, docker: false, network: true, dangerousGitHubOps: false, sessions: false });
       const res = await app.inject({
         method: "POST",
         url: `/api/sessions/${sessionId}/pr/5/merge`,

@@ -1205,7 +1205,7 @@ describe("SessionContainerManager", () => {
   });
 
   describe("capabilitiesAtStart (docs/279)", () => {
-    const CAPS = { git: true, docker: false, network: true, dangerousGitHubOps: false };
+    const CAPS = { git: true, docker: false, network: true, dangerousGitHubOps: false, sessions: false };
 
     it("reports null for a container whose boot-time grants were never recorded", async () => {
       await manager.create(buildConfig({ sessionId: "s1", sessionDir: "/ws/s1" }));

@@ -97,6 +97,15 @@ export function repoId(url: string): string | null {
   return repoIdFromOwnerRepo(match[1], match[2].replace(/\.git$/i, ""));
 }
 
+/** `repoId` that also reads the `owner/name` shorthand an agent types. */
+export function repoIdFromSpelling(text: string): string | null {
+  const trimmed = (text ?? "").trim().replace(/\/+$/, "");
+  const shorthand = /^([^/\s:@]+)\/([^/\s]+)$/.exec(trimmed);
+  return shorthand
+    ? repoIdFromOwnerRepo(shorthand[1], shorthand[2].replace(/\.git$/i, ""))
+    : repoId(trimmed);
+}
+
 /** One spelling per repository, for a reader outside ShipIt: a GitHub one is always its https address. */
 export function repositoryAddress(remoteUrl: string): string {
   const github = repoId(remoteUrl);

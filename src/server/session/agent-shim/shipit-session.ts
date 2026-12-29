@@ -88,14 +88,11 @@ export async function handleSessionCreate(args: string[], deps: RunDeps): Promis
     },
   });
 
-  if ("repo" in parsed.values || "owner" in parsed.values) {
-    fail(
-      deps.io,
-      "shipit session create does not support --repo/--owner. Spawned sessions inherit the parent's repo "
-        + "(or use --shipit-source in an Ops session). For work that belongs in ANOTHER repository, call the "
-        + "`propose_repo_session` tool: it posts a card the user starts with one click, which creates an "
-        + "independent session there with your prompt.",
-    );
+  if ("owner" in parsed.values) {
+    fail(deps.io, "shipit session create does not support --owner. In a sandbox session, pass --repo <owner/name>.");
+  }
+  if ("repo" in parsed.values && parsed.booleans.has("shipitSource")) {
+    fail(deps.io, "shipit session create: --repo cannot be combined with --shipit-source, which names its own repository.");
   }
   if (parsed.unsupported.length > 0) {
     fail(deps.io, `Unsupported flag for shipit session create: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
@@ -158,6 +155,8 @@ export async function handleSessionCreate(args: string[], deps: RunDeps): Promis
   if (parsed.values.service !== undefined) payload.serviceId = parsed.values.service;
   if (billingMode !== undefined) payload.billingMode = billingMode;
   if (parsed.values.effort !== undefined) payload.reasoningEffort = parsed.values.effort;
+  // The server decides who may name a repository: only it knows this session's kind and grants.
+  if (parsed.values.repo !== undefined) payload.repoUrl = parsed.values.repo;
   if (parsed.values.turn) payload.spawnedByTurn = parsed.values.turn;
   if (parsed.booleans.has("detached")) payload.detached = true;
   if (parsed.booleans.has("shipitSource")) payload.shipitSource = true;
@@ -219,6 +218,22 @@ export async function handleSessionCreate(args: string[], deps: RunDeps): Promis
     lines.push("detached:   yes (separate session — not a child; cannot be waited on, viewed, or messaged from here)");
   }
   success(deps.io, lines.join("\n"));
+}
+
+export async function handleSessionRepos(args: string[], deps: RunDeps): Promise<void> {
+  const parsed = parseKnownFlags("shipit session repos", args, deps, { values: {}, booleans: { "--json": "json" } });
+  const body = await requestOrPrint(
+    deps, parsed, "GET", "/agent-ops/session/repos",
+    undefined, "Failed to list the repositories",
+  );
+  if (!body) return;
+  const repos = (body.repos as Record<string, unknown>[] | undefined) ?? [];
+  success(
+    deps.io,
+    repos.length === 0
+      ? "The user has no repository in ShipIt that is ready and trusted, so there is none to start a session in."
+      : repos.map((repo) => oneLine(asString(repo.name))).join("\n"),
+  );
 }
 
 async function readPromptFile(promptFile: string, deps: RunDeps): Promise<string> {

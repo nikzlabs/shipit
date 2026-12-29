@@ -353,12 +353,17 @@ one repository per directory — `cd` into it, and drive git yourself: branch,
 commit, push, and `gh pr create` from inside that clone. ShipIt's automatic
 commit and its branch guard are both off here, so nothing is done for you and
 nothing is in your way. The workspace survives between turns and across idle
-container destruction; treat pushed state as the source of truth anyway. What
-does **not** work is `shipit session create` — spawning claims the parent's
-repository, and there isn't one. The full operating contract is
-`/shipit-docs/sandbox-session.md`.
+container destruction; treat pushed state as the source of truth anyway. The
+full operating contract is `/shipit-docs/sandbox-session.md`.
 
-### The four capability switches
+**A sandbox can coordinate work in several repositories.** With the switch
+**Start sessions in your repositories** on, you start ordinary child sessions in
+the repositories the user has added and trusts, with no click per session, and
+message, watch and wait for them as any parent does. Each child appears in the
+sidebar under its own repository (not when the user hid that repository), and the sandbox's chat has a card that opens
+it. With the switch off, a sandbox cannot start sessions.
+
+### The five capability switches
 
 These are the user's to set, and they are the reason a sandbox can be both
 useful and safe. Each names exactly what it widens:
@@ -369,6 +374,7 @@ useful and safe. Each names exactly what it widens:
 | **Allow merging PRs** | The agent may run `gh pr merge` — gated on green checks, never a force-merge | The agent cannot merge. This is a *sub-grant* of GitHub access: it is unavailable, and is cleared, whenever GitHub access is off |
 | **Docker access** | `DOCKER_HOST` points at a **session-scoped** Docker proxy — only this session's containers, networks and volumes are visible, and only the images it built and those downloaded from a registry. No host socket, no `--privileged`. A bind mount has to resolve inside the workspace, and a container that binds a host path cannot be `docker restart`ed (stop it and start it instead): each mount has to follow a fresh check of the path. The containers it starts are the session's own, so in either Network mode they cannot reach the machine that runs ShipIt, private networks or the tailnet. A container that asks for a restart policy is refused, because a restart Docker does on its own would skip its network rules, and a network the agent creates is internal, on the `bridge` driver, with an address range Docker picks. The agent reaches its containers by name on the session's Docker network, never through a port published on the host | No Docker at all |
 | **Network access** | Whatever every other session gets. Normally the standard allowlist (LLM API, GitHub, package registries, hosts the user added) with an inline prompt for a new host — but this switch does not decide that. A per-session override decides it if one is set, otherwise the workspace's Network setting, and either can be Open | Egress is tightened to the agent's lifeline (the LLM API and ShipIt), plus GitHub if that is granted — **where the install enforces containment at all**. It only ever tightens; it is never an air-gap, and on an install with no enforcement it is inert |
+| **Start sessions in your repositories** | The agent may start child sessions in any repository that is added, ready and trusted, without a click for each. A child has its repository's normal access, also where this sandbox's GitHub or Network access is off, and gets none of the sandbox's grants. Off by default: text that leads the agent astray reaches further with it than in a repository session. It never adds or trusts a repository | The agent cannot start sessions |
 
 They are **server-authoritative**. An agent cannot read them out of a workspace
 file and cannot grant itself one — the route that writes them refuses a session
@@ -378,7 +384,7 @@ container outright.
 
 **Do not assume a default, and do not assume what you had last turn.** The
 grants are chosen per sandbox at creation and the user can change them at any
-time afterwards. There is **no command that reports all four to you**, and the
+time afterwards. There is **no command that reports them all to you**, and the
 capabilities endpoint is deliberately closed to session containers — a request
 from inside comes back `403 This endpoint is not available to session
 containers`. So work it out:
@@ -395,7 +401,7 @@ containers`. So work it out:
   and it reports the **saved** grant, not what this container is running under.
 - **Ask the user, and tell them where to look.** The sandbox banner at the top
   of the chat panel says *"Granted: …"*. Two caveats to carry when you quote it:
-  it names GitHub, Docker and Network only — the merge sub-grant is not on it,
+  it names GitHub, Docker, Network and Start sessions — the merge sub-grant is not on it,
   so that one is the Session settings dialog — and it lists what is **saved**,
   which is not the same as what this container is running under (below).
 - **Docker:** `DOCKER_HOST` is set in your environment when the container was
@@ -408,6 +414,10 @@ containers`. So work it out:
 - **GitHub:** a brokered operation refused with *"GitHub access is not granted
   for this sandbox session"* is the grant being absent, not a broken token. This
   one applies at once, so the refusal is always current.
+
+- **Starting sessions:** `shipit session repos` lists the repositories you can
+  start a session in, or is refused with the name of the switch. It applies at
+  once too.
 
 **Do not diagnose a missing Network grant from a failed connection.** A blocked
 host and a host that is simply unreachable both close the same way; a genuine
@@ -423,14 +433,14 @@ works.
 
 Two entry points, both the user's: **Session settings** on the open session's
 row in the sidebar, and the **Change** button on the sandbox banner. For a
-sandbox, that dialog holds the four switches *instead of* the network mode radio
+sandbox, that dialog holds the five switches *instead of* the network mode radio
 group every other session gets — a sandbox's Network access is already one of
 these grants, and two controls over one session's egress would be two answers to
 one question.
 
 When a change takes effect depends on which switch moved:
 
-- **GitHub access** applies at once.
+- **GitHub access** and **Start sessions in your repositories** apply at once.
 - **Docker** and **Network** are plumbed when the container is created, so they
   apply on the next container start. The dialog says *"Pending · applies on next
   container start"* and offers **Restart to apply now** — never automatic, and

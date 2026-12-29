@@ -588,7 +588,7 @@ Regression coverage: `integration_tests/child-message-resume.test.ts` (fake-Dock
 | **2** | Update `agent-instructions.ts` to teach the agent when to reach for `shipit session create` vs `Task`. Sidebar grouping enabled. SpawnedSessionCard rendered in parent chats. | done |
 | **3** | Add `wait` and follow-up `message` flows once telemetry shows the agent uses Phase 1 reliably (`archive` also shipped here and was later removed — see *The parent never archives a child*). Surface `latestAssistantMessage` + `prUrl` on the `view` snapshot. Env-var overrides for quota constants. | done |
 | **Cross-cutting** | Inline `SpawnFailedCard` on quota / invalid-request rejections; spawn-invocation telemetry log lines dimensioned by parent / turn / agent / outcome. | done |
-| **4** *(optional)* | Cross-repo spawns (different `--repo`) for advanced workflows. Probably gated by a per-account setting. Deferred — no user demand yet. | deferred |
+| **4** *(optional)* | Cross-repo spawns (different `--repo`). Built for sandbox sessions only, behind a grant per session: docs/359-sandbox-child-sessions. A repository session proposes such work instead (docs/303-cross-repo-session-proposal). | done, narrower |
 
 Phase 1 is fully backwards-compatible: nothing nudges the agent to use the new tool; the user can still spawn sessions manually. Phase 2 is when it starts paying for itself.
 

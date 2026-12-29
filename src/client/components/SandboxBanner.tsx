@@ -21,6 +21,7 @@ export function SandboxBanner({
   if (capabilities?.git) granted.push("GitHub");
   if (capabilities?.docker) granted.push("Docker");
   if (capabilities?.network) granted.push("Network");
+  if (capabilities?.sessions) granted.push("Start sessions");
 
   return (
     <div className="px-3 pt-1.5 pb-1">

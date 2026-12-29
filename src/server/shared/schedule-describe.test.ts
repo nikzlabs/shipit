@@ -15,7 +15,7 @@ describe("describeTiming", () => {
 describe("describeTarget and describeGrants", () => {
   it("names a repository by its URL, and every sandbox grant in the dialog's words", () => {
     expect(describeTarget({ kind: "repo", repoUrl: "https://github.com/o/r" })).toBe("Repository https://github.com/o/r");
-    expect(describeGrants({ git: true, dangerousGitHubOps: false, docker: false, network: true }))
-      .toBe("GitHub access: on · Allow merging PRs: off · Docker access: off · Network access: on");
+    expect(describeGrants({ git: true, dangerousGitHubOps: false, docker: false, network: true, sessions: true }))
+      .toBe("GitHub access: on · Allow merging PRs: off · Docker access: off · Network access: on · Start sessions in your repositories: on");
   });
 });

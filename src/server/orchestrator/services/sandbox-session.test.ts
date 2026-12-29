@@ -42,29 +42,29 @@ describe("createSandboxSession", () => {
     });
 
     expect(result.session.kind).toBe("sandbox");
-    expect(result.session.capabilities).toEqual({ git: true, docker: false, network: false, dangerousGitHubOps: false });
+    expect(result.session.capabilities).toEqual({ git: true, docker: false, network: false, dangerousGitHubOps: false, sessions: false });
     expect(result.session.remoteUrl).toBe("");
     expect(fs.existsSync(path.join(workspaceDir, ".git"))).toBe(false);
 
     const reread = sm.get(result.session.id);
     expect(reread?.kind).toBe("sandbox");
-    expect(reread?.capabilities).toEqual({ git: true, docker: false, network: false, dangerousGitHubOps: false });
+    expect(reread?.capabilities).toEqual({ git: true, docker: false, network: false, dangerousGitHubOps: false, sessions: false });
   });
 
   it("applies the default capability set (network on, git/docker off) when none are sent", async () => {
     const { sm, createSessionDir } = setup();
     const result = await createSandboxSession(sm, createSessionDir);
     expect(result.capabilities).toEqual(DEFAULT_SANDBOX_CAPABILITIES);
-    expect(result.session.capabilities).toEqual({ git: false, docker: false, network: true, dangerousGitHubOps: false });
+    expect(result.session.capabilities).toEqual({ git: false, docker: false, network: true, dangerousGitHubOps: false, sessions: false });
   });
 
   it("normalizes a partial capability payload against the defaults", async () => {
     const { sm, createSessionDir } = setup();
     const result = await createSandboxSession(sm, createSessionDir, { docker: true });
-    expect(result.session.capabilities).toEqual({ git: false, docker: true, network: true, dangerousGitHubOps: false });
+    expect(result.session.capabilities).toEqual({ git: false, docker: true, network: true, dangerousGitHubOps: false, sessions: false });
 
     const granted = await createSandboxSession(sm, createSessionDir, { git: true, dangerousGitHubOps: true });
-    expect(granted.session.capabilities).toEqual({ git: true, docker: false, network: true, dangerousGitHubOps: true });
+    expect(granted.session.capabilities).toEqual({ git: true, docker: false, network: true, dangerousGitHubOps: true, sessions: false });
   });
 
   it("does NOT set kind/capabilities on an ordinary tracked session", () => {

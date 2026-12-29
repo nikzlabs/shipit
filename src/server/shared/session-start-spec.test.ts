@@ -34,7 +34,7 @@ describe("parseSessionStartSpec", () => {
     });
     expect(parsed).toEqual({
       spec: {
-        target: { kind: "sandbox", capabilities: { git: false, docker: false, network: false, dangerousGitHubOps: false } },
+        target: { kind: "sandbox", capabilities: { git: false, docker: false, network: false, dangerousGitHubOps: false, sessions: false } },
         params: { model: "gpt-5", sshHosts: ["a", "b"], networkMode: true },
         prompt: "Go",
       },

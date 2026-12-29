@@ -14,7 +14,7 @@ import { deleteSchedule, ScheduleDeleteRefused } from "./services/schedules.js";
 
 const REPO = "https://github.com/o/r";
 const SANDBOX_SPEC = {
-  target: { kind: "sandbox", capabilities: { git: false, docker: false, network: true, dangerousGitHubOps: false } },
+  target: { kind: "sandbox", capabilities: { git: false, docker: false, network: true, dangerousGitHubOps: false, sessions: false } },
   params: {},
   prompt: "Check current security PRs and merge them.",
 };

@@ -15,6 +15,8 @@ import {
   getChatHistory,
   spawnChildSession,
   SpawnRepositoryUntrustedError,
+  resolveNamedSpawnRepo,
+  listSpawnRepos,
   discardSpawnedChild,
   parseSpawnTarget,
   listSpawnedChildren,
@@ -246,6 +248,8 @@ export async function registerSessionSpawnRoutes(
       shipitSource?: boolean;
       approximateSource?: boolean;
       idempotencyKey?: string;
+      /** Required for a sandbox with the `sessions` grant, refused for any other parent (docs/359). */
+      repoUrl?: unknown;
     };
   }>(
     "/api/sessions/:parentId/spawn",
@@ -259,8 +263,8 @@ export async function registerSessionSpawnRoutes(
       const claimKey = body.idempotencyKey
         ? `${request.params.parentId}:${body.idempotencyKey}`
         : null;
-      const runSpawn = async (): Promise<SpawnOutcome> => {
-        const { effectivePrompt, sourceBase, repoUrlOverride, shipitFixMeta } =
+      const runSpawn = async (namedRepoUrl: string | undefined): Promise<SpawnOutcome> => {
+        const { effectivePrompt, sourceBase, repoUrlOverride = namedRepoUrl, shipitFixMeta } =
           await prepareShipitFixSpawn(deps, request.params.parentId, body);
 
         // Preserve empty overrides so the shared parser rejects them instead of inheriting defaults.
@@ -345,8 +349,12 @@ export async function registerSessionSpawnRoutes(
       };
 
       try {
-        if (!claimKey) return await runSpawn();
-        const { result, deduplicated } = await spawnClaims.run(claimKey, runSpawn);
+        // Before the idempotency claim: a revoked grant is refused also on a repeated key.
+        const namedRepoUrl = resolveNamedSpawnRepo(
+          sessionManager, deps.repoStore, request.params.parentId, body.repoUrl,
+        );
+        if (!claimKey) return await runSpawn(namedRepoUrl);
+        const { result, deduplicated } = await spawnClaims.run(claimKey, () => runSpawn(namedRepoUrl));
         // The caller is retrying a spawn whose response it never saw; tell it so, so it
         // can report the session as created rather than as newly created.
         return deduplicated ? { ...result, deduplicated: true } : result;
@@ -396,6 +404,18 @@ export async function registerSessionSpawnRoutes(
         });
 
         reply.code(statusCode).send({ error: errorMessage, ...(code ? { code } : {}) });
+      }
+    },
+  );
+
+  app.get<{ Params: { sessionId: string } }>(
+    "/api/sessions/:sessionId/spawn-repos",
+    { config: { containerAccessible: true } },
+    async (request, reply) => {
+      try {
+        return { repos: listSpawnRepos(sessionManager, deps.repoStore, request.params.sessionId) };
+      } catch (err) {
+        sendServiceError(reply, err, "Failed to list the repositories");
       }
     },
   );

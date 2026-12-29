@@ -48,6 +48,7 @@ export const SANDBOX_GRANT_LABELS: Record<keyof SessionCapabilities, string> = {
   dangerousGitHubOps: "Allow merging PRs",
   docker: "Docker access",
   network: "Network access",
+  sessions: "Start sessions in your repositories",
 };
 
 export function describeTarget(target: SessionStartTarget): string {

@@ -75,18 +75,10 @@ disk work, derive backend from model, and surface the resolved agent/model on
 - [x] `shipit-docs/sessions.md` — documents model-as-source-of-truth derivation, fail-fast validation, and the new `view` fields.
 - [x] Tests: shim view rendering (`shipit.test.ts`); spawn validation, model→agent derivation, and `view` agent/model exposure (`agent-spawned-session.test.ts`).
 
-## Phase 4 — Cross-repo spawns *(OPTIONAL — DEFERRED)*
+## Phase 4 — Cross-repo spawns
 
-Per-account setting that allows `--repo <owner/name>` on
-`shipit session create`. Significant trust-model work (the spawned
-child needs the right GitHub auth + credential store), so deferred
-until there's user demand. Not blocking 117 as a whole — the doc is
-marked `done` with Phase 4 explicitly carved out as optional.
-
-- [ ] Account-level toggle (`allow_cross_repo_spawn`) plus an admin UI affordance.
-- [ ] Drop the `--repo` / `--owner` rejection in the shim when the toggle is on (still rejected by default).
-- [ ] Worker → orchestrator route accepts `repoUrl` and validates that the caller's GitHub auth covers the target repo.
-- [ ] Documentation in `shipit-docs/sessions.md` explaining the new flag and its constraints.
+Built for sandbox sessions, behind a grant per session instead of an account setting:
+docs/359-sandbox-child-sessions.
 
 ## Cross-cutting follow-ups
 

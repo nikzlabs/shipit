@@ -556,6 +556,11 @@ export function registerAgentOpsRoutes(
     async (request, reply) => relay("POST", "/spawn", request.body ?? {}, reply),
   );
 
+  app.get(
+    "/agent-ops/session/repos",
+    async (_request, reply) => relay("GET", "/spawn-repos", undefined, reply),
+  );
+
   app.get<{ Querystring: { turn?: string } }>(
     "/agent-ops/session/list",
     async (request, reply) => {

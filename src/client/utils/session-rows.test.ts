@@ -8,7 +8,7 @@ const row = (id: string, over: Partial<SessionListRow> = {}): SessionListRow => 
   createdAt: "2026-01-01T00:00:00.000Z",
   lastUsedAt: "2026-01-01T00:00:00.000Z",
   remoteUrl: "https://github.com/o/r",
-  capabilities: { git: true, docker: false, network: true, dangerousGitHubOps: false },
+  capabilities: { git: true, docker: false, network: true, dangerousGitHubOps: false, sessions: false },
   sshHosts: ["h1"],
   ...over,
 });
@@ -35,7 +35,7 @@ describe("reuseUnchangedRows", () => {
 
   it("sees a change inside a nested value", () => {
     const prev = [row("a")];
-    const next = [row("a", { capabilities: { git: true, docker: true, network: true, dangerousGitHubOps: false } })];
+    const next = [row("a", { capabilities: { git: true, docker: true, network: true, dangerousGitHubOps: false, sessions: false } })];
     expect(reuseUnchangedRows(prev, next)[0]).toBe(next[0]);
   });
 

@@ -246,7 +246,7 @@ describe("adoptedSessionInfo", () => {
   beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "adopted-session-")); });
   afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 
-  const capabilities = { docker: true, git: false, dangerousGitHubOps: false, network: true };
+  const capabilities = { docker: true, git: false, dangerousGitHubOps: false, network: true, sessions: false };
 
   it("keeps the Docker access the user granted a sandbox, with its limits", () => {
     const info = adoptedSessionInfo({ kind: "sandbox", capabilities, workspaceDir: dir });
