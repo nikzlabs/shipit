@@ -42,6 +42,7 @@ export interface FilePreviewModalProps {
   sizeBytes?: number | null;
   fileType: FilePreviewType;
   line?: number | null;
+  fragment?: string | null;
   actions?: FilePreviewAction[];
   fileOnDisk?: boolean;
   siblings?: FilePreviewSibling[];
@@ -59,6 +60,7 @@ export function FilePreviewModal({
   sizeBytes,
   fileType,
   line,
+  fragment,
   actions,
   siblings,
   onSwitchSibling,
@@ -260,6 +262,7 @@ export function FilePreviewModal({
               viewMode={viewMode}
               reviewable={review.reviewable}
               revealLine={line ?? undefined}
+              openAtFragment={fragment ?? undefined}
               markdownComments={review.markdownComments}
               codeComments={review.codeComments}
             />

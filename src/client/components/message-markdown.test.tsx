@@ -91,6 +91,21 @@ describe("MarkdownContent links", () => {
     expect(openPreview).toHaveBeenCalledWith("sess-1", "src/server/foo.ts", { line: 42 });
   });
 
+  it("passes the section of a markdown link on to the preview", async () => {
+    useSessionStore.setState({ sessionId: "sess-1" });
+    const openPreview = vi.fn().mockResolvedValue(undefined);
+    useFileStore.setState({ openPreview });
+
+    render(
+      <MarkdownDocumentPathProvider value="docs/001-foo/plan.md">
+        <MarkdownContent text="[probe](../002-bar/plan.md#probe)" />
+      </MarkdownDocumentPathProvider>,
+    );
+    await userEvent.click(screen.getByText("probe"));
+
+    expect(openPreview).toHaveBeenCalledWith("sess-1", "docs/002-bar/plan.md", { line: undefined, fragment: "probe" });
+  });
+
   it("opens at the top (no line) for a repo path without a line suffix", async () => {
     useSessionStore.setState({ sessionId: "sess-1" });
     const openPreview = vi.fn().mockResolvedValue(undefined);

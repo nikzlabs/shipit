@@ -5,6 +5,9 @@ export interface RepoFileLink {
   path: string;
 
   line?: number;
+
+  /** The `#section` part, still URL-encoded, when it is not a line number. */
+  fragment?: string;
 }
 
 const WORKSPACE_PREFIX = `${CONTAINER_WORKSPACE_DIR}/`;
@@ -67,13 +70,16 @@ export function parseRepoFileLink(href: string | undefined | null): RepoFileLink
 
   let path = href;
   let line: number | undefined;
+  let fragment: string | undefined;
 
   const hashIdx = path.indexOf("#");
   if (hashIdx !== -1) {
     const frag = path.slice(hashIdx + 1);
     const m = HASH_LINE.exec(frag);
-    if (m) line = Number.parseInt(m[1], 10);
     path = path.slice(0, hashIdx);
+    // In markdown `#2026` is a heading; only `#L7` is a line.
+    if (m && !(frag === m[1] && /\.md(?:\?|$)/i.test(path))) line = Number.parseInt(m[1], 10);
+    else if (frag) fragment = frag;
   }
   path = path.split("?")[0];
 
@@ -87,5 +93,9 @@ export function parseRepoFileLink(href: string | undefined | null): RepoFileLink
 
   if (!path) return null;
 
-  return line === undefined ? { path } : { path, line };
+  return {
+    path,
+    ...(line === undefined ? {} : { line }),
+    ...(fragment === undefined ? {} : { fragment }),
+  };
 }

@@ -191,14 +191,13 @@ function ShipitPointer({ link, title, children }: {
   );
 }
 
-function scrollToAnchor(link: Element, fragment: string): void {
-  const root = link.closest("[data-markdown-document]");
+export function scrollToAnchor(root: Element | null, fragment: string, behavior: ScrollBehavior = "smooth"): void {
   const target = root && findAnchorTarget(root, fragment);
   if (!target) {
     useUiStore.getState().setToast({ message: `No section "#${fragment}" in this document.`, variant: "error" });
     return;
   }
-  target.scrollIntoView({ block: "start", behavior: "smooth" });
+  target.scrollIntoView({ block: "start", behavior });
   // Otherwise the next Tab starts from the link and pulls the view back.
   if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
   (target as HTMLElement).focus({ preventScroll: true });
@@ -310,7 +309,7 @@ function MarkdownLink({
     const openPreview = () => {
       const sessionId = useSessionStore.getState().sessionId;
       if (!sessionId) return;
-      void useFileStore.getState().openPreview(sessionId, path, { line: repoLink.line });
+      void useFileStore.getState().openPreview(sessionId, path, { line: repoLink.line, fragment: repoLink.fragment });
     };
     const onKeyDown = (e: React.KeyboardEvent) => {
       if (e.key !== "Enter" && e.key !== " ") return;
@@ -332,18 +331,18 @@ function MarkdownLink({
     );
   }
   if (href?.startsWith("#")) {
-    const fragment = href.slice(1);
+    const jump = (link: Element) => scrollToAnchor(link.closest("[data-markdown-document]"), href.slice(1));
     return (
       <a
         id={id}
         role="link"
         tabIndex={0}
         title={title}
-        onClick={(e) => scrollToAnchor(e.currentTarget, fragment)}
+        onClick={(e) => jump(e.currentTarget)}
         onKeyDown={(e) => {
           if (e.key !== "Enter") return;
           e.preventDefault();
-          scrollToAnchor(e.currentTarget, fragment);
+          jump(e.currentTarget);
         }}
         className="cursor-pointer"
       >

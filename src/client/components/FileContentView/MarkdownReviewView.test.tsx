@@ -24,6 +24,17 @@ describe("MarkdownReviewView", () => {
     expect(scrolled).toEqual([screen.getByRole("heading", { name: "Risks" })]);
   });
 
+  it("opens at the linked section once, not again when the content changes", () => {
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this); };
+    const props = { filePath: "docs/a.md", sessionId: "s1", comments: [], openAtFragment: "risks" };
+    const { rerender } = render(<MarkdownReviewView {...props} content={"Body\n\n## Risks"} />);
+    expect(scrolled).toHaveLength(1);
+    expect(scrolled[0]).toBe(screen.getByRole("heading", { name: "Risks" }));
+    rerender(<MarkdownReviewView {...props} content={"Body changed\n\n## Risks"} />);
+    expect(scrolled).toHaveLength(1);
+  });
+
   it("keeps an edit open with an error when the store reports a failed save", async () => {
     useFileReviewStore.setState({ editComment: vi.fn(() => Promise.resolve(false)) });
     const user = userEvent.setup();

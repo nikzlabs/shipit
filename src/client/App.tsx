@@ -293,6 +293,7 @@ export default function App() {
   const previewActions = useFileStore((s) => s.previewActions);
   const previewOnDisk = useFileStore((s) => s.previewOnDisk);
   const previewLine = useFileStore((s) => s.previewLine);
+  const previewFragment = useFileStore((s) => s.previewFragment);
   const editFile = useFileStore((s) => s.editFile);
   const editContent = useFileStore((s) => s.editContent);
   const editOriginalContent = useFileStore((s) => s.editOriginalContent);
@@ -1857,6 +1858,7 @@ export default function App() {
             sizeBytes={previewSize}
             fileType={previewType}
             line={previewLine}
+            fragment={previewFragment}
             actions={previewActions}
             fileOnDisk={previewOnDisk}
             siblings={previewSiblings}
