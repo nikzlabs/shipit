@@ -215,13 +215,11 @@ check_name() {
 
 print_token_steps() {
   echo ""
-  echo "  This needs a token from deSEC, a free DNS service. If you have none yet, and no"
-  echo "  teammate gave you one for $NAME:"
+  echo "  This needs a token from deSEC, a free DNS service. If you have none yet:"
   echo "    1. Create an account at https://desec.io and log in."
-  echo "    2. Open Token Management (https://desec.io/tokens) and create a token."
+  echo "    2. Open Token Management (https://desec.io/tokens) and click + for a new token."
   echo "    3. Turn on 'Can create domains' and, in the advanced settings, 'Can manage tokens'."
-  echo "    4. Copy the secret and keep it in a password manager. deSEC shows it only once."
-  echo "  This server does not keep such a token, only a limited one that it makes from it."
+  echo "    4. Click Save. Copy the secret and keep it in a password manager. deSEC shows it only once."
   echo ""
 }
 
@@ -629,6 +627,11 @@ setup() {
   NAME="$name" PORT="$port"
   if [ -z "$TOKEN" ] || [ -n "${SHIPIT_DESEC_TOKEN:-}" ] \
     || ! desec GET "/domains/?owns_qname=$NAME"; then
+    if [ -z "${SHIPIT_DESEC_TOKEN:-}" ]; then
+      echo ""
+      echo "  If a teammate gave you a token for $NAME, enter that one. From a token"
+      echo "  of your own, this server makes a limited one for its name, and keeps only that."
+    fi
     ask_token
   fi
 
