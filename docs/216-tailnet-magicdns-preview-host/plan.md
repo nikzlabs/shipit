@@ -195,6 +195,10 @@ unaffected.
   owned-domain HTTPS front): with HTTPS in front you must use the owned-wildcard-domain
   HTTPS preview path (`docs/175`) instead, where app and previews are both HTTPS. The
   `.ts.net` detection guard naturally scopes the override to the HTTP MagicDNS case.
+- **The pane keeps no cookies in this hybrid** (nikzlabs/shipit#3709). `ts.net` and `sslip.io` are
+  different sites, a cross-site frame gets only `SameSite=None; Secure` cookies, and http refuses
+  `Secure`. The preview toolbar says so (`PreviewCookieNotice.tsx`) and links ShipIt at the sslip
+  address, where page and pane share the site `sslip.io` (it is not on the Public Suffix List).
 - **sslip.io stays in the preview resolution path** (DNS-trust caveat from `docs/175`
   still applies) — but now *only* for preview iframes, not the app/auth/WS surface.
 - **Client picks up a changed host on its next bootstrap, not live.** The server

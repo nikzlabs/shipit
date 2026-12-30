@@ -255,7 +255,12 @@ preview's own tab has it.
   `undefined` whatever the user agreed to. Check that before you debug the app.
   On a server the user can get https over Tailscale:
   [wiki/installing-and-updating.md](wiki/installing-and-updating.md).
-- **An embedded service** needs the feature passed on by the page around it:
+- **No cookies in the pane when ShipIt is at a plain http `*.ts.net` address and the
+  service's preview at `<dashed-ip>.sslip.io`,** the usual pair on a server with
+  Tailscale. Those are two sites, so the browser drops every cookie the app sets, and a
+  sign-in fails in the pane only. No cookie attribute in the app fixes it. It works in
+  the preview's own tab, or with ShipIt open at the sslip.io address; a warning sign in
+  the preview toolbar links both.- **An embedded service** needs the feature passed on by the page around it:
   `<iframe src="shipit-preview://call/" allow="camera; microphone">`.
 
 ## Hot Module Replacement (HMR)

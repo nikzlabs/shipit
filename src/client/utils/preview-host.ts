@@ -10,6 +10,18 @@ export function suggestWildcardHost(locationHost: string): string | null {
 }
 
 /**
+ * ShipIt's address on the preview's own site, or `null` when the pane can keep cookies as it is.
+ * On a plain http `*.ts.net` page the sslip preview is a frame of another site, which gets only
+ * `SameSite=None; Secure` cookies, and http refuses those (nikzlabs/shipit#3709).
+ */
+export function cookieSafeShipitUrl(pageHref: string, previewHost: string): string | null {
+  const url = new URL(pageHref);
+  if (url.protocol !== "http:" || !url.hostname.endsWith(".ts.net")) return null;
+  if (!previewHost.split(":")[0].endsWith(".sslip.io")) return null;
+  return `http://${previewHost}${url.pathname}${url.search}${url.hash}`;
+}
+
+/**
  * Host for preview subdomains (docs/216-tailnet-magicdns-preview-host). On a `*.ts.net` page
  * with an advertised sslip host, use that host over `http:`, because it has no wildcard
  * certificate. `VITE_API_HOST` is a dev-only override and must stay unset in production.

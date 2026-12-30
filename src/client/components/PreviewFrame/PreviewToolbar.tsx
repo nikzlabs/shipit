@@ -14,6 +14,7 @@ import { usePreviewStore } from "../../stores/preview-store.js";
 import { usePreviewToolbarCollapse } from "../../hooks/usePreviewToolbarCollapse.js";
 import type { HostedPreview } from "../../../server/shared/shipit-config.js";
 import { PreviewPath } from "./PreviewPath.js";
+import { PreviewCookieNotice } from "./PreviewCookieNotice.js";
 
 export interface PortInfo {
   port: number;
@@ -77,6 +78,9 @@ interface PreviewToolbarProps {
 
   previewFullUrl: string | null;
 
+  /** Set when the pane drops the app's cookies (`cookieSafeShipitUrl`). */
+  cookieSafeUrl: string | null;
+
   maximized: boolean;
 
   onToggleMaximized: () => void;
@@ -113,6 +117,7 @@ export function PreviewToolbar({
   activeSlotUrl,
   previewPath,
   previewFullUrl,
+  cookieSafeUrl,
   maximized,
   onToggleMaximized,
 }: PreviewToolbarProps) {
@@ -131,7 +136,7 @@ export function PreviewToolbar({
   const collapseSignature = [
     isRunning, showSelector, portLabel ?? "", hasErrors, errorPanelOpen, errorCount,
     deviceFrameActive, deviceWidth, deviceHeight, autoFixEnabled, autoFixRetries,
-    previewPath ?? "",
+    previewPath ?? "", !!cookieSafeUrl,
 
     devicePreset?.label ?? "", isLandscape,
     // Include the scale: it changes label width without changing the toolbar width the
@@ -336,6 +341,7 @@ export function PreviewToolbar({
         >
           <ArrowClockwiseIcon size={ICON_SIZE.SM} />
         </Button>
+        {cookieSafeUrl && <PreviewCookieNotice shipitUrl={cookieSafeUrl} previewUrl={openUrl} />}
         {openUrl ? (
 
           <a
@@ -344,7 +350,12 @@ export function PreviewToolbar({
             rel="noopener noreferrer"
             title="Open preview in new tab"
             aria-label="Open preview in new tab"
-            className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "h-7 w-7 p-0")}
+            className={cn(
+              buttonVariants({ variant: "ghost", size: "sm" }),
+              "h-7 w-7 p-0",
+              // The cookie notice links the new tab too, so a narrow bar needs only one of them.
+              cookieSafeUrl && "group-data-[hide-service=true]/ptb:hidden",
+            )}
           >
             <ArrowSquareOutIcon size={ICON_SIZE.SM} />
           </a>

@@ -40,6 +40,7 @@ const baseProps = {
   activeSlotUrl: "http://a--5173.localhost/requirements",
   previewPath: "/requirements?focus=7",
   previewFullUrl: "http://a--5173.localhost/requirements?focus=7",
+  cookieSafeUrl: null,
   maximized: false,
   onToggleMaximized: vi.fn(),
 };
@@ -160,5 +161,29 @@ describe("PreviewToolbar maximize button", () => {
     render(<PreviewToolbar {...baseProps} maximized />);
     expect(screen.getByRole("button", { name: "Restore preview" })).toHaveAttribute("title", "Restore preview (Esc)");
     expect(screen.queryByRole("button", { name: "Maximize preview" })).not.toBeInTheDocument();
+  });
+});
+
+describe("PreviewToolbar cookie notice", () => {
+  it("is absent when the pane keeps cookies", () => {
+    render(<PreviewToolbar {...baseProps} />);
+    expect(screen.queryByRole("button", { name: "Cookies do not work in this pane" })).toBeNull();
+  });
+
+  it("offers the new tab and ShipIt's same-site address", () => {
+    render(<PreviewToolbar {...baseProps} cookieSafeUrl="http://100-64-1-2.sslip.io/session/abc" />);
+    fireEvent.click(screen.getByRole("button", { name: "Cookies do not work in this pane" }));
+    expect(screen.getByRole("link", { name: "open the preview in a new tab" }))
+      .toHaveAttribute("href", baseProps.previewFullUrl);
+    expect(screen.getByRole("link", { name: "open ShipIt at 100-64-1-2.sslip.io" }))
+      .toHaveAttribute("href", "http://100-64-1-2.sslip.io/session/abc");
+  });
+
+  it("takes the new-tab button's place only in a fully collapsed bar", () => {
+    const hidden = "group-data-[hide-service=true]/ptb:hidden";
+    const { rerender } = render(<PreviewToolbar {...baseProps} />);
+    expect(classOf(screen.getByRole("link", { name: "Open preview in new tab" }))).not.toContain(hidden);
+    rerender(<PreviewToolbar {...baseProps} cookieSafeUrl="http://100-64-1-2.sslip.io/" />);
+    expect(classOf(screen.getByRole("link", { name: "Open preview in new tab" }))).toContain(hidden);
   });
 });
