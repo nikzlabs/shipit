@@ -37,6 +37,8 @@ nikzlabs/shipit#3479, and 6 to 14 from the user's answers of 2026-12-23 (see "Re
     confirms that this machine replaces the old one.
 14. A machine that gets no Tailscale access today, because it cannot keep sessions away from itself, gets no
     `https` access either (docs/319-api-reach-through-host req 6).
+15. A server can have the name that is handed to deSEC as its own address, without a part in front, for example
+    `https://ship.example.com`. The rest of the owned domain stays where it is.
 
 ## Open questions
 
@@ -62,3 +64,6 @@ _None._
   deSEC, Tailscale with Cloudflare's DNS (its token covers the whole domain), or Cloudflare Tunnel (a paid
   certificate add-on for several servers under one domain). The user chose Tailscale with deSEC on an owned
   domain. Requirements 2 and 3 were changed.
+- 2026-12-30 — The user wants a part of their domain as the exact address, with nothing in front. Offered: change
+  the script, move the whole domain to deSEC, or Cloudflare Tunnel. The user: "Change the script". Requirement 15
+  was added.

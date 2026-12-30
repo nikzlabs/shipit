@@ -156,6 +156,51 @@ echo '{}' > "$dir/certificates/$name.json"
     expect(desec.records("*.alice.ship.example.com", "A")).toEqual([HERE]);
   });
 
+  it("uses the deSEC domain itself as the name, and hands over nothing above it", async () => {
+    const name = "ship.example.com";
+    const first = await setup(name, FULL_TOKEN);
+    expect(first.code).toBe(0);
+    expect(first.output).toContain(`${name}   NS   ns1.desec.io.`);
+    expect([...desec.zones.keys()]).toEqual(["yourteam.dedyn.io", name]);
+
+    const second = await setup(name, FULL_TOKEN);
+    expect(second.output).toContain(`https://${name}`);
+    expect(second.code).toBe(0);
+    expect(desec.zones.get(name)!.filter((s) => s.type === "A").map((s) => s.subname).sort()).toEqual(["", "*"]);
+    expect(desec.records(name, "A")).toEqual([HERE]);
+    const made = desec.tokens.find((t) => t.token === read("state/token").trim());
+    expect(made?.policies.filter((p) => p.perm_write).map((p) => `${p.type} ${p.subname}`).sort())
+      .toEqual(["A ", "A *", "TXT _acme-challenge"]);
+
+    start(["serve"]);
+    await until(() => read("state/haproxy.cfg").includes(`bind ${HERE}:443`), "first bind");
+    fs.writeFileSync(at("ip"), "100.64.0.2");
+    await until(() => desec.records(`*.${name}`, "A")[0] === "100.64.0.2", "record moved");
+    expect(desec.records(name, "A")).toEqual(["100.64.0.2"]);
+  });
+
+  it("says how to hand over only the name when it hands over the one above it", async () => {
+    const name = "ship.example.co.uk";
+    expect((await setup(name, FULL_TOKEN)).output).toContain(`To hand over only ${name} instead`);
+    expect((await setup("ship.example.com", FULL_TOKEN)).output).not.toContain("To hand over only");
+
+    // Other servers may use the domain by now, so a failed certificate must not suggest to delete it.
+    fs.writeFileSync(at("no-certificate"), "");
+    const failed = await setup(name, FULL_TOKEN);
+    expect(failed.output).toContain("example.co.uk   NS   ns1.desec.io.");
+    expect(failed.output).not.toContain("To hand over only");
+  });
+
+  it("takes a limited token for the deSEC domain itself, and refuses a plain one", async () => {
+    const name = "yourteam.dedyn.io";
+    desec.tokens.push({ id: "plain", name: "plain", token: "plain-token", manage: false, policies: [] });
+    expect((await setup(name, "plain-token")).output).toContain("can change more than");
+    const { output } = await run(["token", name], { SHIPIT_DESEC_TOKEN: FULL_TOKEN });
+    const token = /limited-\d+/.exec(output)?.[0] ?? "";
+    expect((await setup(name, token)).code).toBe(0);
+    expect(desec.records(`*.${name}`, "A")).toEqual([HERE]);
+  });
+
   it("points to an owned domain when deSEC gives out no new free name", async () => {
     desec.zones.clear();
     const { code, output } = await setup(ALICE, FULL_TOKEN);
@@ -328,7 +373,7 @@ echo '{}' > "$dir/certificates/$name.json"
     expect(desec.tokens).toHaveLength(1);
   });
 
-  it.each(["yourteam.dedyn.io", "alice", "https://alice.example.com/x", "alice.your team.io", "$(id).a.b"])(
+  it.each(["example.com", "alice", "https://alice.example.com/x", "alice.your team.io", "$(id).a.b"])(
     "refuses %s as a name",
     async (name) => {
       expect((await setup(name, FULL_TOKEN)).code).toBe(1);

@@ -29,6 +29,16 @@ A free name (`yourteam.dedyn.io`) and an owned one (`ship.example.com`, handed t
 the same thing for the script: a deSEC domain. When the account does not have an owned one yet, the script creates
 it, prints the `NS` and `DS` records to add, and stops.
 
+**The deSEC domain itself can be a server's name** (req 15). Its records are then the domain's own A record, `*`
+and `_acme-challenge`. When the account holds no matching domain, the script creates the one above the name, so
+that servers share it: `ship.example.com` for `alice.ship.example.com`. For a name of three parts, such as
+`ship.example.com`, it creates that name itself, because the one above it is the whole owned domain. It cannot tell
+that for `ship.example.co.uk` (a list of such endings is never complete), so whenever it hands over the name above,
+it also prints how to hand over only the name. A domain that the account already holds always wins.
+
+Other servers can still have names below it. The server at the top can then get a certificate for `*.ship.example.com`,
+which also covers `alice.ship.example.com`, but it cannot change where that name points.
+
 **deSEC gives out no new `dedyn.io` names** since 2026-09-21, "until further notice", after a wave of abusive
 registrations (its website's source, `HomePage.vue`, read on 2026-12-23). Accounts and owned domains are not
 affected. So the free name works only for a team that already has one. The script says so when deSEC refuses.
@@ -136,7 +146,7 @@ stays inside the tailnet.
 | Boundary | What it must stop | What stops it |
 |---|---|---|
 | A session | Reading the DNS token or the certificate's key | Both are root's on the server, and mounted nowhere |
-| Another team server | Changing this server's name | deSEC's rules on its token |
+| Another team server | Changing this server's name | deSEC's rules on its token. A server at the shared name itself can get a certificate that covers the names directly below it |
 | The internet | Opening ShipIt through the public name | HAProxy listens on the tailnet address only. The name and the address are public; the address leads nowhere outside the tailnet |
 | A website in the user's browser | Using the new name to reach ShipIt's API | The same origin checks as for the other addresses |
 

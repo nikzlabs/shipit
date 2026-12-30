@@ -546,9 +546,10 @@ Browsers offer the camera, the microphone, WebXR, WebCodecs, service workers and
 previews. The `http` address stays. It works for servers; a local install is opened on `localhost`, where
 browsers already offer these functions.
 
-You need one shared name for all your servers, and each server gets a part of it. Take a part of a domain you
-own, for example `ship.example.com`; a server is then `alice.ship.example.com`. The rest of the domain stays where
-it is. [deSEC](https://desec.io), a free DNS service, takes over that part, so that each server can change its
+You need one name, a part of a domain you own, for example `ship.example.com`. A single server can use it as its
+address. Several servers share it, and each gets a part of it, for example `alice.ship.example.com`. The rest of
+the domain stays where it is, but `ship.example.com` must not be in use for something else, such as a Cloudflare
+Tunnel. [deSEC](https://desec.io), a free DNS service, takes over that part, so that each server can change its
 own name only. A new deSEC account holds one such name, which is enough for all servers.
 
 deSEC also has free names, such as `yourteam.dedyn.io`. It gives out no new ones since 2026-09-21, until further
@@ -564,7 +565,10 @@ bash /opt/shipit/deployment/vps/tailnet-https.sh
 ```
 
 The very first run, for the first server, only prints the `NS` records that hand `ship.example.com` to deSEC. Add
-them where the domain's DNS is now, then run the script again.
+them where the domain's DNS is now, then run the script again. For `ship.example.com` the script hands over
+that name itself, and for `alice.ship.example.com` the name without its first part. Under an ending such as
+`co.uk`, `ship.example.co.uk` gives all of `example.co.uk`: do not add those records, and follow the printed steps
+to hand over only your name.
 
 It asks for the server's name and for a token, gets a certificate from Let's Encrypt, restarts ShipIt, and
 prints the address. The certificate renews by itself, and ShipIt warns in its top bar if that fails.
