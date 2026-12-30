@@ -219,9 +219,78 @@ describe("overlay-publish: publishDepDirOverlayBases", () => {
     };
     const out = await publish({ createRepoGit: () => other });
     expect(out).toEqual([
-      { depDir: "node_modules", outcome: "skipped-ineligible", depth: undefined, generation: undefined, attempts: 1 },
+      { depDir: "node_modules", outcome: "skipped-ineligible", depth: undefined, generation: undefined },
     ]);
     expect(pointerFor("node_modules")).toBeNull();
+  });
+
+  it("pulls no snapshot when the base already holds this commit or these dependencies", async () => {
+    fs.writeFileSync(path.join(workspaceDir, "package.json"), '{"name":"x"}');
+    let head = HEAD;
+    let pulls = 0;
+    const over: Partial<OverlayPublishDeps> = {
+      createRepoGit: () => ({
+        isAncestor: (a, b) => Promise.resolve(a === HEAD && b !== HEAD),
+        resolveDefaultBranchCommit: () => Promise.resolve(head),
+      }),
+      fetchHeadInfo: () => Promise.resolve({ commit: head, runtimeKey: "img|x64|glibc|node24" }),
+      fetchSnapshot: () => {
+        pulls++;
+        return Promise.resolve(Readable.from([Buffer.from("tree")]));
+      },
+    };
+    const args = { installCommands: ["npm install"] };
+    expect((await publish(over, args))[0].outcome).toBe("created");
+    expect((await publish(over, args))[0].outcome).toBe("skipped-equal");
+    head = "c0de".padEnd(40, "0");
+    expect((await publish(over, args))[0].outcome).toBe("lineage-advanced");
+    expect(pointerFor("node_modules")).toMatchObject({ commit: head, generation: 1 });
+    expect(pulls).toBe(1);
+  });
+
+  it.each([
+    ["an unrelated commit", false],
+    ["an older commit", true],
+  ])("does not undo a force-push to %s that was published during the pull", async (_name, rewind) => {
+    const old = "a".repeat(40);
+    const rewritten = "b".repeat(40);
+    let head = old;
+    const over: Partial<OverlayPublishDeps> = {
+      createRepoGit: () => ({
+        isAncestor: (a, b) => Promise.resolve(rewind && a === rewritten && b === old),
+        resolveDefaultBranchCommit: () => Promise.resolve(head),
+      }),
+    };
+    const headInfo = (commit: string) => () => Promise.resolve({ commit, runtimeKey: null });
+    const late = await publish({
+      ...over,
+      fetchHeadInfo: headInfo(old),
+      fetchSnapshot: async () => {
+        head = rewritten;
+        expect((await publish({ ...over, fetchHeadInfo: headInfo(rewritten) }))[0].outcome).toBe("created");
+        return Readable.from([Buffer.from("old")]);
+      },
+    });
+    expect(late[0].outcome).toBe("skipped-ineligible");
+    expect(pointerFor("node_modules")?.commit).toBe(rewritten);
+  });
+
+  it("rebuilds a swept base when only the source changed", async () => {
+    fs.writeFileSync(path.join(workspaceDir, "package.json"), '{"name":"x"}');
+    let head = HEAD;
+    const over: Partial<OverlayPublishDeps> = {
+      createRepoGit: () => ({
+        isAncestor: (a, b) => Promise.resolve(a === HEAD && b !== HEAD),
+        resolveDefaultBranchCommit: () => Promise.resolve(head),
+      }),
+      fetchHeadInfo: () => Promise.resolve({ commit: head, runtimeKey: "img|x64|glibc|node24" }),
+    };
+    const args = { installCommands: ["npm install"] };
+    await publish(over, args);
+    fs.rmSync(pointerFor("node_modules")!.baseDir, { recursive: true });
+    head = "c0de".padEnd(40, "0");
+    expect((await publish(over, args))[0].outcome).toBe("advanced");
+    expect(baseContentFor("node_modules")).toBe("node_modules");
   });
 
   it("drops a dep dir that is tracked source (not git-ignored), keeping the ignored one", async () => {

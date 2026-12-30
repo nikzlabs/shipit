@@ -18,6 +18,7 @@ import {
 } from "./overlay-session.js";
 import {
   publishBase,
+  publishWithoutSnapshot,
   readBasePointerByHash,
   type OverlayScope,
   type PublishOutcome,
@@ -187,6 +188,30 @@ export async function publishDepDirOverlayBases(
     let tmpDir: string | null = null;
     const pull = { attempts: 0 };
     try {
+      const publish = {
+        stateDir: deps.stateDir,
+        scope: { ...scope, depDir },
+        candidate: {
+          commit,
+          exitCode: 0,
+          preUserInstall: true,
+          sourceIsDefaultBranch,
+          contentKeyDescribesTree,
+          ...(markerStamp ? { markerStamp } : {}),
+        },
+        isAncestor,
+        currentDefaultCommit,
+      };
+      const settled = await publishWithoutSnapshot(publish);
+      if (settled) {
+        outcomes.push({
+          depDir,
+          outcome: settled.outcome,
+          depth: settled.pointer?.depth,
+          generation: settled.pointer?.generation,
+        });
+        continue;
+      }
       tmpDir = fs.mkdtempSync(path.join(tmpRoot, "ovl-pub-"));
       await pullSnapshotWithRetry({
         workerUrl: args.workerUrl,
@@ -202,20 +227,17 @@ export async function publishDepDirOverlayBases(
         outcomes.push({ depDir, outcome: "skipped-empty", attempts: pull.attempts });
         continue;
       }
+      // Read again: this commit must not undo a force-push that happened during the pull.
+      const latestDefault = (await repoGit.resolveDefaultBranchCommit()) ?? undefined;
       const res = await publishBase({
-        stateDir: deps.stateDir,
-        scope: { ...scope, depDir },
+        ...publish,
         candidate: {
-          commit,
-          exitCode: 0,
-          preUserInstall: true,
-          sourceIsDefaultBranch,
+          ...publish.candidate,
           snapshotDir: tmpDir,
-          contentKeyDescribesTree,
-          ...(markerStamp ? { markerStamp } : {}),
+          sourceIsDefaultBranch:
+            latestDefault !== undefined && (latestDefault === commit || (await isAncestor(commit, latestDefault))),
         },
-        isAncestor,
-        currentDefaultCommit,
+        currentDefaultCommit: latestDefault,
       });
       outcomes.push({
         depDir,

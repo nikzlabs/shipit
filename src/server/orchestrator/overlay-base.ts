@@ -167,24 +167,26 @@ async function filesContentEqual(a: string, b: string): Promise<boolean> {
   }
 }
 
-async function materializeWithLinkDedup(
+// Keeps mtimes: Cargo rebuilds a crate whose dependency's output is newer than its own.
+async function materializeTree(
   srcDir: string,
   dstDir: string,
-  linkDir: string,
+  linkDir?: string,
 ): Promise<void> {
   const srcStat = await fs.lstat(srcDir);
-  await fs.mkdir(dstDir, { recursive: true, mode: srcStat.mode & 0o7777 });
+  await fs.mkdir(dstDir, { recursive: true });
   const entries = await fs.readdir(srcDir, { withFileTypes: true });
   for (const entry of entries) {
     const src = path.join(srcDir, entry.name);
     const dst = path.join(dstDir, entry.name);
-    const lnk = path.join(linkDir, entry.name);
+    const lnk = linkDir === undefined ? undefined : path.join(linkDir, entry.name);
     if (entry.isDirectory()) {
-      await materializeWithLinkDedup(src, dst, lnk);
+      // A link here could lead the dedup out of the base.
+      await materializeTree(src, dst, lnk !== undefined && (await isDirectory(lnk)) ? lnk : undefined);
     } else if (entry.isSymbolicLink()) {
       await fs.symlink(await fs.readlink(src), dst);
     } else if (entry.isFile()) {
-      if (await canHardlink(src, lnk)) {
+      if (lnk !== undefined && (await canHardlink(src, lnk))) {
         try {
           await fs.link(lnk, dst);
           continue;
@@ -193,10 +195,15 @@ async function materializeWithLinkDedup(
         }
       }
       await fs.copyFile(src, dst, fsSync.constants.COPYFILE_FICLONE);
+      const { atime, mtime } = await fs.lstat(src);
+      await fs.utimes(dst, atime, mtime);
     } else {
       await fs.cp(src, dst, { recursive: true, verbatimSymlinks: true });
     }
   }
+  // Last: a read-only mode would stop the copy, and adding an entry moves the directory's own mtime.
+  await fs.chmod(dstDir, srcStat.mode & 0o7777);
+  await fs.utimes(dstDir, srcStat.atime, srcStat.mtime);
 }
 
 async function canHardlink(srcFile: string, linkFile: string): Promise<boolean> {
@@ -231,11 +238,8 @@ export async function copySnapshotToBase(
   const rand = crypto.randomBytes(4).toString("hex");
   const tmp = path.join(scopeDir, `.tmp-g${generation}-${rand}`);
   try {
-    if (linkDedupBaseDir && (await isDirectory(linkDedupBaseDir))) {
-      await materializeWithLinkDedup(snapshotDir, tmp, linkDedupBaseDir);
-    } else {
-      await fs.cp(snapshotDir, tmp, { recursive: true, verbatimSymlinks: true });
-    }
+    const dedup = linkDedupBaseDir !== undefined && (await isDirectory(linkDedupBaseDir));
+    await materializeTree(snapshotDir, tmp, dedup ? linkDedupBaseDir : undefined);
   } catch (err) {
     await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
     throw err;
@@ -252,7 +256,7 @@ export async function copySnapshotToBase(
   return genDir;
 }
 
-function isContentEqualPublish(current: BasePointer, candidate: PublishCandidate): boolean {
+function isContentEqualPublish(current: BasePointer, candidate: Omit<PublishCandidate, "snapshotDir">): boolean {
   if (!candidate.contentKeyDescribesTree) return false;
   const have = current.marker;
   const want = candidate.markerStamp;
@@ -266,7 +270,11 @@ function isContentEqualPublish(current: BasePointer, candidate: PublishCandidate
 }
 
 // Advance ordering even when content is unchanged, so a late older candidate cannot publish.
-function advanceLineageOnly(stateDir: string, current: BasePointer, candidate: PublishCandidate): PublishResult {
+function advanceLineageOnly(
+  stateDir: string,
+  current: BasePointer,
+  candidate: Omit<PublishCandidate, "snapshotDir">,
+): PublishResult {
   const pointer: BasePointer = {
     ...current,
     commit: candidate.commit,
@@ -289,9 +297,81 @@ export interface PublishBaseArgs {
   chownBaseDir?: (dir: string) => void;
 }
 
+type PublishPlan =
+  | { settled: PublishResult }
+  | { next: { outcome: PublishOutcome; depth: number; generation: number }; linkDedupBaseDir?: string };
+
+/** Call with the scope lock held. Reads no snapshot, so it can run before one is pulled. */
+async function planPublish(
+  args: Omit<PublishBaseArgs, "candidate"> & { candidate: Omit<PublishCandidate, "snapshotDir"> },
+  scopeHash: string,
+): Promise<PublishPlan> {
+  const { stateDir, candidate, isAncestor } = args;
+  const current = readBasePointerByHash(stateDir, scopeHash);
+
+  if (!current) return { next: { outcome: "created", depth: 1, generation: 1 } };
+  const generation = current.generation + 1;
+
+  if (current.commit === candidate.commit) {
+    // The whole-scope sweep removes the base directory but leaves this pointer
+    // (`steady-state-reclaim.ts`, `wholeScopeCandidate`). Rebuild the directory, or the scope has no base
+    // until the default branch moves.
+    if (fsSync.existsSync(current.baseDir)) {
+      return { settled: { outcome: "skipped-equal", pointer: current } };
+    }
+    // Depth 1, as for every other whole-tree materialization: nothing was layered on.
+    return { next: { outcome: "repaired", depth: 1, generation } };
+  }
+
+  if (await isAncestor(current.commit, candidate.commit)) {
+    // Keeping the generation also avoids recreating Compose containers that hold its volumes.
+    // A swept generation needs a rebuild, or no session has a base until a dependency changes.
+    if (isContentEqualPublish(current, candidate) && fsSync.existsSync(current.baseDir)) {
+      return { settled: advanceLineageOnly(stateDir, current, candidate) };
+    }
+    const wouldBeDepth = current.depth + 1;
+    const flatten = wouldBeDepth >= (args.depthCap ?? DEFAULT_DEPTH_CAP);
+    return {
+      next: flatten
+        ? { outcome: "flattened", depth: 1, generation }
+        : { outcome: "advanced", depth: wouldBeDepth, generation },
+      linkDedupBaseDir: current.baseDir,
+    };
+  }
+
+  if (await isAncestor(candidate.commit, current.commit)) {
+    return { settled: { outcome: "skipped-not-forward", pointer: current } };
+  }
+
+  if (args.currentDefaultCommit && candidate.commit === args.currentDefaultCommit) {
+    return { next: { outcome: "reset", depth: 1, generation }, linkDedupBaseDir: current.baseDir };
+  }
+  return { settled: { outcome: "skipped-not-forward", pointer: current } };
+}
+
+function isEligible(candidate: Omit<PublishCandidate, "snapshotDir">): boolean {
+  return candidate.exitCode === 0 && candidate.preUserInstall && candidate.sourceIsDefaultBranch;
+}
+
+/**
+ * Settles a publish that needs no snapshot, or returns null. Most sessions end here, and a snapshot
+ * can be several gigabytes. `publishBase` decides again, because the pointer can move during the pull.
+ */
+export async function publishWithoutSnapshot(
+  args: Omit<PublishBaseArgs, "candidate"> & { candidate: Omit<PublishCandidate, "snapshotDir"> },
+): Promise<PublishResult | null> {
+  const scopeHash = scopeHashOf(args.scope);
+  if (!isEligible(args.candidate)) {
+    return { outcome: "skipped-ineligible", pointer: readBasePointerByHash(args.stateDir, scopeHash) };
+  }
+  return withScopeLock(scopeHash, async () => {
+    const plan = await planPublish(args, scopeHash);
+    return "settled" in plan ? plan.settled : null;
+  });
+}
+
 export async function publishBase(args: PublishBaseArgs): Promise<PublishResult> {
-  const { stateDir, scope, candidate, isAncestor } = args;
-  const depthCap = args.depthCap ?? DEFAULT_DEPTH_CAP;
+  const { stateDir, scope, candidate } = args;
   const scopeHash = scopeHashOf(scope);
   const materialize: MaterializeFn =
     args.materialize ??
@@ -299,75 +379,14 @@ export async function publishBase(args: PublishBaseArgs): Promise<PublishResult>
       copySnapshotToBase(stateDir, snapshotDir, hash, generation, linkDedupBaseDir));
   const chownBaseDir = args.chownBaseDir ?? shareTreeWithAllSessions;
 
-  if (
-    candidate.exitCode !== 0 ||
-    !candidate.preUserInstall ||
-    !candidate.sourceIsDefaultBranch
-  ) {
-    return {
-      outcome: "skipped-ineligible",
-      pointer: readBasePointerByHash(stateDir, scopeHash),
-    };
+  if (!isEligible(candidate)) {
+    return { outcome: "skipped-ineligible", pointer: readBasePointerByHash(stateDir, scopeHash) };
   }
 
   return withScopeLock(scopeHash, async () => {
-    const current = readBasePointerByHash(stateDir, scopeHash);
-
-    if (!current) {
-      return finalize(stateDir, materialize, chownBaseDir, candidate, scopeHash, {
-        outcome: "created",
-        depth: 1,
-        generation: 1,
-      });
-    }
-
-    if (current.commit === candidate.commit) {
-      // The whole-scope sweep removes the base directory but leaves this pointer
-      // (`steady-state-reclaim.ts`, `wholeScopeCandidate`). Rebuild the directory, or the scope has no base
-      // until the default branch moves.
-      if (fsSync.existsSync(current.baseDir)) {
-        return { outcome: "skipped-equal", pointer: current };
-      }
-      // Depth 1, as for every other whole-tree materialization: nothing was layered on.
-      return finalize(stateDir, materialize, chownBaseDir, candidate, scopeHash, {
-        outcome: "repaired",
-        depth: 1,
-        generation: current.generation + 1,
-      });
-    }
-
-    if (await isAncestor(current.commit, candidate.commit)) {
-      // Keeping the generation also avoids recreating Compose containers that hold its volumes.
-      if (isContentEqualPublish(current, candidate)) {
-        return advanceLineageOnly(stateDir, current, candidate);
-      }
-      const wouldBeDepth = current.depth + 1;
-      if (wouldBeDepth >= depthCap) {
-        return finalize(stateDir, materialize, chownBaseDir, candidate, scopeHash, {
-          outcome: "flattened",
-          depth: 1,
-          generation: current.generation + 1,
-        }, current.baseDir);
-      }
-      return finalize(stateDir, materialize, chownBaseDir, candidate, scopeHash, {
-        outcome: "advanced",
-        depth: wouldBeDepth,
-        generation: current.generation + 1,
-      }, current.baseDir);
-    }
-
-    if (await isAncestor(candidate.commit, current.commit)) {
-      return { outcome: "skipped-not-forward", pointer: current };
-    }
-
-    if (args.currentDefaultCommit && candidate.commit === args.currentDefaultCommit) {
-      return finalize(stateDir, materialize, chownBaseDir, candidate, scopeHash, {
-        outcome: "reset",
-        depth: 1,
-        generation: current.generation + 1,
-      }, current.baseDir);
-    }
-    return { outcome: "skipped-not-forward", pointer: current };
+    const plan = await planPublish(args, scopeHash);
+    if ("settled" in plan) return plan.settled;
+    return finalize(stateDir, materialize, chownBaseDir, candidate, scopeHash, plan.next, plan.linkDedupBaseDir);
   });
 }
 
