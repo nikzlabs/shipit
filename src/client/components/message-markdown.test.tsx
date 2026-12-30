@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, vi } from "vitest";
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { act, render, screen, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MarkdownContent, MarkdownDocumentPathProvider } from "./message-markdown.js";
@@ -34,6 +34,51 @@ const GITHUB_PLANNING: TrackerInfo = {
   binding: { key: "acme/planning", name: "acme/planning" },
 };
 
+describe("in-page anchors", () => {
+  const scrolled: Element[] = [];
+  beforeEach(() => {
+    scrolled.length = 0;
+    Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this); };
+    useUiStore.setState({ toast: null });
+  });
+
+  it("scrolls to the heading of its own document and has no navigable href", async () => {
+    render(<>
+      <MarkdownContent text={"## Risks\n\nother document"} />
+      <MarkdownContent text={"[jump](#risks)\n\n## Risks"} />
+    </>);
+    const link = screen.getByText("jump");
+    expect(link).not.toHaveAttribute("href");
+    expect(link).not.toHaveAttribute("target");
+    await userEvent.click(link);
+    const own = screen.getAllByRole("heading", { name: "Risks" })[1];
+    expect(scrolled).toHaveLength(1);
+    expect(scrolled[0]).toBe(own);
+    expect(own).toHaveFocus();
+  });
+
+  it("works from the keyboard", async () => {
+    render(<MarkdownContent text={"[jump](#risks)\n\n## Risks"} />);
+    screen.getByText("jump").focus();
+    await userEvent.keyboard("{Enter}");
+    expect(scrolled).toEqual([screen.getByRole("heading", { name: "Risks" })]);
+  });
+
+  it("goes to a footnote and back", async () => {
+    render(<MarkdownContent text={"Claim[^é]\n\n[^é]: The proof"} />);
+    await userEvent.click(screen.getByText("1"));
+    await userEvent.click(screen.getByText("↩"));
+    expect(scrolled).toEqual([screen.getByText(/The proof/).closest("li"), screen.getByText("1")]);
+  });
+
+  it("says so when no section matches", async () => {
+    render(<MarkdownContent text="[jump](#nope)" />);
+    await userEvent.click(screen.getByText("jump"));
+    expect(scrolled).toEqual([]);
+    expect(useUiStore.getState().toast?.message).toContain("#nope");
+  });
+});
+
 describe("MarkdownContent links", () => {
   it("opens the file preview when a repo-path link is clicked", async () => {
     useSessionStore.setState({ sessionId: "sess-1" });
@@ -44,6 +89,21 @@ describe("MarkdownContent links", () => {
     await userEvent.click(screen.getByText("the file"));
 
     expect(openPreview).toHaveBeenCalledWith("sess-1", "src/server/foo.ts", { line: 42 });
+  });
+
+  it("passes the section of a markdown link on to the preview", async () => {
+    useSessionStore.setState({ sessionId: "sess-1" });
+    const openPreview = vi.fn().mockResolvedValue(undefined);
+    useFileStore.setState({ openPreview });
+
+    render(
+      <MarkdownDocumentPathProvider value="docs/001-foo/plan.md">
+        <MarkdownContent text="[probe](../002-bar/plan.md#probe)" />
+      </MarkdownDocumentPathProvider>,
+    );
+    await userEvent.click(screen.getByText("probe"));
+
+    expect(openPreview).toHaveBeenCalledWith("sess-1", "docs/002-bar/plan.md", { line: undefined, fragment: "probe" });
   });
 
   it("opens at the top (no line) for a repo path without a line suffix", async () => {

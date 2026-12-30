@@ -426,6 +426,22 @@ describe("file-store answers that arrive late", () => {
     expect(useFileStore.getState().previewContent).toBe("second");
   });
 
+  it("keep the linked section, and drop it when the document cannot be read or another opens", async () => {
+    const opened = useFileStore.getState().openPreview(SESSION_ID, "a.md", { fragment: "risks" });
+    answers.get(`/api/sessions/${SESSION_ID}/docs/a.md`)!({ content: "## Risks" });
+    await opened;
+    expect(useFileStore.getState().previewFragment).toBe("risks");
+
+    const next = useFileStore.getState().openPreview(SESSION_ID, "b.md");
+    expect(useFileStore.getState().previewFragment).toBeNull();
+    answers.get(`/api/sessions/${SESSION_ID}/docs/b.md`)!({ content: "b" });
+    await next;
+
+    globalThis.fetch = vi.fn(() => Promise.resolve(new Response("", { status: 404 }))) as unknown as typeof fetch;
+    await useFileStore.getState().openPreview(SESSION_ID, "missing.md", { fragment: "risks" });
+    expect(useFileStore.getState().previewFragment).toBeNull();
+  });
+
   it("do not fill a preview that was closed, or one shown with its own content", async () => {
     const closed = useFileStore.getState().openPreview(SESSION_ID, "a.ts");
     useFileStore.getState().closePreview();

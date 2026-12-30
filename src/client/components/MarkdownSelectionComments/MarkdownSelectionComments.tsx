@@ -160,7 +160,7 @@ export function MarkdownSelectionComments({
   ) : null;
 
   return (
-    <div className="relative" ref={containerRef}>
+    <div className="relative" ref={containerRef} data-markdown-document>
       {fm.hasFrontmatter && <FrontmatterHeader fm={fm} />}
 
       {blocks.map((block, idx) => {

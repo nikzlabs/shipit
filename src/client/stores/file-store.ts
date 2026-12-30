@@ -45,6 +45,8 @@ interface FileState {
   previewActions: FilePreviewAction[];
 
   previewLine: number | null;
+  /** The section of a markdown file to open at. */
+  previewFragment: string | null;
 
   previewOnDisk: boolean;
 
@@ -68,7 +70,7 @@ interface FileState {
   /** Shows a session's unsent attachments at once, before any request (docs/294-upload-hydration-races req 8). */
   restoreUploads: (sessionId: string) => void;
 
-  openPreview: (sessionId: string, filePath: string, opts?: { actions?: FilePreviewAction[]; line?: number }) => Promise<void>;
+  openPreview: (sessionId: string, filePath: string, opts?: { actions?: FilePreviewAction[]; line?: number; fragment?: string }) => Promise<void>;
   openPreviewWithContent: (filePath: string, content: string, type: FilePreviewType, actions?: FilePreviewAction[]) => void;
   closePreview: () => void;
 
@@ -99,6 +101,7 @@ const closedPreview = {
   previewLoading: false,
   previewActions: [] as FilePreviewAction[],
   previewLine: null as number | null,
+  previewFragment: null as string | null,
   previewOnDisk: false,
 };
 
@@ -409,6 +412,7 @@ export const useFileStore = create<FileState>((set, get) => ({
       previewLoading: true,
       previewActions: opts?.actions ?? [],
       previewLine: opts?.line ?? null,
+      previewFragment: opts?.fragment ?? null,
       previewOnDisk: true,
     });
 
@@ -428,7 +432,7 @@ export const useFileStore = create<FileState>((set, get) => ({
         });
       } catch {
         if (isStale()) return;
-        set({ previewContent: "_Failed to load document._", previewLoading: false });
+        set({ previewContent: "_Failed to load document._", previewFragment: null, previewLoading: false });
       }
     } else {
 
@@ -462,6 +466,7 @@ export const useFileStore = create<FileState>((set, get) => ({
       previewLoading: false,
       previewActions: actions ?? [],
       previewLine: null,
+      previewFragment: null,
       previewOnDisk: false,
     });
   },

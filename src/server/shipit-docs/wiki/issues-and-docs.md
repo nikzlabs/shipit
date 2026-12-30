@@ -387,8 +387,9 @@ and a single **Refresh** button.
 
 A document opens in a viewer dialog over the app, rendered rather than raw. At
 the top, a header built from its frontmatter — the issue chips, the one-line
-description, and any other frontmatter keys. When its folder holds two or more
-markdown files, tabs across the top switch between them, `Plan` first and
+description, and any other frontmatter keys. A `#section` link in the text
+scrolls to that heading, and an `other.md#section` link opens that file at it.
+When its folder holds two or more markdown files, tabs across the top switch between them, `Plan` first and
 `Checklist` second.
 
 A **Start Session** button appears on that viewer for a `plan.md`, or for any

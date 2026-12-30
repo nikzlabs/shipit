@@ -21,6 +21,14 @@ describe("parseRepoFileLink", () => {
     expect(parseRepoFileLink("src/foo.ts#L42")).toEqual({ path: "src/foo.ts", line: 42 });
   });
 
+  it("keeps a section fragment, apart from a line number", () => {
+    expect(parseRepoFileLink("../b.md#open-questions")).toEqual({ path: "../b.md", fragment: "open-questions" });
+    expect(parseRepoFileLink("b.md?plain=1#1-setup")).toEqual({ path: "b.md", fragment: "1-setup" });
+    expect(parseRepoFileLink("b.md#")).toEqual({ path: "b.md" });
+    expect(parseRepoFileLink("changelog.md#2026")).toEqual({ path: "changelog.md", fragment: "2026" });
+    expect(parseRepoFileLink("src/foo.ts#12")).toEqual({ path: "src/foo.ts", line: 12 });
+  });
+
   it("treats a top-level filename with a line suffix as a file, not a URL scheme", () => {
     expect(parseRepoFileLink("README.md:10")).toEqual({ path: "README.md", line: 10 });
   });

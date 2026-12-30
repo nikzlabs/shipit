@@ -1,9 +1,10 @@
-import { useCallback, useId } from "react";
+// eslint-disable-next-line no-restricted-imports -- useEffect: scroll to the linked section once the document is drawn
+import { useCallback, useEffect, useId, useRef } from "react";
 import { MarkdownSelectionComments } from "../MarkdownSelectionComments.js";
 import type { SelectionCommentData } from "../MarkdownSelectionComments.js";
 import { useFileReviewStore } from "../../stores/file-review-store.js";
 import { showUnsavedCommentToast } from "../../utils/unsaved-comment-toast.js";
-import { MarkdownDocumentPathProvider } from "../message-markdown.js";
+import { MarkdownDocumentPathProvider, scrollToAnchor } from "../message-markdown.js";
 
 export function MarkdownReviewView({
   filePath,
@@ -13,6 +14,7 @@ export function MarkdownReviewView({
   lineComments = [],
   readOnly = false,
   shipitLinks = false,
+  openAtFragment,
 }: {
   filePath: string;
   content: string;
@@ -21,7 +23,17 @@ export function MarkdownReviewView({
   lineComments?: { id: string; line: number; text: string }[];
   readOnly?: boolean;
   shipitLinks?: boolean;
+  /** Read on mount only, so a later content or comment update does not move the reader. */
+  openAtFragment?: string;
 }) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  // eslint-disable-next-line no-restricted-syntax -- browser API sync: scroll the drawn document
+  useEffect(() => {
+    if (openAtFragment === undefined) return;
+    scrollToAnchor(rootRef.current?.querySelector("[data-markdown-document]") ?? null, openAtFragment, "instant");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount only, see the prop
+  }, []);
+
   const addSelectionComment = useFileReviewStore((s) => s.addSelectionComment);
   const editComment = useFileReviewStore((s) => s.editComment);
   const deleteComment = useFileReviewStore((s) => s.deleteComment);
@@ -63,7 +75,7 @@ export function MarkdownReviewView({
   );
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" ref={rootRef}>
       {lineComments.length > 0 && (
         <div
           className="rounded-md border border-(--color-border-secondary) bg-(--color-bg-secondary)"

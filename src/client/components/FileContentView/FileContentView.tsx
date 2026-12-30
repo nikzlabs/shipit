@@ -18,6 +18,8 @@ export interface FileContentViewProps {
   codeComments: { id: string; kind: "line"; line: number; text: string }[];
   agentInterfaceFrameRef?: Ref<HTMLIFrameElement>;
   scrollTo?: string;
+  /** Section of a markdown file to open at. */
+  openAtFragment?: string;
   /**
    * Make agent-authored ShipIt pointers inside the content live (docs/258
    * req 14). Only a **presented** artifact sets it: the file-preview dialog
@@ -38,6 +40,7 @@ export function FileContentView({
   codeComments,
   agentInterfaceFrameRef,
   scrollTo,
+  openAtFragment,
   shipitLinks = false,
 }: FileContentViewProps) {
   const readOnly = !reviewable;
@@ -53,6 +56,7 @@ export function FileContentView({
           lineComments={codeComments}
           readOnly={readOnly}
           shipitLinks={shipitLinks}
+          openAtFragment={openAtFragment}
         />
       </div>
     );
