@@ -12,7 +12,7 @@ export function isBuildOutputMarker(filePath: string): boolean {
   const name = path.basename(filePath);
   if (!MARKER_FILES.includes(name)) return false;
   try {
-    if (!fs.lstatSync(filePath).isFile()) return false;
+    if (!fs.lstatSync(filePath, { throwIfNoEntry: false })?.isFile()) return false;
     if (name !== CACHE_TAG) return true;
     const fd = fs.openSync(filePath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
     try {

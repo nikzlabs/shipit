@@ -151,7 +151,7 @@ of the default branch: only that install is shared. ShipIt makes a new shared co
   session could then run code in another.
 - **Do not copy or unpack a large build folder into the workspace or `/persist`.** ShipIt watches those
   files for the Files tab, and tens of thousands of them can stall the session. It does not watch
-  `.cache`, or a folder that holds `CACHEDIR.TAG` or `.rustc_info.json`, as Cargo's own `target` does.
+  `.cache`, or a folder that holds a valid `CACHEDIR.TAG` or a `.rustc_info.json`, as Cargo's own `target` does.
 
 ## What it saves
 

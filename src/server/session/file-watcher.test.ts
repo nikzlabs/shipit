@@ -231,22 +231,54 @@ describe.skipIf(isShipItSandbox)("FileWatcher", () => {
     watcher.stop();
   });
 
-  it("watches a deleted build folder again when it comes back as a source folder", async () => {
+  it("reports nothing when a clean removes the marker before the files", async () => {
     const target = path.join(tmpDir, "target");
-    fs.mkdirSync(target);
-    fs.writeFileSync(path.join(target, ".rustc_info.json"), "{}");
+    fs.mkdirSync(path.join(target, "debug"), { recursive: true });
+    fs.writeFileSync(path.join(target, "debug", "app.d"), "");
     const watcher = new FileWatcher(50);
     const emitSpy = vi.fn();
     watcher.on("changes", emitSpy);
     watcher.start(tmpDir);
     await settle();
+    fs.writeFileSync(path.join(target, ".rustc_info.json"), "{}");
+    await absenceWindow();
 
+    fs.rmSync(path.join(target, ".rustc_info.json"));
+    await absenceWindow();
     fs.rmSync(target, { recursive: true });
     await absenceWindow();
+    expect(seenPaths(emitSpy)).toEqual([]);
+    watcher.stop();
+  });
+
+  it.each([
+    { markedLate: false, atOnce: false },
+    { markedLate: false, atOnce: true },
+    { markedLate: true, atOnce: false },
+    { markedLate: true, atOnce: true },
+  ])("watches a build folder that comes back as a source folder (%o)", async ({ markedLate, atOnce }) => {
+    const target = path.join(tmpDir, "target");
+    const mark = () => fs.writeFileSync(path.join(target, ".rustc_info.json"), "{}");
+    fs.mkdirSync(target);
+    if (!markedLate) mark();
+    const watcher = new FileWatcher(50);
+    const emitSpy = vi.fn();
+    watcher.on("changes", emitSpy);
+    watcher.start(tmpDir);
+    await settle();
+    if (markedLate) {
+      mark();
+      await absenceWindow();
+    }
+
+    fs.rmSync(target, { recursive: true });
+    if (!atOnce) await absenceWindow();
     fs.mkdirSync(target);
     fs.writeFileSync(path.join(target, "x86.rs"), "");
     await waitUntil(() => seenPaths(emitSpy).includes(path.join("target", "x86.rs")));
-    expect(seenPaths(emitSpy)).toContain(path.join("target", "x86.rs"));
+    fs.writeFileSync(path.join(target, "arm.rs"), "");
+    await waitUntil(() => seenPaths(emitSpy).includes(path.join("target", "arm.rs")));
+    expect(seenPaths(emitSpy)).toEqual(expect.arrayContaining([path.join("target", "x86.rs"), path.join("target", "arm.rs")]));
     watcher.stop();
   });
 

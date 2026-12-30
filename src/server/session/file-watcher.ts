@@ -12,6 +12,16 @@ const MAX_WAIT_MS = 3_000;
 
 const IGNORE_FILES = new Set([".shipit-usage.json", ".vibe-sessions.json"]);
 
+/** An inode number alone can be used again. */
+function directoryId(dir: string): string | null {
+  try {
+    const stats = fs.lstatSync(dir);
+    return `${stats.ino}:${stats.birthtimeMs}`;
+  } catch {
+    return null;
+  }
+}
+
 // Chokidar skips ignored subtrees before allocating watches against the host UID's limit.
 export class FileWatcher extends EventEmitter {
   private watcher: FSWatcher | null = null;
@@ -20,8 +30,8 @@ export class FileWatcher extends EventEmitter {
   private debounceMs: number;
   private deadlineTimer: ReturnType<typeof setTimeout> | null = null;
   private watchedDir: string | null = null;
-  // Kept after the folder is deleted, so that a `cargo clean` is not reported file by file.
-  private buildOutputDirs = new Set<string>();
+  /** Path to `directoryId`. */
+  private buildOutputDirs = new Map<string, string | null>();
 
   constructor(debounceMs = 300) {
     super();
@@ -42,7 +52,7 @@ export class FileWatcher extends EventEmitter {
 
       const handle = (filePath: string): void => {
         const rel = this.toRelative(filePath);
-        if (!rel) return;
+        if (!rel || this.buildOutputDirs.has(filePath) || this.isInBuildOutput(filePath)) return;
         this.pendingChanges.add(rel);
         this.scheduleBroadcast();
       };
@@ -51,7 +61,10 @@ export class FileWatcher extends EventEmitter {
       this.watcher.on("change", handle);
       this.watcher.on("unlink", handle);
       this.watcher.on("addDir", handle);
-      this.watcher.on("unlinkDir", handle);
+      this.watcher.on("unlinkDir", (dirPath) => {
+        handle(dirPath);
+        this.buildOutputDirs.delete(dirPath);
+      });
 
       this.watcher.on("error", (err) => {
         console.error("[file-watcher] watch error:", (err as Error).message);
@@ -79,21 +92,30 @@ export class FileWatcher extends EventEmitter {
     const parts = rel.split(path.sep);
     if (parts.some((part) => isWorkspaceSkipDir(part) || IGNORE_FILES.has(part))) return true;
 
-    for (const dir of this.buildOutputDirs) {
-      if (filePath === dir && fs.existsSync(dir) && !isBuildOutputDir(dir)) {
-        // Deleted, and made again as an ordinary folder.
-        this.buildOutputDirs.delete(dir);
-        return false;
-      }
-      if (filePath === dir || filePath.startsWith(dir + path.sep)) return true;
+    for (const dir of [filePath, path.dirname(filePath)]) this.forgetIfReplaced(dir);
+    if (this.isInBuildOutput(filePath)) return true;
+    if (stats?.isDirectory() && isBuildOutputDir(filePath)) {
+      // Not ignored itself: chokidar must see its deletion, or it misses a new folder of the same name.
+      this.buildOutputDirs.set(filePath, directoryId(filePath));
+    } else if (parts.length > 1 && isBuildOutputMarker(filePath)) {
+      const dir = path.dirname(filePath);
+      this.buildOutputDirs.set(dir, directoryId(dir));
+      return true;
     }
-    // A folder is normally marked before its watch begins. The marker's own event covers the other case.
-    const marked = stats?.isDirectory() && isBuildOutputDir(filePath) ? filePath
-      : parts.length > 1 && isBuildOutputMarker(filePath) ? path.dirname(filePath)
-        : null;
-    if (marked === null) return false;
-    this.buildOutputDirs.add(marked);
-    return true;
+    return false;
+  }
+
+  /** Deleted and made again at once: chokidar reports no deletion. A lost marker alone can be a `cargo clean` in progress. */
+  private forgetIfReplaced(dir: string): void {
+    const known = this.buildOutputDirs.get(dir);
+    if (known === undefined) return;
+    const now = directoryId(dir);
+    if (now !== null && now !== known && !isBuildOutputDir(dir)) this.buildOutputDirs.delete(dir);
+  }
+
+  private isInBuildOutput(filePath: string): boolean {
+    for (const dir of this.buildOutputDirs.keys()) if (filePath.startsWith(dir + path.sep)) return true;
+    return false;
   }
 
   private toRelative(filePath: string): string | null {
