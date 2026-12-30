@@ -582,6 +582,27 @@ describe("overlay-base: hardlink-dedup materialize (docs/183 generation dedup)",
     expect(ino(path.join(g2, "node_modules/x.js"))).not.toBe(ino(path.join(g1, "node_modules/x.js")));
   });
 
+  it("does not follow a link in the previous generation out of the base", async () => {
+    const outside = snap("outside", { "index.js": "same" });
+    const s1 = path.join(tmpDir, "s1");
+    fs.mkdirSync(s1);
+    fs.symlinkSync(outside, path.join(s1, "lib"));
+    const g1 = await copySnapshotToBase(stateDir, s1, scopeHash, 1);
+    const g2 = await copySnapshotToBase(stateDir, snap("s2", { "lib/index.js": "same" }), scopeHash, 2, g1);
+    expect(ino(path.join(g2, "lib/index.js"))).not.toBe(ino(path.join(outside, "index.js")));
+  });
+
+  it("does not change the previous generation's mtime through a deduplicated file", async () => {
+    const s1 = snap("s1", { "lib.rlib": "same" });
+    const s2 = snap("s2", { "lib.rlib": "same" });
+    fs.utimesSync(path.join(s1, "lib.rlib"), 1000, 1000);
+    fs.utimesSync(path.join(s2, "lib.rlib"), 2000, 2000);
+    const g1 = await copySnapshotToBase(stateDir, s1, scopeHash, 1);
+    const g2 = await copySnapshotToBase(stateDir, s2, scopeHash, 2, g1);
+    expect(ino(path.join(g2, "lib.rlib"))).toBe(ino(path.join(g1, "lib.rlib")));
+    expect(fs.statSync(path.join(g1, "lib.rlib")).mtimeMs).toBe(1000_000);
+  });
+
   it("handles added and removed paths (no stale carry-over from the link base)", async () => {
     const g1 = await copySnapshotToBase(
       stateDir,

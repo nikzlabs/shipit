@@ -361,7 +361,7 @@ pin the two exclusions.
 
 ### A base keeps its files' mtimes (Rust, 2026-12-30)
 
-`materializeTree` (`overlay-base.ts`) copies the mtime of each file and directory. Before, a base got
+`materializeTree` (`overlay-base.ts`) copies the mtime of each file and directory, in the whole seconds that the snapshot's tar holds. Before, a base got
 the time and order of the copy. Cargo rebuilds a crate when the output of a dependency is newer than its
 own, so a shared `target` was mostly discarded: a new session of nushell compiled 402 of 611 crates
 (77 s) and now compiles its own 41 (14 s).
@@ -370,13 +370,19 @@ own, so a shared `target` was mostly discarded: a new session of nushell compile
   would change a published base. An older time can only make Cargo rebuild more, never less.
 - **A base published before this change keeps its wrong times** until the next publish that makes a new
   generation. A content-equal publish does not.
-- **A base must not hold a project's own Cargo fingerprints.** A base file belongs to the UID that
-  published it, also after copy-up, so `utimensat` with an explicit time gets EPERM. Cargo ignores that
+- **A session must not use a project's own Cargo fingerprints from a base.** A base file does not belong to the
+  session that uses it, also after copy-up, so `utimensat` with an explicit time gets EPERM. Cargo ignores that
   error, and then misses an edit made while a build runs (reproduced with a shim that refuses the call).
-  The recipe in `src/server/shipit-docs/rust.md` removes them with `cargo clean --workspace`.
+  The recipe in `src/server/shipit-docs/rust.md` removes them once in each session. To remove them at
+  install is not sufficient: the agent can build again before the snapshot is taken.
 - **A cache that sessions write directly was rejected**: a changed `.crate` in a shared `CARGO_HOME` and
   a changed `sccache` entry both ran in another build, which
   `docs/276-shared-package-cache-integrity req 1` forbids.
+
+**A publish that needs no tree pulls none** (`publishWithoutSnapshot`). Before, each session copied its whole
+dep dir to the orchestrator, also on a feature branch or when the base already had the commit. The decision
+runs once before the pull and again in `publishBase`, because the pointer and the default branch can move in
+between.
 
 ### Reused vs dropped vs changed (relative to the whole-workspace implementation already on the branch)
 
