@@ -14,6 +14,7 @@ import { remarkLinkifyPaths } from "../utils/linkify-paths.js";
 import { remarkLinkifyIssues, ISSUE_LINK_SCHEME } from "../utils/linkify-issues.js";
 import { parseShipitLink, isShipitLinkHref, type ShipitLink } from "../utils/shipit-link.js";
 import { openShipitLink } from "../utils/open-shipit-link.js";
+import { findAnchorTarget } from "../utils/heading-anchor.js";
 import { useFileStore } from "../stores/file-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { toTrackerDestinations, useIssuesStore } from "../stores/issues-store.js";
@@ -190,6 +191,19 @@ function ShipitPointer({ link, title, children }: {
   );
 }
 
+function scrollToAnchor(link: Element, fragment: string): void {
+  const root = link.closest("[data-markdown-document]");
+  const target = root && findAnchorTarget(root, fragment);
+  if (!target) {
+    useUiStore.getState().setToast({ message: `No section "#${fragment}" in this document.`, variant: "error" });
+    return;
+  }
+  target.scrollIntoView({ block: "start", behavior: "smooth" });
+  // Otherwise the next Tab starts from the link and pulls the view back.
+  if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+  (target as HTMLElement).focus({ preventScroll: true });
+}
+
 /**
  * Renders a markdown link. Branches, in priority order:
  *
@@ -224,17 +238,21 @@ function ShipitPointer({ link, title, children }: {
  *     restore the keyboard affordance the missing `href` takes away, and the
  *     `a` *element* still picks up prose link styling (Tailwind Typography
  *     targets the bare `a` selector, which does not require `href`).
- *  4. **Everything else** keeps the default new-tab behaviour.
+ *  4. **In-page anchors** (`#section`) scroll the enclosing `data-markdown-document`.
+ *     No `href`, as for repo files: it would resolve against ShipIt's own URL.
+ *  5. **Everything else** keeps the default new-tab behaviour.
  *
  * It subscribes to `trackers`, as {@link IssueBadge} does, because a transcript can render
  * before the trackers load.
  */
 function MarkdownLink({
+  id,
   href,
   title,
   children,
   shipitLinks = false,
 }: {
+  id?: string;
   href?: string;
   title?: string;
   children?: React.ReactNode;
@@ -307,6 +325,26 @@ function MarkdownLink({
         title={title ?? `Open ${href}`}
         onClick={openPreview}
         onKeyDown={onKeyDown}
+        className="cursor-pointer"
+      >
+        {children}
+      </a>
+    );
+  }
+  if (href?.startsWith("#")) {
+    const fragment = href.slice(1);
+    return (
+      <a
+        id={id}
+        role="link"
+        tabIndex={0}
+        title={title}
+        onClick={(e) => scrollToAnchor(e.currentTarget, fragment)}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter") return;
+          e.preventDefault();
+          scrollToAnchor(e.currentTarget, fragment);
+        }}
         className="cursor-pointer"
       >
         {children}
@@ -388,9 +426,9 @@ export const markdownComponents: Components = {
     }
     return <pre>{children}</pre>;
   },
-  a({ href, title, children }) {
+  a({ id, href, title, children }) {
     return (
-      <MarkdownLink href={href} title={title}>
+      <MarkdownLink id={id} href={href} title={title}>
         {children}
       </MarkdownLink>
     );
@@ -424,9 +462,9 @@ export const markdownComponents: Components = {
  */
 export const shipitLinkComponents: Components = {
   ...markdownComponents,
-  a({ href, title, children }) {
+  a({ id, href, title, children }) {
     return (
-      <MarkdownLink href={href} title={title} shipitLinks>
+      <MarkdownLink id={id} href={href} title={title} shipitLinks>
         {children}
       </MarkdownLink>
     );
@@ -467,6 +505,7 @@ export const MarkdownContent = memo(({ text, shipitLinks = false }: {
     <div
       className="prose dark:prose-invert prose-sm max-w-none"
       data-testid="markdown-content"
+      data-markdown-document
     >
       <Markdown
         remarkPlugins={remarkPlugins}

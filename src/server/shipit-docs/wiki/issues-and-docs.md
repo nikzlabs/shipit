@@ -387,7 +387,8 @@ and a single **Refresh** button.
 
 A document opens in a viewer dialog over the app, rendered rather than raw. At
 the top, a header built from its frontmatter — the issue chips, the one-line
-description, and any other frontmatter keys. When its folder holds two or more
+description, and any other frontmatter keys. A `#section` link in the text
+scrolls to that heading. When its folder holds two or more
 markdown files, tabs across the top switch between them, `Plan` first and
 `Checklist` second.
 

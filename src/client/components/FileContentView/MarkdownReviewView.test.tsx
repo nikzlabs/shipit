@@ -16,6 +16,14 @@ describe("MarkdownReviewView", () => {
     useFileReviewStore.setState({ editComment: original });
   });
 
+  it("scrolls a #section link to a heading in another block of the document", async () => {
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this); };
+    render(<MarkdownReviewView filePath="docs/a.md" content={"See [risks](#risks).\n\nBody\n\n## Risks"} sessionId="s1" comments={[]} />);
+    await userEvent.click(screen.getByText("risks"));
+    expect(scrolled).toEqual([screen.getByRole("heading", { name: "Risks" })]);
+  });
+
   it("keeps an edit open with an error when the store reports a failed save", async () => {
     useFileReviewStore.setState({ editComment: vi.fn(() => Promise.resolve(false)) });
     const user = userEvent.setup();
