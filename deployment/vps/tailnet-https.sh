@@ -30,6 +30,7 @@ LEGO_VERSION="5.10.3"
 LEGO_SHA256_amd64="7cc659e72831edb002a772269b8c23eddb258f620ab2b3406bda52ea3223aa24"
 LEGO_SHA256_arm64="0332bfe7917da3799c1d0e0cba9e4720bdcb757cd7bd2d25495580079be42999"
 
+# PART is empty when NAME is the deSEC domain itself.
 NAME="" ZONE="" PART="" PORT="443"
 TOKEN="" TOKEN_KIND="" LIMITED_TOKEN="" EARLIER_TOKENS="" POINTS_TO=""
 DESEC_STATUS="" DESEC_BODY=""
@@ -87,14 +88,15 @@ check_token() {
 find_zone() {
   desec GET "/domains/?owns_qname=$NAME" || return 1
   ZONE="$(jq -r '.[0].name // empty' <<<"$DESEC_BODY")"
-  PART="${NAME%".$ZONE"}"
+  PART=""
+  [ "$NAME" = "$ZONE" ] || PART="${NAME%".$ZONE"}"
 }
 
 # Sets POINTS_TO to every address that NAME and the names below it point to now. $1 is A or AAAA.
 read_addresses() {
   local part found
   POINTS_TO=""
-  for part in "$PART" "*.$PART"; do
+  for part in "$PART" "*${PART:+.$PART}"; do
     desec GET "/domains/$ZONE/rrsets/?subname=$part&type=$1" || return 1
     found="$(jq -er 'if type == "array" then [.[].records[]] | join(" ") else error end' <<<"$DESEC_BODY" 2>/dev/null)" \
       || return 1
@@ -115,8 +117,8 @@ write_address() {
   local ip="$1" ttl
   desec GET "/domains/$ZONE/" || return 1
   ttl="$(jq -r '.minimum_ttl // 3600' <<<"$DESEC_BODY")"
-  desec PATCH "/domains/$ZONE/rrsets/" "$(jq -nc --arg part "$PART" --arg ip "$ip" --argjson ttl "$ttl" \
-    '[$part, "*." + $part | {subname: ., type: "A", ttl: $ttl, records: [$ip]}]')" || return 1
+  desec PATCH "/domains/$ZONE/rrsets/" "$(jq -nc --arg part "$PART" --arg below "*${PART:+.$PART}" --arg ip "$ip" --argjson ttl "$ttl" \
+    '[$part, $below | {subname: ., type: "A", ttl: $ttl, records: [$ip]}]')" || return 1
   printf '%s\n' "$ip" > "$ADDRESS_FILE"
 }
 
@@ -129,12 +131,12 @@ may_write() {
 
 # A token without the right to manage tokens can still change the whole account.
 check_limited_token() {
-  local type probe="shipit-check-$RANDOM$RANDOM"
+  local type probe="shipit-check-$RANDOM$RANDOM" proof="_acme-challenge${PART:+.$PART}"
   # Only while no certificate is on its way: the check would remove its proof.
-  desec GET "/domains/$ZONE/rrsets/?subname=_acme-challenge.$PART&type=TXT" \
+  desec GET "/domains/$ZONE/rrsets/?subname=$proof&type=TXT" \
     || fail "could not check the token." "$(desec_reason)"
   if [ "$DESEC_BODY" = "[]" ]; then
-    may_write "_acme-challenge.$PART" TXT || fail "this token cannot change $NAME." "$(desec_reason)"
+    may_write "$proof" TXT || fail "this token cannot change $NAME." "$(desec_reason)"
   fi
   for type in A TXT; do
     if may_write "$probe" "$type"; then
@@ -164,8 +166,8 @@ find_earlier_tokens() {
 make_limited_token() {
   local id policy policies
   find_earlier_tokens || return 1
-  policies="$(jq -nc --arg zone "$ZONE" --arg part "$PART" '
-    ([$part, "A"], ["*." + $part, "A"], ["_acme-challenge." + $part, "TXT"])
+  policies="$(jq -nc --arg zone "$ZONE" --arg part "$PART" --arg suffix "${PART:+.$PART}" '
+    ([$part, "A"], ["*" + $suffix, "A"], ["_acme-challenge" + $suffix, "TXT"])
       | {domain: $zone, subname: .[0], type: .[1], perm_write: true}')" || return 1
   # auto_policy creates the token together with the rule that forbids every write.
   desec POST /auth/tokens/ "$(jq -nc --arg label "$(token_label)" '{name: $label, auto_policy: true}')" || return 1
@@ -208,12 +210,7 @@ check_name() {
   local label='[a-z0-9]([a-z0-9-]*[a-z0-9])?'
   [[ "$NAME" =~ ^$label(\.$label){2,}$ ]] && [ "${#NAME}" -le 180 ] \
     || fail "'$NAME' is not a name this server can use." \
-      "Give the shared name with a part for this server in front, for example" \
-      "alice.ship.example.com."
-  if [[ "$NAME" =~ ^[^.]+\.dedyn\.io$ ]]; then
-    fail "$NAME is the shared name itself." \
-      "Put a part for this server in front, for example alice.$NAME."
-  fi
+      "Give a part of a domain you own, for example ship.example.com."
 }
 
 ask_token() {
@@ -239,6 +236,7 @@ print_dns_steps() {
   fi
   echo ""
   echo "  Hand $ZONE to deSEC: add these records where the domain's DNS is now."
+  echo "  They replace any other record of $ZONE there, and of names below it."
   echo ""
   echo "$ns"
   if desec GET "/domains/$ZONE/"; then
@@ -256,13 +254,11 @@ print_dns_steps() {
 # Creates the shared name in the account when the full token's account does not have it yet.
 ensure_zone() {
   find_zone || fail "could not read the deSEC account." "$(desec_reason)"
-  if [ "$ZONE" = "$NAME" ]; then
-    fail "$NAME is the shared name itself." \
-      "Put a part for this server in front, for example alice.$NAME."
-  fi
   [ -n "$ZONE" ] && return 0
   ZONE="${NAME#*.}"
   PART="${NAME%%.*}"
+  # The parent of ship.example.com is a whole domain, with its website and mail: hand over the part only.
+  [[ "$ZONE" == *.*.* ]] || ZONE="$NAME" PART=""
   [ "$TOKEN_KIND" = "full" ] || fail "this token's deSEC account does not hold $ZONE." \
     "Check the name, and that the token comes from the account that holds it."
   echo "==> Creating $ZONE at deSEC..."
@@ -598,8 +594,8 @@ setup() {
     NAME="$SHIPIT_HTTPS_NAME"
   elif [ -t 0 ]; then
     echo ""
-    echo "  The name for this server: the shared name with a part for this server in front,"
-    echo "  for example alice.ship.example.com."
+    echo "  The name for this server, for example ship.example.com. When several servers share"
+    echo "  that name, put a part for this server in front, for example alice.ship.example.com."
     read -rp "  Name${known_name:+ [$known_name]}: " NAME
     NAME="${NAME:-$known_name}"
   fi

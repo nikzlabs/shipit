@@ -211,8 +211,9 @@ which access layer to use.
 **Https over Tailscale** is for servers (VPS installs). The user needs it when an
 app in a preview uses the camera, the microphone, WebXR, WebCodecs, a service
 worker or the clipboard from another device: browsers offer those only on https
-or `localhost`. All of a team's servers share one name, a part of a domain they
-own (`ship.example.com`), and each has its own part (`alice.ship.example.com`).
+or `localhost`. The name is a part of a domain the user owns. One server can use
+it as its address (`ship.example.com`); a team's servers share it, and each has
+its own part (`alice.ship.example.com`).
 A free `dedyn.io` name works too, but only one the user already has: deSEC has
 given out no new ones since September 2026.
 
