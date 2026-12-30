@@ -1,17 +1,24 @@
+import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { FileTreeNode } from "./types.js";
 
+import { isBuildOutputDir } from "./build-output-dir.js";
 import { isWorkspaceSkipDir, WORKSPACE_HIDDEN_FILES } from "./fs-constants.js";
 
 export async function scanFileTree(dir: string, prefix = ""): Promise<FileTreeNode[]> {
-  let entries;
+  return buildNodes(dir, await readEntries(dir), prefix);
+}
+
+async function readEntries(dir: string): Promise<Dirent[]> {
   try {
-    entries = await fs.readdir(dir, { withFileTypes: true });
+    return await fs.readdir(dir, { withFileTypes: true });
   } catch {
     return [];
   }
+}
 
+async function buildNodes(dir: string, entries: Dirent[], prefix: string): Promise<FileTreeNode[]> {
   const dirs: FileTreeNode[] = [];
   const files: FileTreeNode[] = [];
 
@@ -22,7 +29,10 @@ export async function scanFileTree(dir: string, prefix = ""): Promise<FileTreeNo
     const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;
 
     if (entry.isDirectory()) {
-      const children = await scanFileTree(path.join(dir, entry.name), relativePath);
+      const childDir = path.join(dir, entry.name);
+      const childEntries = await readEntries(childDir);
+      if (isBuildOutputDir(childDir, childEntries)) continue;
+      const children = await buildNodes(childDir, childEntries, relativePath);
       dirs.push({
         name: entry.name,
         path: relativePath,

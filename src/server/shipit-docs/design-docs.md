@@ -6,7 +6,7 @@ Design docs are **reference material** — what a feature is, why, and how. Work
 
 ## How it works
 
-ShipIt scans the entire workspace recursively for `.md` files (skipping `node_modules` and `.git`). Every markdown file found is shown in the list. The docs list is grouped structurally:
+ShipIt scans the entire workspace recursively for `.md` files (skipping `node_modules`, `.git`, and build and cache folders). Every markdown file found is shown in the list. The docs list is grouped structurally:
 
 - **Tracked** — feature-directory `plan.md`/`checklist.md` files, docs with an `issue:` pointer, and docs that have a `checklist.md` sibling.
 - **Other** — incidental markdown (a stray `README.md`, `notes.md`, etc.).

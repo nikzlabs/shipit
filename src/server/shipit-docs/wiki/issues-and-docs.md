@@ -349,7 +349,9 @@ markdown you write as visible to the user.
 
 The scan skips build and tool directories, not only `node_modules` and `.git`:
 `dist`, `.next`, `.cache`, `.vite` and several internal ShipIt directories are
-all passed over. So **generated markdown written into a build directory will
+all passed over. So is a folder that a tool marked as its own output, with a
+valid `CACHEDIR.TAG` or a `.rustc_info.json` file, such as Cargo's `target`. The Files
+tab leaves out the same folders. So **generated markdown written into a build directory will
 not appear**, which is the answer when a user cannot find a doc they know
 exists.
 

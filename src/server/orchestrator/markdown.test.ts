@@ -80,6 +80,15 @@ describe("findMarkdownFiles", () => {
     expect(docs.map((d) => d.path)).toEqual(["README.md"]);
   });
 
+  it("skips a build folder that Cargo marked", async () => {
+    writeDoc("target/doc/page.md", "# Built");
+    writeDoc("target/.rustc_info.json", "{}");
+    writeDoc("src/target/notes.md", "# Source");
+
+    const docs = await findMarkdownFiles(tmpDir);
+    expect(docs.map((d) => d.path)).toEqual(["src/target/notes.md"]);
+  });
+
   it("skips .git directory", async () => {
     writeDoc(".git/description.md", "# Git");
     fs.writeFileSync(path.join(tmpDir, "README.md"), "# Main");

@@ -149,9 +149,9 @@ of the default branch: only that install is shared. ShipIt makes a new shared co
   of the repository can write there, and neither tool checks what it reads back: Cargo builds
   a changed `.crate` file even with `--locked`, and `sccache` returns a changed result. One
   session could then run code in another.
-- **Do not use a plain `target/` in the workspace or in `/persist` for a large project.**
-  ShipIt watches those files for the Files tab, and tens of thousands of build files can stall
-  the session. It does not watch `.cache`.
+- **Do not copy or unpack a large build folder into the workspace or `/persist`.** ShipIt watches those
+  files for the Files tab, and tens of thousands of them can stall the session. It does not watch
+  `.cache`, or a folder that holds a valid `CACHEDIR.TAG` or a `.rustc_info.json`, as Cargo's own `target` does.
 
 ## What it saves
 
