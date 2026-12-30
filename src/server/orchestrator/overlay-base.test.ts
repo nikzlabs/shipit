@@ -470,6 +470,43 @@ describe("overlay-base: copySnapshotToBase", () => {
     expect(fs.existsSync(path.join(base, "stale.txt"))).toBe(false);
   });
 
+  it("keeps file and directory mtimes, with and without a link base", async () => {
+    const snap = (n: number, newer: string): string => {
+      const dir = path.join(tmpDir, `mtime-${n}`);
+      fs.mkdirSync(path.join(dir, "deps"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "deps", "liba.rlib"), newer);
+      fs.writeFileSync(path.join(dir, "deps", "libb.rlib"), newer);
+      // The dependent (b) is newer than its dependency (a), against the copy order's own times.
+      fs.utimesSync(path.join(dir, "deps", "liba.rlib"), 1000 * n, 1000 * n);
+      fs.utimesSync(path.join(dir, "deps", "libb.rlib"), 1000 * n + 5, 1000 * n + 5);
+      fs.utimesSync(path.join(dir, "deps"), 1000 * n + 7, 1000 * n + 7);
+      return dir;
+    };
+    const stateDir = path.join(tmpDir, "state");
+    const mtimes = (base: string): number[] =>
+      ["deps/liba.rlib", "deps/libb.rlib", "deps"].map((p) => fs.statSync(path.join(base, p)).mtimeMs / 1000);
+
+    const g1 = await copySnapshotToBase(stateDir, snap(1, "one"), "cafebabecafebabe", 1);
+    expect(mtimes(g1)).toEqual([1000, 1005, 1007]);
+    const g2 = await copySnapshotToBase(stateDir, snap(2, "two"), "cafebabecafebabe", 2, g1);
+    expect(mtimes(g2)).toEqual([2000, 2005, 2007]);
+    expect(mtimes(g1)).toEqual([1000, 1005, 1007]);
+  });
+
+  it("copies into a read-only directory and keeps its mode", async () => {
+    const snap = path.join(tmpDir, "snap-ro");
+    fs.mkdirSync(path.join(snap, "pkg"), { recursive: true });
+    fs.writeFileSync(path.join(snap, "pkg", "index.js"), "x");
+    fs.chmodSync(path.join(snap, "pkg"), 0o555);
+    const base = await copySnapshotToBase(path.join(tmpDir, "state"), snap, "cafebabecafebabe", 1);
+    const pkg = path.join(base, "pkg");
+    const mode = fs.statSync(pkg).mode;
+    for (const dir of [pkg, path.join(snap, "pkg")]) fs.chmodSync(dir, 0o755);
+    expect(fs.readFileSync(path.join(pkg, "index.js"), "utf8")).toBe("x");
+    // The shared group's write bit may be added; the owner's must not be.
+    expect(mode & 0o700).toBe(0o500);
+  });
+
   it("preserves symlinks rather than dereferencing them", async () => {
     const stateDir = path.join(tmpDir, "state");
     fs.mkdirSync(stateDir, { recursive: true });

@@ -167,24 +167,25 @@ async function filesContentEqual(a: string, b: string): Promise<boolean> {
   }
 }
 
-async function materializeWithLinkDedup(
+// Keeps mtimes: Cargo rebuilds a crate whose dependency's output is newer than its own.
+async function materializeTree(
   srcDir: string,
   dstDir: string,
-  linkDir: string,
+  linkDir?: string,
 ): Promise<void> {
   const srcStat = await fs.lstat(srcDir);
-  await fs.mkdir(dstDir, { recursive: true, mode: srcStat.mode & 0o7777 });
+  await fs.mkdir(dstDir, { recursive: true });
   const entries = await fs.readdir(srcDir, { withFileTypes: true });
   for (const entry of entries) {
     const src = path.join(srcDir, entry.name);
     const dst = path.join(dstDir, entry.name);
-    const lnk = path.join(linkDir, entry.name);
+    const lnk = linkDir === undefined ? undefined : path.join(linkDir, entry.name);
     if (entry.isDirectory()) {
-      await materializeWithLinkDedup(src, dst, lnk);
+      await materializeTree(src, dst, lnk);
     } else if (entry.isSymbolicLink()) {
       await fs.symlink(await fs.readlink(src), dst);
     } else if (entry.isFile()) {
-      if (await canHardlink(src, lnk)) {
+      if (lnk !== undefined && (await canHardlink(src, lnk))) {
         try {
           await fs.link(lnk, dst);
           continue;
@@ -193,10 +194,15 @@ async function materializeWithLinkDedup(
         }
       }
       await fs.copyFile(src, dst, fsSync.constants.COPYFILE_FICLONE);
+      const { atime, mtime } = await fs.lstat(src);
+      await fs.utimes(dst, atime, mtime);
     } else {
       await fs.cp(src, dst, { recursive: true, verbatimSymlinks: true });
     }
   }
+  // Last: a read-only mode would stop the copy, and adding an entry moves the directory's own mtime.
+  await fs.chmod(dstDir, srcStat.mode & 0o7777);
+  await fs.utimes(dstDir, srcStat.atime, srcStat.mtime);
 }
 
 async function canHardlink(srcFile: string, linkFile: string): Promise<boolean> {
@@ -231,11 +237,8 @@ export async function copySnapshotToBase(
   const rand = crypto.randomBytes(4).toString("hex");
   const tmp = path.join(scopeDir, `.tmp-g${generation}-${rand}`);
   try {
-    if (linkDedupBaseDir && (await isDirectory(linkDedupBaseDir))) {
-      await materializeWithLinkDedup(snapshotDir, tmp, linkDedupBaseDir);
-    } else {
-      await fs.cp(snapshotDir, tmp, { recursive: true, verbatimSymlinks: true });
-    }
+    const dedup = linkDedupBaseDir !== undefined && (await isDirectory(linkDedupBaseDir));
+    await materializeTree(snapshotDir, tmp, dedup ? linkDedupBaseDir : undefined);
   } catch (err) {
     await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
     throw err;
