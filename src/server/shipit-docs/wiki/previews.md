@@ -265,6 +265,15 @@ permission for ShipIt's address is the next thing to check. The bar also does no
 recognition or for a service embedded in another service's page; the switch works
 there, and an embed also needs `allow="camera"` on its own `<iframe>`.
 
+**"Signing in to my app fails in the preview, but works in a new tab"** — look at
+the address ShipIt is open on. At a plain http Tailscale name (`http://….ts.net`) the
+browser keeps **no cookies** for the pane, because the preview comes from another site,
+`sslip.io`. Changing the app does not help. A **warning sign** in the preview toolbar,
+left of **Open preview in new tab**, says so and links the two ways out: the preview in
+its own tab, or ShipIt itself at its `sslip.io` address, where the pane keeps cookies.
+The https address for a server ends it as well
+([installing-and-updating.md](installing-and-updating.md)).
+
 ## The Services drawer
 
 Along the bottom of the Preview tab, when the project declares at least one

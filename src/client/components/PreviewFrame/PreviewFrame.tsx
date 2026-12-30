@@ -9,7 +9,7 @@ import type { PreviewError } from "../../hooks/usePreviewErrors.js";
 import { activeHostedPreview, usePreviewStore } from "../../stores/preview-store.js";
 import { resolvePointerNavigation } from "../../utils/preview-link-navigation.js";
 import { useUiStore } from "../../stores/ui-store.js";
-import { resolvePreviewHost, suggestWildcardHost } from "../../utils/preview-host.js";
+import { cookieSafeShipitUrl, resolvePreviewHost, suggestWildcardHost } from "../../utils/preview-host.js";
 import { StartupSteps } from "../StartupSteps.js";
 import { useIframePool } from "../../hooks/useIframePool.js";
 import { useSlotPermissions } from "../../hooks/useSlotPermissions.js";
@@ -875,6 +875,7 @@ export function PreviewFrame({
         activeSlotUrl={activeSlotUrl}
         previewPath={activePath}
         previewFullUrl={activeFullUrl}
+        cookieSafeUrl={activeSlot?.containerMode ? cookieSafeShipitUrl(window.location.href, apiHost) : null}
         maximized={maximized}
         onToggleMaximized={() => setMaximized((m) => !m)}
       />

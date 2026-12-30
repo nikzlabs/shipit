@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { resolvePreviewHost, suggestWildcardHost } from "./preview-host.js";
+import { cookieSafeShipitUrl, resolvePreviewHost, suggestWildcardHost } from "./preview-host.js";
 
 // jsdom defaults window.location.protocol to "http:".
 afterEach(() => {
@@ -94,5 +94,23 @@ describe("suggestWildcardHost (docs/254-local-bind-and-tailnet-access req 8)", (
   it("rejects dotted-quad lookalikes rather than emitting a bogus host", () => {
 
     expect(suggestWildcardHost("999.1.1.1:4123")).toBeNull();
+  });
+});
+
+describe("cookieSafeShipitUrl (nikzlabs/shipit#3709)", () => {
+  const SSLIP = "100-64-1-2.sslip.io:4123";
+
+  it("keeps the page's place at the preview's own address", () => {
+    expect(cookieSafeShipitUrl("http://node.tailnet.ts.net:4123/session/abc?tab=docs#top", SSLIP))
+      .toBe("http://100-64-1-2.sslip.io:4123/session/abc?tab=docs#top");
+  });
+
+  it.each([
+    ["ShipIt is open at the sslip address", "http://100-64-1-2.sslip.io:4123/", SSLIP],
+    ["the preview is under the MagicDNS name", "http://node.tailnet.ts.net/", "node.tailnet.ts.net"],
+    ["ShipIt is open over https", "https://shipit.example.com/", "shipit.example.com"],
+    ["ShipIt is open on localhost", "http://localhost:4123/", "localhost:4123"],
+  ])("is null when %s", (_name, page, host) => {
+    expect(cookieSafeShipitUrl(page, host)).toBeNull();
   });
 });

@@ -115,6 +115,7 @@ is. Nobody says "rewind" or "Tailscale" until after they have learned to.
 | "get this project out of my list", "delete this repo", "if I remove the repo do I lose my code" | [repos-and-sandboxes.md](repos-and-sandboxes.md) — hiding and removing |
 | "put my projects in my own order" | [repos-and-sandboxes.md](repos-and-sandboxes.md) — ordering |
 | "my app can't use the camera / microphone in the preview", "VR doesn't start in the preview" | [previews.md](previews.md) — browser features |
+| "I can't sign in to my app in the preview", "the preview loses its cookies" | [previews.md](previews.md) — browser features |
 | "make this project a different colour", "I can't tell my projects apart" | [repos-and-sandboxes.md](repos-and-sandboxes.md) — Appearance |
 | "I just want to try something", "give me a blank workspace", "no repo" | [repos-and-sandboxes.md](repos-and-sandboxes.md) — sandbox sessions |
 | "why can't it use docker here", "it can't clone my private repo in this one" | [repos-and-sandboxes.md](repos-and-sandboxes.md) — sandbox capability switches |
