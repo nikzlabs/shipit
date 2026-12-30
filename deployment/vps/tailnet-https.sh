@@ -523,9 +523,7 @@ serve() {
     if [ -n "$proxy_pid" ] && ! kill -0 "$proxy_pid" 2>/dev/null; then
       proxy_pid=""
       SERVE_ERROR="HAProxy stopped on $bound:$PORT."
-      if find_port_conflict "$bound"; then
-        SERVE_ERROR="Port $PORT is in use by $PORT_HOLDER${SERVE_OFF:+ (to turn it off: $SERVE_OFF)}."
-      fi
+      if find_port_conflict "$bound"; then report_port_conflict; fi
     fi
     if [ -n "$ip" ] && { [ "$ip" != "$bound" ] || [ -z "$proxy_pid" ]; }; then
       [ "$ip" = "$bound" ] || address_due=0
@@ -557,6 +555,12 @@ serve() {
       if check_served "$bound"; then
         failed_checks=0
         check_due=$((SECONDS + 300))
+        # HAProxy answers this machine, but Serve gets what other devices send. A restart cannot
+        # change that, so it is no failed check.
+        if find_port_conflict "$bound" && [ "$PORT_HOLDER" = "Tailscale Serve" ]; then
+          report_port_conflict
+          check_due=$((SECONDS + 10))
+        fi
       else
         failed_checks=$((failed_checks + 1))
         check_due=$((SECONDS + 10))
@@ -626,6 +630,11 @@ find_port_conflict() {
   SERVES="$(tail -n +2 <<<"$entry")"
   entry="$(head -n1 <<<"$entry")"
   [ "$entry" = foreground ] || SERVE_OFF="sudo tailscale serve --$entry=$PORT off"
+}
+
+# After find_port_conflict.
+report_port_conflict() {
+  SERVE_ERROR="Port $PORT is in use by $PORT_HOLDER${SERVE_OFF:+ (to turn it off: $SERVE_OFF)}."
 }
 
 # After find_port_conflict. $1 is the first line.
