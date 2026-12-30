@@ -32,8 +32,9 @@ it, prints the `NS` and `DS` records to add, and stops.
 **The deSEC domain itself can be a server's name** (req 15). Its records are then the domain's own A record, `*`
 and `_acme-challenge`. When the account holds no matching domain, the script creates the one above the name, so
 that servers share it: `ship.example.com` for `alice.ship.example.com`. For a name of three parts, such as
-`ship.example.com`, it creates that name itself, because the one above it is the whole owned domain. A domain that
-the account already holds always wins.
+`ship.example.com`, it creates that name itself, because the one above it is the whole owned domain. It cannot tell
+that for `ship.example.co.uk` (a list of such endings is never complete), so whenever it hands over the name above,
+it also prints how to hand over only the name. A domain that the account already holds always wins.
 
 Other servers can still have names below it. The server at the top can then get a certificate for `*.ship.example.com`,
 which also covers `alice.ship.example.com`, but it cannot change where that name points.

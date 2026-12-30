@@ -565,9 +565,10 @@ bash /opt/shipit/deployment/vps/tailnet-https.sh
 ```
 
 The very first run, for the first server, only prints the `NS` records that hand `ship.example.com` to deSEC. Add
-them where the domain's DNS is now, then run the script again. The script hands over the name itself when it has
-three parts, and otherwise the name without its first part. To hand over another one, for example
-`ship.example.co.uk` itself, create it at desec.io before the first run.
+them where the domain's DNS is now, then run the script again. For `ship.example.com` the script hands over
+that name itself, and for `alice.ship.example.com` the name without its first part. Under an ending such as
+`co.uk`, `ship.example.co.uk` gives all of `example.co.uk`: do not add those records, and follow the printed steps
+to hand over only your name.
 
 It asks for the server's name and for a token, gets a certificate from Let's Encrypt, restarts ShipIt, and
 prints the address. The certificate renews by itself, and ShipIt warns in its top bar if that fails.

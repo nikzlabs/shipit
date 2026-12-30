@@ -179,6 +179,18 @@ echo '{}' > "$dir/certificates/$name.json"
     expect(desec.records(name, "A")).toEqual(["100.64.0.2"]);
   });
 
+  it("says how to hand over only the name when it hands over the one above it", async () => {
+    const name = "ship.example.co.uk";
+    expect((await setup(name, FULL_TOKEN)).output).toContain(`To hand over only ${name} instead`);
+    expect((await setup("ship.example.com", FULL_TOKEN)).output).not.toContain("To hand over only");
+
+    // Other servers may use the domain by now, so a failed certificate must not suggest to delete it.
+    fs.writeFileSync(at("no-certificate"), "");
+    const failed = await setup(name, FULL_TOKEN);
+    expect(failed.output).toContain("example.co.uk   NS   ns1.desec.io.");
+    expect(failed.output).not.toContain("To hand over only");
+  });
+
   it("takes a limited token for the deSEC domain itself, and refuses a plain one", async () => {
     const name = "yourteam.dedyn.io";
     desec.tokens.push({ id: "plain", name: "plain", token: "plain-token", manage: false, policies: [] });

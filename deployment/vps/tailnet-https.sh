@@ -270,6 +270,12 @@ ensure_zone() {
       "The token needs the permission to create domains, or create $ZONE on desec.io."
   fi
   [[ "$ZONE" == *.dedyn.io ]] && return 0
+  if [ -n "$PART" ]; then
+    echo ""
+    echo "  This hands over all of $ZONE. To hand over only $NAME instead, delete"
+    echo "  $ZONE at desec.io, create $NAME there, and add the records that desec.io"
+    echo "  shows for it where the domain's DNS is now. Then run this script again."
+  fi
   print_dns_steps || fail "$ZONE is created at deSEC, but not handed over yet." \
     "Add the records from desec.io where the domain is now, then run this script again."
   echo "  Then run this script again. Nothing on this server was changed."
