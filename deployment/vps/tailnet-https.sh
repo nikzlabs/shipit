@@ -522,7 +522,10 @@ serve() {
     [ -n "$ip$proxy_pid" ] || SERVE_ERROR="This server has no Tailscale address."
     if [ -n "$proxy_pid" ] && ! kill -0 "$proxy_pid" 2>/dev/null; then
       proxy_pid=""
-      SERVE_ERROR="HAProxy stopped on $bound:$PORT. Another program may use the port."
+      SERVE_ERROR="HAProxy stopped on $bound:$PORT."
+      if find_port_conflict "$bound"; then
+        SERVE_ERROR="Port $PORT is in use by $PORT_HOLDER${SERVE_OFF:+ (to turn it off: $SERVE_OFF)}."
+      fi
     fi
     if [ -n "$ip" ] && { [ "$ip" != "$bound" ] || [ -z "$proxy_pid" ]; }; then
       [ "$ip" = "$bound" ] || address_due=0
@@ -569,18 +572,82 @@ serve() {
   done
 }
 
-# Prints what listens on the port already; nothing when it is free.
+# Prints what listens on the port besides this service; nothing when it is free for HAProxy.
+# ss shows a listener that is bound to one interface as 100.64.0.1%tailscale0:443, one for IPv4 and
+# IPv6 as *:443, and one for IPv6 only as [::]:443, which leaves IPv4 free.
 port_holder() {
-  local ip="$1" lines names
-  lines="$(ss -ltnpH "sport = :$PORT" 2>/dev/null | awk -v ip="$ip" -v port="$PORT" '
-    $4 == ip ":" port || $4 == "0.0.0.0:" port || $4 == "*:" port || $4 == "[::]:" port')"
-  [ -n "$lines" ] || return 0
-  names="$(grep -o '"[^"]*"' <<<"$lines" | tr -d '"' | sort -u | paste -sd, -)"
+  local line pid own others="" names
+  while IFS= read -r line; do
+    own=""
+    for pid in $(grep -o 'pid=[0-9]*' <<<"$line" | cut -d= -f2); do
+      own=1
+      ps -ww -o cgroup= -p "$pid" 2>/dev/null | grep -qE "/${UNIT//./\\.}(/|\$)" || { own=""; break; }
+    done
+    [ -n "$own" ] || others+="$line"$'\n'
+  done < <(ss -ltnpH "sport = :$PORT" 2>/dev/null | awk -v ip="$1" -v port="$PORT" '
+    { address = $4; sub(/%[^:]*:/, ":", address) }
+    address == ip ":" port || address == "0.0.0.0:" port || address == "*:" port || address == "[::ffff:" ip "]:" port \
+      || address == "[::ffff:0.0.0.0]:" port')
+  [ -n "$others" ] || return 0
+  names="$(grep -o '"[^"]*"' <<<"$others" | tr -d '"' | sort -u | paste -sd, -)"
   printf '%s' "${names:-another program}"
 }
 
+# Prints what Tailscale Serve does on the port: first the flag that names the entry, or
+# "foreground", then each address with its target. Nothing when Serve does not use the port.
+serve_entry() {
+  timeout 10 tailscale serve status --json 2>/dev/null | jq -r --arg port "$PORT" --arg ip "$1" '
+    def entry($kind):
+      .TCP[$port] as $tcp | select($tcp | .HTTPS or .HTTP or .TCPForward)
+      | (if $tcp.HTTPS then "https" elif $tcp.HTTP then "http"
+         elif $tcp.TerminateTLS then "tls-terminated-tcp" else "tcp" end) as $flag
+      | ($kind // $flag),
+        if $tcp.TCPForward then "tcp://\($tcp.TerminateTLS // $ip):\($port) -> \($tcp.TCPForward)"
+        else (.Web // {} | to_entries[] | select(.key | endswith(":" + $port))
+          | (.key | if $port == {https: "443", http: "80"}[$flag] then rtrimstr(":" + $port) else . end) as $host
+          | .value.Handlers // {} | to_entries[]
+          | "\($flag)://\($host)\(.key) -> \(.value | .Proxy // .Path // .Redirect // "a fixed text")")
+        end;
+    [entry(null)], [.Foreground // {} | .[] | entry("foreground")] | select(length > 0) | .[]' 2>/dev/null
+}
+
+# Sets PORT_HOLDER to what else uses the port, and for Tailscale Serve also SERVES and SERVE_OFF.
+# An entry of Serve counts also while HAProxy listens: Tailscale hands it what other devices send.
+find_port_conflict() {
+  local entry
+  PORT_HOLDER="" SERVES="" SERVE_OFF=""
+  entry="$(serve_entry "$1")" || entry=""
+  if [ -z "$entry" ]; then
+    PORT_HOLDER="$(port_holder "$1")"
+    [ -n "$PORT_HOLDER" ]
+    return
+  fi
+  PORT_HOLDER="Tailscale Serve"
+  SERVES="$(tail -n +2 <<<"$entry")"
+  entry="$(head -n1 <<<"$entry")"
+  [ "$entry" = foreground ] || SERVE_OFF="sudo tailscale serve --$entry=$PORT off"
+}
+
+# After find_port_conflict. $1 is the first line.
+fail_port_conflict() {
+  local free=8443 other serves
+  [ "$PORT" != "$free" ] || free=9443
+  other="    SHIPIT_HTTPS_PORT=$free bash $SHIPIT_DIR/deployment/vps/tailnet-https.sh"
+  [ "$PORT_HOLDER" = "Tailscale Serve" ] \
+    || fail "$1" "Pick another port, which becomes part of the address:" "$other"
+  mapfile -t serves <<<"$SERVES"
+  if [ -n "$SERVE_OFF" ]; then
+    set -- "$1" "To free the port, turn off what is listed here, and nothing else:" "    $SERVE_OFF"
+  else
+    set -- "$1" "To free the port, stop the 'tailscale serve' command that runs in a terminal."
+  fi
+  fail "$1" "It serves:" "${serves[@]/#/    }" "${@:2}" \
+    "What is listed then stops working. Run this setup again afterwards." \
+    "Or keep it and pick another port here, which becomes part of the address:" "$other"
+}
+
 setup() {
-  local ip ours others running_name="" running_port="" known_name="" name port dir holder url full_token="" earlier_tokens=""
+  local ip ours others running_name="" known_name="" name port dir url full_token="" earlier_tokens=""
   echo "==> ShipIt — https over Tailscale (the http address stays as it is)"
 
   if ! sessions_are_kept_away; then
@@ -595,10 +662,10 @@ setup() {
   ip="$(tailnet_ip)"
   [ -n "$ip" ] || fail "this server is not connected to Tailscale." \
     "Run bash $SHIPIT_DIR/deployment/vps/tailscale.sh first."
-  require_tools curl jq openssl haproxy
+  require_tools curl jq
 
   if read_config "$STATE_DIR"; then
-    running_name="$NAME" running_port="$PORT" known_name="$NAME"
+    running_name="$NAME" known_name="$NAME"
     echo "    This server is set up as $NAME."
   fi
   if read_config "$PENDING_DIR"; then
@@ -635,12 +702,10 @@ setup() {
     ask_token
   fi
 
-  if ! systemctl is-active --quiet "$UNIT" 2>/dev/null || [ "$PORT" != "$running_port" ]; then
-    holder="$(port_holder "$ip")"
-    [ -z "$holder" ] || fail "port $PORT is already in use ($holder)." \
-      "Nothing was changed. Pick another port, which becomes part of the address:" \
-      "    SHIPIT_HTTPS_PORT=8443 bash $SHIPIT_DIR/deployment/vps/tailnet-https.sh"
+  if find_port_conflict "$ip"; then
+    fail_port_conflict "port $PORT is already in use ($PORT_HOLDER). Nothing was set up."
   fi
+  require_tools openssl haproxy
 
   check_token
   ensure_zone
@@ -724,6 +789,9 @@ setup() {
     fi
     sleep 2
   done
+  if [ "$ok" != "1" ] && find_port_conflict "$ip"; then
+    fail_port_conflict "ShipIt does not answer at $url: port $PORT is in use ($PORT_HOLDER)."
+  fi
   [ "$ok" = "1" ] || fail "ShipIt does not answer at $url yet." \
     "Last lines of the service:" \
     "$(journalctl -u "$UNIT" -n 5 --no-pager 2>/dev/null)"

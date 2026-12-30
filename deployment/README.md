@@ -583,8 +583,10 @@ prints the address. The certificate renews by itself, and ShipIt warns in its to
   ```
 - **When the name already points to another server,** the script says so and changes nothing, unless you confirm
   that this server replaces it.
-- **When port 443 is taken,** pick another; it becomes part of the address:
-  `SHIPIT_HTTPS_PORT=8443 bash /opt/shipit/deployment/vps/tailnet-https.sh`
+- **When port 443 is taken,** the script changes nothing and says what uses it. If that is Tailscale Serve, it prints
+  the command that turns off only that entry, for example `sudo tailscale serve --https=443 off`. The
+  `https://….ts.net` address of that entry then stops working. Run the script again afterwards. Or pick another port,
+  which becomes part of the address: `SHIPIT_HTTPS_PORT=8443 bash /opt/shipit/deployment/vps/tailnet-https.sh`
 - **Without a terminal,** set `SHIPIT_HTTPS_NAME` and `SHIPIT_DESEC_TOKEN`; `SHIPIT_HTTPS_REPLACE=1` confirms a
   replacement.
 

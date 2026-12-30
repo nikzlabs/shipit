@@ -49,22 +49,27 @@ describe.skipIf(!hasTools)("deployment/vps/tailnet-https.sh", () => {
     const sleep = spawnSync("which", ["sleep"]).stdout.toString().trim();
     stub("id", "echo 0");
     stub("docker", `[ ! -f "${at("no-sidecar")}" ]`);
-    stub("tailscale", `cat "${at("ip")}"`);
+    stub("tailscale", `[ "$1" != serve ] || { cat "${at("serve.json")}" 2>/dev/null; exit; }
+cat "${at("ip")}"`);
+    // Real processes of the test are in no unit, so this file lists the ones of the service.
+    stub("ps", `grep -qx "\${!#}" "${at("own-pids")}" 2>/dev/null && echo "0::/system.slice/shipit-tailnet-https.service"`);
     stub("systemctl", `echo "systemctl $*" >> "${at("log")}"
-[ "$1" != is-active ] && ! { [ "$1" = enable ] && [ -f "${at("no-enable")}" ]; }`);
+! { [ "$1" = enable ] && [ -f "${at("no-enable")}" ]; }`);
     stub("ss", `cat "${at("listeners")}" 2>/dev/null`);
     // HAProxy serves what it loaded, at its start and on USR2; `openssl s_client` reads that.
     stub("haproxy", `echo "haproxy $*" >> "${at("log")}"
+[ ! -f "${at("cannot-bind")}" ] || exit 1
 load() { [ -f "${at("no-reload")}" ] || cp "${at("state/haproxy.pem")}" "${at("served.pem")}"; }
 trap load USR2; trap 'exit 0' TERM; load; while :; do ${sleep} 0.05; done`);
     stub("openssl", `[ "$1" != s_client ] || { [ ! -f "${at("port-taken")}" ] && cat "${at("served.pem")}"; exit; }
 exec ${openssl} "$@"`);
     // Only the waits of the service are cut short; the one for deSEC's limit is real.
-    stub("sleep", `[ "$1" = 2 ] && exec ${sleep} 1.1; exec ${sleep} 0.05`);
+    stub("sleep", `[ -f "${at("no-answer")}" ] && grep -q restarted "${at("log")}" && exit
+[ "$1" = 2 ] && exec ${sleep} 1.1; exec ${sleep} 0.05`);
     // ShipIt itself answers once it was restarted; everything else is deSEC.
     stub("curl", `args=()
 for a in "$@"; do
-  case "$a" in */api/bootstrap) grep -q restarted "${at("log")}"; exit ;; esac
+  case "$a" in */api/bootstrap) [ ! -f "${at("no-answer")}" ] && grep -q restarted "${at("log")}"; exit ;; esac
   args+=("\${a/https:\\/\\/desec.io/http://127.0.0.1:${port}}")
 done
 exec ${curl} "\${args[@]}"`);
@@ -367,6 +372,117 @@ echo '{}' > "$dir/certificates/$name.json"
     expect(output).toContain("nginx");
     expect(desec.tokens).toHaveLength(1);
   });
+
+  const TAILSCALED = `LISTEN 0 4096 ${HERE}%tailscale0:443 0.0.0.0:* users:(("tailscaled",pid=1274,fd=69))\n`;
+  const serving = (tcpPort: string) => JSON.stringify({
+    TCP: { [tcpPort]: { HTTPS: true } },
+    Web: { [`host.tailnet.ts.net:${tcpPort}`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:4123" } } } },
+  });
+
+  it("detects a listener that is bound to the Tailscale interface", async () => {
+    fs.writeFileSync(at("listeners"), TAILSCALED);
+    const { code, output } = await setup(ALICE, FULL_TOKEN);
+    expect(code).toBe(1);
+    expect(output).toContain("already in use (tailscaled)");
+    expect(desec.tokens).toHaveLength(1);
+  });
+
+  it("detects a listener on every IPv4 address through IPv6", async () => {
+    fs.writeFileSync(at("listeners"), TAILSCALED.replace(`${HERE}%tailscale0`, "[::ffff:0.0.0.0]"));
+    expect((await setup(ALICE, FULL_TOKEN)).output).toContain("already in use (tailscaled)");
+  });
+
+  it.each([`${ELSEWHERE}%tailscale0`, "[::]"])("ignores a listener on %s", async (address) => {
+    fs.writeFileSync(at("listeners"), TAILSCALED.replace(`${HERE}%tailscale0`, address));
+    expect((await setup(ALICE, FULL_TOKEN)).code).toBe(0);
+  });
+
+  it("does not suggest the port that is taken", async () => {
+    fs.writeFileSync(at("listeners"), `LISTEN 0 511 [::ffff:${HERE}]:8443 *:* users:(("nginx",pid=7,fd=6))\n`);
+    const { output } = await setup(ALICE, FULL_TOKEN, { SHIPIT_HTTPS_PORT: "8443" });
+    expect(output).toContain("already in use (nginx)");
+    expect(output).toContain("SHIPIT_HTTPS_PORT=9443");
+  });
+
+  it("stops before any change when Tailscale Serve has the port, and says how to turn it off", async () => {
+    fs.writeFileSync(at("listeners"), TAILSCALED);
+    fs.writeFileSync(at("serve.json"), serving("443"));
+    const { code, output } = await setup(ALICE, FULL_TOKEN);
+    expect(code).toBe(1);
+    expect(output).toContain("Tailscale Serve");
+    expect(output).toContain("https://host.tailnet.ts.net/ -> http://127.0.0.1:4123");
+    expect(output).toContain("sudo tailscale serve --https=443 off");
+    expect(output).toContain("SHIPIT_HTTPS_PORT=8443");
+    expect(output).not.toContain("reset");
+    expect(desec.tokens).toHaveLength(1);
+    expect(desec.zones.get("yourteam.dedyn.io")).toHaveLength(1);
+    expect(fs.existsSync(at("state"))).toBe(false);
+    expect(read("log")).not.toContain("lego");
+  });
+
+  it.each([
+    [{ TCP: { 443: { TCPForward: "127.0.0.1:22" } } }, `tcp://${HERE}:443 -> 127.0.0.1:22`, "serve --tcp=443 off"],
+    [{ TCP: { 443: { TCPForward: "127.0.0.1:22", TerminateTLS: "host.ts.net" } } },
+      "tcp://host.ts.net:443 -> 127.0.0.1:22", "serve --tls-terminated-tcp=443 off"],
+    [{ TCP: { 443: { HTTP: true } }, Web: { "host.ts.net:443": { Handlers: { "/a": { Path: "/srv" } } } } },
+      "http://host.ts.net:443/a -> /srv", "serve --http=443 off"],
+    [{ Foreground: { id: JSON.parse(serving("443")) as unknown } },
+      "https://host.tailnet.ts.net/ -> http://127.0.0.1:4123", "stop the 'tailscale serve' command"],
+  ])("names the entry of Serve and the way to end it: %j", async (config, serves, off) => {
+    fs.writeFileSync(at("serve.json"), JSON.stringify(config));
+    const { code, output } = await setup(ALICE, FULL_TOKEN);
+    expect(code).toBe(1);
+    expect(output).toContain(serves);
+    expect(output).toContain(off);
+  });
+
+  it.each(["", "null", "{}", "not json", '{"TCP":[]}', '{"TCP":{"443":{}}}', `${serving("443")} junk`, serving("8443")])(
+    "is not stopped by this answer of Serve: %s",
+    async (answer) => {
+      fs.writeFileSync(at("serve.json"), answer);
+      expect((await setup(ALICE, FULL_TOKEN)).code).toBe(0);
+    },
+  );
+
+  it("passes a rerun while its own HAProxy has the port, and no other one", async () => {
+    await setup(ALICE, FULL_TOKEN);
+    fs.writeFileSync(at("listeners"), `LISTEN 0 4096 ${HERE}:443 0.0.0.0:* users:(("haproxy",pid=71,fd=6),("haproxy",pid=70,fd=6))\n`);
+    fs.writeFileSync(at("own-pids"), "70\n71\n");
+    expect((await run([], { SHIPIT_HTTPS_NAME: ALICE })).code).toBe(0);
+
+    fs.writeFileSync(at("own-pids"), "");
+    const other = await run([], { SHIPIT_HTTPS_NAME: ALICE });
+    expect(other.code).toBe(1);
+    expect(other.output).toContain("already in use (haproxy)");
+  });
+
+  it("reports the conflict in a rerun and in ShipIt's window when HAProxy cannot bind", async () => {
+    await setup(ALICE, FULL_TOKEN);
+    fs.writeFileSync(at("cannot-bind"), "");
+    fs.writeFileSync(at("listeners"), TAILSCALED);
+    fs.writeFileSync(at("serve.json"), serving("443"));
+    start(["serve"]);
+    await until(() => status().accessError
+      === "Port 443 is in use by Tailscale Serve (to turn it off: sudo tailscale serve --https=443 off).", "Serve named");
+    const rerun = await run([], { SHIPIT_HTTPS_NAME: ALICE });
+    expect(rerun.code).toBe(1);
+    expect(rerun.output).toContain("sudo tailscale serve --https=443 off");
+
+    fs.rmSync(at("serve.json"));
+    await until(() => status().accessError === "Port 443 is in use by tailscaled.", "program named");
+    fs.rmSync(at("listeners"));
+    fs.rmSync(at("cannot-bind"));
+    await until(() => status().accessError === "", "healthy again");
+  });
+
+  it("names the conflict when the port is taken while setup runs", async () => {
+    fs.writeFileSync(at("no-answer"), "");
+    fs.writeFileSync(at("on-certificate"), `echo '${serving("443")}' > "${at("serve.json")}"`);
+    const { code, output } = await setup(ALICE, FULL_TOKEN);
+    expect(code).toBe(1);
+    expect(output).toContain(`does not answer at https://${ALICE}: port 443 is in use (Tailscale Serve)`);
+    expect(output).toContain("sudo tailscale serve --https=443 off");
+  }, 120_000);
 
   it("says how to get a token only when it has none", async () => {
     const without = await run([], { SHIPIT_HTTPS_NAME: ALICE, SHIPIT_DESEC_TOKEN: "" });

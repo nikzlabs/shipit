@@ -229,6 +229,9 @@ given out no new ones since September 2026.
   certificate ends in some days, renewals fail: a click on it shows the last
   error, and running the script again on the server says what is wrong or
   repairs it.
+- "Port 443 is in use by Tailscale Serve" in ShipIt's top bar or in the script
+  means that an earlier `tailscale serve` has the port. The message has the command
+  that turns off only that entry; its `https://….ts.net` address then stops working.
 - "This site can't be reached" on one device only usually means that its DNS
   server hides names with private addresses. The README's "Https over Tailscale"
   section has the fix, in Tailscale's DNS settings.
