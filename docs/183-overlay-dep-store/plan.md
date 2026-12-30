@@ -359,6 +359,25 @@ for the dep dir, and the session user renamed a package directory of the base th
 string and the recreate of an older volume. `plugin-overlay.test.ts` and `overlay-session.test.ts`
 pin the two exclusions.
 
+### A base keeps its files' mtimes (Rust, 2026-12-30)
+
+`materializeTree` (`overlay-base.ts`) copies the mtime of each file and directory. Before, a base got
+the time and order of the copy. Cargo rebuilds a crate when the output of a dependency is newer than its
+own, so a shared `target` was mostly discarded: a new session of nushell compiled 402 of 611 crates
+(77 s) and now compiles its own 41 (14 s).
+
+- **A deduplicated file keeps the previous generation's mtime.** Its inode is shared, so setting a time
+  would change a published base. An older time can only make Cargo rebuild more, never less.
+- **A base published before this change keeps its wrong times** until the next publish that makes a new
+  generation. A content-equal publish does not.
+- **A base must not hold a project's own Cargo fingerprints.** A base file belongs to the UID that
+  published it, also after copy-up, so `utimensat` with an explicit time gets EPERM. Cargo ignores that
+  error, and then misses an edit made while a build runs (reproduced with a shim that refuses the call).
+  The recipe in `src/server/shipit-docs/rust.md` removes them with `cargo clean --workspace`.
+- **A cache that sessions write directly was rejected**: a changed `.crate` in a shared `CARGO_HOME` and
+  a changed `sccache` entry both ran in another build, which
+  `docs/276-shared-package-cache-integrity req 1` forbids.
+
 ### Reused vs dropped vs changed (relative to the whole-workspace implementation already on the branch)
 
 - **Reused as-is:** the rolling-base publish CAS + depth-cap flatten + force-push lineage reset

@@ -148,6 +148,7 @@ in `/shipit-docs/`, or a live command to run rather than a page to read.
 | Phone and tablet viewports, and freeform sizes | [previews.md](previews.md) |
 | Send the preview's browser errors to the agent, by hand or automatically | [previews.md](previews.md) — the Errors panel and the Auto-fix switch |
 | Android — build, snapshot-test, and drive an emulator as a service | `/shipit-docs/android.md` |
+| Rust — start each session with the toolchain and compiled libraries of an earlier one, after a one-time setup that you write into the repository | `/shipit-docs/rust.md` |
 | A browser you can drive yourself to check your own work | `/shipit-docs/preview.md` |
 
 ### The GitHub loop

@@ -16,6 +16,7 @@ you never touch, so it is the only place you can learn it. Start at
 | [wiki/](wiki/README.md) | **What ShipIt can do, for when the user asks** — the product, its features, and how to install and run it |
 | [environment.md](environment.md) | Container layout, paths, auto-git, hot reload |
 | [android.md](android.md) | Android — build/lint/test the baked toolchain, snapshot tests for visual checks, emulator-as-Compose-service for a live device |
+| [rust.md](rust.md) | Rust — toolchain, and compiled libraries shared between the repository's sessions |
 | [shipit-yaml.md](shipit-yaml.md) | Full `shipit.yaml` config reference |
 | [preview.md](preview.md) | Preview system — port detection, HMR, browser tools |
 | [compose.md](compose.md) | Writing `docker-compose.yml` for ShipIt, and controlling the services in it — `shipit service list/start/stop/restart/logs` |
