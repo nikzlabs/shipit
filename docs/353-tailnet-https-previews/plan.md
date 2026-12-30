@@ -97,6 +97,31 @@ warns. So two servers never take a name from each other in turns.
 deSEC's shortest lifetime for a record is 900 seconds, so after a change a device can need 15 minutes to find the
 new address.
 
+## When the port is taken (req 16)
+
+The setup checks the port before it changes anything, also in a rerun. The service checks it when its HAProxy stops.
+
+- **Tailscale Serve** is read from `tailscale serve status --json`. An entry for the port always counts, also while
+  HAProxy listens: tailscaled takes the connections from other devices before the kernel sees them
+  (`shouldProcessInbound` in Tailscale's `netstack.go`). The message names the address, the target and the command
+  for that kind of entry: `--https`, `--http`, `--tcp` or `--tls-terminated-tcp`. An entry that runs in a
+  terminal, without `--bg`, has no such command; it ends with its process. Serve's own services (`svc:`) have other
+  addresses and do not count. An answer that cannot be read counts as no entry; an entry without a target does
+  count, because tailscaled takes the port for it.
+- **Any other program** comes from `ss`, with its name. A listener that is bound to one interface
+  (`100.64.0.1%tailscale0:443`) counts too.
+- **This service's own HAProxy** is no conflict. Its processes are told apart by their systemd unit, so another
+  HAProxy still counts.
+
+The setup does not turn Serve off, because the user may rely on that address.
+
+**Not covered:**
+
+- An entry of Serve that is added while HAProxy runs takes the traffic, but HAProxy does not stop, so ShipIt's window
+  says nothing. A rerun of the setup finds it.
+- After a rename of the machine in Tailscale, Serve can keep an entry for the old name, and its `off` command does not
+  find that entry (tailscale/tailscale#7086). The printed way with another port still works.
+
 ## Who may listen, and what stays (req 9, 14)
 
 - The setup and the service run the same check as the http forwarder: without the egress sidecar's firewall,

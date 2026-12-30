@@ -39,6 +39,9 @@ nikzlabs/shipit#3479, and 6 to 14 from the user's answers of 2026-12-23 (see "Re
     `https` access either (docs/319-api-reach-through-host req 6).
 15. A server can have the name that is handed to deSEC as its own address, without a part in front, for example
     `https://ship.example.com`. The rest of the owned domain stays where it is.
+16. When something else uses the https port, such as Tailscale Serve, the setup stops before it changes anything. It
+    says what uses the port, and for Tailscale Serve the command that turns off only that entry. It never turns it off
+    itself. When this happens after the setup, ShipIt's window says the same.
 
 ## Open questions
 
@@ -67,3 +70,5 @@ _None._
 - 2026-12-30 — The user wants a part of their domain as the exact address, with nothing in front. Offered: change
   the script, move the whole domain to deSEC, or Cloudflare Tunnel. The user: "Change the script". Requirement 15
   was added.
+- 2026-12-30 — On a real server, an earlier `tailscale serve` had port 443: the setup changed DNS, waited two minutes
+  and failed with HAProxy's log. The user asked for requirement 16.
