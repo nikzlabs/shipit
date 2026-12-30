@@ -164,7 +164,7 @@ Each of these appears under a condition. The condition is part of the answer.
 | Address bar | Once the page has reported its location | The path and query the preview is on — never the generated host, which says nothing. Clicking it copies the full absolute URL |
 | Back | Always; disabled when the page has nowhere to go back to | Steps the preview's own history, never ShipIt's |
 | Refresh | Always | Reloads the preview |
-| Open in a new tab | Always; disabled until there is a URL | The page the preview is currently on, in a browser tab — not the app's root |
+| Open in a new tab | Always, except in a very narrow pane that shows the cookie warning sign, which then holds this link; disabled until there is a URL | The page the preview is currently on, in a browser tab — not the app's root |
 | Maximize / Restore | Always | The pane covers the whole browser window, toolbar included, and the same control puts it back. Escape also restores it, but only while the keyboard focus is outside the previewed page. The page does not reload either way |
 | Errors, with a count | Only when the page has *reported* errors to ShipIt — see "Errors" for why that is narrower than it sounds | Opens the error panel |
 | Auto-fix switch | Always | See "Errors", below |
@@ -265,12 +265,14 @@ permission for ShipIt's address is the next thing to check. The bar also does no
 recognition or for a service embedded in another service's page; the switch works
 there, and an embed also needs `allow="camera"` on its own `<iframe>`.
 
-**"Signing in to my app fails in the preview, but works in a new tab"** — look at
-the address ShipIt is open on. At a plain http Tailscale name (`http://….ts.net`) the
-browser keeps **no cookies** for the pane, because the preview comes from another site,
-`sslip.io`. Changing the app does not help. A **warning sign** in the preview toolbar,
-left of **Open preview in new tab**, says so and links the two ways out: the preview in
-its own tab, or ShipIt itself at its `sslip.io` address, where the pane keeps cookies.
+**"Signing in to my app fails in the preview, but works in a new tab"** — look
+whether the preview toolbar shows a **warning sign**, "Cookies do not work in this pane".
+It appears when ShipIt is open at a plain http Tailscale name (`http://….ts.net`) and the
+service's preview comes from `sslip.io`, the usual pair on a server with Tailscale. Those
+are two sites, so the browser keeps **no cookies** for the pane, and changing the app does
+not help. A click on the sign links the two ways out: the preview in its own tab, or
+ShipIt itself at its `sslip.io` address, where the pane keeps cookies (the user may have
+to select the service again there).
 The https address for a server ends it as well
 ([installing-and-updating.md](installing-and-updating.md)).
 

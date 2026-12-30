@@ -178,4 +178,12 @@ describe("PreviewToolbar cookie notice", () => {
     expect(screen.getByRole("link", { name: "open ShipIt at 100-64-1-2.sslip.io" }))
       .toHaveAttribute("href", "http://100-64-1-2.sslip.io/session/abc");
   });
+
+  it("takes the new-tab button's place only in a fully collapsed bar", () => {
+    const hidden = "group-data-[hide-service=true]/ptb:hidden";
+    const { rerender } = render(<PreviewToolbar {...baseProps} />);
+    expect(classOf(screen.getByRole("link", { name: "Open preview in new tab" }))).not.toContain(hidden);
+    rerender(<PreviewToolbar {...baseProps} cookieSafeUrl="http://100-64-1-2.sslip.io/" />);
+    expect(classOf(screen.getByRole("link", { name: "Open preview in new tab" }))).toContain(hidden);
+  });
 });

@@ -350,7 +350,12 @@ export function PreviewToolbar({
             rel="noopener noreferrer"
             title="Open preview in new tab"
             aria-label="Open preview in new tab"
-            className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "h-7 w-7 p-0")}
+            className={cn(
+              buttonVariants({ variant: "ghost", size: "sm" }),
+              "h-7 w-7 p-0",
+              // The cookie notice links the new tab too, so a narrow bar needs only one of them.
+              cookieSafeUrl && "group-data-[hide-service=true]/ptb:hidden",
+            )}
           >
             <ArrowSquareOutIcon size={ICON_SIZE.SM} />
           </a>
