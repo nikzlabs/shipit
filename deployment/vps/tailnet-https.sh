@@ -213,8 +213,19 @@ check_name() {
       "Give a part of a domain you own, for example ship.example.com."
 }
 
+print_token_steps() {
+  echo ""
+  echo "  This needs a token from deSEC, a free DNS service. If you have none yet:"
+  echo "    1. Create an account at https://desec.io and log in."
+  echo "    2. Open Token Management (https://desec.io/tokens) and click + for a new token."
+  echo "    3. Turn on 'Can create domains' and, in the advanced settings, 'Can manage tokens'."
+  echo "    4. Click Save. Copy the secret and keep it in a password manager. deSEC shows it only once."
+  echo ""
+}
+
 ask_token() {
   TOKEN="${SHIPIT_DESEC_TOKEN:-}"
+  [ -n "$TOKEN" ] || print_token_steps
   if [ -z "$TOKEN" ] && [ -t 0 ]; then
     read -rsp "  deSEC token (not shown): " TOKEN
     echo ""
@@ -616,6 +627,11 @@ setup() {
   NAME="$name" PORT="$port"
   if [ -z "$TOKEN" ] || [ -n "${SHIPIT_DESEC_TOKEN:-}" ] \
     || ! desec GET "/domains/?owns_qname=$NAME"; then
+    if [ -z "${SHIPIT_DESEC_TOKEN:-}" ]; then
+      echo ""
+      echo "  If a teammate gave you a token for $NAME, enter that one. From a token"
+      echo "  of your own, this server makes a limited one for its name, and keeps only that."
+    fi
     ask_token
   fi
 

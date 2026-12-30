@@ -555,8 +555,9 @@ own name only. A new deSEC account holds one such name, which is enough for all 
 deSEC also has free names, such as `yourteam.dedyn.io`. It gives out no new ones since 2026-09-21, until further
 notice. A name that you already have works in the same way.
 
-**By hand, once:** create the account at desec.io. There, create a token that may manage tokens and create
-domains. This is the *full token*: it can change everything in the account, so keep it in a password manager.
+**By hand, once:** create the account at desec.io. There, under Token Management, create a token with *Can create
+domains* and, in the advanced settings, *Can manage tokens*. The script prints these steps too. This
+is the *full token*: it can change everything in the account, so keep it in a password manager.
 
 **On each server,** after `tailscale.sh`:
 

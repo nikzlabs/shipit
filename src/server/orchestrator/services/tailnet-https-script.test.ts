@@ -368,6 +368,13 @@ echo '{}' > "$dir/certificates/$name.json"
     expect(desec.tokens).toHaveLength(1);
   });
 
+  it("says how to get a token only when it has none", async () => {
+    const without = await run([], { SHIPIT_HTTPS_NAME: ALICE, SHIPIT_DESEC_TOKEN: "" });
+    expect(without.code).toBe(1);
+    expect(without.output).toContain("https://desec.io/tokens");
+    expect((await setup(ALICE, FULL_TOKEN)).output).not.toContain("https://desec.io/tokens");
+  });
+
   it("refuses a port that is none", async () => {
     expect((await setup(ALICE, FULL_TOKEN, { SHIPIT_HTTPS_PORT: "70000" })).code).toBe(1);
     expect(desec.tokens).toHaveLength(1);
