@@ -146,6 +146,25 @@ describe("scanFileTree", () => {
     ]);
   });
 
+  it("hides a build folder by its marker, and shows a source folder named target", async () => {
+    for (const [dir, marker] of [["target", "CACHEDIR.TAG"], ["crates/a/target", ".rustc_info.json"]]) {
+      fs.mkdirSync(path.join(tmpDir, dir, "debug"), { recursive: true });
+      fs.writeFileSync(path.join(tmpDir, dir, marker), "Signature: 8a477f597d28d172789f06886806bc55\n");
+    }
+    fs.mkdirSync(path.join(tmpDir, "src", "target"), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, "src", "target", "x86.rs"), "");
+
+    // Neither is a marker: the tag has no signature, and the other is a directory.
+    fs.writeFileSync(path.join(tmpDir, "src", "target", "CACHEDIR.TAG"), "");
+    fs.mkdirSync(path.join(tmpDir, "src", "target", ".rustc_info.json"));
+
+    const tree = await scanFileTree(tmpDir);
+    expect(tree.map((n) => n.name)).toEqual(["crates", "src"]);
+    const flat = JSON.stringify(tree);
+    expect(flat).toContain("src/target/x86.rs");
+    expect(flat).not.toContain("crates/a/target");
+  });
+
   it("hides the uid sentinel whatever identity it is stamped with", async () => {
     fs.mkdirSync(path.join(tmpDir, ".shipit-uid-1000-1000"));
     fs.mkdirSync(path.join(tmpDir, ".shipit-uid-2000042-1000"));

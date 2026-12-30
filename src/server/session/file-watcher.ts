@@ -1,8 +1,10 @@
 import { EventEmitter } from "node:events";
+import fs, { type Stats } from "node:fs";
 import path from "node:path";
 
 import chokidar, { type FSWatcher } from "chokidar";
 
+import { isBuildOutputDir, isBuildOutputMarker } from "../shared/build-output-dir.js";
 import { isWorkspaceSkipDir } from "../shared/fs-constants.js";
 
 /** A report makes a browser on the Files tab list the workspace again, so not much shorter. */
@@ -18,6 +20,8 @@ export class FileWatcher extends EventEmitter {
   private debounceMs: number;
   private deadlineTimer: ReturnType<typeof setTimeout> | null = null;
   private watchedDir: string | null = null;
+  // Kept after the folder is deleted, so that a `cargo clean` is not reported file by file.
+  private buildOutputDirs = new Set<string>();
 
   constructor(debounceMs = 300) {
     super();
@@ -31,7 +35,7 @@ export class FileWatcher extends EventEmitter {
 
     try {
       this.watcher = chokidar.watch(dir, {
-        ignored: (filePath: string) => this.shouldIgnore(filePath),
+        ignored: (filePath: string, stats?: Stats) => this.shouldIgnore(filePath, stats),
         ignoreInitial: true,
         persistent: true,
       });
@@ -60,19 +64,36 @@ export class FileWatcher extends EventEmitter {
   stop(): void {
     this.clearTimers();
     this.pendingChanges.clear();
+    this.buildOutputDirs.clear();
     void this.watcher?.close();
     this.watcher = null;
     this.watchedDir = null;
   }
 
-  private shouldIgnore(filePath: string): boolean {
+  private shouldIgnore(filePath: string, stats?: Stats): boolean {
     if (this.watchedDir && filePath === this.watchedDir) return false;
 
     const rel = this.watchedDir ? path.relative(this.watchedDir, filePath) : filePath;
     if (!rel || rel.startsWith("..")) return false;
 
     const parts = rel.split(path.sep);
-    return parts.some((part) => isWorkspaceSkipDir(part) || IGNORE_FILES.has(part));
+    if (parts.some((part) => isWorkspaceSkipDir(part) || IGNORE_FILES.has(part))) return true;
+
+    for (const dir of this.buildOutputDirs) {
+      if (filePath === dir && fs.existsSync(dir) && !isBuildOutputDir(dir)) {
+        // Deleted, and made again as an ordinary folder.
+        this.buildOutputDirs.delete(dir);
+        return false;
+      }
+      if (filePath === dir || filePath.startsWith(dir + path.sep)) return true;
+    }
+    // A folder is normally marked before its watch begins. The marker's own event covers the other case.
+    const marked = stats?.isDirectory() && isBuildOutputDir(filePath) ? filePath
+      : parts.length > 1 && isBuildOutputMarker(filePath) ? path.dirname(filePath)
+        : null;
+    if (marked === null) return false;
+    this.buildOutputDirs.add(marked);
+    return true;
   }
 
   private toRelative(filePath: string): string | null {

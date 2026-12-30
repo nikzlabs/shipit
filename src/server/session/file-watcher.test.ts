@@ -206,6 +206,50 @@ describe.skipIf(isShipItSandbox)("FileWatcher", () => {
     watcher.stop();
   });
 
+  it.each(["CACHEDIR.TAG", ".rustc_info.json"])("ignores a build folder that holds %s, also when marked late", async (marker) => {
+    fs.mkdirSync(path.join(tmpDir, "target", "old"), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, "target", "old", "lib.d"), "");
+    fs.mkdirSync(path.join(tmpDir, "src", "target"), { recursive: true });
+    const watcher = new FileWatcher(50);
+    const emitSpy = vi.fn();
+    watcher.on("changes", emitSpy);
+    watcher.start(tmpDir);
+    await settle();
+
+    fs.writeFileSync(path.join(tmpDir, "target", marker), "Signature: 8a477f597d28d172789f06886806bc55\n");
+    await absenceWindow();
+    fs.mkdirSync(path.join(tmpDir, "target", "debug"));
+    fs.writeFileSync(path.join(tmpDir, "target", "debug", "app.d"), "");
+    fs.rmSync(path.join(tmpDir, "target"), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, "src", "target", "x86.rs"), "");
+
+    const source = path.join("src", "target", "x86.rs");
+    await waitUntil(() => seenPaths(emitSpy).includes(source));
+    await absenceWindow();
+    expect(seenPaths(emitSpy)).toContain(source);
+    expect(seenPaths(emitSpy).some((p) => p.startsWith("target"))).toBe(false);
+    watcher.stop();
+  });
+
+  it("watches a deleted build folder again when it comes back as a source folder", async () => {
+    const target = path.join(tmpDir, "target");
+    fs.mkdirSync(target);
+    fs.writeFileSync(path.join(target, ".rustc_info.json"), "{}");
+    const watcher = new FileWatcher(50);
+    const emitSpy = vi.fn();
+    watcher.on("changes", emitSpy);
+    watcher.start(tmpDir);
+    await settle();
+
+    fs.rmSync(target, { recursive: true });
+    await absenceWindow();
+    fs.mkdirSync(target);
+    fs.writeFileSync(path.join(target, "x86.rs"), "");
+    await waitUntil(() => seenPaths(emitSpy).includes(path.join("target", "x86.rs")));
+    expect(seenPaths(emitSpy)).toContain(path.join("target", "x86.rs"));
+    watcher.stop();
+  });
+
   it("ignores .git changes", async () => {
     const gitDir = path.join(tmpDir, ".git");
     fs.mkdirSync(gitDir, { recursive: true });

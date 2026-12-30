@@ -5,6 +5,7 @@ import { parseIssuePointers } from "../shared/doc-issue-pointers.js";
 import { frontmatterText } from "../shared/frontmatter-text.js";
 import { compareDocsByRecency } from "../shared/doc-sort.js";
 import { openWithinRoot } from "./session-file-open.js";
+import { isBuildOutputDir } from "../shared/build-output-dir.js";
 import { isWorkspaceSkipDir } from "../shared/fs-constants.js";
 import type { DocEntry } from "../shared/types.js";
 
@@ -126,6 +127,7 @@ async function readMarkdownEntry(
 
 async function scanMarkdownFiles(root: string, dir: string, prefix: string): Promise<DocEntry[]> {
   const entries = await fs.readdir(dir, { withFileTypes: true });
+  if (dir !== root && isBuildOutputDir(dir, entries)) return [];
   const results: DocEntry[] = [];
 
   for (const entry of entries) {
