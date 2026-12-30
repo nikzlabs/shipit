@@ -426,10 +426,12 @@ success (`emittedUnauthenticated`).
 - *A tick that finds the source missing while the row reads `authenticating` reports
   nothing* (`missing_credentials — waiting for auth_complete sign_in=in_progress`).
   `codex login --device-auth` first revokes the account's refresh token
-  (`POST /oauth/revoke` to the token host) and keeps `auth.json` until that request has
-  an answer, at most 10 s when none comes. Then it removes the file, before it asks for a
+  (`POST /oauth/revoke` to the token host) and removes `auth.json` before it asks for a
   device code, so the source is missing while the sign-in waits for the user (measured
-  offline on CLI 0.160.1, 2026-10-15; probe check (g)). A reconnect therefore asks the
+  offline on CLI 0.160.1, 2026-10-15; probe check (g)). When the file goes differs by
+  version: up to 0.177.4 the CLI keeps it until the revoke has an answer, at most 10 s
+  when none comes; 0.179.0 removes it before it sends the revoke (measured offline,
+  2026-12-30). Both remove it whether the revoke succeeds, fails or gets no answer. A reconnect therefore asks the
   token host to end the old grant, which the sessions' copies of the source share. The first measurement
   (2026-10-13) used a file without JWT-shaped tokens, which the CLI removes at once and
   does not revoke. A nudge
@@ -479,10 +481,12 @@ ends `revoked` and leaves the file as it was; a 400 `invalid_grant` ends
 `revoked` and a 400 `invalid_request` `unknown_failure`; a 429 and a 500 end `rate_limited`
 and `unknown_failure` after one request; a credential published during the call
 is kept; a session's own CLI (`codex exec`) refreshes only inside its
-5-minute window; and `codex login --device-auth` revokes the old refresh token and
-keeps `auth.json` until the answer, then removes the file before it asks for a
-device code and keeps it removed while it waits (the recorder answers the revoke
-after 1 s and never answers the device-code request). 20 checks, about 18 s, exit 1
+5-minute window; and `codex login --device-auth` revokes the old refresh token,
+and removes `auth.json` before it asks for a device code and keeps it removed
+while it waits (the recorder answers the revoke after 1 s and never answers the
+device-code request). Whether the file outlives the revoke is printed as an
+`info` line and not checked, because it changed in 0.179.0 and ShipIt depends on
+neither order (Known limits). 20 checks, about 18 s, exit 1
 on a failure. CI runs it as the
 job `codex-refresh-probe` (`.github/workflows/ci.yml`) on a pull request that
 changes `docker/agent-cli/package.json`, its lockfile or `install-agent-clis.sh`,
@@ -538,9 +542,10 @@ installs the CLI with the images' own `install-agent-clis.sh`
   is what brings the tick.
 - **Whether a resident `codex app-server` refreshes with no turn in progress**
   was not measured. For Claude this was seen in production.
-- **A sign-in keeps the old credential for one request.** The login CLI removes
-  `auth.json` only after its revoke has an answer: one round trip to the token host,
-  and up to 10 s when none comes. In that window the source is present while the row
+- **Up to CLI 0.177.4, a sign-in keeps the old credential for one request.** The login
+  CLI removes `auth.json` only after its revoke has an answer: one round trip to the
+  token host, and up to 10 s when none comes. 0.179.0 removes the file before it sends
+  the revoke, which leaves only the moment between the spawn and the removal. In that window the source is present while the row
   reads `authenticating`, so the stand-down above does not apply. A tick in that window
   that sends a refresh (inside the 45-minute margin, or forced) sends a grant that is
   being revoked. If the token host refuses it, the file still holds that credential at

@@ -392,17 +392,22 @@ async function main() {
       `(f) a session's CLI refreshes before its model call with ${minutes(SESSION_CLI_REFRESH_WINDOW_MS - 60_000)} left`,
       `token requests=${inside.tokenRequests.length} first=${inside.order[0]?.kind}`);
 
-    // (g) A sign-in revokes the old grant, then removes the account's file before it waits for the user.
+    // (g) A sign-in revokes the old grant, and the account's file is gone before the CLI waits for the user.
+    // Whether the file outlives the revoke is reported, not checked: 0.177.4 kept it until the answer and
+    // 0.179.0 removes it first, and ShipIt needs neither (docs/154-codex-oauth-refresh-readiness, Known limits).
     const login = await loginStart(recorder, "g-login");
     const [revoke, deviceCode] = login.requests;
     const seen = login.requests.map((request) => request.kind).join(",") || "none";
     check(
       revoke?.kind === "revoke" && revoke.method === "POST" && revoke.host === "auth.openai.com"
-        && revoke.body.token === refreshToken("ORIGINAL") && revoke.body.token_type_hint === "refresh_token"
-        && revoke.fileAtArrival === true && revoke.fileAtAnswer === true,
-      "(g) codex login --device-auth first revokes the account's refresh token, and keeps auth.json until the answer",
-      `requests=${seen} method=${revoke?.method} file at revoke=${revoke?.fileAtArrival} file at answer=${revoke?.fileAtAnswer}`,
+        && revoke.body.token === refreshToken("ORIGINAL") && revoke.body.token_type_hint === "refresh_token",
+      "(g) codex login --device-auth first revokes the account's refresh token",
+      `requests=${seen} method=${revoke?.method} token=${markOf(revoke?.body?.token)} hint=${revoke?.body?.token_type_hint}`,
     );
+    const fileAtRevoke = revoke?.fileAtArrival === false ? "removed before the revoke"
+      : revoke?.fileAtAnswer === true ? "kept until the revoke's answer"
+      : `arrival=${revoke?.fileAtArrival} answer=${revoke?.fileAtAnswer}`;
+    console.log(`info  (g) auth.json: ${fileAtRevoke}`);
     check(seen === "revoke,device_code" && deviceCode.method === "POST" && deviceCode.fileAtArrival === false
       && !login.fileWhileWaiting && login.waiting,
       "(g) it removes auth.json before it asks for a device code, and the file stays gone while it waits",
