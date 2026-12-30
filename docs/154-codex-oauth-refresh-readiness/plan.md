@@ -483,8 +483,8 @@ and `unknown_failure` after one request; a credential published during the call
 is kept; a session's own CLI (`codex exec`) refreshes only inside its
 5-minute window; and `codex login --device-auth` revokes the old refresh token,
 and removes `auth.json` before it asks for a device code and keeps it removed
-while it waits (the recorder answers the revoke after 1 s and never answers the
-device-code request). Whether the file outlives the revoke is printed as an
+while it waits (the recorder answers the revoke after 1 s, answers the device-code
+request with a synthetic code, and never answers the first poll for the approval). Whether the file outlives the revoke is printed as an
 `info` line and not checked, because it changed in 0.179.0 and ShipIt depends on
 neither order (Known limits). 20 checks, about 18 s, exit 1
 on a failure. CI runs it as the
@@ -552,6 +552,12 @@ installs the CLI with the images' own `install-agent-clis.sh`
   the verdict, and the account is not already announced, the refresher reports it: the
   `agent_auth_failed` event closes the sign-in that the user is in and sets the row
   `auth_failed` while the login CLI still runs. The sign-in starts no tick itself.
+- **A sign-in cancelled or cut by a restart during the revoke ends `unavailable` on
+  0.179.0.** `cancelAccountAuth` and `endInterruptedSignIns` set the row from the file.
+  On 0.177.4 the file was still there until the revoke's answer, so the row went back to
+  `ready`, over a grant whose revoke had already been sent. On 0.179.0 the file is gone,
+  and the account needs a new sign-in. ShipIt does not save and restore the file: the
+  grant it would put back is the one the CLI asked the token host to end.
 
 ### Key files (2026-10)
 
