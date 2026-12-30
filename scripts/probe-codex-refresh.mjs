@@ -77,7 +77,7 @@ function startRecorder() {
     key: fs.readFileSync(path.join(root, "leaf.key")),
     cert: fs.readFileSync(path.join(root, "leaf.pem")),
   });
-  // `login`: note whether `watch` exists at each request, answer a revoke late, and never answer the rest.
+  // `login`: note whether `watch` exists at each request, answer a revoke late and a device code at once, and never answer the rest.
   const recorder = { requests: [], tokenAnswer: "ok", login: false, watch: "", held: [], port: 0, close: () => {} };
 
   const answerToken = (res) => {
@@ -108,6 +108,7 @@ function startRecorder() {
       const kind = url.startsWith("/oauth/token") ? "token"
         : url.startsWith("/oauth/revoke") ? "revoke"
         : url.startsWith("/api/accounts/deviceauth/usercode") ? "device_code"
+        : url.startsWith("/api/accounts/deviceauth/token") ? "device_poll"
         : req.method === "POST" && /\/responses(\?|$)/.test(url) ? "model" : "other";
       let parsed = {};
       try { parsed = JSON.parse(body); } catch { /* not JSON */ }
@@ -120,6 +121,10 @@ function startRecorder() {
           res.writeHead(200, { "content-type": "application/json" });
           res.end("{}");
         }, LOGIN_REVOKE_ANSWER_MS);
+      } else if (recorder.login && kind === "device_code") {
+        request.fileAtArrival = fs.existsSync(recorder.watch);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ device_auth_id: "probe-device", user_code: "PRBE-12345", interval: "1" }));
       } else if (recorder.login) {
         request.fileAtArrival = fs.existsSync(recorder.watch);
         recorder.held.push(res);
@@ -272,7 +277,7 @@ function sessionTurn(recorder, name, msLeft) {
   });
 }
 
-// The login CLI up to its device-code request, which the recorder holds: the sign-in goes no further.
+// The login CLI up to its first poll for the user's approval, which the recorder holds: the sign-in goes no further.
 async function loginStart(recorder, name) {
   const home = path.join(root, name);
   writeAuth(home, "ORIGINAL", 10 * DAY_MS);
@@ -295,9 +300,9 @@ async function loginStart(recorder, name) {
     return condition();
   };
   try {
-    const deviceCode = () => recorder.requests.find((request) => request.kind === "device_code");
-    await waitFor(deviceCode, LOGIN_DEVICE_CODE_MS);
-    if (deviceCode()) await sleep(LOGIN_WAIT_MS);
+    const poll = () => recorder.requests.find((request) => request.kind === "device_poll");
+    await waitFor(poll, LOGIN_DEVICE_CODE_MS);
+    if (poll()) await sleep(LOGIN_WAIT_MS);
     return {
       requests: recorder.requests.map((request) => ({ ...request })),
       fileWhileWaiting: fs.existsSync(authFile(home)),
@@ -392,21 +397,21 @@ async function main() {
       `(f) a session's CLI refreshes before its model call with ${minutes(SESSION_CLI_REFRESH_WINDOW_MS - 60_000)} left`,
       `token requests=${inside.tokenRequests.length} first=${inside.order[0]?.kind}`);
 
-    // (g) A sign-in revokes the old grant, then removes the account's file before it waits for the user.
+    // The file at the revoke is printed, not checked: it changed in 0.179.0 (docs/154-codex-oauth-refresh-readiness).
     const login = await loginStart(recorder, "g-login");
-    const [revoke, deviceCode] = login.requests;
+    const [revoke, deviceCode, poll] = login.requests;
     const seen = login.requests.map((request) => request.kind).join(",") || "none";
     check(
       revoke?.kind === "revoke" && revoke.method === "POST" && revoke.host === "auth.openai.com"
-        && revoke.body.token === refreshToken("ORIGINAL") && revoke.body.token_type_hint === "refresh_token"
-        && revoke.fileAtArrival === true && revoke.fileAtAnswer === true,
-      "(g) codex login --device-auth first revokes the account's refresh token, and keeps auth.json until the answer",
-      `requests=${seen} method=${revoke?.method} file at revoke=${revoke?.fileAtArrival} file at answer=${revoke?.fileAtAnswer}`,
+        && revoke.body.token === refreshToken("ORIGINAL") && revoke.body.token_type_hint === "refresh_token",
+      "(g) codex login --device-auth first revokes the account's refresh token",
+      `requests=${seen} method=${revoke?.method} token=${markOf(revoke?.body?.token)} hint=${revoke?.body?.token_type_hint}`,
     );
-    check(seen === "revoke,device_code" && deviceCode.method === "POST" && deviceCode.fileAtArrival === false
-      && !login.fileWhileWaiting && login.waiting,
-      "(g) it removes auth.json before it asks for a device code, and the file stays gone while it waits",
-      `requests=${seen} file at device code=${deviceCode?.fileAtArrival} file while waiting=${login.fileWhileWaiting} cli=${login.waiting ? "waiting" : "exited"}`);
+    console.log(`info  (g) auth.json at the revoke: arrival=${revoke?.fileAtArrival} answer=${revoke?.fileAtAnswer}`);
+    check(seen === "revoke,device_code,device_poll" && deviceCode.method === "POST" && deviceCode.fileAtArrival === false
+      && poll.fileAtArrival === false && !login.fileWhileWaiting && login.waiting,
+      "(g) it removes auth.json before it asks for a device code, and the file stays gone while it waits for the approval",
+      `requests=${seen} file at device code=${deviceCode?.fileAtArrival} file at poll=${poll?.fileAtArrival} file while waiting=${login.fileWhileWaiting} cli=${login.waiting ? "waiting" : "exited"}`);
   } finally {
     recorder.close();
   }
