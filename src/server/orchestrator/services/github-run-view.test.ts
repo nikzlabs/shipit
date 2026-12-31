@@ -26,12 +26,12 @@ const view = (logs: Record<number, JobLogResult>) =>
 describe("viewWorkflowRun logs", () => {
   it("says why a job has no log instead of printing an empty section", async () => {
     const result = await view({
-      10: { ok: false, reason: "GitHub has no log for this job (HTTP 404: Not Found)" },
+      10: { ok: false, reason: "GitHub has no log available for this job (HTTP 404: Not Found)" },
       11: { ok: true, text: "ok\n" },
     });
     expect(result?.logs).toBe([
       "===== build (failure) =====",
-      "(no log: GitHub has no log for this job (HTTP 404: Not Found))",
+      "(no log: GitHub has no log available for this job (HTTP 404: Not Found))",
       "",
       "===== test (failure) =====",
       "ok",
@@ -48,5 +48,24 @@ describe("viewWorkflowRun logs", () => {
       "line 51",
     ]);
     expect(build.endsWith("line 250")).toBe(true);
+  });
+
+  it("keeps the end of a log and every header's body under the size cap", async () => {
+    const wide = (tag: string) =>
+      `${Array.from({ length: 200 }, (_, i) => `${tag} ${i} ${"x".repeat(240)}`).join("\n")}\nError: ${tag} failed`;
+    const result = await view({ 10: { ok: true, text: wide("build") }, 11: { ok: true, text: wide("test") } });
+    const logs = result?.logs ?? "";
+    expect(logs.length).toBeLessThanOrEqual(50_000);
+    expect(logs).toContain("Error: build failed");
+    expect(logs).not.toMatch(/=====\n?$/);
+    expect(logs).toMatch(/Error: test failed$|more job\(s\) not shown\)$/);
+  });
+
+  it("stays under the size cap when a first log alone fills it", async () => {
+    const result = await view({ 10: { ok: true, text: `${"x".repeat(60_000)}\nError: build failed` }, 11: { ok: true, text: "short" } });
+    const logs = result?.logs ?? "";
+    expect(logs.length).toBeLessThanOrEqual(50_000);
+    expect(logs).toContain("Error: build failed");
+    expect(logs.endsWith("… (log output truncated: 1 more job(s) not shown)")).toBe(true);
   });
 });

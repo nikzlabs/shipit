@@ -111,7 +111,6 @@ export async function getCheckRunAnnotations(
 
 export type JobLogResult = { ok: true; text: string } | { ok: false; reason: string };
 
-/** `reason` says why there is no log text, so a caller can tell a missing log from an empty one. */
 export async function readJobLog(
   token: string,
   owner: string,
@@ -129,10 +128,12 @@ export async function readJobLog(
     return { ok: false, reason: `the request to GitHub failed: ${errorText(err)}` };
   }
   if (!res.ok) {
+    // GitHub redirects the download to its log storage, whose error body is not GitHub's JSON.
+    if (res.redirected) return { ok: false, reason: `the log download failed (HTTP ${res.status})` };
     const detail = await parseGitHubError(res);
     return res.status === 404 || res.status === 410
-      ? { ok: false, reason: `GitHub has no log for this job (HTTP ${res.status}: ${detail})` }
-      : { ok: false, reason: `GitHub refused the log (HTTP ${res.status}: ${detail})` };
+      ? { ok: false, reason: `GitHub has no log available for this job (HTTP ${res.status}: ${detail})` }
+      : { ok: false, reason: `GitHub refused the log request (HTTP ${res.status}: ${detail})` };
   }
   try {
     const text = await res.text();
@@ -147,12 +148,3 @@ function errorText(err: unknown): string {
   return `${err instanceof Error ? err.message : String(err)}${cause}`;
 }
 
-export async function getJobLogs(
-  token: string,
-  owner: string,
-  repo: string,
-  jobId: number,
-): Promise<string> {
-  const result = await readJobLog(token, owner, repo, jobId);
-  return result.ok ? result.text : "";
-}

@@ -1185,6 +1185,9 @@ export async function listPullRequests(
 
 const RUN_LOG_TAIL_LINES = 200;
 const RUN_LOG_MAX_CHARS = 50_000;
+const RUN_LOG_MARKER_CHARS = 60;
+const RUN_LOG_SEPARATOR = "\n\n";
+const RUN_LOG_MIN_BODY_CHARS = 200;
 
 const FAILED_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure"]);
 
@@ -1229,19 +1232,25 @@ async function collectRunLogs(
     : jobs;
   const parts: string[] = [];
   let total = 0;
-  for (const job of selected) {
-    if (total >= RUN_LOG_MAX_CHARS) {
-      parts.push("… (log output truncated)");
+  for (const [index, job] of selected.entries()) {
+    const header = `===== ${job.name} (${job.conclusion ?? job.status}) =====`;
+    const separator = parts.length > 0 ? RUN_LOG_SEPARATOR.length : 0;
+    // Room is kept for the marker that names the jobs a later pass leaves out.
+    const reserve = index < selected.length - 1 ? RUN_LOG_MARKER_CHARS + RUN_LOG_SEPARATOR.length : 0;
+    // Keep the end of a log, where a failure is, and never leave a header without a body.
+    const room = RUN_LOG_MAX_CHARS - total - separator - header.length - 1 - RUN_LOG_MARKER_CHARS - reserve;
+    if (room < RUN_LOG_MIN_BODY_CHARS) {
+      parts.push(`… (log output truncated: ${selected.length - index} more job(s) not shown)`);
       break;
     }
     const log = await githubAuthManager.readJobLog(owner, repo, job.databaseId);
-    const header = `===== ${job.name} (${job.conclusion ?? job.status}) =====`;
-    const body = log.ok ? lastLines(log.text, RUN_LOG_TAIL_LINES) : `(no log: ${log.reason})`;
-    const chunk = `${header}\n${body}`.slice(0, RUN_LOG_MAX_CHARS - total);
+    let body = log.ok ? lastLines(log.text, RUN_LOG_TAIL_LINES) : `(no log: ${log.reason})`;
+    if (body.length > room) body = `… (cut to its last ${room} characters)\n${body.slice(-room)}`;
+    const chunk = `${header}\n${body}`;
     parts.push(chunk);
-    total += chunk.length;
+    total += separator + chunk.length;
   }
-  return parts.join("\n\n");
+  return parts.join(RUN_LOG_SEPARATOR);
 }
 
 export async function listWorkflowRuns(
