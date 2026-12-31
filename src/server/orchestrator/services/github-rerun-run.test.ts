@@ -25,7 +25,7 @@ function run(over: Partial<WorkflowRunSummary> = {}): WorkflowRunSummary {
     workflowDatabaseId: 1, headBranch: BRANCH, headSha: HEAD, event: "pull_request",
     status: "completed", conclusion: "failure",
     createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:05:00Z",
-    url: "https://github.com/o/r/actions/runs/42",
+    url: "https://github.com/o/r/actions/runs/42", attempt: 1,
     ...over,
   };
 }

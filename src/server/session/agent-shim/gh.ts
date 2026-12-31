@@ -43,7 +43,7 @@ Supported subcommands:
   gh pr merge    [<number>] [--merge|--squash|--rebase] [--auto]   (Sandbox sessions with "Allow merging PRs" only)
 
   gh run list      [-w WORKFLOW] [-b BRANCH] [-s STATUS] [-L LIMIT] [--json FIELDS] [-q|--jq EXPR]
-  gh run view      [<run-id>] [--log] [--log-failed] [--json FIELDS] [-q|--jq EXPR]
+  gh run view      [<run-id>] [--attempt N] [--log] [--log-failed] [--json FIELDS] [-q|--jq EXPR]
   gh run rerun     [<run-id>] [--failed]      (your branch, your commit, push/PR runs)
   gh workflow list [--json FIELDS] [-q|--jq EXPR]
   gh workflow view <workflow> [--json FIELDS] [-q|--jq EXPR]
@@ -174,7 +174,7 @@ const PR_LIST_STATES = ["open", "closed", "merged", "all"];
 
 const RUN_JSON_FIELDS = [
   "conclusion", "createdAt", "databaseId", "displayTitle", "event", "headBranch",
-  "headSha", "number", "status", "updatedAt", "url", "workflowDatabaseId", "workflowName",
+  "headSha", "number", "status", "updatedAt", "url", "workflowDatabaseId", "workflowName", "attempt",
 ];
 const RUN_VIEW_JSON_FIELDS = [...RUN_JSON_FIELDS, "jobs", "logs"];
 
@@ -799,6 +799,7 @@ async function handleRunView(args: string[], deps: RunDeps): Promise<void> {
     values: {
       "--json": "json",
       "--repo": "repo", "-R": "repo",
+      "--attempt": "attempt", "-a": "attempt",
       ...JQ_FLAGS,
     },
     booleans: {
@@ -813,8 +814,13 @@ async function handleRunView(args: string[], deps: RunDeps): Promise<void> {
   const fields = requestedFields(parsed, deps, "gh run view", RUN_VIEW_JSON_FIELDS);
   const wantsLog = parsed.booleans.has("log");
   const wantsLogFailed = parsed.booleans.has("logFailed");
+  const attempt = parsed.values.attempt;
+  if (attempt !== undefined && !/^[1-9]\d*$/.test(attempt)) {
+    fail(deps.io, `gh run view: --attempt takes a positive whole number, not "${attempt}".`);
+  }
   const qs = targetQuery(deps, parsed.values.repo, {
     id: parsed.positional[0],
+    attempt,
     log: wantsLog ? "true" : undefined,
     logFailed: wantsLogFailed ? "true" : undefined,
   });
@@ -835,7 +841,7 @@ async function handleRunView(args: string[], deps: RunDeps): Promise<void> {
 
   const lines = [
     `${asString(run.displayTitle)} · ${asString(run.workflowName)} #${asString(run.number)}`,
-    `${asString(run.status)}${run.conclusion ? ` (${asString(run.conclusion)})` : ""}`.trim(),
+    `${asString(run.status)}${run.conclusion ? ` (${asString(run.conclusion)})` : ""}${run.attempt ? ` · attempt ${asString(run.attempt)}` : ""}`.trim(),
     `${asString(run.headBranch)} · ${asString(run.event)}`,
     asString(run.url),
   ];

@@ -331,10 +331,11 @@ describe("agent-ops routes", () => {
 
   it("GET /agent-ops/run/view forwards id + log flags to /actions/runs/view", async () => {
     client.setResponse("GET", "/actions/runs/view", { ok: true, status: 200, body: { run: null } });
-    await app.inject({ method: "GET", url: "/agent-ops/run/view?id=42&logFailed=true" });
+    await app.inject({ method: "GET", url: "/agent-ops/run/view?id=42&attempt=2&logFailed=true" });
     const path = client.calls[0].path;
     expect(path.split("?")[0]).toBe("/actions/runs/view");
     expect(path).toContain("id=42");
+    expect(path).toContain("attempt=2");
     expect(path).toContain("logFailed=true");
   });
 

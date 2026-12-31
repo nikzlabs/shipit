@@ -1220,12 +1220,26 @@ async function resolveWorkflowFile(
   return String(match.id);
 }
 
+/** Stores a job's whole log and returns the path the agent reads it at. */
+export type SaveRunLog = (job: WorkflowJobSummary, text: string) => string;
+
+function savedLogLine(saveLog: SaveRunLog | undefined, job: WorkflowJobSummary, text: string): string {
+  if (!saveLog) return "";
+  const lineCount = text.replace(/\n+$/, "").split("\n").length;
+  try {
+    return `\n(whole log, ${lineCount} lines: ${saveLog(job, text)})`;
+  } catch (err) {
+    return `\n(the whole log could not be saved: ${getErrorMessage(err)})`;
+  }
+}
+
 async function collectRunLogs(
   githubAuthManager: GitHubAuthManager,
   owner: string,
   repo: string,
   jobs: WorkflowJobSummary[],
   onlyFailed: boolean,
+  saveLog: SaveRunLog | undefined,
 ): Promise<string> {
   const selected = onlyFailed
     ? jobs.filter((j) => j.conclusion !== null && FAILED_CONCLUSIONS.has(j.conclusion))
@@ -1233,7 +1247,8 @@ async function collectRunLogs(
   const parts: string[] = [];
   let total = 0;
   for (const [index, job] of selected.entries()) {
-    const header = `===== ${job.name} (${job.conclusion ?? job.status}) =====`;
+    const log = await githubAuthManager.readJobLog(owner, repo, job.databaseId);
+    const header = `===== ${job.name} (${job.conclusion ?? job.status}) =====${log.ok ? savedLogLine(saveLog, job, log.text) : ""}`;
     const separator = parts.length > 0 ? RUN_LOG_SEPARATOR.length : 0;
     // Room is kept for the marker that names the jobs a later pass leaves out.
     const reserve = index < selected.length - 1 ? RUN_LOG_MARKER_CHARS + RUN_LOG_SEPARATOR.length : 0;
@@ -1243,7 +1258,6 @@ async function collectRunLogs(
       parts.push(`… (log output truncated: ${selected.length - index} more job(s) not shown)`);
       break;
     }
-    const log = await githubAuthManager.readJobLog(owner, repo, job.databaseId);
     let body = log.ok ? lastLines(log.text, RUN_LOG_TAIL_LINES) : `(no log: ${log.reason})`;
     if (body.length > room) body = `… (cut to its last ${room} characters)\n${body.slice(-room)}`;
     const chunk = `${header}\n${body}`;
@@ -1275,7 +1289,9 @@ export async function listWorkflowRuns(
 export async function viewWorkflowRun(
   git: GitManager,
   githubAuthManager: GitHubAuthManager,
-  options: { runId?: number; log?: boolean; logFailed?: boolean; remoteUrl?: string } = {},
+  options: {
+    runId?: number; attempt?: number; log?: boolean; logFailed?: boolean; remoteUrl?: string; saveLog?: SaveRunLog;
+  } = {},
 ): Promise<{ run: WorkflowRunSummary; jobs: WorkflowJobSummary[]; logs: string } | null> {
   const remote = await requireGitHubRemote(git, githubAuthManager, options.remoteUrl);
 
@@ -1290,12 +1306,12 @@ export async function viewWorkflowRun(
     runId = recent[0].databaseId;
   }
 
-  const run = await githubAuthManager.getWorkflowRun(remote.owner, remote.repo, runId);
+  const run = await githubAuthManager.getWorkflowRun(remote.owner, remote.repo, runId, options.attempt);
   if (!run) return null;
-  const jobs = await githubAuthManager.listWorkflowRunJobs(remote.owner, remote.repo, runId);
+  const jobs = await githubAuthManager.listWorkflowRunJobs(remote.owner, remote.repo, runId, options.attempt);
   const wantLogs = options.log === true || options.logFailed === true;
   const logs = wantLogs
-    ? await collectRunLogs(githubAuthManager, remote.owner, remote.repo, jobs, options.logFailed === true)
+    ? await collectRunLogs(githubAuthManager, remote.owner, remote.repo, jobs, options.logFailed === true, options.saveLog)
     : "";
   return { run, jobs, logs };
 }

@@ -14,6 +14,7 @@ export interface WorkflowRunSummary {
   createdAt: string;
   updatedAt: string;
   url: string;
+  attempt: number;
 }
 
 export interface WorkflowJobSummary {
@@ -47,6 +48,7 @@ interface RawRun {
   conclusion: string | null;
   created_at: string;
   updated_at: string;
+  run_attempt?: number;
   html_url: string;
 }
 
@@ -66,6 +68,7 @@ function mapRun(r: RawRun): WorkflowRunSummary {
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     url: r.html_url,
+    attempt: r.run_attempt ?? 1,
   };
 }
 
@@ -90,14 +93,19 @@ export async function listWorkflowRuns(
   return (data.workflow_runs ?? []).map(mapRun);
 }
 
+function attemptPath(attempt: number | undefined): string {
+  return attempt === undefined ? "" : `/attempts/${attempt}`;
+}
+
 export async function getWorkflowRun(
   token: string,
   owner: string,
   repo: string,
   runId: number,
+  attempt?: number,
 ): Promise<WorkflowRunSummary | null> {
   const res = await fetchGitHub(
-    `https://api.github.com/repos/${owner}/${repo}/actions/runs/${runId}`,
+    `https://api.github.com/repos/${owner}/${repo}/actions/runs/${runId}${attemptPath(attempt)}`,
     token,
   );
   if (res.status === 404) return null;
@@ -110,9 +118,10 @@ export async function listWorkflowRunJobs(
   owner: string,
   repo: string,
   runId: number,
+  attempt?: number,
 ): Promise<WorkflowJobSummary[]> {
   const res = await fetchGitHub(
-    `https://api.github.com/repos/${owner}/${repo}/actions/runs/${runId}/jobs?per_page=100`,
+    `https://api.github.com/repos/${owner}/${repo}/actions/runs/${runId}${attemptPath(attempt)}/jobs?per_page=100`,
     token,
   );
   if (!res.ok) throw new Error(await parseGitHubError(res));

@@ -4,23 +4,30 @@ import type { GitHubAuthManager } from "../github-auth.js";
 import type { GitManager } from "../../shared/git.js";
 import type { JobLogResult } from "../github-auth-checks.js";
 
-function manager(logs: Record<number, JobLogResult>): GitHubAuthManager {
+function manager(logs: Record<number, JobLogResult>, calls: unknown[][] = []): GitHubAuthManager {
   return {
     authenticated: true,
-    getWorkflowRun: async () => ({ databaseId: 1, status: "completed", conclusion: "failure" }),
-    listWorkflowRunJobs: async () => [
+    getWorkflowRun: async (...args: unknown[]) => {
+      calls.push(["run", ...args]);
+      return { databaseId: 1, status: "completed", conclusion: "failure" };
+    },
+    listWorkflowRunJobs: async (...args: unknown[]) => {
+      calls.push(["jobs", ...args]);
+      return [
       { databaseId: 10, name: "build", status: "completed", conclusion: "failure" },
       { databaseId: 11, name: "test", status: "completed", conclusion: "failure" },
-    ],
+      ];
+    },
     readJobLog: async (_o: string, _r: string, id: number) => logs[id],
   } as unknown as GitHubAuthManager;
 }
 
-const view = (logs: Record<number, JobLogResult>) =>
-  viewWorkflowRun({ getRemotes: async () => [] } as unknown as GitManager, manager(logs), {
+const view = (logs: Record<number, JobLogResult>, extra: Partial<Parameters<typeof viewWorkflowRun>[2]> = {}, calls: unknown[][] = []) =>
+  viewWorkflowRun({ getRemotes: async () => [] } as unknown as GitManager, manager(logs, calls), {
     runId: 1,
     logFailed: true,
     remoteUrl: "https://github.com/owner/repo.git",
+    ...extra,
   });
 
 describe("viewWorkflowRun logs", () => {
@@ -67,5 +74,32 @@ describe("viewWorkflowRun logs", () => {
     expect(logs.length).toBeLessThanOrEqual(50_000);
     expect(logs).toContain("Error: build failed");
     expect(logs.endsWith("… (log output truncated: 1 more job(s) not shown)")).toBe(true);
+  });
+
+  it("reads the attempt it is asked for", async () => {
+    const calls: unknown[][] = [];
+    await view({ 10: { ok: true, text: "a" }, 11: { ok: true, text: "b" } }, { attempt: 2 }, calls);
+    expect(calls).toEqual([["run", "owner", "repo", 1, 2], ["jobs", "owner", "repo", 1, 2]]);
+  });
+
+  it("names where each whole log was saved", async () => {
+    const saved: string[] = [];
+    const result = await view(
+      { 10: { ok: true, text: "one\ntwo\n" }, 11: { ok: false, reason: "GitHub returned an empty log for this job" } },
+      { saveLog: (job, text) => { saved.push(text); return `/session-state/run-logs/${job.name}-${job.databaseId}.log`; } },
+    );
+    expect(saved).toEqual(["one\ntwo\n"]);
+    expect(result?.logs.split("\n").slice(0, 2)).toEqual([
+      "===== build (failure) =====",
+      "(whole log, 2 lines: /session-state/run-logs/build-10.log)",
+    ]);
+  });
+
+  it("still shows the log when it cannot be saved", async () => {
+    const result = await view(
+      { 10: { ok: true, text: "boom" }, 11: { ok: true, text: "ok" } },
+      { saveLog: () => { throw new Error("disk full"); } },
+    );
+    expect(result?.logs).toContain("(the whole log could not be saved: disk full)\nboom");
   });
 });

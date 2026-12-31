@@ -71,6 +71,7 @@ What this means in practice:
 | `/workspace/.pnpm-store` | **This session's own pnpm store.** Not shared with any other session — see [The pnpm store is yours alone](#the-pnpm-store-is-yours-alone). |
 | `/session-state/npm-cache` | **`npm_config_cache` points here** — your session's own npm cache. Private to this session. |
 | `/session-state/playwright-browsers` | **`PLAYWRIGHT_BROWSERS_PATH` points here** — browser builds for the project's Playwright. Private to this session, writable, and kept across container restarts. See [Playwright](#playwright). |
+| `/session-state/run-logs` | Whole job logs that `gh run view --log` / `--log-failed` saved, one file per job and attempt. Not in git. |
 | `/opt/playwright-browsers` | The image's browser builds. **Read-only.** |
 | `/home/shipit` | Your home directory. Agent credentials (via symlink), npm global prefix, and caches live here. |
 

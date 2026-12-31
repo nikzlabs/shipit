@@ -1246,6 +1246,27 @@ describe("gh run view", () => {
     expect(out.stdout).toContain("boom: error");
   });
 
+  it("forwards --attempt and shows which attempt it printed", async () => {
+    const out = await run(
+      ["run", "view", "42", "--attempt", "2"],
+      {
+        "GET /agent-ops/run/view": {
+          status: 200,
+          body: { run: { displayTitle: "X", workflowName: "CI", number: 1, status: "completed", conclusion: "failure", attempt: 2 }, jobs: [], logs: "" },
+        },
+      },
+    );
+    expect(out.calls[0].path).toContain("attempt=2");
+    expect(out.stdout).toContain("completed (failure) · attempt 2");
+  });
+
+  it("refuses an --attempt that is not a positive whole number", async () => {
+    const out = await run(["run", "view", "42", "--attempt", "0"], {});
+    expect(out.exitCode).not.toBe(0);
+    expect(out.stderr).toContain("--attempt takes a positive whole number");
+    expect(out.calls).toEqual([]);
+  });
+
   it("merges jobs into the object for --json", async () => {
     const out = await run(
       ["run", "view", "42", "--json", "conclusion,jobs"],
