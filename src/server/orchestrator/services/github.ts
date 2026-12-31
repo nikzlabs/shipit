@@ -1193,9 +1193,9 @@ function isDirectWorkflowRef(ref: string): boolean {
 }
 
 function lastLines(text: string, n: number): string {
-  if (!text) return "";
-  const lines = text.split("\n");
-  return lines.length <= n ? text : lines.slice(-n).join("\n");
+  const lines = text.replace(/\n+$/, "").split("\n");
+  if (lines.length <= n) return lines.join("\n");
+  return `… (the last ${n} of ${lines.length} lines)\n${lines.slice(-n).join("\n")}`;
 }
 
 async function resolveWorkflowFile(
@@ -1234,9 +1234,10 @@ async function collectRunLogs(
       parts.push("… (log output truncated)");
       break;
     }
-    const raw = await githubAuthManager.getJobLogs(owner, repo, job.databaseId);
+    const log = await githubAuthManager.readJobLog(owner, repo, job.databaseId);
     const header = `===== ${job.name} (${job.conclusion ?? job.status}) =====`;
-    const chunk = `${header}\n${lastLines(raw, RUN_LOG_TAIL_LINES)}`.slice(0, RUN_LOG_MAX_CHARS - total);
+    const body = log.ok ? lastLines(log.text, RUN_LOG_TAIL_LINES) : `(no log: ${log.reason})`;
+    const chunk = `${header}\n${body}`.slice(0, RUN_LOG_MAX_CHARS - total);
     parts.push(chunk);
     total += chunk.length;
   }

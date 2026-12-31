@@ -1,4 +1,4 @@
-import { fetchGitHub } from "./github-api.js";
+import { fetchGitHub, parseGitHubError } from "./github-api.js";
 
 const CHECKS_PAGE_SIZE = 100;
 const MAX_CHECKS_PAGES = 10;
@@ -109,24 +109,50 @@ export async function getCheckRunAnnotations(
   }
 }
 
+export type JobLogResult = { ok: true; text: string } | { ok: false; reason: string };
+
+/** `reason` says why there is no log text, so a caller can tell a missing log from an empty one. */
+export async function readJobLog(
+  token: string,
+  owner: string,
+  repo: string,
+  jobId: number,
+): Promise<JobLogResult> {
+  let res: Response;
+  try {
+    res = await fetchGitHub(
+      `https://api.github.com/repos/${owner}/${repo}/actions/jobs/${jobId}/logs`,
+      token,
+      { redirect: "follow" },
+    );
+  } catch (err) {
+    return { ok: false, reason: `the request to GitHub failed: ${errorText(err)}` };
+  }
+  if (!res.ok) {
+    const detail = await parseGitHubError(res);
+    return res.status === 404 || res.status === 410
+      ? { ok: false, reason: `GitHub has no log for this job (HTTP ${res.status}: ${detail})` }
+      : { ok: false, reason: `GitHub refused the log (HTTP ${res.status}: ${detail})` };
+  }
+  try {
+    const text = await res.text();
+    return text.trim() ? { ok: true, text } : { ok: false, reason: "GitHub returned an empty log for this job" };
+  } catch (err) {
+    return { ok: false, reason: `the log could not be read to the end: ${errorText(err)}` };
+  }
+}
+
+function errorText(err: unknown): string {
+  const cause = err instanceof Error && err.cause instanceof Error ? ` (${err.cause.message})` : "";
+  return `${err instanceof Error ? err.message : String(err)}${cause}`;
+}
+
 export async function getJobLogs(
   token: string,
   owner: string,
   repo: string,
   jobId: number,
 ): Promise<string> {
-  try {
-    const res = await fetchGitHub(
-      `https://api.github.com/repos/${owner}/${repo}/actions/jobs/${jobId}/logs`,
-      token,
-      { redirect: "follow" },
-    );
-
-    if (!res.ok) return "";
-
-    const text = await res.text();
-    return text;
-  } catch {
-    return "";
-  }
+  const result = await readJobLog(token, owner, repo, jobId);
+  return result.ok ? result.text : "";
 }
