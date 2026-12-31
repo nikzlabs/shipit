@@ -475,6 +475,18 @@ echo '{}' > "$dir/certificates/$name.json"
     await until(() => status().accessError === "", "healthy again");
   });
 
+  it("warns while Serve takes the traffic of a running HAProxy, and does not restart it", async () => {
+    await setup(ALICE, FULL_TOKEN);
+    fs.writeFileSync(at("serve.json"), serving("443"));
+    const service = start(["serve"]);
+    await until(() => status().accessError
+      === "Port 443 is in use by Tailscale Serve (to turn it off: sudo tailscale serve --https=443 off).", "Serve named");
+    fs.rmSync(at("serve.json"));
+    await until(() => status().accessError === "", "healthy again");
+    expect(service.exitCode).toBeNull();
+    expect(read("log").match(/^haproxy /gm)).toHaveLength(1);
+  });
+
   it("names the conflict when the port is taken while setup runs", async () => {
     fs.writeFileSync(at("no-answer"), "");
     fs.writeFileSync(at("on-certificate"), `echo '${serving("443")}' > "${at("serve.json")}"`);

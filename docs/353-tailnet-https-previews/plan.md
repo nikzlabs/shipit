@@ -99,7 +99,9 @@ new address.
 
 ## When the port is taken (req 16)
 
-The setup checks the port before it changes anything, also in a rerun. The service checks it when its HAProxy stops.
+The setup checks the port before it changes anything, also in a rerun. The service checks it when its HAProxy stops,
+and looks for an entry of Serve with each regular check, every five minutes: Serve can take the port while HAProxy goes
+on running. The service then warns, but does not restart, because a restart cannot change that.
 
 - **Tailscale Serve** is read from `tailscale serve status --json`. An entry for the port always counts, also while
   HAProxy listens: tailscaled takes the connections from other devices before the kernel sees them
@@ -115,12 +117,8 @@ The setup checks the port before it changes anything, also in a rerun. The servi
 
 The setup does not turn Serve off, because the user may rely on that address.
 
-**Not covered:**
-
-- An entry of Serve that is added while HAProxy runs takes the traffic, but HAProxy does not stop, so ShipIt's window
-  says nothing. A rerun of the setup finds it.
-- After a rename of the machine in Tailscale, Serve can keep an entry for the old name, and its `off` command does not
-  find that entry (tailscale/tailscale#7086). The printed way with another port still works.
+**Not covered:** after a rename of the machine in Tailscale, Serve can keep an entry for the old name, and its `off`
+command does not find that entry (tailscale/tailscale#7086). The printed way with another port still works.
 
 ## Who may listen, and what stays (req 9, 14)
 
