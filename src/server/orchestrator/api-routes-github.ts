@@ -63,6 +63,7 @@ import { resolveLfsHost } from "../shared/git-remote-credential.js";
 import { assessMergeAutoPublish } from "./release-autopublish-check.js";
 import { onWorkspaceRewritten } from "./workspace-rewrite.js";
 import { restorePluginSkills } from "./services/plugin-skill-clearing.js";
+import { runLogSaver } from "./services/run-log-files.js";
 
 function readStringProp(obj: unknown, key: string): string | undefined {
   if (obj && typeof obj === "object" && key in obj) {
@@ -656,7 +657,7 @@ export async function registerGitHubRoutes(
 
   app.get<{
     Params: { id: string };
-    Querystring: { id?: string; log?: string; logFailed?: string; cwd?: string; repo?: string };
+    Querystring: { id?: string; attempt?: string; log?: string; logFailed?: string; cwd?: string; repo?: string };
   }>(
     "/api/sessions/:id/actions/runs/view",
     { config: { containerAccessible: true } },
@@ -671,6 +672,14 @@ export async function registerGitHubRoutes(
           return;
         }
       }
+      let attempt: number | undefined;
+      if (request.query.attempt) {
+        attempt = Number(request.query.attempt);
+        if (!Number.isInteger(attempt) || attempt <= 0) {
+          reply.code(400).send({ error: "Invalid attempt: give a positive whole number" });
+          return;
+        }
+      }
       try {
         const session = sessionManager.get(request.params.id);
         if (gitBrokerDenied(session, reply)) return;
@@ -678,9 +687,11 @@ export async function registerGitHubRoutes(
         const git = createGitManager(gitDir);
         const result = await viewWorkflowRun(git, deps.githubAuthManager, {
           ...(typeof runId === "number" ? { runId } : {}),
+          ...(typeof attempt === "number" ? { attempt } : {}),
           log: request.query.log === "true",
           logFailed: request.query.logFailed === "true",
           remoteUrl,
+          saveLog: runLogSaver(dir, { containerPaths: deps.runtimeMode !== "local" }),
         });
         return result ?? { run: null };
       } catch (err) {

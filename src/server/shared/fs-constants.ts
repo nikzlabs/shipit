@@ -12,6 +12,7 @@ export const CONTAINER_PLUGIN_STORE_DIR = "/plugin-store";
 export const COMPOSE_OVERRIDE_FILE = "compose.override.yml";
 export const INSTALL_MARKER_FILE = ".install-done";
 export const CI_LOGS_SUBDIR = "ci-logs";
+export const RUN_LOGS_SUBDIR = "run-logs";
 export const AGENT_ENV_FILE = ".env.agent";
 
 export const WORKSPACE_SKIP_DIRS = new Set([

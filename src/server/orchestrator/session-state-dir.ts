@@ -10,6 +10,7 @@ export {
   COMPOSE_OVERRIDE_FILE,
   INSTALL_MARKER_FILE,
   CI_LOGS_SUBDIR,
+  RUN_LOGS_SUBDIR,
   AGENT_ENV_FILE,
 } from "../shared/fs-constants.js";
 

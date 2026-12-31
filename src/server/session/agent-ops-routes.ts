@@ -223,11 +223,11 @@ export function registerAgentOpsRoutes(
     },
   );
 
-  app.get<{ Querystring: { id?: string; log?: string; logFailed?: string; cwd?: string; repo?: string } }>(
+  app.get<{ Querystring: { id?: string; attempt?: string; log?: string; logFailed?: string; cwd?: string; repo?: string } }>(
     "/agent-ops/run/view",
     async (request, reply) => {
-      const { id, log, logFailed } = request.query;
-      return relay("GET", `/actions/runs/view${prTargetQs(request.query, { id, log, logFailed })}`, undefined, reply);
+      const { id, attempt, log, logFailed } = request.query;
+      return relay("GET", `/actions/runs/view${prTargetQs(request.query, { id, attempt, log, logFailed })}`, undefined, reply);
     },
   );
 

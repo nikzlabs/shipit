@@ -280,8 +280,12 @@ chain mirrors the PR ops exactly — shim (`run`/`workflow` command groups in
 `github-auth-actions.ts` module → GitHub REST. The token never enters the
 container, identical to PR creation. Logs
 are assembled per-job from the plain-text `actions/jobs/{id}/logs` endpoint
-(reusing the existing `getJobLogs`) and tail/total-capped to keep output sane;
-GitHub masks registered secrets (`***`) in those logs. Implementation:
+(`readJobLog`, which returns why a job has no log) and tail/total-capped to keep
+output sane; each shown job's whole log is also saved to
+`/session-state/run-logs/` (`services/run-log-files.ts`) and its path printed, so
+an agent can read what the tail leaves out. `--attempt N` reads an earlier attempt
+through `actions/runs/{id}/attempts/{n}`. GitHub masks registered secrets (`***`)
+in those logs. Implementation:
 `github-auth-actions.ts`, `services/github.ts`
 (`listWorkflowRuns`/`viewWorkflowRun`/`listWorkflows`/`viewWorkflow`),
 `api-routes-github.ts`, `agent-ops-routes.ts`, `gh.ts`.

@@ -147,4 +147,3 @@ function errorText(err: unknown): string {
   const cause = err instanceof Error && err.cause instanceof Error ? ` (${err.cause.message})` : "";
   return `${err instanceof Error ? err.message : String(err)}${cause}`;
 }
-

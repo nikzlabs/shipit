@@ -646,14 +646,14 @@ export class GitHubAuthManager extends EventEmitter {
     return listWorkflowRunsImpl(this._token, owner, repo, opts);
   }
 
-  async getWorkflowRun(owner: string, repo: string, runId: number): Promise<WorkflowRunSummary | null> {
+  async getWorkflowRun(owner: string, repo: string, runId: number, attempt?: number): Promise<WorkflowRunSummary | null> {
     if (!this._token) return null;
-    return getWorkflowRunImpl(this._token, owner, repo, runId);
+    return getWorkflowRunImpl(this._token, owner, repo, runId, attempt);
   }
 
-  async listWorkflowRunJobs(owner: string, repo: string, runId: number): Promise<WorkflowJobSummary[]> {
+  async listWorkflowRunJobs(owner: string, repo: string, runId: number, attempt?: number): Promise<WorkflowJobSummary[]> {
     if (!this._token) return [];
-    return listWorkflowRunJobsImpl(this._token, owner, repo, runId);
+    return listWorkflowRunJobsImpl(this._token, owner, repo, runId, attempt);
   }
 
   async listWorkflows(owner: string, repo: string): Promise<WorkflowSummary[]> {
