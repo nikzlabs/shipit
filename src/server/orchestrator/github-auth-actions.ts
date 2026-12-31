@@ -113,6 +113,20 @@ export async function getWorkflowRun(
   return mapRun((await res.json()) as RawRun);
 }
 
+const JOB_PAGE_SIZE = 100;
+// GitHub allows at most 256 jobs from one matrix; ten pages cover any real run.
+const MAX_JOB_PAGES = 10;
+
+interface RawJob {
+  id: number;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  html_url: string;
+  started_at: string | null;
+  completed_at: string | null;
+}
+
 export async function listWorkflowRunJobs(
   token: string,
   owner: string,
@@ -120,23 +134,19 @@ export async function listWorkflowRunJobs(
   runId: number,
   attempt?: number,
 ): Promise<WorkflowJobSummary[]> {
-  const res = await fetchGitHub(
-    `https://api.github.com/repos/${owner}/${repo}/actions/runs/${runId}${attemptPath(attempt)}/jobs?per_page=100`,
-    token,
-  );
-  if (!res.ok) throw new Error(await parseGitHubError(res));
-  const data = (await res.json()) as {
-    jobs?: {
-      id: number;
-      name: string;
-      status: string;
-      conclusion: string | null;
-      html_url: string;
-      started_at: string | null;
-      completed_at: string | null;
-    }[];
-  };
-  return (data.jobs ?? []).map((j) => ({
+  const raw: RawJob[] = [];
+  for (let page = 1; page <= MAX_JOB_PAGES; page++) {
+    const res = await fetchGitHub(
+      `https://api.github.com/repos/${owner}/${repo}/actions/runs/${runId}${attemptPath(attempt)}/jobs?per_page=${JOB_PAGE_SIZE}&page=${page}`,
+      token,
+    );
+    if (!res.ok) throw new Error(await parseGitHubError(res));
+    const data = (await res.json()) as { total_count?: number; jobs?: RawJob[] };
+    const found = data.jobs ?? [];
+    raw.push(...found);
+    if (found.length < JOB_PAGE_SIZE || raw.length >= (data.total_count ?? 0)) break;
+  }
+  return raw.map((j) => ({
     databaseId: j.id,
     name: j.name,
     status: j.status,

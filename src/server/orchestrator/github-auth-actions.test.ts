@@ -34,4 +34,18 @@ describe("workflow run attempts", () => {
     await listWorkflowRunJobs("t", "o", "r", 1, 1);
     expect(pathOf(fetchMock)).toBe("/repos/o/r/actions/runs/1/attempts/1/jobs");
   });
+
+  it("lists every page of a run's jobs", async () => {
+    const job = (id: number) => ({ id, name: `j${id}`, status: "completed", conclusion: "success", html_url: "", started_at: null, completed_at: null });
+    const fetchMock = vi.fn(async (input: string) => {
+      const page = Number(new URL(input).searchParams.get("page"));
+      const ids = page === 1 ? Array.from({ length: 100 }, (_, i) => i + 1) : [101];
+      return new Response(JSON.stringify({ total_count: 101, jobs: ids.map(job) }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const jobs = await listWorkflowRunJobs("t", "o", "r", 1, 2);
+    expect(jobs).toHaveLength(101);
+    expect(jobs.at(-1)?.databaseId).toBe(101);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });

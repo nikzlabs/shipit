@@ -691,7 +691,7 @@ export async function registerGitHubRoutes(
           log: request.query.log === "true",
           logFailed: request.query.logFailed === "true",
           remoteUrl,
-          saveLog: runLogSaver(dir),
+          saveLog: runLogSaver(dir, { containerPaths: deps.runtimeMode !== "local" }),
         });
         return result ?? { run: null };
       } catch (err) {

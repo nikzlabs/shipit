@@ -4,7 +4,7 @@ import type { GitHubAuthManager } from "../github-auth.js";
 import type { GitManager } from "../../shared/git.js";
 import type { JobLogResult } from "../github-auth-checks.js";
 
-function manager(logs: Record<number, JobLogResult>, calls: unknown[][] = []): GitHubAuthManager {
+function manager(logs: Record<number, JobLogResult>, calls: unknown[][] = [], jobCount = 2): GitHubAuthManager {
   return {
     authenticated: true,
     getWorkflowRun: async (...args: unknown[]) => {
@@ -14,16 +14,25 @@ function manager(logs: Record<number, JobLogResult>, calls: unknown[][] = []): G
     listWorkflowRunJobs: async (...args: unknown[]) => {
       calls.push(["jobs", ...args]);
       return [
-      { databaseId: 10, name: "build", status: "completed", conclusion: "failure" },
-      { databaseId: 11, name: "test", status: "completed", conclusion: "failure" },
-      ];
+        { databaseId: 10, name: "build", status: "completed", conclusion: "failure" },
+        { databaseId: 11, name: "test", status: "completed", conclusion: "failure" },
+        { databaseId: 12, name: "lint", status: "completed", conclusion: "failure" },
+      ].slice(0, jobCount);
     },
-    readJobLog: async (_o: string, _r: string, id: number) => logs[id],
+    readJobLog: async (_o: string, _r: string, id: number) => {
+      calls.push(["log", id]);
+      return logs[id];
+    },
   } as unknown as GitHubAuthManager;
 }
 
-const view = (logs: Record<number, JobLogResult>, extra: Partial<Parameters<typeof viewWorkflowRun>[2]> = {}, calls: unknown[][] = []) =>
-  viewWorkflowRun({ getRemotes: async () => [] } as unknown as GitManager, manager(logs, calls), {
+const view = (
+  logs: Record<number, JobLogResult>,
+  extra: Partial<Parameters<typeof viewWorkflowRun>[2]> = {},
+  calls: unknown[][] = [],
+  jobCount = 2,
+) =>
+  viewWorkflowRun({ getRemotes: async () => [] } as unknown as GitManager, manager(logs, calls, jobCount), {
     runId: 1,
     logFailed: true,
     remoteUrl: "https://github.com/owner/repo.git",
@@ -79,7 +88,7 @@ describe("viewWorkflowRun logs", () => {
   it("reads the attempt it is asked for", async () => {
     const calls: unknown[][] = [];
     await view({ 10: { ok: true, text: "a" }, 11: { ok: true, text: "b" } }, { attempt: 2 }, calls);
-    expect(calls).toEqual([["run", "owner", "repo", 1, 2], ["jobs", "owner", "repo", 1, 2]]);
+    expect(calls.slice(0, 2)).toEqual([["run", "owner", "repo", 1, 2], ["jobs", "owner", "repo", 1, 2]]);
   });
 
   it("names where each whole log was saved", async () => {
@@ -101,5 +110,29 @@ describe("viewWorkflowRun logs", () => {
       { saveLog: () => { throw new Error("disk full"); } },
     );
     expect(result?.logs).toContain("(the whole log could not be saved: disk full)\nboom");
+  });
+
+  it("does not download a job that the size cap leaves out", async () => {
+    const calls: unknown[][] = [];
+    const big = { ok: true as const, text: "x".repeat(60_000) };
+    const result = await view({ 10: big, 11: big, 12: big }, {}, calls, 3);
+    expect(calls.filter(([kind]) => kind === "log")).toEqual([["log", 10]]);
+    expect(result?.logs.endsWith("2 more job(s) not shown)")).toBe(true);
+  });
+
+  it("stays under the size cap with the longest saved-log line", async () => {
+    const result = await view(
+      { 10: { ok: true, text: "x".repeat(60_000) }, 11: { ok: true, text: "y".repeat(60_000) } },
+      { saveLog: () => { throw new Error("e".repeat(1_000)); } },
+    );
+    expect(result?.logs.length).toBeLessThanOrEqual(50_000);
+  });
+
+  it("never prints a cut path", async () => {
+    const result = await view(
+      { 10: { ok: true, text: "boom" }, 11: { ok: true, text: "ok" } },
+      { saveLog: () => `/${"d".repeat(2_000)}.log` },
+    );
+    expect(result?.logs).toContain("(the whole log was saved, but its path is too long to print)\nboom");
   });
 });
