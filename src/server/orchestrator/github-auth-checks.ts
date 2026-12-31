@@ -1,4 +1,4 @@
-import { fetchGitHub } from "./github-api.js";
+import { fetchGitHub, parseGitHubError } from "./github-api.js";
 
 const CHECKS_PAGE_SIZE = 100;
 const MAX_CHECKS_PAGES = 10;
@@ -109,24 +109,42 @@ export async function getCheckRunAnnotations(
   }
 }
 
-export async function getJobLogs(
+export type JobLogResult = { ok: true; text: string } | { ok: false; reason: string };
+
+export async function readJobLog(
   token: string,
   owner: string,
   repo: string,
   jobId: number,
-): Promise<string> {
+): Promise<JobLogResult> {
+  let res: Response;
   try {
-    const res = await fetchGitHub(
+    res = await fetchGitHub(
       `https://api.github.com/repos/${owner}/${repo}/actions/jobs/${jobId}/logs`,
       token,
       { redirect: "follow" },
     );
-
-    if (!res.ok) return "";
-
+  } catch (err) {
+    return { ok: false, reason: `the request to GitHub failed: ${errorText(err)}` };
+  }
+  if (!res.ok) {
+    // GitHub redirects the download to its log storage, whose error body is not GitHub's JSON.
+    if (res.redirected) return { ok: false, reason: `the log download failed (HTTP ${res.status})` };
+    const detail = await parseGitHubError(res);
+    return res.status === 404 || res.status === 410
+      ? { ok: false, reason: `GitHub has no log available for this job (HTTP ${res.status}: ${detail})` }
+      : { ok: false, reason: `GitHub refused the log request (HTTP ${res.status}: ${detail})` };
+  }
+  try {
     const text = await res.text();
-    return text;
-  } catch {
-    return "";
+    return text.trim() ? { ok: true, text } : { ok: false, reason: "GitHub returned an empty log for this job" };
+  } catch (err) {
+    return { ok: false, reason: `the log could not be read to the end: ${errorText(err)}` };
   }
 }
+
+function errorText(err: unknown): string {
+  const cause = err instanceof Error && err.cause instanceof Error ? ` (${err.cause.message})` : "";
+  return `${err instanceof Error ? err.message : String(err)}${cause}`;
+}
+

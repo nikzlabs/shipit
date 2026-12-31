@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { getCheckStatus } from "./github-auth-checks.js";
+import { getCheckStatus, readJobLog } from "./github-auth-checks.js";
 
 interface Check { status: string; conclusion: string | null }
 const PASSED: Check = { status: "completed", conclusion: "success" };
@@ -72,5 +72,60 @@ describe("getCheckStatus", () => {
     const fetchMock = mockGitHub({ checks: [PASSED], statuses: ["success"] });
     expect(await read()).toMatchObject({ state: "success", total: 2 });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("readJobLog", () => {
+  const readLog = () => readJobLog("token", "owner", "repo", 7);
+
+  it("returns the text of a log", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("line 1\nline 2\n", { status: 200 })));
+    expect(await readLog()).toEqual({ ok: true, text: "line 1\nline 2\n" });
+  });
+
+  it("says that GitHub has no log when it answers 404", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ message: "Not Found" }), { status: 404 })));
+    expect(await readLog()).toEqual({ ok: false, reason: "GitHub has no log available for this job (HTTP 404: Not Found)" });
+  });
+
+  it("names the status of any other refusal", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("<Error/>", { status: 500, statusText: "Server Error" })));
+    const result = await readLog();
+    expect(result.ok).toBe(false);
+    expect(!result.ok && result.reason).toContain("HTTP 500");
+  });
+
+  it("does not blame GitHub for an error from the storage it redirects to", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      const res = new Response("<Error><Code>ServerBusy</Code></Error>", { status: 503 });
+      Object.defineProperty(res, "redirected", { value: true });
+      return res;
+    }));
+    expect(await readLog()).toEqual({ ok: false, reason: "the log download failed (HTTP 503)" });
+  });
+
+  it("says when the log stops part-way through", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array([108, 105, 110, 101]));
+        controller.error(new Error("terminated"));
+      },
+    }), { status: 200 })));
+    expect(await readLog()).toEqual({ ok: false, reason: "the log could not be read to the end: terminated" });
+  });
+
+  it("tells an empty log from a missing one", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("\n", { status: 200 })));
+    expect(await readLog()).toEqual({ ok: false, reason: "GitHub returned an empty log for this job" });
+  });
+
+  it("names a network failure and its cause", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      throw new TypeError("fetch failed", { cause: new Error("Body Timeout Error") });
+    }));
+    expect(await readLog()).toEqual({
+      ok: false,
+      reason: "the request to GitHub failed: fetch failed (Body Timeout Error)",
+    });
   });
 });

@@ -11,7 +11,8 @@ import { createRepo as createRepoImpl, listUserRepos as listUserReposImpl, searc
 import type { GitHubRepoSummary } from "./github-auth-repos.js";
 import { createPullRequest as createPullRequestImpl, findPullRequest as findPullRequestImpl, findPullRequestAnyState as findPullRequestAnyStateImpl, mergePullRequest as mergePullRequestImpl, mergePullRequestAttempt as mergePullRequestAttemptImpl, findPullRequestByNumber as findPullRequestByNumberImpl, enableAutoMerge as enableAutoMergeImpl, disableAutoMerge as disableAutoMergeImpl, updatePullRequest as updatePullRequestImpl, addPullRequestComment as addPullRequestCommentImpl, addLabelsToPullRequest as addLabelsToPullRequestImpl, removeLabelFromPullRequest as removeLabelFromPullRequestImpl, markPullRequestReady as markPullRequestReadyImpl, convertPullRequestToDraft as convertPullRequestToDraftImpl, listPullRequests as listPullRequestsImpl, viewPullRequest as viewPullRequestImpl, viewPullRequestResult as viewPullRequestResultImpl, viewPullRequestConversation as viewPullRequestConversationImpl, getPullRequestNodeId as getPullRequestNodeIdImpl } from "./github-auth-prs.js";
 import type { BranchPrFacts, PrLookupOptions, PullRequestDetail, PrConversation, PrListState, ListPullRequestsResult, MergeAttempt, TerminalPrFacts } from "./github-auth-prs.js";
-import { getCheckStatus as getCheckStatusImpl, getCheckRunAnnotations as getCheckRunAnnotationsImpl, getJobLogs as getJobLogsImpl } from "./github-auth-checks.js";
+import { getCheckStatus as getCheckStatusImpl, getCheckRunAnnotations as getCheckRunAnnotationsImpl, readJobLog as readJobLogImpl } from "./github-auth-checks.js";
+import type { JobLogResult } from "./github-auth-checks.js";
 import {
   listWorkflowRuns as listWorkflowRunsImpl,
   getWorkflowRun as getWorkflowRunImpl,
@@ -627,8 +628,13 @@ export class GitHubAuthManager extends EventEmitter {
     repo: string,
     jobId: number,
   ): Promise<string> {
-    if (!this._token) return "";
-    return getJobLogsImpl(this._token, owner, repo, jobId);
+    const result = await this.readJobLog(owner, repo, jobId);
+    return result.ok ? result.text : "";
+  }
+
+  async readJobLog(owner: string, repo: string, jobId: number): Promise<JobLogResult> {
+    if (!this._token) return { ok: false, reason: "ShipIt is not signed in to GitHub" };
+    return readJobLogImpl(this._token, owner, repo, jobId);
   }
 
   async listWorkflowRuns(
