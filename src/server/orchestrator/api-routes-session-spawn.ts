@@ -22,6 +22,7 @@ import {
   listSpawnedChildren,
   getSpawnedChild,
   sendChildMessage,
+  postSessionMessage,
   waitForChildIdle,
   registerMergeWatch,
   armFollowupNote,
@@ -248,7 +249,7 @@ export async function registerSessionSpawnRoutes(
       shipitSource?: boolean;
       approximateSource?: boolean;
       idempotencyKey?: string;
-      /** Required for a sandbox with the `sessions` grant, refused for any other parent (docs/359). */
+      /** docs/359 — required for a sandbox with the `sessions` grant; the sessions below one may name it too. */
       repoUrl?: unknown;
     };
   }>(
@@ -297,6 +298,12 @@ export async function registerSessionSpawnRoutes(
             ...(body.spawnedByTurn !== undefined ? { spawnedByTurn: body.spawnedByTurn } : {}),
             ...(body.detached ? { detached: true } : {}),
             ...(repoUrlOverride !== undefined ? { repoUrlOverride } : {}),
+            // The claim can take minutes: a grant that the user took away meanwhile ends the spawn.
+            ...(namedRepoUrl !== undefined
+              ? { recheckAdmission: () => {
+                  resolveNamedSpawnRepo(sessionManager, deps.repoStore, request.params.parentId, body.repoUrl);
+                } }
+              : {}),
             ...(body.shipitSource
               ? { maxSpawnedSessionsPerTurn: DEFAULT_MAX_SHIPIT_FIX_SESSIONS_PER_TURN }
               : {}),
@@ -686,6 +693,28 @@ export async function registerSessionSpawnRoutes(
         return result;
       } catch (err) {
         sendServiceError(reply, err, "Failed to deliver session report");
+      }
+    },
+  );
+
+  // docs/328-session-message-inbox req 8 — not `containerAccessible`, so no agent can call it.
+  app.post<{ Params: { id: string }; Body: { from?: unknown; text?: unknown } | null }>(
+    "/api/sessions/:id/inbox",
+    async (request, reply) => {
+      try {
+        return await postSessionMessage(
+          {
+            sessionManager,
+            runnerRegistry: deps.runnerRegistry,
+            chatHistoryManager: deps.chatHistoryManager,
+            sessionInbox: requireSessionInbox(deps),
+          },
+          request.params.id,
+          request.body?.from,
+          request.body?.text,
+        );
+      } catch (err) {
+        sendServiceError(reply, err, "Failed to deliver the message");
       }
     },
   );

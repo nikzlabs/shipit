@@ -40,6 +40,7 @@ import { isSessionDone } from "../../shared/session-resolution.js";
 import type { InboxTold, SessionInbox } from "./session-inbox.js";
 import type { PersistedMessage } from "../chat-history.js";
 import { getErrorMessage } from "../../shared/utils.js";
+import { isArchived } from "../archived-session.js";
 
 /** A watch on a resolved child that has nothing left to report would stay armed until disarmed by hand. */
 export class ResolvedChildWatchError extends ServiceError {
@@ -83,11 +84,27 @@ export class SpawnRepositoryUntrustedError extends ServiceError {
   }
 }
 
-function requireSessionsGrant(session: SessionInfo): void {
+/** An archived sandbox lends nothing: the user can no longer see or change its grants. */
+function isBelowGrantedSandbox(sessionManager: SessionManager, session: SessionInfo): boolean {
+  const seen = new Set([session.id]);
+  let above = session.parentSessionId ? sessionManager.get(session.parentSessionId) : undefined;
+  while (above && !seen.has(above.id)) {
+    if (above.kind === "sandbox" && above.capabilities?.sessions === true && !isArchived(sessionManager, above.id)) {
+      return true;
+    }
+    seen.add(above.id);
+    above = above.parentSessionId ? sessionManager.get(above.parentSessionId) : undefined;
+  }
+  return false;
+}
+
+function requireSessionsGrant(sessionManager: SessionManager, session: SessionInfo): void {
   if (session.kind !== "sandbox") {
+    if (session.kind !== "ops" && isBelowGrantedSandbox(sessionManager, session)) return;
     throw new ServiceError(
       400,
-      "Only a sandbox session can name the repository of a session that it starts (--repo). A session "
+      "This session cannot name the repository of a session that it starts (--repo). Only a sandbox with the "
+        + `grant "${SANDBOX_GRANT_LABELS.sessions}", and the repository sessions below it, can. A session `
         + "that you start from here is always on your own repository. For work that belongs in another "
         + "one, call the `propose_repo_session` tool: it posts a card that the user starts with one click.",
     );
@@ -103,7 +120,7 @@ function requireSessionsGrant(session: SessionInfo): void {
 }
 
 /**
- * docs/359-sandbox-child-sessions — the repository that a sandbox names for its child, as the URL
+ * docs/359-sandbox-child-sessions — the repository that the caller names for its child, as the URL
  * ShipIt stored for it, never as the caller's text. Undefined when the child takes its parent's.
  */
 export function resolveNamedSpawnRepo(
@@ -115,11 +132,11 @@ export function resolveNamedSpawnRepo(
   const parent = sessionManager.get(parentSessionId);
   if (!parent) throw new ServiceError(404, "Parent session not found");
   if (parent.kind !== "sandbox" && named === undefined) return undefined;
-  requireSessionsGrant(parent);
+  requireSessionsGrant(sessionManager, parent);
   if (typeof named !== "string" || !named.trim()) {
     throw new ServiceError(
       400,
-      "A sandbox session must name the repository of the session that it starts: pass --repo <owner/name>. "
+      "Name the repository of the session that you start: pass --repo <owner/name>. "
         + "`shipit session repos` lists the ones you can name.",
     );
   }
@@ -138,7 +155,7 @@ export function resolveNamedSpawnRepo(
   return repo.url;
 }
 
-/** What `--repo` takes for each repository that a sandbox with the grant can start a session in. */
+/** What `--repo` takes for each repository that this session can name. */
 export function listSpawnRepos(
   sessionManager: SessionManager,
   repoStore: Pick<RepoStore, "list" | "isStartable">,
@@ -146,7 +163,7 @@ export function listSpawnRepos(
 ): { name: string }[] {
   const session = sessionManager.get(sessionId);
   if (!session) throw new ServiceError(404, "Session not found");
-  requireSessionsGrant(session);
+  requireSessionsGrant(sessionManager, session);
   const names = repoStore.list().filter((r) => repoStore.isStartable(r)).map(({ url }) => {
     const github = ownerRepoFromRepoId(repoIdFromSpelling(url) ?? "");
     return github ? `${github.owner}/${github.repo}` : url;
@@ -245,6 +262,8 @@ export interface SpawnChildSessionOptions {
    * the id durably. A throw fails the spawn and the child is removed.
    */
   onChildClaimed?: (sessionId: string) => void;
+  /** Asked last, after the slow claim. A throw fails the spawn and the child is removed. */
+  recheckAdmission?: () => void;
   /** Where the child's warning about its files goes, when `base` moves them after the claim. */
   workspaceNotices?: WorkspaceNoticeStore;
 }
@@ -506,7 +525,10 @@ async function claimAndStartChild(
     await handWorkspaceBackToWorker(newWorkspaceDir);
   }
 
-  const rootSessionId = parent.rootSessionId ?? parentSessionId;
+  if (isArchived(sessionManager, parentSessionId)) throw new ServiceError(400, "Parent session is archived");
+  opts.recheckAdmission?.();
+  // Read again: the parent can have moved during the claim (docs/361-session-parent).
+  const rootSessionId = sessionManager.get(parentSessionId)?.rootSessionId ?? parentSessionId;
   const childAgentId: AgentId = seeded?.harnessId ?? agentOverride ?? parentAgentId;
   const inherited = ((): { model?: string; serviceId?: string; billingMode?: BillingMode } => {
     if (seeded) {
@@ -784,6 +806,44 @@ export function surfaceSessionCard(deps: SessionCardDeps, recipientId: string, c
   deps.runnerRegistry.get(recipientId)?.emitMessage({ type: "session_report_card", sessionId: recipientId, card });
 }
 
+function requireMessageText(text: unknown): string {
+  const trimmed = typeof text === "string" ? text.trim() : "";
+  if (!trimmed) throw new ServiceError(400, "Message text is required");
+  if (trimmed.length > 50_000) {
+    throw new ServiceError(400, "Message text exceeds 50,000 characters");
+  }
+  return trimmed;
+}
+
+/**
+ * docs/328-session-message-inbox req 8 — a message that a trusted API client carries from the
+ * agent of `from`. The client is what admits it; no agent can call this.
+ */
+export async function postSessionMessage(
+  deps: SessionMessageDeps & { sessionManager: SessionManager },
+  sessionId: string,
+  from: unknown,
+  text: unknown,
+): Promise<Pick<SendChildMessageResult, "told" | "error">> {
+  const { sessionManager } = deps;
+  if (typeof from !== "string" || !from) throw new ServiceError(400, "from must be a session id");
+  const trimmed = requireMessageText(text);
+  const target = sessionManager.get(sessionId);
+  // A pool session is nobody's work yet, and the inbox would start a turn in it.
+  if (!target || target.warm) throw new ServiceError(404, "Session not found");
+  const sender = sessionManager.get(from);
+  if (!sender) throw new ServiceError(404, "The session in `from` was not found");
+  if (from === sessionId) throw new ServiceError(400, "A session cannot send a message to itself");
+  if (isArchived(sessionManager, sessionId)) throw new ServiceError(400, "Session is archived");
+  if (isArchived(sessionManager, from)) throw new ServiceError(400, "The session in `from` is archived");
+  const { told, error } = await deliverSessionMessage(deps, target, trimmed, {
+    sessionId: sender.id,
+    sessionTitle: sender.title,
+    relation: "other",
+  });
+  return { told, ...(error ? { error } : {}) };
+}
+
 export async function sendChildMessage(
   deps: SessionMessageDeps & { sessionManager: SessionManager },
   parentSessionId: string,
@@ -791,11 +851,7 @@ export async function sendChildMessage(
   text: string,
 ): Promise<SendChildMessageResult> {
   const { sessionManager } = deps;
-  const trimmed = text?.trim();
-  if (!trimmed) throw new ServiceError(400, "Message text is required");
-  if (trimmed.length > 50_000) {
-    throw new ServiceError(400, "Message text exceeds 50,000 characters");
-  }
+  const trimmed = requireMessageText(text);
   const child = assertChildOfParent(sessionManager, parentSessionId, childSessionId);
   // A resolved child is reached too (docs/233-child-session-report req 1): its inbox starts it.
   if (child.archived || child.userArchived) {
@@ -813,8 +869,8 @@ export async function sendChildMessage(
  * The delivery half of `sendChildMessage`, with no admission rule of its own.
  *
  * Every caller decides separately who is allowed to reach `target`:
- * `sendChildMessage` allows a direct child, and docs/314's proposal card allows
- * anything the user approved by clicking. The message goes to the target's inbox
+ * `sendChildMessage` allows a direct child, docs/314's proposal card allows
+ * anything the user approved by clicking, and `postSessionMessage` serves an API client. The message goes to the target's inbox
  * (docs/328-session-message-inbox); it is not a turn.
  */
 export async function deliverSessionMessage(

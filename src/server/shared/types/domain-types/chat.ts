@@ -4,8 +4,11 @@ import type { BillingMode } from "../../catalogue/types.js";
 export interface SessionMessageOrigin {
   sessionId: string;
   sessionTitle: string;
-  /** docs/314 — `proposed` is a session with no link to this one, delivered because the user approved a card. */
-  relation: "parent" | "child" | "sibling" | "proposed";
+  /**
+   * docs/314 — `proposed` is a session with no link to this one, delivered because the user approved a card.
+   * docs/328 req 8 — `other` is any session whose message an API client delivered, with no approval.
+   */
+  relation: "parent" | "child" | "sibling" | "proposed" | "other";
 }
 
 export interface CompactionCard {

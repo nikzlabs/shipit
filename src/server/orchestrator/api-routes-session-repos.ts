@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { PREVIEW_MEDIA, type PreviewMediaGrants } from "../shared/preview-media.js";
 import { sendServiceError } from "./api-route-errors.js";
+import { keepChildrenInOtherRepos } from "./services/session-parent.js";
 import type { ApiDeps } from "./api-routes.js";
 
 import {
@@ -265,6 +266,7 @@ export async function registerSessionReposRoutes(
           createGitManager,
           deps.stopRetainedStack,
         );
+        keepChildrenInOtherRepos(sessionManager, url);
         for (const { id } of sessionManager.findAllByRemoteUrl(url)) {
           const current = sessionManager.get(id);
           if (!current || current.warm || current.userArchived) continue;

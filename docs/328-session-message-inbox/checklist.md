@@ -13,3 +13,4 @@
 - [x] docs/233-child-session-report req 8 and req 9, with their receipts
 - [x] The parent's merge watch stores and tells (req 6)
 - [x] docs/196-session-notify-on-merge plan, and the notify-on-merge text for the agent
+- [x] `POST /api/sessions/:id/inbox` for an API client (req 8)

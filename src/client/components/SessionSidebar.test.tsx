@@ -1093,6 +1093,33 @@ describe("SessionSidebar", () => {
     });
   });
 
+  it("nests a child under its parent when the root of both is in another group (docs/361)", async () => {
+    const coordinator = baseSession({ id: "coordinator", title: "Coordinator", kind: "sandbox", remoteUrl: "" });
+    const moved = baseSession({
+      id: "moved", title: "Moved", remoteUrl: repoA.url, parentSessionId: "coordinator", rootSessionId: "coordinator",
+    });
+    const below = baseSession({
+      id: "below", title: "Below", remoteUrl: repoA.url, parentSessionId: "moved", rootSessionId: "coordinator",
+    });
+    const user = userEvent.setup();
+    render(<SessionSidebar {...defaultProps} sessions={[coordinator, moved, below]} />);
+    expect(screen.getAllByText("Below")).toHaveLength(1);
+    await user.click(screen.getByLabelText("Hide 1 spawned session"));
+    expect(screen.queryByText("Below")).toBeNull();
+    expect(screen.getByText("Moved")).toBeTruthy();
+  });
+
+  it("lists a sandbox under the sandbox above it (docs/361)", () => {
+    const sandbox = (id: string, title: string, above?: string) => baseSession({
+      id, title, kind: "sandbox", remoteUrl: "", ...(above ? { parentSessionId: above, rootSessionId: above } : {}),
+    });
+    render(<SessionSidebar {...defaultProps} sessions={[sandbox("in", "Inner", "top"), sandbox("other", "Other"), sandbox("top", "Top")]} />);
+    const text = screen.getByTestId("sandbox-group").textContent ?? "";
+    expect(text.match(/Inner/g)).toHaveLength(1);
+    expect(text.indexOf("Top")).toBeGreaterThan(text.indexOf("Other"));
+    expect(text.indexOf("Inner")).toBeGreaterThan(text.indexOf("Top"));
+  });
+
   describe("resolved children hidden behind a per-brood control", () => {
     const parent = baseSession({ id: "parent-1", title: "Parent", remoteUrl: repoA.url });
     const liveChild = baseSession({

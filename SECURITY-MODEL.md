@@ -432,18 +432,25 @@ Sessions are independent all the way down:
   Two more grants are off by default: `dangerousGitHubOps` (merging) and `sessions` (next item).
 - **A sandbox with the `sessions` grant starts work in every trusted repository without a click
   (docs/359).** Its agent names any repository that you added and trust, and ShipIt starts an ordinary
-  session there with the agent's prompt. **So text that leads this agent astray reaches further than in
-  a repository session**, whose agent can only start sessions on its own repository and must
-  propose anything else as a card that you click. A child has its repository's own access, not the
+  session there with the agent's prompt. **The agents of all repository sessions below that sandbox can do the
+  same while the grant is on**, also of sessions that an API client put there
+  (docs/361-session-parent): each spawn looks for the grant up the parent links. **So text that
+  leads one of these agents astray reaches further than in another repository session**, whose agent
+  can only start sessions on its own repository and must propose anything else as a card that you
+  click. A child has its repository's own access, not the
   sandbox's: the grant therefore also goes around `git: false` and `network: false` on the
   sandbox itself, because a child can push, open pull requests and use the normal network. Grant it to a
   sandbox that reads little untrusted content. What still holds: only you set the grant (the
   route refuses containers, and a schedule that asks for it needs your click), the path never adds
   or trusts a repository, an untrusted one is refused before anything is created, a child
-  inherits no grant, and a session it starts is listed under its repository in the sidebar, unless you
+  inherits no other grant, and a session it starts is listed under its repository in the sidebar, unless you
   hid that repository. The agent's own children also get a card in the sandbox's chat; a `--detached`
   session does not. The caps on spawned sessions are those of any session: they stop an accidental
   loop, not a determined agent.
+- **Two routes that link sessions are for the user's side only** (docs/361-session-parent,
+  docs/328-session-message-inbox). `PUT /api/sessions/:id/parent` puts a session under another one, and
+  `POST /api/sessions/:id/inbox` delivers a message as coming from another session's agent, without
+  a check that this agent wrote it. ShipIt refuses both to session and Compose containers.
 
 ## Network exposure and access control
 

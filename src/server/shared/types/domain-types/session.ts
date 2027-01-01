@@ -403,10 +403,10 @@ export interface SessionReportCard {
   fromTitle: string;
   fromBranch?: string;
   /**
-   * `child` is a report; `sibling` is a legacy persisted report. `parent` and `proposed`
+   * `child` is a report; `sibling` is a legacy persisted report. `parent`, `proposed` and `other`
    * are a message, shown to the user of the session that received it (docs/328).
    */
-  relation: "child" | "sibling" | "parent" | "proposed";
+  relation: "child" | "sibling" | "parent" | "proposed" | "other";
   /** A report has one; a message has none. */
   severity?: SessionReportSeverity;
   subject?: string;

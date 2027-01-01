@@ -30,6 +30,7 @@ import { markIssueStartedFromSeed } from "./issue-lifecycle.js";
 import { attachSeededIssue } from "./services/issue-sessions.js";
 import { setSessionAgentCards } from "./services/agent-cards.js";
 import { setSessionInstructions } from "./services/session-instructions.js";
+import { setSessionParent } from "./services/session-parent.js";
 import { dismissNonTurnFailure } from "./services/non-turn-work.js";
 
 /** `POST /api/sessions/headless`, as a JSON body or as multipart field names. */
@@ -261,6 +262,18 @@ export async function registerSessionCrudRoutes(
         return setSessionInstructions(deps, request.params.id, request.body?.text);
       } catch (err) {
         sendServiceError(reply, err, "Failed to update the session's instructions");
+      }
+    },
+  );
+
+  // docs/361-session-parent req 7 — not `containerAccessible`, so no agent can call it.
+  app.put<{ Params: { id: string }; Body: { parentSessionId?: unknown } | null }>(
+    "/api/sessions/:id/parent",
+    async (request, reply) => {
+      try {
+        return setSessionParent(deps, request.params.id, request.body?.parentSessionId);
+      } catch (err) {
+        sendServiceError(reply, err, "Failed to set the session's parent");
       }
     },
   );

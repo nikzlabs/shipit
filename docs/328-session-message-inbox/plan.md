@@ -134,6 +134,7 @@ user approved on a proposal card is not automatic, so its turn is the user's res
 | `deliverSessionReport` (child to parent) | Card, then a wake turn | Card, then store and tell |
 | `deliverSessionMessage` (parent to child, proposal card) | Dispatch of the full text | Store and tell |
 | `MergeWatchManager`, the parent's watch (req 6) | Wake turn with a tracked delivery | Store with the end of the watch, then tell |
+| `postSessionMessage` (an API client, req 8) | — | Store and tell |
 
 The card that a report puts in the parent's transcript, and the "Child PR merged"
 card, stay as they are: the user reads them, the agent reads the inbox. A parent's
@@ -165,6 +166,24 @@ watch is in `docs/196-session-notify-on-merge/plan.md`.
 Other wake turns are unchanged, because they are not messages between sessions: a
 finished consult, a restart note, a quota continuation, and a report of stopped
 background jobs.
+
+### A message from an API client (req 8)
+
+`POST /api/sessions/:id/inbox` in `api-routes-session-spawn.ts` carries a message from the
+agent of `from` to any session. It uses `deliverSessionMessage`, so the recipient's
+user gets the same card, and the limit is the one of a parent's message, 50,000 characters.
+It answers `{ told, error? }`, as described in "What the sender is told"; a start of the
+recipient can keep the answer waiting. A message that is stored but could not
+start the session answers 200 with `told: "failed"`, and must not be sent again.
+
+- **The relation is `other`**, whatever link the two sessions have. `proposed` would say that
+  the user approved the text, and would let the turn pass as the user's response while a
+  question waits. The frame reads `[Agent message from OTHER session "…" (…)]`.
+- **No agent can call it**: the route has no `containerAccessible`. An agent that could call
+  it could start a turn in any session, in the name of any other one.
+- **ShipIt sets no rate limit.** The client decides what it carries, and so it is the
+  client that must stop two agents that answer each other without end.
+- A session of the warm pool counts as unknown, because the inbox would start a turn in it.
 
 ### What the sender is told
 

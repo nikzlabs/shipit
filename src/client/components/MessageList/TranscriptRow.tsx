@@ -31,6 +31,7 @@ const ORIGIN_LABEL: Record<NonNullable<ChatMessage["messageOrigin"]>["relation"]
   child: "From child session",
   sibling: "From sibling session",
   proposed: "From another session, approved by you",
+  other: "From another session",
 };
 
 function NoticeText({ text, sessionId }: { text: string; sessionId: string | undefined }) {

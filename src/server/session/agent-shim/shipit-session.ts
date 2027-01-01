@@ -46,7 +46,7 @@ single-quoted heredoc, exactly like \`gh pr create --body-file -\`:
 // docs/314 req 10 — the reach is one hop, and the dead end names its own way out.
 const CHILD_NOT_FOUND =
   "Spawned session not found, or not a direct child of this session. "
-  + "These commands reach only the sessions YOU spawned.\n"
+  + "These commands reach only your own children.\n"
   + "To reach any other session on this host — the one that wrote your prompt, a sibling, an "
   + "unrelated session — use the `propose_session_message` tool: it posts a card the user approves, "
   + "and approval delivers the message there.";
@@ -89,7 +89,7 @@ export async function handleSessionCreate(args: string[], deps: RunDeps): Promis
   });
 
   if ("owner" in parsed.values) {
-    fail(deps.io, "shipit session create does not support --owner. In a sandbox session, pass --repo <owner/name>.");
+    fail(deps.io, "shipit session create does not support --owner. To name a repository, pass --repo <owner/name>.");
   }
   if ("repo" in parsed.values && parsed.booleans.has("shipitSource")) {
     fail(deps.io, "shipit session create: --repo cannot be combined with --shipit-source, which names its own repository.");

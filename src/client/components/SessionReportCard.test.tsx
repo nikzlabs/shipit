@@ -41,6 +41,7 @@ describe("SessionReportCard", () => {
   it.each([
     ["parent", /Message · from the parent session/],
     ["proposed", /Message · from another session, approved by you/],
+    ["other", /Message · from another session$/],
   ] as const)("renders a message from a %s session, which has no severity", (relation, label) => {
     const { severity: _severity, subject: _subject, ...message } = props;
     render(<SessionReportCard {...message} relation={relation} />);
