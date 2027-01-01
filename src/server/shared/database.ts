@@ -1556,6 +1556,147 @@ export const MIGRATIONS: Migration[] = [
   (db) => {
     addSessionColumnIfMissing(db, "instructions");
   },
+  // Schedule addresses are saved without credentials; this cleans the ones saved before, where
+  // ShipIt stored or repeated them. The strip is a frozen copy of stripRemoteUrlCredentials.
+  (db) => {
+    const strip = (url: string): string => {
+      let parsed: URL;
+      try {
+        parsed = new URL(url);
+      } catch {
+        return url;
+      }
+      const isHttp = parsed.protocol === "http:" || parsed.protocol === "https:";
+      if (!((isHttp && parsed.username) || parsed.password || parsed.search || parsed.hash)) return url;
+      if (isHttp) parsed.username = "";
+      parsed.password = "";
+      parsed.search = "";
+      parsed.hash = "";
+      return parsed.toString();
+    };
+    const read = (json: string): Record<string, unknown> | null => {
+      try {
+        const value: unknown = JSON.parse(json);
+        return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
+      } catch {
+        return null;
+      }
+    };
+    const targetOf = (spec: unknown) => {
+      const target = (spec as { target?: { kind?: unknown; repoUrl?: unknown } } | null | undefined)?.target;
+      return target?.kind === "repo" && typeof target.repoUrl === "string" ? target as { repoUrl: string } : null;
+    };
+    const specOf = (proposal: Record<string, unknown>) =>
+      proposal.kind === "update" ? (proposal.changes as { spec?: unknown } | undefined)?.spec : proposal.spec;
+    const TARGET_PREFIX = "Repository ";
+    const cardTargets = (card: Record<string, unknown>) =>
+      (Array.isArray(card.values) ? card.values as Record<string, unknown>[] : []).filter((v) => v?.label === "Target");
+
+    const specRows = (sql: string) => db.prepare(sql).all() as { key: string; value: string }[];
+    const schedules = specRows("SELECT id AS key, spec AS value FROM schedules");
+    const runs = specRows("SELECT id AS key, spec AS value FROM schedule_runs WHERE spec IS NOT NULL");
+    const proposals = specRows("SELECT card_id AS key, proposal AS value FROM schedule_proposals");
+    const cards = db.prepare("SELECT id AS key, schedule_proposal AS value FROM messages WHERE schedule_proposal IS NOT NULL")
+      .all() as { key: number; value: string }[];
+    const STALE_CODE = "workspace-stale-code";
+    const notices = db.prepare(`SELECT id AS key, content AS value FROM messages WHERE notice_id = '${STALE_CODE}'`)
+      .all() as { key: number; value: string }[];
+    const snapshots = db.prepare("SELECT id AS key, payload_json AS value FROM rewind_snapshots").all() as { key: string; value: string }[];
+    // A snapshot holds chat rows as PersistedMessage objects.
+    const snapshotMessages = (payload: Record<string, unknown> | null) =>
+      (Array.isArray(payload?.messages) ? payload.messages as unknown[] : [])
+        .filter((m): m is Record<string, unknown> => typeof m === "object" && m !== null);
+    const asObject = (value: unknown) => (typeof value === "object" && value !== null ? value as Record<string, unknown> : null);
+
+    // Every address ShipIt stored; the texts below repeat only these.
+    const addresses = new Set<string>();
+    for (const { value } of [...schedules, ...runs]) {
+      const target = targetOf(read(value));
+      if (target) addresses.add(target.repoUrl.trim());
+    }
+    for (const { value } of proposals) {
+      const proposal = read(value);
+      const target = proposal && targetOf(specOf(proposal));
+      if (target) addresses.add(target.repoUrl.trim());
+    }
+    const noteCard = (card: Record<string, unknown> | null) => {
+      for (const target of card ? cardTargets(card) : []) {
+        for (const side of [target.before, target.after]) {
+          if (typeof side === "string" && side.startsWith(TARGET_PREFIX)) addresses.add(side.slice(TARGET_PREFIX.length).trim());
+        }
+      }
+    };
+    // The notice's own wording, since a deleted schedule takes its runs' copies with it.
+    const noteNotice = (text: unknown) => {
+      const match = typeof text === "string" ? /could not get the latest commits of (.+?)\. (?:It has no access|Ask the agent)/.exec(text) : null;
+      if (match) addresses.add(match[1]);
+    };
+    for (const { value } of cards) noteCard(read(value));
+    for (const { value } of notices) noteNotice(value);
+    for (const { value } of snapshots) {
+      for (const message of snapshotMessages(read(value))) {
+        noteCard(asObject(message.scheduleProposal));
+        if (message.noticeId === STALE_CODE) noteNotice(message.text);
+      }
+    }
+    const dirty = [...addresses].filter((url) => strip(url) !== url).sort((a, b) => b.length - a.length);
+    if (dirty.length === 0) return;
+    const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // Not inside a longer address: `?ref=dev` stays in `?ref=development`.
+    const pattern = new RegExp(`(?:${dirty.map(escape).join("|")})(?![\\w~%&=+/#?-]|\\.[\\w~%&=+/#?-])`, "g");
+    const cleanText = (text: string) => text.replace(pattern, (url) => strip(url));
+
+    const cleanSpec = (spec: unknown): boolean => {
+      const target = targetOf(spec);
+      if (!target) return false;
+      const clean = strip(target.repoUrl.trim());
+      if (clean === target.repoUrl) return false;
+      target.repoUrl = clean;
+      return true;
+    };
+    const cleanField = (holder: Record<string, unknown>, key: string): boolean => {
+      const value = holder[key];
+      if (typeof value !== "string") return false;
+      const next = cleanText(value);
+      holder[key] = next;
+      return next !== value;
+    };
+    const cleanCard = (card: Record<string, unknown>): boolean =>
+      [...cardTargets(card).flatMap((t) => [cleanField(t, "before"), cleanField(t, "after")]), cleanField(card, "outcome")]
+        .includes(true);
+    const cleanMessage = (message: Record<string, unknown>): boolean => {
+      const card = asObject(message.scheduleProposal);
+      const cardChanged = card !== null && cleanCard(card);
+      const noticeChanged = message.noticeId === STALE_CODE && cleanField(message, "text");
+      return cardChanged || noticeChanged;
+    };
+
+    const write = (sql: string, rows: { key: unknown; value: string }[], clean: (value: string) => string) => {
+      const update = db.prepare(sql);
+      for (const row of rows) {
+        const next = clean(row.value);
+        if (next !== row.value) update.run(next, row.key);
+      }
+    };
+    const json = (edit: (value: Record<string, unknown>) => boolean) => (text: string) => {
+      const value = read(text);
+      return value && edit(value) ? JSON.stringify(value) : text;
+    };
+    const texts = (sql: string) => db.prepare(sql).all() as { key: unknown; value: string }[];
+
+    write("UPDATE schedules SET spec = ? WHERE id = ?", schedules, json(cleanSpec));
+    write("UPDATE schedule_runs SET spec = ? WHERE id = ?", runs, json(cleanSpec));
+    write("UPDATE schedule_proposals SET proposal = ? WHERE card_id = ?", proposals, json((p) => cleanSpec(specOf(p))));
+    write("UPDATE messages SET schedule_proposal = ? WHERE id = ?", cards, json(cleanCard));
+    write("UPDATE schedules SET needs_user_reason = ? WHERE id = ?",
+      texts("SELECT id AS key, needs_user_reason AS value FROM schedules WHERE needs_user_reason IS NOT NULL"), cleanText);
+    write("UPDATE schedule_runs SET reason = ? WHERE id = ?",
+      texts("SELECT id AS key, reason AS value FROM schedule_runs WHERE reason IS NOT NULL"), cleanText);
+    write("UPDATE messages SET content = ? WHERE id = ?", notices, cleanText);
+    // Undoing a rewind writes the snapshot's rows back.
+    write("UPDATE rewind_snapshots SET payload_json = ? WHERE id = ?", snapshots,
+      json((payload) => snapshotMessages(payload).map(cleanMessage).includes(true)));
+  },
 ];
 
 /** Guard tests that rewind user_version and replay later migrations. */
@@ -1598,6 +1739,8 @@ export const OLD_QUESTIONS_MIGRATION = 124;
 export const REVIEW_PATH_MIGRATION = 133;
 
 export const ISSUE_RULE_EVENTS_MIGRATION = 126;
+
+export const SCHEDULE_CREDENTIALS_MIGRATION = 137;
 
 export class DatabaseManager {
   readonly db: DatabaseInstance;
