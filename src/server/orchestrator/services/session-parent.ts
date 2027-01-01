@@ -30,24 +30,31 @@ export function setSessionParent(
 
   const previous = session.parentSessionId ?? null;
   if (previous !== parentSessionId) {
-    const cardsChanged = sessionManager.database.db.transaction(() => {
-      const changed = sessionManager.moveToParent(sessionId, parentSessionId);
-      if (previous && sessionManager.get(previous)) endWatchOfFormerParent(deps, previous, sessionId);
-      return changed;
-    })();
+    move(deps, session, parentSessionId);
     deps.sseBroadcast("session_list", { sessions: sessionManager.list() });
-    applyAgentCardsChange(deps, cardsChanged, "their sessions moved to another parent");
-    console.log(`[session-parent] moved ${sessionId} from ${previous ?? "the top level"} to ${parentSessionId ?? "the top level"}`);
   }
   const now = sessionManager.get(sessionId);
   return { parentSessionId: now?.parentSessionId ?? null, rootSessionId: now?.rootSessionId ?? null };
+}
+
+function move(deps: SetSessionParentDeps, session: SessionInfo, parentSessionId: string | null): void {
+  const { sessionManager } = deps;
+  const { id, parentSessionId: previous } = session;
+  const cardsChanged = sessionManager.database.db.transaction(() => {
+    const changed = sessionManager.moveToParent(id, parentSessionId);
+    if (previous && sessionManager.get(previous)) endWatchOfFormerParent(deps, previous, id);
+    return changed;
+  })();
+  applyAgentCardsChange(deps, cardsChanged, "their sessions moved to another parent");
+  console.log(`[session-parent] moved ${id} from ${previous ?? "the top level"} to ${parentSessionId ?? "the top level"}`);
 }
 
 /**
  * Before a repository is removed with its sessions: their children in other repositories go to the
  * nearest ancestor that stays, or to the top level. Archiving their parent would archive them too.
  */
-export function keepChildrenInOtherRepos(sessionManager: SessionManager, repoUrl: string): void {
+export function keepChildrenInOtherRepos(deps: SetSessionParentDeps, repoUrl: string): void {
+  const { sessionManager } = deps;
   for (const { id } of sessionManager.findAllByRemoteUrl(repoUrl)) {
     for (const child of sessionManager.findChildren(id)) {
       if (child.remoteUrl === repoUrl) continue;
@@ -57,7 +64,7 @@ export function keepChildrenInOtherRepos(sessionManager: SessionManager, repoUrl
         seen.add(above.id);
         above = above.parentSessionId ? sessionManager.get(above.parentSessionId) : undefined;
       }
-      sessionManager.moveToParent(child.id, above && !seen.has(above.id) ? above.id : null);
+      move(deps, child, above && !seen.has(above.id) ? above.id : null);
     }
   }
 }

@@ -271,11 +271,35 @@ describe("Integration: child sessions from a sandbox (docs/359)", () => {
     const api = await id(sandbox, "acme/api");
     const inner = await id(api, "acme/api");
     const web = await id(inner, "acme/web");
+    await app.inject({ method: "POST", url: `/api/sessions/${inner}/children/${web}/notify-on-merge` });
+    expect(sessionManager.armedChildWatches(inner)).toHaveLength(1);
     const res = await app.inject({ method: "DELETE", url: `/api/repos/${encodeURIComponent(API)}` });
     expect(res.statusCode).toBe(200);
     expect(sessionManager.get(inner)?.userArchived).toBe(true);
     expect(sessionManager.get(web)?.userArchived).toBeUndefined();
+    expect(sessionManager.armedChildWatches(inner)).toEqual([]);
     expect(sessionManager.get(web)).toMatchObject({ parentSessionId: sandbox, rootSessionId: sandbox });
+  });
+
+  it("keeps a child that a session started while its sibling was archived with the repository", { timeout: 20_000 }, async () => {
+    const sandbox = await createSandbox({ sessions: true });
+    const id = async (parent: string, repoUrl: string) =>
+      (await spawn(parent, { repoUrl })).json<{ sessionId: string }>().sessionId;
+    const api = await id(sandbox, "acme/api");
+    const siblings = [await id(api, "acme/api"), await id(api, "acme/api")];
+    const web = await id(sandbox, "acme/web");
+    const archive = sessionManager.archive.bind(sessionManager);
+    let first: string | undefined;
+    sessionManager.archive = (sessionId, ...rest) => {
+      first ??= sessionId;
+      if (sessionId === first) sessionManager.moveToParent(web, siblings.find((s) => s !== first)!);
+      return archive(sessionId, ...rest);
+    };
+    await app.inject({ method: "DELETE", url: `/api/repos/${encodeURIComponent(API)}` });
+    expect(siblings).toContain(first);
+    for (const gone of [api, ...siblings]) expect(sessionManager.get(gone)?.userArchived).toBe(true);
+    expect(sessionManager.get(web)?.userArchived).toBeUndefined();
+    expect(sessionManager.get(web)?.parentSessionId).toBe(sandbox);
   });
 
   it("keeps a name refused for a session with no granted sandbox above it", { timeout: 20_000 }, async () => {

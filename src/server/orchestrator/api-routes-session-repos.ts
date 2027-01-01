@@ -255,21 +255,30 @@ export async function registerSessionReposRoutes(
     async (request, reply) => {
       try {
         const url = deps.repoStore.get(request.params.url)?.url ?? request.params.url;
-        const archive = async (id: string): Promise<unknown> => archiveSession(
-          sessionManager,
-          deps.runnerRegistry,
-          deps.getSharedRepoDir,
-          id,
-          deps.pruneSessionVolumes,
-          deps.containerManager,
-          deps.removeSessionLogs,
-          createGitManager,
-          deps.stopRetainedStack,
-        );
-        keepChildrenInOtherRepos(sessionManager, url);
-        for (const { id } of sessionManager.findAllByRemoteUrl(url)) {
-          const current = sessionManager.get(id);
-          if (!current || current.warm || current.userArchived) continue;
+        const archive = async (id: string): Promise<unknown> => {
+          // Each time: a session can start a child while an earlier one is torn down.
+          keepChildrenInOtherRepos(deps, url);
+          return archiveSession(
+            sessionManager,
+            deps.runnerRegistry,
+            deps.getSharedRepoDir,
+            id,
+            deps.pruneSessionVolumes,
+            deps.containerManager,
+            deps.removeSessionLogs,
+            createGitManager,
+            deps.stopRetainedStack,
+          );
+        };
+        // Children first, so that no archive here reaches another session through its parent.
+        // Chosen again each time, because a session can start others meanwhile.
+        const tried = new Set<string>();
+        const nextToArchive = (): string | undefined => sessionManager.findAllByRemoteUrl(url)
+          .filter((s) => !s.warm && !s.userArchived && !tried.has(s.id))
+          .map(({ id }) => ({ id, size: sessionManager.withDescendants(id).length }))
+          .sort((a, b) => a.size - b.size)[0]?.id;
+        for (let id = nextToArchive(); id; id = nextToArchive()) {
+          tried.add(id);
           await archive(id);
         }
         removeRepo(deps.repoStore, url);

@@ -89,7 +89,8 @@ and starting it registers the repository. Nothing is added until the user clicks
 ## Reaching a session you cannot address — `propose_session_message`
 
 `shipit session message` — and `list` / `view` / `wait` / `notify-on-merge` —
-reach only **your own children**: the sessions you spawned, unless they moved away. One other
+reach only **your own children**: the sessions you spawned and those that an
+API client put under you, but not one that moved away. One other
 session you can reach directly: your parent, via `shipit session report`. Every
 other session on the host is unaddressable — a sibling in the same cohort, a
 grandchild, the session that wrote a prompt handed to you by someone other than
@@ -113,7 +114,7 @@ Five things to know:
 - **You name the session, and ShipIt resolves it before the card exists.** The
   call is refused — to you, in the same turn — if no session has that id, if it
   is this session, if it is archived, if its repository is not trusted, or if it
-  is a session you can already reach — one you spawned (`shipit session message`,
+  is a session you can already reach — a child of yours (`shipit session message`,
   also after its pull request merged) or the one that spawned you
   (`shipit session report`). An id you got wrong is yours to correct, not the
   user's to discover on the click.
@@ -222,7 +223,7 @@ the worker injects this container's session id as the parent on every
 request, so you can only spawn / view / list children **of your own
 session**.
 
-Operations on sessions you didn't spawn are rejected. There is no flag to
+Operations on sessions that are not your children are rejected. There is no flag to
 override the parent.
 
 ### Supported subcommands
@@ -241,7 +242,7 @@ override the parent.
 | `shipit session notify-on-merge --self [--json]` | **Async, and about YOUR own PR.** Arm a watch on this session's currently-open PR and return immediately; the turn ends. When that PR merges — by hand, from ShipIt or GitHub, or via auto-merge — the orchestrator wakes **this** session with a turn telling you to run `shipit branch reset-to-base` and then continue the work you were already asked for. Use it when the user asked for several PRs in a row and the next step can only start after this one lands. Refuses if the branch has no open PR (open one first; if your PR has *already* merged, just keep going in this turn). When GitHub refuses the lookup, it fails with GitHub's reason and arms nothing. Arming always **replaces** any previous self-watch, so re-arming mid-chain is normal. The card that each arm posts in the chat shows when its watch is gone (merged, replaced, cancelled, closed), so an older card never reads as still waiting. A parent's watch on this session is independent and stays as it is. **Nothing re-arms on your behalf** — after you open the next PR, run it again if more work must wait for that one. See *Chaining several PRs* below. |
 | `shipit session continue-after-rebase --note "TEXT" [--json]` | **Only while ShipIt is driving a rebase of THIS session**, i.e. during the conflict-resolution turn it gave you. That turn ends *before* the rebase does — ShipIt stages your edits, continues the rebase, then force-pushes — so work that only makes sense on the finished result cannot be done in it. This arms that work: ShipIt gives your note back as a new turn once the rebase concludes, on both the manual Sync path and the idle auto-resolve path. `--note` is required, and arming again in a later conflict round appends rather than replaces. A rebase that does not conclude (aborted, refused, timed out) delivers nothing, and arming outside a driven rebase is refused. See [github.md](github.md) → *Work to do after a rebase concludes*. |
 | `shipit session restart --note "TEXT" [--json]` | Restart **this** session's agent container — what **Restart agent container** on the health strip does — when a change applies only from the next container start (`.nvmrc`, an image-level setting). It only records the request: the restart happens **after your turn ends**, including a turn the user stopped, so nothing you are doing is cut off. `/workspace`, `/persist` and the committed work are kept; processes and files elsewhere are not. ShipIt then gives your note back as a turn on the new container, so write in it what to check or do next. `--note` is required; a second call in the same turn replaces the note. Say in your reply what you restart and why — the user clicks nothing. There is no session-id argument and no way to ask for **Restart all**: that one stays the user's. If a turn is still running or a merge or rebase holds the session when your turn ends, the restart waits for the next turn's end. Refused where ShipIt runs sessions without containers. See [environment.md](environment.md) → *Restarting your agent container*. |
-| `shipit session whoami [--json]` | Resolve **this** session: id, title, branch, status, its parent, and any children it spawned. It does not list siblings: parallel children stay blind to each other's work, so a comparison of prompts or models is not polluted. `view <id>` reaches only the children you spawned, so passing your own id doesn't work — use this. A bare `shipit session view` (no id) is the same thing. |
+| `shipit session whoami [--json]` | Resolve **this** session: id, title, branch, status, its parent, and its children. It does not list siblings: parallel children stay blind to each other's work, so a comparison of prompts or models is not polluted. `view <id>` reaches only your children, so passing your own id doesn't work — use this. A bare `shipit session view` (no id) is the same thing. |
 | `shipit session status [--json]` | Print **this** session's status card as it is stored: the status, the last-turn line, every manual step with its age, and every follow-up with its description, payload and whether the user has sent it. A **read** — it writes nothing, changes no freshness, and does **not** count as the turn's `session_status` update. The card block in your turn prompt is size-capped, so a card with many or long offers rides it with some payloads withheld; this is uncapped, which is what makes dropping a finished offer possible, since `replaceActions` must repeat every offer you keep byte-exactly. The output ends with the offers as a copyable `actions` JSON array — copy a kept offer from **that**, not from the readable lines above it, which interpolate each value into a line of their own and so cannot always be copied back unambiguously. No session-id argument: another session's card is not readable. |
 | `shipit session rename --title T [--json]` | Retitle **this** session (never another — there is no session-id argument). A session is named automatically from your first message, so once it has done more than that first piece of work the sidebar name is stale; renaming is what keeps it honest. Do it when you open a PR and when you continue past a merged one. Max 60 characters, **rejected** if longer rather than truncated. It changes only the title — never the git branch, which usually has a PR attached by then. If the user has renamed the session by hand, this refuses (exit non-zero) and that name is final: leave it alone. |
 | `shipit session report -b TEXT \| --body-file FILE [--severity fyi\|warn\|blocker] [--subject T] [--to parent] [--json]` | Push a report **up** to your parent session. The parent's user gets a card, and the report goes to the parent's inbox. Sibling and cohort delivery is rejected. See *Reporting upward* below. |
@@ -471,7 +472,7 @@ and let them.
 
 After spawning, you have three downward coordination levers — `notify-on-merge`,
 `wait`, and `message` — all reaching the child via the parent → child linkage;
-you cannot operate on sessions you didn't spawn. Every one of them is a way to
+you cannot operate on sessions that are not your children. Every one of them is a way to
 *learn* something or to *say* something. None of them ends a child's life: see
 *You do not archive a child* below. (The upward direction is
 `shipit session report`, below.)
