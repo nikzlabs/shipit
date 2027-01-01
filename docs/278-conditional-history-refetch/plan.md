@@ -150,7 +150,7 @@ cursor cannot get from `MAX(id)`.
 | `src/server/shared/database.ts` | `transcript_revisions` + the three triggers; `clearAll` ordering |
 | `src/server/orchestrator/chat-history.ts` | `transcriptRevision(sessionId)` |
 | `src/server/orchestrator/api-routes-session-spawn.ts` | `HISTORY_VALIDATOR_VERSION`; the composed validator; `304` before the transcript is read |
-| `src/server/orchestrator/http-etag.ts` | unchanged — weak comparison, for the CDN |
+| `src/server/orchestrator/http-etag.ts` | weak tags and weak comparison, because an answer can be compressed |
 | `src/client/utils/session-data.ts` | unchanged — sends `If-None-Match`, reuses the cached payload on `304` |
 
 ## Tests

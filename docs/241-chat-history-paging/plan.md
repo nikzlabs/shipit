@@ -25,12 +25,9 @@ three were removed after review showed the claim justifying them was false. See
 **First, separate the two costs.** The complaint was "time and traffic," but those
 have different fixes and only one of them is bytes.
 
-*Bytes on the wire* are likely already mitigated on the hosted path: there is no
-`@fastify/compress` at the origin, but the VPS deployment fronts ShipIt with a
-Cloudflare tunnel (`deployment/vps/cloudflare.sh`), and Cloudflare compresses
-proxied JSON by default. The tailnet-only path (`deployment/vps/tailscale.sh`) and
-`deployment/local` have no compressing proxy and do ship raw JSON — enabling
-origin compression is a cheap, orthogonal win for those, and is **not** a
+*Bytes on the wire* are already mitigated: the orchestrator gzips large JSON
+answers (`json-compression.ts`), also on the paths without a compressing proxy
+(`deployment/vps/tailscale.sh`, `deployment/local`). That is **not** a
 substitute for this work.
 
 *Work at both ends* is untouched by any of that. But be precise about which work,

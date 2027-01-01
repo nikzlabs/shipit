@@ -145,14 +145,16 @@ describe("Integration: session history and repo creation over HTTP", () => {
       });
       expect(revalidated.statusCode).toBe(304);
       expect(revalidated.body).toBe("");
+      expect(revalidated.headers.etag).toBe(etag);
+      expect(revalidated.headers.vary).toBe("Accept-Encoding");
 
-      // CDN recompression can weaken the ETag.
-      const viaCdn = await app.inject({
+      const strongForm = etag.replace(/^W\//, "");
+      const strong = await app.inject({
         method: "GET",
         url: "/api/sessions/etag-s/history",
-        headers: { "if-none-match": `W/${etag}` },
+        headers: { "if-none-match": strongForm },
       });
-      expect(viaCdn.statusCode).toBe(304);
+      expect(strong.statusCode).toBe(304);
     });
 
     it("issues a fresh tag once the transcript changes", async () => {
@@ -185,13 +187,16 @@ describe("Integration: session history and repo creation over HTTP", () => {
         headers: { "if-none-match": etag },
       });
       expect(again.statusCode).toBe(304);
+      expect(again.headers.etag).toBe(etag);
+      expect(again.headers.vary).toBe("Accept-Encoding");
 
-      const viaCdn = await app.inject({
+      const strongForm = etag.replace(/^W\//, "");
+      const strong = await app.inject({
         method: "GET",
         url: "/api/sessions/tree-s/files",
-        headers: { "if-none-match": `W/${etag}` },
+        headers: { "if-none-match": strongForm },
       });
-      expect(viaCdn.statusCode).toBe(304);
+      expect(strong.statusCode).toBe(304);
     });
 
     it("returns 404 for non-existent session", async () => {

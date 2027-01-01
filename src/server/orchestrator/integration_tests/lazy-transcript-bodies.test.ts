@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { gunzipSync } from "node:zlib";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../index.js";
 import { SessionManager } from "../sessions.js";
@@ -192,6 +193,17 @@ describe("Integration: lazy transcript bodies (planning#269)", () => {
     const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/tool-results/bash-1` });
     expect(res.statusCode).toBe(200);
     expect((res.json() as { content: string }).content).toBe(HEAVY_OUTPUT);
+  });
+
+  it("serves the full tool-result body compressed", async () => {
+    const res = await app.inject({
+      method: "GET",
+      url: `/api/sessions/${sessionId}/tool-results/bash-1`,
+      headers: { "accept-encoding": "gzip" },
+    });
+    expect(res.headers["content-encoding"]).toBe("gzip");
+    const body = JSON.parse(gunzipSync(res.rawPayload).toString()) as { content: string };
+    expect(body.content).toBe(HEAVY_OUTPUT);
   });
 
   it("serves the whole stored input from the fetch endpoint", async () => {
