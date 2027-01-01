@@ -54,6 +54,10 @@ agent → stand-in (in the session) → session worker → orchestrator → the 
    checks the worker's token, as the MCP sign-in route does (`api-routes-mcp.ts`), and that the server is on and has the option.
    Then it forwards the request.
 
+**A connection that does not come about is tried again** every 2.5 seconds, within the 10 seconds that all attempts have together,
+because a single attempt now and then gets lost. `connectToServer` (`mcp-relay.ts`) only connects; the request is written afterwards, to
+the one connection that won. So no call can run twice. Every call, the list of tools and the test button take this way.
+
 The servers are stateless Streamable HTTP, as in docs/327. The route forwards `POST` only and keeps no state. ShipIt does not
 interpret the calls.
 

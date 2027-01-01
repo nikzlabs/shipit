@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import https from "node:https";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import tls from "node:tls";
 import type { AddressInfo } from "node:net";
 import Fastify, { type FastifyInstance } from "fastify";
 import { registerMcpRoutes } from "../api-routes-mcp.js";
@@ -15,7 +18,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { CredentialStore } from "../credential-store.js";
 import { collectMcpAgentEnv } from "../secret-resolver.js";
-import { isRefusedRelayAddress } from "../services/mcp-relay.js";
+import { isRefusedRelayAddress, sendToRelayedServer, type LookupAll, type RelayNetwork } from "../services/mcp-relay.js";
 
 interface Seen { url: string; headers: http.IncomingHttpHeaders; body: string }
 
@@ -392,6 +395,246 @@ describe("Integration: MCP servers that ShipIt calls (docs/358-private-mcp-serve
     const gone = await agent.callTool({ name: "echo", arguments: { text: "hello" } });
     expect(gone.isError).toBe(true);
     expect(JSON.stringify(gone.content)).toContain("got no usable answer from the MCP server");
+  });
+});
+
+describe("a connection that does not come about", () => {
+  const retryMs = 60;
+  const loopback = [{ address: "127.0.0.1", family: 4 }];
+  let server: http.Server;
+  let port: number;
+  let connections: number;
+  let bodies: string[];
+  let answer: (req: http.IncomingMessage, res: http.ServerResponse) => void;
+  let lookups: number;
+
+  beforeEach(async () => {
+    connections = 0;
+    lookups = 0;
+    bodies = [];
+    answer = (_req, res) => { res.end("{}"); };
+    server = http.createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk: Buffer) => { body += chunk.toString(); });
+      req.on("end", () => { bodies.push(body); answer(req, res); });
+    });
+    server.on("connection", () => { connections += 1; });
+    port = await listen(server);
+  });
+  afterEach(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => { server.close(resolve); });
+  });
+
+  /** `on` decides what attempt number n gets from its lookup. An attempt without an answer is a lost one. */
+  const network = (on: (n: number, callback: Parameters<LookupAll>[1]) => void, rest: RelayNetwork = {}): RelayNetwork => ({
+    isRefused: () => false,
+    connectRetryMs: retryMs,
+    lookup: (_host, callback) => { lookups += 1; on(lookups, callback); },
+    ...rest,
+  });
+  const send = async (over: RelayNetwork, url = `http://app.example:${port}/mcp`, signal?: AbortSignal, headers = {}) => {
+    const response = await sendToRelayedServer({
+      target: { url, key: "k" }, headers, body: "once", caller: null, network: over, signal,
+    });
+    response.resume();
+    return response.statusCode;
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, retryMs * 4));
+
+  it("is tried again, and the request is sent once", async () => {
+    let late: () => void = () => undefined;
+    expect(await send(network((n, callback) => {
+      if (n === 1) late = () => callback(null, loopback);
+      else callback(null, loopback);
+    }))).toBe(200);
+    late();
+    await settle();
+    expect(lookups).toBeGreaterThan(1);
+    expect(bodies).toEqual(["once"]);
+  });
+
+  it("sends the request once when every attempt connects at the same time", async () => {
+    const waiting: Parameters<LookupAll>[1][] = [];
+    expect(await send(network((_n, callback) => {
+      waiting.push(callback);
+      if (waiting.length === 3) for (const each of waiting) each(null, loopback);
+    }))).toBe(200);
+    await settle();
+    expect(connections).toBeGreaterThan(1);
+    expect(bodies).toEqual(["once"]);
+  });
+
+  it("takes one connection when two report success", async () => {
+    const original = net.connect.bind(net) as (options: net.NetConnectOpts) => net.Socket;
+    const sockets: net.Socket[] = [];
+    let reported = 0;
+    const connect = vi.spyOn(net, "connect").mockImplementation(((options: net.NetConnectOpts) => {
+      const socket = original(options);
+      sockets.push(socket);
+      // After the relay's own listener, so the first attempt reports once the second has won.
+      if (sockets.length === 2) {
+        queueMicrotask(() => socket.once("connect", () => { if (sockets[0].emit("connect")) reported += 1; }));
+      }
+      return socket;
+    }) as never);
+    try {
+      expect(await send(network((n, callback) => { if (n === 2) callback(null, loopback); }))).toBe(200);
+    } finally {
+      connect.mockRestore();
+    }
+    await settle();
+    expect(reported).toBe(1);
+    expect(bodies).toEqual(["once"]);
+  });
+
+  it("sends nothing again while the server takes long to answer", async () => {
+    answer = (_req, res) => { setTimeout(() => res.end("{}"), retryMs * 4); };
+    expect(await send(network((_n, callback) => callback(null, loopback)))).toBe(200);
+    await settle();
+    expect(bodies).toEqual(["once"]);
+  });
+
+  it("sends nothing again when the connection breaks off after the request", async () => {
+    answer = (req) => { req.socket.destroy(); };
+    await expect(send(network((_n, callback) => callback(null, loopback)))).rejects.toThrow("socket hang up");
+    await settle();
+    expect(bodies).toEqual(["once"]);
+  });
+
+  it("checks the address of each attempt", async () => {
+    await expect(send(network(
+      (n, callback) => { if (n > 1) callback(null, [{ address: "127.0.0.1", family: 4 }]); },
+      { isRefused: isRefusedRelayAddress, connectTimeoutMs: retryMs * 4 },
+    ))).rejects.toThrow("no connection after");
+    expect(lookups).toBeGreaterThan(1);
+    expect(connections).toBe(0);
+  });
+
+  it("checks an IP address in the URL before each attempt too", async () => {
+    const connect = vi.spyOn(net, "connect").mockImplementation(() => new net.Socket());
+    let checks = 0;
+    try {
+      await expect(send(
+        network(() => undefined, { isRefused: () => { checks += 1; return checks > 1; }, connectTimeoutMs: retryMs * 4 }),
+        `http://127.0.0.1:${port}/mcp`,
+      )).rejects.toThrow("no connection after");
+      expect(checks).toBeGreaterThan(1);
+      expect(connect).toHaveBeenCalledTimes(1);
+    } finally {
+      connect.mockRestore();
+    }
+  });
+
+  it.each(["127.0.0.1", "app.example"])("survives an address check that fails itself, for %s", async (host) => {
+    const failing = (from: number): RelayNetwork => {
+      let checks = 0;
+      return network((_n, callback) => callback(null, loopback), {
+        connectTimeoutMs: retryMs * 4,
+        isRefused: () => { checks += 1; if (checks >= from) throw new Error("too many open files"); return false; },
+      });
+    };
+    await expect(send(failing(1), `http://${host}:${port}/mcp`)).rejects.toThrow("too many open files");
+    await settle();
+    expect(connections).toBe(0);
+
+    const silent = net.createServer((socket) => { socket.on("error", () => undefined).resume(); });
+    await new Promise<void>((resolve) => { silent.listen(0, "127.0.0.1", resolve); });
+    try {
+      const silentPort = (silent.address() as AddressInfo).port;
+      await expect(send(failing(2), `https://${host}:${silentPort}/mcp`)).rejects.toThrow("no connection after");
+    } finally {
+      await new Promise((resolve) => { silent.close(resolve); });
+    }
+  });
+
+  it("closes the connection when the request cannot be made", async () => {
+    const closed = new Promise((resolve) => { server.on("connection", (socket) => socket.on("close", resolve)); });
+    await expect(send(
+      network((_n, callback) => callback(null, loopback)), undefined, undefined, { "mcp-protocol-version": "\u0001" },
+    )).rejects.toThrow();
+    await closed;
+    expect(bodies).toEqual([]);
+  });
+
+  it("ends with the same error, and no later than the limit for all attempts", async () => {
+    const started = Date.now();
+    await expect(send(network(() => undefined, { connectTimeoutMs: 300 })))
+      .rejects.toThrow("no connection after 0.3 seconds. Check that the server runs");
+    expect(Date.now() - started).toBeGreaterThanOrEqual(290);
+    expect(Date.now() - started).toBeLessThan(3_000);
+    const tried = lookups;
+    await settle();
+    expect(lookups).toBe(tried);
+  });
+
+  it("reports a refused connection at once", async () => {
+    const closed = http.createServer();
+    const free = await listen(closed);
+    await new Promise((resolve) => { closed.close(resolve); });
+    await expect(send(
+      network((_n, callback) => callback(null, loopback), { connectRetryMs: 5_000 }), `http://app.example:${free}/mcp`,
+    )).rejects.toThrow("refused the connection");
+    expect(lookups).toBe(1);
+  });
+
+  it("stops trying when the caller leaves", async () => {
+    const leaving = new AbortController();
+    const waiting: Parameters<LookupAll>[1][] = [];
+    const sent = send(network((n, callback) => {
+      waiting.push(callback);
+      if (n === 2) leaving.abort();
+    }), undefined, leaving.signal);
+    await expect(sent).rejects.toThrow();
+    for (const each of waiting) each(null, loopback);
+    await settle();
+    expect(lookups).toBe(2);
+    expect(connections).toBe(0);
+  });
+
+  it("is tried again when a TLS handshake gets no answer, and still checks the certificate", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-relay-tls-"));
+    const authorities = tls.getCACertificates("default");
+    const [key, cert] = [path.join(dir, "key.pem"), path.join(dir, "cert.pem")];
+    execFileSync("openssl", [
+      "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2",
+      "-subj", "/CN=app.example", "-addext", "subjectAltName=DNS:app.example", "-keyout", key, "-out", cert,
+    ], { stdio: "ignore" });
+    const secure = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (req, res) => {
+      server.emit("request", req, res);
+    });
+    let accepted = 0;
+    const silentFirst = net.createServer((socket) => {
+      accepted += 1;
+      if (accepted === 1) socket.on("error", () => undefined).resume();
+      else secure.emit("connection", socket);
+    });
+    await new Promise<void>((resolve) => { silentFirst.listen(0, "127.0.0.1", resolve); });
+    const securePort = (silentFirst.address() as AddressInfo).port;
+    // The URLs name no port, which also shows the `Host` header for the default one.
+    const original = tls.connect.bind(tls) as (options: tls.ConnectionOptions) => tls.TLSSocket;
+    const connect = vi.spyOn(tls, "connect").mockImplementation(((options: tls.ConnectionOptions) => {
+      expect(options.port).toBe(443);
+      return original({ ...options, port: securePort });
+    }) as never);
+    let host: string | undefined;
+    answer = (req, res) => { host = req.headers.host; res.end("{}"); };
+    try {
+      tls.setDefaultCACertificates([fs.readFileSync(cert, "utf8")]);
+      const direct = network((_n, callback) => callback(null, loopback));
+      expect(await send(direct, "https://app.example/mcp")).toBe(200);
+      expect(accepted).toBeGreaterThan(1);
+      expect(host).toBe("app.example");
+      expect(bodies).toEqual(["once"]);
+      await expect(send(direct, "https://other.example/mcp")).rejects.toThrow("does not match certificate");
+      expect(bodies).toEqual(["once"]);
+    } finally {
+      connect.mockRestore();
+      tls.setDefaultCACertificates(authorities);
+      secure.closeAllConnections();
+      await new Promise((resolve) => { silentFirst.close(resolve); });
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
