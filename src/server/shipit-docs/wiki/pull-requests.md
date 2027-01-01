@@ -295,8 +295,21 @@ turned on before a pull request exists, or from the card of a merged or closed o
 session's next pull request, also after a restart. When ShipIt cannot
 compare the session's files with the branch on GitHub, auto-merge stays on, but nothing merges,
 and a message says so.
+**A repository can name a check command** (`merge.check` in `shipit.yaml`). The
+merge button and auto-merge then run that command in the session first, on the
+pull request merged into the current base, and ShipIt merges when it succeeds. The
+card shows that the command runs; turning the auto-merge switch off ends the merge.
+When the command fails, nothing merges, auto-merge goes off, and the card shows the
+end of the output with a **Merge anyway** button, which needs green checks and an idle
+session as the merge button does. The merge button runs the command again.
+Your own merges go through the same command, and you have no way to skip it. To set
+one up, write the key yourself (`/shipit-docs/shipit-yaml.md` → `merge`); it
+counts once it is on the base branch.
+
 **After the session is archived**, a pull request with ShipIt-managed auto-merge
-still merges when its checks pass, as long as its branch on GitHub is still at the
+still merges when its checks pass and the repository names no check command (ShipIt
+starts nothing in an archived session; unless the command had already succeeded,
+auto-merge goes off, with a message), as long as its branch on GitHub is still at the
 commit that ShipIt saw there when it archived. It does not merge when ShipIt kept the
 session's files, because their work may not all be on GitHub. ShipIt does not fix
 failed checks, conflicts or requested changes of an archived session. When such a merge cannot happen,
@@ -354,7 +367,7 @@ user disarmed is named in your next prompt instead. A rebase
 ShipIt makes itself — automatic conflict resolution, or the user's Sync — moves
 the request to the rebased commit instead of cancelling it. A sandbox session
 is different: there `--auto` hands the merge to GitHub, which does not wait for
-the session.
+the session. While GitHub's checks still run, it is refused when the repository names a check command.
 
 ## After it merges
 

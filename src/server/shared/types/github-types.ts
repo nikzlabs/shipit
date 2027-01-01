@@ -49,7 +49,13 @@ export interface PrAutoMergeError {
 }
 
 // Only native-unavailable indicates repo configuration trouble; the others retain ShipIt's safety gates.
-export type AutoMergeManagedReason = "native-unavailable" | "session-live" | "branch-unsynced";
+export type AutoMergeManagedReason = "native-unavailable" | "session-live" | "branch-unsynced" | "merge-check";
+
+/** docs/362-merge-check-command — the repository's check command, before a merge from the card. */
+export type PrMergeCheckView =
+  | { state: "running"; command: string }
+  /** `id` names this failure, so that "merge anyway" cannot be taken for another one. */
+  | { state: "failed"; id: string; summary: string; output: string };
 
 /** What the client sees of a PR's auto-merge. */
 export interface PrAutoMergeView {
@@ -61,9 +67,13 @@ export interface PrAutoMergeView {
   settingsUrl?: string;
   reason?: string;
   error?: PrAutoMergeError;
+  /** A failure stays after auto-merge went off, until the head moves or the user asks again. */
+  mergeCheck?: PrMergeCheckView;
 }
 
 export interface AutoMergeState extends PrAutoMergeView {
+  /** Internal: what a failed `mergeCheck` is about. */
+  mergeCheckOf?: { prNumber: number; headSha: string };
   /** Internal: merge call succeeded; keep enabled until polling confirms, and do not retry. */
   completed?: boolean;
   /** Internal: the PR that a managed merge was turned on for. */

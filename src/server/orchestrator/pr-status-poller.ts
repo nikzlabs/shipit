@@ -24,6 +24,7 @@ import {
 } from "./pr-status-parser.js";
 import { AutoFixManager, MAX_AUTO_FIX_ATTEMPTS, type FetchAndFixCb } from "./auto-fix-manager.js";
 import { withdrawWaitingTurns } from "./queue-drain.js";
+import type { MergeCheckFailure, MergeCheckGatekeeper } from "./services/merge-check.js";
 import { AutoMergeManager, type LeftAtRestart, type ManagedOptions } from "./auto-merge-manager.js";
 import { CiGraceTracker } from "./ci-grace-tracker.js";
 import { AutoConflictResolveManager, MAX_AUTO_RESOLVE_ATTEMPTS, type RebaseAndResolveCb } from "./auto-conflict-resolve-manager.js";
@@ -82,6 +83,7 @@ export class PrStatusPoller {
   private browserConnected: () => boolean;
   private workAfterRestart?: (sessionId: string) => Promise<WorkAfterRestart>;
   private readonly branchHealer: BranchAheadHealer;
+  mergeCheck?: MergeCheckGatekeeper;
   private prStateListener?: (sessionId: string) => void;
 
   /**
@@ -602,6 +604,30 @@ export class PrStatusPoller {
     this.autoMerge.setError(sessionId, error);
   }
 
+  /** Set after construction, because the gatekeeper starts sessions, and the runners need this poller. */
+  setMergeCheck(mergeCheck: MergeCheckGatekeeper): void {
+    this.mergeCheck = mergeCheck;
+    this.autoMerge.mergeCheck = mergeCheck;
+  }
+
+  noteMergeCheckRunning(sessionId: string, command: string): void {
+    this.autoMerge.checkRunning(sessionId, command);
+  }
+
+  /** Reads the result at once when a merge from the card waits for it. */
+  noteMergeCheckEnded(sessionId: string): void {
+    if (!this.autoMerge.get(sessionId)?.enabled) return;
+    this.autoMerge.checkEnded(sessionId);
+    this.forceRefreshSession(sessionId).catch((err: unknown) => {
+      console.error(`[pr-poller] Refresh after the merge check of ${sessionId} failed:`, err);
+    });
+  }
+
+  /** The check command stopped a merge that the user pressed for. */
+  noteMergeCheckFailed(sessionId: string, failure: MergeCheckFailure): void {
+    this.autoMerge.checkFailed(sessionId, failure);
+  }
+
   setMergeMethod(sessionId: string, method: "squash" | "merge" | "rebase"): void {
     this.autoMerge.setMergeMethod(sessionId, method);
   }
@@ -649,6 +675,7 @@ export class PrStatusPoller {
           settingsUrl: mergeState.settingsUrl,
           reason: mergeState.reason,
           error: otherPr ? undefined : mergeState.error,
+          mergeCheck: otherPr ? undefined : mergeState.mergeCheck,
         },
       };
     }
@@ -874,6 +901,7 @@ export class PrStatusPoller {
             },
             checkedSha: extractHeadSha(prNode),
             headSha: extractCurrentHeadOid(prNode),
+            ...(session.workspaceDir ? { workspaceDir: session.workspaceDir } : {}),
           }).catch((err: unknown) => {
             console.error(`[pr-poller] Managed auto-merge error for ${session.id}:`, err);
           });

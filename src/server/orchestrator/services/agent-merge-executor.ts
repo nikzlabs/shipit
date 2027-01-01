@@ -15,6 +15,7 @@ import {
   describeBackgroundWork, githubRefusalClearsByItself, readMergeObservation,
 } from "./merge-gate.js";
 import { settleAgentMerge, reconcileAgentMergeClaims, type SettlementOutcome } from "./agent-merge-settlement.js";
+import { describeMergeCheckFailure, type MergeCheckGatekeeper } from "./merge-check.js";
 import { releaseQueuedTurn } from "../queue-drain.js";
 import { unprobedAfterRestart } from "../restart-turn-reattach.js";
 import { MERGE_HANDLING_WAIT_MS, mergeHandlingSettled } from "../branch-reset-flow.js";
@@ -28,6 +29,7 @@ export interface AgentMergeExecutorDeps {
   githubAuthManager: GitHubAuthManager;
   prStatusPoller?: PrStatusPoller;
   runnerRegistry?: SessionRunnerRegistry;
+  mergeCheck: Pick<MergeCheckGatekeeper, "guard" | "leaveEndedRequests">;
 }
 
 export type RequestOutcome =
@@ -89,6 +91,8 @@ export async function runAgentMergeRequests(deps: AgentMergeExecutorDeps): Promi
     if (!pending.some((claim) => claim.sessionId === sessionId)) waits.delete(sessionId);
   }
 
+  deps.mergeCheck.leaveEndedRequests(new Set(pending.map((claim) => claim.sessionId)));
+
   for (const claim of pending) {
     try {
       const outcome = await runOneRequest(deps, claim);
@@ -149,16 +153,7 @@ export async function runOneRequest(
     deps.githubAuthManager, target.owner, target.repo, claim.prNumber,
   );
   if (observation.kind === "unreadable") {
-    // Bound consecutive read failures; a process restart resets the count.
-    const failures = (unreadableCounts.get(requestKey(claim)) ?? 0) + 1;
-    unreadableCounts.set(requestKey(claim), failures);
-    if (failures < UNREADABLE_LIMIT) return { result: "waiting", reason: observation.reason };
-    return end(
-      deps, claim,
-      `Cancelled the merge request for pull request #${claim.prNumber}: ShipIt could not read it `
-      + `${failures} times in a row (${observation.reason}). Nothing was merged. Check that ShipIt `
-      + "still has access to this repository, then ask again.",
-    );
+    return unreadable(deps, claim, observation.reason, requestKey(claim));
   }
   unreadableCounts.delete(requestKey(claim));
 
@@ -236,13 +231,44 @@ export async function runOneRequest(
     );
   }
 
-  return performMerge(deps, claim, target);
+  const gate = await deps.mergeCheck.guard(
+    { sessionId: claim.sessionId, owner: target.owner, repo: target.repo, prNumber: claim.prNumber, headSha: claim.expectedSha },
+    {
+      gitDir: session.workspaceDir ?? "",
+      asker: "request",
+      merge: (_checkedSha, baseMoved) => performMerge(deps, claim, target, baseMoved),
+    },
+  );
+  switch (gate.gate) {
+    case "unreadable": return unreadable(deps, claim, gate.message, checkKey(claim));
+    case "open":
+      unreadableCounts.delete(checkKey(claim));
+      return gate.result;
+    case "running":
+      unreadableCounts.delete(checkKey(claim));
+      return { result: "waiting", reason: "the check command is running" };
+    case "failed": return end(deps, claim, `Did not merge pull request #${claim.prNumber}. ${describeMergeCheckFailure(gate)}`);
+  }
+}
+
+/** Bounds consecutive read failures; a process restart resets the count. */
+function unreadable(deps: AgentMergeExecutorDeps, claim: AgentMergeClaim, reason: string, counter: string): RequestOutcome {
+  const failures = (unreadableCounts.get(counter) ?? 0) + 1;
+  unreadableCounts.set(counter, failures);
+  if (failures < UNREADABLE_LIMIT) return { result: "waiting", reason };
+  return end(
+    deps, claim,
+    `Cancelled the merge request for pull request #${claim.prNumber}: ShipIt could not read it `
+    + `${failures} times in a row (${reason}). Nothing was merged. Check that ShipIt `
+    + "still has access to this repository, then ask again.",
+  );
 }
 
 async function performMerge(
   deps: AgentMergeExecutorDeps,
   claim: AgentMergeClaim,
   target: { owner: string; repo: string },
+  baseMoved: () => void,
 ): Promise<RequestOutcome> {
   // The reads were awaited: a turn can start and end inside one, and leave work running.
   // Nothing is awaited from here to the merge call, so this answer still holds there.
@@ -283,6 +309,9 @@ async function performMerge(
     } catch (err) {
       attempt = { outcome: "indeterminate", message: err instanceof Error ? err.message : String(err) };
     }
+
+    // Before the settlement, which can fail after GitHub has merged.
+    if (attempt.outcome !== "refused") baseMoved();
 
     // A required check GitHub expects is a check that has not passed yet (req 1).
     if (
@@ -453,12 +482,18 @@ const UNREADABLE_LIMIT = 15;
 /** The request is gone: an equal later one starts with no failures counted. */
 export function forgetMergeRequest(claim: AgentMergeClaim): void {
   unreadableCounts.delete(requestKey(claim));
+  unreadableCounts.delete(checkKey(claim));
   notYetRefusals.delete(claim.sessionId);
 }
 
 /** A request armed again gets a new `armId`, so it starts over even at the same commit. */
 function requestKey(claim: AgentMergeClaim): string {
   return `${claim.sessionId}@${claim.expectedSha}@${claim.armId}`;
+}
+
+/** Counted apart from the pull request, whose read can succeed each time. */
+function checkKey(claim: AgentMergeClaim): string {
+  return `${requestKey(claim)}:check`;
 }
 
 // Keep waiting, but say so once: branch protection can name a check that never runs.

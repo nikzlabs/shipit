@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { noCheckCommand } from "../pr-poller-test-helpers.js";
 import { DatabaseManager } from "../../shared/database.js";
 import { SessionManager } from "../sessions.js";
 import { ChatHistoryManager } from "../chat-history.js";
@@ -101,6 +102,7 @@ function deps(over: Partial<AgentMergeExecutorDeps> = {}): AgentMergeExecutorDep
     repoStore: { allowsAgentMerge: () => true },
     githubAuthManager: github(observation()),
     prStatusPoller: poller(),
+    mergeCheck: noCheckCommand,
     ...over,
   };
 }

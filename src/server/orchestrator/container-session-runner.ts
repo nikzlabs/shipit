@@ -12,6 +12,8 @@ import type { PersistedMessage } from "./chat-history.js";
 import type { SessionRunnerInterface, SessionRunnerEvents, QueuedMessage, SystemTurnDeps, AnswerHoldStore, ChatMessageGroup, SteeredMessage, RecordedChatCard, DispatchAdmission } from "./session-runner.js";
 import type { SessionHold } from "./session-hold.js";
 import type { SubAgentSpawnRequest, SubAgentRunResult } from "../shared/sub-agent-run.js";
+import type { MergeCheckRequest, MergeCheckResult } from "../shared/merge-check.js";
+import { untilAborted } from "../shared/merge-check.js";
 import { SUB_AGENT_TRANSPORT_TIMEOUT_MS } from "../shared/sub-agent-run.js";
 import { AgentTurnAdmissionError, runDispatchedTurn, dispatchOnRunner } from "./session-runner.js";
 import { releaseQueuedTurn } from "./queue-drain.js";
@@ -205,6 +207,7 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
   private _lastAnnouncedWork = "[]";
   private readonly _postTurnHold = new PostTurnHold();
   private readonly _turnCommitHold = new PostTurnHold();
+  private _mergeChecks = 0;
   private _workerResourcesStarted = false;
   // All callers await adoption before opening SSE.
   private _workerStartInFlight: Promise<void> | null = null;
@@ -397,6 +400,20 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
 
   get agentId(): AgentId { return this._agentId; }
   set agentId(id: AgentId) { this._agentId = id; }
+
+  get mergeCheckRunning(): boolean { return this._mergeChecks > 0; }
+  async runMergeCheck(prepare: () => Promise<MergeCheckRequest>, signal: AbortSignal): Promise<MergeCheckResult> {
+    this._mergeChecks++;
+    try {
+      const req = await untilAborted(prepare(), signal);
+      await untilAborted(this._workerReady, signal);
+      this.assertWorkerReachable("/merge-check");
+      // No socket timeout: the command can be silent for its whole time, and `signal` carries the limit.
+      return await workerPost(this.workerUrl, "/merge-check", req, { timeoutMs: 0, signal }) as MergeCheckResult;
+    } finally {
+      this._mergeChecks--;
+    }
+  }
 
   // Independent of the primary turn; disposal aborts the request, and transport has its own cap.
   async spawnSubAgent(req: SubAgentSpawnRequest): Promise<SubAgentRunResult> {
@@ -2408,6 +2425,10 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     }
     if (this._statusWaitHold.active && !opts?.force) {
       console.log(`[container-runner:${this.sessionId}] dispose() skipped — the worker's status is not read yet`);
+      return;
+    }
+    if (this.mergeCheckRunning && !opts?.force) {
+      console.log(`[container-runner:${this.sessionId}] dispose() skipped — a merge check is running`);
       return;
     }
     if (opts?.force && !opts.preserveAgent) this.emit("disposing");

@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type {
   AutoMergeManagedReason,
+  PrMergeCheckView,
   PrStatusSummary,
   PrFileStat,
   PrIssueComment,
@@ -87,6 +88,7 @@ export interface PrCardState {
 
     reason?: string;
     error?: { code: string; message: string; settingsUrl: string };
+    mergeCheck?: PrMergeCheckView;
     /**
      * Client-only: the PR this arming belongs to. `undefined` means a pre-arm for the next PR.
      */
@@ -191,7 +193,7 @@ interface PrState {
     changes: { title?: string; body?: string },
   ) => Promise<string | null>;
 
-  merge: (sessionId: string, method?: string) => Promise<string | null>;
+  merge: (sessionId: string, method?: string, opts?: { despiteFailedCheck?: string }) => Promise<string | null>;
 
   closePr: (sessionId: string) => Promise<string | null>;
 
@@ -578,7 +580,7 @@ export const usePrStore = create<PrState>((set, get) => ({
     }
   },
 
-  merge: async (sessionId, method) => {
+  merge: async (sessionId, method, opts) => {
     try {
       const res = await fetch(`/api/sessions/${sessionId}/pr/merge`, {
         method: "POST",
@@ -586,7 +588,7 @@ export const usePrStore = create<PrState>((set, get) => ({
           Accept: "application/json",
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ method }),
+        body: JSON.stringify({ method, ...(opts?.despiteFailedCheck ? { despiteFailedCheck: opts.despiteFailedCheck } : {}) }),
       });
       if (!res.ok) {
         const data = await res.json() as { message?: string; error?: string };
@@ -672,7 +674,7 @@ export const usePrStore = create<PrState>((set, get) => ({
     const prevCardAutoMerge = get().cardBySession[sessionId]?.autoMerge;
     const armedForPrNumber = livePrNumber(get(), sessionId);
     const base = selectActiveAutoMerge(get(), sessionId) ?? { mergeMethod: "squash" as const };
-    const optimistic = { ...base, enabled, armedForPrNumber };
+    const optimistic = { ...base, enabled, armedForPrNumber, mergeCheck: undefined };
 
     set((state) => {
       const existing = state.cardBySession[sessionId];

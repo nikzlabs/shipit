@@ -2,7 +2,7 @@ import path from "node:path";
 import { SecretPushRefusedError, type GitManager } from "../../shared/git.js";
 import type { GitHubAuthManager } from "../github-auth.js";
 import type { WorkflowRunSummary, WorkflowJobSummary, WorkflowSummary } from "../github-auth-actions.js";
-import type { PullRequestDetail, PrConversation, PrListState, ListedPullRequest, PrLookupOptions } from "../github-auth-prs.js";
+import type { PullRequestDetail, PrConversation, PrListState, ListedPullRequest, PrLookupOptions, MergeAttempt } from "../github-auth-prs.js";
 import type { ChatHistoryManager, PersistedMessage } from "../chat-history.js";
 import type { AutoMergeManagedReason, AutoMergeState, PrAutoMergeError } from "../../shared/types/github-types.js";
 import type { PrStatusPoller } from "../pr-status-poller.js";
@@ -23,6 +23,7 @@ import {
   decideMerge, describeBackgroundWork, githubRefusalClearsByItself, readMergeObservation,
   RETRYABLE_REFUSALS,
 } from "./merge-gate.js";
+import { describeMergeCheckFailure, type MergeCheckFailure, type MergeCheckGate, type MergeCheckGatekeeper } from "./merge-check.js";
 import { formatUnresolvedConflictNotice } from "./conflict-marker-notice.js";
 import { formatSecretScanNotice } from "./secret-scan-notice.js";
 import { freshenBaseRef } from "./freshen-base-ref.js";
@@ -319,14 +320,41 @@ export async function createPullRequest(
   };
 }
 
+/** GitHub's own auto-merge cannot run the command. Also true when nobody can tell: ShipIt then decides at the merge. */
+async function namesCheckCommand(
+  mergeCheck: Pick<MergeCheckGatekeeper, "lookup"> | undefined,
+  pr: { owner: string; repo: string; number: number },
+): Promise<boolean> {
+  const check = await mergeCheck?.lookup({ owner: pr.owner, repo: pr.repo, prNumber: pr.number });
+  return check?.kind !== "none";
+}
+
 /** The caller records managed auto-merge state when a pending-check response requests it. */
 export async function mergePullRequest(
   git: GitManager,
   githubAuthManager: GitHubAuthManager,
   method: string | undefined,
   remoteUrl: string | undefined,
-  opts: { preferManaged?: boolean; sessionId: string },
-): Promise<{ success: boolean; message: string; autoMergeEnabled?: boolean; managed?: boolean; prNumber?: number }> {
+  opts: {
+    preferManaged?: boolean;
+    sessionId: string;
+    mergeCheck: Pick<MergeCheckGatekeeper, "guard" | "lookup">;
+    /** What the failed check that the user saw is about; they merge it anyway. */
+    despiteCheckOf?: { prNumber: number; headSha: string };
+    /** Why the session must not merge now; read right before the merge, which can have waited. */
+    blockedBy?: () => string | null;
+  },
+): Promise<{
+  success: boolean;
+  message: string;
+  autoMergeEnabled?: boolean;
+  managed?: boolean;
+  managedReason?: AutoMergeManagedReason;
+  prNumber?: number;
+  checkFailure?: MergeCheckFailure;
+  /** The command that runs now, and then the merge. */
+  checkCommand?: string;
+}> {
   if (!githubAuthManager.authenticated) throw new ServiceError(401, "Not authenticated with GitHub");
 
   const resolved = await resolveGitHubRemote(git, remoteUrl);
@@ -342,7 +370,39 @@ export async function mergePullRequest(
   if (!pr) return { success: false, message: "No active PR for current branch" };
 
   const mergeMethod = (method || "merge") as "merge" | "squash" | "rebase";
-  const result = await githubAuthManager.mergePullRequest(resolved.owner, resolved.repo, pr.number, mergeMethod);
+  const { number } = pr;
+  if (opts.despiteCheckOf && opts.despiteCheckOf.prNumber !== number) {
+    return { success: false, message: `The failed check was for #${opts.despiteCheckOf.prNumber}, and the open pull request is now #${number}.` };
+  }
+  const merge = async (checkedSha: string | undefined, baseMoved?: () => void) => {
+    const blocked = opts.blockedBy?.();
+    if (blocked) return { success: false, message: blocked };
+    const sent = await githubAuthManager.mergePullRequest(
+      resolved.owner, resolved.repo, number, mergeMethod, ...(checkedSha ? [checkedSha] : []),
+    );
+    if (sent.success || sent.indeterminate) baseMoved?.();
+    return sent;
+  };
+  const gate: MergeCheckGate<Awaited<ReturnType<typeof merge>>> = !opts.despiteCheckOf
+    ? await opts.mergeCheck.guard(
+      { sessionId: opts.sessionId, owner: resolved.owner, repo: resolved.repo, prNumber: number },
+      { gitDir: git.dir, asker: "card", merge },
+    )
+    : { gate: "open", result: await merge(opts.despiteCheckOf.headSha) };
+  if (gate.gate === "unreadable") return { success: false, message: `${gate.message}. Try again in a moment.` };
+  if (gate.gate === "failed") return { success: false, message: gate.summary, checkFailure: gate };
+  if (gate.gate === "running") {
+    return {
+      success: true,
+      message: `ShipIt is running the repository's check command, \`${gate.command}\`, and merges when it succeeds.`,
+      autoMergeEnabled: true,
+      managed: true,
+      managedReason: "merge-check",
+      prNumber: number,
+      checkCommand: gate.command,
+    };
+  }
+  const { result } = gate;
 
   if (result.success) {
     logMergePerformed({
@@ -358,12 +418,16 @@ export async function mergePullRequest(
 
   const checks = await githubAuthManager.getCheckStatus(resolved.owner, resolved.repo, head);
   if (checks.state === "pending") {
-    if (opts.preferManaged) {
+    if (opts.despiteCheckOf) {
+      return { success: false, message: "The checks on GitHub are still running. Merge again when they have passed." };
+    }
+    if (opts.preferManaged || await namesCheckCommand(opts.mergeCheck, { ...resolved, number })) {
       return {
         success: true,
         message: "Checks are still running — ShipIt will merge this PR once they pass and this session finishes.",
         autoMergeEnabled: true,
         managed: true,
+        managedReason: opts.preferManaged ? "session-live" : "merge-check",
         prNumber: pr.number,
       };
     }
@@ -373,6 +437,21 @@ export async function mergePullRequest(
   }
 
   return { success: false, message: result.message };
+}
+
+// Below the two minutes after which an agent's shell tool commonly ends a command.
+const CHECK_WAIT_MS = 60_000;
+const CALLER_LEFT = "Not merged — the turn that asked for this merge has ended.";
+
+async function endsWithin(done: Promise<void>, ms: number): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<false>((resolve) => { timer = setTimeout(() => { resolve(false); }, Math.max(0, ms)); });
+  try {
+    const ended = (async () => { await done; return true; })();
+    return await Promise.race([ended, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function agentMergePullRequest(
@@ -386,6 +465,8 @@ export async function agentMergePullRequest(
     remoteUrl?: string;
     repoBound?: boolean;
     localHead?: { kind: "head"; sha: string } | { kind: "unreadable"; reason: string };
+    /** Read again right before the merge, which can have waited for the check command or another merge. */
+    readLocalHead?: () => Promise<{ kind: "head"; sha: string } | { kind: "unreadable"; reason: string }>;
     graceSaysWait?: (headSha: string) => Promise<boolean>;
     /** Recheck authorization and persist the claim immediately before the merge call. */
     beforeMerge?: (expectedSha: string) => string | null;
@@ -394,6 +475,11 @@ export async function agentMergePullRequest(
     /** Keep the claim until reconciliation resolves the uncertain outcome. */
     onIndeterminate?: (expectedSha: string) => Promise<void>;
     onArm?: (expectedSha: string) => string | null;
+    mergeCheck: Pick<MergeCheckGatekeeper, "guard" | "lookup">;
+    /** Read after a wait for the check command: a caller that is gone must not merge. */
+    stillWanted?: () => boolean;
+    /** When this command stops waiting for a check command that still runs. */
+    checkDeadline?: number;
     /** What the session's agent has running in the background, read as the request is recorded. */
     backgroundWork?: () => string[];
   },
@@ -444,6 +530,10 @@ export async function agentMergePullRequest(
       + "`shipit session notify-on-merge --self` first: it starts a new turn when the pull "
       + "request merges.",
     ];
+    lines.push(
+      "If `shipit.yaml` on the base branch names a check command (`merge.check`), ShipIt runs it first, on the "
+        + "merge of this commit into the current base. If it fails, the request ends and you get the end of its output.",
+    );
     const work = opts.backgroundWork?.() ?? [];
     if (work.length > 0) {
       lines.push(
@@ -456,6 +546,18 @@ export async function agentMergePullRequest(
 
   if (decision.action === "refuse") {
     if (decision.reason === "checks-pending" && opts.auto && !opts.repoBound) {
+      // GitHub performs this merge by itself, so nothing could run the command first.
+      const check = await opts.mergeCheck.lookup({ owner, repo, prNumber: opts.number });
+      if (check.kind !== "none") {
+        return {
+          success: false,
+          message: check.kind === "command"
+            ? `Not armed — this repository names a check command, \`${check.command}\`, and GitHub's auto-merge would `
+              + "merge without it. Run `gh pr merge` without --auto once the checks on GitHub have passed."
+            : `Not armed — ShipIt cannot tell whether this repository names a check command: ${check.reason}.`,
+          ...(check.kind === "unreadable" ? { retryable: true } : {}),
+        };
+      }
       const graphqlMethod =
         mergeMethod === "merge" ? ("MERGE" as const)
         : mergeMethod === "squash" ? ("SQUASH" as const)
@@ -480,14 +582,50 @@ export async function agentMergePullRequest(
     return { success: false, message: decision.message, ...retryable };
   }
 
-  // No await between the final authorization/claim and the merge request.
-  const refusal = opts.beforeMerge?.(decision.sha);
-  if (refusal) return { success: false, message: refusal };
-
-  // GitHub rejects atomically if the examined head has moved.
-  const attempt = await githubAuthManager.mergePullRequestAttempt(
-    owner, repo, opts.number, mergeMethod, decision.sha,
+  const merge = async (
+    _checkedSha: string | undefined, baseMoved: () => void,
+  ): Promise<MergeAttempt | { outcome: "not-sent"; message: string }> => {
+    // The check command, or another merge, can take longer than the turn that asked.
+    const callerLeft = () => (opts.stillWanted?.() === false ? CALLER_LEFT : null);
+    const localHead = await opts.readLocalHead?.();
+    if (localHead && (localHead.kind !== "head" || localHead.sha !== decision.sha)) {
+      return { outcome: "not-sent", message: `Not merged — this workspace has moved past ${decision.sha.slice(0, 8)} since the merge was asked for. Merge again.` };
+    }
+    // No await between the final authorization/claim and the merge request.
+    const refusal = callerLeft() ?? opts.beforeMerge?.(decision.sha);
+    if (refusal) return { outcome: "not-sent", message: refusal };
+    // GitHub rejects atomically if the examined head has moved.
+    const sent = await githubAuthManager.mergePullRequestAttempt(
+      owner, repo, opts.number, mergeMethod, decision.sha, ...(opts.stillWanted ? [callerLeft] : []),
+    );
+    if (sent.outcome !== "refused") baseMoved();
+    return sent;
+  };
+  const gate: MergeCheckGate<Awaited<ReturnType<typeof merge>>> = await opts.mergeCheck.guard(
+    { sessionId: opts.sessionId, owner, repo, prNumber: opts.number, headSha: decision.sha },
+    { gitDir: git.dir, asker: "command", merge },
   );
+  if (gate.gate === "failed") return { success: false, message: `Not merged — ${describeMergeCheckFailure(gate)}` };
+  if (gate.gate === "unreadable") return { success: false, message: `Not merged — ${gate.message}. Merge again in a moment.`, retryable: true };
+  if (gate.gate === "running") {
+    const checkDeadline = opts.checkDeadline ?? Date.now() + CHECK_WAIT_MS;
+    const ended = await endsWithin(gate.done, checkDeadline - Date.now());
+    if (opts.stillWanted && !opts.stillWanted()) {
+      return { success: false, message: CALLER_LEFT };
+    }
+    // From the start again: the pull request can have changed while the command ran.
+    if (ended) return agentMergePullRequest(git, githubAuthManager, { ...opts, checkDeadline });
+    return {
+      success: false,
+      message:
+        `Not merged yet — ShipIt is running the repository's check command, \`${gate.command}\`, on the merge of `
+        + `PR #${opts.number} into the current base. Run the same command again: it waits for this run, and merges `
+        + "when the command succeeds.",
+      retryable: true,
+    };
+  }
+  const attempt = gate.result;
+  if (attempt.outcome === "not-sent") return { success: false, message: attempt.message };
 
   if (attempt.outcome === "indeterminate") {
     await opts.onIndeterminate?.(decision.sha);
@@ -1605,6 +1743,12 @@ async function applyPendingAutoMerge(
     return;
   }
 
+  if (await namesCheckCommand(prStatusPoller.mergeCheck, { ...resolved, number: prNumber })) {
+    if (prWentTerminalDuringCall(prStatusPoller, sessionId, prNumber)) return;
+    prStatusPoller.setAutoMergeManaged(sessionId, true, { prNumber, managedReason: "merge-check" });
+    return;
+  }
+
   const result = await armNativeAutoMerge(
     githubAuth, { ...resolved, number: prNumber }, autoMergeState.mergeMethod,
   );
@@ -1725,6 +1869,13 @@ async function applyAutoMergeToggle(
       return { enabled: true, mergeMethod, managed: true, managedReason: "branch-unsynced" };
     }
 
+    if (await namesCheckCommand(prStatusPoller.mergeCheck, pr)) {
+      if (prWentTerminalDuringCall(prStatusPoller, sessionId, prNumber)) return { enabled: false, mergeMethod };
+      takeOver();
+      prStatusPoller.setAutoMergeManaged(sessionId, true, { prNumber, managedReason: "merge-check" });
+      return { enabled: true, mergeMethod, managed: true, managedReason: "merge-check" };
+    }
+
     const result = await armNativeAutoMerge(githubAuth, pr, mergeMethod);
 
     if (prWentTerminalDuringCall(prStatusPoller, sessionId, prStatus.prNumber)) {
@@ -1801,6 +1952,13 @@ async function applyMergeMethod(
     // A poll can have read GitHub as off since the call above.
     prStatusPoller.setAutoMergeEnabled(sessionId, true);
     prStatusPoller.setAutoMergeManaged(sessionId, true, { prNumber: pr.number, managedReason: "session-live" });
+    return { mergeMethod: method };
+  }
+
+  if (await namesCheckCommand(prStatusPoller.mergeCheck, pr)) {
+    if (prWentTerminalDuringCall(prStatusPoller, sessionId, pr.number)) return { mergeMethod: method };
+    prStatusPoller.setAutoMergeEnabled(sessionId, true);
+    prStatusPoller.setAutoMergeManaged(sessionId, true, { prNumber: pr.number, managedReason: "merge-check" });
     return { mergeMethod: method };
   }
 

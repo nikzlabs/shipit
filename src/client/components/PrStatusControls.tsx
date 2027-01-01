@@ -6,11 +6,13 @@ import {
   GitDiffIcon,
   GitMergeIcon,
   InfoIcon,
+  WarningIcon,
   WrenchIcon,
 } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 import type { AutoMergeManagedReason, BranchSyncStatus } from "../../server/shared/types/github-types.js";
 import { GitPullRequestClosedIcon } from "./GitPullRequestClosedIcon.js";
+import { Spinner } from "./Spinner.js";
 import { Button } from "./ui/button.js";
 import { DropdownMenuItem } from "./ui/dropdown-menu.js";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip.js";
@@ -113,6 +115,19 @@ function ManagedMergeInfo({
           This session has commits GitHub has not got yet, so the merge waits until they
           land — GitHub&rsquo;s own auto-merge would ship the branch without them, and
           ShipIt cannot call it back once it is armed.
+        </>}
+      />
+    );
+  }
+
+  if (managedReason === "merge-check") {
+    return (
+      <ManagedWaitInfo
+        label="Auto-merge runs the check command first"
+        body={<>
+          GitHub cannot run a repository&rsquo;s own check command. When CI has passed and the base
+          branch names one in <code>shipit.yaml</code>, ShipIt runs it in this session, on the pull
+          request merged into the current base, and merges when it succeeds.
         </>}
       />
     );
@@ -443,6 +458,69 @@ export function MergeButton({ sessionId, autoMerge }: { sessionId: string; autoM
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/** docs/362-merge-check-command — the check command before a merge: that it runs, or how it failed. */
+export function MergeCheckStatus({ sessionId, autoMerge, canMerge }: {
+  sessionId: string;
+  autoMerge?: PrCardState["autoMerge"];
+  /** What the merge button needs too: "Merge anyway" passes over the check command and nothing else. */
+  canMerge: boolean;
+}) {
+  const merge = usePrStore((s) => s.merge);
+  const setToast = useUiStore((s) => s.setToast);
+  const isAgentRunning = useSessionStore((s) => s.activeRunnerSessions.has(sessionId));
+  const [merging, setMerging] = useState(false);
+  const check = autoMerge?.mergeCheck;
+  if (!check) return null;
+
+  if (check.state === "running") {
+    return (
+      <div className="mt-1 flex items-start gap-2 text-xs text-(--color-text-secondary)">
+        <Spinner size={14} className="shrink-0 text-(--color-info)" />
+        <span className="min-w-0 wrap-break-word">
+          Running <code>{check.command}</code> before the merge…
+        </span>
+      </div>
+    );
+  }
+
+  const handleMergeAnyway = async () => {
+    if (merging || isAgentRunning) return;
+    setMerging(true);
+    const error = await merge(sessionId, autoMerge.mergeMethod, { despiteFailedCheck: check.id });
+    setMerging(false);
+    if (error) setToast({ message: `Merge failed: ${error}`, variant: "error" });
+  };
+
+  return (
+    <div className="mt-1 space-y-1 text-xs">
+      <div className="flex items-start gap-1 text-(--color-warning)">
+        <WarningIcon size={ICON_SIZE.XS} className="mt-0.5 shrink-0" />
+        <span className="min-w-0 wrap-break-word">Not merged. {check.summary}</span>
+      </div>
+      {check.output && (
+        <pre
+          className="max-h-40 overflow-auto whitespace-pre-wrap wrap-break-word rounded border border-(--color-border-primary) bg-(--color-bg-secondary) p-2 text-(--color-text-secondary)"
+          tabIndex={0}
+          role="group"
+          aria-label="End of the check command's output"
+        >
+          {check.output}
+        </pre>
+      )}
+      {canMerge && <Button
+        variant="secondary"
+        size="sm"
+        className="h-6"
+        disabled={merging || isAgentRunning}
+        title={isAgentRunning ? "Agent is still working; merge will be available when the turn finishes" : "Merge this commit although the check command failed"}
+        onClick={() => void handleMergeAnyway()}
+      >
+        {merging ? "Merging..." : "Merge anyway"}
+      </Button>}
     </div>
   );
 }

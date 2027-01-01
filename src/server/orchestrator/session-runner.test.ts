@@ -1144,3 +1144,17 @@ describe("a dispatch that a pre-turn compaction put back in the queue", () => {
     runner.dispose({ force: true });
   });
 });
+
+describe("runMergeCheck (docs/362-merge-check-command)", () => {
+  it("blocks reclaim from the preparation on, and lets go when a stalled preparation is stopped", async () => {
+    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" });
+    const caller = new AbortController();
+    const asked = runner.runMergeCheck(() => new Promise(() => {}), caller.signal);
+    runner.dispose();
+    expect(runner.disposed).toBe(false);
+    expect(runner.agentBusy).toBe(false);
+    caller.abort();
+    await expect(asked).rejects.toThrow("stopped");
+    expect(runner.mergeCheckRunning).toBe(false);
+  });
+});

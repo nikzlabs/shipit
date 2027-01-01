@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { agentMergePullRequest } from "./github.js";
 import { resetMergeAttribution } from "./merge-attribution.js";
+import { noCheckCommand } from "../pr-poller-test-helpers.js";
 import type { GitManager } from "../../shared/git.js";
 import type { GitHubAuthManager } from "../github-auth.js";
 
@@ -58,30 +59,96 @@ function makeGitHub(
   } as unknown as GitHubAuthManager;
 }
 
+describe("agentMergePullRequest — the repository's check command (docs/362-merge-check-command)", () => {
+  const checked = (guard: unknown, kind: object = { kind: "command", command: "npm run check" }) =>
+    ({ guard, lookup: vi.fn(async () => kind) }) as never;
+  const ask = (github: GitHubAuthManager, mergeCheck: never, over: object = {}) =>
+    agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", remoteUrl: REMOTE, mergeCheck, ...over });
+  const running = (done: Promise<void>) => ({ gate: "running", command: "npm run check", done });
+  const open = async (_target: unknown, o: { merge: (sha: string, baseMoved: () => void) => Promise<unknown> }) =>
+    ({ gate: "open", result: await o.merge(HEAD_SHA, () => {}) });
+
+  it("does not merge with an answer that outlived the turn that asks", async () => {
+    const github = makeGitHub();
+    expect(await ask(github, checked(vi.fn(open)), { stillWanted: () => false }))
+      .toMatchObject({ success: false, message: expect.stringContaining("ended") });
+    expect(github.mergePullRequestAttempt).not.toHaveBeenCalled();
+  });
+
+  it("reads the pull request again after the command ended, and then merges", async () => {
+    const github = makeGitHub();
+    const guard = vi.fn()
+      .mockResolvedValueOnce(running(Promise.resolve()))
+      .mockImplementationOnce(open);
+    expect(await ask(github, checked(guard))).toMatchObject({ success: true });
+    expect(github.graphqlQuery).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not merge a commit that the workspace has moved past while the command ran", async () => {
+    const github = makeGitHub();
+    const guard = vi.fn().mockResolvedValueOnce(running(Promise.resolve())).mockImplementationOnce(open);
+    const res = await ask(github, checked(guard), {
+      repoBound: true, localHead: { kind: "head", sha: HEAD_SHA }, readLocalHead: async () => ({ kind: "head", sha: "newer" }),
+    });
+    expect(res.success).toBe(false);
+    expect(github.mergePullRequestAttempt).not.toHaveBeenCalled();
+  });
+
+  it("answers that it can be asked again while the command still runs", async () => {
+    const github = makeGitHub();
+    const res = await ask(github, checked(vi.fn(async () => running(new Promise(() => {})))), { checkDeadline: Date.now() + 10 });
+    expect(res).toMatchObject({ success: false, retryable: true, message: expect.stringContaining("npm run check") });
+    expect(github.mergePullRequestAttempt).not.toHaveBeenCalled();
+  });
+
+  it("does not merge for a turn that ended during the wait", async () => {
+    const github = makeGitHub();
+    const res = await ask(github, checked(vi.fn(async () => running(Promise.resolve()))), { stillWanted: () => false });
+    expect(res).toMatchObject({ success: false, message: expect.stringContaining("ended") });
+  });
+
+  it("does not merge for a turn that ends while the pull request is read again", async () => {
+    const github = makeGitHub();
+    const stillWanted = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+    const guard = vi.fn()
+      .mockResolvedValueOnce(running(Promise.resolve()))
+      .mockImplementationOnce(open);
+    expect(await ask(github, checked(guard), { stillWanted })).toMatchObject({ success: false, message: expect.stringContaining("ended") });
+    expect(github.mergePullRequestAttempt).not.toHaveBeenCalled();
+  });
+
+  it("does not hand a sandbox's --auto to GitHub, which cannot run the command", async () => {
+    const github = makeGitHub({}, gate({ rollupState: "PENDING" }));
+    const res = await ask(github, checked(vi.fn()), { auto: true });
+    expect(res).toMatchObject({ success: false, message: expect.stringContaining("Not armed") });
+    expect(github.enableAutoMerge).not.toHaveBeenCalled();
+  });
+});
+
 describe("agentMergePullRequest", () => {
   it("merges when checks are green", async () => {
     const github = makeGitHub();
-    const res = await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", remoteUrl: REMOTE });
+    const res = await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", mergeCheck: noCheckCommand, remoteUrl: REMOTE });
     expect(res.success).toBe(true);
     expect(github.mergePullRequestAttempt).toHaveBeenCalledWith("o", "r", 5, "merge", HEAD_SHA);
   });
 
   it("forwards the chosen merge method", async () => {
     const github = makeGitHub();
-    await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", method: "squash", remoteUrl: REMOTE });
+    await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", mergeCheck: noCheckCommand, method: "squash", remoteUrl: REMOTE });
     expect(github.mergePullRequestAttempt).toHaveBeenCalledWith("o", "r", 5, "squash", HEAD_SHA);
   });
 
   it("merges when GitHub reports no checks and no grace window applies", async () => {
     const github = makeGitHub({}, gate({ rollupState: null }));
-    const res = await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", remoteUrl: REMOTE });
+    const res = await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", mergeCheck: noCheckCommand, remoteUrl: REMOTE });
     expect(res.success).toBe(true);
   });
 
   it("waits instead of merging when the grace says the checks may still arrive", async () => {
     const github = makeGitHub({}, gate({ rollupState: null }));
     const res = await agentMergePullRequest(makeGit(), github, {
-      number: 5, sessionId: "s1", remoteUrl: REMOTE, graceSaysWait: async () => true,
+      number: 5, sessionId: "s1", mergeCheck: noCheckCommand, remoteUrl: REMOTE, graceSaysWait: async () => true,
     });
     expect(res.success).toBe(false);
     expect(res.message).toContain("no checks yet");
@@ -92,7 +159,7 @@ describe("agentMergePullRequest", () => {
   it("marks only the refusals that clear by themselves as retryable", async () => {
     const answer = async (g: ReturnType<typeof gate>) =>
       (await agentMergePullRequest(makeGit(), makeGitHub({}, g), {
-        number: 5, sessionId: "s1", remoteUrl: REMOTE,
+        number: 5, sessionId: "s1", mergeCheck: noCheckCommand, remoteUrl: REMOTE,
       })).retryable;
     expect(await answer(gate({ rollupState: "PENDING" }))).toBe(true);
     expect(await answer(gate({ rollupCommitOid: "sha-older" }))).toBe(true);
@@ -104,14 +171,14 @@ describe("agentMergePullRequest", () => {
 
   it("refuses when the read itself fails, instead of reading it as no checks", async () => {
     const github = makeGitHub({}, null);
-    const res = await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", remoteUrl: REMOTE });
+    const res = await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", mergeCheck: noCheckCommand, remoteUrl: REMOTE });
     expect(res.success).toBe(false);
     expect(github.mergePullRequestAttempt).not.toHaveBeenCalled();
   });
 
   it("refuses a failing check and never calls merge", async () => {
     const github = makeGitHub({}, gate({ rollupState: "FAILURE" }));
-    const res = await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", remoteUrl: REMOTE });
+    const res = await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", mergeCheck: noCheckCommand, remoteUrl: REMOTE });
     expect(res.success).toBe(false);
     expect(res.message).toContain("failing");
     expect(github.mergePullRequestAttempt).not.toHaveBeenCalled();
@@ -119,7 +186,7 @@ describe("agentMergePullRequest", () => {
 
   it("refuses a still-running check without --auto", async () => {
     const github = makeGitHub({}, gate({ rollupState: "PENDING" }));
-    const res = await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", remoteUrl: REMOTE });
+    const res = await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", mergeCheck: noCheckCommand, remoteUrl: REMOTE });
     expect(res.success).toBe(false);
     expect(res.message).toContain("--auto");
     expect(github.mergePullRequestAttempt).not.toHaveBeenCalled();
@@ -128,7 +195,7 @@ describe("agentMergePullRequest", () => {
 
   it("enables auto-merge on a pending check with --auto", async () => {
     const github = makeGitHub({}, gate({ rollupState: "PENDING" }));
-    const res = await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", auto: true, remoteUrl: REMOTE });
+    const res = await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", mergeCheck: noCheckCommand, auto: true, remoteUrl: REMOTE });
     expect(res.autoMergeEnabled).toBe(true);
     expect(github.enableAutoMerge).toHaveBeenCalledWith("o", "r", 5, "MERGE");
     expect(github.mergePullRequestAttempt).not.toHaveBeenCalled();
@@ -139,7 +206,7 @@ describe("agentMergePullRequest", () => {
     const arm = (work?: string[]) => agentMergePullRequest(
       makeGit(), makeGitHub({}, gate({ rollupState: "PENDING" })),
       {
-        number: 5, sessionId: "s1", auto: true, remoteUrl: REMOTE, repoBound: true,
+        number: 5, sessionId: "s1", mergeCheck: noCheckCommand, auto: true, remoteUrl: REMOTE, repoBound: true,
         localHead: { kind: "head", sha: HEAD_SHA },
         onArm: () => { order.push("armed"); return null; },
         ...(work ? { backgroundWork: () => { order.push("read"); return work; } } : {}),
@@ -161,7 +228,7 @@ describe("agentMergePullRequest", () => {
 
   it("refuses a draft PR", async () => {
     const github = makeGitHub({}, gate({ isDraft: true }));
-    const res = await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", remoteUrl: REMOTE });
+    const res = await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", mergeCheck: noCheckCommand, remoteUrl: REMOTE });
     expect(res.success).toBe(false);
     expect(res.message).toContain("draft");
     expect(github.mergePullRequestAttempt).not.toHaveBeenCalled();
@@ -169,7 +236,7 @@ describe("agentMergePullRequest", () => {
 
   it("reports an already-merged PR as success without re-merging", async () => {
     const github = makeGitHub({}, gate({ state: "MERGED" }));
-    const res = await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", remoteUrl: REMOTE });
+    const res = await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", mergeCheck: noCheckCommand, remoteUrl: REMOTE });
     expect(res.success).toBe(true);
     expect(res.message).toContain("already merged");
     expect(github.mergePullRequestAttempt).not.toHaveBeenCalled();
@@ -181,7 +248,7 @@ describe("agentMergePullRequest", () => {
         outcome: "refused" as const, message: "At least 1 approving review is required.",
       })),
     });
-    const res = await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", remoteUrl: REMOTE });
+    const res = await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", mergeCheck: noCheckCommand, remoteUrl: REMOTE });
     expect(res.success).toBe(false);
     expect(res.message).toBe("At least 1 approving review is required.");
     expect(res.retryable).toBeUndefined();
@@ -193,7 +260,7 @@ describe("agentMergePullRequest", () => {
         outcome: "refused" as const, message: 'Required status check "ci" is expected.',
       })),
     });
-    const res = await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", remoteUrl: REMOTE });
+    const res = await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", mergeCheck: noCheckCommand, remoteUrl: REMOTE });
     expect(res.success).toBe(false);
     expect(res.message).toBe('Required status check "ci" is expected.');
     expect(res.retryable).toBe(true);
@@ -209,7 +276,7 @@ describe("agentMergePullRequest", () => {
         }),
       });
       const res = await agentMergePullRequest(makeGit(), github, {
-        number: 5, sessionId: "s1", remoteUrl: REMOTE,
+        number: 5, sessionId: "s1", mergeCheck: noCheckCommand, remoteUrl: REMOTE,
         beforeMerge: (sha: string) => { order.push(`claim:${sha}`); return null; },
         onMerged: async () => { order.push("settle"); return "settled" as const; },
         onRefused: async () => { order.push("refused"); },
@@ -222,7 +289,7 @@ describe("agentMergePullRequest", () => {
     it("refuses to merge at all when the last gate says no, in the gate's own words", async () => {
       const github = makeGitHub();
       const res = await agentMergePullRequest(makeGit(), github, {
-        number: 5, sessionId: "s1", remoteUrl: REMOTE,
+        number: 5, sessionId: "s1", mergeCheck: noCheckCommand, remoteUrl: REMOTE,
         beforeMerge: () => "Not merged — the permission was withdrawn.",
       });
       expect(res.success).toBe(false);
@@ -238,7 +305,7 @@ describe("agentMergePullRequest", () => {
         })),
       });
       const res = await agentMergePullRequest(makeGit(), github, {
-        number: 5, sessionId: "s1", remoteUrl: REMOTE,
+        number: 5, sessionId: "s1", mergeCheck: noCheckCommand, remoteUrl: REMOTE,
         beforeMerge: () => null,
         onMerged: async () => { calls.push("settle"); return "settled" as const; },
         onRefused: async () => { calls.push("refused"); },
@@ -256,7 +323,7 @@ describe("agentMergePullRequest", () => {
         })),
       });
       await agentMergePullRequest(makeGit(), github, {
-        number: 5, sessionId: "s1", remoteUrl: REMOTE,
+        number: 5, sessionId: "s1", mergeCheck: noCheckCommand, remoteUrl: REMOTE,
         beforeMerge: () => null,
         onMerged: async () => { calls.push("settle"); return "settled" as const; },
         onRefused: async () => { calls.push("refused"); },
@@ -268,7 +335,7 @@ describe("agentMergePullRequest", () => {
 
   it("throws a 401 ServiceError when GitHub is not authenticated", async () => {
     const github = makeGitHub({ authenticated: false });
-    await expect(agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", remoteUrl: REMOTE })).rejects.toMatchObject({ statusCode: 401 });
+    await expect(agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", mergeCheck: noCheckCommand, remoteUrl: REMOTE })).rejects.toMatchObject({ statusCode: 401 });
   });
 
   describe("the merge record", () => {
@@ -281,7 +348,7 @@ describe("agentMergePullRequest", () => {
       const log = vi.spyOn(console, "log").mockImplementation(() => { /* silence */ });
       try {
         await agentMergePullRequest(makeGit(), makeGitHub(), {
-          number: 5, sessionId: "sandbox-1", method: "squash", remoteUrl: REMOTE,
+          number: 5, sessionId: "sandbox-1", mergeCheck: noCheckCommand, method: "squash", remoteUrl: REMOTE,
         });
         expect(mergeLines(log)).toEqual([
           "[pr] Merged PR #5 (o/r) for sandbox-1 via gh pr merge (squash)",
@@ -298,7 +365,7 @@ describe("agentMergePullRequest", () => {
         await agentMergePullRequest(
           makeGit(),
           makeGitHub({}, gate({ rollupState: "PENDING" })),
-          { number: 5, sessionId: "sandbox-1", auto: true, remoteUrl: REMOTE },
+          { number: 5, sessionId: "sandbox-1", mergeCheck: noCheckCommand, auto: true, remoteUrl: REMOTE },
         );
         expect(mergeLines(log)).toEqual([]);
       } finally {
@@ -313,7 +380,7 @@ describe("agentMergePullRequest", () => {
         await agentMergePullRequest(
           makeGit(),
           makeGitHub({}, gate({ state: "MERGED" })),
-          { number: 5, sessionId: "sandbox-1", remoteUrl: REMOTE },
+          { number: 5, sessionId: "sandbox-1", mergeCheck: noCheckCommand, remoteUrl: REMOTE },
         );
         expect(mergeLines(log)).toEqual([]);
       } finally {

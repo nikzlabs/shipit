@@ -1,6 +1,7 @@
 import type { ProviderRouteKind } from "../shared/types/domain-types/provider.js";
 import type { BillingMode } from "../shared/catalogue/types.js";
 import { EventEmitter } from "node:events";
+import path from "node:path";
 import type { AgentProcess, AgentId, AgentRunParams, SessionInfo, SessionMessageOrigin } from "../shared/types.js";
 import type { WsServerMessage, WsQueueRow, ImageAttachment, FileContextRef, UploadRef, PermissionMode, ClaudeContentBlockToolUse, SkillInfo } from "../shared/types.js";
 import type { PresentStateEntry } from "../shared/types/ws-server-messages.js";
@@ -22,6 +23,9 @@ import type { TransientProviderErrorKind } from "../shared/provider-errors.js";
 import type { SecretFinding } from "../shared/secret-scan.js";
 import type { UnreadableWorkspace, CommitHookFailure } from "../shared/git.js";
 import type { SubAgentSpawnRequest, SubAgentRunResult, SubAgentRunHandle } from "../shared/sub-agent-run.js";
+import type { MergeCheckRequest, MergeCheckResult } from "../shared/merge-check.js";
+import { untilAborted } from "../shared/merge-check.js";
+import { runMergeCheck } from "../shared/merge-check-run.js";
 import { runAgentToCompletion, buildSubAgentRunParams } from "../shared/sub-agent-run.js";
 import type { AgentInterfaceProvenance } from "../shared/agent-interface-sdk/protocol.js";
 import type { PreTurnResetHookResult, PreTurnResetRunner } from "./pre-turn-reset-hook.js";
@@ -755,6 +759,11 @@ export interface SessionRunnerInterface extends EventEmitter<SessionRunnerEvents
   /** Caller enforces authorization, credentials and budget; this leaves the main agent slot intact. */
   spawnSubAgent(req: SubAgentSpawnRequest): Promise<SubAgentRunResult>;
 
+  /** docs/362-merge-check-command. Rejects when the command could not be handed over. */
+  runMergeCheck(prepare: () => Promise<MergeCheckRequest>, signal: AbortSignal): Promise<MergeCheckResult>;
+  /** True from the preparation on. Blocks reclaim, and not a merge or a turn: the command works in a checkout of its own. */
+  readonly mergeCheckRunning: boolean;
+
   getAgent(): AgentProcess | null;
   setAgent(a: AgentProcess | null): void;
 
@@ -867,6 +876,7 @@ export class SessionRunner extends EventEmitter<SessionRunnerEvents> implements 
   private _lastAnnouncedWork = "[]";
   private _postTurnHold = new PostTurnHold();
   private _turnCommitHold = new PostTurnHold();
+  private _mergeChecks = 0;
 
   createAgent?: (agentId: AgentId) => AgentProcess;
 
@@ -975,6 +985,19 @@ export class SessionRunner extends EventEmitter<SessionRunnerEvents> implements 
   set awaitingUserAnswer(v: boolean) { this.turn.awaitingUserAnswer = v; }
   get agentId(): AgentId { return this._agentId; }
   set agentId(id: AgentId) { this._agentId = id; }
+
+  get mergeCheckRunning(): boolean { return this._mergeChecks > 0; }
+  async runMergeCheck(prepare: () => Promise<MergeCheckRequest>, signal: AbortSignal): Promise<MergeCheckResult> {
+    this._mergeChecks++;
+    try {
+      const req = await untilAborted(prepare(), signal);
+      return await runMergeCheck({
+        repoDir: path.join(this.sessionDir, req.repoSubdir), commit: req.commit, command: req.command, install: req.install, signal,
+      });
+    } finally {
+      this._mergeChecks--;
+    }
+  }
 
   async spawnSubAgent(req: SubAgentSpawnRequest): Promise<SubAgentRunResult> {
     const factory = this._systemTurnDeps?.agentFactory;
@@ -1161,6 +1184,10 @@ export class SessionRunner extends EventEmitter<SessionRunnerEvents> implements 
       console.log(
         `[session-runner:${this.sessionId}] dispose() skipped — a turn's post-turn sequence is still running`,
       );
+      return;
+    }
+    if (this.mergeCheckRunning && !opts?.force) {
+      console.log(`[session-runner:${this.sessionId}] dispose() skipped — a merge check is running`);
       return;
     }
     this._disposed = true;

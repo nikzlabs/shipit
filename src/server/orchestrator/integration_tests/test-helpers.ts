@@ -517,7 +517,37 @@ export class StubGitHubAuthManager extends EventEmitter {
       await this._onMergeGateRead?.();
       return this._mergeGateResult as T;
     }
+    if (query.includes("MergeCheckBase")) return this.mergeCheckBase() as T;
+    if (query.includes("MergeCheckConfig")) {
+      const text = this._baseShipitYaml;
+      return { data: { repository: {
+        root: { entries: [{ name: "shipit.yaml", mode: 0o100644 }] },
+        file: text === null ? null : { __typename: "Blob", text, isTruncated: false },
+      } } } as T;
+    }
     return this._graphqlResult as T;
+  }
+
+  private _baseShipitYaml: string | null = null;
+  private _mergeCheckPr: { headSha: string; baseSha: string } | null = null;
+  /** What `main` on GitHub holds; without this call it has no shipit.yaml. */
+  setBaseShipitYaml(text: string | null, pr: { headSha: string; baseSha: string }) {
+    this._baseShipitYaml = text;
+    this._mergeCheckPr = pr;
+  }
+
+  private mergeCheckBase() {
+    type Node = { commits?: { nodes?: { commit?: { oid?: string } }[] } } | undefined;
+    const gate = this._mergeGateResult as { data?: { repository?: { pullRequest?: { headRefOid?: string } } } } | null;
+    const polled = this._graphqlResult as { data?: { repository?: { pullRequests?: { nodes?: Node[] } } } } | null;
+    const headRefOid = this._mergeCheckPr?.headSha
+      ?? gate?.data?.repository?.pullRequest?.headRefOid
+      ?? polled?.data?.repository?.pullRequests?.nodes?.[0]?.commits?.nodes?.[0]?.commit?.oid
+      ?? "sha-head";
+    return { data: { repository: { id: "R_1", pullRequest: {
+      headRefOid, headRefName: "shipit/test-feature",
+      baseRef: { name: "main", target: { oid: this._mergeCheckPr?.baseSha ?? "sha-base" } },
+    } } } };
   }
 
   private _onMergeGateRead: (() => void | Promise<void>) | null = null;

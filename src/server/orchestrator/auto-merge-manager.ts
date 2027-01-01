@@ -1,5 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { noteMergePerformed } from "./services/merge-attribution.js";
 import type { GitHubAuthManager } from "./github-auth.js";
+import type { MergeCheckFailure, MergeCheckGate, MergeCheckGatekeeper } from "./services/merge-check.js";
 import type { SessionRunnerInterface } from "./session-runner.js";
 import type { PublishedBranch } from "./checkout-durability.js";
 import type {
@@ -29,9 +31,10 @@ interface ManagedMergeOptions {
   /** The commit that `summary.checks` describes, and the head GitHub reports, which can be newer. */
   checkedSha?: string;
   headSha?: string;
+  workspaceDir?: string;
 }
 
-type HoldKind = "unverified" | "checks" | "conflict" | "review" | "refused" | "other-pr" | "uncommitted" | "unknown" | "uncompared";
+type HoldKind = "unverified" | "checks" | "conflict" | "review" | "refused" | "other-pr" | "uncommitted" | "unknown" | "uncompared" | "unchecked";
 interface HoldReason { kind: HoldKind; text: string }
 
 /**
@@ -61,6 +64,7 @@ function needsPublishedBranch(opts: ManagedMergeOptions): boolean {
 export const HOLD_SETTLE_MS = 60_000;
 
 export class AutoMergeManager {
+  mergeCheck?: Pick<MergeCheckGatekeeper, "guard" | "leave">;
   private states = new Map<string, AutoMergeState>();
   private holds = new Map<string, { kind: HoldKind; since: number; told: Set<HoldKind>; undelivered?: string }>();
   private busyLogged = new Set<string>();
@@ -87,6 +91,7 @@ export class AutoMergeManager {
   }
 
   delete(sessionId: string): void {
+    this.mergeCheck?.leave(sessionId, "card");
     this.states.delete(sessionId);
     this.holds.delete(sessionId);
     this.busyLogged.delete(sessionId);
@@ -142,9 +147,12 @@ export class AutoMergeManager {
       this.syncLogged.delete(sessionId);
       delete state.completed;
       delete state.unseenWork;
+      delete state.mergeCheck;
+      delete state.mergeCheckOf;
       if (enabled) {
         delete state.error;
       } else {
+        this.mergeCheck?.leave(sessionId, "card");
         state.managed = false;
         delete state.prNumber;
         delete state.managedReason;
@@ -341,7 +349,7 @@ export class AutoMergeManager {
     }
     if (hold.told.has(reason.kind) || Date.now() - hold.since < HOLD_SETTLE_MS) return;
     // Another pull request never becomes the one that auto-merge was turned on for.
-    if ((archived && reason.kind !== "other-pr") || reason.kind === "uncompared") {
+    if ((archived && reason.kind !== "other-pr") || reason.kind === "uncompared" || reason.kind === "unchecked") {
       const message = archived
         ? `Auto-merge could not merge pull request #${prNumber}. ${reason.text} `
           + "ShipIt does not work in an archived session. Restore it to have the agent finish the pull request."
@@ -352,6 +360,31 @@ export class AutoMergeManager {
       return;
     }
     this.turnOff(sessionId, prNumber, reason.text);
+  }
+
+  checkRunning(sessionId: string, command: string): void {
+    const state = this.states.get(sessionId);
+    if (!state?.enabled || (state.mergeCheck?.state === "running" && state.mergeCheck.command === command)) return;
+    state.mergeCheck = { state: "running", command };
+    this.onChange(sessionId);
+  }
+
+  /** What the run says is read at the next poll, which can come late or find another reason to wait. */
+  checkEnded(sessionId: string): void {
+    const state = this.states.get(sessionId);
+    if (state?.mergeCheck?.state !== "running") return;
+    delete state.mergeCheck;
+    this.onChange(sessionId);
+  }
+
+  /** Like an agent's request, a failure ends the merge; the user can merge anyway, or ask again. */
+  checkFailed(sessionId: string, { prNumber, headSha, summary, output }: MergeCheckFailure): void {
+    const state = this.setEnabled(sessionId, false);
+    state.followsGitHub = true;
+    delete state.error;
+    state.mergeCheck = { state: "failed", id: randomUUID(), summary, output };
+    state.mergeCheckOf = { prNumber, headSha };
+    this.onChange(sessionId);
   }
 
   /** An opened session gets a new clone from GitHub, which matches the branch whatever it lost, so a hold would end. */
@@ -389,6 +422,11 @@ export class AutoMergeManager {
     opts: ManagedMergeOptions = {},
   ): Promise<void> {
     const mergeState = this.states.get(sessionId);
+    if (mergeState?.mergeCheck?.state === "failed" && opts.headSha && mergeState.mergeCheckOf?.headSha !== opts.headSha) {
+      delete mergeState.mergeCheck;
+      delete mergeState.mergeCheckOf;
+      this.onChange(sessionId);
+    }
     if (!mergeState?.enabled || !mergeState.managed) return;
 
     if (mergeState.completed && !this.isForOther(mergeState, summary.prNumber)) return;
@@ -440,8 +478,8 @@ export class AutoMergeManager {
       this.hold(sessionId, summary.prNumber, reason, opts.archived === true);
       return;
     }
-    // Only a merge that GitHub accepts ends a refusal, and only a comparison ends a failed one.
-    if (held !== "refused" && held !== "uncompared") this.endHold(sessionId);
+    // Only a merge that GitHub accepts ends a refusal, and only an answer ends a failed comparison or a failed read.
+    if (held !== "refused" && held !== "uncompared" && held !== "unchecked") this.endHold(sessionId);
 
     if (summary.checks.state !== "success" && summary.checks.state !== "none") return;
     if (opts.checkedSha && opts.headSha && opts.checkedSha !== opts.headSha) return;
@@ -516,11 +554,55 @@ export class AutoMergeManager {
     // Polls overlap, most of all at startup, and GitHub refuses the second merge.
     if (mergeState.completed || this.sending.has(sessionId)) return;
 
-    this.sending.add(sessionId);
-    const result = await this.githubAuth.mergePullRequest(
-      owner, repo, summary.prNumber, mergeMethod, opts.checkedSha ?? (needsPublishedBranch(opts) ? opts.headSha : undefined),
-      () => (withdrawn() ? "The merge was held back: auto-merge changed, or the session is busy." : null),
-    ).finally(() => { this.sending.delete(sessionId); });
+    const send = async (expectedSha: string | undefined) => {
+      // Asked again: the gate waits for other merges in the repository, and reads GitHub.
+      if (withdrawn() || mergeState.completed || this.sending.has(sessionId)) return null;
+      this.sending.add(sessionId);
+      return this.githubAuth.mergePullRequest(
+        owner, repo, summary.prNumber, mergeMethod, expectedSha,
+        () => (withdrawn() ? "The merge was held back: auto-merge changed, or the session is busy." : null),
+      ).finally(() => { this.sending.delete(sessionId); });
+    };
+    const expectedSha = opts.checkedSha ?? (needsPublishedBranch(opts) ? opts.headSha : undefined);
+    // At the start of ShipIt, polls can run before the gatekeeper is attached.
+    if (!this.mergeCheck) return;
+    const gate: MergeCheckGate<Awaited<ReturnType<typeof send>>> = await this.mergeCheck.guard(
+        { sessionId, owner, repo, prNumber: summary.prNumber, headSha: opts.checkedSha ?? opts.headSha },
+        {
+          gitDir: opts.workspaceDir ?? "",
+          asker: "card",
+          merge: async (checkedSha, baseMoved) => {
+            const sent = await send(checkedSha ?? expectedSha);
+            if (sent?.success || sent?.indeterminate) baseMoved();
+            return sent;
+          },
+        },
+      );
+    // The user can have turned auto-merge off while the gate answered.
+    if (gate.gate !== "open" && (this.states.get(sessionId) !== mergeState || !mergeState.enabled)) {
+      this.mergeCheck?.leave(sessionId, "card");
+      return;
+    }
+    if (gate.gate === "running") {
+      this.checkRunning(sessionId, gate.command);
+      return;
+    }
+    if (gate.gate === "unreadable") {
+      this.hold(sessionId, summary.prNumber, { kind: "unchecked", text: `${gate.message}. It tries again.` }, opts.archived === true);
+      return;
+    }
+    if (this.holds.get(sessionId)?.kind === "unchecked") this.endHold(sessionId);
+    if (gate.gate === "failed") {
+      this.checkFailed(sessionId, gate);
+      this.tellUser?.(
+        sessionId,
+        `ShipIt did not merge pull request #${summary.prNumber}, and auto-merge is now off. ${gate.summary} The card of the pull request shows the end of the output.`,
+      );
+      return;
+    }
+    const result = gate.result;
+    if (!result) return;
+    delete mergeState.mergeCheck;
 
     if (result.success) {
       // Keep enabled until the merged poll arrives, or the open PR briefly asks for attention.

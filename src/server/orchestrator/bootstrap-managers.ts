@@ -9,6 +9,8 @@ import { AgentMergeClaimStore } from "./agent-merge-claims.js";
 import { SettingsProposalStore } from "./settings-proposal-store.js";
 import { reconcileAgentMergeClaims } from "./services/agent-merge-settlement.js";
 import { AgentMergeExecutor } from "./services/agent-merge-executor.js";
+import { isArchived } from "./archived-session.js";
+import { MergeCheckGatekeeper } from "./services/merge-check.js";
 import { serviceForLoginIntegration } from "../shared/catalogue/index.js";
 import path from "node:path";
 import { createDockerClient } from "./docker-client.js";
@@ -107,7 +109,7 @@ import { QuotaContinuationManager } from "./services/quota-continuation.js";
 import { runRequestedRestart, type RequestedRestartTurn } from "./services/agent-restart-request.js";
 import { runRequestedCompaction } from "./services/agent-compaction-request.js";
 import { IdleCompaction } from "./services/idle-compaction.js";
-import { bootSessionRunner } from "./wake-session.js";
+import { bootSessionRunner, liveRunnerOf } from "./wake-session.js";
 import { nextTurnRouteId } from "./session-agent-env.js";
 import { reportStoppedBackgroundJobs, type StoppedBackgroundJobsReport } from "./services/stopped-background-jobs.js";
 import { createSessionLoopDetector } from "./loop-detector.js";
@@ -1353,6 +1355,27 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     console.error("[agent-merge] startup reconciliation failed:", err);
   });
 
+  const mergeCheck = new MergeCheckGatekeeper({
+    githubAuthManager,
+    createGitManager,
+    runnerFor: async (sessionId) => {
+      const wakeDeps = { sessionManager, runnerRegistry, defaultAgentId, containerManager, restoreWorkspace };
+      const session = sessionManager.get(sessionId);
+      if (!session) throw new Error("the session is gone");
+      // As for the install and the services: nothing from a repository runs before the user trusts it.
+      if (session.remoteUrl && !repoStore.isTrusted(session.remoteUrl)) throw new Error("the user has not trusted this repository");
+      // Before the boot, which would first restore the files of an archived session.
+      if (isArchived(sessionManager, sessionId)) throw new Error("the session is archived, and ShipIt does not work in it");
+      const live = liveRunnerOf(wakeDeps, sessionId);
+      if (live) return live;
+      return bootSessionRunner(wakeDeps, session);
+    },
+    onRunEnded: (sessionId) => {
+      void agentMergeExecutor.tick();
+      prStatusPoller.noteMergeCheckEnded(sessionId);
+    },
+  });
+  prStatusPoller.setMergeCheck(mergeCheck);
   const agentMergeExecutor = new AgentMergeExecutor({
     claims: agentMergeClaims,
     sessionManager,
@@ -1361,6 +1384,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     githubAuthManager,
     prStatusPoller,
     runnerRegistry,
+    mergeCheck,
   });
   agentMergeExecutor.start();
 
@@ -1442,6 +1466,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     startupTimer,
     agentMergeClaims,
     agentMergeExecutor,
+    mergeCheck,
     claimSessionService,
     scheduleStore,
     scheduleRunner,

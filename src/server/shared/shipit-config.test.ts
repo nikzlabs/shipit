@@ -5,6 +5,7 @@ import os from "node:os";
 import { parse as parseYaml } from "yaml";
 import {
   parseShipitConfig,
+  readMergeCheckConfig,
   resolveShipitConfig,
   ShipitConfigError,
   AGENT_DEFAULTS,
@@ -792,5 +793,40 @@ describe("hosted-previews (docs/356-hosted-previews)", () => {
     const config = hosted(`${bad}  good:\n    url: https://good.example\n`);
     expect(config.hostedPreviews.map((p) => p.name)).toEqual(["good"]);
     expect(config.warnings).toHaveLength(1);
+  });
+});
+
+describe("readMergeCheckConfig (docs/362-merge-check-command)", () => {
+  it.each([
+    ["an empty file", ""],
+    ["a file without merge", "compose: docker-compose.yml\n"],
+    ["an empty merge section", "merge:\n"],
+  ])("finds no command in %s", (_name, text) => {
+    expect(readMergeCheckConfig(text)).toEqual({ kind: "none" });
+  });
+
+  it("reads the command and the install, also beside a section that the config parser refuses", () => {
+    expect(readMergeCheckConfig("compose: 3\nagent:\n  install: npm ci\nmerge:\n  check: ' npm run check '\n"))
+      .toEqual({ kind: "command", command: "npm run check", install: ["npm ci"] });
+  });
+
+  it.each([
+    ["a list", "merge:\n  check: [a, b]\n"],
+    ["an empty command", "merge:\n  check: ''\n"],
+    ["a command that was left out", "merge:\n  check:\n"],
+    ["a misspelt key", "merge:\n  chek: npm test\n"],
+    ["a plain string", "merge: npm test\n"],
+    ["a file that is only text", "npm test"],
+    ["an install that is no command", "agent:\n  install: 3\nmerge:\n  check: npm test\n"],
+    ["text that is not YAML", "merge: {\n"],
+  ])("does not read %s as no command", (_name, text) => {
+    expect(readMergeCheckConfig(text)).toMatchObject({ kind: "invalid" });
+  });
+});
+
+describe("merge.check (docs/362-merge-check-command)", () => {
+  it("is a known key, and warns only when it cannot be read", () => {
+    expect(parseShipitConfig({ merge: { check: "npm run check" } }).warnings).toEqual([]);
+    expect(parseShipitConfig({ merge: { check: 3 } }).warnings).toEqual([expect.stringContaining("merge.check")]);
   });
 });

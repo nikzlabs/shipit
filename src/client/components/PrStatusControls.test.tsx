@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { AutoMergeToggle, ClosePrDropdownItem, MergeButton, useClosePr } from "./PrStatusControls.js";
+import { AutoMergeToggle, ClosePrDropdownItem, MergeButton, MergeCheckStatus, useClosePr } from "./PrStatusControls.js";
 import { OverflowMenu } from "./ui/overflow-menu.js";
 import { usePrStore } from "../stores/pr-store.js";
 import type { PrCardState } from "../stores/pr-store.js";
@@ -125,6 +125,25 @@ describe.each(surfaces)("close pull request via $name", ({ render: renderSurface
   });
 });
 
+describe("MergeCheckStatus (docs/362-merge-check-command)", () => {
+  it("names the command while it runs, with no way to merge past it", () => {
+    render(<MergeCheckStatus sessionId="s1" canMerge autoMerge={{ enabled: true, mergeMethod: "squash", mergeCheck: { state: "running", command: "npm run check" } }} />);
+    expect(screen.getByText("npm run check")).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("shows the output of a failure, and merges anyway on a press", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ success: true, message: "merged" }), { status: 200 }),
+    );
+    render(<MergeCheckStatus sessionId="s1" canMerge autoMerge={{ enabled: false, mergeMethod: "rebase", mergeCheck: { state: "failed", id: "f1", summary: "It failed.", output: "2 tests failed" } }} />);
+    expect(screen.getByText("2 tests failed")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Merge anyway" }));
+    expect(JSON.parse(fetchMock.mock.calls[0][1]?.body as string)).toEqual({ method: "rebase", despiteFailedCheck: "f1" });
+    expect(usePrStore.getState().cardBySession.s1.phase).toBe("merged");
+  });
+});
+
 /**
  * docs/266 — two states share the `managed` flag and they must not look alike.
  * `native-unavailable` is a repo misconfiguration the user is asked to fix;
@@ -132,6 +151,11 @@ describe.each(surfaces)("close pull request via $name", ({ render: renderSurface
  * stops working. Showing the first for the second sends the user to a settings
  * page to fix a repository that is configured correctly.
  */
+it("offers no way past the check command while something else holds the merge", () => {
+  render(<MergeCheckStatus sessionId="s1" canMerge={false} autoMerge={{ enabled: false, mergeMethod: "squash", mergeCheck: { state: "failed", id: "f1", summary: "It failed.", output: "" } }} />);
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
 describe("AutoMergeToggle — managed-merge explanation", () => {
   it("explains the live session, without the misconfiguration affordance", async () => {
     const user = userEvent.setup();

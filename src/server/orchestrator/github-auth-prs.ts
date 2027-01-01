@@ -336,11 +336,15 @@ export async function mergePullRequest(
   commitTitle?: string,
   commitMessage?: string,
   expectedSha?: string,
-): Promise<{ success: boolean; message: string }> {
+): Promise<{ success: boolean; message: string; indeterminate?: true }> {
   const attempt = await mergePullRequestAttempt(
     token, owner, repo, pullNumber, method, commitTitle, commitMessage, expectedSha,
   );
-  return { success: attempt.outcome === "merged", message: attempt.message };
+  return {
+    success: attempt.outcome === "merged",
+    message: attempt.message,
+    ...(attempt.outcome === "indeterminate" ? { indeterminate: true } : {}),
+  };
 }
 
 export async function enableAutoMerge(

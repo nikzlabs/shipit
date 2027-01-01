@@ -174,6 +174,8 @@ export function computeAttentionReason({
     return "PR has merge conflicts";
   }
 
+  if (prState === "open" && autoMerge?.mergeCheck?.state === "failed") return "The check command failed, so the PR did not merge";
+
   if (!ciFailed && autoMerge?.error) {
     return "Auto-merge needs repo configuration";
   }

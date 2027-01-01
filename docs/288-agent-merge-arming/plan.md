@@ -185,7 +185,7 @@ same single query, so the two paths cannot diverge — and applies one rule:
 | checks `PENDING`/`EXPECTED` | stays `pending` — the one waiting state |
 | the rollup describes an earlier commit | stays `pending`, **before any state is read**: that rollup is wrong in both directions, and reading its `FAILURE` cancels the very request the push was made to arm |
 | no checks at all | docs/287's zero-check grace decides: wait, or merge |
-| checks `SUCCESS` | merge |
+| checks `SUCCESS` | merge — after the repository's check command, if it names one (`docs/362-merge-check-command`) |
 | GitHub refuses the merge: a required check is expected or in progress | back to `pending` — see *GitHub says "not yet"* |
 
 Ending on a red or unapproved pull request rather than waiting is deliberate.

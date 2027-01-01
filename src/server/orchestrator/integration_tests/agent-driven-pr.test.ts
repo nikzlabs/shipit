@@ -978,6 +978,45 @@ describe("repo-aware PR brokering (docs/211)", () => {
     },
   );
 
+  describe("the repository's check command (docs/362-merge-check-command)", () => {
+    /** `main` gets a commit that the branch does not have, so a merge differs from the head. */
+    async function setupWithCheck(command: string) {
+      const { sessionId, sessionDir } = await setupGrantedSession();
+      const fork = git(sessionDir, "git rev-parse HEAD");
+      git(sessionDir, "git checkout -q -b tmp-base && echo base > base.txt && git add base.txt && git commit -q -m base");
+      const baseSha = git(sessionDir, "git rev-parse HEAD");
+      git(sessionDir, "git checkout -q shipit/test-feature && git branch -D tmp-base");
+      git(sessionDir, `git reset -q --hard ${fork} && echo feature > feature.txt && git add feature.txt && git commit -q -m feature`);
+      const headSha = git(sessionDir, "git rev-parse HEAD");
+      githubAuth.setMergeGateResult({ headRefOid: headSha });
+      githubAuth.setPullRequestByNumber(7, pr7(headSha, { merged: true }));
+      githubAuth.setBaseShipitYaml(`merge:\n  check: ${command}\n`, { headSha, baseSha });
+      return { sessionId, sessionDir, headSha };
+    }
+
+    it("merges after the command succeeded on the merge of head and base", { timeout: 20_000 }, async () => {
+      const { sessionId, headSha } = await setupWithCheck("test -f base.txt && test -f feature.txt");
+      const res = await mergeInTurn(sessionId);
+      expect(res.json()).toMatchObject({ success: true });
+      expect(githubAuth.mergePullRequestCalls.at(-1)).toMatchObject({ expectedSha: headSha });
+    });
+
+    it("refuses with the end of the output when the command fails, whatever the branch names", { timeout: 20_000 }, async () => {
+      const { sessionId, sessionDir } = await setupWithCheck("echo two tests failed && exit 1");
+      fs.writeFileSync(path.join(sessionDir, "shipit.yaml"), "merge:\n  check: 'true'\n");
+      git(sessionDir, "git add shipit.yaml && git commit -q --amend --no-edit");
+      const headSha = git(sessionDir, "git rev-parse HEAD");
+      githubAuth.setMergeGateResult({ headRefOid: headSha });
+      githubAuth.setBaseShipitYaml("merge:\n  check: echo two tests failed && exit 1\n", {
+        headSha, baseSha: git(sessionDir, "git rev-parse HEAD~1"),
+      });
+      const res = await mergeInTurn(sessionId);
+      expect(res.json()).toMatchObject({ success: false, message: expect.stringContaining("two tests failed") });
+      expect(res.json()).not.toHaveProperty("retryable");
+      expect(githubAuth.mergePullRequestCalls).toHaveLength(0);
+    });
+  });
+
   describe("no checks reported yet (nikzlabs/shipit#3073)", () => {
     async function mergeWithNoChecks(opts: { cacheWithoutWorkflows: boolean }) {
       const { sessionId, sessionDir, head } = await setupGrantedSession();
