@@ -851,6 +851,17 @@ export class ChatHistoryManager {
     return this.getDecisionCard("settingsProposal", sessionId, cardId);
   }
 
+  /** A card whose only record is its row here, and that the user has neither accepted nor declined. */
+  hasUndecidedProposal(sessionId: string): boolean {
+    return this.db.prepare(
+      `SELECT 1 FROM messages WHERE session_id = ? AND (
+         (repo_session_proposal IS NOT NULL AND json_extract(repo_session_proposal, '$.state') IS NULL)
+         OR (session_message_proposal IS NOT NULL AND json_extract(session_message_proposal, '$.state') IS NULL)
+         OR (bug_report IS NOT NULL AND json_extract(bug_report, '$.phase') = 'draft')
+       ) LIMIT 1`,
+    ).get(sessionId) !== undefined;
+  }
+
   pendingPermissionRequestIds(sessionId: string): string[] {
     const rows = this.stmtLoadPermissionRows.all(sessionId) as { id: number; permission_prompt: string }[];
     const ids: string[] = [];

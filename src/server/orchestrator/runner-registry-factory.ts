@@ -304,6 +304,10 @@ export function createRunnerRegistry(
         }
         onRunnerSettled?.(runner.sessionId);
       });
+      // A queued message can fail before it becomes a turn, and a clean rebase needs none.
+      runner.on("message", ({ type }) => {
+        if (type === "message_queued" || type === "rebase_complete") sessionManager.endDoneMark(runner.sessionId);
+      });
       if (onRunnerSettled) runner.on("work_released", () => onRunnerSettled(runner.sessionId));
       // `idle` fires inside the post-turn hold, where reconciliation reads the session as busy (#3296).
       if (reconcileAgentMergeClaimsFor) {

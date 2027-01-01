@@ -168,7 +168,7 @@ overtaken by a mark that is still checking.
   `origin` there is nowhere to ship to, and only the clean tree counts.
 - **The mark ends** in `SessionManager.track`, which records the start of every
   turn, and through `endDoneMark`, which also cancels a pending mark: a message in the
-  inbox, a goal, a saved file, a rewind or its undo, a Git rollback or pull, and a PR that is created or found open. A restore
+  inbox or the queue, a goal, a saved file, a rewind or its undo, a Git rollback, pull or rebase, and a PR that is created or found open. A restore
   from the archive ends it too.
 - **It deletes nothing** (req 18): `retentionDoneTest` leaves it out, so
   the retention of docs/323-archived-session-data-retention goes by the pull request alone.

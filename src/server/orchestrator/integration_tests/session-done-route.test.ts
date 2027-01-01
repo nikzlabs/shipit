@@ -12,6 +12,7 @@ import { registerSessionCrudRoutes } from "../api-routes-session-crud.js";
 import { registerSessionSpawnRoutes } from "../api-routes-session-spawn.js";
 import type { ApiDeps } from "../api-routes.js";
 import type { CredentialStore } from "../credential-store.js";
+import { ChatHistoryManager } from "../chat-history.js";
 import { SessionManager } from "../sessions.js";
 import {
   TestClient,
@@ -139,6 +140,14 @@ describe("Integration: marking a session done (docs/316-done-sessions-return-mem
     expect(markedAt()).toBeUndefined();
   });
 
+  it("a rebase with no turn makes the session active again", async () => {
+    await call("PUT", `${id}/done`, { done: true });
+    const client = await TestClient.connect(port, id);
+    app.runnerRegistry.get(id)!.emitMessage({ type: "rebase_complete", sessionId: id, forcePushed: true });
+    expect(markedAt()).toBeUndefined();
+    client.close();
+  });
+
   it("a message in its inbox makes the session active again", async () => {
     const parent = (await createTestSession(sessionManager, tmpDir, "Parent")).sessionId;
     sessionManager.setParentSession(id, parent);
@@ -153,6 +162,34 @@ describe("Integration: marking a session done (docs/316-done-sessions-return-mem
     ).run(id);
     expect((await call("PUT", `${id}/done`, { done: true })).statusCode).toBe(409);
     dbManager.db.prepare("UPDATE schedule_notes_requests SET phase = 'allowed'").run();
+    expect((await call("PUT", `${id}/done`, { done: true })).statusCode).toBe(200);
+  });
+
+  it("a message that cannot start after it waited cancels the mark", async () => {
+    const client = await TestClient.connect(port);
+    await client.receive();
+    client.send({ type: "send_message", text: "work", sessionId: id });
+    const claude = await waitForClaude(() => last);
+    const gone = path.join(sessionManager.get(id)!.workspaceDir!, "gone.txt");
+    fs.writeFileSync(gone, "x");
+    await call("POST", `${id}/done`, { done: true });
+    client.send({ type: "send_message", text: "and this", sessionId: id, files: [{ path: "gone.txt" }] });
+    await client.receiveUntil((m) => m.type === "message_queued");
+    fs.rmSync(gone);
+    finish(claude);
+    await client.receiveType("error", 5000);
+    await new Promise((r) => { setTimeout(r, 300); });
+    expect(markedAt()).toBeUndefined();
+    client.close();
+  });
+
+  it("is refused while a proposal in the chat waits for the user", async () => {
+    const history = new ChatHistoryManager(dbManager);
+    const card = { cardId: "c", targetSessionId: "t", targetTitle: "T", message: "m", createdAt: "x" };
+    history.append(id, { role: "assistant", text: "", sessionMessageProposal: card });
+    expect((await call("PUT", `${id}/done`, { done: true })).statusCode).toBe(409);
+    dbManager.db.prepare("UPDATE messages SET session_message_proposal = ? WHERE session_id = ?")
+      .run(JSON.stringify({ ...card, state: "declined" }), id);
     expect((await call("PUT", `${id}/done`, { done: true })).statusCode).toBe(200);
   });
 
