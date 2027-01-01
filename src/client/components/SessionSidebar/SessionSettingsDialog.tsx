@@ -25,6 +25,7 @@ import { useApi, ApiError } from "../../hooks/useApi.js";
 import { SandboxCapabilityToggles } from "../SandboxCapabilityToggles.js";
 import { SessionAgentCardsOff } from "../SessionAgentCardsOff.js";
 import { SessionAgentMerge } from "../SessionAgentMerge.js";
+import { SessionChildLimit } from "../SessionChildLimit.js";
 import { SessionInstructions } from "../SessionInstructions.js";
 import { SessionSshHostGrants } from "../SessionSshHostGrants.js";
 import { DEFAULT_SANDBOX_CAPABILITIES } from "../../../server/shared/types.js";
@@ -229,6 +230,8 @@ export function SessionSettingsDialog({
         <SessionAgentCardsOff sessionId={sessionId} />
 
         <SessionAgentMerge sessionId={sessionId} isSandbox={isSandbox} />
+
+        <SessionChildLimit sessionId={sessionId} />
 
         <SessionInstructions sessionId={sessionId} />
 

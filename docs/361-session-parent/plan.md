@@ -73,7 +73,9 @@ in an accidental loop. A move starts no session, and no agent can make one, so t
 nothing to stop. The child counts afterwards because the coordinator has it to look after
 like any other, and a second kind of child would need a mark that every count reads. So a
 coordinator with 16 or more unfinished children cannot spawn until some of them finish.
-`MAX_SPAWNED_SESSIONS_PER_PARENT` raises the limit.
+The user's side can set another limit for that coordinator, or none
+([docs/363-child-session-limit](../363-child-session-limit/plan.md)), and
+`MAX_SPAWNED_SESSIONS_PER_PARENT` changes the default. A session that moves keeps its own value.
 
 ## In the sidebar (req 1)
 

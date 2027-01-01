@@ -446,7 +446,8 @@ Sessions are independent all the way down:
   inherits no other grant, and a session it starts is listed under its repository in the sidebar, unless you
   hid that repository. The agent's own children also get a card in the sandbox's chat; a `--detached`
   session does not. The caps on spawned sessions are those of any session: they stop an accidental
-  loop, not a determined agent.
+  loop, not a determined agent. Only the user's side can change one, or take it away for a session
+  (docs/363-child-session-limit).
 - **Two routes that link sessions are for the user's side only** (docs/361-session-parent,
   docs/328-session-message-inbox). `PUT /api/sessions/:id/parent` puts a session under another one, and
   `POST /api/sessions/:id/inbox` delivers a message as coming from another session's agent, without

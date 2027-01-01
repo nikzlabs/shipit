@@ -899,7 +899,9 @@ own PR, when it opens one). In both cases the parent **cannot**:
 Spawn limits are enforced fail-closed:
 
 - **Per-turn cap** — default 6 new spawns per turn. Counted via `--turn`.
-- **Per-parent cap on unfinished children** — default 16 per parent. A child
+- **Per-parent cap on unfinished children** — default 16 per parent. The user's
+  side can set another number or no limit for one session, and you cannot: the
+  refusal names the number that holds. Your children do not take it over. A child
   **stops counting** once its pull request merges or closes, so shipping work
   frees slots on its own and a long-running orchestration does not run itself
   out of room. A child still counts while it is running, while a question

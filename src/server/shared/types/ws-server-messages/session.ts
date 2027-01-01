@@ -1,5 +1,6 @@
 import type {
   AgentMergeSetBy,
+  ChildSessionLimit,
   SessionListRow,
   SessionMessageOrigin,
   SessionSecretBlock,
@@ -38,6 +39,8 @@ export interface WsSessionDetails {
   agentCardsOffBy?: { sessionId: string; title: string };
   /** docs/362-agent-merge-per-session. Absent means that the repository decides. */
   agentMergeSetBy?: AgentMergeSetBy;
+  /** docs/363-child-session-limit. Absent means the default. */
+  childLimit?: ChildSessionLimit;
   /** docs/360-session-instructions req 6. Absent means none. */
   instructions?: string;
 }

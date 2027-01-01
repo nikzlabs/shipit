@@ -14,6 +14,7 @@ import {
   getUsageStats,
   getChatHistory,
   spawnChildSession,
+  ChildLimitError,
   SpawnRepositoryUntrustedError,
   resolveNamedSpawnRepo,
   listSpawnRepos,
@@ -374,6 +375,7 @@ export async function registerSessionSpawnRoutes(
           ? err.message
           : `Failed to spawn child session: ${getErrorMessage(err)}`;
         const code = err instanceof SpawnRepositoryUntrustedError || err instanceof AgentTurnAdmissionError
+          || err instanceof ChildLimitError
           ? err.code
           : undefined;
 
@@ -393,12 +395,16 @@ export async function registerSessionSpawnRoutes(
             ...(body.shipitSource ? { shipitSource: true } : {}),
             failedAt: new Date().toISOString(),
           };
-          emitChatCard(
-            parentRunner,
-            { type: "session_spawn_failed", sessionId: request.params.parentId, ...spawnFailed },
-            { role: "assistant", text: "", spawnFailed },
-            { chatHistoryManager: deps.chatHistoryManager, sessionId: request.params.parentId },
-          );
+          try {
+            emitChatCard(
+              parentRunner,
+              { type: "session_spawn_failed", sessionId: request.params.parentId, ...spawnFailed },
+              { role: "assistant", text: "", spawnFailed },
+              { chatHistoryManager: deps.chatHistoryManager, sessionId: request.params.parentId },
+            );
+          } catch (cardErr) {
+            console.error(`[spawn] Could not record the failure card for ${request.params.parentId}:`, cardErr);
+          }
         }
 
         recordSpawnInvocation({
@@ -410,7 +416,11 @@ export async function registerSessionSpawnRoutes(
           errorMessage,
         });
 
-        reply.code(statusCode).send({ error: errorMessage, ...(code ? { code } : {}) });
+        reply.code(statusCode).send({
+          error: errorMessage,
+          ...(code ? { code } : {}),
+          ...(err instanceof ChildLimitError ? { limit: err.limit } : {}),
+        });
       }
     },
   );

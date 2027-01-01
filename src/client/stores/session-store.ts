@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { saveDraftMessage } from "../utils/local-storage.js";
 import type { ChatMessage } from "../components/MessageList.js";
 import type { StreamingActivity } from "../components/StreamingIndicator.js";
-import type { AgentMergeSetBy, SessionCapabilities, SessionListRow, SessionStatus, TurnUsage, RescuePhase, WsRewindPreview, WsReturnedQueueMessage, AgentId, ContainerFreshness, SessionSecretBlock, IssueRef, RewindAtGapAction } from "../../server/shared/types.js";
+import type { AgentMergeSetBy, ChildSessionLimit, SessionCapabilities, SessionListRow, SessionStatus, TurnUsage, RescuePhase, WsRewindPreview, WsReturnedQueueMessage, AgentId, ContainerFreshness, SessionSecretBlock, IssueRef, RewindAtGapAction } from "../../server/shared/types.js";
 import type { AgentGoal } from "../../server/shared/types/agent-types.js";
 import type { ArmedItem } from "../../server/shared/types.js";
 import { latestContextTokens } from "../../server/shared/compaction-threshold.js";
@@ -52,6 +52,8 @@ export interface SessionDetails {
   agentCardsOffBy?: { sessionId: string; title: string };
   /** docs/362-agent-merge-per-session — the value that decides here in place of the repository's. */
   agentMergeSetBy?: AgentMergeSetBy;
+  /** docs/363-child-session-limit — set for this session in place of the default. */
+  childLimit?: ChildSessionLimit;
   /** docs/360-session-instructions — the text an API client set for this session. */
   instructions?: string;
 }

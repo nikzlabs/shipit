@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import type { SessionInfo } from "../../shared/types.js";
-import { spawnChildSession, SpawnRepositoryUntrustedError } from "./child-sessions.js";
+import { ChildLimitError, spawnChildSession, SpawnRepositoryUntrustedError } from "./child-sessions.js";
 import { ServiceError } from "./types.js";
 
 const REPO_URL = "https://x:secret@github.com/acme/api.git";
@@ -33,6 +33,7 @@ function harness(opts: {
       {
         get: (id: string) => (id === parent.id ? parent : undefined),
         findChildren: () => [],
+        childLimit: () => undefined,
         countDetachedSpawnedInTurn: () => 0,
       } as never,
       { get: () => undefined, getOrCreate } as never,
@@ -99,6 +100,18 @@ describe("spawnChildSession — a failure after the child exists", () => {
     expect((err as ServiceError).statusCode).toBe(500);
     expect((err as ServiceError).message).toMatch(/Failed to read claimed branch/);
     expect((err as ServiceError).message).toMatch(/child-1 .* still\s+exists: .*database is locked/);
+  });
+
+  it("keeps the fields of a refusal when the child could not be removed", async () => {
+    const refusal = new ChildLimitError(3, 3);
+    const h = harness({
+      trusted: true,
+      discard: () => Promise.reject(new Error("database is locked")),
+      onChildClaimed: () => { throw refusal; },
+    });
+    const err = await h.run().catch((e: unknown) => e);
+    expect(err).toMatchObject({ statusCode: 429, code: "child_limit", limit: 3 });
+    expect((err as Error).message).toMatch(/child-1 .* still\s+exists/);
   });
 
   it("tells the caller the child's id as soon as the claim returns", async () => {

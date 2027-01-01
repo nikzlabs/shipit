@@ -30,6 +30,7 @@ import { markIssueStartedFromSeed } from "./issue-lifecycle.js";
 import { attachSeededIssue } from "./services/issue-sessions.js";
 import { setSessionAgentCards } from "./services/agent-cards.js";
 import { setSessionAgentMerge } from "./services/session-agent-merge.js";
+import { setSessionChildLimit } from "./services/session-child-limit.js";
 import { setSessionInstructions } from "./services/session-instructions.js";
 import { setSessionParent } from "./services/session-parent.js";
 import { dismissNonTurnFailure } from "./services/non-turn-work.js";
@@ -263,6 +264,18 @@ export async function registerSessionCrudRoutes(
         return setSessionAgentMerge(deps, request.params.id, request.body?.mode);
       } catch (err) {
         sendServiceError(reply, err, "Failed to update whether agents may merge");
+      }
+    },
+  );
+
+  // docs/363-child-session-limit req 5 — not `containerAccessible`, so no agent can set it.
+  app.put<{ Params: { id: string }; Body: { limit?: unknown } | null }>(
+    "/api/sessions/:id/child-limit",
+    async (request, reply) => {
+      try {
+        return setSessionChildLimit(deps, request.params.id, request.body?.limit);
+      } catch (err) {
+        sendServiceError(reply, err, "Failed to update the limit of child sessions");
       }
     },
   );
