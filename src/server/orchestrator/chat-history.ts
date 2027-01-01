@@ -349,6 +349,7 @@ export class ChatHistoryManager {
   private stmtFinalizeInProgress;
   private stmtFinalizeConsultRows;
   private stmtLoadInProgressConsultRows;
+  private stmtLoadInProgressSessionReportRows;
   private stmtLoadFinalizedConsultRows;
   private stmtFinalizeRowById;
   private stmtDeleteRowById;
@@ -422,6 +423,9 @@ export class ChatHistoryManager {
     );
     this.stmtLoadFinalizedConsultRows = this.db.prepare(
       "SELECT id, sub_agent_consult FROM messages WHERE session_id = ? AND in_progress = 0 AND sub_agent_consult IS NOT NULL ORDER BY id",
+    );
+    this.stmtLoadInProgressSessionReportRows = this.db.prepare(
+      "SELECT id, session_report FROM messages WHERE session_id = ? AND in_progress = 1 AND session_report IS NOT NULL",
     );
     this.stmtFinalizeRowById = this.db.prepare("UPDATE messages SET in_progress = 0 WHERE id = ?");
     this.stmtDeleteRowById = this.db.prepare("DELETE FROM messages WHERE id = ?");
@@ -1318,6 +1322,7 @@ export class ChatHistoryManager {
       const next = messages.at(i);
       return id === null
         || message.subAgentConsult?.cardId !== next?.subAgentConsult?.cardId
+        || message.sessionReport?.cardId !== next?.sessionReport?.cardId
         || message.noticeId !== next?.noticeId;
     });
     if (needsRewrite) return null;
@@ -1344,6 +1349,7 @@ export class ChatHistoryManager {
       if (msg.subAgentConsult) batchCardIds.add(msg.subAgentConsult.cardId);
     }
     this.preserveOrphanedConsultRows(sessionId, batchCardIds);
+    this.preserveOrphanedSessionReportRows(sessionId, messages);
 
     this.stmtDeleteInProgress.run(sessionId);
     return messages.map(this.turnRowInserter(sessionId));
@@ -1398,6 +1404,16 @@ export class ChatHistoryManager {
       }
       if (cardId !== null && batchCardIds.has(cardId)) continue;
       this.stmtFinalizeRowById.run(row.id);
+    }
+  }
+
+  /** A turn can end without final rows (a Kill, a retry); what another session sent must outlive it. */
+  private preserveOrphanedSessionReportRows(sessionId: string, messages: PersistedMessage[]): void {
+    const rows = this.stmtLoadInProgressSessionReportRows.all(sessionId) as { id: number; session_report: string }[];
+    if (rows.length === 0) return;
+    const rebuilt = new Set(messages.map((m) => m.sessionReport?.cardId));
+    for (const row of rows) {
+      if (!rebuilt.has((JSON.parse(row.session_report) as SessionReportCard).cardId)) this.stmtFinalizeRowById.run(row.id);
     }
   }
 

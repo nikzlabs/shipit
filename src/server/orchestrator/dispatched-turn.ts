@@ -542,11 +542,12 @@ async function runDispatchedTurnInner(
       onNoResultExit: async (code, stderrDetail) => {
         if (runner.disposed) return false;
         // Retrying partial work repeats side effects and clears the transcript before finalization.
+        // A card from another session is not this agent's work, and the history keeps it.
         const producedPartialWork =
           buildTurnMessages(
             runner.chatMessageGroups,
             runner.steeredMessages ?? [],
-            runner.recordedCards ?? [],
+            (runner.recordedCards ?? []).filter((c) => !c.message.sessionReport),
             { inProgress: false },
           ).length > 0;
 

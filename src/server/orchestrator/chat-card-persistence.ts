@@ -8,6 +8,7 @@ import type {
   RecordedChatCard,
 } from "./session-runner.js";
 import type { PersistedMessage } from "./chat-history.js";
+import { nextSendOrder } from "./queue-identity.js";
 import { markMessagesCommitted, type CommittedBodyIds } from "./transcript-projection.js";
 
 export interface InProgressPersister {
@@ -50,17 +51,20 @@ export function buildTurnMessages(
     ...flag,
   });
 
-  const emitAnchoredAt = (index: number) => {
+  const emitAnchored = (isHere: (afterGroupIndex: number) => boolean) => {
+    const cards = recordedCards.filter((c) => isHere(c.afterGroupIndex));
     for (const s of steered) {
-      if (s.afterGroupIndex === index) out.push(persistedSteer(s));
+      if (!isHere(s.afterGroupIndex)) continue;
+      while (cards.length > 0 && (cards[0].recordOrder ?? Infinity) < (s.recordOrder ?? -Infinity)) {
+        out.push(persistedCard(cards.shift()!));
+      }
+      out.push(persistedSteer(s));
     }
-    for (const c of recordedCards) {
-      if (c.afterGroupIndex === index) out.push(persistedCard(c));
-    }
+    out.push(...cards.map(persistedCard));
   };
 
   for (let i = 0; i < persistable.length; i++) {
-    emitAnchoredAt(i);
+    emitAnchored((index) => index === i);
     const g = persistable[i];
     out.push({
       role: "assistant",
@@ -72,12 +76,7 @@ export function buildTurnMessages(
       ...flag,
     });
   }
-  for (const s of steered) {
-    if (s.afterGroupIndex >= persistable.length) out.push(persistedSteer(s));
-  }
-  for (const c of recordedCards) {
-    if (c.afterGroupIndex >= persistable.length) out.push(persistedCard(c));
-  }
+  emitAnchored((index) => index >= persistable.length);
   return out;
 }
 
@@ -254,7 +253,7 @@ export function recordChatCard(
   message: PersistedMessage,
 ): void {
   const afterGroupIndex = runner.chatMessageGroups.filter((g) => g.text || g.toolUse.length > 0).length;
-  runner.recordedCards = [...runner.recordedCards, { afterGroupIndex, message }];
+  runner.recordedCards = [...runner.recordedCards, { afterGroupIndex, recordOrder: nextSendOrder(), message }];
 }
 
 type CardRunner = Pick<
