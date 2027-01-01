@@ -263,7 +263,6 @@ export interface SpawnChildSessionOptions {
   target?: SpawnTarget;
   spawnedByTurn?: string;
   maxSpawnedSessionsPerTurn?: number;
-  maxActiveSpawnedSessions?: number;
   repoUrlOverride?: string;
   /** No parent/root linkage; the originating turn still counts toward the spawn cap. */
   detached?: boolean;
@@ -319,13 +318,43 @@ export async function spawnChildSession(
       await discardChild(childId);
     } catch (discardErr) {
       console.error(`[spawn-child] Could not remove ${childId} after its spawn failed:`, discardErr);
-      throw new ServiceError(
-        err instanceof ServiceError ? err.statusCode : 500,
-        `${getErrorMessage(err)}\nThe session ${childId} was created before this failure and still `
-          + `exists: ShipIt did not remove it (${getErrorMessage(discardErr)}).`,
-      );
+      const message = `${getErrorMessage(err)}\nThe session ${childId} was created before this failure and still `
+        + `exists: ShipIt did not remove it (${getErrorMessage(discardErr)}).`;
+      // The same error, so that a typed refusal keeps its fields.
+      if (err instanceof ServiceError) {
+        err.message = message;
+        throw err;
+      }
+      throw new ServiceError(500, message);
     }
     throw err;
+  }
+}
+
+function requireSpawnQuota(
+  sessionManager: SessionManager,
+  runnerRegistry: SessionRunnerRegistry,
+  parentSessionId: string,
+  opts: Pick<SpawnChildSessionOptions, "detached" | "spawnedByTurn" | "maxSpawnedSessionsPerTurn">,
+): void {
+  const children = sessionManager.findChildren(parentSessionId);
+  const limit = sessionManager.childLimit(parentSessionId) ?? DEFAULT_MAX_ACTIVE_SPAWNED_SESSIONS;
+  if (!opts.detached && limit !== "unlimited") {
+    const unfinished = countLiveChildren(sessionManager, runnerRegistry, children);
+    if (unfinished >= limit) throw new ChildLimitError(unfinished, limit);
+  }
+
+  // Detached sessions have no parent link, but must not bypass the per-turn cap.
+  if (opts.spawnedByTurn) {
+    const maxPerTurn = opts.maxSpawnedSessionsPerTurn ?? DEFAULT_MAX_SPAWNED_SESSIONS_PER_TURN;
+    const linkedThisTurn = children.filter((c) => c.spawnedByTurn === opts.spawnedByTurn).length;
+    const detachedThisTurn = sessionManager.countDetachedSpawnedInTurn(opts.spawnedByTurn);
+    if (linkedThisTurn + detachedThisTurn >= maxPerTurn) {
+      throw new ServiceError(
+        429,
+        `Per-turn spawn limit reached (${maxPerTurn}). Wait for the current turn to end before spawning more sessions.`,
+      );
+    }
   }
 }
 
@@ -451,28 +480,7 @@ async function claimAndStartChild(
     }
   }
 
-  const requireFreeChildSlot = (): void => {
-    if (opts.detached) return;
-    const limit = opts.maxActiveSpawnedSessions
-      ?? sessionManager.childLimit(parentSessionId) ?? DEFAULT_MAX_ACTIVE_SPAWNED_SESSIONS;
-    if (limit === "unlimited") return;
-    const unfinished = countLiveChildren(sessionManager, runnerRegistry, sessionManager.findChildren(parentSessionId));
-    if (unfinished >= limit) throw new ChildLimitError(unfinished, limit);
-  };
-  requireFreeChildSlot();
-
-  // Detached sessions have no parent link, but must not bypass the per-turn cap.
-  if (opts.spawnedByTurn) {
-    const maxPerTurn = opts.maxSpawnedSessionsPerTurn ?? DEFAULT_MAX_SPAWNED_SESSIONS_PER_TURN;
-    const linkedThisTurn = sessionManager.findChildren(parentSessionId).filter((c) => c.spawnedByTurn === opts.spawnedByTurn).length;
-    const detachedThisTurn = sessionManager.countDetachedSpawnedInTurn(opts.spawnedByTurn);
-    if (linkedThisTurn + detachedThisTurn >= maxPerTurn) {
-      throw new ServiceError(
-        429,
-        `Per-turn spawn limit reached (${maxPerTurn}). Wait for the current turn to end before spawning more sessions.`,
-      );
-    }
-  }
+  requireSpawnQuota(sessionManager, runnerRegistry, parentSessionId, opts);
 
   const explicitTitle = opts.title?.trim();
   const claimUrl = opts.repoUrlOverride ?? parent.remoteUrl;
@@ -539,7 +547,7 @@ async function claimAndStartChild(
   if (isArchived(sessionManager, parentSessionId)) throw new ServiceError(400, "Parent session is archived");
   opts.recheckAdmission?.();
   // Again: spawns that ran side by side during the claim each saw the same free slot.
-  requireFreeChildSlot();
+  requireSpawnQuota(sessionManager, runnerRegistry, parentSessionId, opts);
   // Read again: the parent can have moved during the claim (docs/361-session-parent).
   const rootSessionId = sessionManager.get(parentSessionId)?.rootSessionId ?? parentSessionId;
   const childAgentId: AgentId = seeded?.harnessId ?? agentOverride ?? parentAgentId;

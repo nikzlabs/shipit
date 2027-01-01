@@ -395,12 +395,16 @@ export async function registerSessionSpawnRoutes(
             ...(body.shipitSource ? { shipitSource: true } : {}),
             failedAt: new Date().toISOString(),
           };
-          emitChatCard(
-            parentRunner,
-            { type: "session_spawn_failed", sessionId: request.params.parentId, ...spawnFailed },
-            { role: "assistant", text: "", spawnFailed },
-            { chatHistoryManager: deps.chatHistoryManager, sessionId: request.params.parentId },
-          );
+          try {
+            emitChatCard(
+              parentRunner,
+              { type: "session_spawn_failed", sessionId: request.params.parentId, ...spawnFailed },
+              { role: "assistant", text: "", spawnFailed },
+              { chatHistoryManager: deps.chatHistoryManager, sessionId: request.params.parentId },
+            );
+          } catch (cardErr) {
+            console.error(`[spawn] Could not record the failure card for ${request.params.parentId}:`, cardErr);
+          }
         }
 
         recordSpawnInvocation({

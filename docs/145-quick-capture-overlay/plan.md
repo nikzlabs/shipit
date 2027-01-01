@@ -310,7 +310,7 @@ What is **new** server-side:
     derives the parent-specific bits before delegating: `parent.remoteUrl`,
     `parent.workspaceDir → revparse HEAD` (for the base commit),
     `parent.model` inheritance, `setParentSession(newSessionId, parentSessionId)`,
-    plus the parent quotas (`maxActiveSpawnedSessions`,
+    plus the parent quotas (unfinished children,
     `maxSpawnedSessionsPerTurn`) and the `spawnedByTurn` tag.
 - The quotas in `spawnChildSession` (per-parent active, per-turn) do
   *not* apply to quick-capture — those exist to keep an agent from

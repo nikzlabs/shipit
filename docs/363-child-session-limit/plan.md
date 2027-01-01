@@ -39,8 +39,8 @@ The value stays with the session when it moves to another parent. A fork starts 
 
 ## At the spawn (reqs 3, 6)
 
-`spawnChildSession` reads the value before the claim of the new session, and again after it, right
-before the child is linked. The claim can take minutes, and several spawns that run side by side
+`spawnChildSession` checks both limits, this one and the one for each turn, before the claim of the
+new session and again after it, right before the child is linked. The claim can take minutes, and several spawns that run side by side
 would otherwise all see the same free slot. A spawn refused the second time removes its claimed session.
 
 The refusal is HTTP 429 with `{ error, code: "child_limit", limit: 16 }`. The refusal of the
@@ -50,7 +50,7 @@ limit for each turn is also a 429, and has neither `code` nor `limit`.
 
 It counts only a spawn that names its turn (`spawnedByTurn`, `--turn`). A client that starts many
 sessions by the API names none, so the limit does not touch it. An agent that names its turn is
-stopped at 6, and goes on in its next turn.
+stopped at the default of 6, and goes on in its next turn.
 
 ## What it does not limit
 

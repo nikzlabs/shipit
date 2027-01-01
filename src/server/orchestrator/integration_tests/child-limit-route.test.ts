@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,11 +9,14 @@ import { registerSessionCrudRoutes } from "../api-routes-session-crud.js";
 import type { ApiDeps } from "../api-routes.js";
 import type { AuthManager } from "../agents/claude/auth-manager.js";
 import type { GitHubAuthManager } from "../github-auth.js";
+import { ChatHistoryManager } from "../chat-history.js";
 import { RepoStore } from "../repo-store.js";
 import { SessionManager } from "../sessions.js";
 import { GitManager } from "../../shared/git.js";
 import type { DatabaseManager } from "../../shared/database.js";
-import { DEFAULT_MAX_ACTIVE_SPAWNED_SESSIONS } from "../services/child-sessions.js";
+import {
+  DEFAULT_MAX_ACTIVE_SPAWNED_SESSIONS, DEFAULT_MAX_SPAWNED_SESSIONS_PER_TURN,
+} from "../services/child-sessions.js";
 import {
   FakeClaudeProcess, StubAuthManager, StubGitHubAuthManager, TestClient, createTestCredentialStore,
   createTestDatabaseManager, createTestSession, pinGitToLocalTransports, seedRepoCacheWithLocalBare,
@@ -118,6 +121,26 @@ describe("Integration: the limit of child sessions per session (docs/363)", () =
     expect((await spawn(parent)).json()).toMatchObject({ code: "child_limit", limit: 2 });
   });
 
+  it("answers with the refusal also when its card cannot be recorded", async () => {
+    const parent = await session();
+    await session(parent);
+    await put(parent, 1);
+    const client = await TestClient.connect(port, parent);
+    const append = vi.spyOn(ChatHistoryManager.prototype, "append").mockImplementation(() => {
+      throw new Error("database is locked");
+    });
+    try {
+      await client.receive();
+      const refused = await spawn(parent);
+      expect(append).toHaveBeenCalled();
+      expect(refused.statusCode).toBe(429);
+      expect(refused.json()).toMatchObject({ code: "child_limit", limit: 1 });
+    } finally {
+      append.mockRestore();
+      client.close();
+    }
+  });
+
   it("starts more than the default without a limit, and the cap per turn stays", { timeout: 30_000 }, async () => {
     const parent = await session();
     for (let i = 0; i < DEFAULT_MAX_ACTIVE_SPAWNED_SESSIONS; i++) await session(parent);
@@ -127,7 +150,7 @@ describe("Integration: the limit of child sessions per session (docs/363)", () =
     await put(parent, "unlimited");
     expect((await spawn(parent)).statusCode).toBe(200);
 
-    for (const child of sessionManager.findChildren(parent).slice(0, 6)) {
+    for (const child of sessionManager.findChildren(parent).slice(0, DEFAULT_MAX_SPAWNED_SESSIONS_PER_TURN)) {
       sessionManager.setSpawnedByTurn(child.id, "turn-1");
     }
     const perTurn = await spawn(parent, { spawnedByTurn: "turn-1" });
@@ -138,11 +161,25 @@ describe("Integration: the limit of child sessions per session (docs/363)", () =
   it("holds when several spawns run at once, and leaves no session of the refused ones", { timeout: 30_000 }, async () => {
     const parent = await session();
     await put(parent, 2);
+    const before = sessionManager.listAllIncludingWarm().length;
     const codes = (await Promise.all([spawn(parent), spawn(parent), spawn(parent), spawn(parent)]))
       .map((res) => res.statusCode).sort();
     expect(codes).toEqual([200, 200, 429, 429]);
     expect(sessionManager.findChildren(parent)).toHaveLength(2);
-    expect(sessionManager.list().filter((s) => s.id !== parent)).toHaveLength(2);
+    // A claimed session that was not removed is still warm, and in no other list.
+    expect(sessionManager.listAllIncludingWarm()).toHaveLength(before + 2);
+  });
+
+  it("holds the cap per turn when several spawns run at once", { timeout: 30_000 }, async () => {
+    const parent = await session();
+    await put(parent, "unlimited");
+    for (let i = 1; i < DEFAULT_MAX_SPAWNED_SESSIONS_PER_TURN; i++) {
+      sessionManager.setSpawnedByTurn(await session(parent), "turn-1");
+    }
+    const codes = (await Promise.all([
+      spawn(parent, { spawnedByTurn: "turn-1" }), spawn(parent, { spawnedByTurn: "turn-1", detached: true }),
+    ])).map((res) => res.statusCode).sort();
+    expect(codes).toEqual([200, 429]);
   });
 
   it("tells the open session's viewer", async () => {
