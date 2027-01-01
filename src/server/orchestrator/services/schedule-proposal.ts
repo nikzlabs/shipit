@@ -38,6 +38,7 @@ import type {
   ScheduleUpdateProposal,
 } from "../schedule-proposal-store.js";
 import type { SessionManager } from "../sessions.js";
+import type { RepoStore } from "../repo-store.js";
 import type { SessionRunnerRegistry } from "../session-runner.js";
 import {
   claimDecisionCard,
@@ -70,6 +71,7 @@ import { refuse, ServiceError } from "./types.js";
  */
 
 export interface ScheduleProposalDeps extends ScheduleSpecDeps {
+  repoStore: Pick<RepoStore, "get" | "isTrusted" | "find">;
   store: ScheduleStore;
   scheduler: ScheduleQueue;
   proposals: ScheduleProposalStore;
@@ -116,9 +118,16 @@ export function withParams(base: SessionStartParams, given: Record<string, unkno
   return Object.fromEntries(Object.entries({ ...base, ...given }).filter(([, value]) => value !== null));
 }
 
-/** On a change, a sandbox keeps every grant the YAML does not name. */
-function withTarget(base: SessionStartTarget | undefined, given: ProposedTarget): SessionStartTarget {
-  if (given.kind === "repo") return given;
+/**
+ * On a change, a sandbox keeps every grant the YAML does not name. A repository in any spelling
+ * becomes the address it was added with, which is what a run starts from.
+ */
+function withTarget(
+  deps: ScheduleProposalDeps,
+  base: SessionStartTarget | undefined,
+  given: ProposedTarget,
+): SessionStartTarget {
+  if (given.kind === "repo") return { kind: "repo", repoUrl: deps.repoStore.find(given.repoUrl)?.url ?? given.repoUrl };
   const kept = base?.kind === "sandbox" ? base.capabilities : {};
   return { kind: "sandbox", capabilities: normalizeCapabilities({ ...kept, ...given.capabilities }) };
 }
@@ -242,7 +251,7 @@ function buildCreate(deps: ScheduleProposalDeps, session: SessionInfo, given: Pr
   // depend on the zone; a once time is refused here only when it has passed in every zone.
   checkScheduleTiming(timing, timeZone ?? LATEST_TIME_ZONE);
   const spec = readScheduleSpec({
-    target: withTarget(undefined, given.target!),
+    target: withTarget(deps, undefined, given.target!),
     params: withParams(inheritedSelection(session, given.params), given.params),
     prompt: given.prompt,
   }, deps);
@@ -311,7 +320,7 @@ function buildUpdate(deps: ScheduleProposalDeps, id: string, given: ProposedSche
   let prompt: ScheduleProposalCard["prompt"];
   if (given.target !== undefined || given.params !== undefined || given.prompt !== undefined) {
     const spec = readScheduleSpec({
-      target: given.target ? withTarget(before.target, given.target) : before.target,
+      target: given.target ? withTarget(deps, before.target, given.target) : before.target,
       params: withParams(before.params, given.params),
       prompt: given.prompt === undefined ? before.prompt : given.prompt,
     }, deps);

@@ -4,6 +4,7 @@ import type { ScheduleRun, WsServerMessage } from "../../shared/types.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import type { CredentialStore } from "../credential-store.js";
 import { ScheduleProposalStore } from "../schedule-proposal-store.js";
+import { RepoStore } from "../repo-store.js";
 import { ScheduleStore } from "../schedule-store.js";
 import { SessionManager } from "../sessions.js";
 import type { SessionRunnerInterface, SessionRunnerRegistry } from "../session-runner.js";
@@ -77,7 +78,11 @@ beforeEach(() => {
     chatHistoryManager: history,
     sessionManager: sessions,
     getRunnerRegistry: () => registry as unknown as SessionRunnerRegistry,
-    repoStore: { get: (url: string) => (url === REPO ? ({ url } as never) : undefined), isTrusted: () => true },
+    repoStore: {
+      get: (url: string) => (url === REPO ? ({ url } as never) : undefined),
+      find: (spelling: string) => (spelling === REPO ? ({ url: REPO } as never) : undefined),
+      isTrusted: () => true,
+    },
     credentialStore: {
       getRole: (name: string) => (roles.includes(name) ? { name } : undefined),
       getRoles: () => roles.map((name) => ({ name })),
@@ -161,6 +166,19 @@ describe("proposeSchedule — a new schedule", () => {
       { label: "SSH destinations", after: "prod" },
       { label: "State", after: "Paused" },
     ]);
+  });
+
+  it.each([
+    "https://github.com/o/added",
+    "https://github.com/o/added.git",
+    "o/added",
+    "git@github.com:o/added.git",
+  ])("takes %s for a repository added with a .git address", (spelling) => {
+    const repos = new RepoStore(db);
+    const added = repos.add("https://github.com/o/added.git").url;
+    deps = { ...deps, repoStore: repos };
+    const card = proposeSchedule(deps, SESSION, { text: NEW_SCHEDULE.replace(REPO, spelling) });
+    expect(card.values).toContainEqual({ label: "Target", after: `Repository ${added}` });
   });
 
   it("refuses what create would refuse, by name, and posts nothing", () => {
