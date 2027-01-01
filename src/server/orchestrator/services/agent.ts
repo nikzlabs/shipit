@@ -6,7 +6,6 @@ import type {
   ImageAttachment,
   FileContextRef,
   UploadRef,
-  FileAttachment,
 } from "../../shared/types.js";
 import {
   validateImages,
@@ -149,20 +148,14 @@ export async function dispatchAgentMessage(
     throw new ServiceError(401, refusal);
   }
 
-  let validatedFiles: FileAttachment[] = [];
-  let allImages = input.images;
+  // Only a check: the turn resolves these again when it starts, so that it reads current content.
   if (input.files && input.files.length > 0) {
     const result = await resolveFileAttachments(input.files, runner.sessionDir);
     if (result.error) throw new ServiceError(400, result.error);
-    validatedFiles = result.files;
   }
   if (input.uploads && input.uploads.length > 0) {
     const uploadResult = await resolveUploadRefs(input.uploads, runner.sessionDir);
     if (uploadResult.error) throw new ServiceError(400, uploadResult.error);
-    validatedFiles = [...validatedFiles, ...uploadResult.files];
-    if (uploadResult.images.length > 0) {
-      allImages = [...(allImages ?? []), ...uploadResult.images];
-    }
   }
 
   // Graduate before dispatch so a new session cannot recycle this warm clone.
@@ -183,8 +176,8 @@ export async function dispatchAgentMessage(
     text,
     agentInterface: input.agentInterface,
     activity: input.activity,
-    images: allImages,
-    files: validatedFiles.length > 0 ? validatedFiles.map(asFileContextRef) : undefined,
+    images: input.images,
+    files: input.files,
     uploads: input.uploads,
     permissionMode: input.permissionMode,
     execution: undefined,
@@ -203,9 +196,4 @@ export async function dispatchAgentMessage(
   }));
 
   return { ok: true, queued: wasRunning };
-}
-
-// Validate now, but queue references so turn start reads current file content.
-function asFileContextRef(file: FileAttachment): FileContextRef {
-  return { path: file.path };
 }
