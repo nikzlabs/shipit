@@ -10,10 +10,10 @@ import {
   persistNoticeUnattached, emitNoticePostTurn, emitNoticeInTurn, buildSystemNotice, turnRowsFinalized,
 } from "../chat-card-persistence.js";
 import { ownerRepoFromRepoId, repoId } from "../git-utils.js";
-import { mergeDisposition } from "../pr-target.js";
 import {
   describeBackgroundWork, githubRefusalClearsByItself, readMergeObservation,
 } from "./merge-gate.js";
+import { agentMergeDisposition } from "./session-agent-merge.js";
 import { settleAgentMerge, reconcileAgentMergeClaims, type SettlementOutcome } from "./agent-merge-settlement.js";
 import { releaseQueuedTurn } from "../queue-drain.js";
 import { unprobedAfterRestart } from "../restart-turn-reattach.js";
@@ -418,7 +418,7 @@ function isStillGranted(deps: AgentMergeExecutorDeps, claim: AgentMergeClaim): b
   const session = deps.sessionManager.get(claim.sessionId);
   if (!session) return false;
   if (repoId(session.remoteUrl ?? "") !== claim.repoId) return false;
-  return mergeDisposition(session, deps.repoStore.allowsAgentMerge(session.remoteUrl ?? "")) === "allowed";
+  return agentMergeDisposition(deps, session) === "allowed";
 }
 
 // Report unresolved attempts once, but retain their evidence and block further merges.

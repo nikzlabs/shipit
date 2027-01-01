@@ -43,6 +43,16 @@ export function normalizeCapabilities(input: unknown): SessionCapabilities {
   };
 }
 
+/** docs/362-agent-merge-per-session */
+export type AgentMergeMode = "allow" | "deny" | "repository";
+
+/** The nearest session, this one or one above it, that has a value. */
+export interface AgentMergeSetBy {
+  sessionId: string;
+  title: string;
+  mode: AgentMergeMode;
+}
+
 export interface SandboxCapabilitiesView {
   sessionId: string;
   capabilities: SessionCapabilities;

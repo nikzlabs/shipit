@@ -417,6 +417,12 @@ one per session kind:
 - In a **Sandbox** session the per-sandbox grant applies as before: the user
   turns on **"Allow merging PRs"** under GitHub access when creating it.
 - **Ops sessions never merge.**
+- **A session can have a value of its own, which wins.** An app that uses ShipIt's API can set
+  for a session, and all sessions under it, that agents may merge or may not. "May" wins over
+  the repository, for the session's own pull request only, and does not reach a Sandbox
+  session; "may not" refuses in both kinds. `shipit settings get project.allowAgentMerge`
+  tells what holds in your session: read its `In effect` line, or in a sandbox its note, not
+  only the value. Only the user can change it, in that app or in Session settings.
 
 #### You may merge one pull request: the one ShipIt opened for this session
 
@@ -526,8 +532,8 @@ what restarted CI.
   and merges once the checks pass on that commit. The transcript says so, and a
   conflict-resolution turn is told the merge is armed. Any other push still
   cancels it.
-- **The user turning the repository's permission off cancels it too**, with a
-  notice. So does the pull request being closed, becoming a draft, needing a
+- **The user taking the permission away, for the repository or for the session,
+  cancels it too**, with a notice. So does the pull request being closed, becoming a draft, needing a
   review, or its checks failing — each says which.
 - **GitHub saying a required check is "expected" or "in progress" does not end
   it.** Checks register gradually, so ShipIt can try the merge before a check

@@ -33,12 +33,15 @@ they can be restored. `spawned_by_turn` stays as the record of the turn that sta
 A move to another parent takes the session out of that turn's spawn count; the count stops a
 loop in one agent, and no agent can move a session.
 
-Two things are read from the parent link and follow a move:
+Three things are read from the parent link and follow a move:
 
 - **Agent cards** ([docs/359-agent-cards-per-session](../359-agent-cards-per-session/plan.md)).
   The switch holds for everything below a session, so a move can turn the cards on or off.
   The move has the same effects as the switch: idle agent processes end, and a card that
   comes back is marked stale.
+- **Whether agents may merge**
+  ([docs/362-agent-merge-per-session](../362-agent-merge-per-session/plan.md)). An armed merge
+  request that loses its permission by the move ends.
 - **Archiving.** Archiving the coordinator archives its children, so also the ones that moved in.
   A child that moves out while the archive works on an earlier one is left alone.
 

@@ -444,7 +444,7 @@ describe("runOneRequest — a required check GitHub still expects (req 1)", () =
     const gh = notYet();
     (gh.mergePullRequestAttempt as unknown as { mockImplementation: (f: () => Promise<MergeAttempt>) => void })
       .mockImplementation(async () => {
-        claims.cancelPendingForRepo(REPO_ID);
+        claims.cancelPending((c) => c.repoId === REPO_ID);
         return { outcome: "refused", message: EXPECTED };
       });
 
@@ -474,7 +474,7 @@ describe("runOneRequest — a required check GitHub still expects (req 1)", () =
       const d = deps({ githubAuthManager: notYet() });
       armed();
       for (let i = 0; i < 20; i++) await runOneRequest(d, claims.get(SESSION)!);
-      claims.cancelPendingForRepo(REPO_ID);
+      claims.cancelPending((c) => c.repoId === REPO_ID);
       armed();
       for (let i = 0; i < 20; i++) await runOneRequest(d, claims.get(SESSION)!);
 
@@ -601,7 +601,7 @@ describe("runOneRequest — the permission (req 4)", () => {
   it("does not merge a request the user cancelled mid-flight, even if re-granted", async () => {
     const gh = github({
       onMerge: () => {
-        claims.cancelPendingForRepo(REPO_ID);
+        claims.cancelPending((c) => c.repoId === REPO_ID);
       },
     });
 

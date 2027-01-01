@@ -24,7 +24,7 @@ export type RepoSettingFields = PreviewMediaGrants & {
 export interface SettingsReadDeps {
   agentRegistry: Pick<AgentRegistry, "list">;
   appWorkspaceDir: string;
-  sessionManager: Pick<SessionManager, "get">;
+  sessionManager: Pick<SessionManager, "get" | "agentMergeSetBy">;
   credentialStore?: CredentialStore | undefined;
   providerAccountManager?: ProviderAccountManager | undefined;
   egressAllowlistStore?: EgressAllowlistStore | undefined;

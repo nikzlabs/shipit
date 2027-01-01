@@ -257,7 +257,7 @@ describe("AgentMergeClaimStore — merge requests", () => {
       sessionId: "s2", repoId: "github:acme/other", prNumber: 3, expectedSha: "sha-2",
       method: "merge",
     });
-    const cancelled = claims.cancelPendingForRepo(REPO);
+    const cancelled = claims.cancelPending((c) => c.repoId === REPO);
     expect(cancelled).toHaveLength(1);
     expect(cancelled[0]).toMatchObject({ sessionId: SESSION, prNumber: 7 });
     expect(claims.get(SESSION)).toBeNull();
@@ -266,7 +266,7 @@ describe("AgentMergeClaimStore — merge requests", () => {
 
   it("leaves an attempt alone when the permission is withdrawn", () => {
     claimOne();
-    expect(claims.cancelPendingForRepo(REPO)).toEqual([]);
+    expect(claims.cancelPending((c) => c.repoId === REPO)).toEqual([]);
     expect(claims.get(SESSION)).not.toBeNull();
   });
 
@@ -287,7 +287,7 @@ describe("AgentMergeClaimStore — merge requests", () => {
   it("writes revocation's notices in the same transaction as its deletes", () => {
     armOne();
     const chatHistory = new ChatHistoryManager(dbManager);
-    expect(() => claims.cancelPendingForRepo(REPO, () => {
+    expect(() => claims.cancelPending((c) => c.repoId === REPO, () => {
       chatHistory.append(SESSION, {
         id: "m1", role: "system", text: "revoked", timestamp: new Date().toISOString(),
       } as never);
@@ -332,7 +332,7 @@ describe("AgentMergeClaimStore — merge requests", () => {
     armOne();
     claims.beginMerging(held());
     claims.markMergeInFlight(SESSION);
-    claims.cancelPendingForRepo(REPO);
+    claims.cancelPending((c) => c.repoId === REPO);
     expect(claims.returnToPending(held())).toBe(false);
     expect(claims.get(SESSION)?.state).toBe("merging");
   });

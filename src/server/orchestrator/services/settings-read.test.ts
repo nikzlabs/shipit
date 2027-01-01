@@ -96,6 +96,7 @@ function deps(over: Partial<SettingsReadDeps> = {}): SettingsReadDeps {
     appWorkspaceDir: tmpDir,
     sessionManager: {
       get: (id: string) => (id === "s1" ? { id, remoteUrl: "" } : undefined),
+      agentMergeSetBy: () => undefined,
     } as unknown as SettingsReadDeps["sessionManager"],
     credentialStore,
     readReleaseChannel: async () => "edge",

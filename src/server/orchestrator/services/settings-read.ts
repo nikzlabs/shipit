@@ -38,6 +38,7 @@ import { readStoredGlobalSettings } from "./settings-derivation.js";
 import { StoreReadCache, bespokeReader } from "./settings-store-readers.js";
 import type { ItemName, StoreReadContext, StoredItem } from "./settings-store-readers.js";
 import type { SettingsReadDeps } from "./settings-read-deps.js";
+import { agentMergeAnswer } from "./session-agent-merge.js";
 import type { SettingsProposalRow } from "../settings-proposal-store.js";
 import { CARD_TEXT_LINES_MAX, CARD_TEXT_MAX } from "./settings-text-change.js";
 import { ServiceError } from "./types.js";
@@ -692,6 +693,18 @@ function allowlistInForce(container: { egressContainedAtStart?: boolean } | unde
     : "This session's container started open, so the allowlist does not restrict it.";
 }
 
+/** docs/362-agent-merge-per-session req 7 — the session's own answer, where the repository does not decide. */
+function agentMergeDetail(deps: SettingsReadDeps, sessionId: string): Rendered | null {
+  const session = deps.sessionManager.get(sessionId);
+  const answer = session && agentMergeAnswer(session, deps.sessionManager.agentMergeSetBy(sessionId));
+  return answer ? renderLine(answer) : null;
+}
+
+function agentMergeEffect(deps: SettingsReadDeps, sessionId: string): SettingEffect {
+  const detail = agentMergeDetail(deps, sessionId);
+  return detail ? { state: "excluded", detail } : { state: "live" };
+}
+
 /**
  * Settings whose stored value and live effect can differ. A setting with no
  * entry reads `live`, meaning what `SettingEffect` defines it to mean: the next
@@ -702,6 +715,7 @@ function allowlistInForce(container: { egressContainedAtStart?: boolean } | unde
  * instead, and a setting consumed once at ShipIt's own startup needs one too.
  */
 const EFFECT_PROBES: Record<string, EffectProbe> = {
+  "project.allowAgentMerge": agentMergeEffect,
   "network.egressContained": egressContainmentEffect,
   "network.egress.hosts": egressAllowlistEffect,
   "network.egress.hosts[].host": egressAllowlistEffect,
@@ -1088,7 +1102,13 @@ async function buildReadableEntry(
   detail: boolean,
 ): Promise<BuiltEntry> {
   const outcome = await readValue(declaration, deps, state);
-  if (!outcome.ok) return unreadableEntry(declaration, detail, outcome.reason, outcome.note);
+  if (!outcome.ok) {
+    const built = unreadableEntry(declaration, detail, outcome.reason, outcome.note);
+    // A sandbox has no repository to read, and its agent asks here too.
+    const answer = declaration.key === "project.allowAgentMerge" ? agentMergeDetail(deps, state.sessionId) : null;
+    if (answer) built.entry.notes.push(answer);
+    return built;
+  }
   const base = entryBase(declaration);
   const indexNotes = listOnlyNotes(declaration, detail);
   const effect = resolveEffect(declaration, deps, state.sessionId);

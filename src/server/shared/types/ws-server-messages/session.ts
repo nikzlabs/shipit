@@ -1,4 +1,5 @@
 import type {
+  AgentMergeSetBy,
   SessionListRow,
   SessionMessageOrigin,
   SessionSecretBlock,
@@ -35,6 +36,8 @@ export interface WsSessionDetails {
    * the user turned off. Absent means on.
    */
   agentCardsOffBy?: { sessionId: string; title: string };
+  /** docs/362-agent-merge-per-session. Absent means that the repository decides. */
+  agentMergeSetBy?: AgentMergeSetBy;
   /** docs/360-session-instructions req 6. Absent means none. */
   instructions?: string;
 }
