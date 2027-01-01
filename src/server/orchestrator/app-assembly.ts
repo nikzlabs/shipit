@@ -4,6 +4,7 @@ import fastifyMultipart from "@fastify/multipart";
 import fastifyStatic from "@fastify/static";
 import { registerOriginGuard, type OriginPolicy } from "./api-origin-guard.js";
 import { registerFrameGuard } from "./frame-guard.js";
+import { registerJsonCompression } from "./json-compression.js";
 import { registerRelayRefusal } from "./mcp-relay-mark.js";
 import { framePolicyFor } from "../shared/frame-policy.js";
 import type { RuntimeMode } from "../shared/types.js";
@@ -28,6 +29,7 @@ export async function createOrchestratorApp(
   registerOriginGuard(app, originPolicy);
 
   registerFrameGuard(app, framePolicyFor(runtimeMode));
+  registerJsonCompression(app);
 
   return app;
 }

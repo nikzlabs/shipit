@@ -18,15 +18,11 @@ it. The goal is the time from opening a big session to a transcript the user can
 read and scroll. Define "usable" before measuring — the last message painted and
 the list settled — or the number moves with whoever reads the screen.
 
-**Check compression before anything else.** The orchestrator registers no
-compression plugin: there is no `@fastify/compress` in `package.json` and none
-in `buildApp()`. A deployed instance sits behind a Cloudflare Tunnel
-(`deployment/vps/cloudflare.sh`), which compresses at the edge, but a Tailscale
-or loopback client has no edge in front of it and receives raw JSON. A
-transcript is highly compressible text, so compression at the origin may be most
-of requirement 1 for one line of configuration. Read `Content-Encoding` on the
-real response, on the path the user actually uses, before designing around the
-payload size.
+**Check compression before anything else.** The orchestrator gzips large JSON
+answers itself (`json-compression.ts`), so a Tailscale or loopback client, which
+has no compressing edge in front of it, also receives a compressed transcript.
+Read `Content-Encoding` on the real response, on the path the user actually
+uses, before designing around the payload size.
 
 **Then split the time in two.**
 
@@ -220,9 +216,9 @@ collapsed again.
 
 ## Simpler alternatives considered
 
-- **Compression only.** If the measurement shows the response reaches the phone
-  uncompressed, this may deliver most of requirement 1 by itself. It does not
-  deliver requirements 2 and 3, but it changes how much the rest is worth.
+- **Compression only.** In place since (`json-compression.ts`). It may deliver
+  most of requirement 1 by itself. It does not deliver requirements 2 and 3, but
+  it changes how much the rest is worth.
 - **Sparse arrays with explicit row indices.** Rejected: it changes every
   consumer of the message array and every position-addressed message, for no
   gain over reducing rows in place.

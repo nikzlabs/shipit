@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-// If-None-Match uses weak comparison; CDNs can add W/ when recompressing responses.
+// If-None-Match uses weak comparison; json-compression.ts and CDNs add W/ when they compress.
 function opaqueTag(raw: string): string {
   const trimmed = raw.trim();
   const unweakened = trimmed.startsWith("W/") ? trimmed.slice(2) : trimmed;
