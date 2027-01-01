@@ -93,7 +93,7 @@ import { formatCommitHookNotice } from "./services/commit-hook-notice.js";
 import { sessionAutoCommitAllowed } from "./services/auto-commit-gate.js";
 import { buildErrorRow, emitChatCard, emitNoticeInTurn, emitNoticePostTurn, finalizeTurnRows, recordedCardsFromRows, steersFromRows } from "./chat-card-persistence.js";
 import { denyAbandonedPermissionCards } from "./permission-cards.js";
-import { TURN_COMPLETED, resultIsTheAgentsOwn, turnDropped, turnErrored, turnInterrupted, turnNoResult, turnQuotaRefused, type EmptyTurnReason, type NoticeDelivery, type PromptRepark, type TurnOutcome } from "./turn-settlement.js";
+import { TURN_COMPLETED, noteRunnerTurnEnd, resultIsTheAgentsOwn, turnDropped, turnErrored, turnInterrupted, turnNoResult, turnQuotaRefused, type EmptyTurnReason, type NoticeDelivery, type PromptRepark, type TurnOutcome } from "./turn-settlement.js";
 import type { AgentInterfaceProvenance } from "../shared/agent-interface-sdk/protocol.js";
 import { getAgentCapabilities } from "../shared/agent-registry.js";
 import { transientProviderErrorKind } from "../shared/provider-errors.js";
@@ -492,6 +492,7 @@ export async function executeAgentTurn(
   const recordTurnEnd = (outcome: LastTurnOutcome, detail?: string, emptyReason?: EmptyTurnReason): void => {
     if (turnEndRecorded || maintenanceTurn) return;
     turnEndRecorded = true;
+    if (runner && thisTurnEpoch !== undefined) noteRunnerTurnEnd(runner, thisTurnEpoch, outcome);
     try {
       const { sessionManager, sseBroadcast } = deps.listenerDeps;
       const before = sessionManager.get(sessionId);

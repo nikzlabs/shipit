@@ -87,7 +87,7 @@ export class SessionInbox {
 
   /** The caller decides who may send to `recipient`; this stores and tells. */
   async post(recipient: SessionInfo, message: NewInboxMessage): Promise<InboxTellResult> {
-    this.deps.store.add(recipient.id, message);
+    this.add(recipient.id, message);
     return this.tellSafely(recipient.id);
   }
 
@@ -98,6 +98,7 @@ export class SessionInbox {
    */
   add(sessionId: string, message: NewInboxMessage, alongside?: () => void): void {
     this.deps.store.add(sessionId, message, alongside);
+    this.deps.sessionManager.endDoneMark(sessionId);
   }
 
   read(sessionId: string, opts: { all?: boolean } = {}): InboxMessageView[] {

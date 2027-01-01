@@ -12,6 +12,7 @@ import {
   prStatusEqual,
 } from "./pr-status-parser.js";
 import type { PrStatusSummary } from "../shared/types/github-types.js";
+import type { SessionInfo } from "../shared/types.js";
 import { noteMergePerformed, resetMergeAttribution } from "./services/merge-attribution.js";
 import { findPullRequestAnyState } from "./github-auth-prs.js";
 import { mockGitHubPulls } from "./github-pulls-test-helpers.js";
@@ -1056,6 +1057,46 @@ describe("PrStatusPoller", () => {
       expect(promotedMerged).toBe(false);
     });
 
+    it("holds after a restart for a session that the sidebar cap hides", async () => {
+      githubAuth = makeGitHubAuth(
+        { data: { repository: { pullRequests: { nodes: [] } } } },
+        SUPERSEDED_MERGED,
+      );
+      const hidden = {
+        id: "s1", title: "t", createdAt: "", lastUsedAt: "",
+        branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo",
+        previousMergedPr: { number: 42, url: "u", title: "t", baseBranch: "main" },
+      };
+      sessionManager = makeSessionManager([hidden]);
+      sessionManager.list = () => [];
+      sessionManager.listMarkedDone = () => [hidden];
+      poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
+
+      poller.loadPersisted();
+      poller.trackSession("s1", hidden.remoteUrl);
+      await vi.advanceTimersByTimeAsync(0);
+      await poller.forceVerifySessionPrState("s1");
+
+      expect(poller.getStatus("s1")).toBeUndefined();
+    });
+
+    it("finds the next PR of a session marked done that the sidebar cap hides", async () => {
+      githubAuth = makeGitHubAuth({
+        data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode({ number: 43 })] } } },
+      });
+      const session: SessionInfo = {
+        id: "s1", title: "t", createdAt: "", lastUsedAt: "", markedDoneAt: "2026-05-21T10:00:00Z",
+        branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo",
+      };
+      sessionManager = makeSessionManager([]);
+      sessionManager.get = () => session;
+      sessionManager.list = () => [];      poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
+
+      poller.trackSession("s1", "https://github.com/owner/repo");
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(poller.getStatus("s1")?.prNumber).toBe(43);    });
+
     it("clears the suppression and tracks normally once a different-numbered PR appears", async () => {
       githubAuth = makeGitHubAuth(
         { data: { repository: { pullRequests: { nodes: [] } } } },
@@ -1867,6 +1908,7 @@ describe("PrStatusPoller", () => {
       stillOpenRestResult,
     );
     sessionManager = {
+      listMarkedDone: () => [],
       list: () => [{
         id: "s1",
         title: "Test",
@@ -2894,6 +2936,7 @@ describe("PrStatusPoller — GitHub rate-limit handling", () => {
       getRateLimitState: vi.fn().mockReturnValue({ limited: false, resetAt: null, remaining: null }),
     } as unknown as GitHubAuthManager;
     const sessionManager = {
+      listMarkedDone: () => [],
       list: () => [{
         id: "s1",
         title: "Test",

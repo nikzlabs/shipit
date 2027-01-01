@@ -333,3 +333,16 @@ export function settleWhenRunnerLetsGo<
   });
   return { ...opts, onTurnComplete: settle };
 }
+
+const lastTurnEnds = new WeakMap<object, { turnEpoch: number; outcome: LastTurnOutcome }>();
+
+/** Kept per runner, because typed and dispatched turns have separate callbacks. */
+export function noteRunnerTurnEnd(runner: object, turnEpoch: number, outcome: LastTurnOutcome): void {
+  lastTurnEnds.set(runner, { turnEpoch, outcome });
+}
+
+/** How the runner's turn of this epoch ended, once it did. */
+export function runnerTurnOutcome(runner: object, turnEpoch: number): LastTurnOutcome | undefined {
+  const end = lastTurnEnds.get(runner);
+  return end?.turnEpoch === turnEpoch ? end.outcome : undefined;
+}

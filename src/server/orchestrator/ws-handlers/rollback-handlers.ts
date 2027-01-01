@@ -524,6 +524,7 @@ export async function handleRewindRestoreRequest(ctx: RewindCtx, msg: WsRewindRe
         : null;
     const restoreDir = targetSession?.workspaceDir ?? ctx.getActiveSessionDir();
 
+    ctx.sessionManager.endDoneMark(targetSessionId);
     if (snapshot.action === "code") {
       if (!git) throw new Error("No workspace available for code restore");
       await rollbackAndRestoreLfs(git, restoreDir, snapshot.headHash, ctx.getRunnerRegistry().get(targetSessionId));

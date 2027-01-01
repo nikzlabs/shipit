@@ -21,11 +21,11 @@ export function isTerminalPrResolved(session: SessionInfo): boolean {
 export function isWorkResolved(session: SessionInfo): boolean {
   return session.scheduleId
     ? !!session.runFinishedAt
-    : isTerminalPrResolved(session) && !session.awaitingAnswer;
+    : (!!session.markedDoneAt || isTerminalPrResolved(session)) && !session.awaitingAnswer;
 }
 
 export function workResolvedAt(session: SessionInfo): string | undefined {
-  return session.scheduleId ? session.runFinishedAt : resolvedAt(session);
+  return session.scheduleId ? session.runFinishedAt : session.markedDoneAt ?? resolvedAt(session);
 }
 
 // docs/324-scheduled-sessions req 20 — a run, and the sessions its spawn tree
@@ -58,6 +58,16 @@ export function isSessionDone(
   context: { hasUnfinishedDescendant: boolean; agentWorking: boolean },
 ): boolean {
   return isOwnWorkFinished(session, context.agentWorking) && !context.hasUnfinishedDescendant;
+}
+
+/** As `doneSessionTest`, but without the mark of req 13: a mark deletes nothing. */
+export function retentionDoneTest(
+  sessions: readonly SessionInfo[],
+  isAgentWorking: (sessionId: string) => boolean,
+): (session: SessionInfo) => boolean {
+  const unmarked = (s: SessionInfo): SessionInfo => ({ ...s, markedDoneAt: undefined });
+  const isDone = doneSessionTest(sessions.map(unmarked), isAgentWorking);
+  return (session) => isDone(unmarked(session));
 }
 
 const isLive = (s: SessionInfo): boolean => !s.userArchived && !s.archived;

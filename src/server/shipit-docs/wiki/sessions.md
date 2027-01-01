@@ -151,8 +151,8 @@ cannot set it.
 
 Almost always the sidebar cap, and almost never a deletion. **Only the five
 most recently resolved sessions per repository stay in the list.** A session is
-"resolved" once its pull request has merged or closed and no question of its
-agent waits for an answer; older resolved ones drop out to stop finished work
+"resolved" once its pull request has merged or closed, or it is marked done, and no
+question of its agent waits for an answer; older resolved ones drop out to stop finished work
 burying live work.
 
 Several things exempt a session from that cap: a **pin**, a **Keep preview
@@ -328,6 +328,13 @@ under **Recently resolved** at once, also when the user has it open; when the me
 when the agent stops working. A message sent after the merge makes it active
 again, and the next message restarts it.
 
+A session is also done when it is **marked done**: by its own agent
+(`shipit session done`), by the session that started it, or by an API client of
+ShipIt. Time alone never marks one. The mark ends when a turn starts in the session or a
+pull request of it opens, so the user takes it back by writing there. It
+deletes nothing and starts no retention period. `/shipit-docs/sessions.md` →
+*Marking a session done* says when you may set it, and when not.
+
 **New sessions nobody used.** Picking a repository for a new session hands the
 user a ready session before they type anything. If it has no first message and
 nobody has looked at it for about 10 minutes, ShipIt stops its agent container
@@ -470,8 +477,8 @@ Four things users ask about children:
   five together, and does not run five turns one after the other. What a person does on
   an issue the session is attached to comes the same way, but leaves no card in the chat
   ([issues-and-docs.md](issues-and-docs.md#issue-rules)).
-- **A parent cannot end a child.** It can wait on one, message one, and be told
-  when one merges; archiving is the user's, above. A child steered by the user in
+- **A parent cannot end a child.** It can wait on one, message one, mark one done,
+  and be told when one merges; archiving is the user's, above. A child steered by the user in
   its own chat is doing exactly that, and the parent has no way to see it.
 - **Being told about a merge** does not need watching. `shipit session
   notify-on-merge --self` wakes the session with a turn when its own pull

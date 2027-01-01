@@ -108,6 +108,7 @@ import { MergeWatchManager } from "./merge-watch.js";
 import { QuotaContinuationManager } from "./services/quota-continuation.js";
 import { runRequestedRestart, type RequestedRestartTurn } from "./services/agent-restart-request.js";
 import { runRequestedCompaction } from "./services/agent-compaction-request.js";
+import { SessionDoneMarks } from "./services/session-done-mark.js";
 import { IdleCompaction } from "./services/idle-compaction.js";
 import { bootSessionRunner, liveRunnerOf } from "./wake-session.js";
 import { nextTurnRouteId } from "./session-agent-env.js";
@@ -398,6 +399,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
   const mergeWatchManagerRef: { ref: MergeWatchManager | null } = { ref: null };
   // Set before the restart reattach below, which rebinds a scheduled run's first turn.
   const scheduleRunnerRef: { ref: ScheduleRunner | null } = { ref: null };
+  const doneMarksRef: { ref: SessionDoneMarks | null } = { ref: null };
   const issueRuleStarterRef: { ref: IssueRuleStarter | null } = { ref: null };
 
   const claudeOAuthRefresherRef: { ref: ClaudeOAuthRefresher | null } = { ref: null };
@@ -828,7 +830,10 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
       scheduleRunnerRef.ref?.noteTurnEnd(end);
       issueRuleStarterRef.ref?.noteTurnEnd(end);
     },
-    onRunnerSettled: (sessionId: string) => scheduleRunnerRef.ref?.decideRunFinished(sessionId),
+    onRunnerSettled: (sessionId: string) => {
+      scheduleRunnerRef.ref?.decideRunFinished(sessionId);
+      doneMarksRef.ref?.onRunnerSettled(sessionId);
+    },
     getAutoConflictResolveManager: () => prStatusPollerRef.ref?.autoConflictResolveManager,
     isAgentMergeInFlight: (sessionId: string) => agentMergeClaims.isMergeInFlight(sessionId),
     reconcileAgentMergeClaimsFor: (sessionId: string) => {
@@ -957,6 +962,17 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
   };
   const armedItems = new ArmedItems({
     ...sessionTimers, runnerRegistry, claims: agentMergeClaims, mergeWatchManager,
+  });
+  const doneMarks = new SessionDoneMarks({
+    sessionManager, runnerRegistry, createGitManager, sseBroadcast,
+    workAfterRestart: (sessionId) => workAfterRestart(containerManager, sessionId),
+    hasUnreadMessages: (sessionId) => sessionInboxStore.unread(sessionId).length > 0,
+    hasUndecidedCard: (sessionId) => chatHistoryManager.hasCardThatNeedsUser(sessionId),
+  });
+  doneMarksRef.ref = doneMarks;
+  sessionManager.setDoneMarkEndedListener((sessionId, wasMarked) => {
+    doneMarks.cancelRequest(sessionId);
+    if (wasMarked) sseBroadcast("session_list", { sessions: sessionManager.list() });
   });
   sessionManager.setArmedListener((sessionId) => armedItems.changed(sessionId));
   agentMergeClaims.setChangeListener((sessionId) => armedItems.changed(sessionId));
@@ -1450,6 +1466,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     sessionInboxStore,
     sessionTimers,
     armedItems,
+    doneMarks,
     timerRunner,
     quotaContinuationManager,
     runRequestedRestartForTurn,

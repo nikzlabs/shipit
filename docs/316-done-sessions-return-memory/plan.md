@@ -19,7 +19,7 @@ the idle enforcer did not ask at all.
 Now `src/server/shared/session-resolution.ts` owns it:
 
 - `isSessionDone(session, { hasUnfinishedDescendant, agentWorking })` — PR
-  resolved and not used since, no question open (req 12), not pinned, no workspace block, no **Keep
+  resolved and not used since, or marked done (req 13), no question open (req 12), not pinned, no workspace block, no **Keep
   preview running** reservation (req 7), no agent working in it (req 11), and
   no unfinished descendant.
 - `doneSessionTest(sessions, isAgentWorking)` — builds the descendant context
@@ -133,6 +133,60 @@ no longer done (req 5) and the next turn starts a fresh container.
   `YYYY-MM-DD HH:MM:SS` form; both parse as UTC, and in a string sort a new
   row still sorts after an old row of the same day.
 
+## The done mark (reqs 13–20)
+
+"Merged" says little about a session that goes on: a later turn moves `lastUsedAt`
+past `mergedAt`, and the branch reset after an agent's own merge clears `mergedAt`
+within seconds. So the mark is its own column, `sessions.marked_done_at`
+(`markedDoneAt`, also in the session list), which `clearMerged` leaves alone.
+`isWorkResolved` reads it, so every reader of "done" follows.
+
+`services/session-done-mark.ts` sets it. Who calls:
+
+| Caller | Route |
+|---|---|
+| The session's agent, `shipit session done [--undo]` | `POST /api/sessions/:id/done` |
+| The session that started it, `shipit session done <id>` | `POST /api/sessions/:parentId/children/:childId/done` |
+| An API client (req 15) | `PUT /api/sessions/:id/done`, which no container can call |
+
+The body is `{ "done": true | false }`. A refusal is a 409 that names what is open.
+A session that started others is refused while one of them is not done. Every check
+runs again after the slow ones, and the newest request wins, so an undo cannot be
+overtaken by a mark that is still checking.
+
+- **In its own turn** a mark is only a request, in memory. It is applied on the
+  runner's `work_released`, after the commit, the PR flow and the push, and every
+  check runs again. It waits for the recorded end of its own turn (`runnerTurnOutcome`),
+  because an earlier turn can release its work in between. It is dropped when the next
+  turn starts first, and when a message arrives in the turn after the call. The call is
+  refused while a message in the turn is not acknowledged. A Stop or an error
+  drops it too. The agent reads why in its next turn. An orchestrator restart
+  loses the request: the session stays active.
+- **Shipped work** is a clean tree whose HEAD is the merged commit or is in the base
+  branch. So a session whose PR closed without a merge is refused, and so is
+  one whose workspace is stored away, because nothing can be checked. With no
+  `origin` there is nowhere to ship to, and only the clean tree counts.
+- A network-access card that a running preview raises does not end a mark: it is the app, not the
+  agent, that waits.
+- **The mark ends** in `SessionManager.track`, which records the start of every
+  turn, and through `endDoneMark`, which also cancels a pending mark: a message in the
+  inbox or the queue, a goal, a saved file, a rewind or its undo, a Git rollback, pull or rebase, and a PR that is created or found open. A restore
+  from the archive ends it too.
+- **It deletes nothing** (req 18): `retentionDoneTest` leaves it out, so
+  the retention of docs/323-archived-session-data-retention goes by the pull request alone.
+- The sidebar cap can hide a marked session with no merge on record. So the PR
+  poller also reads `listMarkedDone()`: it keeps the superseded PR number and finds
+  the next PR.
+
+- The **Host / Ops** and **Local sessions** groups have no **Recently resolved**
+  part; a done session goes to their end.
+
+ShipIt cannot see a question in plain words, so req 20 is a rule for the agent, in the
+prompt and in `shipit-docs/sessions.md`.
+
+Rejected: a settler that marked a merged session after 10 minutes of rest. Nothing it
+could check tells a finished session from one that waits for the user.
+
 ## An open question keeps a session active (req 12)
 
 `isWorkResolved` is false while `awaitingAnswer` is set on an ordinary session,
@@ -163,6 +217,7 @@ stop its container soon after it ends, before the 10-minute wait.
 ## Key files
 
 - `src/server/shared/session-resolution.ts`
+- `src/server/orchestrator/services/session-done-mark.ts` (+ test), `integration_tests/session-done-route.test.ts`
 - `src/server/orchestrator/idle-enforcer.ts` (+ `idle-enforcer.test.ts`)
 - `src/server/orchestrator/session-container.ts` — `serializeTeardown`
 - `src/server/orchestrator/session-runner.ts` — `onViewersOrphaned`, wired in `runner-registry-factory.ts`

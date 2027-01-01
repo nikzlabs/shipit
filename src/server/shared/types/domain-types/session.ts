@@ -114,6 +114,8 @@ export interface SessionInfo {
   agentCodeMode?: boolean;
   mergedAt?: string;
   closedAt?: string;
+  /** docs/316-done-sessions-return-memory req 13 — the session itself, its parent or an API client says it is done. */
+  markedDoneAt?: string;
   model?: string;
   reasoningEffort?: string;
   agentId?: AgentId;

@@ -699,6 +699,8 @@ const GOLDEN_CONTAINER_ROUTES = [
   "GET /api/sessions/:sessionId/spawn-repos",
   "GET /api/sessions/:parentId/children",
   "GET /api/sessions/:parentId/children/:childId",
+  // docs/316-done-sessions-return-memory. `PUT /api/sessions/:id/done` is absent on purpose: it reaches any session.
+  "POST /api/sessions/:parentId/children/:childId/done",
   "POST /api/sessions/:parentId/children/:childId/message",
   "POST /api/sessions/:parentId/children/:childId/notify-on-merge",
   "POST /api/sessions/:sessionId/notify-on-merge-self",
@@ -711,6 +713,7 @@ const GOLDEN_CONTAINER_ROUTES = [
   "POST /api/sessions/:sessionId/mcp/relay/:server",
   // docs/324-agent-requested-compaction — records a compaction of the agent's own context.
   "POST /api/sessions/:sessionId/compact-after-turn",
+  "POST /api/sessions/:sessionId/done",
   "POST /api/sessions/:id/branch/reset-to-base",
   // docs/130-block-branch-ops — the git hook reads its own session's merged state; a pure read.
   "GET /api/sessions/:id/branch/destructive-git-guard",

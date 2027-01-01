@@ -5,7 +5,7 @@ import path from "node:path";
 import type { SessionInfo } from "../shared/types.js";
 import type { PersistedMessage } from "./chat-history.js";
 import type { SessionManager } from "./sessions.js";
-import { doneSessionTest } from "../shared/session-resolution.js";
+import { retentionDoneTest } from "../shared/session-resolution.js";
 import {
   dataDeletionTimeMs,
   isUnderDataRetention,
@@ -236,7 +236,7 @@ async function deleteDueSession(
     const sessions = deps.sessionManager.listAll();
     const session = sessions.find((s) => s.id === id);
     if (!session) return null;
-    const isDone = doneSessionTest(sessions, deps.sessionManager.isAgentWorking);
+    const isDone = retentionDoneTest(sessions, deps.sessionManager.isAgentWorking);
     const dueAt = dataDeletionTimeMs(session, isDone(session), config);
     if (dueAt === undefined || dueAt > now()) return null;
     if (deps.isSessionLive(id)) return null;
@@ -320,7 +320,7 @@ export async function sweepRetainedSessionData(
   const paceMs = deps.paceMs ?? 0;
 
   const sessions = deps.sessionManager.listAll();
-  const isDone = doneSessionTest(sessions, deps.sessionManager.isAgentWorking);
+  const isDone = retentionDoneTest(sessions, deps.sessionManager.isAgentWorking);
   for (const listed of sessions) {
     const done = isDone(listed);
     if (!isUnderDataRetention(listed, done)) continue;

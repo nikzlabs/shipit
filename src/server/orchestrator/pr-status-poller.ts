@@ -449,7 +449,7 @@ export class PrStatusPoller {
       });
     }
     // Retain old-PR suppression across restarts of re-armed sessions.
-    for (const session of this.sessionManager.list()) {
+    for (const session of [...this.sessionManager.list(), ...this.sessionManager.listMarkedDone()]) {
       if (session.previousMergedPr) {
         this.tracker.supersededPrNumbers.set(session.id, session.previousMergedPr.number);
       }
@@ -778,6 +778,13 @@ export class PrStatusPoller {
 
     const updates: PrStatusSummary[] = [];
     const sessions = this.sessionManager.list();
+    const listed = new Set(sessions.map((s) => s.id));
+    // The sidebar cap can hide a session marked done; its next PR must be found.
+    for (const [sessionId, tracked] of this.tracker.sessionRepos) {
+      if (tracked !== repoKey || listed.has(sessionId)) continue;
+      const hidden = this.sessionManager.get(sessionId);
+      if (hidden?.markedDoneAt && !hidden.userArchived) sessions.push(hidden);
+    }
     // Archived sessions still need polling when ShipIt owns their pending merge.
     for (const sessionId of this.tracker.sessionRepos.keys()) {
       if (this.tracker.sessionRepos.get(sessionId) !== repoKey) continue;

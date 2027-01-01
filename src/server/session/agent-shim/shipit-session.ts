@@ -1140,6 +1140,40 @@ export async function handleSessionRename(args: string[], deps: RunDeps): Promis
   );
 }
 
+export async function handleSessionDone(args: string[], deps: RunDeps): Promise<void> {
+  const parsed = parseKnownFlags("shipit session done", args, deps, {
+    values: {},
+    booleans: { "--undo": "undo", "--json": "json" },
+  });
+  if (parsed.positional.length > 1) fail(deps.io, "shipit session done takes at most one session id.");
+  const childId = parsed.positional[0];
+  const res = await deps.call(
+    "POST",
+    childId ? `/agent-ops/session/done/${encodeURIComponent(childId)}` : "/agent-ops/session/done",
+    { done: !parsed.booleans.has("undo") },
+    deps.env,
+  );
+  if (childId && res.status === 404) fail(deps.io, `${CHILD_NOT_FOUND}\n${WHOAMI_HINT}`, 1);
+  requireOk(res, deps, "Failed to change whether the session is done");
+  if (parsed.booleans.has("json")) {
+    success(deps.io, JSON.stringify(res.body));
+    return;
+  }
+  const which = childId ? `session ${childId}` : "this session";
+  if (res.body.done !== true) {
+    success(deps.io, `undone: ${which} is not marked done`);
+  } else if (res.body.effective === "turn-end") {
+    success(
+      deps.io,
+      "done: when this turn ends, if nothing is open then.\n"
+      + "note: a message that arrives before the end cancels it. If your reply asks the user anything, "
+      + "take it back now: shipit session done --undo",
+    );
+  } else {
+    success(deps.io, `done: ${which}. It is active again when a turn starts in it.`);
+  }
+}
+
 /**
  * docs/303 req 48 — print THIS session's status card as it is stored, uncapped. The card
  * block in the turn prompt is size-capped and withholds payloads on a large card, and a

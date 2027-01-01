@@ -20,6 +20,7 @@ import {
   handleSessionContinueAfterRebase,
   handleSessionNotifyOnMerge,
   handleSessionRename,
+  handleSessionDone,
   handleSessionReport,
   handleSessionRepos,
   handleSessionRestart,
@@ -142,6 +143,13 @@ Supported subcommands:
                           the sidebar keeps describing what the session is about
                           rather than only its first PR. A title the user set by
                           hand wins — that refusal is final, don't work around it.
+  shipit session done    [<child-id>] [--undo] [--json]
+                          Mark THIS session, or a session you started, as done:
+                          its work is finished and nobody is asked anything. NOT
+                          when you wait for the user's answer, also when you
+                          asked it in plain text. Yours takes effect when your
+                          turn ends. Refused, with the reason, while something
+                          is open. It deletes nothing, and a new turn ends it.
   shipit session report  -b TEXT | --body-file FILE
                           [--severity fyi|warn|blocker] [--subject T]
                           [--to parent] [--json]
@@ -718,6 +726,7 @@ const SESSION_HANDLERS: Record<
   status: handleSessionStatus,
   whoami: handleSessionWhoami,
   rename: handleSessionRename,
+  done: handleSessionDone,
 };
 
 const ISSUE_HANDLERS: Record<

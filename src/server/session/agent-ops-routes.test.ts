@@ -56,6 +56,16 @@ describe("agent-ops routes", () => {
     await app.close();
   });
 
+  it.each([
+    ["/agent-ops/session/done", "/done"],
+    ["/agent-ops/session/done/kid", "/children/kid/done"],
+  ])("POST %s forwards to %s", async (url, target) => {
+    client.setResponse("POST", target, { ok: true, status: 200, body: { done: true } });
+    const res = await app.inject({ method: "POST", url, payload: { done: true } });
+    expect(res.statusCode).toBe(200);
+    expect(client.calls[0]).toMatchObject({ method: "POST", path: target, body: { done: true } });
+  });
+
   it("POST /agent-ops/session/rename forwards the title to /rename", async () => {
     client.setResponse("POST", "/rename", {
       ok: true, status: 200,

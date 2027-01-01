@@ -1289,6 +1289,64 @@ describe("SessionManager", () => {
     });
   });
 
+  describe("docs/316-done-sessions-return-memory req 13: the done mark", () => {
+    const reset = { number: 1, url: "u", title: "t", baseBranch: "main" };
+    const marked = (mgr: SessionManager, id: string) => {
+      mgr.track(id, id);
+      mgr.setMarkedDone(id, true);
+    };
+
+    it("listMarkedDone holds also the sessions that the sidebar cap hides", () => {
+      const mgr = new SessionManager(dbManager);
+      const ids = Array.from({ length: MAX_MERGED_SESSIONS_PER_REPO + 1 }, (_, i) => `s${i}`);
+      for (const id of ids) marked(mgr, id);
+      expect(mgr.list()).toHaveLength(MAX_MERGED_SESSIONS_PER_REPO);
+      mgr.track("active", "Not marked");
+      expect(mgr.listMarkedDone().map((s) => s.id).sort()).toEqual(ids);
+    });
+
+    it("survives the branch reset that clears the merge record", () => {
+      const mgr = new SessionManager(dbManager);
+      mgr.track("s", "S");
+      mgr.markMerged("s");
+      mgr.setMarkedDone("s", true);
+      mgr.clearMerged("s", reset);
+      expect(mgr.get("s")?.mergedAt).toBeUndefined();
+      expect(mgr.get("s")?.markedDoneAt).toBeDefined();
+    });
+
+    it("tells when it ends with no turn, and whether it was set", () => {
+      const mgr = new SessionManager(dbManager);
+      const ended = vi.fn();
+      mgr.setDoneMarkEndedListener(ended);
+      marked(mgr, "s");
+      mgr.setPrStatus("s", { prState: "open", prNumber: 2 } as never);
+      mgr.endDoneMark("s");
+      expect(ended.mock.calls).toEqual([["s", true], ["s", false]]);
+    });
+
+    it.each<[string, (mgr: SessionManager) => void]>([
+      ["the start of a turn", (mgr) => { mgr.track("s"); }],
+      ["an open pull request", (mgr) => { mgr.setPrStatus("s", { prState: "open", prNumber: 2 } as never); }],
+      ["a pull request that ShipIt creates", (mgr) => { mgr.recordPrProvenance("s", 9, "github.com/o/r"); }],
+      ["a step for the user", (mgr) => {
+        mgr.setSessionStatus("s", { status: "x", needsYou: ["Pick a region"], updatedAt: "2027-01-01T00:00:00.000Z" } as never);
+      }],
+      ["a rewind", (mgr) => { mgr.markRewound("s", { chat: false }); }],
+      ["a goal from the user", (mgr) => {
+        mgr.setAgentGoal("s", {
+          objective: "o", status: "active", tokenBudget: null, tokensUsed: 0, timeUsedSeconds: 0, updatedAt: 1,
+        });
+      }],
+      ["a restore from the archive", (mgr) => { mgr.archive("s"); mgr.unarchive("s"); }],
+    ])("ends with %s", (_name, act) => {
+      const mgr = new SessionManager(dbManager);
+      marked(mgr, "s");
+      act(mgr);
+      expect(mgr.get("s")?.markedDoneAt).toBeUndefined();
+    });
+  });
+
   describe("docs/161: a reopened merged session reappears in list()", () => {
     const repo = "https://github.com/o/r.git";
 

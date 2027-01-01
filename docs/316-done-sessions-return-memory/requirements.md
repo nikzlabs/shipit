@@ -43,12 +43,35 @@ expects a finished session to use no memory.
     stays in the active list, marked, until the user answers. A scheduled run
     that the user stopped is the exception: it is finished
     (docs/324-scheduled-sessions req 33).
+13. A session says itself that it is done. This takes effect when its turn ends.
+14. A session that started another can say it of that one.
+15. Another program on the user's side can set it, take it back and read it.
+16. It is refused, with the reason, while something is open: work that did not
+    ship, an open pull request, a question, a timer, background work.
+17. It ends when the user writes, and when a new turn starts that the session
+    does not end with the mark again. When in doubt, a session stays active.
+18. It deletes nothing, is easy to take back, and is not archiving. Otherwise a
+    session marked done is a done session: it leaves the active list, shows no
+    orange mark, does not count against its parent's limit, is not compacted, and
+    returns its memory.
+19. No session becomes done because time has passed.
+20. What the agents read says when to mark a session, and above all when not: an
+    agent that waits for an answer of the user, also one asked in plain words,
+    does not mark its session.
 
 ## Open questions
 
 - (none)
 
 ## Resolved questions
+
+- 2027-01-01 — *May a merged session that ran again count as done after 10 minutes
+  of rest?* No. The user, about the pull request that proposed it: it "is a bit
+  dangerous: it is often that the agent asks in chat, not using a tool, or
+  otherwise waits for the user input." They suggest that sessions are marked as
+  done by the session that started them, or by themselves. Carried by reqs 13, 14,
+  19 and 20. The details in reqs 15–18 came with that answer from the session that
+  coordinates the user's work.
 
 - 2026-12-22 — *When a pull request merges while the session's question is open,
   does the session go quiet under **Recently resolved**?* No. The user approved

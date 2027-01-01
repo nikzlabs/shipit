@@ -6,6 +6,7 @@ import {
   isTerminalPrResolved,
   isWorkResolved,
   resolvedAt,
+  retentionDoneTest,
   scheduledViewTest,
   workResolvedAt,
 } from "./session-resolution.js";
@@ -25,6 +26,18 @@ describe("session resolution", () => {
 
   it("reactivates after a later turn across timestamp formats", () => {
     expect(isTerminalPrResolved(make({ mergedAt: "2026-08-14 10:00:00", lastUsedAt: "2026-08-14T10:00:00.001Z" }))).toBe(false);
+  });
+
+  // docs/316-done-sessions-return-memory reqs 13, 18.
+  it("treats a marked session as done, but not for the deletion of its files", () => {
+    const marked = make({ id: "marked", markedDoneAt: "2026-08-14T12:00:00.000Z" });
+    expect(isWorkResolved(marked)).toBe(true);
+    expect(workResolvedAt(marked)).toBe(marked.markedDoneAt);
+    expect(isWorkResolved({ ...marked, awaitingAnswer: true })).toBe(false);
+    expect(doneSessionTest([marked], noAgent)(marked)).toBe(true);
+    expect(retentionDoneTest([marked], noAgent)(marked)).toBe(false);
+    const merged = { ...marked, mergedAt: "2026-08-14 11:00:00" };
+    expect(retentionDoneTest([merged], noAgent)(merged)).toBe(true);
   });
 
   it("keeps pinned sessions and visible coordinators active", () => {
