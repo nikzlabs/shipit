@@ -27,6 +27,7 @@ describe("docs/316-done-sessions-return-memory req 13 — the done mark", () => 
     awaitingUserAnswer: boolean; awaitingPermissionIds: Set<string>;
   };
   let unreadInbox: boolean;
+  let undecidedCard: boolean;
   let onProbe: () => void;
   let onGit: () => void;
   let work: "idle" | "working";
@@ -70,6 +71,7 @@ describe("docs/316-done-sessions-return-memory req 13 — the done mark", () => 
       awaitingUserAnswer: false, awaitingPermissionIds: new Set(),
     };
     unreadInbox = false;
+    undecidedCard = false;
     onProbe = () => {};
     onGit = () => {};
     work = "idle";
@@ -79,6 +81,7 @@ describe("docs/316-done-sessions-return-memory req 13 — the done mark", () => 
       createGitManager: (dir) => { onGit(); return new GitManager(dir); },
       workAfterRestart: () => { onProbe(); return Promise.resolve(work); },
       hasUnreadMessages: () => unreadInbox,
+      hasUndecidedCard: () => undecidedCard,
       sseBroadcast: () => {},
     });
     sessions.setDoneMarkEndedListener((id) => { marks.cancelRequest(id); });
@@ -126,6 +129,11 @@ describe("docs/316-done-sessions-return-memory req 13 — the done mark", () => 
       sessions.markMerged(ID);
       sessions.setPrStatus(ID, { prState: "merged", prNumber: 8 } as PrStatusSummary);
       sessions.recordPrProvenance(ID, 9, "github.com/o/r");
+    }],
+    ["a card that the user has not decided", /card waits/, () => { undecidedCard = true; }],
+    ["a repository whose clone lost its origin", /lost its origin/, () => {
+      set("remote_url = 'https://github.com/o/r'");
+      run("git remote remove origin");
     }],
     ["an unread message in its inbox", /inbox/, () => { unreadInbox = true; }],
     ["a timer", /timer/, () => { set("timer_due_at = '2099-01-01T00:00:00.000Z'"); }],

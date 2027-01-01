@@ -967,6 +967,9 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     sessionManager, runnerRegistry, createGitManager, sseBroadcast,
     workAfterRestart: (sessionId) => workAfterRestart(containerManager, sessionId),
     hasUnreadMessages: (sessionId) => sessionInboxStore.unread(sessionId).length > 0,
+    hasUndecidedCard: (sessionId) =>
+      [settingsProposals, scheduleProposals, scheduleNotesRequests, issueTriggers.proposals]
+        .some((cards) => cards.hasUnresolved(sessionId)),
   });
   doneMarksRef.ref = doneMarks;
   sessionManager.setDoneMarkEndedListener((sessionId, wasMarked) => {

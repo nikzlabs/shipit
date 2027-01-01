@@ -556,7 +556,7 @@ read the rest of its chat, so leave it active if the user may be at work there.
 
 It is refused, with the reason, while something is open: uncommitted changes,
 commits that are not in the base branch, an open pull request, a question, a
-timer, a step for the user on the status card, a goal the agent works toward, a continuation that ShipIt planned,
+timer, a step for the user on the status card, a card that waits for their decision, a goal the agent works toward, a continuation that ShipIt planned,
 a queued message or one you have not read (also in the inbox), background work, a session it started that is not
 done, or a running turn of the child that you want to mark. When
 something opens between your command and the end of your turn, the session stays

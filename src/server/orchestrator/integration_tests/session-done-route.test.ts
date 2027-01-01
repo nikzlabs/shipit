@@ -147,6 +147,15 @@ describe("Integration: marking a session done (docs/316-done-sessions-return-mem
     expect(markedAt()).toBeUndefined();
   });
 
+  it("is refused while a card waits for the user's decision", async () => {
+    dbManager.db.prepare(
+      "INSERT INTO schedule_notes_requests (card_id, session_id, schedule_id, phase, created_at) VALUES ('c', ?, 's', 'pending', 'x')",
+    ).run(id);
+    expect((await call("PUT", `${id}/done`, { done: true })).statusCode).toBe(409);
+    dbManager.db.prepare("UPDATE schedule_notes_requests SET phase = 'allowed'").run();
+    expect((await call("PUT", `${id}/done`, { done: true })).statusCode).toBe(200);
+  });
+
   it("a parent marks only a session that it started, and is told why it cannot", async () => {
     const parent = (await createTestSession(sessionManager, tmpDir, "Parent")).sessionId;
     expect((await call("POST", `${parent}/children/${id}/done`, { done: true })).statusCode).toBe(404);

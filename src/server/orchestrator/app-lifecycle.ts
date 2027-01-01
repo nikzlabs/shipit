@@ -1028,9 +1028,7 @@ export function createPrStatusPoller(
   const tracked = new Map<string, string | undefined>();
   for (const session of sessionManager.list()) tracked.set(session.id, session.remoteUrl);
   // The sidebar cap can hide a session marked done whose next pull request is still to come.
-  for (const session of sessionManager.listMarkedDone()) {
-    if (!session.mergedAt) tracked.set(session.id, session.remoteUrl);
-  }
+  for (const session of sessionManager.listMarkedDone()) tracked.set(session.id, session.remoteUrl);
   // The list leaves archived sessions out, and their pull requests can wait for a merge too.
   for (const { sessionId } of sessionManager.listManagedAutoMerges()) {
     tracked.set(sessionId, sessionManager.get(sessionId)?.remoteUrl);

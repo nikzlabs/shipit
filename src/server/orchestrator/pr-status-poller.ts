@@ -779,11 +779,11 @@ export class PrStatusPoller {
     const updates: PrStatusSummary[] = [];
     const sessions = this.sessionManager.list();
     const listed = new Set(sessions.map((s) => s.id));
-    // The sidebar cap can hide a session marked done that has no merge on record; its next PR must be found.
+    // The sidebar cap can hide a session marked done; its next PR must be found.
     for (const [sessionId, tracked] of this.tracker.sessionRepos) {
       if (tracked !== repoKey || listed.has(sessionId)) continue;
       const hidden = this.sessionManager.get(sessionId);
-      if (hidden?.markedDoneAt && !hidden.mergedAt && !hidden.userArchived) sessions.push(hidden);
+      if (hidden?.markedDoneAt && !hidden.userArchived) sessions.push(hidden);
     }
     // Archived sessions still need polling when ShipIt owns their pending merge.
     for (const sessionId of this.tracker.sessionRepos.keys()) {

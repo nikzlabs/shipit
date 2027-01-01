@@ -25,6 +25,8 @@ export interface SessionDoneMarksDeps {
   /** After a restart a worker can hold work that no runner shows. */
   workAfterRestart: (sessionId: string) => Promise<WorkAfterRestart>;
   hasUnreadMessages: (sessionId: string) => boolean;
+  /** A proposal or a request on a card that the user has not decided. */
+  hasUndecidedCard: (sessionId: string) => boolean;
   sseBroadcast: (event: string, data: unknown) => void;
 }
 
@@ -161,6 +163,7 @@ export class SessionDoneMarks {
     if (session.awaitingAnswer || runner?.awaitingUserAnswer || (runner?.awaitingPermissionIds.size ?? 0) > 0) {
       return "a question waits for the user's answer";
     }
+    if (this.deps.hasUndecidedCard(session.id)) return "a card waits for the user's decision";
     if (session.agentGoal?.status === "active") return "its agent works toward a goal";
     if (session.timerDueAt) return "a timer is armed";
     if (this.deps.hasUnreadMessages(session.id)) return "its inbox has a message that its agent has not read";
@@ -208,7 +211,9 @@ export class SessionDoneMarks {
       }
       const tree = await git.inspectWorkingTree();
       if (!tree.clean || tree.unreadable) return "its workspace has uncommitted changes";
-      if (!(await git.getRemotes()).some((r) => r.name === "origin")) return null;
+      if (!(await git.getRemotes()).some((r) => r.name === "origin")) {
+        return session.remoteUrl ? "its workspace lost its origin, so ShipIt cannot check it for work that did not ship" : null;
+      }
       const head = await git.getHeadHash();
       const shipped = session.mergedHeadSha ?? session.previousMergedPr?.mergedHeadSha;
       if (head && head === shipped) return null;
