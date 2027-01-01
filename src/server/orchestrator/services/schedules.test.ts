@@ -13,6 +13,7 @@ import {
   createSchedule,
   deleteSchedule,
   getSchedule,
+  insertSchedule,
   listScheduleRuns,
   listSchedules,
   pauseSchedule,
@@ -332,6 +333,14 @@ describe("a repository target in another spelling", () => {
     expect(savedRepo()).toBe(ADDED);
   });
 
+
+  it("strips a credential on a save that does not resolve the spelling, and names the address without it", () => {
+    insertSchedule(deps, withRepo("https://u:tok@github.com/o/added.git")); // gitleaks:allow
+    expect(savedRepo()).toBe(ADDED);
+    expect(() => createSchedule(deps, withRepo("https://u:tok@github.com/o/gone"))) // gitleaks:allow
+      .toThrow("The repository https://github.com/o/gone is not added to ShipIt.");
+  });
+
   it("keeps an exact address when the repository was added twice", () => {
     const ssh = repos.add("git@github.com:o/added.git").url;
     repos.setOrder([ssh, ADDED]);
@@ -347,6 +356,8 @@ describe("a repository target in another spelling", () => {
       .rejects.toThrow(/is not added to ShipIt/);
     await expect(updateSchedule(deps, id, { spec: { ...SPEC, target: { kind: "repo", repoUrl: ` ${ADDED} ` }, prompt: "New." } }))
       .rejects.toThrow(/is not added to ShipIt/);
+    await expect(updateSchedule(deps, id, { spec: { ...SPEC, target: { kind: "repo", repoUrl: "https://u:tok@github.com/o/added.git" }, prompt: "New." } })) // gitleaks:allow
+      .rejects.toThrow("The repository https://github.com/o/added.git is not added to ShipIt.");
     expect(savedRepo()).toBe(ADDED);
   });
 });
