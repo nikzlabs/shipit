@@ -67,8 +67,8 @@ describe("PresentInlineCard", () => {
     render(<PresentInlineCard card={seedArtifact({}, "<h1>chart</h1>")} />);
     const frame = document.querySelector("iframe");
     expect(frame).toBeTruthy();
-    // The whole security posture of a rendered artifact: scripts run, nothing else.
-    expect(frame?.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(frame?.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
+    expect(frame?.getAttribute("srcdoc")).toContain("form-action 'none'");
     expect(frame?.getAttribute("srcdoc")).toContain("chart");
   });
 

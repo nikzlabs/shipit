@@ -141,7 +141,8 @@ export function RenderedFrame({
     <iframe
       title="Rendered content"
       ref={frameRef}
-      sandbox="allow-scripts"
+      // Without `allow-forms` the page gets no submit event. The CSP still blocks the sending.
+      sandbox="allow-scripts allow-forms"
       srcDoc={srcDoc}
       className="w-full h-full border-0"
     />

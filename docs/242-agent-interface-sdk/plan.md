@@ -132,7 +132,7 @@ The design relies on the following existing behavior, verified in source:
 
 - `RenderedFrame` in
   `src/client/components/FileContentView/RenderedFrame.tsx` renders Present HTML
-  in a `sandbox="allow-scripts"` iframe without `allow-same-origin`. Scripts can
+  in a `sandbox="allow-scripts allow-forms"` iframe without `allow-same-origin`. Scripts can
   run, but the artifact cannot read ShipIt cookies, storage, or parent DOM.
 - `preview-proxy.ts` already rewrites HTML returned by a service to inject the
   HMR/navigation bootstrap. It is therefore the existing central point at which
@@ -706,7 +706,7 @@ Implementation should co-locate tests with each layer:
 - the injected SDK correlates concurrent requests and resolves/rejects the
   correct Promise;
 - Present exposes the SDK only in rendered HTML mode and retains
-  `sandbox="allow-scripts"` without `allow-same-origin`;
+  `sandbox="allow-scripts allow-forms"` without `allow-same-origin`;
 - the preview proxy injects the bootstrap once into HTML and not into non-HTML
   responses, with explicit restrictive-CSP coverage;
 - a top-level page rejects immediately, a nested page cannot reach

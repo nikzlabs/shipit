@@ -107,11 +107,12 @@ describe("PresentPane", () => {
 
     expect(screen.getByText("One")).toBeInTheDocument();
     const iframe = await screen.findByTitle("Rendered content");
-    expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
+    expect(iframe).toHaveAttribute("sandbox", "allow-scripts allow-forms");
 
     const srcdoc = iframe.getAttribute("srcdoc") ?? "";
     expect(srcdoc).toContain("<h1>One</h1>");
     expect(srcdoc).toContain("connect-src 'none'");
+    expect(srcdoc).toContain("form-action 'none'");
 
     expect(usePresentStore.getState().presentations[0].content).toBe("<h1>One</h1>");
     expect(screen.queryByLabelText("Previous presentation")).toBeNull();
