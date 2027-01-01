@@ -70,8 +70,9 @@ The mechanism:
 - **The Stop records a cutoff**: the send order at the Stop, per runner. Send
   orders only grow, so the cutoff is never cleared.
 - **The send order is taken when ShipIt accepts a message**, before any gate or
-  await: in `handleSendMessage` for a typed message, in `dispatchOnRunner` for
-  a dispatch. It travels with the message (`AgentDispatchOptions.sendOrder`,
+  await: in `handleSendMessage` for a typed message, in `dispatchAgentMessage` for
+  one that another program marks as the user's, in `dispatchOnRunner` for any other
+  dispatch. It travels with the message (`AgentDispatchOptions.sendOrder`,
   kept by `toQueuedMessage` and `queuedMessageToDispatchOptions`, and by a
   steer). A held turn and a wake that is put at the head of the queue carry
   none, so they are never taken for a message sent before the Stop.
@@ -212,7 +213,7 @@ turn.
   its link to an action card or a status-card offer. The text of a card submit
   is the full instruction, and the card stays marked as sent.
 - An inline image (`images` on the frame) does not return. The composer sends
-  uploads, never inline images.
+  uploads, never inline images; another program that sends `images` loses them here.
 - When only a message on its way is there at the Stop (no turn, no queue), the
   Stop still answers "No active agent process to interrupt"; the message
   returns to the input box all the same.

@@ -76,6 +76,25 @@ describe("ProxyAgentProcess WorkerTimeoutError translation", () => {
 });
 
 describe("ProxyAgentProcess live-steering delegation (docs/140)", () => {
+  it("messagesSettled waits for every message, also when a later one is answered first", async () => {
+    const answers: { accept: () => void; refuse: (err: Error) => void }[] = [];
+    const proxy = new ProxyAgentProcess("claude", makeRunner({
+      sendAgentMessage: () => new Promise<void>((accept, refuse) => { answers.push({ accept, refuse }); }),
+    }));
+    proxy.sendUserMessage("the user's");
+    proxy.sendUserMessage("a notice");
+    let settled = false;
+    const all = (async () => { await proxy.messagesSettled(); settled = true; })();
+
+    answers[1].accept();
+    await flush();
+    expect(settled).toBe(false);
+
+    answers[0].refuse(new Error("No agent running"));
+    await all;
+    expect(settled).toBe(true);
+  });
+
   it("sendUserMessage POSTs through the runner's sendAgentMessage (/agent/message)", async () => {
     const sent: string[] = [];
     const runner = makeRunner({

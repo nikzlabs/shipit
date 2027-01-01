@@ -128,7 +128,7 @@ Then these calls cover the whole loop:
 |---|---|
 | `GET /api/sessions/all` | What sessions exist |
 | `POST /api/sessions/headless` `{repoUrl, initialPrompt}` | Start a new session |
-| `POST /api/sessions/:id/agent/dispatch` `{text}` | Send a turn — wakes a session nobody has open |
+| `POST /api/sessions/:id/agent/dispatch` `{text}` | Send a turn — wakes a session nobody has open. Add `fromUser: true` for what the user wrote: it is then treated as a typed message |
 | `GET /api/sessions/:id/status` | Is it still running? |
 | `GET /api/sessions/:id/history` | Read the conversation back |
 

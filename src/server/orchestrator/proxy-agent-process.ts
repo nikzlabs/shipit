@@ -66,6 +66,7 @@ export class ProxyAgentProcess extends EventEmitter<{
 
   private runner: ProxyAgentRunner;
   private lastSubmission: Promise<unknown> | null = null;
+  private outstandingMessages: Promise<unknown> | null = null;
 
   constructor(agentId: AgentId, runner: ProxyAgentRunner, opts?: { runToken?: string; deliveryId?: string }) {
     super();
@@ -120,6 +121,7 @@ export class ProxyAgentProcess extends EventEmitter<{
       ? this.runner.sendAgentMessage(text, turn)
       : this.runner.sendAgentMessage(text);
     this.lastSubmission = accepted;
+    this.outstandingMessages = Promise.allSettled([this.outstandingMessages, accepted]);
     void this._logSubmission(accepted, text);
   }
 
@@ -142,6 +144,10 @@ export class ProxyAgentProcess extends EventEmitter<{
    */
   submissionSettled(): Promise<unknown> | null {
     return this.lastSubmission;
+  }
+
+  messagesSettled(): Promise<unknown> | null {
+    return this.outstandingMessages;
   }
 
   interrupt(): void {

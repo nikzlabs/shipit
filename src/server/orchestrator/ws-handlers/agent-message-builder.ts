@@ -156,7 +156,12 @@ export function steerToQueuedMessage(s: SteeredMessage): QueuedMessage {
     ...(s.steeredDispatch ? { steeredDispatch: true } : {}),
   };
   if (s.images && s.images.length > 0) queued.images = s.images;
-  if (s.files && s.files.length > 0) queued.files = s.files.map((f) => ({ path: f.path }));
+  // An upload is read from the uploads folder; as a workspace file it would be refused.
+  const isUpload = (f: { path: string }): boolean => f.path.startsWith("/uploads/");
+  const files = s.files?.filter((f) => !isUpload(f)) ?? [];
+  const uploads = s.files?.filter(isUpload) ?? [];
+  if (files.length > 0) queued.files = files.map((f) => ({ path: f.path }));
+  if (uploads.length > 0) queued.uploads = uploads.map((f) => ({ path: f.path, type: "upload" }));
   if (s.uploadPaths && s.uploadPaths.length > 0) queued.uploadPaths = s.uploadPaths;
   return queued;
 }

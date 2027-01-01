@@ -430,6 +430,35 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
     client.close();
   });
 
+  it.each([
+    [{ fromUser: "true" }, /fromUser must be a boolean/],
+    [{ fromUser: true, automatic: true }, /cannot be combined/],
+    [{ fromUser: true, agentInterface: { source: "agent_interface_sdk", surface: "present" } }, /cannot be combined/],
+  ])("400 — a fromUser that does not fit is refused: %j", async (payload, error) => {
+    const client = await TestClient.connect(port);
+    await client.receive();
+    const res = await dispatch(client.sessionId, { text: "go", ...payload });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ error: expect.stringMatching(error) });
+    client.close();
+  });
+
+  // docs/330-stop-returns-queued-messages — the Stop's rule for what the user sent.
+  it("returns a waiting fromUser message to the input box on a Stop", async () => {
+    credentialStore.setLiveSteering(false);
+    const client = await TestClient.connect(port);
+    await client.receive();
+    await dispatch(client.sessionId, { text: "first" });
+    await waitForClaude(() => lastClaude);
+    await dispatch(client.sessionId, { text: "theirs", fromUser: true, requestId: "u1" });
+    await dispatch(client.sessionId, { text: "not theirs" });
+
+    client.send({ type: "interrupt_agent" });
+    const update: AnyMsg = await client.receiveUntil((m) => m.type === "queue_updated" && (m as AnyMsg).returned);
+    expect(update.returned).toEqual([{ id: "u1", text: "theirs" }]);
+    client.close();
+  });
+
   it("warm session — dispatch graduates it (docs/156)", async () => {
     const client = await TestClient.connect(port);
     await client.receive();

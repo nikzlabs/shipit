@@ -20,6 +20,9 @@ technicalities."
    user started.
 2. A message from the user steers the current agent at once, regardless of any
    queued message from other sources.
+3. Requirement 2 also holds for a message that the user wrote in another program
+   which passes it on to ShipIt: with its attachments, and in the order in which
+   the user sent it, together with what they typed in ShipIt.
 
 ## Open questions
 
@@ -46,10 +49,16 @@ None.
   build. Don't forget to review the requirements and the design before
   building." The independent review of this document and of `plan.md` comes
   before any code.
+- 2027-01-01 — *Does a message that another program passes on count as the
+  user's?* The user: "user messages need to be prioritized. Now many messages get
+  queued". Their messages had come through the HTTP route. They approved that
+  what they write to an agent goes before everything else that waits, reaches the
+  agent also while it works, and keeps the order in which they sent it. Recorded
+  as requirement 3.
 
 ## How the requirements are read
 
-The user gave the two sentences above. Nothing in this section is the user's.
+The user gave requirements 1 and 2 in the two sentences above. Nothing in this section is the user's.
 It is written down so that a review can see what was not asked for.
 
 ### What the two sentences are taken to mean

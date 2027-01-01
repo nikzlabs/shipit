@@ -158,7 +158,9 @@ can also send:
   the queue. That is the honest answer to "why did it queue when it should have
   interrupted?". A message the agent did not take goes back to the queue at its
   place in the order they sent it, so it does not run after a correction they
-  sent later.
+  sent later. A message that the user wrote in another program, and which that
+  program marks as theirs (`fromUser` on ShipIt's dispatch route), is treated
+  the same, attachments included.
 - **Otherwise** the message is **queued**. A strip above the composer lists the
   queued messages in order, each with an ✕ to drop it, and **Clear all**. A
   queued message runs as its own turn once the current one has finished and its

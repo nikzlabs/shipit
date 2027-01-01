@@ -414,6 +414,81 @@ describe("a message of the user's behind one that waits", () => {
     expect(steerRefused(runner)).toBe(false);
   });
 
+  it("keeps an automatic steer behind a message that is on its way into the turn", async () => {
+    runner.dispatch(testDispatch({ text: "a newer correction", execution: "interactive" }));
+    const notice = runner.dispatch(testDispatch({ text: "a notice", automatic: true }), { whenBusy: "steer-or-refuse" });
+    expect(notice.admitted).toBe("refused");
+
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent).not.toContain("a notice");
+    await vi.waitFor(() => {
+      const later = runner.dispatch(testDispatch({ text: "a notice", automatic: true }), { whenBusy: "steer-or-refuse" });
+      expect(later.admitted).toBe("steered");
+    });
+  });
+
+  it("holds back what comes after a message that is written and not accepted yet", async () => {
+    let accept: () => void = () => {};
+    const answered = new Promise<void>((resolve) => { accept = resolve; });
+    runner.setAgent({
+      sendUserMessage: (t: string) => { sent.push(t); },
+      submissionSettled: () => answered,
+      emit: () => true,
+      kill: () => {},
+    } as never);
+    runner.messageQueue.length = 0;
+    runner.dispatch(testDispatch({ text: "look", execution: "interactive", files: [{ path: "note.txt" }] }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+
+    runner.dispatch(testDispatch({ text: "a correction", execution: "interactive" }));
+    const notice = runner.dispatch(testDispatch({ text: "a notice", automatic: true }), { whenBusy: "steer-or-refuse" });
+    expect(notice.admitted).toBe("refused");
+    expect(sent).toHaveLength(1);
+
+    accept();
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toBe("a correction");
+  });
+
+  it("writes a message with an attachment after a text that the worker has not accepted yet", async () => {
+    let accept: () => void = () => {};
+    const answered = new Promise<void>((resolve) => { accept = resolve; });
+    runner.setAgent({
+      sendUserMessage: (t: string) => { sent.push(t); },
+      messagesSettled: () => (sent.length > 0 ? answered : null),
+      emit: () => true,
+      kill: () => {},
+    } as never);
+    runner.messageQueue.length = 0;
+    runner.dispatch(testDispatch({ text: "a text", execution: "interactive" }));
+    runner.dispatch(testDispatch({ text: "look", execution: "interactive", files: [{ path: "note.txt" }] }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sent).toEqual(["a text"]);
+
+    accept();
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toContain("look");
+  });
+
+  it("gives what the user wrote before a button's message that was put back", async () => {
+    runner.messageQueue.length = 0;
+    runner.enqueue({ text: "Fix the failing CI checks", execution: "interactive", steeredDispatch: true });
+    runner.dispatch(testDispatch({ text: "a correction", execution: "interactive" }));
+
+    await vi.waitFor(() => expect(sent).toEqual(["a correction", "Fix the failing CI checks"]));
+  });
+
+  it("gives a message with an attachment to the running turn when nothing else waits", async () => {
+    runner.messageQueue.length = 0;
+    const handle = runner.dispatch(testDispatch({
+      text: "read this", execution: "interactive", files: [{ path: "note.txt" }],
+    }));
+
+    expect((await handle.settled).status).toBe("steered");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain("words");
+  });
+
   it("does not hold back a message from another source", () => {
     const handle = runner.dispatch(testDispatch({ text: "from a page", execution: "dispatched" }));
 
@@ -445,6 +520,18 @@ describe("a message of the user's behind one that waits", () => {
     expect(typed.steeredDispatch).toBeUndefined();
     expect(isUsersOwnEntry(typed)).toBe(true);
     expect(typed.sendOrder).toBeGreaterThan(generated.sendOrder ?? Infinity);
+  });
+
+  it("puts an upload of a refused steer back as an upload, not as a workspace file", () => {
+    const queued = steerToQueuedMessage({
+      afterGroupIndex: 0,
+      text: "read both",
+      files: [{ path: "src/a.ts", contentPreview: "" }, { path: "/uploads/report.pdf", contentPreview: "" }],
+      uploadPaths: ["/uploads/report.pdf"],
+    });
+
+    expect(queued.files).toEqual([{ path: "src/a.ts" }]);
+    expect(queued.uploads).toEqual([{ path: "/uploads/report.pdf", type: "upload" }]);
   });
 
   it("keeps the uploads of a steer that is put back", () => {

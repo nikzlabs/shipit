@@ -18,6 +18,9 @@ import { graduateSession, type GraduateSessionDeps } from "./graduate-session.js
 import type { MaterializeRunnerOutcome } from "./materialize-runner.js";
 import { ServiceError } from "./types.js";
 import { prepareDispatch } from "../prepared-dispatch.js";
+import { lastSteerSettled } from "../dispatch-steering.js";
+import { nextSendOrder } from "../queue-identity.js";
+import { acquireTurnClaimGate } from "../ws-handlers/turn-claim-gate.js";
 import type { AgentInterfaceProvenance } from "../../shared/agent-interface-sdk/protocol.js";
 import { agentAdmissionError } from "./agent-auth-gate.js";
 
@@ -50,6 +53,8 @@ export interface DispatchAgentMessageInput {
   compactContext?: boolean;
   /** docs/322 — sent by the browser's own automation (the preview auto-fix), not by a click. */
   automatic?: boolean;
+  /** docs/329-user-steers-every-turn req 3 — the user wrote this, in another program. */
+  fromUser?: boolean;
   /** planning#691 — the id of the sender's optimistic bubble. */
   clientRequestId?: string;
 }
@@ -82,6 +87,7 @@ export async function dispatchAgentMessage(
   for (const [name, value] of [
     ["resetMergedBranch", input.resetMergedBranch],
     ["compactContext", input.compactContext],
+    ["fromUser", input.fromUser],
   ] as const) {
     // A malformed value must be refused, not silently read as the default:
     // `"false"` is truthy, and quietly acting is the failure this whole feature
@@ -112,6 +118,9 @@ export async function dispatchAgentMessage(
   )) {
     throw new ServiceError(400, "Invalid agent interface provenance");
   }
+  if (input.fromUser && (input.automatic || input.agentInterface !== undefined)) {
+    throw new ServiceError(400, "fromUser cannot be combined with automatic or agentInterface");
+  }
   if (input.images && input.images.length > 0) {
     const imageError = validateImages(input.images);
     if (imageError) throw new ServiceError(400, imageError);
@@ -126,6 +135,25 @@ export async function dispatchAgentMessage(
     if (visionRefusal) throw new ServiceError(400, visionRefusal);
   }
 
+  if (!input.fromUser) return admitDispatch(deps, sessionId, input, text);
+  // The gate of typed messages, taken before the first await: what the user sent first is
+  // admitted first, also when its attachments take longer to check.
+  const sendOrder = nextSendOrder();
+  const release = await acquireTurnClaimGate(sessionId);
+  try {
+    return await admitDispatch(deps, sessionId, input, text, sendOrder);
+  } finally {
+    release();
+  }
+}
+
+async function admitDispatch(
+  deps: DispatchAgentMessageDeps,
+  sessionId: string,
+  input: DispatchAgentMessageInput,
+  text: string,
+  sendOrder?: number,
+): Promise<DispatchAgentMessageResult> {
   let runner = deps.runnerRegistry.get(sessionId);
   if (!runner || runner.disposed) {
     if (!deps.wakeSession) throw new ServiceError(404, "Session is not active");
@@ -171,6 +199,8 @@ export async function dispatchAgentMessage(
     }
   }
 
+  if (input.fromUser) await lastSteerSettled(runner);
+
   const wasRunning = runner.running;
   runner.dispatch(prepareDispatch({
     text,
@@ -180,7 +210,7 @@ export async function dispatchAgentMessage(
     files: input.files,
     uploads: input.uploads,
     permissionMode: input.permissionMode,
-    execution: undefined,
+    execution: input.fromUser ? "interactive" : undefined,
     postTurn: undefined,
     automatic: input.automatic === true ? true : undefined,
     heldId: undefined,
@@ -193,6 +223,7 @@ export async function dispatchAgentMessage(
     compactContext: input.compactContext,
     silent: undefined,
     clientRequestId: input.clientRequestId,
+    ...(sendOrder !== undefined ? { sendOrder } : {}),
   }));
 
   return { ok: true, queued: wasRunning };

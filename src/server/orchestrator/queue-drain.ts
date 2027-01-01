@@ -7,7 +7,7 @@ import { queuedMessageToDispatchOptions } from "./prepared-dispatch.js";
 import { automaticTurnHeldForAnswer, turnBlockedByPendingCommit } from "./turn-admission.js";
 import { forgetHeldEntries, holdTurn } from "./held-turns.js";
 import { settleDispatchSetupFailure, settleDroppedQueueEntries, settleWhenRunnerLetsGo } from "./turn-settlement.js";
-import { returnQueueSentBeforeStop } from "./queue-return.js";
+import { isUsersOwnEntry, returnQueueSentBeforeStop } from "./queue-return.js";
 
 export { queuedMessageToDispatchOptions };
 
@@ -34,14 +34,18 @@ export function takeRunnableQueuedTurn(
     holdQueuedAutomaticTurns(runner, held);
     // docs/322-question-holds-automatic-turns req 6 — the user's own entries do not wait behind
     // held automatic work, including one the store could not take.
-    const index = queue.findIndex((m) => m.automatic !== true);
-    if (index === -1) return undefined;
-    return takeIfUnblocked(runner, index);
+    const index = nextUserIndex(queue);
+    return index === -1 ? undefined : takeIfUnblocked(runner, index);
   }
   // docs/329-user-steers-every-turn req 2 — a message of the user's does not wait behind
   // an entry from another source.
-  const userIndex = queue.findIndex((m) => m.automatic !== true);
-  return takeIfUnblocked(runner, userIndex === -1 ? 0 : userIndex);
+  return takeIfUnblocked(runner, Math.max(nextUserIndex(queue), 0));
+}
+
+/** What the user wrote, else what they or a page started, such as Fix CI; -1 when all is automatic. */
+function nextUserIndex(queue: readonly QueuedMessage[]): number {
+  const own = queue.findIndex(isUsersOwnEntry);
+  return own === -1 ? queue.findIndex((m) => m.automatic !== true) : own;
 }
 
 /**
