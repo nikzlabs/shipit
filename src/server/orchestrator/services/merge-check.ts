@@ -10,7 +10,7 @@ const BASE_QUERY = `
 query MergeCheckBase($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
     id
-    pullRequest(number: $number) { headRefOid headRefName baseRef { name target { oid } } }
+    pullRequest(number: $number) { headRefOid baseRef { name target { oid } } }
   }
 }`;
 
@@ -75,12 +75,13 @@ interface Base {
   name: string;
   sha: string;
   headSha: string;
-  headName: string;
   config: MergeCheckConfig;
 }
 
 interface Run {
   sessionId: string;
+  prNumber: number;
+  headSha: string;
   key: string;
   askers: Set<MergeCheckAsker>;
   told: Set<MergeCheckAsker>;
@@ -88,7 +89,8 @@ interface Run {
   owed: Map<MergeCheckAsker, MergeCheckFailure>;
   controller: AbortController;
   done: Promise<void>;
-  result: MergeCheckResult | null;
+  /** Null while it runs. */
+  outcome: "passed" | MergeCheckFailure | null;
 }
 
 interface RunWhat {
@@ -99,7 +101,7 @@ interface RunWhat {
 
 export interface MergeCheckDeps {
   githubAuthManager: Pick<GitHubAuthManager, "graphqlQuery">;
-  createGitManager: (dir: string) => Pick<GitManager, "fetchBranch" | "mergedCommit" | "getRefHash">;
+  createGitManager: (dir: string) => Pick<GitManager, "fetchBranch" | "fetchPullRequest" | "mergedCommit" | "getRefHash">;
   /** The session's runner, with its container started when none runs. */
   runnerFor: (sessionId: string) => Promise<Pick<SessionRunnerInterface, "sessionDir" | "runMergeCheck">>;
   /** A run ended by itself. */
@@ -175,34 +177,35 @@ export class MergeCheckGatekeeper {
       const { command, install } = base.config;
       const key = [headSha, base.sha, command].join("\n");
       let run = this.runs.get(runKey);
-      const failure = (result: Extract<MergeCheckResult, { ok: false }>): MergeCheckFailure =>
-        ({ prNumber: target.prNumber, headSha, output: result.output, ...describeRun(base, command, result.reason) });
       if (run?.key !== key) {
         run?.controller.abort();
         run = this.start(key, target, base, { command, install, gitDir: opts.gitDir });
         this.runs.set(runKey, run);
-      } else if (run.result?.ok === false && run.told.has(opts.asker)) {
-        const { askers, told, result } = run;
+      } else if (run.outcome !== null && run.outcome !== "passed" && run.told.has(opts.asker)) {
+        const { askers, told, owed: owedBefore, outcome } = run;
         run = this.start(key, target, base, { command, install, gitDir: opts.gitDir });
         for (const other of askers) {
           run.askers.add(other);
-          if (!told.has(other)) run.owed.set(other, failure(result));
+          const untold = owedBefore.get(other) ?? (told.has(other) ? undefined : outcome);
+          if (untold) run.owed.set(other, untold);
         }
         this.runs.set(runKey, run);
       }
       run.askers.add(opts.asker);
-      const owed = run.owed.get(opts.asker);
-      if (owed) {
-        run.owed.delete(opts.asker);
-        return { gate: "failed", ...owed };
-      }
-      if (!run.result) return { gate: "running", command, done: run.done };
-      if (!run.result.ok) {
-        run.told.add(opts.asker);
-        return { gate: "failed", ...failure(run.result) };
-      }
+      const failure = untoldFailure(run, opts.asker);
+      if (failure) return { gate: "failed", ...failure };
+      if (!run.outcome) return { gate: "running", command, done: run.done };
       return merge(headSha);
     });
+  }
+
+  /** A failure that this asker was not told, for when it cannot merge now anyway. Starts nothing. */
+  takeFailure(sessionId: string, asker: MergeCheckAsker, prNumber: number, headSha: string | undefined): MergeCheckFailure | null {
+    for (const run of this.runs.values()) {
+      if (run.sessionId !== sessionId || run.prNumber !== prNumber || run.headSha !== headSha || !run.askers.has(asker)) continue;
+      return untoldFailure(run, asker);
+    }
+    return null;
   }
 
   /** What the base branch names now, without running it. */
@@ -225,7 +228,9 @@ export class MergeCheckGatekeeper {
 
   private leaveWhere(asker: MergeCheckAsker, matches: (run: Run) => boolean): void {
     for (const [runKey, run] of this.runs) {
-      if (matches(run) && run.askers.delete(asker) && run.askers.size === 0) this.drop(runKey);
+      if (!matches(run) || !run.askers.delete(asker)) continue;
+      run.owed.delete(asker);
+      if (run.askers.size === 0) this.drop(runKey);
     }
   }
 
@@ -258,7 +263,7 @@ export class MergeCheckGatekeeper {
     const { owner, repo, prNumber } = target;
     const baseAnswer = await this.query<{
       id?: string;
-      pullRequest?: { headRefOid?: string; headRefName?: string; baseRef?: { name?: string; target?: { oid?: string } | null } | null } | null;
+      pullRequest?: { headRefOid?: string; baseRef?: { name?: string; target?: { oid?: string } | null } | null } | null;
     }>(BASE_QUERY, { owner, repo, number: prNumber });
     const repoId = baseAnswer?.id;
     const pr = baseAnswer?.pullRequest;
@@ -282,8 +287,9 @@ export class MergeCheckGatekeeper {
       const entries = answer?.root?.entries;
       const file = answer?.file;
       if (!entries || file === undefined) return { unreadable: `ShipIt could not read \`shipit.yaml\` on ${name}` };
-      const isLink = entries.some((entry) => entry.name === "shipit.yaml" && entry.mode === SYMLINK_MODE);
-      config = isLink ? { kind: "invalid", reason: "it is a symbolic link, which ShipIt does not follow here" } : file?.__typename !== "Blob" ? { kind: "none" }
+      const entry = entries.find(({ name: entryName }) => entryName === "shipit.yaml");
+      if (entry && !file) return { unreadable: `ShipIt could not read \`shipit.yaml\` on ${name}` };
+      config = entry?.mode === SYMLINK_MODE ? { kind: "invalid", reason: "it is a symbolic link, which ShipIt does not follow here" } : file?.__typename !== "Blob" ? { kind: "none" }
         : typeof file.text !== "string" || file.isTruncated ? { kind: "invalid", reason: "it is not a text file that GitHub returns whole" }
         : readMergeCheckConfig(file.text);
       if (this.configs.size >= MAX_CONFIGS) this.configs.clear();
@@ -292,7 +298,7 @@ export class MergeCheckGatekeeper {
     if (config.kind !== "none" && Date.now() < (this.mergedOver.get(baseKey({ repoId, name, sha })) ?? 0)) {
       return { unreadable: `GitHub does not show the last merge into ${name} yet` };
     }
-    return { repoId, name, sha, headSha, headName: pr.headRefName ?? "", config };
+    return { repoId, name, sha, headSha, config };
   }
 
   private async query<T>(query: string, variables: Record<string, unknown>): Promise<T | null> {
@@ -312,7 +318,7 @@ export class MergeCheckGatekeeper {
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(MERGE_CHECK_TIMEOUT_MS + TRANSPORT_GRACE_MS)]);
     const label = `${target.sessionId} PR #${target.prNumber} ${base.headSha.slice(0, 8)} on ${base.sha.slice(0, 8)}`;
     console.log(`[merge-check] ${label}: started`);
-    const run: Run = { sessionId: target.sessionId, key, askers: new Set(), told: new Set(), owed: new Map(), controller, done: Promise.resolve(), result: null };
+    const run: Run = { sessionId: target.sessionId, prNumber: target.prNumber, headSha: base.headSha, key, askers: new Set(), told: new Set(), owed: new Map(), controller, done: Promise.resolve(), outcome: null };
     run.done = (async () => {
       let result: MergeCheckResult;
       try {
@@ -321,7 +327,9 @@ export class MergeCheckGatekeeper {
       } catch (err) {
         result = { ok: false, reason: `could not be run: ${getErrorMessage(err)}`, output: "" };
       }
-      run.result = result;
+      run.outcome = result.ok ? "passed" : {
+        prNumber: target.prNumber, headSha: base.headSha, output: result.output, ...describeRun(base, what.command, result.reason),
+      };
       console.log(`[merge-check] ${label}: ${result.ok ? "passed" : result.reason}`);
       if (!controller.signal.aborted) this.deps.onRunEnded?.(target.sessionId);
     })();
@@ -335,7 +343,7 @@ export class MergeCheckGatekeeper {
     const runner = await this.deps.runnerFor(target.sessionId);
     signal.throwIfAborted();
     const prepare = async () => {
-      const commit = await this.mergeResult(base, gitDir, signal);
+      const commit = await this.mergeResult(base, target.prNumber, gitDir, signal);
       return { repoSubdir: path.relative(runner.sessionDir, gitDir), commit, command, install };
     };
     try {
@@ -347,11 +355,11 @@ export class MergeCheckGatekeeper {
     }
   }
 
-  private async mergeResult(base: Base, gitDir: string, signal: AbortSignal): Promise<string> {
+  private async mergeResult(base: Base, prNumber: number, gitDir: string, signal: AbortSignal): Promise<string> {
     const git = this.deps.createGitManager(gitDir);
     await git.fetchBranch("origin", base.name);
     signal.throwIfAborted();
-    if (base.headName && !await git.getRefHash(`${base.headSha}^{commit}`)) await git.fetchBranch("origin", base.headName);
+    if (!await git.getRefHash(`${base.headSha}^{commit}`)) await git.fetchPullRequest("origin", prNumber);
     signal.throwIfAborted();
     try {
       return await git.mergedCommit(base.sha, base.headSha);
@@ -362,6 +370,17 @@ export class MergeCheckGatekeeper {
       );
     }
   }
+}
+
+function untoldFailure(run: Run, asker: MergeCheckAsker): MergeCheckFailure | null {
+  const owed = run.owed.get(asker);
+  if (owed) {
+    run.owed.delete(asker);
+    return owed;
+  }
+  if (run.outcome === null || run.outcome === "passed" || run.told.has(asker)) return null;
+  run.told.add(asker);
+  return run.outcome;
 }
 
 function baseKey(base: Pick<Base, "repoId" | "name" | "sha">): string {

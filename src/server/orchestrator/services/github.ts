@@ -343,6 +343,8 @@ export async function mergePullRequest(
     despiteCheckOf?: { prNumber: number; headSha: string };
     /** Why the session must not merge now; read right before the merge, which can have waited. */
     blockedBy?: () => string | null;
+    /** Whether checks can still register for a commit that has none. */
+    graceSaysWait?: (prNumber: number, headSha: string) => Promise<boolean>;
   },
 ): Promise<{
   success: boolean;
@@ -373,6 +375,15 @@ export async function mergePullRequest(
   const { number } = pr;
   if (opts.despiteCheckOf && opts.despiteCheckOf.prNumber !== number) {
     return { success: false, message: `The failed check was for #${opts.despiteCheckOf.prNumber}, and the open pull request is now #${number}.` };
+  }
+  if (opts.despiteCheckOf) {
+    // It passes over the check command only. The card can show the checks of an earlier commit.
+    const now = await readMergeObservation(githubAuthManager, resolved.owner, resolved.repo, number);
+    const { headSha } = opts.despiteCheckOf;
+    if (now.kind !== "read" || now.headRefOid !== headSha || now.rollupCommitOid !== headSha
+      || (now.rollupState !== "SUCCESS" && (now.rollupState !== null || await opts.graceSaysWait?.(number, headSha)))) {
+      return { success: false, message: "The checks on GitHub have not passed for this commit." };
+    }
   }
   const merge = async (checkedSha: string | undefined, baseMoved?: () => void) => {
     const blocked = opts.blockedBy?.();
@@ -575,7 +586,7 @@ export async function agentMergePullRequest(
     if (decision.reason === "checks-pending" && !opts.repoBound) {
       return {
         success: false,
-        message: `${decision.message} Or pass --auto to merge when checks pass.`,
+        message: `${decision.message} Or pass --auto to merge when checks pass, unless the repository names a check command.`,
         ...retryable,
       };
     }

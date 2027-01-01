@@ -1056,15 +1056,23 @@ export async function registerGitHubRoutes(
         if (passOver !== undefined && !despiteCheckOf) {
           return { success: false, message: "That check is out of date. Look at the card, then merge again." };
         }
-        // It passes over the check command only, and not over GitHub's checks, as the button's conditions say.
-        const ci = poller?.getStatus(request.params.id)?.checks.state;
-        if (despiteCheckOf && ci !== "success" && ci !== "none") {
-          return { success: false, message: "The checks on GitHub have not passed." };
-        }
         const result = await mergePullRequest(
           git, deps.githubAuthManager, request.body?.method, session?.remoteUrl,
           {
             preferManaged, sessionId: request.params.id, mergeCheck: deps.mergeCheck,
+            ...(poller && session?.remoteUrl ? {
+              graceSaysWait: (prNumber: number, headSha: string) => {
+                const parsed = parseGitHubRemote(session.remoteUrl ?? "");
+                return poller.awaitCiGraceDecision({
+                  repoUrl: session.remoteUrl,
+                  repoKey: parsed ? `${parsed.owner}/${parsed.repo}` : "",
+                  prNumber,
+                  headSha,
+                  headTreeDir: dir,
+                  ...(session.branch ? { headBranch: session.branch } : {}),
+                });
+              },
+            } : {}),
             blockedBy: () => (deps.runnerRegistry.get(request.params.id)?.agentBusy ? AGENT_STILL_WORKING : null),
             ...(despiteCheckOf ? { despiteCheckOf } : {}),
           },

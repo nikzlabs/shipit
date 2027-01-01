@@ -6,7 +6,7 @@ const YAML = "agent:\n  install: npm ci\nmerge:\n  check: npm run check\n";
 const TARGET = { sessionId: "s1", owner: "Acme", repo: "app", prNumber: 7 };
 
 function setup(over: { yaml?: string | null } = {}) {
-  const github = { head: "head-1", base: "base-1", yaml: over.yaml === undefined ? YAML : over.yaml, answers: true, mode: 0o100644 };
+  const github = { head: "head-1", base: "base-1", yaml: over.yaml === undefined ? YAML : over.yaml, answers: true, lost: false, mode: 0o100644 };
   const queries: { query: string; variables: Record<string, unknown> }[] = [];
   const pending: { finish: (result: MergeCheckResult) => void; signal: AbortSignal; req: unknown }[] = [];
   const runMergeCheck = vi.fn(async (prepare: () => Promise<unknown>, signal: AbortSignal) => {
@@ -15,6 +15,7 @@ function setup(over: { yaml?: string | null } = {}) {
   });
   const git = {
     fetchBranch: vi.fn(async () => {}),
+    fetchPullRequest: vi.fn(async () => {}),
     getRefHash: vi.fn(async () => "known"),
     mergedCommit: vi.fn(async (base: string, head: string) => `${base}+${head}`),
   };
@@ -25,9 +26,9 @@ function setup(over: { yaml?: string | null } = {}) {
         queries.push({ query, variables });
         if (!github.answers) return null;
         return { data: { repository: query.includes("MergeCheckBase")
-          ? { id: "R_1", pullRequest: { headRefOid: github.head, headRefName: "feature", baseRef: { name: "main", target: { oid: github.base } } } }
+          ? { id: "R_1", pullRequest: { headRefOid: github.head, baseRef: { name: "main", target: { oid: github.base } } } }
           : {
-            root: { entries: [{ name: "shipit.yaml", mode: github.mode }] },
+            root: { entries: github.yaml === null && !github.lost ? [] : [{ name: "shipit.yaml", mode: github.mode }] },
             file: github.yaml === null ? null : { __typename: "Blob", text: github.yaml, isTruncated: false },
           } } };
       }) as never,
@@ -123,6 +124,9 @@ describe("MergeCheckGatekeeper", () => {
     const s = setup();
     s.github.answers = false;
     expect(await s.ask()).toMatchObject({ gate: "unreadable" });
+    const lost = setup({ yaml: null });
+    lost.github.lost = true;
+    expect(await lost.ask()).toMatchObject({ gate: "unreadable" });
     const broken = setup({ yaml: "merge: {" });
     expect(await broken.ask()).toMatchObject({ gate: "failed" });
     expect(s.merge).not.toHaveBeenCalled();
@@ -177,6 +181,30 @@ describe("MergeCheckGatekeeper", () => {
     await vi.waitFor(() => { expect(s.onRunEnded).toHaveBeenCalledTimes(2); });
     expect(await s.ask("card")).toMatchObject({ gate: "failed", output: "flaky" });
     expect(s.merge).not.toHaveBeenCalled();
+  });
+
+  it("gives a failure once, without starting anything, and only to one that waits", async () => {
+    const s = setup();
+    await s.ask("card");
+    const take = (asker: MergeCheckAsker, head = "head-1") => s.gatekeeper.takeFailure("s1", asker, 7, head);
+    expect(take("card")).toBeNull();
+    await s.finish(0, { ok: false, reason: "failed (exit code 1)", output: "no" });
+    expect(take("request")).toBeNull();
+    expect(take("card", "head-2")).toBeNull();
+    expect(take("card")).toMatchObject({ output: "no" });
+    expect(take("card")).toBeNull();
+    expect(s.pending).toHaveLength(1);
+  });
+
+  it("does not tell a failure to one that left and came back", async () => {
+    const s = setup();
+    await s.ask("card");
+    await s.ask("command");
+    await s.finish(0, { ok: false, reason: "failed (exit code 1)", output: "flaky" });
+    await s.ask("command");
+    await s.ask("command");
+    s.gatekeeper.leave("s1", "card");
+    expect(await s.ask("card")).toMatchObject({ gate: "running" });
   });
 
   it("stops the run of a command that the base branch no longer names", async () => {

@@ -96,8 +96,9 @@ no new commit. The others still get the failure that they have not been told. A 
 gone. One that `gh pr merge` asked for goes on to its end or its limit, because ShipIt cannot know
 whether the agent comes back; its answer, a few kilobytes, stays in memory for that pull request.
 
-The gate comes after GitHub's checks. So when those turn red while the command runs, the result of
-the command is read only when they are green again.
+
+A failure is told as soon as it is known (`takeFailure`), also when the session is busy or GitHub's
+checks turned red meanwhile. Only the merge waits for those.
 
 | Who | While it runs | When it fails |
 |---|---|---|
@@ -126,8 +127,8 @@ the caller leaves, the worker stops the command and its children. `mergeCheckRun
 reclaim of the container from the preparation on. It is deliberately not part of `agentBusy`, which would hold back the
 merge that waits for it. A session without a container is started for the run, and its workspace
 restored. That start is the usual one, with the install of the workspace's own `shipit.yaml` in
-`/workspace`; the merge waits for it as for all work in the session, and the check does not use it.
-Nothing runs for a repository that the user has not trusted. An archived session is not started, so its auto-merge ends with a message that says so, unless the
+`/workspace`; the check does not use it, but the merge waits until it has ended, as for all work in the session. Nothing runs in the session of a repository
+that the user has not trusted. An archived session is not started, so its auto-merge ends with a message that says so, unless the
 command had already succeeded.
 
 The limit is 30 minutes for checkout, install and command together, and five more for all that

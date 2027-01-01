@@ -521,7 +521,7 @@ export class StubGitHubAuthManager extends EventEmitter {
     if (query.includes("MergeCheckConfig")) {
       const text = this._baseShipitYaml;
       return { data: { repository: {
-        root: { entries: [{ name: "shipit.yaml", mode: 0o100644 }] },
+        root: { entries: text === null ? [] : [{ name: "shipit.yaml", mode: 0o100644 }] },
         file: text === null ? null : { __typename: "Blob", text, isTruncated: false },
       } } } as T;
     }
@@ -545,7 +545,7 @@ export class StubGitHubAuthManager extends EventEmitter {
       ?? polled?.data?.repository?.pullRequests?.nodes?.[0]?.commits?.nodes?.[0]?.commit?.oid
       ?? "sha-head";
     return { data: { repository: { id: "R_1", pullRequest: {
-      headRefOid, headRefName: "shipit/test-feature",
+      headRefOid,
       baseRef: { name: "main", target: { oid: this._mergeCheckPr?.baseSha ?? "sha-base" } },
     } } } };
   }

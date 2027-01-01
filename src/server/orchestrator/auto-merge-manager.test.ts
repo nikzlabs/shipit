@@ -78,9 +78,9 @@ describe("AutoMergeManager — the repository's check command (docs/362-merge-ch
   const HEADS = { checkedSha: "a", headSha: "a" };
   function checked(answer: object) {
     const made = armed({ tellUser: vi.fn(() => true) });
-    const box = { answer };
+    const box: { answer: object; untold: never } = { answer, untold: null as never };
     const leave = vi.fn();
-    made.manager.mergeCheck = { guard: vi.fn(async () => box.answer) as never, leave };
+    made.manager.mergeCheck = { guard: vi.fn(async () => box.answer) as never, takeFailure: () => box.untold, leave };
     const poll = (heads = HEADS) => made.manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r", heads);
     return { ...made, box, leave, poll };
   }
@@ -121,6 +121,14 @@ describe("AutoMergeManager — the repository's check command (docs/362-merge-ch
     s.manager.checkEnded("s1");
     await s.manager.handleManaged("s1", makeSummary("failure", "mergeable"), "o", "r", HEADS);
     expect(s.manager.get("s1")?.mergeCheck).toBeUndefined();
+  });
+
+  it("tells a failure also while CI is red", async () => {
+    const s = checked(running);
+    await s.poll();
+    s.box.untold = failed as never;
+    await s.manager.handleManaged("s1", makeSummary("failure", "mergeable"), "o", "r", HEADS);
+    expect(s.manager.get("s1")).toMatchObject({ enabled: false, mergeCheck: { state: "failed" } });
   });
 
   it("lets go of the run when the user turns auto-merge off", async () => {

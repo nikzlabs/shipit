@@ -15,7 +15,7 @@ import {
   describeBackgroundWork, githubRefusalClearsByItself, readMergeObservation,
 } from "./merge-gate.js";
 import { settleAgentMerge, reconcileAgentMergeClaims, type SettlementOutcome } from "./agent-merge-settlement.js";
-import { describeMergeCheckFailure, type MergeCheckGatekeeper } from "./merge-check.js";
+import { describeMergeCheckFailure, type MergeCheckFailure, type MergeCheckGatekeeper } from "./merge-check.js";
 import { releaseQueuedTurn } from "../queue-drain.js";
 import { unprobedAfterRestart } from "../restart-turn-reattach.js";
 import { MERGE_HANDLING_WAIT_MS, mergeHandlingSettled } from "../branch-reset-flow.js";
@@ -29,7 +29,7 @@ export interface AgentMergeExecutorDeps {
   githubAuthManager: GitHubAuthManager;
   prStatusPoller?: PrStatusPoller;
   runnerRegistry?: SessionRunnerRegistry;
-  mergeCheck: Pick<MergeCheckGatekeeper, "guard" | "leaveEndedRequests">;
+  mergeCheck: Pick<MergeCheckGatekeeper, "guard" | "takeFailure" | "leaveEndedRequests">;
 }
 
 export type RequestOutcome =
@@ -142,6 +142,10 @@ export async function runOneRequest(
     );
   }
 
+  // Before the idle check: a failure needs no idle session, and an install can keep it busy for long.
+  const failure = deps.mergeCheck.takeFailure(claim.sessionId, "request", claim.prNumber, claim.expectedSha);
+  if (failure) return endForFailedCheck(deps, claim, failure);
+
   const blocker = idleBlocker(deps, claim.sessionId);
   if (blocker) {
     noteHold(deps, claim, blocker);
@@ -247,8 +251,12 @@ export async function runOneRequest(
     case "running":
       unreadableCounts.delete(checkKey(claim));
       return { result: "waiting", reason: "the check command is running" };
-    case "failed": return end(deps, claim, `Did not merge pull request #${claim.prNumber}. ${describeMergeCheckFailure(gate)}`);
+    case "failed": return endForFailedCheck(deps, claim, gate);
   }
+}
+
+function endForFailedCheck(deps: AgentMergeExecutorDeps, claim: AgentMergeClaim, failure: MergeCheckFailure): RequestOutcome {
+  return end(deps, claim, `Did not merge pull request #${claim.prNumber}. ${describeMergeCheckFailure(failure)}`);
 }
 
 /** Bounds consecutive read failures; a process restart resets the count. */

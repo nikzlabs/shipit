@@ -1086,6 +1086,11 @@ export class GitManager {
     ));
   }
 
+  /** The head of a pull request on GitHub, also one from a fork. No ref here points at it. */
+  async fetchPullRequest(remote: string, number: number): Promise<void> {
+    await this.withRemoteRead(remote, "fetchPullRequest", (git) => git.fetch(remote, `refs/pull/${number}/head`));
+  }
+
   async aheadBehind(ref: string): Promise<{ ahead: number; behind: number } | null> {
     try {
       const out = await this.git.raw(["rev-list", "--left-right", "--count", `${ref}...HEAD`]);

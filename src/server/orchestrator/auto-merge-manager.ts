@@ -64,7 +64,7 @@ function needsPublishedBranch(opts: ManagedMergeOptions): boolean {
 export const HOLD_SETTLE_MS = 60_000;
 
 export class AutoMergeManager {
-  mergeCheck?: Pick<MergeCheckGatekeeper, "guard" | "leave">;
+  mergeCheck?: Pick<MergeCheckGatekeeper, "guard" | "takeFailure" | "leave">;
   private states = new Map<string, AutoMergeState>();
   private holds = new Map<string, { kind: HoldKind; since: number; told: Set<HoldKind>; undelivered?: string }>();
   private busyLogged = new Set<string>();
@@ -377,6 +377,14 @@ export class AutoMergeManager {
     this.onChange(sessionId);
   }
 
+  private endForFailedCheck(sessionId: string, failure: MergeCheckFailure): void {
+    this.checkFailed(sessionId, failure);
+    this.tellUser?.(
+      sessionId,
+      `ShipIt did not merge pull request #${failure.prNumber}, and auto-merge is now off. ${failure.summary} The card of the pull request shows the end of the output.`,
+    );
+  }
+
   /** Like an agent's request, a failure ends the merge; the user can merge anyway, or ask again. */
   checkFailed(sessionId: string, { prNumber, headSha, summary, output }: MergeCheckFailure): void {
     const state = this.setEnabled(sessionId, false);
@@ -428,6 +436,13 @@ export class AutoMergeManager {
       this.onChange(sessionId);
     }
     if (!mergeState?.enabled || !mergeState.managed) return;
+
+    // Before all that can hold the merge: a failure is told also to a session that stays busy, or while CI is red.
+    const failure = this.mergeCheck?.takeFailure(sessionId, "card", summary.prNumber, opts.headSha);
+    if (failure) {
+      this.endForFailedCheck(sessionId, failure);
+      return;
+    }
 
     if (mergeState.completed && !this.isForOther(mergeState, summary.prNumber)) return;
 
@@ -593,11 +608,7 @@ export class AutoMergeManager {
     }
     if (this.holds.get(sessionId)?.kind === "unchecked") this.endHold(sessionId);
     if (gate.gate === "failed") {
-      this.checkFailed(sessionId, gate);
-      this.tellUser?.(
-        sessionId,
-        `ShipIt did not merge pull request #${summary.prNumber}, and auto-merge is now off. ${gate.summary} The card of the pull request shows the end of the output.`,
-      );
+      this.endForFailedCheck(sessionId, gate);
       return;
     }
     const result = gate.result;

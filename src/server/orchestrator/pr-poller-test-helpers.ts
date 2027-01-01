@@ -187,6 +187,7 @@ export const noCheckCommand = {
   guard: async (_target: unknown, opts: { merge: (checkedSha: undefined, baseMoved: () => void) => Promise<unknown> }) =>
     ({ gate: "open", result: await opts.merge(undefined, () => {}) }),
   lookup: async () => ({ kind: "none" }),
+  takeFailure: () => null,
   leave: () => {},
   leaveEndedRequests: () => {},
 } as unknown as MergeCheckGatekeeper;

@@ -507,7 +507,8 @@ describe("an attempt that can never resolve says so", () => {
 });
 
 describe("the repository's check command (docs/362-merge-check-command)", () => {
-  const gate = (answer: object) => ({ guard: vi.fn(async () => answer), leaveEndedRequests: vi.fn() }) as never;
+  const gate = (answer: object, untold: object | null = null) =>
+    ({ guard: vi.fn(async () => answer), takeFailure: () => untold, leaveEndedRequests: vi.fn() }) as never;
 
   it("keeps the request, and sends no merge, while the command runs", async () => {
     const gh = github();
@@ -524,6 +525,13 @@ describe("the repository's check command (docs/362-merge-check-command)", () => 
     expect((await runOneRequest(deps({ githubAuthManager: gh, mergeCheck }), armed())).result).toBe("ended");
     expect(gh.merges).toEqual([]);
     expect(claims.get(SESSION)).toBeNull();
+    expect(notices().join(" ")).toContain("2 tests failed");
+  });
+
+  it("ends the request with the failure also while the session is busy", async () => {
+    const mergeCheck = gate({}, { prNumber: 7, headSha: HEAD, summary: "It failed.", agentNote: "", output: "2 tests failed" });
+    const runner = fakeRunner({ agentBusy: true });
+    expect((await runOneRequest(deps({ mergeCheck, runnerRegistry: registry(runner) }), armed())).result).toBe("ended");
     expect(notices().join(" ")).toContain("2 tests failed");
   });
 

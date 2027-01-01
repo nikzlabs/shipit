@@ -460,7 +460,7 @@ Three consequences, all normal:
   branch had commits GitHub had not seen, and to merge again once the new head's
   checks report. That is not a failure and not a reason to stop or to ask the
   user. **This is what `--auto` is for** — see below; the plain command never
-  waits by itself.
+  waits for checks on GitHub.
 - **In the first seconds after a push, GitHub may report no checks at all.** The
   merge then refuses with *"reports no checks yet"* and waits out a short window
   (about twenty seconds) before it will accept an empty check set, because an

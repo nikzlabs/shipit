@@ -721,7 +721,12 @@ describe("a repository that names a check command (docs/362-merge-check-command)
     enableAutoMerge: vi.fn(async () => ({ success: true })),
     findPullRequest: vi.fn(async () => ({ number: 42 })),
     mergePullRequest: vi.fn(async () => ({ success: true, message: "merged" })),
+    graphqlQuery: vi.fn(async () => ({ data: { repository: { pullRequest: {
+      state: "OPEN", headRefOid: "a",
+      commits: { nodes: [{ commit: { oid: checked.commit, statusCheckRollup: { state: checked.state } } }] },
+    } } } })),
   });
+  const checked = { commit: "a", state: "SUCCESS" };
   const git = {
     dir: "/s1", getCurrentBranch: async () => "h", getRemotes: async () => [],
   } as unknown as GitManager;
@@ -752,6 +757,20 @@ describe("a repository that names a check command (docs/362-merge-check-command)
     expect(res.success).toBe(true);
     expect(guard).not.toHaveBeenCalled();
     expect(gh.mergePullRequest).toHaveBeenCalledWith("o", "r", 42, "squash", "a");
+  });
+
+  it.each([
+    ["GitHub's checks failed", { commit: "a", state: "FAILURE" }],
+    ["GitHub's checks are those of an earlier commit", { commit: "older", state: "SUCCESS" }],
+  ])("does not pass over anything else: %s", async (_name, ci) => {
+    Object.assign(checked, ci);
+    const gh = github();
+    const res = await mergePullRequest(git, gh as unknown as GitHubAuthManager, "squash", "https://github.com/o/r", {
+      sessionId: "s1", mergeCheck: { lookup: vi.fn(), guard: vi.fn() } as never, despiteCheckOf: { prNumber: 42, headSha: "a" },
+    });
+    Object.assign(checked, { commit: "a", state: "SUCCESS" });
+    expect(res.success).toBe(false);
+    expect(gh.mergePullRequest).not.toHaveBeenCalled();
   });
 
   it("does not take the failure of one pull request for a later one with the same commit", async () => {
