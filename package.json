@@ -91,7 +91,7 @@
     "@types/semver": "7.8.0",
     "@types/tar-stream": "3.1.4",
     "@types/ws": "8.18.2",
-    "@vitejs/plugin-react": "6.3.1",
+    "@vitejs/plugin-react": "6.4.0",
     "esbuild": "0.28.2",
     "eslint": "10.17.0",
     "eslint-plugin-react-hooks": "7.1.1",
@@ -101,7 +101,7 @@
     "tsx": "4.23.15",
     "typescript": "5.9.3",
     "typescript-eslint": "8.77.0",
-    "vite": "8.4.4",
+    "vite": "8.4.5",
     "vitest": "5.1.2"
   },
   "overrides": {
