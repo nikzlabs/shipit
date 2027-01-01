@@ -609,6 +609,11 @@ is not recorded at merge time (no claim, no `onMerged`), so it also keeps the
 next-message reset; req 22 is met for repo-bound sessions only.
 `gh pr merge --auto` is docs/288 req 9: it leaves the branch for the next turn.
 
+## The repository's check command
+
+A merge that passes this gate then waits for the command that the repository names, if it names
+one: `docs/362-merge-check-command`.
+
 ## Key files
 
 | File | Change |

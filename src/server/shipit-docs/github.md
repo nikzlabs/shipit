@@ -466,7 +466,7 @@ Three consequences, all normal:
   branch had commits GitHub had not seen, and to merge again once the new head's
   checks report. That is not a failure and not a reason to stop or to ask the
   user. **This is what `--auto` is for** — see below; the plain command never
-  waits by itself.
+  waits for checks on GitHub.
 - **In the first seconds after a push, GitHub may report no checks at all.** The
   merge then refuses with *"reports no checks yet"* and waits out a short window
   (about twenty seconds) before it will accept an empty check set, because an
@@ -494,7 +494,7 @@ clear starts with the same "Not merged" as one that clears in seconds.
 | Exit | Meaning |
 |---|---|
 | `0` | Merged, already merged, or (`--auto`) the request is recorded. |
-| `8` | **Not yet.** The checks have not registered, are still running, or describe an earlier commit (including the commit the command just pushed), or GitHub reports a required check as expected or in progress. The same command can succeed later with no change from you. |
+| `8` | **Not yet.** The checks have not registered, are still running, or describe an earlier commit (including the commit the command just pushed), or GitHub reports a required check as expected or in progress, or the repository's check command still runs. The same command can succeed later with no change from you. |
 | `1` | Refused. Read the message: it says what has to change, and calling again unchanged is not expected to help. This includes a pull request ShipIt has no record of opening, and the session's previous pull request after it merged. |
 | `2` | Bad invocation (unknown flag, two merge methods). |
 
@@ -579,7 +579,7 @@ what restarted CI.
 - The request survives a restart of ShipIt.
 
 In a **Sandbox** session `--auto` arms GitHub's own merge-when-green instead, as
-it always has.
+it always has — except where the repository names a check command (below).
 
 #### The guardrails
 
@@ -595,6 +595,34 @@ it always has.
   merge, its reason is surfaced — the shim never forces past it, and `--admin` is
   rejected before the request is even made.
 - A draft pull request is refused (run `gh pr ready` first).
+
+#### The repository's check command
+
+A repository can name one command in `shipit.yaml` (`merge.check`,
+[shipit-yaml.md](shipit-yaml.md)). ShipIt then runs it in this session before it
+merges, after all the guardrails above have passed, on the merge of your commit
+into the current base. It merges only when the command succeeds. The version of
+`shipit.yaml` on the base branch counts, so a change in your branch has no effect
+on your own merge.
+
+- **Plain `gh pr merge`** waits up to a minute. If the command still runs, it
+  exits with `8`: run the same command again, and it joins the same run. Give the
+  retry loop enough rounds for the repository's checks.
+- **`--auto`** runs the command when the checks on GitHub have passed and the
+  session is idle. A failure ends the request; the reason and the end of the output
+  reach your inbox.
+- **A failure exits with `1`** and prints the end of the output. Fix the cause and
+  merge again. Running the same command again without a change runs the check again,
+  which helps only when the failure was a flake.
+- **A result counts for one head and one base.** A push, or another merge into the
+  base, needs a new run, which starts by itself when you merge again.
+- **You cannot skip it.** The user can merge anyway from the pull request card.
+  Say so when the command itself is broken on the base branch.
+- In a **Sandbox** session, run `gh pr merge` in a clone of the repository.
+  `--auto` is refused while GitHub's checks still run, because GitHub would merge
+  without the command.
+- "This session's container is older than the merge check": run
+  `shipit session restart --note "merge again"`, then merge again.
 
 #### After your PR merges
 

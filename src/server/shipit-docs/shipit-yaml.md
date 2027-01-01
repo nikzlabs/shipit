@@ -599,6 +599,33 @@ hosted-previews:
 - Never put a token in the address: this file is committed.
 - An invalid entry is skipped with a warning; the rest of the file still applies.
 
+### `merge` (optional)
+
+Names one command that ShipIt runs in the session before it merges a pull request.
+
+```yaml
+merge:
+  check: npm run check
+```
+
+- **The version on the base branch counts**, for `merge.check` and for the
+  `agent.install` that runs before it. ShipIt reads both from `shipit.yaml` at the
+  base commit, never from your branch. A change takes effect after it is merged, and
+  the pull request that adds the command is not checked.
+- **It runs on the merge result**: the pull request's head merged into the current
+  base, in a fresh checkout outside `/workspace`. ShipIt runs `agent.install` in that checkout first and then restores the committed
+  files, so the command must need nothing that is only in `/workspace` (an untracked
+  `.env`, a build output).
+- **It must end by itself**, with exit code 0 for success. A command that cannot
+  start has failed. Checkout, install and command together get 30 minutes.
+- **One command.** Join several with `&&`, or name a script.
+- It applies to `gh pr merge` (with and without `--auto`) and to a merge from the
+  pull request card; see [github.md](github.md) → The repository's check command.
+- On the base branch, a `merge` section that ShipIt cannot read stops agents'
+  merges until it is corrected. Your session shows a
+  warning for it before that. A `shipit.yaml` that is a symbolic link stops them
+  too, without a warning.
+
 ## Config resolution
 
 1. **shipit.yaml with `compose`** — use the referenced compose file

@@ -99,6 +99,7 @@ import type { FileReviewStore } from "./review-store.js";
 import type { PresentStore } from "./present-store.js";
 import type { MarketplaceStore } from "./marketplace-store.js";
 import type { GenerateText } from "./non-turn-model.js";
+import type { MergeCheckGatekeeper } from "./services/merge-check.js";
 
 export interface ApiDeps {
   sessionManager: SessionManager;
@@ -119,6 +120,8 @@ export interface ApiDeps {
   runnerRegistry: SessionRunnerRegistry;
   agentMergeClaims?: AgentMergeClaimStore;
   agentMergeExecutor?: { tick(): Promise<void> };
+  /** Required, so that no wiring can leave out the check before an agent's merge. */
+  mergeCheck: MergeCheckGatekeeper;
   // Required keys with undefined values catch omitted runtime wiring at compile time.
   refreshPluginReposForSession: ((
     sessionId: string,

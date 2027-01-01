@@ -431,7 +431,7 @@ export class GitHubAuthManager extends EventEmitter {
     method: "merge" | "squash" | "rebase" = "merge",
     expectedSha?: string,
     beforeSend?: () => string | null,
-  ): Promise<{ success: boolean; message: string }> {
+  ): Promise<{ success: boolean; message: string; indeterminate?: true }> {
     if (!this._token) return { success: false, message: "Not authenticated" };
     const pr = await viewPullRequestImpl(this._token, owner, repo, pullNumber);
     const refusal = beforeSend?.();

@@ -65,7 +65,7 @@ function canAutoDescend(s: SessionInfo, runnerRegistry: SessionRunnerRegistry): 
   if (s.pinnedAt) return false;
   if (holdsActiveReservation(s)) return false;
   const runner = runnerRegistry.get(s.id);
-  if (runner?.agentBusy) return false;
+  if (runner?.agentBusy || runner?.mergeCheckRunning) return false;
   if (runner && runner.viewerCount > 0) return false;
   return true;
 }

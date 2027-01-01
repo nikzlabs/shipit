@@ -265,7 +265,7 @@ export async function registerRoutes(
   } = rt;
   const { kickDiskEscalation, previewRelay } = monitors;
   const {
-    agentMergeClaims, agentMergeExecutor, claimSessionService, scheduleStore, scheduleRunner, scheduleProposals,
+    agentMergeClaims, agentMergeExecutor, mergeCheck, claimSessionService, scheduleStore, scheduleRunner, scheduleProposals,
     scheduleNotes, scheduleNotesRequests, sessionInbox, sessionInboxStore, issueTriggers,
     sessionTimers, armedItems,
   } = rt;
@@ -311,6 +311,7 @@ export async function registerRoutes(
     usageManager,
     agentMergeClaims,
     agentMergeExecutor,
+    mergeCheck,
     runnerRegistry,
     chatHistoryManager,
     authManager,

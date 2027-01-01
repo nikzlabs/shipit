@@ -1,5 +1,6 @@
 import { vi } from "vitest";
 import type { ParsedWorkflow } from "./workflow-loader.js";
+import type { MergeCheckGatekeeper } from "./services/merge-check.js";
 import type { SessionManager } from "./sessions.js";
 import type { GitHubAuthManager } from "./github-auth.js";
 import type { SessionRunnerInterface, SessionRunnerRegistry } from "./session-runner.js";
@@ -180,3 +181,13 @@ export function makeGitHubAuth(graphqlResult: unknown = null, restProbeResult: u
     mergePullRequest: vi.fn().mockResolvedValue({ success: true, message: "merged" }),
   } as unknown as GitHubAuthManager;
 }
+
+/** A gatekeeper for a repository whose base branch names no check command. */
+export const noCheckCommand = {
+  guard: async (_target: unknown, opts: { merge: (checkedSha: undefined, baseMoved: () => void) => Promise<unknown> }) =>
+    ({ gate: "open", result: await opts.merge(undefined, () => {}) }),
+  lookup: async () => ({ kind: "none" }),
+  takeFailure: () => null,
+  leave: () => {},
+  leaveEndedRequests: () => {},
+} as unknown as MergeCheckGatekeeper;

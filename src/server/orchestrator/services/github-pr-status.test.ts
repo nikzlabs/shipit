@@ -3,6 +3,7 @@ import type { GitManager } from "../../shared/git.js";
 import type { CredentialStore } from "../credential-store.js";
 import { GitHubAuthManager } from "../github-auth.js";
 import { mockGitHubPulls } from "../github-pulls-test-helpers.js";
+import { noCheckCommand } from "../pr-poller-test-helpers.js";
 import { addIssueComment, agentCreatePr, commentOnPullRequest, findBranchPullRequest, getPrStatus, mergePullRequest, viewPullRequest } from "./github.js";
 import { submitReviewComments } from "./github-pr-comments.js";
 
@@ -97,7 +98,7 @@ describe("the other lookups of the branch's pull request", () => {
   });
 
   it("the merge button gives GitHub's reason, and still says when there is no pull request", async () => {
-    const merge = () => mergePullRequest(git, connected, "squash", REMOTE, { sessionId: "s1" });
+    const merge = () => mergePullRequest(git, connected, "squash", REMOTE, { sessionId: "s1", mergeCheck: noCheckCommand });
     mockAnswer({ message: REFUSED }, 403);
     expect(await merge()).toEqual({ success: false, message: REFUSED });
 

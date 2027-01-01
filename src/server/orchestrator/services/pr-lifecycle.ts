@@ -24,8 +24,8 @@ export interface PrLifecycleDeps {
 export function autoMergeForCard(prStatusPoller: PrStatusPoller, sessionId: string): PrStatusSummary["autoMerge"] {
   const state = prStatusPoller.getAutoMergeState(sessionId);
   if (!state) return undefined;
-  const { enabled, mergeMethod, managed, managedReason, settingsUrl, reason, error } = state;
-  return { enabled, mergeMethod, managed, managedReason, settingsUrl, reason, error };
+  const { enabled, mergeMethod, managed, managedReason, settingsUrl, reason, error, mergeCheck } = state;
+  return { enabled, mergeMethod, managed, managedReason, settingsUrl, reason, error, mergeCheck };
 }
 
 export async function emitPrLifecycleAfterCommit(args: {

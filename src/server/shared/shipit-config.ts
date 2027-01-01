@@ -7,6 +7,8 @@ import type { PluginExport, PluginReposConfig } from "./plugin-repos.js";
 import { EMPTY_PLUGIN_REPOS, parsePluginExports, parsePluginRepos } from "./plugin-repos.js";
 import { mcpServerNameError, parseServiceMcpPath } from "./service-mcp.js";
 import { readTreeFile } from "./session-tree.js";
+import { getErrorMessage } from "./utils.js";
+import { parseMergeSection } from "./merge-check.js";
 
 export interface AgentConfig {
   install: string[];
@@ -108,6 +110,7 @@ const KNOWN_TOP_LEVEL_KEYS = new Set([
   "lfs",
   "mcp",
   "hosted-previews",
+  "merge",
 ]);
 const KNOWN_AGENT_KEYS = new Set(["install", "dep-dirs", "install-inputs"]);
 
@@ -191,6 +194,12 @@ export function parseShipitConfig(doc: unknown): ShipitConfig {
   const lfs = parseLfsHostConfig(raw.lfs, warnings);
 
   const mcp = parseProjectMcp(raw.mcp, warnings);
+
+  // Checked only: the gate reads `merge.check` from the base branch (docs/362-merge-check-command).
+  const merge = parseMergeSection(raw.merge);
+  if (merge.kind === "invalid") {
+    warnings.push(`${merge.reason} in shipit.yaml. Once this is on the base branch, agents cannot merge.`);
+  }
 
   const hostedPreviews = parseHostedPreviews(raw["hosted-previews"], warnings);
 
@@ -697,6 +706,32 @@ function parseComposeConfig(raw: unknown): ComposeConfig | undefined {
   }
 
   throw new ShipitConfigError("`compose` must be a string or object with a `file` field");
+}
+
+export type MergeCheckConfig =
+  | { kind: "none" }
+  | { kind: "command"; command: string; install: string[] }
+  | { kind: "invalid"; reason: string };
+
+/**
+ * Reads only what the merge check uses, so an error elsewhere in the file does not stop merges.
+ * Text that is not YAML is invalid, not "none": the file may name a command that cannot be read.
+ */
+export function readMergeCheckConfig(content: string): MergeCheckConfig {
+  try {
+    const doc: unknown = parseYaml(content);
+    if (doc === undefined || doc === null) return { kind: "none" };
+    if (typeof doc !== "object" || Array.isArray(doc)) {
+      return { kind: "invalid", reason: "it is not a mapping" };
+    }
+    const { merge, agent } = doc as { merge?: unknown; agent?: unknown };
+    const section = parseMergeSection(merge);
+    if (section.kind !== "command") return section;
+    const install = parseInstallList(typeof agent === "object" && agent !== null ? (agent as { install?: unknown }).install : undefined);
+    return { ...section, install };
+  } catch (err) {
+    return { kind: "invalid", reason: getErrorMessage(err).split("\n")[0] };
+  }
 }
 
 export function parseShipitConfigText(content: string): ShipitConfig {

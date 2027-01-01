@@ -17,7 +17,7 @@ import type { SessionRunnerRegistry } from "./session-runner.js";
 import { PrStatusPoller } from "./pr-status-poller.js";
 import { createPrStatusPoller, type PrPollerDeps } from "./app-lifecycle.js";
 import { AutoMergeManager, HOLD_SETTLE_MS } from "./auto-merge-manager.js";
-import { makeGitHubAuth, makeGraphQLPrNode } from "./pr-poller-test-helpers.js";
+import { makeGitHubAuth, makeGraphQLPrNode, noCheckCommand } from "./pr-poller-test-helpers.js";
 
 const BRANCH = "shipit/abc-feature";
 const REPO_URL = "https://github.com/owner/repo";
@@ -104,6 +104,7 @@ function armedPoller(node: Record<string, unknown>) {
     ensureRunner,
     persistNotice,
   });
+  poller.setMergeCheck(noCheckCommand);
   poller.trackSession("s1", REPO_URL);
   poller.setAutoMergeEnabled("s1", true);
   poller.setAutoMergeManaged("s1", true, { managedReason: "session-live" });
@@ -348,6 +349,7 @@ describe("managed auto-merge after ShipIt restarted", () => {
       chatHistoryManager: new ChatHistoryManager(dbManager),
       ...(opts.workAfterRestart ? { workAfterRestart: opts.workAfterRestart } : {}),
     });
+    poller.setMergeCheck(noCheckCommand);
     return { poller, merge: vi.mocked(githubAuth.mergePullRequest), githubAuth };
   }
 

@@ -32,6 +32,7 @@ import { Opencode2Adapter } from "./agents/opencode2/adapter.js";
 import { GrokAdapter } from "./agents/grok/adapter.js";
 import { AntigravityAdapter } from "./agents/antigravity/adapter.js";
 import { registerAgentOpsRoutes } from "./agent-ops-routes.js";
+import { registerMergeCheckRoute } from "./merge-check-routes.js";
 import { registerWorkerAuthGuard, requireWorkerToken } from "./worker-auth-guard.js";
 import { normalizeAskQuestions } from "./ask-question.js";
 import type { OrchestratorClient } from "./orchestrator-client.js";
@@ -173,6 +174,7 @@ export class SessionWorker {
     this.fileWatcherController.registerRoutes(app);
     this.installController.registerRoutes(app);
 
+    registerMergeCheckRoute(app, this.workspaceDir);
     this.registerPluginEndpoint(app);
     this.registerServiceEndpoints(app);
     this.registerSecretsEndpoint(app);

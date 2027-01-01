@@ -23,6 +23,7 @@ import {
 import { gitSpawnOverridesForTree, projectHooksAllowed } from "./git-tree-uid.js";
 import { readGit, readTextBlobs } from "./git-scan-reads.js";
 import { commitFilesOnto } from "./git-commit-files.js";
+import { mergedCommit } from "./git-merge-commit.js";
 import { LfsUploadError, pushLfsObjects } from "./git-lfs-push.js";
 import { appendTreeFile, readTreeFile, readTreeText, writeTreeFile } from "./session-tree.js";
 
@@ -1085,6 +1086,11 @@ export class GitManager {
     ));
   }
 
+  /** The head of a pull request on GitHub, also one from a fork. No ref here points at it. */
+  async fetchPullRequest(remote: string, number: number): Promise<void> {
+    await this.withRemoteRead(remote, "fetchPullRequest", (git) => git.fetch(remote, `refs/pull/${number}/head`));
+  }
+
   async aheadBehind(ref: string): Promise<{ ahead: number; behind: number } | null> {
     try {
       const out = await this.git.raw(["rev-list", "--left-right", "--count", `${ref}...HEAD`]);
@@ -1454,6 +1460,11 @@ export class GitManager {
   /** The commit is on no branch, and the session's branch, index and files stay as they are. */
   async commitFilesOnto(parent: string, files: { path: string; content: string }[], message: string): Promise<string> {
     return commitFilesOnto(this.workspaceDir, parent, files, message);
+  }
+
+  /** The result of merging `head` into `base`, as a commit on no branch. Rejects when the two conflict. */
+  async mergedCommit(base: string, head: string): Promise<string> {
+    return mergedCommit(this.workspaceDir, base, head);
   }
 
   /** Resolves with the commit that the tag names. */

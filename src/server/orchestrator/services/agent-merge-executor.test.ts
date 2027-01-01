@@ -12,6 +12,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runOneRequest, runAgentMergeRequests, type AgentMergeExecutorDeps } from "./agent-merge-executor.js";
+import { noCheckCommand } from "../pr-poller-test-helpers.js";
 import { reconcileAgentMergeClaims, settleAgentMerge } from "./agent-merge-settlement.js";
 import type { MergeObservation } from "./merge-gate.js";
 import type { GitHubAuthManager } from "../github-auth.js";
@@ -203,6 +204,7 @@ function deps(over: Partial<AgentMergeExecutorDeps> = {}): AgentMergeExecutorDep
     repoStore: { allowsAgentMerge: () => true },
     githubAuthManager: over.githubAuthManager ?? github(),
     prStatusPoller: poller(),
+    mergeCheck: noCheckCommand,
     ...over,
   } as AgentMergeExecutorDeps;
 }
@@ -504,6 +506,53 @@ describe("an attempt that can never resolve says so", () => {
   });
 });
 
+describe("the repository's check command (docs/362-merge-check-command)", () => {
+  const gate = (answer: object, untold: object | null = null) =>
+    ({ guard: vi.fn(async () => answer), takeFailure: () => untold, leaveEndedRequests: vi.fn() }) as never;
+
+  it("keeps the request, and sends no merge, while the command runs", async () => {
+    const gh = github();
+    const mergeCheck = gate({ gate: "running", command: "npm run check", done: Promise.resolve() });
+    expect(await runOneRequest(deps({ githubAuthManager: gh, mergeCheck }), armed()))
+      .toEqual({ result: "waiting", reason: "the check command is running" });
+    expect(gh.merges).toEqual([]);
+    expect(claims.get(SESSION)).toMatchObject({ state: "pending" });
+  });
+
+  it("ends the request with the end of the output when the command fails", async () => {
+    const gh = github();
+    const mergeCheck = gate({ gate: "failed", prNumber: 7, headSha: HEAD, summary: "The command failed (exit code 1).", agentNote: "", output: "2 tests failed" });
+    expect((await runOneRequest(deps({ githubAuthManager: gh, mergeCheck }), armed())).result).toBe("ended");
+    expect(gh.merges).toEqual([]);
+    expect(claims.get(SESSION)).toBeNull();
+    expect(notices().join(" ")).toContain("2 tests failed");
+  });
+
+  it("ends the request with the failure also while the session is busy", async () => {
+    const mergeCheck = gate({}, { prNumber: 7, headSha: HEAD, summary: "It failed.", agentNote: "", output: "2 tests failed" });
+    const runner = fakeRunner({ agentBusy: true });
+    expect((await runOneRequest(deps({ mergeCheck, runnerRegistry: registry(runner) }), armed())).result).toBe("ended");
+    expect(notices().join(" ")).toContain("2 tests failed");
+  });
+
+  it("ends a request whose check command cannot be read, and not at the first failure", async () => {
+    const mergeCheck = gate({ gate: "unreadable", message: "no answer" });
+    const claim = armed();
+    const results: string[] = [];
+    for (let i = 0; i < 15; i++) results.push((await runOneRequest(deps({ mergeCheck }), claim)).result);
+    expect(results).toEqual([...Array<string>(14).fill("waiting"), "ended"]);
+  });
+
+  it("does not run the command before the checks on GitHub have passed, and lets go of ended requests", async () => {
+    const mergeCheck = gate({ gate: "running" }) as unknown as { guard: ReturnType<typeof vi.fn>; leaveEndedRequests: ReturnType<typeof vi.fn> };
+    const gh = github({ read: observation({ rollupState: "PENDING" }) as never });
+    armed();
+    await runAgentMergeRequests(deps({ githubAuthManager: gh, mergeCheck: mergeCheck as never }));
+    expect(mergeCheck.guard).not.toHaveBeenCalled();
+    expect(mergeCheck.leaveEndedRequests).toHaveBeenCalledWith(new Set([SESSION]));
+  });
+});
+
 describe("a request survives a restart (req 5)", () => {
   it("is carried out from the database alone, with no viewer and no runner", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-merge-restart-"));
@@ -530,6 +579,7 @@ describe("a request survives a restart (req 5)", () => {
           repoStore: { allowsAgentMerge: () => true },
           githubAuthManager: gh,
           prStatusPoller: poller(),
+          mergeCheck: noCheckCommand,
         });
         expect(gh.merges).toEqual([{ method: "squash", sha: HEAD }]);
         expect(store.get(SESSION)).toBeNull();

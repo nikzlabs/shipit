@@ -19,6 +19,7 @@ import {
   AutoMergeToggle,
   FixCIButton,
   MergeButton,
+  MergeCheckStatus,
   ResolveConflictsButton,
   autoFixRunningLabel,
   useAutoFixHalt,
@@ -181,6 +182,7 @@ export function PrStatusSection({ sessionId, card }: { sessionId: string; card: 
           Will merge when CI passes.
         </div>
       )}
+      {card.phase === "open" && <MergeCheckStatus sessionId={sessionId} autoMerge={autoMerge} canMerge={canMerge} />}
       {card.phase === "open" && autoMerge?.error && (
         <div className="flex items-center gap-1 text-xs text-(--color-warning)">
           <WarningIcon size={12} /> {autoMerge.error.message}

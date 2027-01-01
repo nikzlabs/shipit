@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 import { AutoMergeManager, HOLD_SETTLE_MS } from "./auto-merge-manager.js";
+import { noCheckCommand } from "./pr-poller-test-helpers.js";
 import { logMergeObserved, resetMergeAttribution } from "./services/merge-attribution.js";
 import type { GitHubAuthManager } from "./github-auth.js";
 import type { SessionRunnerInterface } from "./session-runner.js";
@@ -61,6 +62,7 @@ function makeManager(opts: ManagerOptions = {}) {
     opts.resolveSync,
     opts.tellUser,
   );
+  manager.mergeCheck = noCheckCommand;
   return { manager, mergePullRequest, onChange, box };
 }
 
@@ -71,6 +73,72 @@ function armed(opts: ManagerOptions = {}) {
   made.manager.setManaged("s1", true);
   return made;
 }
+
+describe("AutoMergeManager — the repository's check command (docs/362-merge-check-command)", () => {
+  const HEADS = { checkedSha: "a", headSha: "a" };
+  function checked(answer: object) {
+    const made = armed({ tellUser: vi.fn(() => true) });
+    const box: { answer: object; untold: never } = { answer, untold: null as never };
+    const leave = vi.fn();
+    made.manager.mergeCheck = { guard: vi.fn(async () => box.answer) as never, takeFailure: () => box.untold, leave };
+    const poll = (heads = HEADS) => made.manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r", heads);
+    return { ...made, box, leave, poll };
+  }
+  const running = { gate: "running", command: "npm run check", done: Promise.resolve() };
+  const failed = { gate: "failed", prNumber: 42, headSha: "a", summary: "It failed.", output: "2 tests failed" };
+
+  it("shows that the command runs, and sends no merge", async () => {
+    const s = checked(running);
+    await s.poll();
+    expect(s.manager.get("s1")).toMatchObject({ enabled: true, mergeCheck: { state: "running", command: "npm run check" } });
+    expect(s.mergePullRequest).not.toHaveBeenCalled();
+  });
+
+  it("ends the merge on a failure, and shows it until the head moves", async () => {
+    const s = checked(running);
+    await s.poll();
+    s.box.answer = failed;
+    await s.poll();
+    expect(s.manager.get("s1")).toMatchObject({
+      enabled: false, mergeCheckOf: { prNumber: 42, headSha: "a" }, mergeCheck: { state: "failed", output: "2 tests failed" },
+    });
+    await s.poll();
+    expect(s.manager.get("s1")?.mergeCheck?.state).toBe("failed");
+    await s.poll({ checkedSha: "a", headSha: "b" });
+    expect(s.manager.get("s1")?.mergeCheck).toBeUndefined();
+  });
+
+  it("merges nothing while no gatekeeper is attached, as at the start of ShipIt", async () => {
+    const s = checked(running);
+    delete s.manager.mergeCheck;
+    await s.poll();
+    expect(s.mergePullRequest).not.toHaveBeenCalled();
+  });
+
+  it("does not say that the command runs after it ended, also when CI then holds the merge", async () => {
+    const s = checked(running);
+    await s.poll();
+    s.manager.checkEnded("s1");
+    await s.manager.handleManaged("s1", makeSummary("failure", "mergeable"), "o", "r", HEADS);
+    expect(s.manager.get("s1")?.mergeCheck).toBeUndefined();
+  });
+
+  it("tells a failure also while CI is red", async () => {
+    const s = checked(running);
+    await s.poll();
+    s.box.untold = failed as never;
+    await s.manager.handleManaged("s1", makeSummary("failure", "mergeable"), "o", "r", HEADS);
+    expect(s.manager.get("s1")).toMatchObject({ enabled: false, mergeCheck: { state: "failed" } });
+  });
+
+  it("lets go of the run when the user turns auto-merge off", async () => {
+    const s = checked(running);
+    await s.poll();
+    s.manager.setEnabled("s1", false);
+    expect(s.leave).toHaveBeenCalledWith("s1", "card");
+    expect(s.manager.get("s1")?.mergeCheck).toBeUndefined();
+  });
+});
 
 describe("AutoMergeManager.handleManaged", () => {
   it("merges a no-checks PR (checks.state === 'none') and marks it completed — regression", async () => {

@@ -78,7 +78,7 @@ export function createIdleEnforcer(
     if (idleCompaction?.isStarting(sessionId)) return false;
     if (!runner) return true;
     // agentBusy includes autonomous turns and pending background work.
-    if (runner.agentBusy) return false;
+    if (runner.agentBusy || runner.mergeCheckRunning) return false;
     if (runner.viewerCount > 0 && !opts.ignoreViewers) return false;
     return true;
   }

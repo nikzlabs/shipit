@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { toggleAutoMerge, activatePendingAutoMergeForPr, mergePullRequest, updateMergeMethod } from "./github.js";
 import { resetMergeAttribution } from "./merge-attribution.js";
+import { noCheckCommand } from "../pr-poller-test-helpers.js";
 import { AutoMergeManager } from "../auto-merge-manager.js";
 import type { GitManager } from "../../shared/git.js";
 import type { GitHubAuthManager } from "../github-auth.js";
@@ -51,6 +52,7 @@ function makePoller(
         if (autoMerge) autoMerge = { ...autoMerge, mergeMethod: method };
       }),
       hasLiveRunner: () => opts.liveRunner === true,
+      mergeCheck: noCheckCommand,
     } as unknown as PrStatusPoller,
     setAutoMergeEnabled,
     setAutoMergeManaged,
@@ -286,7 +288,7 @@ describe("mergePullRequest — auto-merge fallback while checks are pending", ()
 
     const result = await mergePullRequest(git, githubAuth, "squash", "https://github.com/o/r.git", {
       preferManaged: true,
-      sessionId: "s1",
+      sessionId: "s1", mergeCheck: noCheckCommand,
     });
 
     expect(enableAutoMerge).not.toHaveBeenCalled();
@@ -298,7 +300,7 @@ describe("mergePullRequest — auto-merge fallback while checks are pending", ()
     const { git, githubAuth, enableAutoMerge } = makeGitAndAuth();
 
     const result = await mergePullRequest(git, githubAuth, "squash", "https://github.com/o/r.git", {
-      sessionId: "s1",
+      sessionId: "s1", mergeCheck: noCheckCommand,
     });
 
     expect(enableAutoMerge).toHaveBeenCalledTimes(1);
@@ -318,7 +320,7 @@ describe("mergePullRequest — the merge record", () => {
     try {
       const { git, githubAuth } = makeGitAndAuth({ success: true, message: "merged" });
 
-      await mergePullRequest(git, githubAuth, "squash", "https://github.com/o/r.git", { sessionId: "s1" });
+      await mergePullRequest(git, githubAuth, "squash", "https://github.com/o/r.git", { sessionId: "s1", mergeCheck: noCheckCommand });
 
       expect(mergeLines(log)).toEqual([
         "[pr] Merged PR #42 (o/r) for s1 via the ShipIt merge button (squash)",
@@ -334,9 +336,9 @@ describe("mergePullRequest — the merge record", () => {
     try {
       const { git, githubAuth } = makeGitAndAuth({ success: false, message: "checks pending" });
 
-      await mergePullRequest(git, githubAuth, "squash", "https://github.com/o/r.git", { sessionId: "s1" });
+      await mergePullRequest(git, githubAuth, "squash", "https://github.com/o/r.git", { sessionId: "s1", mergeCheck: noCheckCommand });
       await mergePullRequest(git, githubAuth, "squash", "https://github.com/o/r.git", {
-        sessionId: "s1", preferManaged: true,
+        sessionId: "s1", mergeCheck: noCheckCommand, preferManaged: true,
       });
 
       expect(mergeLines(log)).toEqual([]);
@@ -421,6 +423,7 @@ describe("turning auto-merge off reaches a merge that GitHub holds", () => {
     const box = { status: over.status, liveRunner: over.liveRunner ?? false };
     const mergePullRequest = vi.fn(async () => ({ success: true, message: "merged" }));
     const manager = new AutoMergeManager({ mergePullRequest } as unknown as GitHubAuthManager, vi.fn());
+    manager.mergeCheck = noCheckCommand;
     const poller = {
       getStatus: () => box.status,
       getAutoMergeState: (id: string) => manager.get(id),
@@ -429,6 +432,7 @@ describe("turning auto-merge off reaches a merge that GitHub holds", () => {
       turnOffAutoMergeForOtherPr: (id: string, prNumber: number) => manager.turnOffForOther(id, prNumber),
       setMergeMethod: (id: string, method: "squash" | "merge" | "rebase") => { manager.setMergeMethod(id, method); },
       hasLiveRunner: () => box.liveRunner,
+      mergeCheck: noCheckCommand,
     } as unknown as PrStatusPoller;
     const disableAutoMerge = vi.fn(async () => ({ success: true, message: "" }));
     const enableAutoMerge = vi.fn(
@@ -704,5 +708,91 @@ describe("a click on a card that the browser or the server does not have yet", (
     const { manager, result } = click(summary({ prState: "merged" }), shownPr);
     await expect(result).resolves.toMatchObject({ enabled: true });
     expect(manager.isPending("s1")).toBe(true);
+  });
+});
+
+describe("a repository that names a check command (docs/362-merge-check-command)", () => {
+  const withCommand = (p: ReturnType<typeof makePoller>) => {
+    p.poller.mergeCheck = { lookup: async () => ({ kind: "command", command: "npm run check" }) } as never;
+    return p;
+  };
+  const github = () => ({
+    authenticated: true,
+    enableAutoMerge: vi.fn(async () => ({ success: true })),
+    findPullRequest: vi.fn(async () => ({ number: 42 })),
+    mergePullRequest: vi.fn(async () => ({ success: true, message: "merged" })),
+    graphqlQuery: vi.fn(async () => ({ data: { repository: { pullRequest: {
+      state: "OPEN", headRefOid: "a", reviewDecision: checked.review,
+      commits: { nodes: [{ commit: { oid: checked.commit, statusCheckRollup: { state: checked.state } } }] },
+    } } } })),
+  });
+  const checked = { commit: "a", state: "SUCCESS", review: null as string | null };
+  const git = {
+    dir: "/s1", getCurrentBranch: async () => "h", getRemotes: async () => [],
+  } as unknown as GitManager;
+
+  it("is never armed on GitHub, which cannot run the command", async () => {
+    const p = withCommand(makePoller(summary()));
+    const gh = github();
+    expect(await toggleAutoMerge(gh as unknown as GitHubAuthManager, p.poller, "s1", true))
+      .toMatchObject({ enabled: true, managed: true, managedReason: "merge-check" });
+    expect(gh.enableAutoMerge).not.toHaveBeenCalled();
+    expect(p.setAutoMergeManaged).toHaveBeenCalledWith("s1", true, { prNumber: 42, managedReason: "merge-check" });
+  });
+
+  it("makes the merge button wait for the command", async () => {
+    const gh = github();
+    const mergeCheck = { lookup: vi.fn(), guard: vi.fn(async () => ({ gate: "running", command: "npm run check" })) } as never;
+    expect(await mergePullRequest(git, gh as unknown as GitHubAuthManager, "squash", "https://github.com/o/r", { sessionId: "s1", mergeCheck }))
+      .toMatchObject({ success: true, autoMergeEnabled: true, managed: true, managedReason: "merge-check", checkCommand: "npm run check" });
+    expect(gh.mergePullRequest).not.toHaveBeenCalled();
+  });
+
+  it("merges the commit of a failed check when the user says so, without running it again", async () => {
+    const gh = github();
+    const guard = vi.fn();
+    const res = await mergePullRequest(git, gh as unknown as GitHubAuthManager, "squash", "https://github.com/o/r", {
+      sessionId: "s1", mergeCheck: { lookup: vi.fn(), guard } as never, despiteCheckOf: { prNumber: 42, headSha: "a" },
+    });
+    expect(res.success).toBe(true);
+    expect(guard).not.toHaveBeenCalled();
+    expect(gh.mergePullRequest).toHaveBeenCalledWith("o", "r", 42, "squash", "a", expect.any(Function));
+  });
+
+  it("neither merges nor arms auto-merge for a session that became busy just before the merge went out", async () => {
+    const gh = {
+      ...github(),
+      mergePullRequest: vi.fn(async (...args: unknown[]) => ({ success: false, message: (args[5] as () => string | null)() })),
+      getCheckStatus: vi.fn(async () => ({ state: "pending" })),
+    };
+    const res = await mergePullRequest(git, gh as unknown as GitHubAuthManager, "squash", "https://github.com/o/r", {
+      sessionId: "s1", mergeCheck: noCheckCommand, blockedBy: () => "busy",
+    });
+    expect(res).toEqual({ success: false, message: "busy" });
+    expect(gh.enableAutoMerge).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["GitHub's checks failed", { commit: "a", state: "FAILURE" }],
+    ["GitHub's checks are those of an earlier commit", { commit: "older", state: "SUCCESS" }],
+    ["a reviewer asked for changes", { review: "CHANGES_REQUESTED" }],
+  ])("does not pass over anything else: %s", async (_name, ci) => {
+    Object.assign(checked, ci);
+    const gh = github();
+    const res = await mergePullRequest(git, gh as unknown as GitHubAuthManager, "squash", "https://github.com/o/r", {
+      sessionId: "s1", mergeCheck: { lookup: vi.fn(), guard: vi.fn() } as never, despiteCheckOf: { prNumber: 42, headSha: "a" },
+    });
+    Object.assign(checked, { commit: "a", state: "SUCCESS", review: null });
+    expect(res.success).toBe(false);
+    expect(gh.mergePullRequest).not.toHaveBeenCalled();
+  });
+
+  it("does not take the failure of one pull request for a later one with the same commit", async () => {
+    const gh = github();
+    const res = await mergePullRequest(git, gh as unknown as GitHubAuthManager, "squash", "https://github.com/o/r", {
+      sessionId: "s1", mergeCheck: { lookup: vi.fn(), guard: vi.fn() } as never, despiteCheckOf: { prNumber: 41, headSha: "a" },
+    });
+    expect(res.success).toBe(false);
+    expect(gh.mergePullRequest).not.toHaveBeenCalled();
   });
 });

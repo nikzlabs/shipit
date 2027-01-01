@@ -28,6 +28,7 @@ import {
   makeGitHubAuth,
   ALWAYS_APPLIES,
   CONVERSATION_OVERRIDES,
+  noCheckCommand,
 } from "./pr-poller-test-helpers.js";
 
 // eslint-disable-next-line no-restricted-syntax -- vi.mock's importOriginal generic needs an inline import() type
@@ -1494,6 +1495,7 @@ describe("PrStatusPoller", () => {
         runnerRegistry: registry,
         createGitManager: opts.createGitManager ?? (() => inSyncGit()),
       });
+      poller.setMergeCheck(noCheckCommand);
       poller.setAutoMergeEnabled("s1", true);
       poller.setAutoMergeManaged("s1", true, { managedReason: "session-live" });
       poller.trackSession("s1", "https://github.com/owner/repo");

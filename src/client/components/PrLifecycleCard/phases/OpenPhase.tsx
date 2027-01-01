@@ -8,11 +8,11 @@ import { useState } from "react";
 import { WarningIcon, XIcon } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../../../design-tokens.js";
 import { PrStateBadge } from "../PrStateBadge.js";
-import { PrMergeActions, PrStatusActions } from "../PrStatusActions.js";
+import { PrMergeActions, PrStatusActions, useCanMerge } from "../PrStatusActions.js";
 import { BranchLabel } from "../shared.js";
 import { Spinner } from "../../Spinner.js";
 import { FailedChecksList, DeploymentStatusRow } from "../indicators/index.js";
-import { autoFixRunningLabel, useAutoFixHalt, useAutoResolvePaused } from "../../PrStatusControls.js";
+import { MergeCheckStatus, autoFixRunningLabel, useAutoFixHalt, useAutoResolvePaused } from "../../PrStatusControls.js";
 
 export function OpenPhase({
   card,
@@ -32,6 +32,7 @@ export function OpenPhase({
   // Never the raw card field: `useActiveAutoMerge` drops an arming left from an earlier PR.
   const autoMerge = useActiveAutoMerge(sessionId);
   const autoFixHalt = useAutoFixHalt(sessionId);
+  const canMerge = useCanMerge(card, sessionId);
   if (!pr) return null;
 
   const autoFix = card.autoFix;
@@ -73,12 +74,13 @@ export function OpenPhase({
             AND auto-merge is armed: that combination means the PR will merge as
             soon as it's mergeable, with no CI gate and no review. `wrap-break-word`
             + `items-start` keep it readable when it wraps on a narrow viewport. */}
-        {autoMerge?.enabled && isCiNone && (
+        {autoMerge?.enabled && isCiNone && autoMerge.managedReason !== "merge-check" && !autoMerge.mergeCheck && (
           <div className="mt-1 text-xs text-(--color-warning) flex items-start gap-1 wrap-break-word">
             <WarningIcon size={12} className="mt-0.5 shrink-0" />
             <span>This PR has no CI checks — it will merge as soon as it&rsquo;s mergeable.</span>
           </div>
         )}
+        <MergeCheckStatus sessionId={sessionId} autoMerge={autoMerge} canMerge={canMerge} />
         {autoMerge?.error && autoMerge.managed && (
           <div className="mt-1 text-xs text-(--color-warning) flex items-center gap-1">
             <WarningIcon size={12} /> {autoMerge.error.message}

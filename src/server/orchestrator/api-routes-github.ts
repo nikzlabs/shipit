@@ -50,7 +50,7 @@ import { noteReleaseCard, publishAnswerHold } from "./turn-admission.js";
 import { guardMergeSync } from "./services/branch-sync.js";
 import { mergeFlushRefusal } from "./services/merge-gate.js";
 import { agentMergeAnswer, agentMergeDisposition } from "./services/session-agent-merge.js";
-import { captureTurn, settleAgentMerge, type TurnToken } from "./services/agent-merge-settlement.js";
+import { captureTurn, isSameTurn, settleAgentMerge, type TurnToken } from "./services/agent-merge-settlement.js";
 import { resetBranchAfterDirectMerge } from "./branch-reset-flow.js";
 import { parseGitHubRemote, repoId } from "./git-utils.js";
 import { mergeMethodFor } from "./agent-merge-claims.js";
@@ -98,6 +98,8 @@ function readReleaseConfig(
     );
   }
 }
+
+const AGENT_STILL_WORKING = "Agent still working — wait for it to finish before merging";
 
 // Brokered reads also use the user's credentials, so they need the same grant.
 function gitBrokerDenied(
@@ -999,7 +1001,7 @@ export async function registerGitHubRoutes(
     },
   );
 
-  app.post<{ Params: { id: string }; Body: { method?: string } }>(
+  app.post<{ Params: { id: string }; Body: { method?: string; despiteFailedCheck?: string } }>(
     "/api/sessions/:id/pr/merge",
     async (request, reply) => {
       const dir = resolveSessionDir(sessionManager, request.params.id, reply);
@@ -1008,7 +1010,7 @@ export async function registerGitHubRoutes(
         // agentBusy includes commits, pushes, and consults that outlive running.
         const runner = deps.runnerRegistry.get(request.params.id);
         if (runner?.agentBusy) {
-          reply.code(409).send({ error: "Agent still working — wait for it to finish before merging" });
+          reply.code(409).send({ error: AGENT_STILL_WORKING });
           return;
         }
 
@@ -1047,15 +1049,42 @@ export async function registerGitHubRoutes(
 
         // GitHub's native auto-merge cannot see a later turn's busy state.
         const preferManaged = poller?.hasLiveRunner(request.params.id) === true;
+        // Only for the failure that the card showed, and only for its commit.
+        const shown = poller?.getAutoMergeState(request.params.id);
+        const passOver = request.body?.despiteFailedCheck;
+        const despiteCheckOf = shown?.mergeCheck?.state === "failed" && shown.mergeCheck.id === passOver
+          ? shown.mergeCheckOf : undefined;
+        if (passOver !== undefined && !despiteCheckOf) {
+          return { success: false, message: "That check is out of date. Look at the card, then merge again." };
+        }
         const result = await mergePullRequest(
           git, deps.githubAuthManager, request.body?.method, session?.remoteUrl,
-          { preferManaged, sessionId: request.params.id },
+          {
+            preferManaged, sessionId: request.params.id, mergeCheck: deps.mergeCheck,
+            ...(poller && session?.remoteUrl ? {
+              graceSaysWait: (prNumber: number, headSha: string) => {
+                const parsed = parseGitHubRemote(session.remoteUrl ?? "");
+                return poller.awaitCiGraceDecision({
+                  repoUrl: session.remoteUrl,
+                  repoKey: parsed ? `${parsed.owner}/${parsed.repo}` : "",
+                  prNumber,
+                  headSha,
+                  headTreeDir: dir,
+                  ...(session.branch ? { headBranch: session.branch } : {}),
+                });
+              },
+            } : {}),
+            blockedBy: () => (deps.runnerRegistry.get(request.params.id)?.agentBusy ? AGENT_STILL_WORKING : null),
+            ...(despiteCheckOf ? { despiteCheckOf } : {}),
+          },
         );
+        if (result.checkFailure) poller?.noteMergeCheckFailed(request.params.id, result.checkFailure);
         if (result.managed && poller) {
           poller.setAutoMergeEnabled(request.params.id, true);
           poller.setAutoMergeManaged(request.params.id, true, {
-            prNumber: result.prNumber, managedReason: "session-live",
+            prNumber: result.prNumber, managedReason: result.managedReason ?? "session-live",
           });
+          if (result.checkCommand) poller.noteMergeCheckRunning(request.params.id, result.checkCommand);
         }
         if ((result.success || result.autoMergeEnabled) && poller && session?.remoteUrl) {
           if (result.success) {
@@ -1219,17 +1248,17 @@ export async function registerGitHubRoutes(
       }
         const { gitDir, remoteUrl } = resolvePrTarget(session, dir, request.body ?? {});
         const git = createGitManager(gitDir);
-        let localHead: { kind: "head"; sha: string } | { kind: "unreadable"; reason: string } | undefined;
-        if (repoBound) {
+        const readLocalHead = async () => {
           try {
             const sha = await git.getHeadHash();
-            localHead = sha
-              ? { kind: "head", sha }
-              : { kind: "unreadable", reason: "the workspace reported no current commit" };
+            return sha
+              ? { kind: "head" as const, sha }
+              : { kind: "unreadable" as const, reason: "the workspace reported no current commit" };
           } catch (err) {
-            localHead = { kind: "unreadable", reason: getErrorMessage(err) };
+            return { kind: "unreadable" as const, reason: getErrorMessage(err) };
           }
-        }
+        };
+        const callerTurn = turn ?? captureTurn(deps.runnerRegistry, request.params.id);
         // Permission and PR ownership can change during every await on the way to the merge.
         const gone = (): string | null => {
           const live = sessionManager.get(request.params.id);
@@ -1256,8 +1285,13 @@ export async function registerGitHubRoutes(
           auto: request.body?.auto,
           remoteUrl,
           repoBound,
+          mergeCheck: deps.mergeCheck,
+          stillWanted: () => {
+            const now = captureTurn(deps.runnerRegistry, request.params.id);
+            return callerTurn === null || (now !== null && isSameTurn(now, callerTurn));
+          },
           backgroundWork: () => deps.runnerRegistry.get(request.params.id)?.backgroundWorkDescriptions ?? [],
-          ...(localHead ? { localHead } : {}),
+          ...(repoBound ? { localHead: await readLocalHead(), readLocalHead } : {}),
           ...(deps.prStatusPoller && session.remoteUrl && mergeRepoKey
             ? {
               graceSaysWait: async (headSha: string) =>

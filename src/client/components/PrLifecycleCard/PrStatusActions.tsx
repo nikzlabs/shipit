@@ -87,7 +87,7 @@ function PendingReviewButton({ sessionId, count }: { sessionId: string; count: n
   );
 }
 
-function useCanMerge(card: PrCardState, sessionId: string): boolean {
+export function useCanMerge(card: PrCardState, sessionId: string): boolean {
   const mergeable = usePrStore((s) => s.statusBySession[sessionId]?.mergeable);
   const reviewDecision = usePrStore((s) => s.statusBySession[sessionId]?.reviewDecision);
   const ciDisplay = useCheckRunDisplay(card.checks);
