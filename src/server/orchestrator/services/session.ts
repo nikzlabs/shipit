@@ -36,6 +36,7 @@ export {
   DEFAULT_WAIT_FOR_CHILD_IDLE_MS,
   MAX_WAIT_FOR_CHILD_IDLE_MS,
   spawnChildSession,
+  ChildLimitError,
   SpawnRepositoryUntrustedError,
   resolveNamedSpawnRepo,
   listSpawnRepos,

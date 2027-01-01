@@ -43,6 +43,9 @@ export function normalizeCapabilities(input: unknown): SessionCapabilities {
   };
 }
 
+/** docs/363-child-session-limit — how many unfinished children one session may have. */
+export type ChildSessionLimit = number | "unlimited";
+
 /** docs/362-agent-merge-per-session */
 export type AgentMergeMode = "allow" | "deny" | "repository";
 

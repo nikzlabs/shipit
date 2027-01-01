@@ -84,6 +84,21 @@ export class SpawnRepositoryUntrustedError extends ServiceError {
   }
 }
 
+/** docs/363-child-session-limit — `limit` reaches the HTTP answer, so a client need not read the text. */
+export class ChildLimitError extends ServiceError {
+  readonly code = "child_limit";
+
+  constructor(unfinished: number, public readonly limit: number) {
+    super(
+      429,
+      `This session already has ${unfinished} unfinished spawned children (max ${limit}). `
+        + "A child stops counting once its pull request merges or closes. "
+        + "To free a slot sooner, ask the user to archive a finished child from the sidebar. "
+        + "Only the user can change the limit.",
+    );
+  }
+}
+
 /** An archived sandbox lends nothing: the user can no longer see or change its grants. */
 function isBelowGrantedSandbox(sessionManager: SessionManager, session: SessionInfo): boolean {
   const seen = new Set([session.id]);
@@ -436,24 +451,20 @@ async function claimAndStartChild(
     }
   }
 
-  const existingChildren = sessionManager.findChildren(parentSessionId);
-  if (!opts.detached) {
-    const maxActive = opts.maxActiveSpawnedSessions ?? DEFAULT_MAX_ACTIVE_SPAWNED_SESSIONS;
-    const liveChildren = countLiveChildren(sessionManager, runnerRegistry, existingChildren);
-    if (liveChildren >= maxActive) {
-      throw new ServiceError(
-        429,
-        `This session already has ${liveChildren} unfinished spawned children (max ${maxActive}). ` +
-          "A child stops counting once its pull request merges or closes. " +
-          "To free a slot sooner, ask the user to archive a finished child from the sidebar.",
-      );
-    }
-  }
+  const requireFreeChildSlot = (): void => {
+    if (opts.detached) return;
+    const limit = opts.maxActiveSpawnedSessions
+      ?? sessionManager.childLimit(parentSessionId) ?? DEFAULT_MAX_ACTIVE_SPAWNED_SESSIONS;
+    if (limit === "unlimited") return;
+    const unfinished = countLiveChildren(sessionManager, runnerRegistry, sessionManager.findChildren(parentSessionId));
+    if (unfinished >= limit) throw new ChildLimitError(unfinished, limit);
+  };
+  requireFreeChildSlot();
 
   // Detached sessions have no parent link, but must not bypass the per-turn cap.
   if (opts.spawnedByTurn) {
     const maxPerTurn = opts.maxSpawnedSessionsPerTurn ?? DEFAULT_MAX_SPAWNED_SESSIONS_PER_TURN;
-    const linkedThisTurn = existingChildren.filter((c) => c.spawnedByTurn === opts.spawnedByTurn).length;
+    const linkedThisTurn = sessionManager.findChildren(parentSessionId).filter((c) => c.spawnedByTurn === opts.spawnedByTurn).length;
     const detachedThisTurn = sessionManager.countDetachedSpawnedInTurn(opts.spawnedByTurn);
     if (linkedThisTurn + detachedThisTurn >= maxPerTurn) {
       throw new ServiceError(
@@ -527,6 +538,8 @@ async function claimAndStartChild(
 
   if (isArchived(sessionManager, parentSessionId)) throw new ServiceError(400, "Parent session is archived");
   opts.recheckAdmission?.();
+  // Again: spawns that ran side by side during the claim each saw the same free slot.
+  requireFreeChildSlot();
   // Read again: the parent can have moved during the claim (docs/361-session-parent).
   const rootSessionId = sessionManager.get(parentSessionId)?.rootSessionId ?? parentSessionId;
   const childAgentId: AgentId = seeded?.harnessId ?? agentOverride ?? parentAgentId;

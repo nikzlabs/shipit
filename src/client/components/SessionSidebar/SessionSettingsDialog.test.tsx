@@ -265,6 +265,29 @@ describe("SessionSettingsDialog — whether agents may merge (docs/362)", () => 
   });
 });
 
+describe("SessionSettingsDialog — the limit of child sessions (docs/363)", () => {
+  const withLimit = (childLimit?: number | "unlimited") =>
+    useSessionStore.setState({
+      sessionDetails: { s1: { sessionStatus: null, agentGoal: null, ...(childLimit !== undefined ? { childLimit } : {}) } },
+    });
+
+  it("says what was set, says nothing without a value, and removes it", async () => {
+    const impl = stubFetch();
+    withLimit();
+    renderDialog();
+    expect(screen.queryByTestId("session-child-limit")).not.toBeInTheDocument();
+    act(() => withLimit("unlimited"));
+    expect(screen.getByText("No limit on unfinished child sessions")).toBeInTheDocument();
+    act(() => withLimit(24));
+    expect(screen.getByText("At most 24 unfinished child sessions")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() =>
+      expect(impl.mock.calls.filter(([, init]) => init?.method === "PUT").map(([url, init]) => [url, init?.body]))
+        .toEqual([["/api/sessions/s1/child-limit", '{"limit":null}']]),
+    );
+  });
+});
+
 describe("SessionSettingsDialog — session instructions (docs/360)", () => {
   const withInstructions = (instructions?: string) =>
     useSessionStore.setState({

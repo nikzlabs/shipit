@@ -33,6 +33,7 @@ function harness(opts: {
       {
         get: (id: string) => (id === parent.id ? parent : undefined),
         findChildren: () => [],
+        childLimit: () => undefined,
         countDetachedSpawnedInTurn: () => 0,
       } as never,
       { get: () => undefined, getOrCreate } as never,

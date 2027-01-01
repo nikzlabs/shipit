@@ -744,6 +744,7 @@ export async function registerRoutes(
         const session = sessionManager.get(sid);
         const agentCardsOffBy = sessionManager.agentCardsOffBy(sid);
         const agentMergeSetBy = sessionManager.agentMergeSetBy(sid);
+        const childLimit = sessionManager.childLimit(sid);
         send({
           type: "session_details",
           sessionId: sid,
@@ -752,6 +753,7 @@ export async function registerRoutes(
           compactAfterMergeOff: session?.compactAfterMergeOff === true,
           ...(agentCardsOffBy ? { agentCardsOffBy } : {}),
           ...(agentMergeSetBy ? { agentMergeSetBy } : {}),
+          ...(childLimit !== undefined ? { childLimit } : {}),
           ...(session?.instructions ? { instructions: session.instructions } : {}),
         });
       };

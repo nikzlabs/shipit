@@ -36,6 +36,14 @@ describe("session_details", () => {
     expect(useSessionStore.getState().sessionDetails.s1?.agentMergeSetBy).toBeUndefined();
   });
 
+  it("keeps the limit of child sessions, until a frame without it (docs/363)", () => {
+    const frame = { type: "session_details" as const, sessionId: "s1", sessionStatus: null, agentGoal: null };
+    dispatchMessage(ctx, { ...frame, childLimit: "unlimited" });
+    expect(useSessionStore.getState().sessionDetails.s1?.childLimit).toBe("unlimited");
+    dispatchMessage(ctx, frame);
+    expect(useSessionStore.getState().sessionDetails.s1?.childLimit).toBeUndefined();
+  });
+
   it("keeps the session's instructions, until a frame without them (docs/360)", () => {
     const frame = { type: "session_details" as const, sessionId: "s1", sessionStatus: null, agentGoal: null };
     dispatchMessage(ctx, { ...frame, instructions: "Answer in French." });

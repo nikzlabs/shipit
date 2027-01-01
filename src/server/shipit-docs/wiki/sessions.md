@@ -103,7 +103,8 @@ Every row has an overflow menu. In order:
   them on ([chat.md](chat.md)). When the session has
   [instructions of its own](#instructions-for-one-session), the dialog shows and
   removes them, and the same goes for
-  [whether agents may merge](#whether-agents-may-merge-for-one-session). Changing the mode restarts the session's container to apply. The same
+  [whether agents may merge](#whether-agents-may-merge-for-one-session) and
+  [the limit of child sessions](#the-limit-of-child-sessions-for-one-session). Changing the mode restarts the session's container to apply. The same
   dialog also opens from the composer's permission-mode control, **including on
   a new session before its first message**, so the user can pick the network
   mode and grant SSH destinations in advance.
@@ -135,6 +136,16 @@ stay with its grant "Allow merging PRs", except that "may not" holds there too.
 and names the session above when it was set there. **Remove**
 gives the decision back. There is no place in ShipIt to set such a value, and you cannot set
 it: `shipit settings get project.allowAgentMerge` tells you what holds in your session.
+
+## The limit of child sessions, for one session
+
+A session can have 16 unfinished child sessions, unless whoever runs ShipIt changed that default.
+An app that uses ShipIt's API can set another number, or no limit, for one session. It
+holds for the sessions started directly from that one, not for those below them.
+
+**Session settings** then says what was set, such as "At most 24 unfinished child sessions",
+and **Remove** brings back the default. There is no place in ShipIt to set such a value, and you
+cannot set it.
 
 ## "Where did my session go?"
 

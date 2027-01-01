@@ -295,7 +295,7 @@ Errors:
 
 - `400` — empty/oversize prompt, parent missing workspace, parent archived, branch checkout failed.
 - `404` — parent not found.
-- `429` — per-turn cap (default 6 when `spawnedByTurn` is set) or per-parent unfinished-children cap (default 16) exceeded. Both fail-closed.
+- `429` — per-turn cap (default 6 when `spawnedByTurn` is set) or per-parent unfinished-children cap (default 16, or the session's own value) exceeded. Both fail-closed. The second one also answers `code: "child_limit"` and `limit`, the number that holds (docs/363-child-session-limit).
 - `500` — disk/clone failure, unexpected exception.
 
 #### Rejected subcommands and flags
@@ -433,7 +433,7 @@ reads/mutations.
 
 1. **Validate** the parent — must exist, not archived, must have a workspace, and must be backed by a registered remote URL (`parent.remoteUrl` set, repo in `repoStore`, status `"ready"`). Spawn refuses (HTTP 400) when the parent has no `remoteUrl`; integration tests must register a repo and stamp `setRemoteUrl` on the parent before calling spawn.
 2. **Quota check** — fail-closed with HTTP 429:
-   - Per-parent **unfinished** children: default `16`, exposed as `DEFAULT_MAX_ACTIVE_SPAWNED_SESSIONS` and overridable per-call via `maxActiveSpawnedSessions`. Counted by `countLiveChildren()`, which drops any child `isResolvedForGrouping()` calls finished — see *Resource caps* below for why the count is scoped that way.
+   - Per-parent **unfinished** children: default `16`, exposed as `DEFAULT_MAX_ACTIVE_SPAWNED_SESSIONS` overridable for one session (docs/363-child-session-limit) and per-call via `maxActiveSpawnedSessions`. Checked again after the claim. Counted by `countLiveChildren()`, which drops any child `isResolvedForGrouping()` calls finished — see *Resource caps* below for why the count is scoped that way.
    - Per-turn (only counted when `spawnedByTurn` is supplied): default `4`, exposed as `DEFAULT_MAX_SPAWNED_SESSIONS_PER_TURN` and overridable per-call via `maxSpawnedSessionsPerTurn`.
 
    Neither cap reads from `shipit.yaml` today — the constants live in `services/child-sessions.ts`. Self-hosters can patch the constants; a future env-var override (`MAX_SPAWNED_SESSIONS_PER_PARENT`, `MAX_SPAWNED_SESSIONS_PER_TURN`) is tracked in the checklist.
@@ -559,6 +559,8 @@ shipit session view ses_abc123 --json
 ### Resource caps
 
 A spawned session is just a regular session — it gets its own container with the same per-session resource limits as the parent. Spawning N children means N additional containers. The values live as `DEFAULT_MAX_*` constants in `services/child-sessions.ts`, overridable via `MAX_SPAWNED_SESSIONS_PER_PARENT` / `MAX_SPAWNED_SESSIONS_PER_TURN`.
+
+The per-parent value can also be set for one session, or taken away: [docs/363-child-session-limit](../363-child-session-limit/plan.md).
 
 **What the per-parent cap is for, and what it counts.** It bounds an *accidental* spawn loop **across turns** — the one shape the per-turn cap cannot see. It is deliberately not host admission control, and never was: there is no global container ceiling (verified at `app-lifecycle.ts:createContainerForRunner`, which gates only on the per-session OOM breaker), `--detached` spawns are exempt from it entirely (docs/205), and a grandchild starts with a fresh allowance. Sidebar clutter is not its job either — the sidebar cap keeps only the five most recently resolved sessions per repo.
 

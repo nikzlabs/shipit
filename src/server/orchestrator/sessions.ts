@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { AgentMergeMode, AgentMergeSetBy, LastTurnOutcome, PreviousMergedPr, ProviderRouteKind, SessionCapabilities, SessionInfo, SessionIssueClaim, SessionListRow, SessionMergeWatch, SessionQuotaResume, SessionSecretBlock, SessionStatus, SessionTitleSource, WorkspaceBlockKind } from "../shared/types.js";
+import type { AgentMergeMode, AgentMergeSetBy, ChildSessionLimit, LastTurnOutcome, PreviousMergedPr, ProviderRouteKind, SessionCapabilities, SessionInfo, SessionIssueClaim, SessionListRow, SessionMergeWatch, SessionQuotaResume, SessionSecretBlock, SessionStatus, SessionTitleSource, WorkspaceBlockKind } from "../shared/types.js";
 import { normalizeCapabilities } from "../shared/types.js";
 import { doneSessionTest, isWorkResolved, scheduledViewTest, workResolvedAt } from "../shared/session-resolution.js";
 import { dataDeletionTimeMs, type DataRetentionConfig } from "../shared/session-retention.js";
@@ -97,6 +97,7 @@ interface SessionRow {
   session_status: string | null;
   agent_cards_off: number;
   agent_merge: string | null;
+  child_limit: string | null;
   instructions: string | null;
   awaiting_answer: number;
   timer_due_at: string | null;
@@ -1270,6 +1271,20 @@ export class SessionManager {
   setAgentMerge(id: string, mode: AgentMergeMode | null): void {
     this.db.prepare("UPDATE sessions SET agent_merge = ? WHERE id = ?").run(mode, id);
     for (const s of this.withDescendants(id)) this.detailsChanged(s);
+  }
+
+  /** docs/363-child-session-limit — this session's own value; the sessions below do not take it. */
+  childLimit(id: string): ChildSessionLimit | undefined {
+    const row = this.db.prepare("SELECT child_limit FROM sessions WHERE id = ?")
+      .get(id) as Pick<SessionRow, "child_limit"> | undefined;
+    if (!row?.child_limit) return undefined;
+    return row.child_limit === "unlimited" ? "unlimited" : Number(row.child_limit);
+  }
+
+  setChildLimit(id: string, limit: ChildSessionLimit | null): void {
+    this.db.prepare("UPDATE sessions SET child_limit = ? WHERE id = ?")
+      .run(limit === null ? null : String(limit), id);
+    this.detailsChanged(id);
   }
 
   /** This session and all below it through the parent link, archived ones too. `UNION` ends a parent cycle. */

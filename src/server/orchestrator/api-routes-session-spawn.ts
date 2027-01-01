@@ -14,6 +14,7 @@ import {
   getUsageStats,
   getChatHistory,
   spawnChildSession,
+  ChildLimitError,
   SpawnRepositoryUntrustedError,
   resolveNamedSpawnRepo,
   listSpawnRepos,
@@ -374,6 +375,7 @@ export async function registerSessionSpawnRoutes(
           ? err.message
           : `Failed to spawn child session: ${getErrorMessage(err)}`;
         const code = err instanceof SpawnRepositoryUntrustedError || err instanceof AgentTurnAdmissionError
+          || err instanceof ChildLimitError
           ? err.code
           : undefined;
 
@@ -410,7 +412,11 @@ export async function registerSessionSpawnRoutes(
           errorMessage,
         });
 
-        reply.code(statusCode).send({ error: errorMessage, ...(code ? { code } : {}) });
+        reply.code(statusCode).send({
+          error: errorMessage,
+          ...(code ? { code } : {}),
+          ...(err instanceof ChildLimitError ? { limit: err.limit } : {}),
+        });
       }
     },
   );

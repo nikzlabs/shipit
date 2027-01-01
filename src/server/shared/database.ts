@@ -1701,6 +1701,10 @@ export const MIGRATIONS: Migration[] = [
   (db) => {
     addSessionColumnIfMissing(db, "agent_merge");
   },
+  // docs/363-child-session-limit
+  (db) => {
+    addSessionColumnIfMissing(db, "child_limit");
+  },
 ];
 
 /** Guard tests that rewind user_version and replay later migrations. */
