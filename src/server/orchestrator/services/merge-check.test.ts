@@ -196,6 +196,26 @@ describe("MergeCheckGatekeeper", () => {
     expect(s.pending).toHaveLength(1);
   });
 
+  it("tells one that waited how its own run failed, not another repository's, and not that it was stopped", async () => {
+    const s = setup();
+    const waited = async () => {
+      const gate = await s.ask();
+      if (gate.gate !== "running") throw new Error(gate.gate);
+      return gate;
+    };
+    const stopped = await waited();
+    s.github.base = "base-2";
+    const failed = await waited();
+    await stopped.done;
+    expect(stopped.failure()).toBeNull();
+    await vi.waitFor(() => { expect(s.pending.length).toBeGreaterThan(0); });
+    s.pending.at(-1)?.finish({ ok: false, reason: "failed (exit code 1)", output: "no" });
+    await failed.done;
+    expect(stopped.failure()).toBeNull();
+    expect(failed.failure()).toMatchObject({ output: "no" });
+    expect(failed.failure()).toBeNull();
+  });
+
   it("does not tell a failure to one that left and came back", async () => {
     const s = setup();
     await s.ask("card");

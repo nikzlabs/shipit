@@ -58,7 +58,8 @@ export interface MergeCheckFailure {
 
 export type MergeCheckGate<T> =
   | { gate: "open"; result: T }
-  | { gate: "running"; command: string; done: Promise<void> }
+  /** `failure` tells this asker, once `done`, how this very run failed. */
+  | { gate: "running"; command: string; done: Promise<void>; failure: () => MergeCheckFailure | null }
   | ({ gate: "failed" } & MergeCheckFailure)
   | { gate: "unreadable"; message: string };
 
@@ -194,7 +195,10 @@ export class MergeCheckGatekeeper {
       run.askers.add(opts.asker);
       const failure = untoldFailure(run, opts.asker);
       if (failure) return { gate: "failed", ...failure };
-      if (!run.outcome) return { gate: "running", command, done: run.done };
+      if (!run.outcome) {
+        const waited = run;
+        return { gate: "running", command, done: run.done, failure: () => (waited.controller.signal.aborted ? null : untoldFailure(waited, opts.asker)) };
+      }
       return merge(headSha);
     });
   }

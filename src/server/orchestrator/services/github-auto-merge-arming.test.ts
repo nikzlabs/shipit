@@ -756,16 +756,20 @@ describe("a repository that names a check command (docs/362-merge-check-command)
     });
     expect(res.success).toBe(true);
     expect(guard).not.toHaveBeenCalled();
-    expect(gh.mergePullRequest).toHaveBeenCalledWith("o", "r", 42, "squash", "a", undefined);
+    expect(gh.mergePullRequest).toHaveBeenCalledWith("o", "r", 42, "squash", "a", expect.any(Function));
   });
 
-  it("has GitHub's client ask once more, just before the merge goes out, whether the session may merge", async () => {
-    const gh = github();
-    const blockedBy = () => null;
-    await mergePullRequest(git, gh as unknown as GitHubAuthManager, "squash", "https://github.com/o/r", {
-      sessionId: "s1", mergeCheck: noCheckCommand, blockedBy,
+  it("neither merges nor arms auto-merge for a session that became busy just before the merge went out", async () => {
+    const gh = {
+      ...github(),
+      mergePullRequest: vi.fn(async (...args: unknown[]) => ({ success: false, message: (args[5] as () => string | null)() })),
+      getCheckStatus: vi.fn(async () => ({ state: "pending" })),
+    };
+    const res = await mergePullRequest(git, gh as unknown as GitHubAuthManager, "squash", "https://github.com/o/r", {
+      sessionId: "s1", mergeCheck: noCheckCommand, blockedBy: () => "busy",
     });
-    expect(gh.mergePullRequest).toHaveBeenCalledWith("o", "r", 42, "squash", undefined, blockedBy);
+    expect(res).toEqual({ success: false, message: "busy" });
+    expect(gh.enableAutoMerge).not.toHaveBeenCalled();
   });
 
   it.each([

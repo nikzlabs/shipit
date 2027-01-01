@@ -389,9 +389,11 @@ export async function mergePullRequest(
       return { success: false, message: decision.action === "refuse" ? decision.message : `PR #${number} is already merged.` };
     }
   }
+  let blocked: string | null = null;
   const merge = async (checkedSha: string | undefined, baseMoved?: () => void) => {
     const sent = await githubAuthManager.mergePullRequest(
-      resolved.owner, resolved.repo, number, mergeMethod, checkedSha, opts.blockedBy,
+      resolved.owner, resolved.repo, number, mergeMethod, checkedSha,
+      () => { blocked = opts.blockedBy?.() ?? null; return blocked; },
     );
     if (sent.success || sent.indeterminate) baseMoved?.();
     return sent;
@@ -428,6 +430,9 @@ export async function mergePullRequest(
     });
     return { success: true, message: "Pull request merged" };
   }
+
+  // Not GitHub's refusal, so nothing below, which can arm auto-merge, is an answer to it.
+  if (blocked !== null) return { success: false, message: blocked };
 
   const checks = await githubAuthManager.getCheckStatus(resolved.owner, resolved.repo, head);
   if (checks.state === "pending") {
@@ -488,7 +493,7 @@ export async function agentMergePullRequest(
     /** Keep the claim until reconciliation resolves the uncertain outcome. */
     onIndeterminate?: (expectedSha: string) => Promise<void>;
     onArm?: (expectedSha: string) => string | null;
-    mergeCheck: Pick<MergeCheckGatekeeper, "guard" | "lookup" | "takeFailure">;
+    mergeCheck: Pick<MergeCheckGatekeeper, "guard" | "lookup">;
     /** Read after a wait for the check command: a caller that is gone must not merge. */
     stillWanted?: () => boolean;
     /** When this command stops waiting for a check command that still runs. */
@@ -631,7 +636,7 @@ export async function agentMergePullRequest(
       return { success: false, message: CALLER_LEFT };
     }
     // First, because GitHub can refuse for another reason now, and that answer would hide this one.
-    const failure = ended && opts.mergeCheck.takeFailure(opts.sessionId, "command", opts.number, decision.sha);
+    const failure = ended && gate.failure();
     if (failure) return { success: false, message: `Not merged — ${describeMergeCheckFailure(failure)}` };
     // From the start again: the pull request can have changed while the command ran.
     if (ended) return agentMergePullRequest(git, githubAuthManager, { ...opts, checkDeadline });

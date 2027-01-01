@@ -61,11 +61,11 @@ function makeGitHub(
 
 describe("agentMergePullRequest — the repository's check command (docs/362-merge-check-command)", () => {
   const checked = (guard: unknown, kind: object = { kind: "command", command: "npm run check" }) =>
-    ({ guard, lookup: vi.fn(async () => kind), takeFailure }) as never;
-  const takeFailure = vi.fn((): unknown => null);
+    ({ guard, lookup: vi.fn(async () => kind), }) as never;
   const ask = (github: GitHubAuthManager, mergeCheck: never, over: object = {}) =>
     agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", remoteUrl: REMOTE, mergeCheck, ...over });
-  const running = (done: Promise<void>) => ({ gate: "running", command: "npm run check", done });
+  const running = (done: Promise<void>, failure: object | null = null) =>
+    ({ gate: "running", command: "npm run check", done, failure: () => failure });
   const open = async (_target: unknown, o: { merge: (sha: string, baseMoved: () => void) => Promise<unknown> }) =>
     ({ gate: "open", result: await o.merge(HEAD_SHA, () => {}) });
 
@@ -87,11 +87,10 @@ describe("agentMergePullRequest — the repository's check command (docs/362-mer
 
   it("tells the failure of the command also when GitHub refuses the merge by then", async () => {
     const github = makeGitHub();
-    takeFailure.mockReturnValueOnce({ gate: "failed", summary: "the command failed", output: "2 tests failed", agentNote: "" });
+    const failure = { summary: "the command failed", output: "2 tests failed", agentNote: "" };
     vi.mocked(github.graphqlQuery).mockResolvedValueOnce(gate()).mockResolvedValue(gate({ rollupState: "FAILURE" }));
-    const res = await ask(github, checked(vi.fn(async () => running(Promise.resolve()))));
+    const res = await ask(github, checked(vi.fn(async () => running(Promise.resolve(), failure))));
     expect(res).toMatchObject({ success: false, message: expect.stringContaining("2 tests failed") });
-    expect(takeFailure).toHaveBeenCalledWith("s1", "command", 5, HEAD_SHA);
   });
 
   it("does not merge a commit that the workspace has moved past while the command ran", async () => {
