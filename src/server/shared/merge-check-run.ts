@@ -1,10 +1,11 @@
-import { spawn } from "node:child_process";
+import { spawn, type SpawnOptions } from "node:child_process";
 import { createHash } from "node:crypto";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { gitArgsWithHooksDisabled } from "./git-hooks-guard.js";
+import { gitSpawnOverridesForTree } from "./git-tree-uid.js";
 import { killProcessTree } from "./kill-child.js";
 import { MERGE_CHECK_TIMEOUT_MS, type MergeCheckResult } from "./merge-check.js";
 import { stripAnsi } from "./strip-ansi.js";
@@ -58,11 +59,11 @@ async function runInCheckout(opts: MergeCheckRunOptions, signal: AbortSignal): P
   let output = "";
 
   const step = async (
-    what: string, file: string, args: string[], cwd: string, shell = false,
+    what: string, run: Run, cwd: string,
   ): Promise<MergeCheckResult | null> => {
     const ended = stop.aborted
       ? { code: null }
-      : await runStep(file, args, cwd, shell, stop, (text) => { output = (output + text).slice(-4 * OUTPUT_TAIL_CHARS); });
+      : await runStep(run, cwd, stop, (text) => { output = (output + text).slice(-4 * OUTPUT_TAIL_CHARS); });
     if (!stop.aborted && ended.code === 0) return null;
     const reason = signal.aborted ? "was stopped before it ended"
       : limit.aborted ? `did not end within ${Math.round(timeoutMs / 60_000)} minutes, the limit for the checkout, the install and the command together`
@@ -72,33 +73,35 @@ async function runInCheckout(opts: MergeCheckRunOptions, signal: AbortSignal): P
 
   const clean = async (): Promise<void> => {
     await fsp.rm(root, { recursive: true, force: true, maxRetries: 3 });
-    await runStep("git", ["worktree", "prune"], opts.repoDir, false, AbortSignal.timeout(KILL_WAIT_MS), () => {});
+    await runStep({ git: ["worktree", "prune"] }, opts.repoDir, AbortSignal.timeout(KILL_WAIT_MS), () => {});
   };
 
   await clean();
   try {
     await fsp.mkdir(root, { recursive: true });
+    const owner = gitSpawnOverridesForTree(opts.repoDir);
+    if (owner.uid !== undefined && owner.gid !== undefined) await fsp.chown(root, owner.uid, owner.gid);
     const failedCheckout = await step(
-      "could not be run: the checkout of the merged commit failed", "git",
-      gitArgsWithHooksDisabled(["--no-replace-objects", "worktree", "add", "--detach", checkout, opts.commit]), opts.repoDir,
+      "could not be run: the checkout of the merged commit failed",
+      { git: ["--no-replace-objects", "worktree", "add", "--detach", checkout, opts.commit] }, opts.repoDir,
     );
     if (failedCheckout) return failedCheckout;
 
     for (const raw of opts.install) {
       const install = opts.tuneInstall?.(raw) ?? raw;
-      const failedInstall = await step(`could not be run: \`${install}\` from \`agent.install\` failed`, install, [], checkout, true);
+      const failedInstall = await step(`could not be run: \`${install}\` from \`agent.install\` failed`, { shell: install }, checkout);
       if (failedInstall) return failedInstall;
     }
 
     // An install can rewrite committed files (npm and its lockfile); those are not what would merge.
     const failedRestore = opts.install.length === 0 ? null : await step(
-      "could not be run: the committed files could not be restored after the install", "git",
-      gitArgsWithHooksDisabled(["--no-replace-objects", "reset", "--hard", "--quiet", opts.commit]), checkout,
+      "could not be run: the committed files could not be restored after the install",
+      { git: ["--no-replace-objects", "reset", "--hard", "--quiet", opts.commit] }, checkout,
     );
     if (failedRestore) return failedRestore;
 
     output = "";
-    return await step("failed", opts.command, [], checkout, true) ?? { ok: true };
+    return await step("failed", { shell: opts.command }, checkout) ?? { ok: true };
   } finally {
     await clean().catch((err: unknown) => {
       console.warn(`[merge-check] could not remove ${root}: ${getErrorMessage(err)}`);
@@ -106,19 +109,23 @@ async function runInCheckout(opts: MergeCheckRunOptions, signal: AbortSignal): P
   }
 }
 
+type Run = { git: string[] } | { shell: string };
+
 function runStep(
-  file: string, args: string[], cwd: string, shell: boolean, stop: AbortSignal, onText: (text: string) => void,
+  run: Run, cwd: string, stop: AbortSignal, onText: (text: string) => void,
 ): Promise<{ code: number | null }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(file, args, {
+    const options: SpawnOptions = {
       cwd,
-      shell,
       // A process group of its own, so that what the command leaves behind can be ended with it.
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],
       // The worker image sets production, which leaves out the tools that a check needs.
       env: { ...process.env, NODE_ENV: "development" },
-    });
+    };
+    const child = "git" in run
+      ? spawn("git", gitArgsWithHooksDisabled(run.git), { ...options, ...gitSpawnOverridesForTree(cwd) })
+      : spawn("/bin/sh", ["-c", run.shell], { ...options, ...gitSpawnOverridesForTree(cwd) });
     for (const stream of [child.stdout, child.stderr]) {
       const decoder = new StringDecoder("utf8");
       stream?.on("data", (chunk: Buffer) => { onText(decoder.write(chunk)); });
