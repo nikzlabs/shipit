@@ -290,6 +290,22 @@ export function emitChatCard(
   }
 }
 
+/** For a card about another session (`outsideCardId`), which arrives at any moment of the recipient's turn. */
+export function emitOutsideCard(
+  runner: (CardRunner & { turnEpoch: number }) | undefined,
+  wsMessage: WsServerMessage,
+  persisted: PersistedMessage,
+  persist: CardPersistCtx,
+): void {
+  // Before a runner's first turn (epoch 0) it holds none of the rows that a save would replace.
+  if (!runner || runner.turnEpoch === 0) {
+    persist.chatHistoryManager.append(persist.sessionId, persisted);
+    runner?.emitMessage(wsMessage);
+    return;
+  }
+  emitChatCard(runner, wsMessage, persisted, persist);
+}
+
 export function updateRecordedCard(
   runner: Pick<SessionRunnerInterface, "recordedCards">,
   matches: (m: PersistedMessage) => boolean,

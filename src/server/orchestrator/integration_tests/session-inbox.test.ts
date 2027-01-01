@@ -85,6 +85,20 @@ describe("Integration: session message inbox", () => {
   const report = (body: string) =>
     app.inject({ method: "POST", url: `/api/sessions/${childId}/report`, payload: { body, severity: "warn" } });
 
+  /** The child's pull request merges while the parent watches it. */
+  const merge = async (prNumber = 7) => {
+    sessionManager.setMergeWatch(childId, { parentSessionId: parentId, state: "armed", registeredAt: new Date().toISOString() });
+    await app.mergeWatchManager!.handleChildPrTerminal({
+      sessionId: childId,
+      outcome: "merged",
+      prNumber,
+      prUrl: `https://github.com/o/r/pull/${prNumber}`,
+      prTitle: "Parser",
+      branch: "shipit/parser",
+    });
+    return { statusCode: 200 };
+  };
+
   const readInbox = async (sessionId: string, all = false) =>
     (await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/inbox/read`, payload: { all } }))
       .json().messages as { id: number; text: string; from?: { sessionId: string; relation: string } }[];
@@ -167,12 +181,13 @@ describe("Integration: session message inbox", () => {
         payload: { text: "Found on the way." },
       }),
     },
+    { kind: "child-merged", recipient: () => parentId, send: merge },
   ])("a $kind card keeps its place in the history after a reload, during a turn and after it (docs/191-card-persist-on-emit)", async ({ recipient, send }) => {
     const sessionId = recipient();
     const rows = async () => {
       const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/history` });
-      return (res.json() as { messages: { role: string; text: string; sessionReport?: unknown }[] }).messages
-        .map((m) => (m.sessionReport ? "card" : m.role === "user" ? "user" : m.text));
+      return (res.json() as { messages: { role: string; text: string; sessionReport?: unknown; childMerged?: unknown }[] }).messages
+        .map((m) => (m.sessionReport || m.childMerged ? "card" : m.role === "user" ? "user" : m.text));
     };
 
     const client = await TestClient.connect(port, sessionId);
@@ -200,6 +215,26 @@ describe("Integration: session message inbox", () => {
     step(nextTurn, "next");
     await finish(nextTurn);
     expect(await rows()).toEqual(["user", "before", "card", "after", "user", "card", "user", "next"]);
+  });
+
+  it("a report and then a child-merged card in one turn keep their order after a reload", async () => {
+    const client = await TestClient.connect(port, parentId);
+    await client.receive();
+    client.send({ type: "send_message", text: "Refactor the parser." });
+    const turn = await agentRun(0);
+    turn.initSession("agent-sid");
+    step(turn, "before");
+    await report("The PR is ready.");
+    await merge();
+    step(turn, "after");
+    await readInbox(parentId);
+    await finish(turn);
+    client.close();
+
+    const res = await app.inject({ method: "GET", url: `/api/sessions/${parentId}/history` });
+    const { messages } = res.json() as { messages: { text: string; sessionReport?: unknown; childMerged?: unknown }[] };
+    expect(messages.map((m) => (m.sessionReport ? "report" : m.childMerged ? "merged" : m.text)))
+      .toEqual(["Refactor the parser.", "before", "report", "merged", "after"]);
   });
 
   it("a card stays before the notice that it steers into the running turn, after a reload too (docs/191-card-persist-on-emit)", async () => {
@@ -237,14 +272,18 @@ describe("Integration: session message inbox", () => {
     if (steering) await waitFor(() => turnTakesMessages(runner), "the agent has the prompt");
     await report("Arrives in the turn.");
     await report("So does this one.");
+    await merge();
     first.emit("done", 1);
     const retry = await agentRun(1);
+    // A reload now gets an empty snapshot of the retry, which replaces the rows in progress.
+    expect(app.chatHistoryManager.load(parentId).filter((m) => m.inProgress)).toEqual([]);
     await readInbox(parentId);
     retry.emit("event", { type: "assistant", message: { content: [{ type: "text", text: "Read them." }] } });
     await finish(retry);
 
     const rows = app.chatHistoryManager.load(parentId);
     expect(rows.flatMap((m) => m.sessionReport?.body ?? [])).toEqual(["Starts the turn.", "Arrives in the turn.", "So does this one."]);
+    expect(rows.filter((m) => m.childMerged)).toHaveLength(1);
     expect(rows.at(-1)!.text).toBe("Read them.");
     expect(rows.filter((m) => m.isError)).toEqual([]);
   });
@@ -265,13 +304,16 @@ describe("Integration: session message inbox", () => {
     agent.emit("event", { type: "assistant", message: { content: [{ type: "text", text: "The job ended." }] } });
     expect(runner.running).toBe(true);
     await report("Found on the way.");
+    await merge();
     agent.emit("done", 1);
 
     const next = await agentRun(1);
     next.emit("event", { type: "assistant", message: { content: [{ type: "text", text: "Read it." }] } });
     await finish(next);
     client.close();
-    const rows = app.chatHistoryManager.load(parentId).map((m) => m.sessionReport?.body ?? m.text);
+    const rows = app.chatHistoryManager.load(parentId).map((m) => m.sessionReport?.body ?? m.childMerged?.prTitle ?? m.text);
+    expect(rows.filter((text) => text === "Parser")).toHaveLength(1);
+    expect(rows.indexOf("Parser")).toBe(rows.indexOf("Found on the way.") + 1);
     expect(rows.filter((text) => text === "Found on the way.")).toHaveLength(1);
     expect(rows.indexOf("Found on the way.")).toBeLessThan(rows.indexOf("Read it."));
   });

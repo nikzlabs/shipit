@@ -286,6 +286,11 @@ function likeEscape(value: string): string {
   return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
+/** The id of a card about another session: it reaches a turn from outside and is not its agent's work. */
+export function outsideCardId(message: PersistedMessage): string | undefined {
+  return message.sessionReport?.cardId ?? message.childMerged?.cardId;
+}
+
 interface SavedTurnRow {
   /** Null when a finalized notice or consult row already stands for the message. */
   id: number | null;
@@ -349,7 +354,7 @@ export class ChatHistoryManager {
   private stmtFinalizeInProgress;
   private stmtFinalizeConsultRows;
   private stmtLoadInProgressConsultRows;
-  private stmtLoadInProgressSessionReportRows;
+  private stmtLoadInProgressOutsideCardRows;
   private stmtLoadFinalizedConsultRows;
   private stmtFinalizeRowById;
   private stmtDeleteRowById;
@@ -424,8 +429,8 @@ export class ChatHistoryManager {
     this.stmtLoadFinalizedConsultRows = this.db.prepare(
       "SELECT id, sub_agent_consult FROM messages WHERE session_id = ? AND in_progress = 0 AND sub_agent_consult IS NOT NULL ORDER BY id",
     );
-    this.stmtLoadInProgressSessionReportRows = this.db.prepare(
-      "SELECT id, session_report FROM messages WHERE session_id = ? AND in_progress = 1 AND session_report IS NOT NULL",
+    this.stmtLoadInProgressOutsideCardRows = this.db.prepare(
+      "SELECT id, COALESCE(session_report, child_merged) AS card FROM messages WHERE session_id = ? AND in_progress = 1 AND (session_report IS NOT NULL OR child_merged IS NOT NULL)",
     );
     this.stmtFinalizeRowById = this.db.prepare("UPDATE messages SET in_progress = 0 WHERE id = ?");
     this.stmtDeleteRowById = this.db.prepare("DELETE FROM messages WHERE id = ?");
@@ -1322,7 +1327,7 @@ export class ChatHistoryManager {
       const next = messages.at(i);
       return id === null
         || message.subAgentConsult?.cardId !== next?.subAgentConsult?.cardId
-        || message.sessionReport?.cardId !== next?.sessionReport?.cardId
+        || outsideCardId(message) !== (next && outsideCardId(next))
         || message.noticeId !== next?.noticeId;
     });
     if (needsRewrite) return null;
@@ -1349,7 +1354,7 @@ export class ChatHistoryManager {
       if (msg.subAgentConsult) batchCardIds.add(msg.subAgentConsult.cardId);
     }
     this.preserveOrphanedConsultRows(sessionId, batchCardIds);
-    this.preserveOrphanedSessionReportRows(sessionId, messages);
+    this.preserveOrphanedOutsideCardRows(sessionId, messages);
 
     this.stmtDeleteInProgress.run(sessionId);
     return messages.map(this.turnRowInserter(sessionId));
@@ -1407,13 +1412,13 @@ export class ChatHistoryManager {
     }
   }
 
-  /** A turn can end without final rows (a Kill, a retry); what another session sent must outlive it. */
-  private preserveOrphanedSessionReportRows(sessionId: string, messages: PersistedMessage[]): void {
-    const rows = this.stmtLoadInProgressSessionReportRows.all(sessionId) as { id: number; session_report: string }[];
+  /** A turn can end without final rows (a Kill, for one); a card about another session must outlive it. */
+  private preserveOrphanedOutsideCardRows(sessionId: string, messages: PersistedMessage[]): void {
+    const rows = this.stmtLoadInProgressOutsideCardRows.all(sessionId) as { id: number; card: string }[];
     if (rows.length === 0) return;
-    const rebuilt = new Set(messages.map((m) => m.sessionReport?.cardId));
+    const rebuilt = new Set(messages.map(outsideCardId));
     for (const row of rows) {
-      if (!rebuilt.has((JSON.parse(row.session_report) as SessionReportCard).cardId)) this.stmtFinalizeRowById.run(row.id);
+      if (!rebuilt.has((JSON.parse(row.card) as { cardId: string }).cardId)) this.stmtFinalizeRowById.run(row.id);
     }
   }
 
