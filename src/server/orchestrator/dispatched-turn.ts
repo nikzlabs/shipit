@@ -13,7 +13,8 @@ import { withCodeMode } from "./code-mode.js";
 import { withAutoMemory } from "./claude-memory.js";
 import { withAutoCompactWindow } from "./claude-compact-window.js";
 import { sessionInstructionsKey, withSessionInstructions } from "./session-instructions-key.js";
-import { buildTurnMessages, emitNoticePostTurn } from "./chat-card-persistence.js";
+import { buildTurnMessages, emitNoticePostTurn, finalizeTurnRows } from "./chat-card-persistence.js";
+import { outsideCardId } from "./chat-history.js";
 import { resolveFileAttachments, resolveUploadRefs, formatFileContext, imageAttachmentRefusal } from "./validation.js";
 import { modelSelectionOf } from "./session-agent-env.js";
 import { saveImagesToUploadsDir, assembleAgentPrompt } from "./prompt-assembly.js";
@@ -542,11 +543,12 @@ async function runDispatchedTurnInner(
       onNoResultExit: async (code, stderrDetail) => {
         if (runner.disposed) return false;
         // Retrying partial work repeats side effects and clears the transcript before finalization.
+        // A card about another session is not this agent's work.
         const producedPartialWork =
           buildTurnMessages(
             runner.chatMessageGroups,
             runner.steeredMessages ?? [],
-            runner.recordedCards ?? [],
+            (runner.recordedCards ?? []).filter((c) => outsideCardId(c.message) === undefined),
             { inProgress: false },
           ).length > 0;
 
@@ -559,6 +561,8 @@ async function runDispatchedTurnInner(
               `retrying (attempt ${noResultRetries}/${MAX_NO_RESULT_RETRIES})`,
           );
           try {
+            // Only cards about other sessions are left. Final, they outlive the retry's empty snapshot.
+            finalizeTurnRows(deps.listenerDeps.chatHistoryManager, runner, runner.sessionId, { skipEmpty: true });
             warnUser("The agent didn't start on the first attempt — retrying…");
             await runOnce(attempt + 1);
             return true;

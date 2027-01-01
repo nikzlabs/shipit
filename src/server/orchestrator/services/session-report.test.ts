@@ -2,11 +2,14 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { DatabaseManager } from "../../shared/database.js";
 import { SessionManager } from "../sessions.js";
 import { ChatHistoryManager } from "../chat-history.js";
-import type {
-  SessionRunnerInterface,
-  SessionRunnerRegistry,
-  AgentDispatchOptions,
+import {
+  SessionRunner,
+  resetRunnerTurnState,
+  type SessionRunnerInterface,
+  type SessionRunnerRegistry,
+  type AgentDispatchOptions,
 } from "../session-runner.js";
+import { emitNoticeInTurn, finalizeTurnRows, persistTurnInProgress } from "../chat-card-persistence.js";
 import {
   deliverSessionReport,
   resolveSessionCohort,
@@ -140,6 +143,57 @@ describe("deliverSessionReport (docs/233)", () => {
     expect(parent?.emitted).toContainEqual(
       expect.objectContaining({ type: "session_report_card", sessionId: "parent" }),
     );
+  });
+
+  it.each([
+    { when: "before the turn resets the runner", reset: false, notice: false, expected: ["Found early.", "First step"] },
+    // That reset drops the notice too, which is not this card's doing.
+    { when: "before the reset, after a recorded notice", reset: false, notice: true, expected: ["Found early.", "First step"] },
+    { when: "after the turn recorded a notice", reset: true, notice: true, expected: ["Continuing on B.", "Found early.", "First step"] },
+  ])("keeps the card of a report that arrives while a new runner's first turn is set up, $when", async ({ reset, notice, expected }) => {
+    const runner = new SessionRunner({ sessionId: "parent", sessionDir: "/ws/parent", defaultAgentId: "claude" });
+    ctx.runners.set("parent", runner as unknown as FakeRunner);
+    const emitted: unknown[] = [];
+    runner.on("message", (m) => emitted.push(m));
+    runner.running = true;
+    if (reset) resetRunnerTurnState(runner);
+    if (notice) emitNoticeInTurn(runner, "parent", "Continuing on B.", ctx.chatHistoryManager);
+    await deliverSessionReport(ctx.deps, "elementalist", { body: "Found early." });
+
+    if (!reset) resetRunnerTurnState(runner);
+    runner.chatMessageGroups = [{ text: "First step", toolUse: [] }];
+    persistTurnInProgress(ctx.chatHistoryManager, runner, "parent");
+    finalizeTurnRows(ctx.chatHistoryManager, runner, "parent");
+
+    expect(ctx.chatHistoryManager.load("parent").map((m) => m.sessionReport?.body ?? m.text))
+      .toEqual(expected);
+    expect(emitted.filter((m) => (m as { type: string }).type === "session_report_card")).toHaveLength(1);
+    runner.dispose({ force: true });
+  });
+
+  // A Kill whose exit event is dropped ends a turn this way.
+  it("keeps the card once, in its place, when its turn ends without final rows", async () => {
+    const runner = new SessionRunner({ sessionId: "parent", sessionDir: "/ws/parent", defaultAgentId: "claude" });
+    ctx.runners.set("parent", runner as unknown as FakeRunner);
+    const save = (text: string) => {
+      runner.chatMessageGroups = [{ text, toolUse: [] }];
+      persistTurnInProgress(ctx.chatHistoryManager, runner, "parent");
+    };
+    runner.running = true;
+    resetRunnerTurnState(runner);
+    save("Killed turn");
+    await deliverSessionReport(ctx.deps, "elementalist", { body: "Found on the way." });
+    runner.running = false;
+
+    runner.running = true;
+    resetRunnerTurnState(runner);
+    save("Next turn");
+    save("Next turn, later");
+    finalizeTurnRows(ctx.chatHistoryManager, runner, "parent");
+
+    expect(ctx.chatHistoryManager.load("parent").map((m) => m.sessionReport?.body ?? m.text))
+      .toEqual(["Found on the way.", "Next turn, later"]);
+    runner.dispose({ force: true });
   });
 
   it.each(["fyi", "warn", "blocker"] as const)(

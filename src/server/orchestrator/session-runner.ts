@@ -132,6 +132,8 @@ export interface SteeredMessage {
   clientRequestId?: string;
   /** planning#691 — see `requeueInSendOrder`. */
   sendOrder?: number;
+  /** When it entered the turn, against the turn's cards. `sendOrder` can be older: a queued message keeps it. */
+  recordOrder?: number;
   /** docs/330-stop-returns-queued-messages — see `AgentDispatchOptions.steeredDispatch`. */
   steeredDispatch?: boolean;
 }
@@ -139,6 +141,8 @@ export interface SteeredMessage {
 // Add side-channel cards through emitChatCard so they persist at their transcript position.
 export interface RecordedChatCard {
   afterGroupIndex: number;
+  /** As `SteeredMessage.recordOrder`; a card without one follows the steers of its group. */
+  recordOrder?: number;
   message: PersistedMessage;
 }
 

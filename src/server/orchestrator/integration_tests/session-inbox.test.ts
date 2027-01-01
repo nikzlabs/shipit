@@ -24,6 +24,7 @@ import {
 } from "./test-helpers.js";
 import { testDispatch } from "./dispatch-test-helpers.js";
 import type { SessionRunnerRegistry } from "../session-runner.js";
+import { turnTakesMessages } from "../turn-stop-request.js";
 import type { SessionInfo } from "../../shared/types.js";
 
 /**
@@ -84,11 +85,33 @@ describe("Integration: session message inbox", () => {
   const report = (body: string) =>
     app.inject({ method: "POST", url: `/api/sessions/${childId}/report`, payload: { body, severity: "warn" } });
 
+  /** The child's pull request merges while the parent watches it. */
+  const merge = async (prNumber = 7) => {
+    sessionManager.setMergeWatch(childId, { parentSessionId: parentId, state: "armed", registeredAt: new Date().toISOString() });
+    await app.mergeWatchManager!.handleChildPrTerminal({
+      sessionId: childId,
+      outcome: "merged",
+      prNumber,
+      prUrl: `https://github.com/o/r/pull/${prNumber}`,
+      prTitle: "Parser",
+      branch: "shipit/parser",
+    });
+    return { statusCode: 200 };
+  };
+
   const readInbox = async (sessionId: string, all = false) =>
     (await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/inbox/read`, payload: { all } }))
       .json().messages as { id: number; text: string; from?: { sessionId: string; relation: string } }[];
 
   const agentRun = (index: number) => waitForClaude(() => agents[index] ?? null);
+
+  function step(agent: FakeClaudeProcess, id: string): void {
+    agent.emit("event", {
+      type: "assistant",
+      message: { content: [{ type: "text", text: id }, { type: "tool_use", id, name: "Bash", input: { command: "true" } }] },
+    });
+    agent.emit("event", { type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] } });
+  }
 
   async function finish(agent: FakeClaudeProcess): Promise<void> {
     agent.emit("event", { type: "result", subtype: "success", session_id: "agent-sid" });
@@ -145,6 +168,154 @@ describe("Integration: session message inbox", () => {
     expect(inboxTurn.lastPrompt.endsWith(INBOX_TURN_TEXT)).toBe(true);
     await finish(inboxTurn);
     expect(agents.filter((a) => a.runCalled)).toHaveLength(2);
+  });
+
+  it.each([
+    { kind: "report", recipient: () => parentId, send: () => report("Found on the way.") },
+    {
+      kind: "message",
+      recipient: () => childId,
+      send: () => app.inject({
+        method: "POST",
+        url: `/api/sessions/${parentId}/children/${childId}/message`,
+        payload: { text: "Found on the way." },
+      }),
+    },
+    { kind: "child-merged", recipient: () => parentId, send: merge },
+  ])("a $kind card keeps its place in the history after a reload, during a turn and after it (docs/191-card-persist-on-emit)", async ({ recipient, send }) => {
+    const sessionId = recipient();
+    const rows = async () => {
+      const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/history` });
+      return (res.json() as { messages: { role: string; text: string; sessionReport?: unknown; childMerged?: unknown }[] }).messages
+        .map((m) => (m.sessionReport || m.childMerged ? "card" : m.role === "user" ? "user" : m.text));
+    };
+
+    const client = await TestClient.connect(port, sessionId);
+    await client.receive();
+    client.send({ type: "send_message", text: "Refactor the parser." });
+    const turn = await agentRun(0);
+    turn.initSession("agent-sid");
+    step(turn, "before");
+    expect((await send()).statusCode).toBe(200);
+    expect(await rows()).toEqual(["user", "before", "card"]);
+    step(turn, "after");
+    expect(await rows()).toEqual(["user", "before", "card", "after"]);
+
+    await finish(turn);
+    const inboxTurn = await agentRun(1);
+    await finish(inboxTurn);
+    client.close();
+    expect(await rows()).toEqual(["user", "before", "card", "after", "user"]);
+
+    // An idle runner still holds its last turn.
+    const runner = app.runnerRegistry.get(sessionId)!;
+    await waitFor(() => !runner.agentBusy, "the inbox turn settled");
+    expect((await send()).statusCode).toBe(200);
+    const nextTurn = await agentRun(2);
+    step(nextTurn, "next");
+    await finish(nextTurn);
+    expect(await rows()).toEqual(["user", "before", "card", "after", "user", "card", "user", "next"]);
+  });
+
+  it("a report and then a child-merged card in one turn keep their order after a reload", async () => {
+    const client = await TestClient.connect(port, parentId);
+    await client.receive();
+    client.send({ type: "send_message", text: "Refactor the parser." });
+    const turn = await agentRun(0);
+    turn.initSession("agent-sid");
+    step(turn, "before");
+    await report("The PR is ready.");
+    await merge();
+    step(turn, "after");
+    await readInbox(parentId);
+    await finish(turn);
+    client.close();
+
+    const res = await app.inject({ method: "GET", url: `/api/sessions/${parentId}/history` });
+    const { messages } = res.json() as { messages: { text: string; sessionReport?: unknown; childMerged?: unknown }[] };
+    expect(messages.map((m) => (m.sessionReport ? "report" : m.childMerged ? "merged" : m.text)))
+      .toEqual(["Refactor the parser.", "before", "report", "merged", "after"]);
+  });
+
+  it("a card stays before the notice that it steers into the running turn, after a reload too (docs/191-card-persist-on-emit)", async () => {
+    credentialStore.setLiveSteering(true);
+    const order = async () => {
+      const res = await app.inject({ method: "GET", url: `/api/sessions/${parentId}/history` });
+      return (res.json() as { messages: { text: string; sessionReport?: unknown }[] }).messages
+        .map((m) => (m.sessionReport ? "card" : m.text));
+    };
+    const client = await TestClient.connect(port, parentId);
+    await client.receive();
+    client.send({ type: "send_message", text: "Refactor the parser." });
+    const turn = await agentRun(0);
+    turn.initSession("agent-sid");
+    const runner = app.runnerRegistry.get(parentId)!;
+    await waitFor(() => turnTakesMessages(runner), "the agent has the prompt");
+    step(turn, "On it.");
+
+    expect((await report("Found on the way.")).json().recipients[0].told).toBe("steered");
+    const notice = runner.steeredMessages[0]!;
+    await readInbox(parentId);
+    turn.emit("event", { type: "agent_user_replay", text: notice.assembledPrompt! });
+    turn.emit("event", { type: "assistant", message: { content: [{ type: "text", text: "Done." }] } });
+    await finish(turn);
+    client.close();
+
+    expect(await order()).toEqual(["Refactor the parser.", "On it.", "card", notice.text, "Done."]);
+  });
+
+  it.each([{ steering: false }, { steering: true }])("a card does not stop the retry of an agent that exits before any output, and survives it (live steering: $steering)", async ({ steering }) => {
+    credentialStore.setLiveSteering(steering);
+    await report("Starts the turn.");
+    const first = await agentRun(0);
+    const runner = app.runnerRegistry.get(parentId)!;
+    if (steering) await waitFor(() => turnTakesMessages(runner), "the agent has the prompt");
+    await report("Arrives in the turn.");
+    await report("So does this one.");
+    await merge();
+    first.emit("done", 1);
+    const retry = await agentRun(1);
+    // A reload now gets an empty snapshot of the retry, which replaces the rows in progress.
+    expect(app.chatHistoryManager.load(parentId).filter((m) => m.inProgress)).toEqual([]);
+    await readInbox(parentId);
+    retry.emit("event", { type: "assistant", message: { content: [{ type: "text", text: "Read them." }] } });
+    await finish(retry);
+
+    const rows = app.chatHistoryManager.load(parentId);
+    expect(rows.flatMap((m) => m.sessionReport?.body ?? [])).toEqual(["Starts the turn.", "Arrives in the turn.", "So does this one."]);
+    expect(rows.filter((m) => m.childMerged)).toHaveLength(1);
+    expect(rows.at(-1)!.text).toBe("Read them.");
+    expect(rows.filter((m) => m.isError)).toEqual([]);
+  });
+
+  it.each([{ steering: false }, { steering: true }])("a card in a turn that the agent began itself survives when the agent exits without a result (live steering: $steering)", async ({ steering }) => {
+    credentialStore.setLiveSteering(steering);
+    const client = await TestClient.connect(port, parentId);
+    await client.receive();
+    client.send({ type: "send_message", text: "Refactor the parser." });
+    const agent = await agentRun(0);
+    agent.initSession("agent-sid");
+    agent.emit("event", { type: "result", subtype: "success", session_id: "agent-sid" });
+    const runner = app.runnerRegistry.get(parentId)!;
+    // A one-shot process holds the commit until it exits.
+    await waitFor(() => !runner.running && (!steering || !runner.agentBusy), "the user's turn ended");
+
+    agent.emit("event", { type: "agent_self_wake", taskId: "job-1", status: "completed" });
+    agent.emit("event", { type: "assistant", message: { content: [{ type: "text", text: "The job ended." }] } });
+    expect(runner.running).toBe(true);
+    await report("Found on the way.");
+    await merge();
+    agent.emit("done", 1);
+
+    const next = await agentRun(1);
+    next.emit("event", { type: "assistant", message: { content: [{ type: "text", text: "Read it." }] } });
+    await finish(next);
+    client.close();
+    const rows = app.chatHistoryManager.load(parentId).map((m) => m.sessionReport?.body ?? m.childMerged?.prTitle ?? m.text);
+    expect(rows.filter((text) => text === "Parser")).toHaveLength(1);
+    expect(rows.indexOf("Parser")).toBe(rows.indexOf("Found on the way.") + 1);
+    expect(rows.filter((text) => text === "Found on the way.")).toHaveLength(1);
+    expect(rows.indexOf("Found on the way.")).toBeLessThan(rows.indexOf("Read it."));
   });
 
   it("tells the agent while its question waits, and the question waits on (docs/322 req 2)", async () => {

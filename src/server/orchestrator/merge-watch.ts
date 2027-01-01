@@ -5,7 +5,6 @@ import type {
   SessionInfo,
   SessionMergeWatch,
   SessionMergeWatchPr,
-  WsServerMessage,
 } from "../shared/types.js";
 import type { PrStatusSummary } from "../shared/types/github-types.js";
 import { MAX_QUOTA_REFUSALS, formatUtc, quotaWaitUntil } from "./quota-wait.js";
@@ -15,7 +14,7 @@ import { isAgentWorking } from "./session-runner.js";
 import { hasHeldDelivery } from "./held-turns.js";
 import type { PrTerminalStateInfo } from "./pr-status-poller.js";
 import type { TurnOutcome } from "./turn-settlement.js";
-import { emitNoticePostTurn } from "./chat-card-persistence.js";
+import { emitNoticePostTurn, emitOutsideCard } from "./chat-card-persistence.js";
 import { endSelfMergeWatchCard } from "./self-merge-watch-card.js";
 import { addUnreportedPr, mergedAfterReport, samePrOutcome, unreportedPrs, withUnreportedPrs } from "./merge-watch-prs.js";
 import { loadPrompt, fillPromptTokens } from "./load-prompt.js";
@@ -828,12 +827,12 @@ export class MergeWatchManager {
       ...(info.mergeSha ? { mergeSha: info.mergeSha } : {}),
       createdAt: new Date().toISOString(),
     };
-    this.deps.chatHistoryManager.append(parentId, { role: "assistant", text: "", childMerged: card });
-    const runner = this.deps.runnerRegistry.get(parentId);
-    if (runner) {
-      const message: WsServerMessage = { type: "child_merged_card", sessionId: parentId, card };
-      runner.emitMessage(message);
-    }
+    emitOutsideCard(
+      this.deps.runnerRegistry.get(parentId),
+      { type: "child_merged_card", sessionId: parentId, card },
+      { role: "assistant", text: "", childMerged: card },
+      { chatHistoryManager: this.deps.chatHistoryManager, sessionId: parentId },
+    );
   }
 }
 
