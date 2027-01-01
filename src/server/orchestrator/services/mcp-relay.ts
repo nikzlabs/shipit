@@ -83,8 +83,10 @@ function guardedLookup({ lookup = systemLookup, isRefused = isRefusedRelayAddres
         callback(err, "", 0);
         return;
       }
-      if (addresses.length === 0 || addresses.some((a) => isRefused(a.address))) {
-        callback(refusedAddress(hostname), "", 0);
+      try {
+        if (addresses.length === 0 || addresses.some((a) => isRefused(a.address))) throw refusedAddress(hostname);
+      } catch (refusal) {
+        callback(refusal as Error, "", 0);
         return;
       }
       if (options.all) callback(null, addresses);
@@ -163,33 +165,44 @@ function describeFailure(target: RelayTarget, err: unknown): string {
 function connectToServer(url: URL, host: string, network: RelayNetwork, signal: AbortSignal): Promise<net.Socket> {
   const { connectTimeoutMs = CONNECT_TIMEOUT_MS, connectRetryMs = CONNECT_RETRY_MS } = network;
   const secure = url.protocol === "https:";
+  const literal = net.isIP(host) !== 0;
   const address = { host, port: Number(url.port) || (secure ? 443 : 80), lookup: guardedLookup(network) };
   return new Promise((resolve, reject) => {
     const attempts = new Set<net.Socket>();
     let settled = false;
-    const settle = (winner: net.Socket | null, err?: unknown): void => {
+    const settle = (result: net.Socket | Error): void => {
       if (settled) return;
       settled = true;
       clearTimeout(deadline);
       clearInterval(retry);
       signal.removeEventListener("abort", onAbort);
-      for (const socket of attempts) if (socket !== winner) socket.destroy();
-      if (winner) resolve(winner);
-      else reject(err);
+      for (const socket of attempts) if (socket !== result) socket.destroy();
+      if (result instanceof net.Socket) resolve(result);
+      else reject(result);
     };
     const attempt = (): void => {
       const first = attempts.size === 0;
-      const socket = secure
-        ? tls.connect({ ...address, ALPNProtocols: ["http/1.1"], ...(net.isIP(host) === 0 ? { servername: host } : {}) })
-        : net.connect(address);
-      attempts.add(socket);
-      socket.once(secure ? "secureConnect" : "connect", () => settle(socket));
       // Only the first attempt's error ends the call, so a server that is away fails as fast as with one attempt.
-      socket.on("error", (err) => { if (first) settle(null, err); });
+      const failed = (err: unknown): void => { if (first) settle(err as Error); };
+      try {
+        // Node looks up names only.
+        if (literal && (network.isRefused ?? isRefusedRelayAddress)(host)) throw refusedAddress(host);
+        const socket = secure
+          ? tls.connect({ ...address, ...(literal ? {} : { servername: host }) })
+          : net.connect(address);
+        attempts.add(socket);
+        socket.setNoDelay(true);
+        socket.once(secure ? "secureConnect" : "connect", () => settle(socket));
+        socket.on("error", failed);
+        if (settled) socket.destroy();
+      } catch (err) {
+        // Uncaught in the timer, it would end the orchestrator.
+        failed(err);
+      }
     };
-    const onAbort = (): void => settle(null, signal.reason);
+    const onAbort = (): void => settle(signal.reason as Error);
     const deadline = setTimeout(() => {
-      settle(null, new Error(`no connection after ${connectTimeoutMs / 1000} seconds. Check that the server runs and that no firewall blocks it`));
+      settle(new Error(`no connection after ${connectTimeoutMs / 1000} seconds. Check that the server runs and that no firewall blocks it`));
     }, connectTimeoutMs);
     const retry = setInterval(attempt, connectRetryMs);
     signal.addEventListener("abort", onAbort);
@@ -212,24 +225,26 @@ export async function sendToRelayedServer(opts: {
   url.searchParams.set(RELAY_MARK_QUERY, "1");
   url.hash = "";
   const host = url.hostname.replace(/^\[|\]$/g, "");
-  // Node looks up names only.
-  if (net.isIP(host) !== 0 && (network.isRefused ?? isRefusedRelayAddress)(host)) {
-    throw new ServiceError(502, refusedAddress(host).message);
-  }
   const limit = AbortSignal.timeout(CALL_TIMEOUT_MS);
   const signal = opts.signal ? AbortSignal.any([opts.signal, limit]) : limit;
   const failed = (err: unknown): ServiceError => new ServiceError(502, describeFailure(target, err));
   const socket = await connectToServer(url, host, network, signal).catch((err: unknown) => { throw failed(err); });
   const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
-    const mod = url.protocol === "https:" ? https : http;
-    const req = mod.request(url, {
+    const secure = url.protocol === "https:";
+    const req = (secure ? https : http).request(url, {
       method: "POST",
       headers: { ...relayHeaders(target, opts.headers, opts.caller), "content-length": Buffer.byteLength(opts.body) },
       createConnection: () => socket,
+      // Without an agent, Node takes 80 for https too, and then names the port in `Host`.
+      defaultPort: secure ? 443 : 80,
       signal,
     }, resolve);
     req.on("error", (err) => reject(failed(err)));
     req.end(opts.body);
+  }).catch((err: unknown) => {
+    // A header that Node does not accept throws before the request owns the socket.
+    socket.destroy();
+    throw err;
   });
   // An error after the headers must not become an uncaught exception; the reader sees the stream end.
   response.on("error", () => undefined);
