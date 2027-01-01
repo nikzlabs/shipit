@@ -9,6 +9,7 @@ export const handleSessionDetails: Handler<WsSessionDetails> = (_ctx, data) => {
     agentGoal: data.agentGoal,
     ...(data.compactAfterMergeOff ? { compactAfterMergeOff: true } : {}),
     ...(data.agentCardsOffBy ? { agentCardsOffBy: data.agentCardsOffBy } : {}),
+    ...(data.agentMergeSetBy ? { agentMergeSetBy: data.agentMergeSetBy } : {}),
     ...(data.instructions ? { instructions: data.instructions } : {}),
   });
 };

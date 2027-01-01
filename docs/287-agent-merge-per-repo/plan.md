@@ -81,7 +81,7 @@ requirement 13 says their behaviour does not change:
 |---|---|
 | `kind === "sandbox"` | as today — `dangerousGitHubOps` decides (req 12) |
 | `kind === "ops"` | `not-sandbox`, unchanged wording (req 13) |
-| repo-bound | the repository's `allow_agent_merge` decides (req 4, 6) |
+| repo-bound | the repository's `allow_agent_merge` decides (req 4, 6), unless a session has a value of its own ([docs/362-agent-merge-per-session](../362-agent-merge-per-session/plan.md)) |
 
 `not-granted-repo` is the one new disposition: *"Agents cannot merge in this
 repository. The user turns this on in Project Settings."* (req 6)

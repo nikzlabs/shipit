@@ -187,6 +187,74 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
     });
   });
 
+  describe("uploads reach the agent once, without a warning", () => {
+    const IMAGE_A = "/uploads/a.png";
+    const IMAGE_B = "/uploads/b.png";
+    const PDF = "/uploads/report.pdf";
+    const TEXT = "/uploads/notes.txt";
+
+    const connectWithUploads = async () => {
+      const client = await TestClient.connect(port);
+      await client.receive();
+      const uploadsDir = path.join(path.dirname(sessionManager.get(client.sessionId)!.workspaceDir!), "uploads");
+      fs.mkdirSync(uploadsDir, { recursive: true });
+      for (const upload of [IMAGE_A, IMAGE_B, PDF, TEXT]) {
+        fs.writeFileSync(path.join(uploadsDir, path.basename(upload)), `content of ${upload}`);
+      }
+      return client;
+    };
+
+    const expectDeliveredOnce = (sessionId: string, text: string, uploads: string[]) => {
+      const attached = [...lastClaude.lastPrompt!.matchAll(/^- (\/uploads\/\S+)$|<file path="([^"]+)">/gm)]
+        .map((m) => m[1] ?? m[2]);
+      expect(attached.sort()).toEqual([...uploads].sort());
+
+      const history = chatHistoryManager.load(sessionId);
+      expect(history.filter((m) => m.text.includes("couldn't be read"))).toEqual([]);
+      const row = history.find((m) => m.role === "user" && m.text === text);
+      expect(row?.uploadPaths).toEqual(uploads);
+      expect(row?.images ?? []).toHaveLength(uploads.filter((u) => u.endsWith(".png")).length);
+    };
+
+    const cases: [string, string[]][] = [
+      ["one image", [IMAGE_A]],
+      ["two images", [IMAGE_A, IMAGE_B]],
+      ["an image with a PDF", [IMAGE_A, PDF]],
+      ["a text file", [TEXT]],
+    ];
+
+    it.each(cases)("%s", async (_name, uploads) => {
+      const client = await connectWithUploads();
+      const res = await dispatch(client.sessionId, { text: "look", uploads: uploads.map((p) => ({ path: p })) });
+      expect(res.statusCode).toBe(200);
+      await waitForClaude(() => lastClaude);
+      expectDeliveredOnce(client.sessionId, "look", uploads);
+      client.close();
+    });
+
+    it.each(cases)("%s, for a message that waited in the queue", async (_name, uploads) => {
+      const client = await connectWithUploads();
+      await dispatch(client.sessionId, { text: "first" });
+      const first = await waitForClaude(() => lastClaude);
+      const res = await dispatch(client.sessionId, { text: "look", uploads: uploads.map((p) => ({ path: p })) });
+      expect(res.json()).toMatchObject({ queued: true });
+      first.emit("event", { type: "result", subtype: "success", session_id: "cli" });
+      first.emit("done", 0);
+      await waitForClaude(() => lastClaude, first);
+      expectDeliveredOnce(client.sessionId, "look", uploads);
+      client.close();
+    });
+
+    it("400 — an upload that does not exist is refused before a turn starts", async () => {
+      const client = await connectWithUploads();
+      const res = await dispatch(client.sessionId, { text: "look", uploads: [{ path: "/uploads/gone.png" }] });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ error: expect.stringContaining("Upload not found") });
+      expect(lastClaude).toBe(null);
+      client.close();
+    });
+  });
+
   it("404 — an unknown session id returns not active", async () => {
     const res = await dispatch("nonexistent-session", { text: "go" });
     expect(res.statusCode).toBe(404);

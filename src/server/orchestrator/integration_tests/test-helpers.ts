@@ -445,11 +445,15 @@ export class StubGitHubAuthManager extends EventEmitter {
 
   async mergePullRequestAttempt(
     owner: string, repo: string, pullNumber: number, method = "merge", expectedSha?: string,
+    beforeSend?: () => string | null,
   ) {
     this.mergePullRequestCalls.push({
       owner, repo, pullNumber, method, ...(expectedSha ? { expectedSha } : {}),
     });
     await this._onMergeAttempt?.();
+    const refusal = beforeSend?.();
+    if (refusal) return { outcome: "refused" as const, message: refusal };
+    await this._whileMergeInFlight?.();
     if (this._mergeAttempt) return this._mergeAttempt;
     return { outcome: "merged" as const, message: "Pull request merged", mergeCommitSha: "merge-sha" };
   }
@@ -465,6 +469,12 @@ export class StubGitHubAuthManager extends EventEmitter {
   }
 
   private _onMergeAttempt: (() => Promise<void>) | null = null;
+  private _whileMergeInFlight: (() => Promise<void>) | null = null;
+  /** Runs after the last look at the permission; `setOnMergeAttempt` runs before it. */
+  setWhileMergeInFlight(fn: (() => Promise<void>) | null) {
+    this._whileMergeInFlight = fn;
+  }
+
   setOnMergeAttempt(fn: (() => Promise<void>) | null) {
     this._onMergeAttempt = fn;
   }

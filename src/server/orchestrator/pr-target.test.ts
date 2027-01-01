@@ -239,6 +239,21 @@ describe("mergeDisposition", () => {
     expect(mergeDisposition({} as SessionInfo, true)).toBe("allowed");
     expect(mergeDisposition({} as SessionInfo, false)).toBe("not-granted-repo");
   });
+
+  it("lets a session's value win over the repository in both directions (docs/362)", () => {
+    expect(mergeDisposition({} as SessionInfo, false, "allow")).toBe("allowed");
+    expect(mergeDisposition({} as SessionInfo, true, "deny")).toBe("denied-session");
+    expect(mergeDisposition({} as SessionInfo, true, "repository")).toBe("allowed");
+    expect(mergeDisposition({} as SessionInfo, false, "repository")).toBe("not-granted-repo");
+  });
+
+  it("never lets a session's value widen a sandbox or an ops session (docs/362)", () => {
+    const sandbox = (dangerousGitHubOps: boolean) =>
+      ({ kind: "sandbox", capabilities: { dangerousGitHubOps } }) as SessionInfo;
+    expect(mergeDisposition(sandbox(false), true, "allow")).toBe("not-granted");
+    expect(mergeDisposition(sandbox(true), true, "deny")).toBe("denied-session");
+    expect(mergeDisposition({ kind: "ops" } as SessionInfo, true, "allow")).toBe("not-sandbox");
+  });
 });
 
 describe("agentMergeOwnership (docs/287 req 5)", () => {

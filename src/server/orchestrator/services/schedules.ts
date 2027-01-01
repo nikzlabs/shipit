@@ -21,6 +21,7 @@ import { resolveUserRole } from "./session-role.js";
 import type { ScheduleNotes } from "../schedule-notes.js";
 import { ServiceError } from "./types.js";
 import { getErrorMessage } from "../validation.js";
+import { stripRemoteUrlCredentials } from "../git-utils.js";
 
 /**
  * docs/324-scheduled-sessions — reading and changing schedules (reqs 10, 17, 19, 26). Every
@@ -184,6 +185,8 @@ export function readScheduleSpec(
 ): SessionStartSpec {
   const parsed = parseSessionStartSpec(value);
   if ("problem" in parsed) throw new ServiceError(400, parsed.problem);
+  // A credential in the address would be shown wherever the schedule, its runs and its cards are.
+  if (parsed.spec.target.kind === "repo") parsed.spec.target.repoUrl = stripRemoteUrlCredentials(parsed.spec.target.repoUrl);
   const spec = opts.resolveRepoSpelling
     ? { ...parsed.spec, target: addedRepoTarget(parsed.spec.target, deps.repoStore) }
     : parsed.spec;
@@ -195,7 +198,7 @@ export function readScheduleSpec(
 function repoUrlOf(target: unknown): string | undefined {
   if (typeof target !== "object" || target === null) return undefined;
   const { kind, repoUrl } = target as { kind?: unknown; repoUrl?: unknown };
-  return kind === "repo" && typeof repoUrl === "string" ? repoUrl.trim() : undefined;
+  return kind === "repo" && typeof repoUrl === "string" ? stripRemoteUrlCredentials(repoUrl) : undefined;
 }
 
 /** A target that repeats the stored address keeps it exact, so a removed row is refused, not swapped. */

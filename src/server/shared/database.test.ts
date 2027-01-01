@@ -21,6 +21,7 @@ import {
   AT_API_RATES_MIGRATION,
   OLD_QUESTIONS_MIGRATION,
   REVIEW_PATH_MIGRATION,
+  SCHEDULE_CREDENTIALS_MIGRATION,
   DatabaseManager,
   MIGRATIONS,
 } from "./database.js";
@@ -1410,5 +1411,109 @@ describe("file reviews kept under one path (real migration)", () => {
       { id: "c2", review_id: "new-b" }, { id: "c3", review_id: "new-b" },
     ]);
     migrated.close();
+  });
+});
+
+describe("schedule addresses without credentials (real migration)", () => {
+  const CLEAN = "https://github.com/o/r";
+  const spec = (url: string, prompt = "p") => JSON.stringify({ target: { kind: "repo", repoUrl: url }, params: {}, prompt });
+  const PLAIN_SNAPSHOT = JSON.stringify({ action: "chat", messages: [{ role: "user", text: "Look at scheduleProposal and https://a:tok1@github.com/o/r" }] }); // gitleaks:allow
+  const targetOf = (json: string) => (JSON.parse(json) as { target: { repoUrl: string } }).target.repoUrl;
+
+  function seed(m: DatabaseManager): void {
+    const ins = (sql: string, ...args: unknown[]) => m.db.prepare(sql).run(...args);
+    const schedule = "INSERT INTO schedules (id, name, timing, time_zone, spec, active_since, needs_user_reason, created_at, updated_at) VALUES (?, 'A', '{}', 'UTC', ?, 'x', ?, 'x', 'x')";
+    ins(schedule, "s1", spec("https://a:tok1@github.com/o/r"), "The repository https://b:tok2@github.com/o/r?ref=dev is not trusted. Trust it."); // gitleaks:allow
+    ins(schedule, "s2", spec("git@github.com:o/r.git", "See https://github.com/o/r?ref=development."), null);
+    ins(schedule, "s3", spec("https://github.com/o/r?token=abc\\"), null);
+    ins(schedule, "s4", spec("https://u:pass'word@github.com/o/r"), "The repository https://u:pass'word@github.com/o/r is not trusted."); // gitleaks:allow
+    ins("INSERT INTO schedule_runs (id, schedule_id, spec, outcome, reason, created_at) VALUES ('r1', 's1', ?, 'failed', ?, 'x')",
+      spec("https://b:tok2@github.com/o/r?ref=dev"), "Could not clone (https://b:tok2@github.com/o/r?ref=dev). See https://b:tok2@github.com/o/r?ref=development, https://b:tok2@github.com/o/r?ref=dev.2, https://b:tok2@github.com/o/r?ref=dev#setup and https://example.com/help?article=quota#billing."); // gitleaks:allow
+    m.db.exec("INSERT INTO sessions (id, title, created_at, last_used_at) VALUES ('sess', 'S', 'x', 'x')");
+    const proposal = "INSERT INTO schedule_proposals (card_id, session_id, proposal, phase, created_at) VALUES (?, 'sess', ?, 'pending', 'x')";
+    ins(proposal, "sch-1", JSON.stringify({ kind: "create", spec: JSON.parse(spec("https://c:tok3@github.com/o/r")) })); // gitleaks:allow
+    ins(proposal, "sch-2", JSON.stringify({ kind: "update", changes: { spec: JSON.parse(spec("https://d:tok4@github.com/o/r")) } })); // gitleaks:allow
+    const card = {
+      cardId: "sch-2",
+      values: [{ label: "Target", before: "Repository https://e:tok5@github.com/o/r", after: "Repository https://h:tok8@github.com/o/other" }], // gitleaks:allow
+      prompt: { after: "Keep https://f:tok6@example.com/x as written." }, // gitleaks:allow
+      outcome: "The repository https://d:tok4@github.com/o/r is not added to ShipIt.", // gitleaks:allow
+    };
+    ins("INSERT INTO messages (session_id, role, content, schedule_proposal) VALUES ('sess', 'assistant', '', ?)", JSON.stringify(card));
+    ins("INSERT INTO messages (session_id, role, content, notice_id) VALUES ('sess', 'assistant', ?, 'workspace-stale-code')",
+      "ShipIt could not get the latest commits of https://b:tok2@github.com/o/r?ref=dev. Ask the agent to fetch."); // gitleaks:allow
+    ins("INSERT INTO messages (session_id, role, content, notice_id) VALUES ('sess', 'assistant', ?, 'workspace-stale-code')",
+      "ShipIt could not get the latest commits of https://gone:pa'ss@github.com/o/r. Ask the agent to fetch."); // gitleaks:allow
+    ins("INSERT INTO messages (session_id, role, content, notice_id) VALUES ('sess', 'assistant', ?, 'workspace-stale-code')",
+      "ShipIt could not get the latest commits of https://u:tok@dev.azure.com/org/My Project/_git/Repo. It has no access, or the repository is gone."); // gitleaks:allow
+    const snapshot = "INSERT INTO rewind_snapshots (id, session_id, action, payload_json, created_at_ms, expires_at_ms) VALUES (?, 'sess', 'rewind', ?, 0, 9)";
+    ins(snapshot, "with-card", JSON.stringify({ action: "chat", messages: [{ role: "assistant", text: "", scheduleProposal: card }] }));
+    ins(snapshot, "with-notice", JSON.stringify({ action: "chat", messages: [
+      { role: "assistant", text: "ShipIt could not get the latest commits of https://snap:tok9@github.com/o/r. Ask the agent to fetch.", noticeId: "workspace-stale-code" }, // gitleaks:allow
+      { role: "assistant", text: "", scheduleProposal: { values: [{ label: "Target", before: "Repository https://rw:tok10@github.com/o/r", after: "Sandbox" }] } }, // gitleaks:allow
+    ] }));
+    ins(snapshot, "plain", PLAIN_SNAPSHOT);
+  }
+
+  it("cleans each stored address and the texts ShipIt wrote with one, and nothing else", () => {
+    const m = new DatabaseManager(file);
+    seed(m);
+    m.db.pragma(`user_version = ${SCHEDULE_CREDENTIALS_MIGRATION}`);
+    m.close();
+
+    const migrated = new DatabaseManager(file);
+    const q = (sql: string) => migrated.db.prepare(sql).all() as Record<string, string>[];
+    const schedules = q("SELECT spec, needs_user_reason FROM schedules ORDER BY id");
+    expect(schedules.map((s) => targetOf(s.spec))).toEqual([CLEAN, "git@github.com:o/r.git", CLEAN, CLEAN]);
+    expect(schedules[0].needs_user_reason).toBe(`The repository ${CLEAN} is not trusted. Trust it.`);
+    expect(schedules[3].needs_user_reason).toBe(`The repository ${CLEAN} is not trusted.`);
+    expect(JSON.parse(schedules[1].spec).prompt).toBe("See https://github.com/o/r?ref=development.");
+    const [run] = q("SELECT spec, reason FROM schedule_runs");
+    expect(targetOf(run.spec)).toBe(CLEAN);
+    expect(run.reason).toBe(`Could not clone (${CLEAN}). See https://b:tok2@github.com/o/r?ref=development, https://b:tok2@github.com/o/r?ref=dev.2, https://b:tok2@github.com/o/r?ref=dev#setup and https://example.com/help?article=quota#billing.`); // gitleaks:allow
+    const proposals = q("SELECT proposal FROM schedule_proposals ORDER BY card_id").map((p) => JSON.parse(p.proposal));
+    expect(proposals[0].spec.target.repoUrl).toBe(CLEAN);
+    expect(proposals[1].changes.spec.target.repoUrl).toBe(CLEAN);
+    const [{ schedule_proposal }] = q("SELECT schedule_proposal FROM messages WHERE schedule_proposal IS NOT NULL");
+    expect(JSON.parse(schedule_proposal)).toEqual({
+      cardId: "sch-2",
+      values: [{ label: "Target", before: `Repository ${CLEAN}`, after: "Repository https://github.com/o/other" }],
+      prompt: { after: "Keep https://f:tok6@example.com/x as written." }, // gitleaks:allow
+      outcome: `The repository ${CLEAN} is not added to ShipIt.`,
+    });
+    expect(q("SELECT content FROM messages WHERE notice_id = 'workspace-stale-code' ORDER BY id")).toEqual([
+      { content: `ShipIt could not get the latest commits of ${CLEAN}. Ask the agent to fetch.` },
+      { content: `ShipIt could not get the latest commits of ${CLEAN}. Ask the agent to fetch.` },
+      { content: "ShipIt could not get the latest commits of https://dev.azure.com/org/My%20Project/_git/Repo. It has no access, or the repository is gone." },
+    ]);
+    const snapshots = Object.fromEntries(q("SELECT id, payload_json FROM rewind_snapshots").map((s) => [s.id, s.payload_json]));
+    expect(JSON.parse(snapshots["with-card"]).messages[0].scheduleProposal).toEqual(JSON.parse(schedule_proposal));
+    expect(JSON.parse(snapshots["with-notice"]).messages).toEqual([
+      { role: "assistant", text: `ShipIt could not get the latest commits of ${CLEAN}. Ask the agent to fetch.`, noticeId: "workspace-stale-code" },
+      { role: "assistant", text: "", scheduleProposal: { values: [{ label: "Target", before: `Repository ${CLEAN}`, after: "Sandbox" }] } },
+    ]);
+    expect(snapshots.plain).toBe(PLAIN_SNAPSHOT);
+    migrated.close();
+  });
+
+  it("changes nothing when replayed", () => {
+    const m = new DatabaseManager(file);
+    seed(m);
+    m.db.pragma(`user_version = ${SCHEDULE_CREDENTIALS_MIGRATION}`);
+    m.close();
+    const once = new DatabaseManager(file);
+    const dump = (d: DatabaseManager) => JSON.stringify([
+      d.db.prepare("SELECT * FROM schedules ORDER BY id").all(),
+      d.db.prepare("SELECT * FROM schedule_runs").all(),
+      d.db.prepare("SELECT * FROM schedule_proposals ORDER BY card_id").all(),
+      d.db.prepare("SELECT id, content, schedule_proposal FROM messages ORDER BY id").all(),
+      d.db.prepare("SELECT * FROM rewind_snapshots ORDER BY id").all(),
+    ]);
+    const first = dump(once);
+    once.db.pragma(`user_version = ${SCHEDULE_CREDENTIALS_MIGRATION}`);
+    once.close();
+    const twice = new DatabaseManager(file);
+    expect(dump(twice)).toBe(first);
+    twice.close();
   });
 });

@@ -126,17 +126,29 @@ describe("agentMergePullRequest — the repository's check command (docs/362-mer
 });
 
 describe("agentMergePullRequest", () => {
+  it("does not merge when the permission went away while the check command ran", async () => {
+    const github = makeGitHub();
+    const withdrawn = vi.fn(() => "Not merged — withdrawn.");
+    const guard = vi.fn(async (_target: unknown, o: { merge: (sha: string, baseMoved: () => void) => Promise<unknown> }) =>
+      ({ gate: "open", result: await o.merge(HEAD_SHA, () => {}) }));
+    const res = await agentMergePullRequest(makeGit(), github, {
+      number: 5, sessionId: "s1", remoteUrl: REMOTE, mergeCheck: { guard, lookup: vi.fn() } as never, withdrawn,
+    });
+    expect(res).toMatchObject({ success: false, message: "Not merged — withdrawn." });
+    expect(github.mergePullRequestAttempt).not.toHaveBeenCalled();
+  });
+
   it("merges when checks are green", async () => {
     const github = makeGitHub();
     const res = await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", mergeCheck: noCheckCommand, remoteUrl: REMOTE });
     expect(res.success).toBe(true);
-    expect(github.mergePullRequestAttempt).toHaveBeenCalledWith("o", "r", 5, "merge", HEAD_SHA);
+    expect(github.mergePullRequestAttempt).toHaveBeenCalledWith("o", "r", 5, "merge", HEAD_SHA, undefined);
   });
 
   it("forwards the chosen merge method", async () => {
     const github = makeGitHub();
     await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", mergeCheck: noCheckCommand, method: "squash", remoteUrl: REMOTE });
-    expect(github.mergePullRequestAttempt).toHaveBeenCalledWith("o", "r", 5, "squash", HEAD_SHA);
+    expect(github.mergePullRequestAttempt).toHaveBeenCalledWith("o", "r", 5, "squash", HEAD_SHA, undefined);
   });
 
   it("merges when GitHub reports no checks and no grace window applies", async () => {
@@ -197,8 +209,17 @@ describe("agentMergePullRequest", () => {
     const github = makeGitHub({}, gate({ rollupState: "PENDING" }));
     const res = await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", mergeCheck: noCheckCommand, auto: true, remoteUrl: REMOTE });
     expect(res.autoMergeEnabled).toBe(true);
-    expect(github.enableAutoMerge).toHaveBeenCalledWith("o", "r", 5, "MERGE");
+    expect(github.enableAutoMerge).toHaveBeenCalledWith("o", "r", 5, "MERGE", undefined);
     expect(github.mergePullRequestAttempt).not.toHaveBeenCalled();
+  });
+
+  it("has the permission read again just before --auto hands the merge to GitHub", async () => {
+    const github = makeGitHub({}, gate({ rollupState: "PENDING" }));
+    const withdrawn = () => "Not merged — withdrawn.";
+    await agentMergePullRequest(makeGit(), github, {
+      number: 5, sessionId: "s1", mergeCheck: noCheckCommand, auto: true, remoteUrl: REMOTE, withdrawn,
+    });
+    expect(github.enableAutoMerge).toHaveBeenCalledWith("o", "r", 5, "MERGE", withdrawn);
   });
 
   it("says what idle means when it records a repo-bound --auto request (docs/288-agent-merge-arming req 8)", async () => {

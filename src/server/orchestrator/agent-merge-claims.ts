@@ -219,23 +219,22 @@ export class AgentMergeClaimStore {
     return moved;
   }
 
-  cancelPendingForRepo(repoId: string, record?: (claim: AgentMergeClaim) => void): AgentMergeClaim[] {
+  cancelPending(
+    withdrawn: (claim: AgentMergeClaim) => boolean,
+    record?: (claim: AgentMergeClaim) => void,
+  ): AgentMergeClaim[] {
     let cancelled: AgentMergeClaim[] = [];
     this.db.transaction(() => {
-      const rows = this.db
-        .prepare("SELECT * FROM agent_merge_claims WHERE state = 'pending' AND repo_id = ?")
-        .all(repoId) as ClaimRow[];
-      this.db
-        .prepare("DELETE FROM agent_merge_claims WHERE state = 'pending' AND repo_id = ?")
-        .run(repoId);
-      cancelled = rows.map(fromRow);
-      for (const claim of cancelled) record?.(claim);
-
-      const inFlight = this.db
-        .prepare("SELECT session_id FROM agent_merge_claims WHERE state = 'merging' AND repo_id = ?")
-        .all(repoId) as { session_id: string }[];
-      for (const row of inFlight) {
-        if (this.mergeInFlight.has(row.session_id)) this.mergeCancelled.add(row.session_id);
+      cancelled = this.listPending().filter(withdrawn);
+      const remove = this.db.prepare("DELETE FROM agent_merge_claims WHERE state = 'pending' AND session_id = ?");
+      for (const claim of cancelled) {
+        remove.run(claim.sessionId);
+        record?.(claim);
+      }
+      for (const claim of this.list()) {
+        if (claim.state === "merging" && this.mergeInFlight.has(claim.sessionId) && withdrawn(claim)) {
+          this.mergeCancelled.add(claim.sessionId);
+        }
       }
     })();
     for (const claim of cancelled) this.changeListener(claim.sessionId);

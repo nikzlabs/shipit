@@ -491,6 +491,8 @@ export async function agentMergePullRequest(
     stillWanted?: () => boolean;
     /** When this command stops waiting for a check command that still runs. */
     checkDeadline?: number;
+    /** Why the merge may no longer go out, read just before a request to GitHub that causes one. */
+    withdrawn?: () => string | null;
     /** What the session's agent has running in the background, read as the request is recorded. */
     backgroundWork?: () => string[];
   },
@@ -529,7 +531,7 @@ export async function agentMergePullRequest(
     const lines = [
       `ShipIt will merge PR #${opts.number} at ${decision.sha.slice(0, 8)} once its checks pass `
       + "and this session is idle. It merges that exact commit — pushing again cancels the "
-      + "request, and so does withdrawing the repository's merge permission. A rebase ShipIt "
+      + "request, and so does withdrawing the permission to merge. A rebase ShipIt "
       + "makes itself moves the request to the rebased commit. The result appears in this "
       + "session's transcript, and a request that ends without a merge also reaches your inbox. The user can disarm it; "
       + "your next prompt then says so, and no turn starts.",
@@ -573,7 +575,9 @@ export async function agentMergePullRequest(
         mergeMethod === "merge" ? ("MERGE" as const)
         : mergeMethod === "squash" ? ("SQUASH" as const)
         : ("REBASE" as const);
-      const autoResult = await githubAuthManager.enableAutoMerge(owner, repo, opts.number, graphqlMethod);
+      const autoResult = await githubAuthManager.enableAutoMerge(
+        owner, repo, opts.number, graphqlMethod, opts.withdrawn,
+      );
       return {
         success: autoResult.success,
         message: autoResult.success
@@ -596,18 +600,18 @@ export async function agentMergePullRequest(
   const merge = async (
     _checkedSha: string | undefined, baseMoved: () => void,
   ): Promise<MergeAttempt | { outcome: "not-sent"; message: string }> => {
-    // The check command, or another merge, can take longer than the turn that asked.
-    const callerLeft = () => (opts.stillWanted?.() === false ? CALLER_LEFT : null);
+    // The check command, or another merge, can take longer than the turn that asked, or the permission.
+    const lastLook = () => (opts.stillWanted?.() === false ? CALLER_LEFT : opts.withdrawn?.() ?? null);
     const localHead = await opts.readLocalHead?.();
     if (localHead && (localHead.kind !== "head" || localHead.sha !== decision.sha)) {
       return { outcome: "not-sent", message: `Not merged — this workspace has moved past ${decision.sha.slice(0, 8)} since the merge was asked for. Merge again.` };
     }
     // No await between the final authorization/claim and the merge request.
-    const refusal = callerLeft() ?? opts.beforeMerge?.(decision.sha);
+    const refusal = lastLook() ?? opts.beforeMerge?.(decision.sha);
     if (refusal) return { outcome: "not-sent", message: refusal };
     // GitHub rejects atomically if the examined head has moved.
     const sent = await githubAuthManager.mergePullRequestAttempt(
-      owner, repo, opts.number, mergeMethod, decision.sha, ...(opts.stillWanted ? [callerLeft] : []),
+      owner, repo, opts.number, mergeMethod, decision.sha, opts.stillWanted || opts.withdrawn ? lastLook : undefined,
     );
     if (sent.outcome !== "refused") baseMoved();
     return sent;

@@ -29,6 +29,7 @@ import { getErrorMessage } from "./validation.js";
 import { markIssueStartedFromSeed } from "./issue-lifecycle.js";
 import { attachSeededIssue } from "./services/issue-sessions.js";
 import { setSessionAgentCards } from "./services/agent-cards.js";
+import { setSessionAgentMerge } from "./services/session-agent-merge.js";
 import { setSessionInstructions } from "./services/session-instructions.js";
 import { setSessionParent } from "./services/session-parent.js";
 import { dismissNonTurnFailure } from "./services/non-turn-work.js";
@@ -250,6 +251,18 @@ export async function registerSessionCrudRoutes(
         return setSessionAgentCards(deps, request.params.id, request.body.enabled);
       } catch (err) {
         sendServiceError(reply, err, "Failed to update the agent cards");
+      }
+    },
+  );
+
+  // docs/362-agent-merge-per-session req 5 — not `containerAccessible`, so no agent can set it.
+  app.put<{ Params: { id: string }; Body: { mode?: unknown } | null }>(
+    "/api/sessions/:id/agent-merge",
+    async (request, reply) => {
+      try {
+        return setSessionAgentMerge(deps, request.params.id, request.body?.mode);
+      } catch (err) {
+        sendServiceError(reply, err, "Failed to update whether agents may merge");
       }
     },
   );

@@ -24,13 +24,15 @@ export type RepoSettingFields = PreviewMediaGrants & {
 export interface SettingsReadDeps {
   agentRegistry: Pick<AgentRegistry, "list">;
   appWorkspaceDir: string;
-  sessionManager: Pick<SessionManager, "get">;
+  sessionManager: Pick<SessionManager, "get" | "agentMergeSetBy">;
   credentialStore?: CredentialStore | undefined;
   providerAccountManager?: ProviderAccountManager | undefined;
   egressAllowlistStore?: EgressAllowlistStore | undefined;
   /** Per-repository settings; the repository is the session's own binding. */
   repoStore?: {
     get(url: string): RepoSettingFields | undefined;
+    /** Joins the spellings of one repository, as the merge gate does. */
+    allowsAgentMerge(url: string): boolean;
   } | undefined;
   secretStore?: {
     loadSecretNames(repoUrl: string): string[];

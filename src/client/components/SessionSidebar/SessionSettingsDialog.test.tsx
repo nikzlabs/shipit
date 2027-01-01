@@ -236,6 +236,35 @@ describe("SessionSettingsDialog — agent cards (docs/359)", () => {
   });
 });
 
+describe("SessionSettingsDialog — whether agents may merge (docs/362)", () => {
+  const setBy = (agentMergeSetBy?: { sessionId: string; title: string; mode: "allow" | "deny" | "repository" }) =>
+    useSessionStore.setState({
+      sessionDetails: { s1: { sessionStatus: null, agentGoal: null, ...(agentMergeSetBy ? { agentMergeSetBy } : {}) } },
+    });
+
+  it("says nothing without a value, and shows one that hands the decision to the repository", () => {
+    stubFetch();
+    setBy();
+    renderDialog();
+    expect(screen.queryByTestId("session-agent-merge")).not.toBeInTheDocument();
+    act(() => setBy({ sessionId: "s1", title: "Mine", mode: "repository" }));
+    expect(screen.getByText("The repository decides whether agents may merge")).toBeInTheDocument();
+  });
+
+  it("names the session above that set it, and removes the value there", async () => {
+    const impl = stubFetch();
+    setBy({ sessionId: "parent-1", title: "Release work", mode: "deny" });
+    renderDialog();
+    expect(screen.getByText("Agents may not merge pull requests")).toBeInTheDocument();
+    expect(screen.getByTestId("session-agent-merge")).toHaveTextContent("Release work");
+    await userEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() =>
+      expect(impl.mock.calls.filter(([, init]) => init?.method === "PUT").map(([url, init]) => [url, init?.body]))
+        .toEqual([["/api/sessions/parent-1/agent-merge", '{"mode":null}']]),
+    );
+  });
+});
+
 describe("SessionSettingsDialog — session instructions (docs/360)", () => {
   const withInstructions = (instructions?: string) =>
     useSessionStore.setState({

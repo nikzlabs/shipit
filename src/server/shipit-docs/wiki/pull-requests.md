@@ -340,7 +340,9 @@ when the next turn starts; a merge the user makes moves
 the branch only at their next message, through "Start from the latest base". In
 a sandbox session the equivalent grant is **"Allow merging PRs"**, chosen when
 the sandbox is created, and there the branch is not moved for you. Ops sessions
-never merge. The mechanics are in `/shipit-docs/github.md`.
+never merge. An app that uses ShipIt's API can set for a session and those under
+it that agents may merge, or may not, and that wins over the repository:
+[sessions.md](sessions.md#whether-agents-may-merge-for-one-session). The mechanics are in `/shipit-docs/github.md`.
 
 **Marking a draft ready for review, and reopening a closed pull request, are
 yours and have no control in the UI**: `gh pr ready` and `gh pr reopen <n>`.

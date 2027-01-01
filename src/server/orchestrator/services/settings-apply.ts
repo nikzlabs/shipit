@@ -1,4 +1,4 @@
-import type { AgentId, CredentialRoute, RepoInfo, WsServerMessage } from "../../shared/types.js";
+import type { AgentId, CredentialRoute, RepoInfo } from "../../shared/types.js";
 import type { McpServerConfig } from "../../shared/types/mcp-types.js";
 import { PREVIEW_MEDIA, type PreviewMediaGrants } from "../../shared/preview-media.js";
 import {
@@ -11,9 +11,7 @@ import {
 } from "../../shared/settings-catalogue/index.js";
 import type { ApplyOutcome } from "../../shared/settings-catalogue/index.js";
 import type { AgentMergeClaimStore } from "../agent-merge-claims.js";
-import { storeAgentMergeEnded, tellAgentMergeEnded } from "./agent-merge-agent-notice.js";
 import type { ChatHistoryManager } from "../chat-history.js";
-import { buildSystemNotice } from "../chat-card-persistence.js";
 import type { CredentialStore } from "../credential-store.js";
 import { EGRESS_GLOBAL_SCOPE } from "../egress-allowlist-store.js";
 import type { EgressAllowlistStore } from "../egress-allowlist-store.js";
@@ -28,6 +26,7 @@ import type { ProviderAccountManager } from "../provider-account-manager.js";
 import type { RepoStore } from "../repo-store.js";
 import type { ServiceManager } from "../service-manager.js";
 import type { SessionRunnerRegistry } from "../session-runner.js";
+import type { SessionManager } from "../sessions.js";
 import { refreshAgentEnvForAllSessions } from "../session-agent-env.js";
 import { getErrorMessage } from "../validation.js";
 import { disconnectServer } from "./mcp-oauth.js";
@@ -43,6 +42,7 @@ import {
   setRepoColorIndex,
   setRepoHidden,
 } from "./repos.js";
+import { cancelWithdrawnMergeRequests } from "./session-agent-merge.js";
 import {
   renameProviderAccount,
   reorderProviderAccounts,
@@ -543,6 +543,7 @@ export interface RepoSettingsApplyDeps extends SettingsBroadcastDeps {
   chatHistoryManager: ChatHistoryManager;
   runnerRegistry?: SessionRunnerRegistry | undefined;
   agentMergeClaims?: AgentMergeClaimStore | undefined;
+  sessionManager?: Pick<SessionManager, "agentMergeSetBy"> | undefined;
 }
 
 export interface RepoSettingsPatch extends PreviewMediaGrants {
@@ -566,23 +567,14 @@ export interface RepoSettingsWriteResult {
  * leave claims pending against a permission that no longer exists.
  */
 function cancelAgentMergeRequests(deps: RepoSettingsApplyDeps, id: string): void {
-  if (!id || !deps.agentMergeClaims) return;
-  // Persist inside the cancellation transaction; broadcast only after commit.
-  const pending: { sessionId: string; ws: WsServerMessage; told: boolean }[] = [];
-  const claims = deps.agentMergeClaims;
-  claims.cancelPendingForRepo(id, (claim) => {
-    const message = `Cancelled the merge request for pull request #${claim.prNumber}: agent merging was `
-      + "turned off for this repository. Nothing was merged.";
-    const { ws, persisted } = buildSystemNotice(claim.sessionId, message, "info");
-    deps.chatHistoryManager.append(claim.sessionId, persisted);
-    // docs/343-agent-merge-cancel-notice — stored in the same transaction, told after it.
-    const told = storeAgentMergeEnded(claims, claim.sessionId, claim.prNumber, message);
-    pending.push({ sessionId: claim.sessionId, ws, told });
-  });
-  for (const { sessionId, ws, told } of pending) {
-    deps.runnerRegistry?.get(sessionId)?.emitMessage(ws);
-    if (told) tellAgentMergeEnded(claims, sessionId);
-  }
+  if (!id) return;
+  const told = cancelWithdrawnMergeRequests(
+    deps,
+    // Under a session's "allow" the repository does not decide (docs/362-agent-merge-per-session req 3).
+    (claim) => claim.repoId === id && deps.sessionManager?.agentMergeSetBy(claim.sessionId)?.mode !== "allow",
+    "agent merging was turned off for this repository, and only the user can change that",
+  );
+  if (!told) throw new Error("the sessions were not told");
 }
 
 export async function applyRepoSettings(
@@ -632,7 +624,7 @@ export async function applyRepoSettings(
             // The executor rechecks the grant, so a claim left pending will not
             // merge — but this cannot promise the cancellation notices landed.
             outcomes.push(applyUncertain(
-              "Agent merging is off for this repository, but ShipIt could not cancel the merge requests "
+              "Agent merging is off for this repository, but ShipIt could not finish cancelling the merge requests "
               + "already claimed under it. They will not merge, and the sessions holding them were not told.",
             ));
           }
