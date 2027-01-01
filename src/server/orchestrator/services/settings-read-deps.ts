@@ -31,6 +31,8 @@ export interface SettingsReadDeps {
   /** Per-repository settings; the repository is the session's own binding. */
   repoStore?: {
     get(url: string): RepoSettingFields | undefined;
+    /** Joins the spellings of one repository, as the merge gate does. */
+    allowsAgentMerge(url: string): boolean;
   } | undefined;
   secretStore?: {
     loadSecretNames(repoUrl: string): string[];

@@ -394,6 +394,8 @@ export async function agentMergePullRequest(
     /** Keep the claim until reconciliation resolves the uncertain outcome. */
     onIndeterminate?: (expectedSha: string) => Promise<void>;
     onArm?: (expectedSha: string) => string | null;
+    /** Why the merge may no longer go out, read just before a request to GitHub that causes one. */
+    withdrawn?: () => string | null;
     /** What the session's agent has running in the background, read as the request is recorded. */
     backgroundWork?: () => string[];
   },
@@ -432,7 +434,7 @@ export async function agentMergePullRequest(
     const lines = [
       `ShipIt will merge PR #${opts.number} at ${decision.sha.slice(0, 8)} once its checks pass `
       + "and this session is idle. It merges that exact commit — pushing again cancels the "
-      + "request, and so does withdrawing the repository's merge permission. A rebase ShipIt "
+      + "request, and so does withdrawing the permission to merge. A rebase ShipIt "
       + "makes itself moves the request to the rebased commit. The result appears in this "
       + "session's transcript, and a request that ends without a merge also reaches your inbox. The user can disarm it; "
       + "your next prompt then says so, and no turn starts.",
@@ -460,7 +462,9 @@ export async function agentMergePullRequest(
         mergeMethod === "merge" ? ("MERGE" as const)
         : mergeMethod === "squash" ? ("SQUASH" as const)
         : ("REBASE" as const);
-      const autoResult = await githubAuthManager.enableAutoMerge(owner, repo, opts.number, graphqlMethod);
+      const autoResult = await githubAuthManager.enableAutoMerge(
+        owner, repo, opts.number, graphqlMethod, opts.withdrawn,
+      );
       return {
         success: autoResult.success,
         message: autoResult.success
@@ -486,7 +490,7 @@ export async function agentMergePullRequest(
 
   // GitHub rejects atomically if the examined head has moved.
   const attempt = await githubAuthManager.mergePullRequestAttempt(
-    owner, repo, opts.number, mergeMethod, decision.sha,
+    owner, repo, opts.number, mergeMethod, decision.sha, opts.withdrawn,
   );
 
   if (attempt.outcome === "indeterminate") {

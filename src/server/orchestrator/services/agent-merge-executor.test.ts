@@ -628,6 +628,15 @@ describe("runOneRequest — the permission (req 4)", () => {
     expect(notices().join(" ")).toContain("was withdrawn");
   });
 
+  it("does not send the merge when the session loses the pull request during the checks read", async () => {
+    const gh = github({ onRead: () => {
+      dbManager.db.prepare("UPDATE sessions SET pr_number = NULL, pr_repo_id = NULL WHERE id = ?").run(SESSION);
+    } });
+    const out = await runOneRequest(deps({ githubAuthManager: gh }), armed());
+    expect(out.result).toBe("ended");
+    expect(gh.merges).toEqual([]);
+  });
+
   it("does not send the merge when the grant goes during the wrapper's own read", async () => {
     let granted = true;
     const gh = github({ onMerge: () => { granted = false; } });

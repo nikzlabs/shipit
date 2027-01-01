@@ -568,12 +568,13 @@ export interface RepoSettingsWriteResult {
  */
 function cancelAgentMergeRequests(deps: RepoSettingsApplyDeps, id: string): void {
   if (!id) return;
-  cancelWithdrawnMergeRequests(
+  const told = cancelWithdrawnMergeRequests(
     deps,
     // Under a session's "allow" the repository does not decide (docs/362-agent-merge-per-session req 3).
     (claim) => claim.repoId === id && deps.sessionManager?.agentMergeSetBy(claim.sessionId)?.mode !== "allow",
-    "agent merging was turned off for this repository",
+    "agent merging was turned off for this repository, and only the user can change that",
   );
+  if (!told) throw new Error("the sessions were not told");
 }
 
 export async function applyRepoSettings(
@@ -623,7 +624,7 @@ export async function applyRepoSettings(
             // The executor rechecks the grant, so a claim left pending will not
             // merge — but this cannot promise the cancellation notices landed.
             outcomes.push(applyUncertain(
-              "Agent merging is off for this repository, but ShipIt could not cancel the merge requests "
+              "Agent merging is off for this repository, but ShipIt could not finish cancelling the merge requests "
               + "already claimed under it. They will not merge, and the sessions holding them were not told.",
             ));
           }

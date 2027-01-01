@@ -29,7 +29,7 @@ decides there.
 
 `agentMergeDisposition` (`services/session-agent-merge.ts`) is the one place that joins the
 value with the repository's permission. The merge route asks it when the command arrives and
-again just before the merge or the arming; the executor of `--auto` asks it at each pass and
+again just before the merge or the arming, also after the last read before the merge call; the executor of `--auto` asks it at each pass and
 just before the merge. Ownership of the pull request, the checks and the exact commit are
 decided after it, unchanged.
 
@@ -49,7 +49,9 @@ the user chose for it.
 An armed `--auto` request ends, with a notice in the chat and to the agent, when the value
 changes, when the session moves to another parent, or when the repository's permission goes
 off. Each time only the requests that lost their permission end: under an `allow`, the
-repository's switch ends nothing. If that write fails, the executor still asks the gate.
+repository's switch ends nothing. When a notice cannot be stored, the request ends without
+it, so that permission given again cannot revive an old request. When the request cannot be ended
+either, the call answers 500, with the value stored.
 
 A sandbox's `--auto` hands the merge to GitHub, and a later `deny` does not take that back.
 The sandbox's own grant has the same limit.
@@ -58,9 +60,13 @@ The sandbox's own grant has the same limit.
 
 `PUT /api/sessions/:id/agent-merge` with `{ "mode": "allow" | "deny" | "repository" | null }`
 answers `{ mode, setBy }`: what was sent, and the session whose value holds here
-(`{ sessionId, title, mode }`) or `null`. 404 for an unknown session, 400 for another value
+(`{ sessionId, title, mode }`) or `null`. 404 for an unknown session and for
+one of the warm pool or a draft before its first message, which would carry the value into the
+session that someone opens next; 400 for another value
 or a body without `mode`. It does not set `containerAccessible`, so
-`api-container-guard.ts` refuses an agent container and a Compose container.
+`api-container-guard.ts` refuses an agent container and a Compose container. The dogfood
+instance (`RUNTIME_MODE=local`) has no containers, so there an agent's request looks like the
+user's, as on every such route.
 
 ## What the agent and the user see (reqs 7, 8)
 

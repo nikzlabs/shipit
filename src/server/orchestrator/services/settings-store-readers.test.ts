@@ -65,7 +65,10 @@ function deps(over: Partial<SettingsReadDeps> = {}): SettingsReadDeps {
       getSessionOverride: () => null,
       resolveContained: () => true,
     } as unknown as SettingsReadDeps["egressAllowlistStore"],
-    repoStore: { get: (url: string) => (url === REPO_URL ? repo : undefined) },
+    repoStore: {
+      get: (url: string) => (url === REPO_URL ? repo : undefined),
+      allowsAgentMerge: (url: string) => url === REPO_URL && repo?.allowAgentMerge === true,
+    },
     secretStore: {
       loadSecretNames: () => Object.keys(secrets),
       loadSecrets: () => ({ ...secrets }),

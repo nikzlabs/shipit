@@ -1230,7 +1230,26 @@ export async function registerGitHubRoutes(
             localHead = { kind: "unreadable", reason: getErrorMessage(err) };
           }
         }
+        // Permission and PR ownership can change during every await on the way to the merge.
+        const gone = (): string | null => {
+          const live = sessionManager.get(request.params.id);
+          if (!live) return "this session no longer exists.";
+          if (agentMergeDisposition(deps, live) !== "allowed") {
+            return agentMergeAnswer(live, sessionManager.agentMergeSetBy(live.id))
+              ?? "the permission to merge in this repository was withdrawn while ShipIt was preparing "
+                + "the request. Only the user can change it, in Project Settings → Deployments.";
+          }
+          if (repoBound && (live.prNumber !== num || live.prRepoId !== claimRepoId)) {
+            return `PR #${num} is no longer the pull request ShipIt opened for this session.`;
+          }
+          return null;
+        };
+        const withdrawn = (): string | null => {
+          const why = gone();
+          return why && `Not merged — ${why} Nothing was merged.`;
+        };
         const result = await agentMergePullRequest(git, deps.githubAuthManager, {
+          withdrawn,
           number: num,
           sessionId: request.params.id,
           method: request.body?.method,
@@ -1256,17 +1275,8 @@ export async function registerGitHubRoutes(
           ...(claimDeps && claimRepoId && turn
             ? {
               beforeMerge: (expectedSha: string) => {
-                // Permission and PR ownership can change during the preceding awaits.
-                const live = sessionManager.get(request.params.id);
-                if (!live) return "Not merged — this session no longer exists.";
-                if (agentMergeDisposition(deps, live) !== "allowed") {
-                  return "Not merged — the permission to merge in this repository was withdrawn while "
-                    + "ShipIt was preparing the merge. Nothing was merged.";
-                }
-                if (live.prNumber !== num || live.prRepoId !== claimRepoId) {
-                  return `Not merged — PR #${num} is no longer the pull request ShipIt opened for `
-                    + "this session. Nothing was merged.";
-                }
+                const refusal = withdrawn();
+                if (refusal) return refusal;
                 // Held until the request resolves: the turn can end before GitHub answers.
                 settlementHeld = claimDeps.claims.beginSettlement(request.params.id);
                 const prior = claimDeps.claims.get(request.params.id);
@@ -1285,16 +1295,8 @@ export async function registerGitHubRoutes(
                 return null;
               },
               onArm: (expectedSha: string) => {
-                const live = sessionManager.get(request.params.id);
-                if (!live) return "Not armed — this session no longer exists.";
-                if (agentMergeDisposition(deps, live) !== "allowed") {
-                  return "Not armed — the permission to merge in this repository was withdrawn while "
-                    + "ShipIt was preparing the request. Nothing was armed.";
-                }
-                if (live.prNumber !== num || live.prRepoId !== claimRepoId) {
-                  return `Not armed — PR #${num} is no longer the pull request ShipIt opened for `
-                    + "this session.";
-                }
+                const why = gone();
+                if (why) return `Not armed — ${why} Nothing was armed.`;
                 if (!claimDeps.claims.arm({
                   sessionId: request.params.id,
                   repoId: claimRepoId,

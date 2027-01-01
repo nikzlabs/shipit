@@ -7,7 +7,7 @@ import { Button } from "./ui/button.js";
 export function SessionAgentMerge({ sessionId, isSandbox }: { sessionId: string; isSandbox: boolean }) {
   const setBy = useSessionStore((s) => s.sessionDetails[sessionId]?.agentMergeSetBy);
   const [removing, setRemoving] = useState(false);
-  if (!setBy || setBy.mode === "repository") return null;
+  if (!setBy) return null;
 
   const remove = async () => {
     setRemoving(true);
@@ -26,7 +26,9 @@ export function SessionAgentMerge({ sessionId, isSandbox }: { sessionId: string;
     }
   };
 
-  const title = setBy.mode === "deny"
+  const title = setBy.mode === "repository"
+    ? "The repository decides whether agents may merge"
+    : setBy.mode === "deny"
     ? "Agents may not merge pull requests"
     // A sandbox's own merges stay with its "Allow merging PRs" grant.
     : isSandbox
@@ -44,7 +46,7 @@ export function SessionAgentMerge({ sessionId, isSandbox }: { sessionId: string;
       <div className="min-w-0 flex-1">
         <div className="text-[13px] font-semibold text-(--color-text-primary)">{title}</div>
         <p className="mt-0.5 text-xs break-words text-(--color-text-secondary)">
-          {where} It wins over the repository’s setting.
+          {where} It wins over {setBy.mode === "repository" ? "a value from a session above" : "the repository’s setting"}.
         </p>
       </div>
       <Button variant="secondary" size="sm" disabled={removing} onClick={() => void remove()}>

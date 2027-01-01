@@ -349,6 +349,7 @@ export async function enableAutoMerge(
   repo: string,
   pullNumber: number,
   method: "MERGE" | "SQUASH" | "REBASE" = "MERGE",
+  beforeSend?: () => string | null,
 ): Promise<{ success: boolean; message: string; unanswered?: boolean }> {
   const prRes = await fetchGitHub(
     `https://api.github.com/repos/${owner}/${repo}/pulls/${pullNumber}`,
@@ -364,6 +365,8 @@ export async function enableAutoMerge(
   const nodeId = prData.node_id;
   const commitHeadline = prData.title;
   const commitBody = prData.body ?? "";
+  const refusal = beforeSend?.();
+  if (refusal) return { success: false, message: refusal };
 
   // Override repo defaults so the merge commit uses the PR title and body.
   const graphqlRes = await fetchGitHubGraphQL(

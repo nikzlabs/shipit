@@ -4,6 +4,7 @@ import { SANDBOX_GRANT_LABELS } from "../../shared/schedule-describe.js";
 import type { AgentMergeClaim, AgentMergeClaimStore } from "../agent-merge-claims.js";
 import { buildSystemNotice } from "../chat-card-persistence.js";
 import type { ChatHistoryManager } from "../chat-history.js";
+import { repoId } from "../git-utils.js";
 import { mergeDisposition } from "../pr-target.js";
 import type { RepoStore } from "../repo-store.js";
 import type { SessionRunnerRegistry } from "../session-runner.js";
@@ -41,6 +42,9 @@ export function agentMergeAnswer(session: SessionInfo, setBy: AgentMergeSetBy | 
         + "Only the user can change it, in the sandbox's settings.";
   }
   if (setBy?.mode === "allow") {
+    if (!repoId(session.remoteUrl ?? "")) {
+      return "Agents cannot merge in this session: ShipIt merges for an agent only in a GitHub repository.";
+    }
     return `Agents may merge their own pull requests in this session. ${setWhere(session, setBy)}`;
   }
   return null;
@@ -60,28 +64,39 @@ export interface CancelAgentMergeDeps {
   agentMergeClaims?: AgentMergeClaimStore | undefined;
 }
 
-/** Ends the merge requests whose permission is gone. Call it after the write that took it. */
+/**
+ * Ends the merge requests whose permission is gone. Call it after the write that took it. False when
+ * they ended without their notices; throws when they could not be ended.
+ */
 export function cancelWithdrawnMergeRequests(
   deps: CancelAgentMergeDeps,
   withdrawn: (claim: AgentMergeClaim) => boolean,
   why: string,
-): void {
+): boolean {
   const claims = deps.agentMergeClaims;
-  if (!claims) return;
+  if (!claims) return true;
   // Persist inside the cancellation transaction; broadcast only after commit.
   const pending: { sessionId: string; ws: WsServerMessage; told: boolean }[] = [];
-  claims.cancelPending(withdrawn, (claim) => {
-    const message = `Cancelled the merge request for pull request #${claim.prNumber}: ${why}. Nothing was merged.`;
-    const { ws, persisted } = buildSystemNotice(claim.sessionId, message, "info");
-    deps.chatHistoryManager.append(claim.sessionId, persisted);
-    // docs/343-agent-merge-cancel-notice — stored in the same transaction, told after it.
-    const told = storeAgentMergeEnded(claims, claim.sessionId, claim.prNumber, message);
-    pending.push({ sessionId: claim.sessionId, ws, told });
-  });
+  try {
+    claims.cancelPending(withdrawn, (claim) => {
+      const message = `Cancelled the merge request for pull request #${claim.prNumber}: ${why}. Nothing was merged.`;
+      const { ws, persisted } = buildSystemNotice(claim.sessionId, message, "info");
+      deps.chatHistoryManager.append(claim.sessionId, persisted);
+      // docs/343-agent-merge-cancel-notice — stored in the same transaction, told after it.
+      const told = storeAgentMergeEnded(claims, claim.sessionId, claim.prNumber, message);
+      pending.push({ sessionId: claim.sessionId, ws, told });
+    });
+  } catch (err) {
+    // Without the notices, so that permission given again cannot revive an old request.
+    console.error("[agent-merge] storing the notices of cancelled merge requests failed:", err);
+    claims.cancelPending(withdrawn);
+    return false;
+  }
   for (const { sessionId, ws, told } of pending) {
     deps.runnerRegistry?.get(sessionId)?.emitMessage(ws);
     if (told) tellAgentMergeEnded(claims, sessionId);
   }
+  return true;
 }
 
 export interface SessionAgentMergeDeps extends CancelAgentMergeDeps {
@@ -93,16 +108,11 @@ export interface SessionAgentMergeDeps extends CancelAgentMergeDeps {
 export function applyAgentMergeChange(deps: SessionAgentMergeDeps, sessionId: string): void {
   const { sessionManager } = deps;
   const tree = new Set(sessionManager.withDescendants(sessionId));
-  try {
-    cancelWithdrawnMergeRequests(deps, (claim) => {
-      if (!tree.has(claim.sessionId)) return false;
-      const session = sessionManager.get(claim.sessionId);
-      return !session || agentMergeDisposition(deps, session) !== "allowed";
-    }, "agents may no longer merge in this session");
-  } catch (err) {
-    // The value is stored, and the executor asks again before each merge.
-    console.error(`[agent-merge] cancelling merge requests under ${sessionId} failed:`, err);
-  }
+  cancelWithdrawnMergeRequests(deps, (claim) => {
+    if (!tree.has(claim.sessionId)) return false;
+    const session = sessionManager.get(claim.sessionId);
+    return !session || agentMergeDisposition(deps, session) !== "allowed";
+  }, "agents may no longer merge in this session, and only the user can change that");
 }
 
 /** docs/362-agent-merge-per-session — `mode` null removes the session's own value. */
@@ -115,7 +125,9 @@ export function setSessionAgentMerge(
   if (mode !== null && !MODES.includes(mode)) {
     throw new ServiceError(400, 'mode must be "allow", "deny", "repository" or null');
   }
-  if (!sessionManager.get(sessionId)) throw new ServiceError(404, "Session not found");
+  const session = sessionManager.get(sessionId);
+  // A pool session would carry the value into the session that someone opens next.
+  if (!session || session.warm) throw new ServiceError(404, "Session not found");
   const value = mode as AgentMergeMode | null;
   sessionManager.setAgentMerge(sessionId, value);
   applyAgentMergeChange(deps, sessionId);

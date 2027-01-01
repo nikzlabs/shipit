@@ -131,8 +131,8 @@ agents may merge their own pull requests, or that they may not. It wins over the
 repository's "Allow agents to merge their own pull requests". A sandbox's own merges
 stay with its grant "Allow merging PRs", except that "may not" holds there too.
 
-**Session settings** then says "Agents may merge their own pull requests" or "Agents may
-not merge pull requests", and names the session above when it was set there. **Remove**
+**Session settings** then says what was set, such as "Agents may not merge pull requests",
+and names the session above when it was set there. **Remove**
 gives the decision back. There is no place in ShipIt to set such a value, and you cannot set
 it: `shipit settings get project.allowAgentMerge` tells you what holds in your session.
 

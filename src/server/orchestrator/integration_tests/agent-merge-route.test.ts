@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -160,6 +160,52 @@ describe("Integration: agent merge per session (docs/362)", () => {
     await patchRepo(false);
     expect(claims.get(other)).toBeNull();
     expect(claims.get(exempt)).not.toBeNull();
+  });
+
+  it("ends a request also when its notice cannot be stored, so that no later permission revives it", async () => {
+    const id = await session();
+    await put(id, "allow");
+    arm(id);
+    await patchRepo(true);
+    const byRepository = await session();
+    arm(byRepository, 8);
+    const append = vi.spyOn(ChatHistoryManager.prototype, "append").mockImplementation(() => {
+      throw new Error("disk full");
+    });
+    try {
+      expect((await put(id, "deny")).statusCode).toBe(200);
+      await patchRepo(false);
+    } finally {
+      append.mockRestore();
+    }
+    expect(claims.get(id)).toBeNull();
+    expect(claims.get(byRepository)).toBeNull();
+  });
+
+  it("refuses a pool session, which would carry the value to whoever opens it next", async () => {
+    const id = await session();
+    sessionManager.setWarm(id, true);
+    expect((await put(id, "allow")).statusCode).toBe(404);
+    expect(sessionManager.agentMergeSetBy(id)).toBeUndefined();
+  });
+
+  it("answers as the merge gate does when one repository has two spellings", async () => {
+    await patchRepo(true);
+    repoStore.add("https://github.com/Owner/Repo");
+    const id = await session();
+    sessionManager.setRemoteUrl(id, "https://github.com/Owner/Repo");
+    expect(await ask(id)).toMatchObject({ value: true, effect: { state: "live" } });
+    // A spelling that has no row of its own.
+    sessionManager.setRemoteUrl(id, "git@github.com:owner/repo.git");
+    expect(await ask(id)).toMatchObject({ value: true, effect: { state: "live" } });
+  });
+
+  it("promises no merge where ShipIt cannot merge for an agent", async () => {
+    const id = await session();
+    sessionManager.setRemoteUrl(id, "https://gitlab.com/owner/repo.git");
+    repoStore.add("https://gitlab.com/owner/repo.git");
+    await put(id, "allow");
+    expect((await ask(id)).effect.detail).toContain("Agents cannot merge in this session");
   });
 
   it("follows a session that moves to another parent", async () => {

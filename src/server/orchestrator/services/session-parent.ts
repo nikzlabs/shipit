@@ -34,6 +34,9 @@ export function setSessionParent(
   if (previous !== parentSessionId) {
     move(deps, session, parentSessionId);
     deps.sseBroadcast("session_list", { sessions: sessionManager.list() });
+  } else {
+    // A retry of a move that could not end the merge requests.
+    applyAgentMergeChange(deps, sessionId);
   }
   const now = sessionManager.get(sessionId);
   return { parentSessionId: now?.parentSessionId ?? null, rootSessionId: now?.rootSessionId ?? null };

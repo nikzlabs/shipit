@@ -716,7 +716,9 @@ export const BESPOKE_READERS: Record<BespokeSettingKey, StoreReader> = {
     );
   },
 
-  "project.allowAgentMerge": (ctx) => repoField(ctx, (repo) => repo.allowAgentMerge ?? false),
+  // The merge gate joins the spellings of one repository, so another row can hold the permission.
+  "project.allowAgentMerge": (ctx) =>
+    ctx.repoUrl && ctx.deps.repoStore?.allowsAgentMerge(ctx.repoUrl) ? value(true) : repoField(ctx, () => false),
   "project.allowDockerSocket": (ctx) => repoField(ctx, (repo) => repo.allowDockerSocket ?? false),
   "project.previewCamera": (ctx) => repoField(ctx, (repo) => repo.allowPreviewCamera ?? false),
   "project.previewMicrophone": (ctx) => repoField(ctx, (repo) => repo.allowPreviewMicrophone ?? false),

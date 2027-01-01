@@ -962,6 +962,24 @@ describe("repo-aware PR brokering (docs/211)", () => {
   );
 
   it(
+    "does not send a direct merge that the user forbids while it is being prepared (docs/362)",
+    { timeout: 15_000 },
+    async () => {
+      const { sessionId, head } = await setupGrantedSession();
+      githubAuth.setMergeGateResult({ headRefOid: head, rollupState: "SUCCESS" });
+      githubAuth.setOnMergeAttempt(async () => {
+        await app.inject({
+          method: "PUT", url: `/api/sessions/${sessionId}/agent-merge`, payload: { mode: "deny" },
+        });
+      });
+      const res = (await mergeInTurn(sessionId)).json();
+      expect(res.success).toBe(false);
+      expect(res.message).toContain("may not merge pull requests in this session");
+      expect(new AgentMergeClaimStore(dbManager).get(sessionId)).toBeNull();
+    },
+  );
+
+  it(
     "a granted repository still refuses a pull request ShipIt did not open",
     { timeout: 15_000 },
     async () => {
