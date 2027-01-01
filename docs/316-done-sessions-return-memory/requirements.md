@@ -43,12 +43,24 @@ expects a finished session to use no memory.
     stays in the active list, marked, until the user answers. A scheduled run
     that the user stopped is the exception: it is finished
     (docs/324-scheduled-sessions req 33).
+13. A session that ran again after its pull request merged becomes done again
+    when it has rested for about 10 minutes, its branch holds no work that did
+    not ship, and nothing is open in it: no question, no timer, no queued
+    message, no work of its agent, no failed last turn, no open pull request.
+    Until then it stays in the active list, so it does not move while the user
+    talks to it. Requirement 4's wait starts when it becomes done.
 
 ## Open questions
 
 - (none)
 
 ## Resolved questions
+
+- 2027-01-01 — *Does a merged session stay active for ever after a turn that
+  changed nothing, for example one that only read a message?* No. Reported as a
+  fault by the session that coordinates the user's work, which proposed the
+  10 minutes of rest; these are not the user's own words. Merging the pull
+  request that adds req 13 is the user's approval of it.
 
 - 2026-12-22 — *When a pull request merges while the session's question is open,
   does the session go quiet under **Recently resolved**?* No. The user approved

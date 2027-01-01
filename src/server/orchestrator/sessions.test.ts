@@ -1289,6 +1289,24 @@ describe("SessionManager", () => {
     });
   });
 
+  it("listMerged holds every unarchived session with a merge on record, also one the cap hides", () => {
+    const mgr = new SessionManager(dbManager);
+    const reset = { number: 1, url: "u", title: "t", baseBranch: "main" };
+    for (let i = 0; i <= MAX_MERGED_SESSIONS_PER_REPO; i++) {
+      mgr.track(`s${i}`, "S");
+      mgr.markMerged(`s${i}`);
+      mgr.clearMerged(`s${i}`, reset);
+      mgr.markSettled(`s${i}`);
+    }
+    expect(mgr.list()).toHaveLength(MAX_MERGED_SESSIONS_PER_REPO);
+    mgr.track("active", "Never merged");
+    mgr.track("archived", "Archived");
+    mgr.markMerged("archived");
+    mgr.archive("archived");
+    expect(mgr.listMerged().map((s) => s.id).sort())
+      .toEqual(Array.from({ length: MAX_MERGED_SESSIONS_PER_REPO + 1 }, (_, i) => `s${i}`));
+  });
+
   describe("docs/161: a reopened merged session reappears in list()", () => {
     const repo = "https://github.com/o/r.git";
 

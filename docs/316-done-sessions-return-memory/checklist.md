@@ -8,3 +8,4 @@
 - [x] Wiki `sessions.md` updated
 - [x] Req 11: a session an agent works in is not done — shared test, sidebar, cap, enforcer wait
 - [x] Tests: sidebar, cap and `list()`, enforcer wait from the agent's stop
+- [x] Req 13: a merged session at rest is done again — settler, stored time, tests, wiki

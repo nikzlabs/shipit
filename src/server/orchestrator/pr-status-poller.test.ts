@@ -1056,6 +1056,47 @@ describe("PrStatusPoller", () => {
       expect(promotedMerged).toBe(false);
     });
 
+    it("holds after a restart for a session that the sidebar cap hides", async () => {
+      githubAuth = makeGitHubAuth(
+        { data: { repository: { pullRequests: { nodes: [] } } } },
+        SUPERSEDED_MERGED,
+      );
+      const hidden = {
+        id: "s1", title: "t", createdAt: "", lastUsedAt: "",
+        branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo",
+        previousMergedPr: { number: 42, url: "u", title: "t", baseBranch: "main" },
+      };
+      sessionManager = makeSessionManager([hidden]);
+      sessionManager.list = () => [];
+      sessionManager.listMerged = () => [hidden];
+      poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
+
+      poller.loadPersisted();
+      poller.trackSession("s1", hidden.remoteUrl);
+      await vi.advanceTimersByTimeAsync(0);
+      await poller.forceVerifySessionPrState("s1");
+
+      expect(poller.getStatus("s1")).toBeUndefined();
+    });
+
+    it("finds the next PR of a session at rest that the sidebar cap hides, and lists the session again", async () => {
+      githubAuth = makeGitHubAuth({
+        data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode({ number: 43 })] } } },
+      });
+      sessionManager = makeSessionManager([]);
+      sessionManager.get = () => ({
+        id: "s1", title: "t", createdAt: "", lastUsedAt: "", settledAt: "2026-05-21T10:00:00Z",
+        branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo",
+      });
+      poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
+
+      poller.trackSession("s1", "https://github.com/owner/repo");
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(poller.getStatus("s1")?.prNumber).toBe(43);
+      expect(sseBroadcast).toHaveBeenCalledWith("session_list", { sessions: [] });
+    });
+
     it("clears the suppression and tracks normally once a different-numbered PR appears", async () => {
       githubAuth = makeGitHubAuth(
         { data: { repository: { pullRequests: { nodes: [] } } } },
@@ -1867,6 +1908,7 @@ describe("PrStatusPoller", () => {
       stillOpenRestResult,
     );
     sessionManager = {
+      listMerged: () => [],
       list: () => [{
         id: "s1",
         title: "Test",
@@ -2894,6 +2936,7 @@ describe("PrStatusPoller — GitHub rate-limit handling", () => {
       getRateLimitState: vi.fn().mockReturnValue({ limited: false, resetAt: null, remaining: null }),
     } as unknown as GitHubAuthManager;
     const sessionManager = {
+      listMerged: () => [],
       list: () => [{
         id: "s1",
         title: "Test",

@@ -46,7 +46,7 @@ import { isArchived } from "../archived-session.js";
 export class ResolvedChildWatchError extends ServiceError {
   constructor(public readonly child: SessionInfo, lastPr: SessionMergeWatch["reportedPr"], told: boolean) {
     const which = lastPr ? `Its last pull request, #${lastPr.prNumber}, ${lastPr.outcome}` : "Its pull request merged or closed";
-    const ended = `${which} after its last turn${told ? ", and you were already told about it" : ""}`;
+    const ended = `${which} and it has no newer work${told ? ", and you were already told about it" : ""}`;
     super(
       409,
       `${child.title} is resolved; no watch was armed. ${ended}, so there is nothing to watch. `
@@ -708,7 +708,7 @@ export interface ChildSessionView {
   agent?: AgentId;
   model?: string;
   originRoleName?: string;
-  /** Its PR merged or closed after its last turn; information only, it is still reachable. */
+  /** Its PR merged or closed and it has no newer work; information only, it is still reachable. */
   resolved?: true;
 }
 

@@ -27,6 +27,18 @@ describe("session resolution", () => {
     expect(isTerminalPrResolved(make({ mergedAt: "2026-08-14 10:00:00", lastUsedAt: "2026-08-14T10:00:00.001Z" }))).toBe(false);
   });
 
+  // docs/316-done-sessions-return-memory req 13.
+  it("resolves at the later of the merge and the rest after it", () => {
+    const settledAt = "2026-08-14T12:00:00.000Z";
+    const reopened = make({ mergedAt: "2026-08-14 09:30:00" });
+    expect(isTerminalPrResolved(reopened)).toBe(false);
+    expect(isTerminalPrResolved({ ...reopened, settledAt })).toBe(true);
+    expect(resolvedAt({ ...reopened, settledAt })).toBe(settledAt);
+    expect(resolvedAt(make({ mergedAt: "2026-08-14 13:00:00", settledAt }))).toBe("2026-08-14 13:00:00");
+    expect(isTerminalPrResolved(make({ settledAt }))).toBe(true);
+    expect(isTerminalPrResolved(make({ settledAt, lastUsedAt: "2026-08-14T12:00:01.000Z" }))).toBe(false);
+  });
+
   it("keeps pinned sessions and visible coordinators active", () => {
     const resolved = make({ mergedAt: "2026-08-14 11:00:00" });
     expect(isSessionDone({ ...resolved, pinnedAt: "2026-08-14T12:00:00Z" }, alone)).toBe(false);

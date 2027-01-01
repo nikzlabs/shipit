@@ -114,6 +114,8 @@ export interface SessionInfo {
   agentCodeMode?: boolean;
   mergedAt?: string;
   closedAt?: string;
+  /** docs/316-done-sessions-return-memory req 13 — it rested after a turn that followed its merge. */
+  settledAt?: string;
   model?: string;
   reasoningEffort?: string;
   agentId?: AgentId;

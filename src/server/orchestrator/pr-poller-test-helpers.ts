@@ -147,6 +147,7 @@ export function makeSessionManager(
       remoteUrl: s.remoteUrl,
       workspaceDir: s.workspaceDir,
     })),
+    listMerged: () => [],
     get: (id: string) => sessions.find((s) => s.id === id) as never,
     isArchiving: () => false,
     publishedBranch: () => undefined,

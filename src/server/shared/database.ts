@@ -1705,6 +1705,8 @@ export const MIGRATIONS: Migration[] = [
   (db) => {
     addSessionColumnIfMissing(db, "child_limit");
   },
+  // docs/316-done-sessions-return-memory req 13.
+  (db) => addSessionColumnIfMissing(db, "settled_at"),
 ];
 
 /** Guard tests that rewind user_version and replay later migrations. */

@@ -1,8 +1,11 @@
 import type { SessionInfo } from "./types.js";
 import { parseTimestampMs } from "./utils.js";
 
+/** When the PR ended, or the later time at which a session that went on after its merge came to rest. */
 export function resolvedAt(session: SessionInfo): string | undefined {
-  return session.mergedAt ?? session.closedAt;
+  const endedAt = session.mergedAt ?? session.closedAt;
+  if (!endedAt || !session.settledAt) return endedAt ?? session.settledAt;
+  return parseTimestampMs(session.settledAt) > parseTimestampMs(endedAt) ? session.settledAt : endedAt;
 }
 
 // SQLite and ISO timestamps must be compared as UTC instants.

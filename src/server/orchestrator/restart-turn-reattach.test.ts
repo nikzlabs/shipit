@@ -133,6 +133,7 @@ function makeHarness(
 
   const sessionManager = {
     isArchiving: () => false,
+    setLastTurnErrored: () => {},
     get: (id: string) =>
       sessions.has(id)
         ? {

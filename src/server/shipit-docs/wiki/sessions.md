@@ -326,7 +326,10 @@ waits for the user's answer, an agent working in it (a turn or background work) 
 session that is not done makes a session not done. Any other merged session moves
 under **Recently resolved** at once, also when the user has it open; when the merge happens during one of its turns, it moves there
 when the agent stops working. A message sent after the merge makes it active
-again, and the next message restarts it.
+again, and the next message restarts it. If that work leaves nothing new — no commit
+or edit that did not ship, no open pull request, no question, no timer, no failed
+turn — the session is done again after about 10 minutes of rest. A session whose pull
+request closed without a merge stays active instead.
 
 **New sessions nobody used.** Picking a repository for a new session hands the
 user a ready session before they type anything. If it has no first message and
@@ -407,7 +410,8 @@ it ends, ShipIt deletes the files. That includes what a service writes through a
   `/persist`, no uploads, and a notice in the transcript that says what was
   deleted.
 - A **finished** session that the user did not archive has the same period: one
-  whose pull request merged or closed, and that was not used since. Its period
+  whose pull request merged or closed, and that was not used since, or that was used
+  after the merge and then rested with no new work. Its period
   starts at the merge or close, or at the last time it was used or opened. A
   pinned session is not finished, so a pin keeps its files; nor is one whose
   agent waits for the user's answer to a question, or has a timer armed.

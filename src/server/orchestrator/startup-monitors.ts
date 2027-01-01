@@ -22,8 +22,9 @@ import type { OrchestratorRuntime } from "./bootstrap-managers.js";
 import { createKeepPreviewRestartSupervisor, restoreReservedPreviews } from "./keep-preview-running.js";
 import { downComposeStackByProject, reapSurvivingComposeStacks } from "./compose-stack-reaper.js";
 import { reapParentlessEgressSidecars } from "./egress-orphan-reaper.js";
-import { liveWorkAfterRestart, unprobedAfterRestart } from "./restart-turn-reattach.js";
+import { liveWorkAfterRestart, unprobedAfterRestart, workAfterRestart } from "./restart-turn-reattach.js";
 import { serializeStackOp } from "./stack-op-queue.js";
+import { createMergedSessionSettler } from "./merged-session-settler.js";
 import { startWarmTierSweep } from "./warm-tier-sweep.js";
 import { sweepWorkspaceBlocksAtStartup } from "./services/workspace-block.js";
 import { stopWarmPreview } from "./warm-preview.js";
@@ -144,6 +145,18 @@ export async function startStartupMonitors(
           })
           .finally(() => { reconcileInFlight = false; });
       }
+    });
+  }
+
+  const settleMergedSessions = createMergedSessionSettler({
+    sessionManager, runnerRegistry, createGitManager, sseBroadcast,
+    workAfterRestart: (sessionId) => workAfterRestart(containerManager, sessionId),
+  });
+  if (!isTestMode) {
+    every(30_000, () => {
+      void settleMergedSessions().catch((err: unknown) => {
+        console.error("[settle] pass failed:", err);
+      });
     });
   }
 

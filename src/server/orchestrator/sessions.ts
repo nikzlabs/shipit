@@ -58,6 +58,7 @@ interface SessionRow {
   branch_renamed: number;
   merged_at: string | null;
   closed_at: string | null;
+  settled_at: string | null;
   model: string | null;
   reasoning_effort: string | null;
   agent_id: string | null;
@@ -443,6 +444,7 @@ export class SessionManager {
     if (row.branch_renamed) info.branchRenamed = true;
     if (row.merged_at) info.mergedAt = row.merged_at;
     if (row.closed_at) info.closedAt = row.closed_at;
+    if (row.settled_at) info.settledAt = row.settled_at;
     if (row.model) info.model = row.model;
     if (row.reasoning_effort) info.reasoningEffort = row.reasoning_effort;
     if (row.agent_id !== null && allHarnesses().some((h) => (h.id as string) === row.agent_id)) {
@@ -1007,7 +1009,7 @@ export class SessionManager {
   clearMerged(id: string, previousMergedPr: PreviousMergedPr | null): boolean {
     const json = previousMergedPr === null ? null : JSON.stringify(previousMergedPr);
     const result = this.db.prepare(
-      "UPDATE sessions SET merged_at = NULL, previous_merged_pr = ?, merged_head_sha = NULL, "
+      "UPDATE sessions SET merged_at = NULL, settled_at = NULL, previous_merged_pr = ?, merged_head_sha = NULL, "
       + "merge_continue_declined_anchor = NULL, merge_continue_compacted_anchor = NULL, "
       + "pr_number = NULL, pr_repo_id = NULL WHERE id = ? AND merged_at IS NOT NULL",
     ).run(json, id);
@@ -1017,7 +1019,7 @@ export class SessionManager {
   // Pair with PrStatusPoller.clearPersisted when replacing the branch on unarchive.
   clearPriorPrRecord(id: string): void {
     this.db.prepare(
-      "UPDATE sessions SET merged_at = NULL, merged_head_sha = NULL, previous_merged_pr = NULL, "
+      "UPDATE sessions SET merged_at = NULL, settled_at = NULL, merged_head_sha = NULL, previous_merged_pr = NULL, "
       + "merge_continue_declined_anchor = NULL, merge_continue_compacted_anchor = NULL, "
       + "pr_number = NULL, pr_repo_id = NULL WHERE id = ?",
     ).run(id);
@@ -1028,6 +1030,10 @@ export class SessionManager {
       "UPDATE sessions SET closed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND closed_at IS NULL AND merged_at IS NULL",
     ).run(id);
     return result.changes > 0;
+  }
+
+  markSettled(id: string): void {
+    this.db.prepare("UPDATE sessions SET settled_at = ? WHERE id = ?").run(new Date().toISOString(), id);
   }
 
   private query(sql: string, ...params: unknown[]): SessionInfo[] {
@@ -1046,6 +1052,14 @@ export class SessionManager {
       "SELECT * FROM sessions WHERE warm = 0 ORDER BY last_used_at DESC, rowid DESC",
     ).all() as SessionRow[];
     return this.withDataDeletionDates(rows.map((r) => this.listRowFromRow(r)));
+  }
+
+  /** Every session with a merge on record, now or before its branch was reset; also those the sidebar cap hides. */
+  listMerged(): SessionInfo[] {
+    return this.query(
+      "SELECT * FROM sessions WHERE warm = 0 AND user_archived = 0 "
+      + "AND (merged_at IS NOT NULL OR previous_merged_pr IS NOT NULL)",
+    );
   }
 
   /** toListRow() with the deletion date, which only the whole list can give. */
@@ -1611,7 +1625,7 @@ export class SessionManager {
     }
     if (status?.prState === "open") {
       this.db.prepare(
-        "UPDATE sessions SET closed_at = NULL WHERE id = ? AND closed_at IS NOT NULL",
+        "UPDATE sessions SET closed_at = NULL, settled_at = NULL WHERE id = ? AND COALESCE(closed_at, settled_at) IS NOT NULL",
       ).run(id);
     }
   }
