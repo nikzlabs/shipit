@@ -375,7 +375,7 @@ markdown support cheap:
 
 - **Rendered HTML** gets a **scroll script injected into the `srcDoc`**, the way
   the CSP meta already is (`RenderedFrame.tsx:56`). The artifact is mounted from
-  `srcDoc` with `sandbox="allow-scripts"` and no `allow-same-origin`
+  `srcDoc` with `sandbox="allow-scripts allow-forms"` and no `allow-same-origin`
   (`RenderedFrame.tsx:88`), so its document URL is `about:srcdoc` on an opaque
   origin: there is no `location.hash` to set and no fragment the parent can
   navigate it to. With no API (req 11) there is also no channel to send one
