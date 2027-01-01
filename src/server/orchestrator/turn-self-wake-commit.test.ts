@@ -1293,7 +1293,9 @@ describe("post-turn flow for a self-woken turn", () => {
     releaseDrain();
 
     await waitFor(() => drainNext.mock.calls.length === 2, "adopted turn drained for itself");
-    await waitFor(() => settledTurns() === 2, "adopted turn settled");
+    // Once: turn 1 gives no idle signal while the adopted turn is not committed.
+    await waitFor(() => !runner.agentBusy, "adopted turn settled");
+    expect(settledTurns()).toBe(1);
     expect(runner.running).toBe(false);
 
     expect(commitSubjects()[0]).toBe("Both done.");

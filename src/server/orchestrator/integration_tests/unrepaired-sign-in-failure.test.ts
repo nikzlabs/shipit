@@ -562,6 +562,8 @@ describe("a sign-in failure that ShipIt cannot repair, in a container session (d
     const { releases, outcomes, endPrFlow } = await repairBehindHandover();
     const commits = order.filter((step) => step === "commit").length;
     const { reset, release } = holdNextTurnReset();
+    // Until then, the uncommitted result behind the pull request step keeps the turn queued.
+    pastTheHold();
     runner.dispatch(testDispatch({ text: "third" }));
     await waitFor(() => reset.mock.calls.length === 1, "third turn prepares");
     // As when the third turn is stopped, or asks for a plan approval.
@@ -917,6 +919,42 @@ describe("a sign-in failure that ShipIt cannot repair, in a container session (d
     await waitFor(() => releases.length === 2, "retry prepares");
     releases[1]!();
     await waitFor(() => agents[1]?.prompt?.includes("second") === true, "retry runs");
+  });
+
+  it("holds nothing after such a move for a self-woken turn that still waits for the turn before", async () => {
+    repairWorks(false);
+    deps.routeProfile = () => ({ billingMode: "sub", serviceId: "anthropic" });
+    const { releases } = await secondInPreparation(() => {
+      const prepare = deps.prepareAgentEnv!;
+      deps.prepareAgentEnv = async (...args) => {
+        await prepare(...args);
+        return { turnRoute: { kind: "account", id: "account-1" } };
+      };
+    });
+    const postTurnPrFlow = vi.fn(() => new Promise<void>(() => {}));
+    deps.postTurnPrFlow = postTurnPrFlow;
+    const agent = agents[0]!;
+    const sent = vi.spyOn(agent, "sendUserMessage");
+    agent.emit("event", { type: "agent_self_wake", summary: "job done" });
+    agent.emit("event", { type: "agent_result", status: "success", sessionId: "cli" });
+    await waitFor(() => postTurnPrFlow.mock.calls.length === 1, "the process's own turn in its PR flow");
+    deps.postTurnPrFlow = async () => {};
+    agent.emit("event", { type: "agent_self_wake", summary: "another job done" });
+    agent.emit("event", { type: "agent_result", status: "success", sessionId: "cli" });
+    await waitFor(() => runner.turnCommitPending, "the second result is held");
+    releases[0]!();
+    await waitFor(() => sent.mock.calls.length === 1, "second prompt goes in");
+    agent.emit("event", { type: "agent_user_replay", text: "second" });
+    agent.emit("event", { type: "agent_assistant", content: [{ type: "text", text: "Partial" }] });
+    agent.emit("auth_required");
+    await waitFor(() => releases.length === 2, "retry prepares");
+    releases[1]!();
+    await waitFor(() => agents[1]?.prompt?.includes("second") === true, "retry runs");
+    expect(runner.turnCommitPending).toBe(false);
+    order.length = 0;
+    agents[1]!.emit("event", { type: "agent_result", status: "success", sessionId: "cli" });
+    await waitFor(() => order.includes("idle"), "idle after the retry");
+    expect(order).toEqual(["commit", "idle"]);
   });
 
   it("puts an unread steer back when the repair fails, also behind a hung PR flow", async () => {
