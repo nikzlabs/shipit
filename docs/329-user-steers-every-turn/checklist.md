@@ -55,3 +55,12 @@
 - [x] Independent review of the diff against every numbered requirement
 - [x] The older design docs that state the old rule, the agent-facing docs
       and the wiki
+
+## Messages from another program (req 3)
+
+- [x] `fromUser` on the dispatch route, with the gate and the send order of a typed message
+- [x] A message of the user's with attachments goes into the running turn
+- [x] An automatic steer does not pass a message that is being delivered
+- [x] Tests, with a mutation check for each part
+- [x] Independent review of the diff against requirement 3
+- [x] The wiki and the skill that lists the route

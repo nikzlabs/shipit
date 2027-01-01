@@ -42,7 +42,13 @@ import {
 } from "./turn-admission.js";
 import type { SessionHold } from "./session-hold.js";
 import { retireResident } from "./resident-spawn-guard.js";
-import { deliverWaitingMessages, trySteerDispatch, userMessageWaits } from "./dispatch-steering.js";
+import {
+  carriesAttachments,
+  deliversUserMessage,
+  deliverWaitingMessages,
+  trySteerDispatch,
+  userMessageWaits,
+} from "./dispatch-steering.js";
 import { resetVoiceNoteTurnState } from "./voice/voice-note-router.js";
 import {
   clearCommittedBodyIds,
@@ -332,9 +338,11 @@ export function dispatchOnRunner(
     const maySteer = admission === undefined || admission.whenBusy === "steer-or-refuse";
     // docs/329-user-steers-every-turn — a message of the user's does not pass an earlier one
     // that still waits: it joins the queue, and the delivery gives both in order.
-    const behindUserMessage = opts.execution === "interactive" && opts.automatic !== true
-      && userMessageWaits(runner);
-    if (maySteer && !endingOnQuestion && !behindUserMessage) {
+    // One with attachments does too, because their preparation awaits.
+    const entersByDelivery = opts.execution === "interactive" && opts.automatic !== true
+      && (userMessageWaits(runner) || (maySteer && carriesAttachments(opts)));
+    const passesUserMessage = opts.automatic === true && deliversUserMessage(runner);
+    if (maySteer && !endingOnQuestion && !entersByDelivery && !passesUserMessage) {
       // Test steering before attaching settlement: a completion callback makes a dispatch unsteerable.
       if (deps && trySteerDispatch(runner, opts, deps)) {
         settlement.noteAdmission("steered");
@@ -343,7 +351,7 @@ export function dispatchOnRunner(
       }
     }
     const waiting = enqueueOrRefuse("another turn is already running on this session");
-    if (deps && behindUserMessage) {
+    if (deps && entersByDelivery) {
       // A refusal stopped the delivery for this turn; the user's new message tries one time more.
       setSteerRefused(runner, false);
       void deliverWaitingMessages(runner, deps).catch((err: unknown) => {

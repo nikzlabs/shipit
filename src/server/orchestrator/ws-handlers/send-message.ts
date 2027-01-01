@@ -17,7 +17,7 @@ import type { QueuedMessage, SessionRunnerInterface } from "../session-runner.js
 import { decideCompactBeforeTurn, runCompactionAhead, runAgentWithMessage } from "./agent-execution.js";
 import { resolveRunner } from "./resolve-runner.js";
 import { isArchived } from "../archived-session.js";
-import { prepareSteer, shouldSteerMessage, syncPermissionMode, userMessageWaits } from "../dispatch-steering.js";
+import { lastSteerSettled, prepareSteer, shouldSteerMessage, syncPermissionMode, userMessageWaits } from "../dispatch-steering.js";
 import { currentTurnPhase, turnInSetup, turnTakesMessages } from "../turn-stop-request.js";
 import { releaseQueuedTurn } from "../queue-drain.js";
 import { turnCommitSettled } from "../turn-admission.js";
@@ -300,6 +300,7 @@ async function decideAndRunSend(
             return;
           }
           const steerPrompt = prepared.prompt;
+          await lastSteerSettled(runnerForQueue);
           // The turn can end during the attachment reads above, and another can start, so the
           // steer is decided again. A steer into an idle agent starts a turn of the CLI's own
           // while the finished one commits; the message takes admission instead. A turn that

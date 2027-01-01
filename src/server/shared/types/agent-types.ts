@@ -574,6 +574,8 @@ export interface AgentProcess extends EventEmitter<AgentProcessEvents> {
    * for this rather than for the method to return. `null` before any submission.
    */
   submissionSettled?(): Promise<unknown> | null;
+  /** Resolves, never rejects, when every message written so far has its answer. */
+  messagesSettled?(): Promise<unknown> | null;
   /** done fires on process exit, not on each turn's end. */
   readonly isStreaming: boolean;
   interrupt(): void;

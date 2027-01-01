@@ -26,7 +26,7 @@ const returnedByRunner = new WeakMap<object, Returned[]>();
 /** The send order of the runner's last Stop. Send orders only grow, so it is never cleared. */
 const stopCutoffs = new WeakMap<object, number>();
 
-/** A message that this session's user sent in the chat: typed, or an answer on a question card. */
+/** What this session's user wrote: typed, an answer on a question card, or passed on by another program. */
 export function isUsersOwnEntry(entry: QueuedMessage): boolean {
   return entry.execution === "interactive"
     && entry.automatic !== true

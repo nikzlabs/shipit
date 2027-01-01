@@ -15,7 +15,7 @@ import { imageHash, imageUrl } from "./transcript-projection.js";
 import { TURN_STEERED } from "./turn-settlement.js";
 import { nextSendOrder, queueEntryId } from "./queue-identity.js";
 import { releaseQueuedTurn } from "./queue-drain.js";
-import { returnQueueSentBeforeStop } from "./queue-return.js";
+import { isUsersOwnEntry, returnQueueSentBeforeStop } from "./queue-return.js";
 import { isCompactCommand } from "../shared/compact-command.js";
 import { parseGoalCommand } from "../shared/goal-command.js";
 import { isCommandInvocation } from "../shared/command-invocation.js";
@@ -99,12 +99,16 @@ function mayBeHarnessCommand(text: string): boolean {
   return isCommandInvocation(text, "/") || isCommandInvocation(text, "$");
 }
 
+export function carriesAttachments(opts: Pick<AgentDispatchOptions, "images" | "files" | "uploads">): boolean {
+  return (opts.images?.length ?? 0) + (opts.files?.length ?? 0) + (opts.uploads?.length ?? 0) > 0;
+}
+
 // Steering has no separate teardown to fire an incoming turn's completion callback, and it
-// sends the text alone: a dispatch that carries attachments would lose them.
+// sends the text alone: a dispatch that carries attachments would lose them. The user's own
+// message with attachments enters the turn through `deliverWaitingMessages`.
 export function isSteerableDispatch(opts: AgentDispatchOptions): boolean {
-  const attachments = (opts.images?.length ?? 0) + (opts.files?.length ?? 0) + (opts.uploads?.length ?? 0);
   const wrapped = opts.agentInterface !== undefined || opts.messageOrigin !== undefined;
-  return !opts.onTurnComplete && attachments === 0 && (wrapped || !mayBeHarnessCommand(opts.text));
+  return !opts.onTurnComplete && !carriesAttachments(opts) && (wrapped || !mayBeHarnessCommand(opts.text));
 }
 
 /**
@@ -181,7 +185,7 @@ export function trySteerDispatch(
   return true;
 }
 
-/** A message that the user wrote in this chat, and that waits in the queue. */
+/** A message that the user wrote, here or in another program, and that waits in the queue. */
 function isWaitingUserMessage(entry: QueuedMessage): boolean {
   return entry.execution === "interactive" && entry.automatic !== true;
 }
@@ -193,9 +197,12 @@ function isSteerableUserMessage(entry: QueuedMessage): boolean {
     && !mayBeHarnessCommand(entry.text);
 }
 
-/** If so, a newer message of the user's joins the queue instead of steering directly; see `deliverWaitingMessages`. */
-export function userMessageWaits(runner: Pick<SessionRunnerInterface, "messageQueue">): boolean {
-  return runner.messageQueue.some(isWaitingUserMessage);
+/**
+ * If so, a newer message of the user's joins the queue instead of steering directly; see
+ * `deliverWaitingMessages`. One that is written and not accepted yet has left the queue, and counts.
+ */
+export function userMessageWaits(runner: SessionRunnerInterface): boolean {
+  return runner.messageQueue.some(isWaitingUserMessage) || deliversUserMessage(runner);
 }
 
 export type SteerDeliveryDeps = Pick<SystemTurnDeps, "steerInputs"> & {
@@ -204,6 +211,21 @@ export type SteerDeliveryDeps = Pick<SystemTurnDeps, "steerInputs"> & {
 
 /** The turn attempt that a delivery runs for now. */
 const delivering = new WeakMap<object, object | undefined>();
+
+/** A message of the user's is on its way into the running turn; an automatic steer must not pass it. */
+export function deliversUserMessage(runner: SessionRunnerInterface): boolean {
+  return delivering.has(runner) && delivering.get(runner) === currentTurnAttempt(runner);
+}
+
+/**
+ * A steer returns before the worker has it, and two on their way can change places. So each of
+ * the user's messages waits for the one before. A refused one is back in the queue by then,
+ * through its own path. Not for a turn in setup, whose start can take minutes.
+ */
+export async function lastSteerSettled(runner: SessionRunnerInterface): Promise<void> {
+  if (!turnTakesMessages(runner)) return;
+  await runner.getAgent()?.messagesSettled?.();
+}
 
 /** An entry that could not be prepared reports why when it runs as a turn of its own. */
 const unprepared = new WeakSet<QueuedMessage>();
@@ -241,10 +263,13 @@ export async function deliverWaitingMessages(
     });
 
   try {
+    await lastSteerSettled(runner);
     for (;;) {
       if (!takesMessagesNow()) return;
       returnQueueSentBeforeStop(runner);
-      const entry = runner.messageQueue.find((m) => isWaitingUserMessage(m) && !unprepared.has(m));
+      const waiting = runner.messageQueue.filter((m) => isWaitingUserMessage(m) && !unprepared.has(m));
+      // A button's steer that was put back waits too, but not ahead of what the user wrote.
+      const entry = waiting.find(isUsersOwnEntry) ?? waiting[0];
       // A command waits for a turn of its own, and what the user sent after it waits behind it.
       if (!entry || !isSteerableUserMessage(entry)) return;
       const prepared = await prepareSteer(runner.sessionDir, entry);

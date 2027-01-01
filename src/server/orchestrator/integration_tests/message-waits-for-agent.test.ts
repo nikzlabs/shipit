@@ -23,6 +23,7 @@ import { DatabaseManager } from "../../shared/database.js";
 import { testDispatch } from "./dispatch-test-helpers.js";
 import type * as SessionAgentEnv from "../session-agent-env.js";
 import { takeSessionHold } from "../session-hold.js";
+import { acquireTurnClaimGate } from "../ws-handlers/turn-claim-gate.js";
 
 // A turn's setup awaits this; the test holds it open to stand inside the setup.
 const setup = vi.hoisted(() => ({ gate: null as Promise<void> | null, entered: 0 }));
@@ -209,6 +210,186 @@ describe("Integration: a message waits only for an agent that can read it", () =
     expect(runner.queueLength).toBe(0);
 
     client.close();
+  });
+
+  // docs/329-user-steers-every-turn req 3 — another program passes on what the user wrote.
+  describe("messages that another program marks as the user's", () => {
+    const send = (sessionId: string, payload: Record<string, unknown>) =>
+      app.inject({ method: "POST", url: `/api/sessions/${sessionId}/agent/dispatch`, payload: { fromUser: true, ...payload } });
+
+    function uploadsOf(runner: SessionRunnerInterface): string {
+      const dir = path.join(path.dirname(runner.sessionDir), "uploads");
+      fs.mkdirSync(dir, { recursive: true });
+      for (const name of ["a.png", "b.png"]) fs.writeFileSync(path.join(dir, name), `image ${name}`);
+      return dir;
+    }
+
+    async function runningTurn(client: TestClient) {
+      const started = await finishedFirstTurn(client);
+      const uploads = uploadsOf(started.runner);
+      client.send({ type: "send_message", text: "a long task" });
+      await waitFor(() => started.runner.running && wrote(started.resident, "a long task"), "the task runs");
+      return { ...started, uploads };
+    }
+
+    const orderOf = (agent: FakeClaudeProcess, texts: string[]): string[] =>
+      agent.stdinData.flatMap((d) => texts.filter((t) => d.includes(t)));
+
+    it("gives an image, an image and a text to the running turn, in that order", async () => {
+      const client = await TestClient.connect(port);
+      await client.receive();
+      const { runner, resident } = await runningTurn(client);
+
+      const replies = await Promise.all([
+        send(client.sessionId, { text: "message one", uploads: [{ path: "/uploads/a.png" }], requestId: "m1" }),
+        send(client.sessionId, { text: "message two", uploads: [{ path: "/uploads/b.png" }], requestId: "m2" }),
+        send(client.sessionId, { text: "message three", requestId: "m3" }),
+      ]);
+      expect(replies.map((r) => r.statusCode)).toEqual([200, 200, 200]);
+
+      await waitFor(() => wrote(resident, "message three"), "the last message reached the agent");
+      expect(orderOf(resident, ["message one", "message two", "message three"]))
+        .toEqual(["message one", "message two", "message three"]);
+      expect(resident.stdinData.find((d) => d.includes("message one"))).toContain("/uploads/a.png");
+      expect(resident.stdinData.find((d) => d.includes("message two"))).toContain("/uploads/b.png");
+      expect(runner.running).toBe(true);
+      expect(runner.queueLength).toBe(0);
+      expect(runner.steeredMessages.map((s) => [s.clientRequestId, s.uploadPaths])).toEqual([
+        ["m1", ["/uploads/a.png"]], ["m2", ["/uploads/b.png"]], ["m3", undefined],
+      ]);
+
+      client.close();
+    });
+
+    it("keeps one order for messages typed in ShipIt and messages from the other program", async () => {
+      const client = await TestClient.connect(port);
+      await client.receive();
+      const { resident } = await runningTurn(client);
+
+      await send(client.sessionId, { text: "message one", uploads: [{ path: "/uploads/a.png" }] });
+      client.send({ type: "send_message", text: "message two", uploads: [{ path: "/uploads/b.png", type: "upload" }] });
+      client.send({ type: "send_message", text: "message three" });
+      await waitFor(() => wrote(resident, "message three"), "the typed messages reached the agent");
+      await send(client.sessionId, { text: "message four" });
+      await waitFor(() => wrote(resident, "message four"), "the last message reached the agent");
+
+      expect(orderOf(resident, ["message one", "message two", "message three", "message four"]))
+        .toEqual(["message one", "message two", "message three", "message four"]);
+
+      client.close();
+    });
+
+    it("waits behind a typed message that is still being admitted", async () => {
+      const client = await TestClient.connect(port);
+      await client.receive();
+      const { resident } = await runningTurn(client);
+
+      const admitted = await acquireTurnClaimGate(client.sessionId);
+      const sent = send(client.sessionId, { text: "message two" });
+      try {
+        await new Promise((r) => setTimeout(r, 50));
+        expect(wrote(resident, "message two")).toBe(false);
+      } finally {
+        admitted();
+      }
+      expect((await sent).statusCode).toBe(200);
+      expect(wrote(resident, "message two")).toBe(true);
+
+      client.close();
+    });
+
+    it.each(["typed", "sent by the other program"])(
+      "a message %s waits until the worker has accepted the one before",
+      async (source) => {
+        const client = await TestClient.connect(port);
+        await client.receive();
+        const { resident } = await runningTurn(client);
+        let accept = (): void => {};
+        const answered = new Promise<void>((resolve) => { accept = resolve; });
+        Object.assign(resident, {
+          messagesSettled: () => (wrote(resident, "message one") ? answered : null),
+        });
+
+        await send(client.sessionId, { text: "message one" });
+        const second = { text: "message two", uploads: [{ path: "/uploads/a.png", type: "upload" as const }] };
+        if (source === "typed") client.send({ type: "send_message", ...second });
+        else void send(client.sessionId, second);
+        const third = send(client.sessionId, { text: "message three" });
+        await new Promise((r) => setTimeout(r, 100));
+        expect(wrote(resident, "message two") || wrote(resident, "message three")).toBe(false);
+
+        accept();
+        await third;
+        await waitFor(() => wrote(resident, "message two") && wrote(resident, "message three"), "both arrived");
+        client.close();
+      },
+    );
+
+    it("writes a text only after the worker has accepted the text before it", async () => {
+      const client = await TestClient.connect(port);
+      await client.receive();
+      const { resident } = await runningTurn(client);
+      let accept = (): void => {};
+      const answered = new Promise<void>((resolve) => { accept = resolve; });
+      Object.assign(resident, {
+        messagesSettled: () => (wrote(resident, "message one") ? answered : null),
+      });
+
+      await send(client.sessionId, { text: "message one" });
+      const second = send(client.sessionId, { text: "message two" });
+      await new Promise((r) => setTimeout(r, 100));
+      expect(wrote(resident, "message two")).toBe(false);
+
+      accept();
+      await second;
+      expect(wrote(resident, "message two")).toBe(true);
+      client.close();
+    });
+
+    it("gives the others to the running turn when the first cannot be prepared", async () => {
+      const client = await TestClient.connect(port);
+      await client.receive();
+      const { runner, resident, uploads } = await runningTurn(client);
+
+      // The merge hold keeps it out of the turn until its upload is gone.
+      runner.mergeHold = true;
+      await send(client.sessionId, { text: "message one", uploads: [{ path: "/uploads/a.png" }] });
+      fs.rmSync(path.join(uploads, "a.png"));
+      runner.mergeHold = false;
+      await send(client.sessionId, { text: "message two", uploads: [{ path: "/uploads/b.png" }] });
+      await send(client.sessionId, { text: "message three" });
+
+      await waitFor(() => wrote(resident, "message three"), "the last message reached the agent");
+      expect(orderOf(resident, ["message one", "message two", "message three"]))
+        .toEqual(["message two", "message three"]);
+      expect(runner.messageQueue.map((m) => m.text)).toEqual(["message one"]);
+
+      client.close();
+    });
+
+    it("keeps the order when the turn ends before any of them reached it", async () => {
+      const client = await TestClient.connect(port);
+      await client.receive();
+      const { runner, resident } = await runningTurn(client);
+
+      // A merge that is held keeps them out of the turn until it has ended.
+      runner.mergeHold = true;
+      runner.dispatch(testDispatch({ text: "Child PR #42 merged", automatic: true }), { whenBusy: "queue" });
+      await send(client.sessionId, { text: "message one", uploads: [{ path: "/uploads/a.png" }] });
+      await send(client.sessionId, { text: "message two", uploads: [{ path: "/uploads/b.png" }] });
+      await send(client.sessionId, { text: "message three" });
+      expect(runner.messageQueue.map((m) => m.text))
+        .toEqual(["Child PR #42 merged", "message one", "message two", "message three"]);
+      runner.mergeHold = false;
+
+      resident.emit("event", { type: "result", subtype: "success", session_id: "agent-a" });
+      await waitFor(() => wrote(resident, "message three"), "the last message reached the next turn");
+      expect(orderOf(resident, ["message one", "message two", "message three", "Child PR #42 merged"]))
+        .toEqual(["message one", "message two", "message three"]);
+      expect(runner.messageQueue.map((m) => m.text)).toEqual(["Child PR #42 merged"]);
+
+      client.close();
+    });
   });
 
   it("keeps a message out of a compaction turn, and runs it when the compaction ends", async () => {

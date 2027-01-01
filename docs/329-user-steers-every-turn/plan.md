@@ -237,11 +237,11 @@ the queue, in the order it was sent.
 `deliverWaitingMessages` (`dispatch-steering.ts`) gives the user's waiting
 messages to the running turn. It starts when a turn becomes `ready`, when
 ShipIt adopts a turn of the CLI's own, and when a message of the user's joins
-the queue behind one that still waits.
+the queue behind one that still waits, or has attachments.
 
-- **Which entries.** The messages that the user wrote in this chat: queue
-  entries with `execution: "interactive"`. The typed path and the answer path
-  are the callers that queue them, and a typed steer that the agent did not
+- **Which entries.** The messages that the user wrote: queue
+  entries with `execution: "interactive"`. The typed path, the answer path and
+  a dispatch with `fromUser` (req 3) queue them, and a typed steer that the agent did not
   read goes back as one. A child's first prompt, a scheduled run's prompt, a
   click on Fix CI and a message from a page keep their own turn: none is the
   user's message to the agent that works now. A command of the harness
@@ -261,7 +261,9 @@ the queue behind one that still waits.
   error when it runs as a turn.
 - **The user's own order.** A newer message of the user's does not pass one
   that still waits: both steer paths put it in the queue, and the delivery
-  gives them in order. A message from another source is not held back by this.
+  gives them in order. That includes one that is written and that the worker has
+  not accepted yet (`userMessageWaits`). An automatic steer is held back only
+  while the delivery runs; a message of a page is not held back.
   A refused message goes back in front of every entry sent after it
   (`queue-identity.ts` → `requeueInSendOrder`, planning#691).
 - **A refusal stops the sending.** The agent's refusal puts the message back
@@ -391,8 +393,6 @@ and a refused steer went to the end of the queue.
 - A claim that the check gives up after its bound still has a setup that can
   go on and enter the executor, as before this part. Only the grace period is
   new.
-- An automatic message can steer past a message of the user's during the
-  moment that message is prepared.
 
 ## Part 3 — the session hold, and the last two turns (req 1, req 2)
 
@@ -658,6 +658,60 @@ files this feature does not change.
   so a message can be written to it. If the agent did not read it before the
   result, it goes back to the queue.
 - A hold has no deadline. The leases beside it have one, as before.
+
+## Messages from another program (req 3)
+
+Another program sends with `POST /api/sessions/:id/agent/dispatch`. Before this,
+such a message had no mark that it was the user's. One with an attachment waited
+for the end of the turn, a later one with text alone was steered past it, and a
+Stop dropped both.
+
+- **The mark is `fromUser: true`.** The caller sets it when the user wrote the
+  text. The dispatch is then `interactive`, which is what every rule about a
+  message of the user's reads: the delivery into the turn, the order, the return
+  after a Stop (docs/330). It cannot be combined with `automatic` or
+  `agentInterface`. An agent in a session container cannot reach the route.
+- **A refused steer keeps its upload.** It came back as a workspace file, which the
+  next preparation refused; `steerToQueuedMessage` now puts it back as an upload.
+- **Who calls the route without it.** ShipIt's own buttons (Fix, Create PR),
+  messages from an agent-built page, and the preview auto-fix (`automatic`).
+  Their text is generated or the page's, so they keep their behaviour: one with an
+  attachment gets a turn of its own.
+- **Attachments enter through the delivery.** `dispatchOnRunner` queues a message
+  of the user's with attachments and starts `deliverWaitingMessages`, because
+  their preparation awaits. A later message sees it in the queue and waits behind it.
+- **One order with typed messages.** A marked dispatch takes the gate of typed sends
+  (`ws-handlers/turn-claim-gate.ts`) and its send order before its first await.
+  Without the gate, a text passes an image whose upload is still being checked.
+- **Each message waits for the one before.** A steer returns before the worker has it, so
+  the typed path, a marked dispatch and the delivery first wait until every message
+  written so far has its answer (`lastSteerSettled`).
+- **An automatic steer does not pass a message that is being delivered**
+  (`deliversUserMessage`). It is refused or queued by its own admission.
+- **The queue take** (`takeRunnableQueuedTurn`) took the first entry that is not
+  automatic. It now takes what the user wrote first, before a message of a page or
+  a click on Fix CI. Messages from other sessions are not queue entries: they ride the next
+  prompt together (docs/328-session-message-inbox). Each queued wake (a merge, a
+  finished consult) keeps a turn of its own, because its sender waits for that turn.
+
+Limits: `/goal` and `/compact` through the route are a turn of their own, and do not
+get the handling in mid-turn that the chat gives them. `permissionMode` is the mode of
+this message, as for a typed one: when it is left out, the running turn goes back to
+the default mode. An inline image in `images` does not come back after a Stop
+(docs/330), so a program should upload first and send `uploads`. While the
+attachments of a marked message are checked, before ShipIt has accepted it, an
+automatic steer or an answer on a question card can still go first. So can an
+automatic steer while the worker has not answered yet to a text that was steered
+directly; the user's own messages keep their order. With 50 entries in the queue, a
+message with attachments is refused, as every queued message is. A Stop in the moment
+between the write of one message and the worker's answer can return the two in the wrong
+order to the input box: the queued one at once, the other when the process has ended. An
+uploaded image that the agent refused two times comes back after a Stop without its chip.
+
+Key files: `services/agent.ts` → `dispatchAgentMessage`, `session-runner.ts` →
+`dispatchOnRunner`, `dispatch-steering.ts`. Tests:
+`integration_tests/message-waits-for-agent.test.ts` ("messages that another program
+marks as the user's").
 
 ## Known limits of Part 1
 

@@ -272,6 +272,17 @@ describe("takeRunnableQueuedTurn (planning#562)", () => {
     expect(takeRunnableQueuedTurn(runner)?.text).toBe("PR #7 merged");
     expect(queue.map((m) => m.text)).toEqual(["CI failed"]);
   });
+
+  it("takes what the user wrote before what a page or a button sent", () => {
+    const queue: QueuedMessage[] = [
+      { text: "PR #7 merged", execution: "dispatched", automatic: true },
+      { text: "from a page", execution: "dispatched" },
+      { text: "typed", execution: "interactive" },
+    ];
+    const { runner } = fakeQueueRunner({ queue, resident: false });
+
+    expect([1, 2, 3].map(() => takeRunnableQueuedTurn(runner)?.text)).toEqual(["typed", "from a page", "PR #7 merged"]);
+  });
 });
 
 describe("a question holds automatic entries (docs/322)", () => {

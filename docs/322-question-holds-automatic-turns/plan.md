@@ -102,7 +102,7 @@ every field, so each dispatch site had to decide (req 2):
 | `services/rebase-followup.ts` | true |
 | `services/rebase-driver.ts` — conflict resolution turn | true unless the user started the flow (`userStarted`) |
 | `services/child-sessions.ts` — a parent's message | true, unless the user delivered it from a proposal card |
-| `services/agent.ts` — `POST /agent/dispatch` | the body's `automatic`; the client's preview auto-fix sets it |
+| `services/agent.ts` — `POST /agent/dispatch` | the body's `automatic`; the client's preview auto-fix sets it. `fromUser` excludes it |
 | typed messages, answers, Fix CI, Create PR, headless and child creation | absent |
 
 The preview auto-fix is the one automatic trigger that runs in the browser
