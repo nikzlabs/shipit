@@ -25,18 +25,17 @@ export function computeRepoGroups(
 ) {
   const grouped = new Map<string, SessionInfo[]>();
 
-  const opsSessions = sessions.filter((s) => s.kind === "ops");
-
   // Parsed, not compared as text: a run's finish and a spawned session's merge can be in
   // different formats in one group.
   const resolvedMs = (s: SessionInfo) => parseTimestampMs(workResolvedAt(s) ?? s.createdAt ?? "") || 0;
   const byResolvedDesc = (a: SessionInfo, b: SessionInfo) => resolvedMs(b) - resolvedMs(a);
 
-  // Only a scheduled run can be a done sandbox session, so in the regular view
-  // this keeps the server's order.
-  const sandboxSessions = sessions.filter((s) => s.kind === "sandbox");
-  const sandboxDone = sandboxSessions.filter(isDone).sort(byResolvedDesc);
-  const sandboxSorted = [...sandboxSessions.filter((s) => !isDone(s)), ...sandboxDone];
+  const doneLast = (kind: SessionInfo["kind"]): SessionInfo[] => {
+    const ofKind = sessions.filter((s) => s.kind === kind);
+    return [...ofKind.filter((s) => !isDone(s)), ...ofKind.filter(isDone).sort(byResolvedDesc)];
+  };
+  const opsSessions = doneLast("ops");
+  const sandboxSorted = doneLast("sandbox");
 
   for (const repo of repos) {
     grouped.set(repo.url, []);

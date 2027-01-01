@@ -695,6 +695,17 @@ export function registerAgentOpsRoutes(
   );
 
   app.post(
+    "/agent-ops/session/done",
+    async (request, reply) => relay("POST", "/done", request.body ?? {}, reply),
+  );
+
+  app.post<{ Params: { childId: string } }>(
+    "/agent-ops/session/done/:childId",
+    async (request, reply) =>
+      relay("POST", `/children/${encodeURIComponent(request.params.childId)}/done`, request.body ?? {}, reply),
+  );
+
+  app.post(
     "/agent-ops/session/rename",
     async (request, reply) => relay("POST", "/rename", request.body ?? {}, reply),
   );

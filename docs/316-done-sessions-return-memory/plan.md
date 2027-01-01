@@ -19,7 +19,7 @@ the idle enforcer did not ask at all.
 Now `src/server/shared/session-resolution.ts` owns it:
 
 - `isSessionDone(session, { hasUnfinishedDescendant, agentWorking })` — PR
-  resolved and not used since (or at rest again, req 13), no question open (req 12), not pinned, no workspace block, no **Keep
+  resolved and not used since, or marked done (req 13), no question open (req 12), not pinned, no workspace block, no **Keep
   preview running** reservation (req 7), no agent working in it (req 11), and
   no unfinished descendant.
 - `doneSessionTest(sessions, isAgentWorking)` — builds the descendant context
@@ -133,45 +133,57 @@ no longer done (req 5) and the next turn starts a fresh container.
   `YYYY-MM-DD HH:MM:SS` form; both parse as UTC, and in a string sort a new
   row still sorts after an old row of the same day.
 
-## A merged session at rest is done again (req 13)
+## The done mark (reqs 13–20)
 
-A turn after the merge ends "done" in one of two ways: it moves `lastUsedAt`
-past `mergedAt`, or its branch reset clears `mergedAt` and leaves only
-`previousMergedPr`. So comparing times again is not enough, and the time of rest
-is stored: `settledAt` (`sessions.settled_at`). `resolvedAt` returns the later of
-it and the merge or close, so every reader of "done" follows, and the next turn
-reopens the session by the same `lastUsedAt` comparison as before.
+"Merged" says little about a session that goes on: a later turn moves `lastUsedAt`
+past `mergedAt`, and the branch reset after an agent's own merge clears `mergedAt`
+within seconds. So the mark is its own column, `sessions.marked_done_at`
+(`markedDoneAt`, also in the session list), which `clearMerged` leaves alone.
+`isWorkResolved` reads it, so every reader of "done" follows.
 
-`merged-session-settler.ts` runs one pass every 30 seconds over the unarchived
-sessions with a merge on record. It stamps a session that was at rest for
-`SETTLE_AFTER_MS` (10 min) and whose branch passes `computeResetBlocker`: clean,
-and HEAD is the merged commit or is in the base. The rest is checked again after
-the git read. A branch that does not pass is read again after
-`RECHECK_AFTER_MS` (1 hour) or after the next turn. The time of rest is in
-memory, so an orchestrator restart starts it again.
+`services/session-done-mark.ts` sets it. Who calls:
 
-Work can outlive a restart in a worker whose runner does not show it, so the
-worker itself is asked (`workAfterRestart`) before the stamp. A turn that a
-restart cut off and that left rows to close sets `lastTurnErrored`
-(docs/357-interrupted-turn-notice), so its session is not at rest.
+| Caller | Route |
+|---|---|
+| The session's agent, `shipit session done [--undo]` | `POST /api/sessions/:id/done` |
+| The session that started it, `shipit session done <id>` | `POST /api/sessions/:parentId/children/:childId/done` |
+| An API client (req 15) | `PUT /api/sessions/:id/done`, which no container can call |
 
-- The container stops 10 minutes after the session settles, so about 20 minutes
-  after its last turn (req 4).
-- The sidebar ranks a settled session by `settledAt`, so it goes to the top of
-  **Recently resolved**, and the cap hides it only behind five newer ones.
-- `clearMerged`, `clearPriorPrRecord` and an open PR clear `settledAt`. The PR
-  poller then sends the session list, because `pr_status` does not carry it.
-- The cap can now hide a session with only `previousMergedPr`, so the PR poller
-  restores its superseded PR numbers from `listMerged()`, not `list()`, and goes
-  on polling such a session, which finds a PR that opens with no turn.
+The body is `{ "done": true | false }`. A refusal is a 409 that names what is open.
+A session that started others is refused while one of them is not done. Every check
+runs again after the slow ones, and the newest request wins, so an undo cannot be
+overtaken by a mark that is still checking.
 
-Known limits: when the turn that merged also reset its branch, `mergedAt` is gone
-at its end, so the session is done after the 10 minutes and not at once (req 10).
-A turn that a restart cut off before its first saved row leaves no trace, so its
-session can settle; its workspace and chat stay.
-A session whose PR closed without a merge does not settle, because
-its commits never shipped. Nor does one whose workspace is stored away, until it
-is back.
+- **In its own turn** a mark is only a request, in memory. It is applied on the
+  runner's `work_released`, after the commit, the PR flow and the push, and every
+  check runs again. It waits for the recorded end of its own turn (`runnerTurnOutcome`),
+  because an earlier turn can release its work in between. It is dropped when the next
+  turn starts first, and when a message arrives in the turn after the call. The call is
+  refused while a message in the turn is not acknowledged. A Stop or an error
+  drops it too. The agent reads why in its next turn. An orchestrator restart
+  loses the request: the session stays active.
+- **Shipped work** is a clean tree whose HEAD is the merged commit or is in the base
+  branch. So a session whose PR closed without a merge is refused, and so is
+  one whose workspace is stored away, because nothing can be checked. With no
+  `origin` there is nowhere to ship to, and only the clean tree counts.
+- **The mark ends** in `SessionManager.track`, which records the start of every
+  turn, and through `endDoneMark`, which also cancels a pending mark: a message in the
+  inbox, a goal, a saved file, a rewind, and a PR that is created or found open. A restore
+  from the archive ends it too.
+- **It deletes nothing** (req 18): `retentionDoneTest` leaves it out, so
+  the retention of docs/323-archived-session-data-retention goes by the pull request alone.
+- The sidebar cap can hide a marked session with no merge on record. So the PR
+  poller also reads `listMarkedDone()`: it keeps the superseded PR number and finds
+  the next PR.
+
+- The **Host / Ops** and **Local sessions** groups have no **Recently resolved**
+  part; a done session goes to their end.
+
+ShipIt cannot see a question in plain words, so req 20 is a rule for the agent, in the
+prompt and in `shipit-docs/sessions.md`.
+
+Rejected: a settler that marked a merged session after 10 minutes of rest. Nothing it
+could check tells a finished session from one that waits for the user.
 
 ## An open question keeps a session active (req 12)
 
@@ -203,7 +215,7 @@ stop its container soon after it ends, before the 10-minute wait.
 ## Key files
 
 - `src/server/shared/session-resolution.ts`
-- `src/server/orchestrator/merged-session-settler.ts` (+ test) — req 13
+- `src/server/orchestrator/services/session-done-mark.ts` (+ test), `integration_tests/session-done-route.test.ts`
 - `src/server/orchestrator/idle-enforcer.ts` (+ `idle-enforcer.test.ts`)
 - `src/server/orchestrator/session-container.ts` — `serializeTeardown`
 - `src/server/orchestrator/session-runner.ts` — `onViewersOrphaned`, wired in `runner-registry-factory.ts`

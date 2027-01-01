@@ -1,7 +1,7 @@
 import path from "node:path";
 import type { AgentMergeMode, AgentMergeSetBy, ChildSessionLimit, LastTurnOutcome, PreviousMergedPr, ProviderRouteKind, SessionCapabilities, SessionInfo, SessionIssueClaim, SessionListRow, SessionMergeWatch, SessionQuotaResume, SessionSecretBlock, SessionStatus, SessionTitleSource, WorkspaceBlockKind } from "../shared/types.js";
 import { normalizeCapabilities } from "../shared/types.js";
-import { doneSessionTest, isWorkResolved, scheduledViewTest, workResolvedAt } from "../shared/session-resolution.js";
+import { doneSessionTest, isWorkResolved, retentionDoneTest, scheduledViewTest, workResolvedAt } from "../shared/session-resolution.js";
 import { dataDeletionTimeMs, type DataRetentionConfig } from "../shared/session-retention.js";
 import { parseTimestampMs } from "../shared/utils.js";
 import { dataRetentionConfigFromEnv } from "./data-retention-config.js";
@@ -58,7 +58,7 @@ interface SessionRow {
   branch_renamed: number;
   merged_at: string | null;
   closed_at: string | null;
-  settled_at: string | null;
+  marked_done_at: string | null;
   model: string | null;
   reasoning_effort: string | null;
   agent_id: string | null;
@@ -331,6 +331,8 @@ export class SessionManager {
 
   private armedListener: (sessionId: string) => void = () => {};
 
+  private doneMarkEndedListener: (sessionId: string, wasMarked: boolean) => void = () => {};
+
   /** docs/354-session-timers — a merge watch that `sessionId` lists changed, also one on its child. */
   setArmedListener(listener: (sessionId: string) => void): void {
     this.armedListener = listener;
@@ -444,7 +446,7 @@ export class SessionManager {
     if (row.branch_renamed) info.branchRenamed = true;
     if (row.merged_at) info.mergedAt = row.merged_at;
     if (row.closed_at) info.closedAt = row.closed_at;
-    if (row.settled_at) info.settledAt = row.settled_at;
+    if (row.marked_done_at) info.markedDoneAt = row.marked_done_at;
     if (row.model) info.model = row.model;
     if (row.reasoning_effort) info.reasoningEffort = row.reasoning_effort;
     if (row.agent_id !== null && allHarnesses().some((h) => (h.id as string) === row.agent_id)) {
@@ -530,7 +532,7 @@ export class SessionManager {
   // "done" is decided from it.
   private withDataDeletionDates(sessions: SessionListRow[]): SessionListRow[] {
     if (!sessions.some((s) => (s.retainedDataBytes ?? 0) > 0)) return sessions;
-    const isDone = doneSessionTest(sessions, this.isAgentWorking);
+    const isDone = retentionDoneTest(sessions, this.isAgentWorking);
     for (const s of sessions) {
       if (!s.retainedDataBytes) continue;
       const at = dataDeletionTimeMs(s, isDone(s), this.dataRetention);
@@ -579,7 +581,7 @@ export class SessionManager {
     const now = new Date().toISOString();
     const existing = this.get(id);
     if (existing) {
-      const updates: string[] = ["last_used_at = ?"];
+      const updates: string[] = ["last_used_at = ?", "marked_done_at = NULL"];
       const params: unknown[] = [now];
       if (title) {
         updates.push("title = ?");
@@ -641,6 +643,8 @@ export class SessionManager {
   setAgentGoal(id: string, goal: AgentGoal | null): boolean {
     if (this.agentGoalChecked(id) && sameShownGoal(this.get(id)?.agentGoal ?? null, goal)) return false;
     this.db.prepare("UPDATE sessions SET agent_goal = ? WHERE id = ?").run(JSON.stringify(goal), id);
+    // A goal is work that the user gave; it does not pass through a turn's start.
+    if (goal?.status === "active") this.endDoneMark(id);
     this.detailsChanged(id);
     return true;
   }
@@ -828,6 +832,7 @@ export class SessionManager {
    * cleared (docs/007 req 2).
    */
   markRewound(id: string, opts: { chat: boolean }): void {
+    this.endDoneMark(id);
     if (opts.chat) this.db.prepare("UPDATE sessions SET agent_goal = NULL WHERE id = ?").run(id);
     const card = this.get(id)?.sessionStatus;
     if (card?.fresh) this.setSessionStatus(id, { ...card, fresh: false });
@@ -858,6 +863,7 @@ export class SessionManager {
     this.db
       .prepare("UPDATE sessions SET pr_number = ?, pr_repo_id = ? WHERE id = ?")
       .run(prNumber, repoIdentity, id);
+    this.endDoneMark(id);
   }
 
   clearPrProvenance(id: string): void {
@@ -970,7 +976,8 @@ export class SessionManager {
     if (!row || (!row.user_archived && row.disk_tier !== "evicted")) return false;
     // Another session may now own the preview slot; restore must not reclaim it.
     this.db.prepare(
-      "UPDATE sessions SET user_archived = 0, disk_tier = 'hot', keep_preview_running = 0, published_branch = NULL, "
+      "UPDATE sessions SET marked_done_at = CASE WHEN user_archived = 1 THEN NULL ELSE marked_done_at END, "
+      + "user_archived = 0, disk_tier = 'hot', keep_preview_running = 0, published_branch = NULL, "
       + "archived_at = NULL, retained_data_bytes = NULL, retained_data_measured_at = NULL WHERE id = ?",
     ).run(id);
     return true;
@@ -1009,7 +1016,7 @@ export class SessionManager {
   clearMerged(id: string, previousMergedPr: PreviousMergedPr | null): boolean {
     const json = previousMergedPr === null ? null : JSON.stringify(previousMergedPr);
     const result = this.db.prepare(
-      "UPDATE sessions SET merged_at = NULL, settled_at = NULL, previous_merged_pr = ?, merged_head_sha = NULL, "
+      "UPDATE sessions SET merged_at = NULL, previous_merged_pr = ?, merged_head_sha = NULL, "
       + "merge_continue_declined_anchor = NULL, merge_continue_compacted_anchor = NULL, "
       + "pr_number = NULL, pr_repo_id = NULL WHERE id = ? AND merged_at IS NOT NULL",
     ).run(json, id);
@@ -1019,7 +1026,7 @@ export class SessionManager {
   // Pair with PrStatusPoller.clearPersisted when replacing the branch on unarchive.
   clearPriorPrRecord(id: string): void {
     this.db.prepare(
-      "UPDATE sessions SET merged_at = NULL, settled_at = NULL, merged_head_sha = NULL, previous_merged_pr = NULL, "
+      "UPDATE sessions SET merged_at = NULL, merged_head_sha = NULL, previous_merged_pr = NULL, "
       + "merge_continue_declined_anchor = NULL, merge_continue_compacted_anchor = NULL, "
       + "pr_number = NULL, pr_repo_id = NULL WHERE id = ?",
     ).run(id);
@@ -1032,8 +1039,22 @@ export class SessionManager {
     return result.changes > 0;
   }
 
-  markSettled(id: string): void {
-    this.db.prepare("UPDATE sessions SET settled_at = ? WHERE id = ?").run(new Date().toISOString(), id);
+  setDoneMarkEndedListener(listener: (sessionId: string, wasMarked: boolean) => void): void {
+    this.doneMarkEndedListener = listener;
+  }
+
+  /** Something new came with no start of a turn. It also cancels a mark that waits for its turn's end. */
+  endDoneMark(id: string): void {
+    const wasMarked = this.db.prepare(
+      "UPDATE sessions SET marked_done_at = NULL WHERE id = ? AND marked_done_at IS NOT NULL",
+    ).run(id).changes > 0;
+    this.doneMarkEndedListener(id, wasMarked);
+  }
+
+  /** docs/316-done-sessions-return-memory req 13. `track` and a restore from the archive end the mark too. */
+  setMarkedDone(id: string, done: boolean): void {
+    this.db.prepare("UPDATE sessions SET marked_done_at = ? WHERE id = ?")
+      .run(done ? new Date().toISOString() : null, id);
   }
 
   private query(sql: string, ...params: unknown[]): SessionInfo[] {
@@ -1054,12 +1075,9 @@ export class SessionManager {
     return this.withDataDeletionDates(rows.map((r) => this.listRowFromRow(r)));
   }
 
-  /** Every session with a merge on record, now or before its branch was reset; also those the sidebar cap hides. */
-  listMerged(): SessionInfo[] {
-    return this.query(
-      "SELECT * FROM sessions WHERE warm = 0 AND user_archived = 0 "
-      + "AND (merged_at IS NOT NULL OR previous_merged_pr IS NOT NULL)",
-    );
+  /** Also those the sidebar cap hides from `list()`. */
+  listMarkedDone(): SessionInfo[] {
+    return this.query("SELECT * FROM sessions WHERE user_archived = 0 AND marked_done_at IS NOT NULL");
   }
 
   /** toListRow() with the deletion date, which only the whole list can give. */
@@ -1625,8 +1643,9 @@ export class SessionManager {
     }
     if (status?.prState === "open") {
       this.db.prepare(
-        "UPDATE sessions SET closed_at = NULL, settled_at = NULL WHERE id = ? AND COALESCE(closed_at, settled_at) IS NOT NULL",
+        "UPDATE sessions SET closed_at = NULL WHERE id = ? AND closed_at IS NOT NULL",
       ).run(id);
+      this.endDoneMark(id);
     }
   }
 

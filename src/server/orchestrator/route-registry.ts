@@ -267,7 +267,7 @@ export async function registerRoutes(
   const {
     agentMergeClaims, agentMergeExecutor, mergeCheck, claimSessionService, scheduleStore, scheduleRunner, scheduleProposals,
     scheduleNotes, scheduleNotesRequests, sessionInbox, sessionInboxStore, issueTriggers,
-    sessionTimers, armedItems,
+    sessionTimers, armedItems, doneMarks,
   } = rt;
   const wsOriginPolicy = readOriginPolicyFromEnv();
 
@@ -351,6 +351,7 @@ export async function registerRoutes(
     sessionInbox,
     sessionTimers,
     armedItems,
+    doneMarks,
     databaseManager,
     settingsProposals,
     secretStore,

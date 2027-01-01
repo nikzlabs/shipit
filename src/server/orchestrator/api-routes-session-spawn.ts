@@ -7,6 +7,8 @@ import { emitChatCard } from "./chat-card-persistence.js";
 import { prepareShipitFixSpawn } from "./api-routes-shipit-fix.js";
 import { SpawnClaims } from "./services/spawn-idempotency.js";
 import { recordRestartRequest } from "./services/agent-restart-request.js";
+import { assertChildOfParent } from "./services/child-sessions.js";
+import { setDoneMark } from "./services/session-done-mark.js";
 import { recordCompactionRequest } from "./services/agent-compaction-request.js";
 
 import {
@@ -533,6 +535,34 @@ export async function registerSessionSpawnRoutes(
         return result;
       } catch (err) {
         sendServiceError(reply, err, "Failed to send child message");
+      }
+    },
+  );
+
+  // docs/316-done-sessions-return-memory req 14.
+  app.post<{ Params: { parentId: string; childId: string }; Body: { done?: unknown } | null }>(
+    "/api/sessions/:parentId/children/:childId/done",
+    { config: { containerAccessible: true } },
+    async (request, reply) => {
+      const { parentId, childId } = request.params;
+      try {
+        assertChildOfParent(sessionManager, parentId, childId);
+        return await setDoneMark(deps.doneMarks, childId, request.body?.done, { parentId });
+      } catch (err) {
+        sendServiceError(reply, err, "Failed to change whether the spawned session is done");
+      }
+    },
+  );
+
+  // docs/316-done-sessions-return-memory req 13.
+  app.post<{ Params: { sessionId: string }; Body: { done?: unknown } | null }>(
+    "/api/sessions/:sessionId/done",
+    { config: { containerAccessible: true } },
+    async (request, reply) => {
+      try {
+        return await setDoneMark(deps.doneMarks, request.params.sessionId, request.body?.done, { self: true });
+      } catch (err) {
+        sendServiceError(reply, err, "Failed to change whether this session is done");
       }
     },
   );

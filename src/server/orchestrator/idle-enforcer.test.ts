@@ -118,19 +118,6 @@ describe("docs/316-done-sessions-return-memory — done sessions return their me
     expect(destroy).not.toHaveBeenCalled();
   });
 
-  it("stops a merged session that came to rest after a later turn (req 13)", () => {
-    const now = Date.now();
-    const at = (ms: number) => new Date(now - ms).toISOString();
-    const { enforce, destroy } = harness([session({ mergedAt: at(3_600_000), lastUsedAt: at(600_000), settledAt: at(0) })]);
-    enforce();
-    vi.advanceTimersByTime(WAIT - 1_000);
-    enforce();
-    expect(destroy).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1_000);
-    enforce();
-    expect(destroy).toHaveBeenCalledWith(ID);
-  });
-
   it("leaves a session with Keep preview running set (req 7)", () => {
     const { enforce, destroy, stopServices } = harness([session({ keepPreviewRunning: true })]);
     afterWait(enforce);

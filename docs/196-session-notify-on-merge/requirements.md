@@ -21,8 +21,8 @@ that behaviour which the rework builds on.
 4. An arm that the parent makes after it was told about a pull request does not tell it
    again about that same pull request.
 
-5. An arm on a resolved child (its pull request merged or closed after its last turn, or it
-   is done again by docs/316-done-sessions-return-memory req 13, and no agent works there) is refused when the arm has no pull request to tell the parent
+5. An arm on a resolved child (its pull request merged or closed after its last turn, and
+   no agent works there) is refused when the arm has no pull request to tell the parent
    about at once, for example because the parent was already told about that pull
    request. Nothing is armed, the command fails, and its message says that the child is
    resolved, names the pull request when ShipIt knows its number, and says how to give the child more work. This narrows

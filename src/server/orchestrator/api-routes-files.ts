@@ -185,6 +185,7 @@ export async function registerFileRoutes(
       }
       try {
         const result = await writeFileContent(dir, filePath, request.body.content);
+        sessionManager.endDoneMark(request.params.id);
         await commitManualEdit(deps, request.params.id, dir, filePath);
         return result;
       } catch (err) {

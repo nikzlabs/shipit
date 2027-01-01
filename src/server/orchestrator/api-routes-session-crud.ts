@@ -31,6 +31,7 @@ import { attachSeededIssue } from "./services/issue-sessions.js";
 import { setSessionAgentCards } from "./services/agent-cards.js";
 import { setSessionAgentMerge } from "./services/session-agent-merge.js";
 import { setSessionChildLimit } from "./services/session-child-limit.js";
+import { setDoneMark } from "./services/session-done-mark.js";
 import { setSessionInstructions } from "./services/session-instructions.js";
 import { setSessionParent } from "./services/session-parent.js";
 import { dismissNonTurnFailure } from "./services/non-turn-work.js";
@@ -276,6 +277,18 @@ export async function registerSessionCrudRoutes(
         return setSessionChildLimit(deps, request.params.id, request.body?.limit);
       } catch (err) {
         sendServiceError(reply, err, "Failed to update the limit of child sessions");
+      }
+    },
+  );
+
+  // docs/316-done-sessions-return-memory req 15. Agents use the two routes in api-routes-session-spawn.ts.
+  app.put<{ Params: { id: string }; Body: { done?: unknown } | null }>(
+    "/api/sessions/:id/done",
+    async (request, reply) => {
+      try {
+        return await setDoneMark(deps.doneMarks, request.params.id, request.body?.done);
+      } catch (err) {
+        sendServiceError(reply, err, "Failed to change whether the session is done");
       }
     },
   );

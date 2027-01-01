@@ -460,8 +460,8 @@ _None — see "Re-armed card presentation"._
   number equals the recorded superseded number; the suppression clears the
   moment a different-numbered PR appears (open bulk-view match OR a differently-
   numbered verify result). `loadPersisted` re-seeds the map from
-  `previousMergedPr` breadcrumbs over `listMerged()` (not `list()`: a re-armed
-  session at rest can be hidden by the sidebar cap,
+  `previousMergedPr` breadcrumbs over `list()` and `listMarkedDone()` (the
+  sidebar cap can hide a re-armed session that is marked done,
   docs/316-done-sessions-return-memory req 13) so the suppression
   survives a restart before the new PR exists.
 

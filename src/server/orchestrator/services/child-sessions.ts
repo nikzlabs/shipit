@@ -46,7 +46,9 @@ import { isArchived } from "../archived-session.js";
 export class ResolvedChildWatchError extends ServiceError {
   constructor(public readonly child: SessionInfo, lastPr: SessionMergeWatch["reportedPr"], told: boolean) {
     const which = lastPr ? `Its last pull request, #${lastPr.prNumber}, ${lastPr.outcome}` : "Its pull request merged or closed";
-    const ended = `${which} and it has no newer work${told ? ", and you were already told about it" : ""}`;
+    const ended = child.markedDoneAt
+      ? "It is marked done"
+      : `${which} after its last turn${told ? ", and you were already told about it" : ""}`;
     super(
       409,
       `${child.title} is resolved; no watch was armed. ${ended}, so there is nothing to watch. `
@@ -92,7 +94,8 @@ export class ChildLimitError extends ServiceError {
     super(
       429,
       `This session already has ${unfinished} unfinished spawned children (max ${limit}). `
-        + "A child stops counting once its pull request merges or closes. "
+        + "A child stops counting once its pull request merges or closes, until it runs again. "
+        + "If a child's work is finished, mark it: `shipit session done <child-id>`. "
         + "To free a slot sooner, ask the user to archive a finished child from the sidebar. "
         + "Only the user can change the limit.",
     );
@@ -204,8 +207,8 @@ function hasVisibleDirectChildren(sessionManager: SessionManager, sessionId: str
  * grandchildren must not hold a merged coordinator's slot.
  */
 function isChildLive(
-  sessionManager: SessionManager,
-  runnerRegistry: SessionRunnerRegistry,
+  sessionManager: Pick<SessionManager, "findChildren">,
+  runnerRegistry: Pick<SessionRunnerRegistry, "get">,
   child: SessionInfo,
   seen: Set<string>,
 ): boolean {
@@ -219,8 +222,8 @@ function isChildLive(
 }
 
 export function countLiveChildren(
-  sessionManager: SessionManager,
-  runnerRegistry: SessionRunnerRegistry,
+  sessionManager: Pick<SessionManager, "findChildren">,
+  runnerRegistry: Pick<SessionRunnerRegistry, "get">,
   children: readonly SessionInfo[],
 ): number {
   const seen = new Set<string>();
@@ -708,7 +711,7 @@ export interface ChildSessionView {
   agent?: AgentId;
   model?: string;
   originRoleName?: string;
-  /** Its PR merged or closed and it has no newer work; information only, it is still reachable. */
+  /** Its PR merged or closed after its last turn, or it is marked done; information only, it is still reachable. */
   resolved?: true;
 }
 
@@ -760,7 +763,7 @@ function buildParentChildView(
 }
 
 // Use the same 404 for missing and foreign children to avoid disclosing their existence.
-function assertChildOfParent(
+export function assertChildOfParent(
   sessionManager: SessionManager,
   parentSessionId: string,
   childSessionId: string,

@@ -7,7 +7,7 @@ import { getErrorMessage } from "./validation.js";
 
 export interface InterruptedTurnDeps {
   containerManager: SessionContainerManager | null;
-  sessionManager: Pick<SessionManager, "get" | "isArchiving" | "setLastTurnErrored">;
+  sessionManager: Pick<SessionManager, "get" | "isArchiving">;
   chatHistoryManager: Pick<ChatHistoryManager, "sessionsWithInProgressRows" | "closeInterruptedTurn">;
   sessionInbox?: Pick<SessionInbox, "add">;
   now?: () => Date;
@@ -89,12 +89,8 @@ export async function noticeInterruptedTurns(
       // In the transaction that closes the turn: a later boot finds no open rows to retry from.
       ? () => { sessionInbox.add(parentId, { body: interruptedChildNotice(session, restartedAt) }); }
       : undefined;
-    const alongside = (): void => {
-      sessionManager.setLastTurnErrored(sessionId, true);
-      tellParent?.();
-    };
     try {
-      if (!chatHistoryManager.closeInterruptedTurn(sessionId, notice, alongside)) continue;
+      if (!chatHistoryManager.closeInterruptedTurn(sessionId, notice, tellParent)) continue;
     } catch (err) {
       // Nothing was written: the turn stays open for the next boot.
       console.error(`[interrupted-turn] closing ${sessionId}'s interrupted turn failed: ${getErrorMessage(err)}`);

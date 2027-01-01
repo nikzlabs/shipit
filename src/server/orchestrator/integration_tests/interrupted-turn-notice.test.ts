@@ -66,7 +66,6 @@ describe("Integration: a turn cut off by a restart (docs/357)", () => {
     ]);
     expect(rows.some((m) => m.inProgress)).toBe(false);
     expect(rows[2]).toMatchObject({ notice: true, noticeLevel: "warn" });
-    expect(sessionManager.get(child.id)?.lastTurnErrored).toBe(true);
 
     const inbox = await app.inject({ method: "POST", url: `/api/sessions/${parent.id}/inbox/read`, payload: {} });
     expect(inbox.statusCode).toBe(200);

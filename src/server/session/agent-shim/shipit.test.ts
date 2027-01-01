@@ -1700,6 +1700,47 @@ describe("shipit session status (docs/303 req 48)", () => {
   });
 });
 
+describe("shipit session done (docs/316-done-sessions-return-memory)", () => {
+  const OWN = "POST /agent-ops/session/done";
+
+  it("marks this session at the turn's end, and says how to take it back", async () => {
+    const { run } = makeRunner();
+    const out = await run(["session", "done"], {
+      [OWN]: { status: 200, body: { sessionId: "me", done: true, effective: "turn-end" } },
+    });
+    expect(out.calls[0]).toMatchObject({ body: { done: true } });
+    expect(out.stdout).toContain("when this turn ends");
+    expect(out.stdout).toContain("--undo");
+  });
+
+  it("takes it back", async () => {
+    const { run } = makeRunner();
+    const out = await run(["session", "done", "--undo"], {
+      [OWN]: { status: 200, body: { sessionId: "me", done: false, effective: "now" } },
+    });
+    expect(out.calls[0]).toMatchObject({ body: { done: false } });
+    expect(out.stdout).toContain("not marked done");
+  });
+
+  it("marks a session that this one started", async () => {
+    const { run } = makeRunner();
+    const out = await run(["session", "done", "kid"], {
+      "POST /agent-ops/session/done/kid": { status: 200, body: { sessionId: "kid", done: true, effective: "now" } },
+    });
+    expect(out.exitCode).toBe(0);
+    expect(out.stdout).toContain("session kid");
+  });
+
+  it("prints why it is refused", async () => {
+    const { run } = makeRunner();
+    const out = await run(["session", "done"], {
+      [OWN]: { status: 409, body: { error: "The session stays active: a timer is armed." } },
+    });
+    expect(out.exitCode).not.toBe(0);
+    expect(out.stderr).toContain("a timer is armed");
+  });
+});
+
 describe("shipit session rename (docs/250)", () => {
   const RENAMED = { sessionId: "ses_me", previousTitle: "Fix the flaky test", title: "Harden CI" };
 

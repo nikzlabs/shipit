@@ -303,7 +303,7 @@ describe("what the agent armed (docs/354-session-timers)", () => {
       } catch (err) {
         message = (err as Error).message;
       }
-      expect(message).toContain("#7, merged and it has no newer work, so there is nothing to watch");
+      expect(message).toContain("#7, merged after its last turn, so there is nothing to watch");
       expect(armed.list(S)).toEqual([]);
     });
   });

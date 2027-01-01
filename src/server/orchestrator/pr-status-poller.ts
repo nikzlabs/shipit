@@ -449,7 +449,7 @@ export class PrStatusPoller {
       });
     }
     // Retain old-PR suppression across restarts of re-armed sessions.
-    for (const session of this.sessionManager.listMerged()) {
+    for (const session of [...this.sessionManager.list(), ...this.sessionManager.listMarkedDone()]) {
       if (session.previousMergedPr) {
         this.tracker.supersededPrNumbers.set(session.id, session.previousMergedPr.number);
       }
@@ -463,12 +463,7 @@ export class PrStatusPoller {
 
   private writePrStatus(sessionId: string, summary: PrStatusSummary | null): void {
     const before = this.sessionManager.getPrStatus(sessionId)?.prState;
-    const settledAt = this.sessionManager.get(sessionId)?.settledAt;
     this.sessionManager.setPrStatus(sessionId, summary);
-    // An open PR makes a session at rest active again; `pr_status` does not carry that to its list row.
-    if (settledAt && summary?.prState === "open") {
-      this.sseBroadcast("session_list", { sessions: this.sessionManager.list() });
-    }
     if (before !== summary?.prState) this.prStateListener?.(sessionId);
   }
 
@@ -784,11 +779,11 @@ export class PrStatusPoller {
     const updates: PrStatusSummary[] = [];
     const sessions = this.sessionManager.list();
     const listed = new Set(sessions.map((s) => s.id));
-    // The sidebar cap can hide a session at rest whose merge record a branch reset ended; its next PR must be found.
+    // The sidebar cap can hide a session marked done that has no merge on record; its next PR must be found.
     for (const [sessionId, tracked] of this.tracker.sessionRepos) {
       if (tracked !== repoKey || listed.has(sessionId)) continue;
       const hidden = this.sessionManager.get(sessionId);
-      if (hidden?.settledAt && !hidden.mergedAt && !hidden.userArchived) sessions.push(hidden);
+      if (hidden?.markedDoneAt && !hidden.mergedAt && !hidden.userArchived) sessions.push(hidden);
     }
     // Archived sessions still need polling when ShipIt owns their pending merge.
     for (const sessionId of this.tracker.sessionRepos.keys()) {

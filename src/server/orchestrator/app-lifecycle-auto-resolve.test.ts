@@ -38,7 +38,7 @@ function buildCb(sessionDir: string | undefined): RebaseAndResolveCb {
   createPrStatusPoller({
     deps: {},
     githubAuthManager: {},
-    sessionManager: { list: () => [], listMerged: () => [], get: () => undefined, listManagedAutoMerges: () => [] },
+    sessionManager: { list: () => [], listMarkedDone: () => [], get: () => undefined, listManagedAutoMerges: () => [] },
     sseBroadcast: () => {},
     runnerRegistry: { get: () => runner },
     defaultAgentId: "claude",
@@ -75,7 +75,7 @@ describe("createPrStatusPoller: the runner for automatic work", () => {
         list: () => [],
         get: () => ({ id: "s1", workspaceDir: tmpDir, archived }),
         isArchiving: () => archiving,
-        listMerged: () => [],
+        listMarkedDone: () => [],
         listManagedAutoMerges: () => [],
       },
       sseBroadcast: () => {},
