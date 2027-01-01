@@ -7,25 +7,27 @@ describe("etagFor", () => {
     expect(etagFor("hello")).not.toBe(etagFor("hello "));
   });
 
-  it("is a quoted strong tag", () => {
-    expect(etagFor("x")).toMatch(/^"[A-Za-z0-9_-]+"$/);
+  it("is a quoted weak tag", () => {
+    expect(etagFor("x")).toMatch(/^W\/"[A-Za-z0-9_-]+"$/);
   });
 });
 
 describe("matchesIfNoneMatch", () => {
   const tag = etagFor("body");
+  const strong = tag.slice(2);
 
-  it("matches the exact strong tag", () => {
+  it("matches the exact tag", () => {
     expect(matchesIfNoneMatch(tag, tag)).toBe(true);
   });
 
-  it("matches the weak form a CDN produces", () => {
-    expect(matchesIfNoneMatch(`W/${tag}`, tag)).toBe(true);
+  it("matches the strong form, in either direction", () => {
+    expect(matchesIfNoneMatch(strong, tag)).toBe(true);
+    expect(matchesIfNoneMatch(tag, strong)).toBe(true);
   });
 
   it("matches inside a comma-separated list, weak or strong", () => {
-    expect(matchesIfNoneMatch(`"other", W/${tag}`, tag)).toBe(true);
-    expect(matchesIfNoneMatch(`${tag}, "other"`, tag)).toBe(true);
+    expect(matchesIfNoneMatch(`"other", ${tag}`, tag)).toBe(true);
+    expect(matchesIfNoneMatch(`${strong}, "other"`, tag)).toBe(true);
   });
 
   it("matches the wildcard", () => {

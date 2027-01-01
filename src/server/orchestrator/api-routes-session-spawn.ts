@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { sendServiceError } from "./api-route-errors.js";
 import { etagFor, matchesIfNoneMatch } from "./http-etag.js";
+import { varyOnEncoding } from "./json-compression.js";
 import type { FastifyInstance } from "fastify";
 import type { ApiDeps } from "./api-routes.js";
 import { emitChatCard } from "./chat-card-persistence.js";
@@ -119,6 +120,7 @@ export async function registerSessionSpawnRoutes(
       transcriptRevision,
       rest,
     ]));
+    varyOnEncoding(reply);
     if (matchesIfNoneMatch(request.headers["if-none-match"], etag)) {
       reply.header("etag", etag).code(304).send();
       return;

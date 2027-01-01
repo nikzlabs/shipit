@@ -1,5 +1,6 @@
 import { sendServiceError } from "./api-route-errors.js";
 import { etagFor, matchesIfNoneMatch } from "./http-etag.js";
+import { varyOnEncoding } from "./json-compression.js";
 import path from "node:path";
 import { knownAgentId } from "../shared/catalogue/index.js";
 import type { FastifyInstance } from "fastify";
@@ -107,8 +108,9 @@ export async function registerFileRoutes(
     const [tree, persist] = await Promise.all([getFileTree(dir), getPersistTree(dir)]);
     const body = JSON.stringify({ tree, persist });
     const etag = etagFor(body);
+    varyOnEncoding(reply);
     if (matchesIfNoneMatch(request.headers["if-none-match"], etag)) {
-      reply.code(304).send();
+      reply.header("etag", etag).code(304).send();
       return;
     }
     reply.header("etag", etag).header("cache-control", "no-cache").type("application/json");
