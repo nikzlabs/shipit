@@ -153,8 +153,8 @@ export async function deliverSessionReport(
   if (!parentId) {
     throw new ServiceError(
       400,
-      "This session has no parent to report to — it was created directly (or spawned with --detached), " +
-        "so it has no parent channel. Surface the finding in your PR body, or file an issue with `shipit issue create`.",
+      "This session has no parent to report to — it is at the top level. " +
+        "Surface the finding in your PR body, or file an issue with `shipit issue create`.",
     );
   }
 

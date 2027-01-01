@@ -80,10 +80,10 @@ export function SandboxCapabilityToggles({
       <ToggleRow
         icon={<TreeStructureIcon size={ICON_SIZE.SM} />}
         title={SANDBOX_GRANT_LABELS.sessions}
-        desc="Let the agent start ordinary sessions in the repositories you trust, and coordinate them."
+        desc="Let the agent, and the agents of the repository sessions below this one, start ordinary sessions in the repositories you trust, and coordinate them."
         note={{
           tone: "warn",
-          text: "No click per session. Text that leads the agent astray can then start work in every repository you trust — with that repository's own access, even where GitHub or Network access is off here.",
+          text: "No click per session. Text that leads one of these agents astray can then start work in every repository you trust — with that repository's own access, even where GitHub or Network access is off here.",
         }}
         checked={capabilities.sessions}
         disabled={disabled}

@@ -32,12 +32,22 @@ The spawn route calls `resolveNamedSpawnRepo` first. Its result goes into
 | Parent | `repoUrl` | Answer |
 |---|---|---|
 | Not a sandbox | absent | as before |
-| Not a sandbox | present, also its own repository | 400, names `propose_repo_session` |
+| Not a sandbox, no granted sandbox above it | present, also its own repository | 400, names `propose_repo_session` |
+| Repository session below a granted sandbox | present | as for a sandbox with the grant |
 | Sandbox without the grant | any | 400, names the grant |
 | Sandbox with the grant | absent or empty | 400, names `--repo` and `shipit session repos` |
 | Sandbox with the grant | not added to ShipIt | 400, says how to get it added |
 | Sandbox with the grant | added, not trusted | 403 `repository_untrusted`, before the claim |
 | Sandbox with the grant | added and trusted, not ready | 400 from the claim, which checks before it creates anything |
+
+**Sessions below the sandbox (req 17).** `isBelowGrantedSandbox` walks up the parent links at
+each spawn and at each `shipit session repos`, and any granted sandbox above is enough.
+It is checked again after the claim, which can take minutes: a spawn whose grant is gone by then
+fails, and its new session is removed. Nothing is stored on the child, so the grant that the user takes away is gone for all of
+them at once, and a session that moves in or out (docs/361-session-parent) gains or loses it
+with the move. An archived sandbox lends nothing, because the user cannot change its grants.
+Every other session keeps its rule: a sandbox needs a grant of its own, and an Ops session never
+names a repository. A session started with `--detached` has no parent, so it has nothing above it.
 
 An unknown repository is a 400 and not a 404: 404 means "no such parent" on this route, also in
 the spawn telemetry.
@@ -57,7 +67,7 @@ one trust decision, here as in every other session.
 The check runs before the idempotency claim, so a repeated key does not get past a revoked grant.
 
 The rule is in the server and not in the shim: the shim cannot know the session's kind on every
-harness, and the user calls the route too. A repository session's `--repo` is therefore now refused
+harness, and the user calls the route too. A `--repo` that is not allowed is therefore refused
 by the server, and the refusal shows as a card like every other refused spawn.
 
 The proposal card (docs/303-cross-repo-session-proposal) passes its own `repoUrlOverride` to
@@ -73,7 +83,7 @@ only repositories that would be accepted.
 - *In the prompt* was rejected: the prompt is a frozen constant for the prompt cache, and the list
   and the grant change during a session.
 
-Without the grant, and in a repository session, the command is refused, so the list of the user's
+Without the grant, and in a repository session that has no granted sandbox above it, the command is refused, so the list of the user's
 repositories does not reach a session that cannot use it. That keeps
 docs/303-cross-repo-session-proposal req 7 for the sessions that it is about.
 
@@ -93,7 +103,8 @@ Verified in the code, nothing had to change:
 
 ## Security (req 16)
 
-SECURITY-MODEL.md states the reach. Two consequences are easy to miss: a child has GitHub and
+SECURITY-MODEL.md states the reach, which includes the agents of all sessions below the sandbox
+(req 17). Two consequences are easy to miss: a child has GitHub and
 network access also when the sandbox itself has neither, and a `--detached` session leaves no card
 in the sandbox's chat, as from any other session.
 

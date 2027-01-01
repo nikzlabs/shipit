@@ -42,6 +42,7 @@ export {
   listSpawnedChildren,
   getSpawnedChild,
   sendChildMessage,
+  postSessionMessage,
   deliverSessionMessage,
   waitForChildIdle,
   registerMergeWatch,
@@ -715,6 +716,8 @@ async function tearDownAndArchive(
   if (session?.kind !== "ops") {
     for (const child of sessionManager.findChildren(sessionId)) {
       if (inProgress.has(child.id)) continue;
+      // An API client can move a child away while an earlier one is torn down (docs/361-session-parent).
+      if (sessionManager.get(child.id)?.parentSessionId !== sessionId) continue;
       const childResult = await archiveSession(
         sessionManager,
         runnerRegistry,

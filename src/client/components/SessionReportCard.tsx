@@ -18,7 +18,7 @@ export interface SessionReportCardProps {
   fromTitle: string;
   fromBranch?: string;
 
-  relation: "child" | "sibling" | "parent" | "proposed";
+  relation: "child" | "sibling" | "parent" | "proposed" | "other";
   /** A report has one. Without it the card shows a message from another session. */
   severity?: "fyi" | "warn" | "blocker";
   subject?: string;
@@ -40,6 +40,7 @@ const SENDER: Record<SessionReportCardProps["relation"], string> = {
   sibling: "a sibling session",
   parent: "the parent session",
   proposed: "another session, approved by you",
+  other: "another session",
 };
 
 function SeverityIcon({ severity }: { severity: SessionReportCardProps["severity"] }) {

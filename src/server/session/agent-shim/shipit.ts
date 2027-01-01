@@ -95,10 +95,12 @@ Supported subcommands:
                           [--service S] [--billing-mode sub|key] [--effort E]
                           [--repo OWNER/NAME] [--turn ID] [--detached]
                           [--shipit-source] [--approximate] [--json]
-                          --repo works only in a sandbox session, which must
-                          pass it, and only once the user granted "Start
-                          sessions in your repositories" there. Any other
-                          session's child is on the session's own repository.
+                          --repo works once the user granted "Start sessions
+                          in your repositories" to a sandbox: in that sandbox,
+                          which must pass it, and in the repository sessions
+                          below it.
+                          Without --repo a session's child is on the session's
+                          own repository.
                           Name no role and the child inherits what YOU run on —
                           including the role you are running, whole, standing
                           instructions and all. '--no-role' declines it: the
@@ -544,7 +546,7 @@ the parent must coordinate:
   catalogs too. Don't run it until #123 lands.
   EOF
 
-The report reaches only the session that spawned you. Child sessions cannot
+The report reaches only your parent session. Child sessions cannot
 message siblings; the parent decides whether and how to coordinate other
 children. Severity is \`fyi\` (default), \`warn\`, or \`blocker\`. You cannot
 target an arbitrary session id. The parent's agent has to read and judge each

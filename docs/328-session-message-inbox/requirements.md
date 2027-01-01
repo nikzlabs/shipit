@@ -32,6 +32,12 @@ remaining" messages.
 7. ShipIt can tell the agent that messages wait while the agent's turn is in
    progress. The agent does not have to wait for the end of its turn to learn
    of them.
+8. `POST /api/sessions/:id/inbox` with `{ "from": "<session id>", "text": "..." }` lets a
+   trusted API client put a text into the inbox of session `:id`. It is marked as coming
+   from the agent of `from`, never as the user's words, and it wakes the session and is
+   framed as every other message. An unknown or archived session, the session itself, an
+   empty text and a text longer than other messages may be are refused. An agent cannot
+   call it. This contract is fixed.
 
 ## Open questions
 
@@ -39,6 +45,10 @@ None.
 
 ## Resolved questions
 
+- 2027-01-01 — The user asked for req 8: two coordinating sessions cannot tell each other
+  anything without a card that the user clicks. The card
+  (docs/314-session-message-proposal) stays the only way for an agent; the API client is the
+  user's side.
 - 2026-10-11 — Do the notices that ShipIt sends about a child's pull request
   (merged, or closed without a merge) use the inbox too? The user: yes, include
   them. Recorded as req 6.

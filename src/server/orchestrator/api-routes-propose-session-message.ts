@@ -17,8 +17,8 @@ import { runnerForContainerCall } from "./restart-turn-reattach.js";
  *
  * The routes here are deliberately asymmetric. The propose route is
  * `containerAccessible` and writes nothing but a card. The deliver and decline
- * routes are NOT container-accessible, so the only way a message reaches a
- * session that is not the caller's direct child is a human clicking (req 7).
+ * routes are NOT container-accessible, so the only way an agent's own call reaches a
+ * session that is not its direct child is a human clicking (req 7).
  * Nothing in this file relaxes `assertChildOfParent`.
  */
 
@@ -59,7 +59,7 @@ function resolveTarget(
     return {
       code: 400,
       error:
-        `${title} is a session you spawned, so you can already reach it directly: `
+        `${title} is your child session, so you can already reach it directly: `
         + `run \`shipit session message ${targetSessionId} --body-file - <<'EOF'\`, `
         + "with the text on the next lines and `EOF` alone on the last. "
         + "A proposal card is for a session you cannot address.",
@@ -72,7 +72,7 @@ function resolveTarget(
     return {
       code: 400,
       error:
-        `${title} is the session that spawned you, so you can already reach it directly: `
+        `${title} is your parent session, so you can already reach it directly: `
         + "run `shipit session report --body-file - <<'EOF'`, "
         + "with the text on the next lines and `EOF` alone on the last. "
         + "A proposal card is for a session you cannot address.",

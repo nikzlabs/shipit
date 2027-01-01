@@ -205,20 +205,112 @@ describe("Integration: child sessions from a sandbox (docs/359)", () => {
     expect(repoGrants()).toEqual(before.repos);
   });
 
-  it("keeps repoUrl refused for a repository session, also for its own repository", { timeout: 20_000 }, async () => {
-    const sandbox = await createSandbox({ sessions: true });
-    const child = (await spawn(sandbox, { repoUrl: "acme/api" })).json<{ sessionId: string }>().sessionId;
+  const spawnRepos = (id: string) => app.inject({ method: "GET", url: `/api/sessions/${id}/spawn-repos` });
 
+  async function expectRepoRefused(id: string): Promise<void> {
+    const before = childrenOf(id).length;
     for (const repoUrl of ["acme/web", "acme/api", ""]) {
-      const res = await spawn(child, { repoUrl });
+      const res = await spawn(id, { repoUrl });
       expect(res.statusCode).toBe(400);
       expect(res.json().error).toContain("propose_repo_session");
     }
-    const repos = await app.inject({ method: "GET", url: `/api/sessions/${child}/spawn-repos` });
-    expect(repos.statusCode).toBe(400);
-    expect(childrenOf(child)).toHaveLength(0);
+    expect((await spawnRepos(id)).statusCode).toBe(400);
+    expect(childrenOf(id)).toHaveLength(before);
+  }
+
+  it("lets every repository session below the sandbox name a repository, while the grant is on (req 17)", { timeout: 30_000 }, async () => {
+    const sandbox = await createSandbox({ sessions: true });
+    const child = (await spawn(sandbox, { repoUrl: "acme/api" })).json<{ sessionId: string }>().sessionId;
+
+    const named = await spawn(child, { repoUrl: "acme/web" });
+    expect(named.statusCode).toBe(200);
+    const grandchild = named.json<{ sessionId: string }>().sessionId;
+    expect(sessionManager.get(grandchild)).toMatchObject({
+      remoteUrl: WEB, parentSessionId: child, rootSessionId: sandbox,
+    });
+    expect((await spawnRepos(grandchild)).json().repos.map((r: { name: string }) => r.name).sort()).toEqual(["acme/api", "acme/web"]);
+    expect((await spawn(grandchild, { repoUrl: "acme/api" })).statusCode).toBe(200);
+
+    // Without a name: its own repository, as before.
+    const own = await spawn(grandchild, {});
+    expect(sessionManager.get(own.json<{ sessionId: string }>().sessionId)?.remoteUrl).toBe(WEB);
+
+    const untrusted = await spawn(child, { repoUrl: "acme/untrusted" });
+    expect(untrusted.statusCode).toBe(403);
+    expect(untrusted.json()).toMatchObject({ code: "repository_untrusted" });
+    expect((await spawn(child, { repoUrl: "acme/unknown" })).statusCode).toBe(400);
+
+    await setGrant(sandbox, false);
+    await expectRepoRefused(child);
+    await expectRepoRefused(grandchild);
     expect((await spawn(child, {})).statusCode).toBe(200);
-    expect(childrenOf(child)[0]!.remoteUrl).toBe(API);
+  });
+
+  it("fails a spawn whose grant goes away during the claim, and leaves no session", { timeout: 20_000 }, async () => {
+    const sandbox = await createSandbox({ sessions: true });
+    const child = (await spawn(sandbox, { repoUrl: "acme/api" })).json<{ sessionId: string }>().sessionId;
+    const rows = startedRows().length;
+    const isTrusted = repoStore.isTrusted.bind(repoStore);
+    // The last check before the claim.
+    const spy = vi.spyOn(repoStore, "isTrusted").mockImplementation((url) => {
+      sessionManager.setCapabilities(sandbox, { ...sessionManager.get(sandbox)!.capabilities!, sessions: false });
+      return isTrusted(url);
+    });
+    const res = await spawn(child, { repoUrl: "acme/web" });
+    spy.mockRestore();
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toContain("propose_repo_session");
+    expect(childrenOf(child)).toHaveLength(0);
+    expect(startedRows()).toHaveLength(rows);
+  });
+
+  it("keeps a child in another repository when its parent's repository is removed", { timeout: 20_000 }, async () => {
+    const sandbox = await createSandbox({ sessions: true });
+    const id = async (parent: string, repoUrl: string) =>
+      (await spawn(parent, { repoUrl })).json<{ sessionId: string }>().sessionId;
+    const api = await id(sandbox, "acme/api");
+    const inner = await id(api, "acme/api");
+    const web = await id(inner, "acme/web");
+    await app.inject({ method: "POST", url: `/api/sessions/${inner}/children/${web}/notify-on-merge` });
+    expect(sessionManager.armedChildWatches(inner)).toHaveLength(1);
+    const res = await app.inject({ method: "DELETE", url: `/api/repos/${encodeURIComponent(API)}` });
+    expect(res.statusCode).toBe(200);
+    expect(sessionManager.get(inner)?.userArchived).toBe(true);
+    expect(sessionManager.get(web)?.userArchived).toBeUndefined();
+    expect(sessionManager.armedChildWatches(inner)).toEqual([]);
+    expect(sessionManager.get(web)).toMatchObject({ parentSessionId: sandbox, rootSessionId: sandbox });
+  });
+
+  it("keeps a child that a session started while its sibling was archived with the repository", { timeout: 20_000 }, async () => {
+    const sandbox = await createSandbox({ sessions: true });
+    const id = async (parent: string, repoUrl: string) =>
+      (await spawn(parent, { repoUrl })).json<{ sessionId: string }>().sessionId;
+    const api = await id(sandbox, "acme/api");
+    const siblings = [await id(api, "acme/api"), await id(api, "acme/api")];
+    const web = await id(sandbox, "acme/web");
+    const archive = sessionManager.archive.bind(sessionManager);
+    let first: string | undefined;
+    sessionManager.archive = (sessionId, ...rest) => {
+      first ??= sessionId;
+      if (sessionId === first) sessionManager.moveToParent(web, siblings.find((s) => s !== first)!);
+      return archive(sessionId, ...rest);
+    };
+    await app.inject({ method: "DELETE", url: `/api/repos/${encodeURIComponent(API)}` });
+    expect(siblings).toContain(first);
+    for (const gone of [api, ...siblings]) expect(sessionManager.get(gone)?.userArchived).toBe(true);
+    expect(sessionManager.get(web)?.userArchived).toBeUndefined();
+    expect(sessionManager.get(web)?.parentSessionId).toBe(sandbox);
+  });
+
+  it("keeps a name refused for a session with no granted sandbox above it", { timeout: 20_000 }, async () => {
+    const sandbox = await createSandbox({ sessions: true });
+    const detached = (await spawn(sandbox, { repoUrl: "acme/api", detached: true })).json<{ sessionId: string }>().sessionId;
+    await expectRepoRefused(detached);
+    expect((await spawn(detached, {})).statusCode).toBe(200);
+
+    const child = (await spawn(sandbox, { repoUrl: "acme/api" })).json<{ sessionId: string }>().sessionId;
+    sessionManager.archive(sandbox);
+    await expectRepoRefused(child);
   });
 
   it("keeps the cap per turn over all repositories, and one session per idempotency key", { timeout: 30_000 }, async () => {

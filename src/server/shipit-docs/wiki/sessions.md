@@ -424,8 +424,8 @@ Restore is on the archived row's menu, or from **All sessions**.
 
 A session can have children — separate sessions, nested under it in the sidebar,
 each with its own branch, container and pull request. They are on the parent's
-repository; only a sandbox starts children in other repositories, when the user
-allows it, and those are listed under their own repository
+repository; only a sandbox and the repository sessions below it start children in other repositories,
+when the user allows it, and those are listed under their own repository
 ([repos-and-sandboxes.md](repos-and-sandboxes.md)). That is how a large piece
 of work is split so each part can be reviewed on its own. You create them, and
 coordinate with them, through `shipit session` — see `/shipit-docs/sessions.md`
@@ -466,6 +466,12 @@ Four things users ask about children:
   unmerged work. Work it must build on has to be merged first, or carried in
   the prompt.
 
+**An API client of ShipIt can change who the parent is.** It can put a session,
+with everything below it, under a sandbox that has **Start sessions in your
+repositories** on, or take it out again. From then on the session is a child like any
+other: archiving the parent archives it too. There is no control for this in ShipIt's own page,
+and you cannot do it.
+
 You can link to a child or to your parent in chat: a click opens that session.
 See `/shipit-docs/chat-links.md`.
 
@@ -488,6 +494,10 @@ The receiving session's transcript shows the message, marked "From another
 session, approved by you" with the sender's name, and the card stays in the
 sender's transcript recording whether it was delivered or declined. Either way, a `[ShipIt]` line at the start
 of the sender's next turn says what the user did, so the agent never asks.
+
+An API client of ShipIt can also carry a message from one session's agent to another
+session, with no card to approve. It goes to the same inbox, and the receiving transcript
+shows it marked "From another session", without "approved by you".
 
 ## Scheduled sessions
 

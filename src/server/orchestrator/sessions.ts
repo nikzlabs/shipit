@@ -1253,12 +1253,9 @@ export class SessionManager {
     `).get(id) as { sessionId: string; title: string } | undefined;
   }
 
-  /**
-   * Returns the sessions, of this one and all below it, for which the cards are now on or off
-   * and were not before. A card that comes back is marked stale (docs/303 req 23).
-   */
-  setAgentCardsOff(id: string, off: boolean): string[] {
-    const tree = (this.db.prepare(`
+  /** This session and all below it through the parent link, archived ones too. `UNION` ends a parent cycle. */
+  withDescendants(id: string): string[] {
+    return (this.db.prepare(`
       WITH RECURSIVE down(id) AS (
         SELECT id FROM sessions WHERE id = ?
         UNION
@@ -1266,17 +1263,46 @@ export class SessionManager {
       )
       SELECT id FROM down
     `).all(id) as { id: string }[]).map((row) => row.id);
+  }
+
+  /** Returns the sessions whose agent cards the switch turned on or off. */
+  setAgentCardsOff(id: string, off: boolean): string[] {
+    return this.changingAgentCards(id, () => {
+      this.db.prepare("UPDATE sessions SET agent_cards_off = ? WHERE id = ?").run(off ? 1 : 0, id);
+    });
+  }
+
+  /**
+   * docs/361-session-parent — puts a session, with all below it, under another one, or with null
+   * at the top level. The caller refuses a loop. `spawned_by_turn` stays: it counts toward the
+   * cap of the turn that started the session. Returns what `setAgentCardsOff` returns, because
+   * that switch is read from the parents.
+   */
+  moveToParent(id: string, parentSessionId: string | null): string[] {
+    return this.changingAgentCards(id, (tree) => {
+      const root = parentSessionId === null ? null : this.get(parentSessionId)?.rootSessionId ?? parentSessionId;
+      this.db.prepare("UPDATE sessions SET parent_session_id = ?, root_session_id = ? WHERE id = ?")
+        .run(parentSessionId, root, id);
+      const setRoot = this.db.prepare("UPDATE sessions SET root_session_id = ? WHERE id = ?");
+      for (const s of tree) if (s !== id) setRoot.run(root ?? id, s);
+    });
+  }
+
+  /**
+   * Returns the sessions, of this one and all below it, for which `write` turned the cards on
+   * or off. A card that comes back is marked stale (docs/303 req 23).
+   */
+  private changingAgentCards(id: string, write: (tree: string[]) => void): string[] {
+    const tree = this.withDescendants(id);
     const changed = this.db.transaction(() => {
       const wasOff = new Set(tree.filter((s) => this.agentCardsOffBy(s)));
-      this.db.prepare("UPDATE sessions SET agent_cards_off = ? WHERE id = ?").run(off ? 1 : 0, id);
+      write(tree);
       const now = tree.filter((s) => wasOff.has(s) !== !!this.agentCardsOffBy(s));
-      if (!off) {
-        for (const s of now) {
-          const card = this.get(s)?.sessionStatus;
-          if (!card?.fresh) continue;
-          this.db.prepare("UPDATE sessions SET session_status = ? WHERE id = ?")
-            .run(JSON.stringify({ ...card, fresh: false }), s);
-        }
+      for (const s of now) {
+        const card = this.get(s)?.sessionStatus;
+        if (!wasOff.has(s) || !card?.fresh) continue;
+        this.db.prepare("UPDATE sessions SET session_status = ? WHERE id = ?")
+          .run(JSON.stringify({ ...card, fresh: false }), s);
       }
       return now;
     })();

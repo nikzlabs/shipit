@@ -99,6 +99,29 @@ function RecentlyResolvedToggle({ collapsed, onToggle }: { collapsed: boolean; o
   );
 }
 
+/**
+ * The row that each nested session goes under: its root, or with the root in another group its
+ * highest ancestor in this one. A session with neither has no entry and is listed at top level.
+ */
+function broodRootsIn(sessions: readonly SessionInfo[]): Map<string, string> {
+  const inGroup = new Map(sessions.map((s) => [s.id, s]));
+  const roots = new Map<string, string>();
+  for (const s of sessions) {
+    if (s.rootSessionId && inGroup.has(s.rootSessionId)) {
+      roots.set(s.id, s.rootSessionId);
+      continue;
+    }
+    const seen = new Set([s.id]);
+    let above = s.parentSessionId ? inGroup.get(s.parentSessionId) : undefined;
+    while (above && !seen.has(above.id)) {
+      seen.add(above.id);
+      roots.set(s.id, above.id);
+      above = above.parentSessionId ? inGroup.get(above.parentSessionId) : undefined;
+    }
+  }
+  return roots;
+}
+
 export function OpsSessionGroup({
   sessions,
   currentSessionId,
@@ -200,7 +223,7 @@ export function SandboxSessionGroup({
 
   const color = separated ? "var(--color-sandbox)" : undefined;
   const edge = groupEdgeStyle(color);
-  const renderItem = (session: SessionInfo) => (
+  const renderItem = (session: SessionInfo, indented = false) => (
     <SessionItem
       key={session.id}
       session={session}
@@ -209,9 +232,16 @@ export function SandboxSessionGroup({
       onSelectCurrent={onSelectCurrent}
       onArchive={onArchive}
       isTouch={isTouch}
+      indented={indented}
     />
   );
-  const resolved = sessions.filter(isDone);
+  const broodRoots = broodRootsIn(sessions);
+  const renderTree = (top: SessionInfo) => [
+    renderItem(top),
+    ...sessions.filter((s) => broodRoots.get(s.id) === top.id).map((s) => renderItem(s, true)),
+  ];
+  const tops = sessions.filter((s) => !broodRoots.has(s.id));
+  const resolved = tops.filter(isDone);
   return (
     <div className={`flex flex-col ${separated ? GROUP_GAP_CLASS : ""}`} style={edge} data-testid="sandbox-group">
       <div
@@ -237,11 +267,11 @@ export function SandboxSessionGroup({
       </div>
       {!isCollapsed && (
         <div className={`flex flex-col ${ROW_GAP_CLASS} ${separated ? BAND_CLEARANCE_CLASS : ""}`}>
-          {sessions.filter((s) => !isDone(s)).map(renderItem)}
+          {tops.filter((s) => !isDone(s)).flatMap(renderTree)}
           {resolved.length > 0 && (
             <RecentlyResolvedToggle collapsed={isResolvedCollapsed} onToggle={onToggleResolvedCollapsed} />
           )}
-          {!isResolvedCollapsed && resolved.map(renderItem)}
+          {!isResolvedCollapsed && resolved.flatMap(renderTree)}
         </div>
       )}
     </div>
@@ -583,21 +613,15 @@ export function RepoGroup({
             if (sessions.length === 0) return newSessionButton;
 
             return (() => {
-              // A session whose root is not in this group falls back to top level, so it
-              // never disappears.
-              const idsInGroup = new Set(sessions.map((s) => s.id));
+              const broodRoots = broodRootsIn(sessions);
               const broodByRoot = new Map<string, SessionInfo[]>();
-              const orphanedChildren = new Set<string>();
               for (const s of sessions) {
-                if (!s.rootSessionId) continue;                                          
-                if (!idsInGroup.has(s.rootSessionId)) {
-                  orphanedChildren.add(s.id);
-                  continue;
-                }
+                const root = broodRoots.get(s.id);
+                if (!root) continue;
                 if (pinnedIdSet.has(s.id)) continue;
-                const list = broodByRoot.get(s.rootSessionId) ?? [];
+                const list = broodByRoot.get(root) ?? [];
                 list.push(s);
-                broodByRoot.set(s.rootSessionId, list);
+                broodByRoot.set(root, list);
               }
               const isRecentlyResolvedForGroup = isDone;
               const pushTree = (s: SessionInfo, target: React.ReactElement[]) => {
@@ -696,7 +720,7 @@ export function RepoGroup({
               const resolved: React.ReactElement[] = [];
               for (const s of sessions) {
 
-                if (s.rootSessionId && !orphanedChildren.has(s.id)) continue;
+                if (broodRoots.has(s.id)) continue;
                 if (pinnedIdSet.has(s.id)) continue;                                      
                 pushTree(s, isRecentlyResolvedForGroup(s) ? resolved : active);
               }
