@@ -122,7 +122,7 @@ function makeStarter(): IssueRuleStarter {
     sessionManager: sessions,
     runnerRegistry: { get: () => (adopted ? { hasDelivery: () => true } : undefined) as never },
     chatHistoryManager: { load: () => transcript },
-    repoStore: { get: () => ({}) as never, isTrusted: () => true },
+    repoStore: { get: (url: string) => ({ url }) as never, find: () => undefined, isTrusted: () => true },
     credentialStore: {} as never,
     startSession,
     redispatch: async (sessionId, opts) => opts.dispatchGate!(sessionId, () => beginTurn(sessionId, opts.prompt)),

@@ -9,6 +9,7 @@ import {
   type ScheduleTiming,
   type ScheduleView,
   type SessionStartSpec,
+  type SessionStartTarget,
   type UnfinishedScheduleRun,
 } from "../../shared/types.js";
 import { RESERVED_ROLE_NAME } from "../../shared/types/agent-types.js";
@@ -30,7 +31,7 @@ const NEXT_RUNS_SHOWN = 3;
 const MAX_NAME_CHARS = 120;
 
 export interface ScheduleSpecDeps {
-  repoStore: Pick<RepoStore, "get" | "isTrusted">;
+  repoStore: Pick<RepoStore, "get" | "isTrusted" | "find">;
   credentialStore: CredentialStore;
 }
 
@@ -172,12 +173,42 @@ export function checkScheduleTiming(timing: ScheduleTiming, timeZone: string, no
   if (problem) throw new ServiceError(400, problem);
 }
 
-export function readScheduleSpec(value: unknown, deps: ScheduleSpecDeps): SessionStartSpec {
+/**
+ * `resolveRepoSpelling` is for text that names a repository (a proposal, the HTTP routes): it is
+ * saved as the address the repository was added with. A confirmed card keeps its exact address.
+ */
+export function readScheduleSpec(
+  value: unknown,
+  deps: ScheduleSpecDeps,
+  opts: { resolveRepoSpelling?: boolean } = {},
+): SessionStartSpec {
   const parsed = parseSessionStartSpec(value);
   if ("problem" in parsed) throw new ServiceError(400, parsed.problem);
-  const problem = scheduleSpecProblem(parsed.spec, deps, "save");
+  const spec = opts.resolveRepoSpelling
+    ? { ...parsed.spec, target: addedRepoTarget(parsed.spec.target, deps.repoStore) }
+    : parsed.spec;
+  const problem = scheduleSpecProblem(spec, deps, "save");
   if (problem) throw new ServiceError(400, problem);
-  return parsed.spec;
+  return spec;
+}
+
+function repoUrlOf(target: unknown): string | undefined {
+  if (typeof target !== "object" || target === null) return undefined;
+  const { kind, repoUrl } = target as { kind?: unknown; repoUrl?: unknown };
+  return kind === "repo" && typeof repoUrl === "string" ? repoUrl.trim() : undefined;
+}
+
+/** A target that repeats the stored address keeps it exact, so a removed row is refused, not swapped. */
+export function namesAnotherRepo(given: unknown, stored: unknown): boolean {
+  const url = repoUrlOf(given);
+  return url === undefined || url !== repoUrlOf(stored);
+}
+
+// An exact address wins, so a repository added as both SSH and HTTPS keeps the one given.
+function addedRepoTarget(target: SessionStartTarget, repoStore: ScheduleSpecDeps["repoStore"]): SessionStartTarget {
+  if (target.kind !== "repo") return target;
+  const repo = repoStore.get(target.repoUrl) ?? repoStore.find(target.repoUrl);
+  return repo ? { kind: "repo", repoUrl: repo.url } : target;
 }
 
 function existing(deps: Pick<ScheduleServiceDeps, "store">, id: string): Schedule {
@@ -201,14 +232,18 @@ export function getSchedule(deps: ScheduleServiceDeps, id: string): ScheduleView
  * `active_since` read one clock, so a once time accepted as still to come can never fall
  * at or before `active_since` (req 34).
  */
-export function insertSchedule(deps: Pick<ScheduleServiceDeps, "store" | keyof ScheduleSpecDeps>, input: unknown): Schedule {
+export function insertSchedule(
+  deps: Pick<ScheduleServiceDeps, "store" | keyof ScheduleSpecDeps>,
+  input: unknown,
+  opts: { resolveRepoSpelling?: boolean } = {},
+): Schedule {
   const now = new Date();
   const fields = body(input);
   const name = readScheduleName(fields.name);
   const timeZone = readScheduleTimeZone(fields.timeZone);
   const timing = readTiming(fields.timing);
   checkScheduleTiming(timing, timeZone, now);
-  const spec = readScheduleSpec(fields.spec, deps);
+  const spec = readScheduleSpec(fields.spec, deps, opts);
   if (fields.enabled !== undefined && typeof fields.enabled !== "boolean") {
     throw new ServiceError(400, "enabled must be true or false.");
   }
@@ -216,7 +251,7 @@ export function insertSchedule(deps: Pick<ScheduleServiceDeps, "store" | keyof S
 }
 
 export function createSchedule(deps: ScheduleServiceDeps, input: unknown): ScheduleView {
-  const schedule = insertSchedule(deps, input);
+  const schedule = insertSchedule(deps, input, { resolveRepoSpelling: true });
   deps.scheduler.announceSchedules();
   return toScheduleView(schedule);
 }
@@ -242,6 +277,7 @@ export function applyScheduleUpdate(
   deps: Pick<ScheduleServiceDeps, "store" | keyof ScheduleSpecDeps>,
   id: string,
   input: unknown,
+  opts: { resolveRepoSpelling?: boolean } = {},
 ): Schedule {
   const fields = editableFields(input);
   const current = existing(deps, id);
@@ -257,7 +293,13 @@ export function applyScheduleUpdate(
     checkScheduleTiming(timing, timeZone, now);
     changes.activeSince = now.toISOString();
   }
-  if (fields.spec !== undefined) changes.spec = readScheduleSpec(fields.spec, deps);
+  if (fields.spec !== undefined) {
+    // Settings sends the whole spec on every save.
+    const target = (value: unknown) => (typeof value === "object" && value !== null ? (value as { target?: unknown }).target : undefined);
+    changes.spec = readScheduleSpec(fields.spec, deps, {
+      resolveRepoSpelling: opts.resolveRepoSpelling && namesAnotherRepo(target(fields.spec), target(current.spec)),
+    });
+  }
   deps.store.update(id, changes);
   deps.store.setNeedsUserReason(id, null);
   return existing(deps, id);
@@ -266,7 +308,7 @@ export function applyScheduleUpdate(
 export async function updateSchedule(deps: ScheduleServiceDeps, id: string, input: unknown): Promise<ScheduleView> {
   editableFields(input);
   return deps.scheduler.enqueue(id, () => {
-    const schedule = applyScheduleUpdate(deps, id, input);
+    const schedule = applyScheduleUpdate(deps, id, input, { resolveRepoSpelling: true });
     deps.scheduler.announceSchedules();
     return toScheduleView(schedule);
   });

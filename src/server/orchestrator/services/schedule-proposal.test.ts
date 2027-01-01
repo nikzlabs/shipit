@@ -181,6 +181,30 @@ describe("proposeSchedule — a new schedule", () => {
     expect(card.values).toContainEqual({ label: "Target", after: `Repository ${added}` });
   });
 
+  it("confirms the address on the card, and refuses it once that row is gone", async () => {
+    const repos = new RepoStore(db);
+    const https = repos.add("https://github.com/o/added.git").url;
+    repos.add("git@github.com:o/added.git");
+    deps = { ...deps, repoStore: repos };
+    const card = proposeSchedule(deps, SESSION, { text: NEW_SCHEDULE.replace(REPO, https) });
+    expect(card.values).toContainEqual({ label: "Target", after: `Repository ${https}` });
+    repos.remove(https);
+    const result = await confirmScheduleProposal(deps, SESSION, card.cardId, "Europe/Berlin");
+    expect(result.card).toMatchObject({ phase: "refused", outcome: `The repository ${https} is not added to ShipIt.` });
+    expect(store.list()).toEqual([]);
+  });
+
+  it("does not swap a change's repeated address for another row of the repository", () => {
+    const repos = new RepoStore(db);
+    const https = repos.add("https://github.com/o/added.git").url;
+    repos.add("git@github.com:o/added.git");
+    deps = { ...deps, repoStore: repos };
+    const schedule = existingSchedule({ spec: { target: { kind: "repo", repoUrl: https }, params: {}, prompt: "P" } });
+    repos.remove(https);
+    expect(() => proposeSchedule(deps, SESSION, { id: schedule.id, text: `target: { repo: ${https} }\nprompt: Q\n` }))
+      .toThrow(/is not added to ShipIt/);
+  });
+
   it("refuses what create would refuse, by name, and posts nothing", () => {
     const refusal = (text: string) => () => proposeSchedule(deps, SESSION, { text });
     expect(refusal("name: X\nwhen: daily 09:00\nprompt: P\n")).toThrow(/this proposal has no target/);

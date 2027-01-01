@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseManager } from "../../shared/database.js";
 import { ScheduleStore } from "../schedule-store.js";
+import { RepoStore } from "../repo-store.js";
 import { ScheduleNotes } from "../schedule-notes.js";
 import type { CredentialStore } from "../credential-store.js";
 import { MAX_RUNS_PER_READ, type ScheduleRun, type UnfinishedScheduleRun } from "../../shared/types.js";
@@ -56,7 +57,7 @@ beforeEach(() => {
   unfinishedNow = null;
   deps = {
     store,
-    repoStore: { get: (url: string) => (url === REPO ? ({ url } as never) : undefined), isTrusted: () => trusted },
+    repoStore: { get: (url: string) => (url === REPO ? ({ url } as never) : undefined), find: () => undefined, isTrusted: () => trusted },
     credentialStore: {
       getRole: (name: string) => (roles.includes(name) ? { name } : undefined),
       getRoles: () => roles.map((name) => ({ name })),
@@ -302,5 +303,50 @@ describe("Delete (req 32)", () => {
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
+  });
+});
+
+describe("a repository target in another spelling", () => {
+  const ADDED = "https://github.com/o/added.git";
+  let repos: RepoStore;
+  const withRepo = (repoUrl: string) => input({ spec: { ...SPEC, target: { kind: "repo", repoUrl } } });
+  const savedRepo = () => (store.list()[0].spec as { target: { repoUrl: string } }).target.repoUrl;
+
+  beforeEach(() => {
+    repos = new RepoStore(db);
+    repos.add(ADDED);
+    deps = { ...deps, repoStore: repos };
+  });
+
+  it.each(["https://github.com/o/added", "o/added", "git@github.com:o/added.git", "https://github.com/O/Added"])(
+    "saves %s as the address the repository was added with",
+    (spelling) => {
+      createSchedule(deps, withRepo(spelling));
+      expect(savedRepo()).toBe(ADDED);
+    },
+  );
+
+  it("resolves the spelling on a change too", async () => {
+    const { id } = createSchedule(deps, withRepo(ADDED));
+    await updateSchedule(deps, id, { spec: { ...SPEC, target: { kind: "repo", repoUrl: "o/added" } } });
+    expect(savedRepo()).toBe(ADDED);
+  });
+
+  it("keeps an exact address when the repository was added twice", () => {
+    const ssh = repos.add("git@github.com:o/added.git").url;
+    repos.setOrder([ssh, ADDED]);
+    createSchedule(deps, withRepo(ADDED));
+    expect(savedRepo()).toBe(ADDED);
+  });
+
+  it("keeps an unchanged target exact when the whole spec is sent again", async () => {
+    repos.add("git@github.com:o/added.git");
+    const { id } = createSchedule(deps, withRepo(ADDED));
+    repos.remove(ADDED);
+    await expect(updateSchedule(deps, id, { spec: { ...SPEC, target: { repoUrl: ADDED, kind: "repo" }, prompt: "New." } }))
+      .rejects.toThrow(/is not added to ShipIt/);
+    await expect(updateSchedule(deps, id, { spec: { ...SPEC, target: { kind: "repo", repoUrl: ` ${ADDED} ` }, prompt: "New." } }))
+      .rejects.toThrow(/is not added to ShipIt/);
+    expect(savedRepo()).toBe(ADDED);
   });
 });
