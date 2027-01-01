@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { saveDraftMessage } from "../utils/local-storage.js";
 import type { ChatMessage } from "../components/MessageList.js";
 import type { StreamingActivity } from "../components/StreamingIndicator.js";
-import type { SessionCapabilities, SessionListRow, SessionStatus, TurnUsage, RescuePhase, WsRewindPreview, WsReturnedQueueMessage, AgentId, ContainerFreshness, SessionSecretBlock, IssueRef, RewindAtGapAction } from "../../server/shared/types.js";
+import type { AgentMergeSetBy, SessionCapabilities, SessionListRow, SessionStatus, TurnUsage, RescuePhase, WsRewindPreview, WsReturnedQueueMessage, AgentId, ContainerFreshness, SessionSecretBlock, IssueRef, RewindAtGapAction } from "../../server/shared/types.js";
 import type { AgentGoal } from "../../server/shared/types/agent-types.js";
 import type { ArmedItem } from "../../server/shared/types.js";
 import { latestContextTokens } from "../../server/shared/compaction-threshold.js";
@@ -50,6 +50,8 @@ export interface SessionDetails {
   compactAfterMergeOff?: boolean;
   /** docs/359-agent-cards-per-session — whose switch hides the status card here, if one does. */
   agentCardsOffBy?: { sessionId: string; title: string };
+  /** docs/362-agent-merge-per-session — the value that decides here in place of the repository's. */
+  agentMergeSetBy?: AgentMergeSetBy;
   /** docs/360-session-instructions — the text an API client set for this session. */
   instructions?: string;
 }

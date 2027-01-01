@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { LastTurnOutcome, PreviousMergedPr, ProviderRouteKind, SessionCapabilities, SessionInfo, SessionIssueClaim, SessionListRow, SessionMergeWatch, SessionQuotaResume, SessionSecretBlock, SessionStatus, SessionTitleSource, WorkspaceBlockKind } from "../shared/types.js";
+import type { AgentMergeMode, AgentMergeSetBy, LastTurnOutcome, PreviousMergedPr, ProviderRouteKind, SessionCapabilities, SessionInfo, SessionIssueClaim, SessionListRow, SessionMergeWatch, SessionQuotaResume, SessionSecretBlock, SessionStatus, SessionTitleSource, WorkspaceBlockKind } from "../shared/types.js";
 import { normalizeCapabilities } from "../shared/types.js";
 import { doneSessionTest, isWorkResolved, scheduledViewTest, workResolvedAt } from "../shared/session-resolution.js";
 import { dataDeletionTimeMs, type DataRetentionConfig } from "../shared/session-retention.js";
@@ -96,6 +96,7 @@ interface SessionRow {
   agent_goal: string | null;
   session_status: string | null;
   agent_cards_off: number;
+  agent_merge: string | null;
   instructions: string | null;
   awaiting_answer: number;
   timer_due_at: string | null;
@@ -1251,6 +1252,24 @@ export class SessionManager {
       )
       SELECT id AS sessionId, title FROM up WHERE off = 1
     `).get(id) as { sessionId: string; title: string } | undefined;
+  }
+
+  /** docs/362-agent-merge-per-session — the nearest value, from this session up its parents. */
+  agentMergeSetBy(id: string): AgentMergeSetBy | undefined {
+    return this.db.prepare(`
+      WITH RECURSIVE up(id, title, parent, mode) AS (
+        SELECT id, title, parent_session_id, agent_merge FROM sessions WHERE id = ?
+        UNION
+        SELECT s.id, s.title, s.parent_session_id, s.agent_merge
+          FROM sessions s JOIN up ON s.id = up.parent WHERE up.mode IS NULL
+      )
+      SELECT id AS sessionId, title, mode FROM up WHERE mode IS NOT NULL
+    `).get(id) as AgentMergeSetBy | undefined;
+  }
+
+  setAgentMerge(id: string, mode: AgentMergeMode | null): void {
+    this.db.prepare("UPDATE sessions SET agent_merge = ? WHERE id = ?").run(mode, id);
+    for (const s of this.withDescendants(id)) this.detailsChanged(s);
   }
 
   /** This session and all below it through the parent link, archived ones too. `UNION` ends a parent cycle. */

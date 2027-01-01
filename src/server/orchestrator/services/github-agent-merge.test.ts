@@ -63,13 +63,13 @@ describe("agentMergePullRequest", () => {
     const github = makeGitHub();
     const res = await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", remoteUrl: REMOTE });
     expect(res.success).toBe(true);
-    expect(github.mergePullRequestAttempt).toHaveBeenCalledWith("o", "r", 5, "merge", HEAD_SHA);
+    expect(github.mergePullRequestAttempt).toHaveBeenCalledWith("o", "r", 5, "merge", HEAD_SHA, undefined);
   });
 
   it("forwards the chosen merge method", async () => {
     const github = makeGitHub();
     await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", method: "squash", remoteUrl: REMOTE });
-    expect(github.mergePullRequestAttempt).toHaveBeenCalledWith("o", "r", 5, "squash", HEAD_SHA);
+    expect(github.mergePullRequestAttempt).toHaveBeenCalledWith("o", "r", 5, "squash", HEAD_SHA, undefined);
   });
 
   it("merges when GitHub reports no checks and no grace window applies", async () => {
@@ -130,8 +130,17 @@ describe("agentMergePullRequest", () => {
     const github = makeGitHub({}, gate({ rollupState: "PENDING" }));
     const res = await agentMergePullRequest(makeGit(), github, { number: 5, sessionId: "s1", auto: true, remoteUrl: REMOTE });
     expect(res.autoMergeEnabled).toBe(true);
-    expect(github.enableAutoMerge).toHaveBeenCalledWith("o", "r", 5, "MERGE");
+    expect(github.enableAutoMerge).toHaveBeenCalledWith("o", "r", 5, "MERGE", undefined);
     expect(github.mergePullRequestAttempt).not.toHaveBeenCalled();
+  });
+
+  it("has the permission read again just before --auto hands the merge to GitHub", async () => {
+    const github = makeGitHub({}, gate({ rollupState: "PENDING" }));
+    const withdrawn = () => "Not merged — withdrawn.";
+    await agentMergePullRequest(makeGit(), github, {
+      number: 5, sessionId: "s1", auto: true, remoteUrl: REMOTE, withdrawn,
+    });
+    expect(github.enableAutoMerge).toHaveBeenCalledWith("o", "r", 5, "MERGE", withdrawn);
   });
 
   it("says what idle means when it records a repo-bound --auto request (docs/288-agent-merge-arming req 8)", async () => {

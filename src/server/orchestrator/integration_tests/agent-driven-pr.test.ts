@@ -929,6 +929,57 @@ describe("repo-aware PR brokering (docs/211)", () => {
   );
 
   it(
+    "a session's own value wins over the repository in both directions (docs/362)",
+    { timeout: 15_000 },
+    async () => {
+      const { sessionId, head } = await setupGrantedSession();
+      const put = (mode: unknown) =>
+        app.inject({ method: "PUT", url: `/api/sessions/${sessionId}/agent-merge`, payload: { mode } });
+
+      await put("deny");
+      const before = githubAuth.mergePullRequestCalls.length;
+      const denied = await mergeInTurn(sessionId);
+      expect(denied.statusCode).toBe(403);
+      expect(denied.json().error).toContain("may not merge pull requests in this session");
+      expect(denied.json().error).toContain("Only the user can change it");
+      expect(githubAuth.mergePullRequestCalls).toHaveLength(before);
+
+      repoStore.setAllowAgentMerge(REPO, false);
+      await put("allow");
+      // Still only the pull request that this session opened.
+      const other = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/pr/8/merge`, payload: {} });
+      expect(other.statusCode).toBe(403);
+      expect(other.json().error).toContain("#7");
+
+      githubAuth.setMergeGateResult({ headRefOid: head, rollupState: "SUCCESS" });
+      githubAuth.setPullRequestByNumber(7, pr7(head, { merged: true }));
+      await put(null);
+      expect((await mergeInTurn(sessionId)).json().error).toContain("Project Settings");
+      await put("allow");
+      expect((await mergeInTurn(sessionId)).statusCode).toBe(200);
+      expect(githubAuth.mergePullRequestCalls).toHaveLength(before + 1);
+    },
+  );
+
+  it(
+    "does not send a direct merge that the user forbids while it is being prepared (docs/362)",
+    { timeout: 15_000 },
+    async () => {
+      const { sessionId, head } = await setupGrantedSession();
+      githubAuth.setMergeGateResult({ headRefOid: head, rollupState: "SUCCESS" });
+      githubAuth.setOnMergeAttempt(async () => {
+        await app.inject({
+          method: "PUT", url: `/api/sessions/${sessionId}/agent-merge`, payload: { mode: "deny" },
+        });
+      });
+      const res = (await mergeInTurn(sessionId)).json();
+      expect(res.success).toBe(false);
+      expect(res.message).toContain("may not merge pull requests in this session");
+      expect(new AgentMergeClaimStore(dbManager).get(sessionId)).toBeNull();
+    },
+  );
+
+  it(
     "a granted repository still refuses a pull request ShipIt did not open",
     { timeout: 15_000 },
     async () => {

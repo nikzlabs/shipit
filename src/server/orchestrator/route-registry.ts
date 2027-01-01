@@ -743,6 +743,7 @@ export async function registerRoutes(
       const sendSessionDetails = (sid: string) => {
         const session = sessionManager.get(sid);
         const agentCardsOffBy = sessionManager.agentCardsOffBy(sid);
+        const agentMergeSetBy = sessionManager.agentMergeSetBy(sid);
         send({
           type: "session_details",
           sessionId: sid,
@@ -750,6 +751,7 @@ export async function registerRoutes(
           agentGoal: session?.agentGoal ?? null,
           compactAfterMergeOff: session?.compactAfterMergeOff === true,
           ...(agentCardsOffBy ? { agentCardsOffBy } : {}),
+          ...(agentMergeSetBy ? { agentMergeSetBy } : {}),
           ...(session?.instructions ? { instructions: session.instructions } : {}),
         });
       };

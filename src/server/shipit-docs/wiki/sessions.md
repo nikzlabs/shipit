@@ -102,7 +102,8 @@ Every row has an overflow menu. In order:
   only. When the agent cards are off for the session, the dialog says so and turns
   them on ([chat.md](chat.md)). When the session has
   [instructions of its own](#instructions-for-one-session), the dialog shows and
-  removes them. Changing the mode restarts the session's container to apply. The same
+  removes them, and the same goes for
+  [whether agents may merge](#whether-agents-may-merge-for-one-session). Changing the mode restarts the session's container to apply. The same
   dialog also opens from the composer's permission-mode control, **including on
   a new session before its first message**, so the user can pick the network
   mode and grant SSH destinations in advance.
@@ -122,6 +123,18 @@ opens the text, and **Remove** deletes it. There is no place in ShipIt to write 
 text, and you cannot set it: for standing instructions of the user's own, offer
 Settings → Instructions, which reach every session. In a Claude Code conversation that
 already runs, a change or removal can take effect only after the conversation compacts.
+
+## Whether agents may merge, for one session
+
+An app that uses ShipIt's API can set for one session, and all sessions under it, that
+agents may merge their own pull requests, or that they may not. It wins over the
+repository's "Allow agents to merge their own pull requests". A sandbox's own merges
+stay with its grant "Allow merging PRs", except that "may not" holds there too.
+
+**Session settings** then says what was set, such as "Agents may not merge pull requests",
+and names the session above when it was set there. **Remove**
+gives the decision back. There is no place in ShipIt to set such a value, and you cannot set
+it: `shipit settings get project.allowAgentMerge` tells you what holds in your session.
 
 ## "Where did my session go?"
 

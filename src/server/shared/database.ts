@@ -1697,6 +1697,10 @@ export const MIGRATIONS: Migration[] = [
     write("UPDATE rewind_snapshots SET payload_json = ? WHERE id = ?", snapshots,
       json((payload) => snapshotMessages(payload).map(cleanMessage).includes(true)));
   },
+  // docs/362-agent-merge-per-session
+  (db) => {
+    addSessionColumnIfMissing(db, "agent_merge");
+  },
 ];
 
 /** Guard tests that rewind user_version and replay later migrations. */

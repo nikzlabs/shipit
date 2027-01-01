@@ -54,6 +54,7 @@ function deps(over: Partial<SettingsReadDeps> = {}): SettingsReadDeps {
     appWorkspaceDir: tmpDir,
     sessionManager: {
       get: (id: string) => (id === SESSION ? { id, remoteUrl: REPO_URL, sshHosts: grantedSshHostIds } : undefined),
+      agentMergeSetBy: () => undefined,
     } as unknown as SettingsReadDeps["sessionManager"],
     credentialStore,
     providerAccountManager,
@@ -64,7 +65,10 @@ function deps(over: Partial<SettingsReadDeps> = {}): SettingsReadDeps {
       getSessionOverride: () => null,
       resolveContained: () => true,
     } as unknown as SettingsReadDeps["egressAllowlistStore"],
-    repoStore: { get: (url: string) => (url === REPO_URL ? repo : undefined) },
+    repoStore: {
+      get: (url: string) => (url === REPO_URL ? repo : undefined),
+      allowsAgentMerge: (url: string) => url === REPO_URL && repo?.allowAgentMerge === true,
+    },
     secretStore: {
       loadSecretNames: () => Object.keys(secrets),
       loadSecrets: () => ({ ...secrets }),
@@ -922,6 +926,7 @@ describe("Project Settings", () => {
       deps({
         sessionManager: {
           get: () => ({ id: SESSION, remoteUrl: "" }),
+          agentMergeSetBy: () => undefined,
         } as unknown as SettingsReadDeps["sessionManager"],
       }),
       SESSION,

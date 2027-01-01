@@ -27,6 +27,15 @@ describe("session_details", () => {
     expect(useSessionStore.getState().sessionDetails.s1?.agentCardsOffBy).toBeUndefined();
   });
 
+  it("keeps who set whether agents may merge, until a frame without it (docs/362)", () => {
+    const setBy = { sessionId: "parent", title: "Parent", mode: "deny" as const };
+    const frame = { type: "session_details" as const, sessionId: "s1", sessionStatus: null, agentGoal: null };
+    dispatchMessage(ctx, { ...frame, agentMergeSetBy: setBy });
+    expect(useSessionStore.getState().sessionDetails.s1?.agentMergeSetBy).toEqual(setBy);
+    dispatchMessage(ctx, frame);
+    expect(useSessionStore.getState().sessionDetails.s1?.agentMergeSetBy).toBeUndefined();
+  });
+
   it("keeps the session's instructions, until a frame without them (docs/360)", () => {
     const frame = { type: "session_details" as const, sessionId: "s1", sessionStatus: null, agentGoal: null };
     dispatchMessage(ctx, { ...frame, instructions: "Answer in French." });

@@ -445,11 +445,14 @@ export class StubGitHubAuthManager extends EventEmitter {
 
   async mergePullRequestAttempt(
     owner: string, repo: string, pullNumber: number, method = "merge", expectedSha?: string,
+    beforeSend?: () => string | null,
   ) {
     this.mergePullRequestCalls.push({
       owner, repo, pullNumber, method, ...(expectedSha ? { expectedSha } : {}),
     });
     await this._onMergeAttempt?.();
+    const refusal = beforeSend?.();
+    if (refusal) return { outcome: "refused" as const, message: refusal };
     if (this._mergeAttempt) return this._mergeAttempt;
     return { outcome: "merged" as const, message: "Pull request merged", mergeCommitSha: "merge-sha" };
   }

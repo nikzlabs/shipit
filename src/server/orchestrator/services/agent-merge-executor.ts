@@ -10,10 +10,10 @@ import {
   persistNoticeUnattached, emitNoticePostTurn, emitNoticeInTurn, buildSystemNotice, turnRowsFinalized,
 } from "../chat-card-persistence.js";
 import { ownerRepoFromRepoId, repoId } from "../git-utils.js";
-import { mergeDisposition } from "../pr-target.js";
 import {
   describeBackgroundWork, githubRefusalClearsByItself, readMergeObservation,
 } from "./merge-gate.js";
+import { agentMergeAnswer, agentMergeDisposition } from "./session-agent-merge.js";
 import { settleAgentMerge, reconcileAgentMergeClaims, type SettlementOutcome } from "./agent-merge-settlement.js";
 import { releaseQueuedTurn } from "../queue-drain.js";
 import { unprobedAfterRestart } from "../restart-turn-reattach.js";
@@ -134,7 +134,7 @@ export async function runOneRequest(
   if (!isStillGranted(deps, claim)) {
     return end(
       deps, claim,
-      withdrawnMessage(claim, target),
+      withdrawnMessage(deps, claim, target),
     );
   }
 
@@ -266,7 +266,7 @@ async function performMerge(
     }
 
     if (!isStillGranted(deps, claim)) {
-      releaseUnmerged(deps, claim, withdrawnMessage(claim, target), "info");
+      releaseUnmerged(deps, claim, withdrawnMessage(deps, claim, target), "info");
       return { result: "ended", reason: "the permission was withdrawn" };
     }
 
@@ -278,7 +278,7 @@ async function performMerge(
         // Recheck permission after the wrapper's GET, immediately before its PUT.
         () => (isStillGranted(deps, claim)
           ? null
-          : withdrawnMessage(claim, target)),
+          : withdrawnMessage(deps, claim, target)),
       );
     } catch (err) {
       attempt = { outcome: "indeterminate", message: err instanceof Error ? err.message : String(err) };
@@ -392,9 +392,20 @@ function end(
   return { result: "ended", reason: message };
 }
 
-function withdrawnMessage(claim: AgentMergeClaim, target: { owner: string; repo: string }): string {
-  return `The permission to merge in ${target.owner}/${target.repo} was withdrawn, so ShipIt did not `
+function withdrawnMessage(
+  deps: AgentMergeExecutorDeps,
+  claim: AgentMergeClaim,
+  target: { owner: string; repo: string },
+): string {
+  const session = deps.sessionManager.get(claim.sessionId);
+  if (session && (session.prNumber !== claim.prNumber || session.prRepoId !== claim.repoId)) {
+    return `ShipIt did not merge pull request #${claim.prNumber}: it is no longer the one ShipIt opened for this session.`;
+  }
+  const message = `The permission to merge in ${target.owner}/${target.repo} was withdrawn, so ShipIt did not `
     + `merge pull request #${claim.prNumber}.`;
+  if (!session || agentMergeDisposition(deps, session) === "allowed") return message;
+  const answer = agentMergeAnswer(session, deps.sessionManager.agentMergeSetBy(session.id));
+  return `${message} ${answer ?? "Only the user can change it, in Project Settings → Deployments."}`;
 }
 
 // A store that throws keeps the attempt's row, which reconciliation settles and reports.
@@ -418,7 +429,8 @@ function isStillGranted(deps: AgentMergeExecutorDeps, claim: AgentMergeClaim): b
   const session = deps.sessionManager.get(claim.sessionId);
   if (!session) return false;
   if (repoId(session.remoteUrl ?? "") !== claim.repoId) return false;
-  return mergeDisposition(session, deps.repoStore.allowsAgentMerge(session.remoteUrl ?? "")) === "allowed";
+  if (session.prNumber !== claim.prNumber || session.prRepoId !== claim.repoId) return false;
+  return agentMergeDisposition(deps, session) === "allowed";
 }
 
 // Report unresolved attempts once, but retain their evidence and block further merges.

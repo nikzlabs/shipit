@@ -3,10 +3,12 @@ import { isArchived } from "../archived-session.js";
 import type { SessionManager } from "../sessions.js";
 import { applyAgentCardsChange, type SetAgentCardsDeps } from "./agent-cards.js";
 import type { ArmedItems } from "./armed-items.js";
+import { applyAgentMergeChange, type SessionAgentMergeDeps } from "./session-agent-merge.js";
 import { SANDBOX_GRANT_LABELS } from "../../shared/schedule-describe.js";
 import { ServiceError } from "./types.js";
 
-export interface SetSessionParentDeps extends SetAgentCardsDeps {
+export interface SetSessionParentDeps extends SetAgentCardsDeps, SessionAgentMergeDeps {
+  runnerRegistry: SetAgentCardsDeps["runnerRegistry"];
   armedItems?: Pick<ArmedItems, "list" | "disarm">;
 }
 
@@ -32,6 +34,9 @@ export function setSessionParent(
   if (previous !== parentSessionId) {
     move(deps, session, parentSessionId);
     deps.sseBroadcast("session_list", { sessions: sessionManager.list() });
+  } else {
+    // A retry of a move that could not end the merge requests.
+    applyAgentMergeChange(deps, sessionId);
   }
   const now = sessionManager.get(sessionId);
   return { parentSessionId: now?.parentSessionId ?? null, rootSessionId: now?.rootSessionId ?? null };
@@ -46,6 +51,7 @@ function move(deps: SetSessionParentDeps, session: SessionInfo, parentSessionId:
     return changed;
   })();
   applyAgentCardsChange(deps, cardsChanged, "their sessions moved to another parent");
+  applyAgentMergeChange(deps, id);
   console.log(`[session-parent] moved ${id} from ${previous ?? "the top level"} to ${parentSessionId ?? "the top level"}`);
 }
 

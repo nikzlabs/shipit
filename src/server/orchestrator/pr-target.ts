@@ -3,7 +3,7 @@ import { CONTAINER_WORKSPACE_DIR } from "../shared/fs-constants.js";
 import { isValidRepoFlag, repoFlagToUrl, REPO_FLAG_FORMS } from "../shared/github-repo-flag.js";
 import { ServiceError } from "./services/types.js";
 import { repoId } from "./git-utils.js";
-import type { SessionInfo } from "../shared/types.js";
+import type { AgentMergeMode, SessionInfo } from "../shared/types.js";
 
 export interface PrTargetOverride {
   cwd?: string;
@@ -66,14 +66,19 @@ export function gitCredentialAllowed(
 }
 
 // Grants must come from server state, never agent-writable workspace files.
+// A session's "allow" is for its own pull request only. A sandbox can merge any, so its own grant
+// still decides there (docs/362-agent-merge-per-session).
 export function mergeDisposition(
   session: Pick<SessionInfo, "kind" | "capabilities">,
   repoAllowsAgentMerge: boolean,
-): "allowed" | "not-sandbox" | "not-granted" | "not-granted-repo" {
+  sessionMode?: AgentMergeMode,
+): "allowed" | "not-sandbox" | "not-granted" | "not-granted-repo" | "denied-session" {
+  if (sessionMode === "deny" && session.kind !== "ops") return "denied-session";
   if (session.kind === "sandbox") {
     return session.capabilities?.dangerousGitHubOps ? "allowed" : "not-granted";
   }
   if (session.kind === "ops") return "not-sandbox";
+  if (sessionMode === "allow") return "allowed";
   return repoAllowsAgentMerge ? "allowed" : "not-granted-repo";
 }
 

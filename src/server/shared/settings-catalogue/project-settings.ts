@@ -44,7 +44,8 @@ export const PROJECT_SETTINGS = {
     description:
       "An agent may merge only the pull request its own session opened, and only when every check "
       + "has passed. Branch protection and required reviews are still enforced by GitHub. Off for "
-      + "every repository until you turn it on.",
+      + "every repository until you turn it on. A session can have its own value, which wins: "
+      + "Session settings shows it.",
     type: bool({ default: false }),
     // The route is deliberately browser-only, so an agent cannot grant itself
     // the permission; a proposal the user clicks is the only path it has.

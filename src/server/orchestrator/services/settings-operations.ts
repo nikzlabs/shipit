@@ -1616,6 +1616,7 @@ function repoOperation(
           chatHistoryManager: deps.chatHistoryManager,
           ...(deps.runnerRegistry ? { runnerRegistry: deps.runnerRegistry } : {}),
           ...(deps.agentMergeClaims ? { agentMergeClaims: deps.agentMergeClaims } : {}),
+          ...(deps.sessionManager ? { sessionManager: deps.sessionManager } : {}),
         },
         target.repoUrl ?? "",
         field === "colorIndex" ? { colorIndex: value as number } : { [field]: value === true },

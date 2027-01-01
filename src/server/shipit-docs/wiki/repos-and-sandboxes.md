@@ -152,7 +152,10 @@ Sessions*). It has four tabs.
   every check has passed, and never with a force-merge; GitHub's branch
   protection and required reviews still apply on top. This toggle is the user's
   alone — the route that writes it refuses a session container, so you cannot
-  grant yourself the permission, and asking is the only path you have.
+  grant yourself the permission, and asking is the only path you have. An app that
+  uses ShipIt's API can set another value for one session and all sessions under
+  it, and that wins: the `In effect` line of the same read says so, and Session
+  settings shows and removes it ([sessions.md](sessions.md)).
 - **Agent permissions → "Give this project's services the Docker socket."**
   Also off until the user turns it on, per repository; read it with `shipit
   settings get project.allowDockerSocket`. A service holding the socket controls
