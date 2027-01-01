@@ -2,6 +2,7 @@ import dns from "node:dns";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
+import tls from "node:tls";
 import { Readable } from "node:stream";
 import type { CredentialStore } from "../credential-store.js";
 import { orchestratorOwnAddresses } from "../api-container-guard.js";
@@ -22,6 +23,8 @@ import { ServiceError } from "./types.js";
  */
 
 const CONNECT_TIMEOUT_MS = 10_000;
+/** Twice this is within the 5 s that the stand-in gives the list of tools. */
+const CONNECT_RETRY_MS = 2_500;
 /** As long as the stand-in in the session waits (`mcp-service-proxy.ts`). */
 const CALL_TIMEOUT_MS = 15 * 60_000;
 export const MAX_RELAY_CALLS_PER_SESSION = 16;
@@ -68,6 +71,8 @@ const refusedAddress = (host: string): Error =>
 export interface RelayNetwork {
   lookup?: LookupAll;
   isRefused?: (address: string) => boolean;
+  connectTimeoutMs?: number;
+  connectRetryMs?: number;
 }
 
 /** Checked on the address that is connected to, which a second DNS answer cannot change. */
@@ -151,6 +156,48 @@ function describeFailure(target: RelayTarget, err: unknown): string {
   return `${host}: ${getErrorMessage(err)}`;
 }
 
+/**
+ * A single attempt now and then gets lost, so another one starts beside it, and the first connection wins.
+ * Nothing of the request is known here, so no attempt can send it.
+ */
+function connectToServer(url: URL, host: string, network: RelayNetwork, signal: AbortSignal): Promise<net.Socket> {
+  const { connectTimeoutMs = CONNECT_TIMEOUT_MS, connectRetryMs = CONNECT_RETRY_MS } = network;
+  const secure = url.protocol === "https:";
+  const address = { host, port: Number(url.port) || (secure ? 443 : 80), lookup: guardedLookup(network) };
+  return new Promise((resolve, reject) => {
+    const attempts = new Set<net.Socket>();
+    let settled = false;
+    const settle = (winner: net.Socket | null, err?: unknown): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      clearInterval(retry);
+      signal.removeEventListener("abort", onAbort);
+      for (const socket of attempts) if (socket !== winner) socket.destroy();
+      if (winner) resolve(winner);
+      else reject(err);
+    };
+    const attempt = (): void => {
+      const first = attempts.size === 0;
+      const socket = secure
+        ? tls.connect({ ...address, ALPNProtocols: ["http/1.1"], ...(net.isIP(host) === 0 ? { servername: host } : {}) })
+        : net.connect(address);
+      attempts.add(socket);
+      socket.once(secure ? "secureConnect" : "connect", () => settle(socket));
+      // Only the first attempt's error ends the call, so a server that is away fails as fast as with one attempt.
+      socket.on("error", (err) => { if (first) settle(null, err); });
+    };
+    const onAbort = (): void => settle(null, signal.reason);
+    const deadline = setTimeout(() => {
+      settle(null, new Error(`no connection after ${connectTimeoutMs / 1000} seconds. Check that the server runs and that no firewall blocks it`));
+    }, connectTimeoutMs);
+    const retry = setInterval(attempt, connectRetryMs);
+    signal.addEventListener("abort", onAbort);
+    if (signal.aborted) onAbort();
+    else attempt();
+  });
+}
+
 /** Resolves when the server's answer begins. The caller reads the stream, or destroys it. */
 export async function sendToRelayedServer(opts: {
   target: RelayTarget;
@@ -170,28 +217,18 @@ export async function sendToRelayedServer(opts: {
     throw new ServiceError(502, refusedAddress(host).message);
   }
   const limit = AbortSignal.timeout(CALL_TIMEOUT_MS);
+  const signal = opts.signal ? AbortSignal.any([opts.signal, limit]) : limit;
+  const failed = (err: unknown): ServiceError => new ServiceError(502, describeFailure(target, err));
+  const socket = await connectToServer(url, host, network, signal).catch((err: unknown) => { throw failed(err); });
   const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
     const mod = url.protocol === "https:" ? https : http;
     const req = mod.request(url, {
       method: "POST",
       headers: { ...relayHeaders(target, opts.headers, opts.caller), "content-length": Buffer.byteLength(opts.body) },
-      agent: false,
-      lookup: guardedLookup(network),
-      signal: opts.signal ? AbortSignal.any([opts.signal, limit]) : limit,
-    }, (res) => {
-      clearTimeout(connecting);
-      resolve(res);
-    });
-    const connecting = setTimeout(() => {
-      req.destroy(new Error(`no connection after ${CONNECT_TIMEOUT_MS / 1000} seconds. Check that the server runs and that no firewall blocks it`));
-    }, CONNECT_TIMEOUT_MS);
-    req.on("socket", (socket) => {
-      socket.once(url.protocol === "https:" ? "secureConnect" : "connect", () => clearTimeout(connecting));
-    });
-    req.on("error", (err) => {
-      clearTimeout(connecting);
-      reject(new ServiceError(502, describeFailure(target, err)));
-    });
+      createConnection: () => socket,
+      signal,
+    }, resolve);
+    req.on("error", (err) => reject(failed(err)));
     req.end(opts.body);
   });
   // An error after the headers must not become an uncaught exception; the reader sees the stream end.
