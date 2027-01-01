@@ -56,6 +56,12 @@ describe("dispatchAgentMessage image admission (planning#460)", () => {
       .rejects.toThrow(/cannot read images/s);
   });
 
+  it("refuses an uploaded image the same way", async () => {
+    const deps = depsFor({ warm: false, serviceId: "openrouter", billingMode: "key", model: "deepseek/deepseek-v4-flash" });
+    await expect(dispatchAgentMessage(deps as never, "session", { text: "what is this?", uploads: [{ path: "/uploads/shot.png", type: "upload" }] }))
+      .rejects.toThrow(/cannot read images/s);
+  });
+
   it("dispatches the same image at a session pinned to a model that can see", async () => {
     const deps = depsFor({ warm: false, serviceId: "anthropic", billingMode: "sub", model: "claude-sonnet-5" });
     await expect(dispatchAgentMessage(deps as never, "session", { text: "what is this?", images: PNG }))
