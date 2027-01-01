@@ -756,7 +756,16 @@ describe("a repository that names a check command (docs/362-merge-check-command)
     });
     expect(res.success).toBe(true);
     expect(guard).not.toHaveBeenCalled();
-    expect(gh.mergePullRequest).toHaveBeenCalledWith("o", "r", 42, "squash", "a");
+    expect(gh.mergePullRequest).toHaveBeenCalledWith("o", "r", 42, "squash", "a", undefined);
+  });
+
+  it("has GitHub's client ask once more, just before the merge goes out, whether the session may merge", async () => {
+    const gh = github();
+    const blockedBy = () => null;
+    await mergePullRequest(git, gh as unknown as GitHubAuthManager, "squash", "https://github.com/o/r", {
+      sessionId: "s1", mergeCheck: noCheckCommand, blockedBy,
+    });
+    expect(gh.mergePullRequest).toHaveBeenCalledWith("o", "r", 42, "squash", undefined, blockedBy);
   });
 
   it.each([
