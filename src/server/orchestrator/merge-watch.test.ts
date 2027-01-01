@@ -4,7 +4,14 @@ import { SessionManager } from "./sessions.js";
 import { ChatHistoryManager } from "./chat-history.js";
 import { MergeWatchManager, MAX_DELIVERY_ATTEMPTS } from "./merge-watch.js";
 import { registerMergeWatch } from "./services/child-sessions.js";
-import type { SessionRunnerInterface, SessionRunnerRegistry, AgentDispatchOptions } from "./session-runner.js";
+import {
+  SessionRunner,
+  resetRunnerTurnState,
+  type SessionRunnerInterface,
+  type SessionRunnerRegistry,
+  type AgentDispatchOptions,
+} from "./session-runner.js";
+import { finalizeTurnRows, persistTurnInProgress } from "./chat-card-persistence.js";
 import type { PrTerminalStateInfo } from "./pr-status-poller.js";
 import type { PrStatusSummary } from "../shared/types/github-types.js";
 import type { SessionMergeWatch } from "../shared/types.js";
@@ -28,6 +35,10 @@ class FakeRunner {
   dispatched: AgentDispatchOptions[] = [];
   autoCompleteTurn = true;
   activeDeliveryId: string | undefined;
+  turnEpoch = 1;
+  chatMessageGroups = [];
+  steeredMessages = [];
+  recordedCards = [];
   private readonly queuedDeliveries = new Set<string>();
   private pendingComplete: (() => void)[] = [];
   constructor(public sessionDir: string) {}
@@ -181,6 +192,32 @@ describe("a parent's watch on a child (docs/196-session-notify-on-merge, docs/32
   });
 
   const state = () => ctx.sessionManager.getMergeWatch("child")?.state;
+
+  it.each([
+    { when: "while a new runner's first turn is set up", started: false },
+    { when: "in a turn that ends without final rows", started: true },
+  ])("the card is kept once, before the next rows, $when", async ({ started }) => {
+    const runner = new SessionRunner({ sessionId: "parent", sessionDir: "/ws/parent", defaultAgentId: "claude" });
+    ctx.runners.set("parent", runner as unknown as FakeRunner);
+    runner.running = true;
+    if (started) {
+      resetRunnerTurnState(runner);
+      runner.chatMessageGroups = [{ text: "Killed turn", toolUse: [] }];
+      persistTurnInProgress(ctx.chatHistoryManager, runner, "parent");
+    }
+    arm(ctx.sessionManager);
+    await ctx.manager.handleChildPrTerminal(MERGED);
+    expect(ctx.chatHistoryManager.load("parent").at(-1)).toMatchObject({ childMerged: { prNumber: 7 } });
+    expect(ctx.chatHistoryManager.load("parent").at(-1)!.inProgress === true).toBe(started);
+
+    resetRunnerTurnState(runner);
+    runner.chatMessageGroups = [{ text: "Next rows", toolUse: [] }];
+    persistTurnInProgress(ctx.chatHistoryManager, runner, "parent");
+    finalizeTurnRows(ctx.chatHistoryManager, runner, "parent");
+
+    expect(ctx.chatHistoryManager.load("parent").map((m) => m.childMerged?.prNumber ?? m.text)).toEqual([7, "Next rows"]);
+    runner.dispose({ force: true });
+  });
 
   it("merged: a persisted card, the notice in the parent's inbox, and a delivered watch", async () => {
     arm(ctx.sessionManager);

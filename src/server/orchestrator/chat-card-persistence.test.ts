@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import { nextSendOrder } from "./queue-identity.js";
 import { buildTurnMessages, emitChatCard, recordChatCard, recordedCardsFromRows, updateRecordedCard, persistCardTransition, persistTurnInProgress, finalizeTurnRows, emitNoticeInTurn, emitNoticePostTurn } from "./chat-card-persistence.js";
 import type { SessionRunnerInterface } from "./session-runner.js";
 import { ChatHistoryManager, type PersistedMessage } from "./chat-history.js";
@@ -59,6 +60,20 @@ describe("chat-card-persistence", () => {
       ["assistant", "working", undefined],
       ["user", "also this", "r1"],
     ]);
+  });
+
+  it("orders cards and steers behind the same group as they entered the turn, not as they were sent", () => {
+    const { runner } = fakeRunner([{ text: "working", toolUse: [] }]);
+    const sentEarly = nextSendOrder();
+    const card = (id: string): PersistedMessage =>
+      ({ role: "assistant", text: "", voiceNote: { id, headline: id, kind: "authored", createdAt: "t" } });
+    recordChatCard(runner, card("c1"));
+    recordSteeredMessage(runner, "s1", { sendOrder: sentEarly });
+    recordChatCard(runner, card("c2"));
+    recordSteeredMessage(runner, "s2");
+
+    const rows = buildTurnMessages(runner.chatMessageGroups, runner.steeredMessages, runner.recordedCards, { inProgress: false });
+    expect(rows.map((m) => m.voiceNote?.id ?? m.text)).toEqual(["working", "c1", "s1", "c2", "s2"]);
   });
 
   it("keeps two cards emitted back to back as two rows, in order, through the database", () => {

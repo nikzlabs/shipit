@@ -134,6 +134,7 @@ export function recordSteeredMessage(
       ...(extra?.steeredDispatch ? { steeredDispatch: true } : {}),
       clientRequestId,
       sendOrder: extra?.sendOrder ?? nextSendOrder(),
+      recordOrder: nextSendOrder(),
     },
   ];
   console.log(

@@ -60,6 +60,23 @@ re-running it at the boundary reproduces the identical set. Lifecycle transition
 (bug-report filed/failed, issue-write undone) still patch the persisted row in
 place by `cardId`.
 
+## Where a card stands after a reload
+
+Cards and steers behind the same agent group stand in the order in which they entered
+the turn (`recordOrder`). It is not `sendOrder`: a message that waited in the queue keeps
+an older one. A card read back from saved rows has no `recordOrder` and follows the steers.
+
+A card about another session, a report or message (`surfaceSessionCard`,
+`services/child-sessions.ts`) or a child's ended pull request (`merge-watch.ts`), arrives
+at any moment of the recipient's turn. Both go through `emitOutsideCard`. Before a new
+runner's first turn has reset it (`turnEpoch` 0), the card is appended as a final row,
+since the runner does not hold the turn's saved rows yet. Afterwards it goes through
+`emitChatCard`. Some turns end without final rows (a Kill, for one), and the next save
+deletes what they left in progress. Such a card among those rows is made final instead, as
+a consult card is (`preserveOrphanedOutsideCardRows`). It is not the recipient's own work
+either, so an agent that exits without output is still retried, with the card made final first. `outsideCardId`
+(`chat-history.ts`) names the cards these rules hold for.
+
 ## A save writes only the rows that changed
 
 A turn is saved at every tool result, so a save that rewrote the whole turn made

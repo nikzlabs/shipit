@@ -38,7 +38,7 @@ import { setLfsNotice, setStaleCodeNotice, type WorkspaceNoticeStore } from "../
 import { prepareDispatch } from "../prepared-dispatch.js";
 import { isSessionDone } from "../../shared/session-resolution.js";
 import type { InboxTold, SessionInbox } from "./session-inbox.js";
-import type { PersistedMessage } from "../chat-history.js";
+import { emitOutsideCard, type InProgressPersister } from "../chat-card-persistence.js";
 import { getErrorMessage } from "../../shared/utils.js";
 import { isArchived } from "../archived-session.js";
 
@@ -790,7 +790,7 @@ export interface SendChildMessageResult {
 
 export interface SessionCardDeps {
   runnerRegistry: Pick<SessionRunnerRegistry, "get">;
-  chatHistoryManager: { append(sessionId: string, message: PersistedMessage): unknown };
+  chatHistoryManager: InProgressPersister;
 }
 
 export interface SessionMessageDeps extends SessionCardDeps {
@@ -802,8 +802,12 @@ export interface SessionMessageDeps extends SessionCardDeps {
  * with no text: a row with text is replayed to an agent as its own conversation.
  */
 export function surfaceSessionCard(deps: SessionCardDeps, recipientId: string, card: SessionReportCard): void {
-  deps.chatHistoryManager.append(recipientId, { role: "assistant", text: "", sessionReport: card });
-  deps.runnerRegistry.get(recipientId)?.emitMessage({ type: "session_report_card", sessionId: recipientId, card });
+  emitOutsideCard(
+    deps.runnerRegistry.get(recipientId),
+    { type: "session_report_card", sessionId: recipientId, card },
+    { role: "assistant", text: "", sessionReport: card },
+    { chatHistoryManager: deps.chatHistoryManager, sessionId: recipientId },
+  );
 }
 
 function requireMessageText(text: unknown): string {
