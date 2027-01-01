@@ -209,6 +209,9 @@ export class SessionDoneMarks {
       if (await git.rebaseInProgressState() !== false || await git.isMergeOrSequencerInProgress()) {
         return "a rebase or a merge is in progress";
       }
+      if (session.branch && await git.currentBranchOrNull() !== session.branch) {
+        return `${session.branch} is not checked out, so ShipIt cannot check it for work that did not ship`;
+      }
       const tree = await git.inspectWorkingTree();
       if (!tree.clean || tree.unreadable) return "its workspace has uncommitted changes";
       if (!(await git.getRemotes()).some((r) => r.name === "origin")) {

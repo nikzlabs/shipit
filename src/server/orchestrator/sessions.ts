@@ -653,6 +653,7 @@ export class SessionManager {
   setSessionStatus(id: string, status: SessionStatus | null): void {
     this.db.prepare("UPDATE sessions SET session_status = ? WHERE id = ?")
       .run(status ? JSON.stringify(status) : null, id);
+    if (status?.needsYou?.length) this.endDoneMark(id);
     this.detailsChanged(id);
   }
 

@@ -1329,6 +1329,9 @@ describe("SessionManager", () => {
       ["the start of a turn", (mgr) => { mgr.track("s"); }],
       ["an open pull request", (mgr) => { mgr.setPrStatus("s", { prState: "open", prNumber: 2 } as never); }],
       ["a pull request that ShipIt creates", (mgr) => { mgr.recordPrProvenance("s", 9, "github.com/o/r"); }],
+      ["a step for the user", (mgr) => {
+        mgr.setSessionStatus("s", { status: "x", needsYou: ["Pick a region"], updatedAt: "2027-01-01T00:00:00.000Z" } as never);
+      }],
       ["a rewind", (mgr) => { mgr.markRewound("s", { chat: false }); }],
       ["a goal from the user", (mgr) => {
         mgr.setAgentGoal("s", {

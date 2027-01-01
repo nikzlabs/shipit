@@ -166,6 +166,8 @@ overtaken by a mark that is still checking.
   branch. So a session whose PR closed without a merge is refused, and so is
   one whose workspace is stored away, because nothing can be checked. With no
   `origin` there is nowhere to ship to, and only the clean tree counts.
+- A network-access card that a running preview raises does not end a mark: it is the app, not the
+  agent, that waits.
 - **The mark ends** in `SessionManager.track`, which records the start of every
   turn, and through `endDoneMark`, which also cancels a pending mark: a message in the
   inbox or the queue, a goal, a saved file, a rewind or its undo, a Git rollback, pull or rebase, and a PR that is created or found open. A restore

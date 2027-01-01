@@ -113,6 +113,10 @@ describe("docs/316-done-sessions-return-memory req 13 — the done mark", () => 
 
   it.each<[string, RegExp, () => void]>([
     ["a commit that did not ship", /commits that are not in main/, () => { run("git commit --allow-empty -m more"); }],
+    ["another branch checked out", /feature is not checked out/, () => {
+      set("branch = 'feature'");
+      run("git commit --allow-empty -m work && git checkout main");
+    }],
     ["an uncommitted edit", /uncommitted/, () => { fs.writeFileSync(path.join(workDir, "f"), "x"); }],
     ["a workspace that is stored away", /stored away/, () => { fs.rmSync(workDir, { recursive: true }); }],
     ["an open pull request", /#8 is open/, () => { sessions.setPrStatus(ID, { prState: "open", prNumber: 8 } as PrStatusSummary); }],

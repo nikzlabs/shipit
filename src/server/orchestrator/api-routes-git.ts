@@ -255,9 +255,9 @@ export async function registerGitRoutes(
       if (!dir) return;
       try {
         const git = createGitManager(dir);
-        // Before the pull: one that ends in conflicts throws.
-        sessionManager.endDoneMark(request.params.id);
-        const pulled = await gitPull(git, deps.githubAuthManager, request.body?.remote, request.body?.branch);
+        // A pull that ends in conflicts throws.
+        const pulled = await gitPull(git, deps.githubAuthManager, request.body?.remote, request.body?.branch)
+          .finally(() => { sessionManager.endDoneMark(request.params.id); });
         await restoreLfsAfterTreeRewrite(dir, "Pull", (message) =>
           console.warn(`[git-pull] ${message}`),
         );
