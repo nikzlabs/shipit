@@ -156,15 +156,6 @@ describe("Integration: marking a session done (docs/316-done-sessions-return-mem
     expect(markedAt()).toBeUndefined();
   });
 
-  it("is refused while a card waits for the user's decision", async () => {
-    dbManager.db.prepare(
-      "INSERT INTO schedule_notes_requests (card_id, session_id, schedule_id, phase, created_at) VALUES ('c', ?, 's', 'pending', 'x')",
-    ).run(id);
-    expect((await call("PUT", `${id}/done`, { done: true })).statusCode).toBe(409);
-    dbManager.db.prepare("UPDATE schedule_notes_requests SET phase = 'allowed'").run();
-    expect((await call("PUT", `${id}/done`, { done: true })).statusCode).toBe(200);
-  });
-
   it("a message that cannot start after it waited cancels the mark", async () => {
     const client = await TestClient.connect(port);
     await client.receive();
@@ -183,13 +174,24 @@ describe("Integration: marking a session done (docs/316-done-sessions-return-mem
     client.close();
   });
 
-  it("is refused while a proposal in the chat waits for the user", async () => {
-    const history = new ChatHistoryManager(dbManager);
-    const card = { cardId: "c", targetSessionId: "t", targetTitle: "T", message: "m", createdAt: "x" };
-    history.append(id, { role: "assistant", text: "", sessionMessageProposal: card });
+  it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+    ["bug_report", { phase: "draft" }, { phase: "filed" }],
+    ["permission_prompt", { phase: "pending" }, { phase: "approved" }],
+    ["egress_prompt", { phase: "pending" }, { phase: "denied" }],
+    ["settings_proposal", { phase: "pending" }, { phase: "declined" }],
+    ["schedule_proposal", { phase: "pending" }, { phase: "declined" }],
+    ["issue_rule_proposal", { phase: "pending" }, { phase: "declined" }],
+    ["schedule_notes_access", { phase: "pending" }, { phase: "allowed" }],
+    ["repo_session_proposal", {}, { state: "started" }],
+    ["session_message_proposal", { state: "failed" }, { state: "delivered" }],
+    ["release_card", { phase: "proposed" }, { phase: "published" }],
+  ])("is refused while a card waits for the user: %s", async (column, waiting, decided) => {
+    new ChatHistoryManager(dbManager).append(id, { role: "assistant", text: "" });
+    const store = (card: Record<string, unknown>) =>
+      dbManager.db.prepare(`UPDATE messages SET ${column} = ? WHERE session_id = ?`).run(JSON.stringify(card), id);
+    store(waiting);
     expect((await call("PUT", `${id}/done`, { done: true })).statusCode).toBe(409);
-    dbManager.db.prepare("UPDATE messages SET session_message_proposal = ? WHERE session_id = ?")
-      .run(JSON.stringify({ ...card, state: "declined" }), id);
+    store(decided);
     expect((await call("PUT", `${id}/done`, { done: true })).statusCode).toBe(200);
   });
 

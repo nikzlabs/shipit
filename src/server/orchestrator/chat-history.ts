@@ -851,15 +851,22 @@ export class ChatHistoryManager {
     return this.getDecisionCard("settingsProposal", sessionId, cardId);
   }
 
-  /** A card whose only record is its row here, and that the user has neither accepted nor declined. */
-  hasUndecidedProposal(sessionId: string): boolean {
-    return this.db.prepare(
-      `SELECT 1 FROM messages WHERE session_id = ? AND (
-         (repo_session_proposal IS NOT NULL AND json_extract(repo_session_proposal, '$.state') IS NULL)
-         OR (session_message_proposal IS NOT NULL AND json_extract(session_message_proposal, '$.state') IS NULL)
-         OR (bug_report IS NOT NULL AND json_extract(bug_report, '$.phase') = 'draft')
-       ) LIMIT 1`,
-    ).get(sessionId) !== undefined;
+  /** Whether a card waits for the user. The same rule as the browser's, in `useCompactConversation.ts`. */
+  hasCardThatNeedsUser(sessionId: string): boolean {
+    const phase = (column: string, ...waiting: string[]): string =>
+      `json_extract(${column}, '$.phase') IN (${waiting.map((p) => `'${p}'`).join(", ")})`;
+    const unsettled = (column: string): string =>
+      `(${column} IS NOT NULL AND COALESCE(json_extract(${column}, '$.state'), '') NOT IN ('started', 'delivered', 'declined'))`;
+    const waits = [
+      phase("bug_report", "draft", "failed"),
+      ...["permission_prompt", "egress_prompt", "settings_proposal", "schedule_proposal", "issue_rule_proposal",
+        "schedule_notes_access"].map((column) => phase(column, "pending")),
+      unsettled("repo_session_proposal"),
+      unsettled("session_message_proposal"),
+      phase("release_card", "proposed"),
+    ];
+    return this.db.prepare(`SELECT 1 FROM messages WHERE session_id = ? AND (${waits.join(" OR ")}) LIMIT 1`)
+      .get(sessionId) !== undefined;
   }
 
   pendingPermissionRequestIds(sessionId: string): string[] {

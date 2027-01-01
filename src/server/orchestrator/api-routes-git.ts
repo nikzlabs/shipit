@@ -216,8 +216,8 @@ export async function registerGitRoutes(
       if (!dir) return;
       try {
         const git = createGitManager(dir);
-        const result = await gitRollback(git, request.body.commitHash);
         sessionManager.endDoneMark(request.params.id);
+        const result = await gitRollback(git, request.body.commitHash);
         // Orchestrator git disables LFS smudge; restore file contents after rewrites.
         await restoreLfsAfterTreeRewrite(dir, "Rollback", (message) =>
           console.warn(`[rollback] ${message}`),
@@ -255,8 +255,9 @@ export async function registerGitRoutes(
       if (!dir) return;
       try {
         const git = createGitManager(dir);
-        const pulled = await gitPull(git, deps.githubAuthManager, request.body?.remote, request.body?.branch);
+        // Before the pull: one that ends in conflicts throws.
         sessionManager.endDoneMark(request.params.id);
+        const pulled = await gitPull(git, deps.githubAuthManager, request.body?.remote, request.body?.branch);
         await restoreLfsAfterTreeRewrite(dir, "Pull", (message) =>
           console.warn(`[git-pull] ${message}`),
         );

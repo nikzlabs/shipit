@@ -32,14 +32,6 @@ export class DecisionRecordTable<Phase extends string, Row, RecordType> {
     return this.db.transaction(fn)();
   }
 
-  /** Whether a card of this session still waits for the user. */
-  hasUnresolved(sessionId: string): boolean {
-    const placeholders = this.unresolvedPhases.map(() => "?").join(", ");
-    return this.db.prepare(
-      `SELECT 1 FROM ${this.table} WHERE session_id = ? AND phase IN (${placeholders}) LIMIT 1`,
-    ).get(sessionId, ...this.unresolvedPhases) !== undefined;
-  }
-
   /** Scoped by session, because the card id comes from the client. */
   setPhase(sessionId: string, cardId: string, phase: Phase, resolvedAt?: string): boolean {
     return this.db.prepare(
