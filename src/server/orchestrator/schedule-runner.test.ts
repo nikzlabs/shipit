@@ -65,7 +65,7 @@ function makeRunner(over: Partial<ScheduleRunnerDeps> = {}): ScheduleRunner {
     sessionManager: sessions,
     runnerRegistry: registry,
     chatHistoryManager: { load: (id: string) => chat.get(id) ?? [] },
-    repoStore: { get: (url: string) => (url === REPO ? ({ url } as never) : undefined), isTrusted: () => trusted },
+    repoStore: { get: (url: string) => (url === REPO ? ({ url } as never) : undefined), find: () => undefined, isTrusted: () => trusted },
     credentialStore: { listSshHosts: () => [] } as unknown as CredentialStore,
     runtimeMode: "containerized",
     sseBroadcast: (event, data) => events.push({ event, data }),
@@ -985,7 +985,7 @@ describe("ScheduleRunner — runs that are not finished, from a stale or hidden 
     const removed: string[] = [];
     const deleting = deleteSchedule({
       store,
-      repoStore: { get: () => undefined, isTrusted: () => true },
+      repoStore: { get: () => undefined, find: () => undefined, isTrusted: () => true },
       credentialStore: {} as CredentialStore,
       scheduler: runner,
       notes: { remove: (id) => { removed.push(id); } },

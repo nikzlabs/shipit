@@ -39,7 +39,7 @@ beforeEach(async () => {
     chatHistoryManager: new ChatHistoryManager(db),
     sessionManager: sessions,
     getRunnerRegistry: () => registry,
-    repoStore: { get: () => undefined, isTrusted: () => true },
+    repoStore: { get: () => undefined, find: () => undefined, isTrusted: () => true },
     credentialStore: { getRole: () => undefined, listSshHosts: () => [] } as unknown as CredentialStore,
     scheduler: {
       enqueue: async <T>(_key: string, fn: () => T | Promise<T>) => fn(),

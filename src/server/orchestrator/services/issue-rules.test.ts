@@ -71,7 +71,7 @@ beforeEach(() => {
     sessionManager,
     getRunnerRegistry: () => undefined,
     runnerFor: () => Promise.resolve(runner),
-    repoStore: { get: () => ({}) as never, isTrusted: () => true },
+    repoStore: { get: (url: string) => ({ url }) as never, find: () => undefined, isTrusted: () => true },
     credentialStore: createTestCredentialStore(tmpDir),
     hasRepo: () => true,
     destinationsFor: () => DESTINATIONS,

@@ -55,6 +55,7 @@ import {
   checkScheduleTiming,
   insertSchedule,
   listSchedules,
+  namesAnotherRepo,
   readScheduleName,
   readScheduleSpec,
   readScheduleTimeZone,
@@ -245,7 +246,7 @@ function buildCreate(deps: ScheduleProposalDeps, session: SessionInfo, given: Pr
     target: withTarget(undefined, given.target!),
     params: withParams(inheritedSelection(session, given.params), given.params),
     prompt: given.prompt,
-  }, deps);
+  }, deps, { resolveRepoSpelling: true });
   const enabled = given.enabled ?? true;
   const names = paramNames(deps);
   return {
@@ -314,7 +315,7 @@ function buildUpdate(deps: ScheduleProposalDeps, id: string, given: ProposedSche
       target: given.target ? withTarget(before.target, given.target) : before.target,
       params: withParams(before.params, given.params),
       prompt: given.prompt === undefined ? before.prompt : given.prompt,
-    }, deps);
+    }, deps, { resolveRepoSpelling: given.target !== undefined && namesAnotherRepo(given.target, before.target) });
     if (!same(spec, before)) {
       changes.spec = spec;
       values.push(...targetValues(before.target, spec.target), ...paramValues(before.params, spec.params, paramNames(deps)));
