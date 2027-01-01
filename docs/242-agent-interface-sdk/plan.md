@@ -132,8 +132,8 @@ The design relies on the following existing behavior, verified in source:
 
 - `RenderedFrame` in
   `src/client/components/FileContentView/RenderedFrame.tsx` renders Present HTML
-  in a `sandbox="allow-scripts allow-forms"` iframe without `allow-same-origin`. Scripts can
-  run, but the artifact cannot read ShipIt cookies, storage, or parent DOM.
+  in a `sandbox="allow-scripts allow-forms"` iframe without `allow-same-origin`.
+  Scripts can run, but the artifact cannot read ShipIt cookies, storage, or parent DOM.
 - `preview-proxy.ts` already rewrites HTML returned by a service to inject the
   HMR/navigation bootstrap. It is therefore the existing central point at which
   ShipIt can make a small runtime available to proxied service pages.
@@ -571,7 +571,8 @@ The containment measures proposed by the design are:
 - a single, schema-validated method;
 - no generic fetch or WebSocket bridge;
 - no cross-session target supplied by the child;
-- no relaxation of the Present iframe sandbox; and
+- no `allow-same-origin` in the Present iframe sandbox; `allow-forms` is there
+  only so that `submit` events fire, and the page's CSP blocks the sending; and
 - sanitized errors returned to the child.
 
 The shared runtime also reduces protocol surface: page detection, visibility,

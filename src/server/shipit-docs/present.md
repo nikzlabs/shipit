@@ -179,10 +179,11 @@ screenshot.
 
 ## Behavior
 
-- HTML and SVG render inside a sandboxed iframe (`sandbox="allow-scripts allow-forms"`)
-  — JavaScript runs but the content can't read parent cookies, storage,
-  or navigate the top frame. A form fires its `submit` event, but the browser
-  never sends it anywhere: handle it in JavaScript and call `preventDefault()`.
+- HTML and SVG render inside a sandboxed iframe (`allow-scripts`, and
+  `allow-forms` for HTML) — JavaScript runs but the content can't read parent
+  cookies, storage, or navigate the top frame. In presented HTML a form fires its `submit` event,
+  but the page's content policy blocks the browser from sending it: handle it in
+  JavaScript and call `preventDefault()`.
 - Markdown renders with the same renderer used elsewhere in ShipIt.
 - Images render as `<img>`. The worker reads the file's bytes and encodes
   them, so you point `present` at the image file directly — no need to inline

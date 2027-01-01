@@ -73,7 +73,7 @@ repository's previews do not reach it.
 
 ```html
 <form id="setup"><input name="framework" required><button>Apply setup</button></form>
-<output id="status"></output>
+<output id="result"></output>
 <script>
   setup.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -83,9 +83,9 @@ repository's previews do not reach it.
       await window.shipit.agent.sendMessage({
         text: `Apply this setup:\n${JSON.stringify(values, null, 2)}`,
       });
-      status.textContent = "Sent to agent";
+      result.textContent = "Sent to agent";
     } catch (error) {
-      status.textContent = error instanceof Error ? error.message : "Send failed";
+      result.textContent = error instanceof Error ? error.message : "Send failed";
     }
   });
 </script>

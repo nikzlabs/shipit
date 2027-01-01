@@ -82,11 +82,10 @@ describe("FileContentView dispatch", () => {
       <FileContentView {...base} filePath="m.html" content="<h1>Hi</h1>" kind="html" viewMode="rendered" />,
     );
     const iframe = screen.getByTitle("Rendered content");
-    expect(iframe).toHaveAttribute("sandbox", "allow-scripts allow-forms");
+    expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
     const srcdoc = iframe.getAttribute("srcdoc") ?? "";
     expect(srcdoc).toContain("<h1>Hi</h1>");
     expect(srcdoc).toContain("connect-src 'none'");
-    expect(srcdoc).toContain("form-action 'none'");
     expect(srcdoc).not.toContain(AGENT_INTERFACE_SDK_MARKER);
   });
 

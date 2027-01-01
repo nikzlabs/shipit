@@ -112,6 +112,7 @@ export function RenderedFrame({
    * embedder (req 14). Off by default and on only for a **presented** artifact:
    * a repo file rendered in the file-preview dialog is content ShipIt did not
    * author, and a pointer click can start a Compose service (req 12).
+   * Forms work under the same condition.
    */
   shipitLinks?: boolean;
   frameRef?: Ref<HTMLIFrameElement>;
@@ -142,7 +143,7 @@ export function RenderedFrame({
       title="Rendered content"
       ref={frameRef}
       // Without `allow-forms` the page gets no submit event. The CSP still blocks the sending.
-      sandbox="allow-scripts allow-forms"
+      sandbox={shipitLinks ? "allow-scripts allow-forms" : "allow-scripts"}
       srcDoc={srcDoc}
       className="w-full h-full border-0"
     />

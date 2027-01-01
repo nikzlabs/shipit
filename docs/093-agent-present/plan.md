@@ -534,7 +534,7 @@ present({
 The `srcdoc` iframe gets:
 ```html
 <iframe
-  sandbox="allow-scripts"
+  sandbox="allow-scripts allow-forms"
   srcdoc="..."
   style="width:100%;height:100%;border:none"
 />
