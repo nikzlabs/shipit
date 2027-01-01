@@ -377,12 +377,16 @@ export async function mergePullRequest(
     return { success: false, message: `The failed check was for #${opts.despiteCheckOf.prNumber}, and the open pull request is now #${number}.` };
   }
   if (opts.despiteCheckOf) {
-    // It passes over the check command only. The card can show the checks of an earlier commit.
-    const now = await readMergeObservation(githubAuthManager, resolved.owner, resolved.repo, number);
+    // It passes over the check command only, and the card can be older than what GitHub says now.
     const { headSha } = opts.despiteCheckOf;
-    if (now.kind !== "read" || now.headRefOid !== headSha || now.rollupCommitOid !== headSha
-      || (now.rollupState !== "SUCCESS" && (now.rollupState !== null || await opts.graceSaysWait?.(number, headSha)))) {
-      return { success: false, message: "The checks on GitHub have not passed for this commit." };
+    const decision = await decideMerge({
+      observation: await readMergeObservation(githubAuthManager, resolved.owner, resolved.repo, number),
+      prNumber: number,
+      localHead: { kind: "head", sha: headSha },
+      graceSaysWait: async () => await opts.graceSaysWait?.(number, headSha) === true,
+    });
+    if (decision.action !== "merge") {
+      return { success: false, message: decision.action === "refuse" ? decision.message : `PR #${number} is already merged.` };
     }
   }
   const merge = async (checkedSha: string | undefined, baseMoved?: () => void) => {
