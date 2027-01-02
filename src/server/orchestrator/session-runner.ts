@@ -177,7 +177,7 @@ export interface AgentDispatchOptions {
   automatic?: boolean;
   /**
    * docs/322 req 10 — ShipIt put this message in by itself; stored with it. Every
-   * `automatic` dispatch has it, except a page's (`prepared-dispatch.ts`). One that is not automatic can have
+   * `automatic` dispatch of ShipIt's has it (`isFromShipIt`). One that is not automatic can have
    * it too, such as a due schedule's prompt.
    */
   fromShipIt?: boolean;

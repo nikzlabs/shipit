@@ -114,7 +114,8 @@ column `messages.from_shipit`.
 `automatic` cannot be that mark: a turn for a message that the user approved is not
 automatic, and a schedule's first prompt is the session's own task, which no hold applies
 to. So `AgentDispatchOptions.fromShipIt` is a field of its own. `prepared-dispatch.ts` sets
-it on every automatic dispatch, so a new automatic site needs nothing. A steer keeps it in
+it on every automatic dispatch that is not a page's or another agent's text
+(`isFromShipIt`), so a new automatic site needs nothing. A steer keeps it in
 `SteeredMessage`, through a restart and back into the queue when the agent refuses it.
 
 | What | `fromShipIt` |
