@@ -111,7 +111,7 @@ export function recordSteeredMessage(
   text: string,
   extra?: Pick<
     SteeredMessage,
-    "images" | "files" | "uploadPaths" | "assembledPrompt" | "agentInterface" | "messageOrigin" | "automatic"
+    "images" | "files" | "uploadPaths" | "assembledPrompt" | "agentInterface" | "messageOrigin" | "automatic" | "fromShipIt"
     | "bestEffort" | "permissionMode" | "clientRequestId" | "sendOrder" | "steeredDispatch"
   >,
 ): string {
@@ -129,6 +129,7 @@ export function recordSteeredMessage(
       uploadPaths: extra?.uploadPaths,
       assembledPrompt: extra?.assembledPrompt,
       ...(extra?.automatic ? { automatic: true } : {}),
+      ...(extra?.fromShipIt ? { fromShipIt: true } : {}),
       ...(extra?.bestEffort ? { bestEffort: true } : {}),
       ...(extra?.permissionMode !== undefined ? { permissionMode: extra.permissionMode } : {}),
       ...(extra?.steeredDispatch ? { steeredDispatch: true } : {}),
@@ -150,6 +151,7 @@ export function steerToQueuedMessage(s: SteeredMessage): QueuedMessage {
     ...(s.agentInterface ? { agentInterface: s.agentInterface } : {}),
     ...(s.messageOrigin ? { messageOrigin: s.messageOrigin } : {}),
     ...(s.automatic ? { automatic: true } : {}),
+    ...(s.fromShipIt ? { fromShipIt: true } : {}),
     ...(s.permissionMode !== undefined ? { permissionMode: s.permissionMode } : {}),
     ...(s.clientRequestId !== undefined ? { clientRequestId: s.clientRequestId } : {}),
     ...(s.sendOrder !== undefined ? { sendOrder: s.sendOrder } : {}),

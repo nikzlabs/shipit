@@ -29,6 +29,7 @@ export interface AgentDispatchInit {
   permissionMode: PermissionMode | undefined;
   postTurn: "commit-push" | "none" | undefined;
   automatic: boolean | undefined;
+  fromShipIt?: boolean;
   ciAutoFix?: boolean;
   heldId: number | undefined;
   onTurnComplete: ((outcome: TurnOutcome) => void) | undefined;
@@ -67,6 +68,7 @@ const DISPATCH_FIELDS: Record<keyof AgentDispatchOptions, true> = {
   permissionMode: true,
   postTurn: true,
   automatic: true,
+  fromShipIt: true,
   ciAutoFix: true,
   heldId: true,
   onTurnComplete: true,
@@ -86,6 +88,17 @@ const DISPATCH_FIELDS: Record<keyof AgentDispatchOptions, true> = {
 
 const DISPATCH_FIELD_KEYS = Object.keys(DISPATCH_FIELDS) as (keyof AgentDispatchOptions)[];
 
+/**
+ * docs/322 req 10 — a page or another agent can also send automatic text; the latter only in a
+ * turn that was held before the inbox existed.
+ */
+export function isFromShipIt(
+  message: Pick<AgentDispatchOptions, "fromShipIt" | "automatic" | "agentInterface" | "messageOrigin">,
+): boolean {
+  return message.fromShipIt === true
+    || (message.automatic === true && !message.agentInterface && !message.messageOrigin);
+}
+
 function pickDispatchFields(source: AgentDispatchOptions): PreparedDispatch {
   const opts: AgentDispatchOptions = { text: source.text };
   const sink = opts as unknown as Record<string, unknown>;
@@ -94,6 +107,7 @@ function pickDispatchFields(source: AgentDispatchOptions): PreparedDispatch {
     const value = source[key];
     if (value !== undefined) sink[key] = value;
   }
+  if (isFromShipIt(opts)) opts.fromShipIt = true;
   return opts as PreparedDispatch;
 }
 

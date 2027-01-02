@@ -137,8 +137,8 @@ describe("Integration: an issue rule that starts sessions", () => {
     expect(sessions.sessionIdsOfIssueRule(ruleId)).toHaveLength(1);
 
     // Recovery after a restart finds the prompt in the chat by its text.
-    const { messages } = (await app.inject({ url: `/api/sessions/${first}/history` })).json<{ messages: { role: string; text: string }[] }>();
-    expect(messages.find((m) => m.role === "user")?.text).toBe(rules.starts()[0].prompt);
+    const { messages } = (await app.inject({ url: `/api/sessions/${first}/history` })).json<{ messages: { role: string; text: string; fromShipIt?: boolean }[] }>();
+    expect(messages.find((m) => m.role === "user")).toMatchObject({ text: rules.starts()[0].prompt, fromShipIt: true });
 
     agents[0].finish();
     await vi.waitFor(() => expect(rules.starts()).toEqual([]), 10_000);

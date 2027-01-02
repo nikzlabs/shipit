@@ -38,6 +38,7 @@ export function buildTurnMessages(
     text: s.text,
     agentInterface: s.agentInterface,
     messageOrigin: s.messageOrigin,
+    ...(s.fromShipIt ? { fromShipIt: true } : {}),
     images: s.images,
     files: s.files,
     uploadPaths: s.uploadPaths,
@@ -240,10 +241,13 @@ export function steersFromRows(rows: PersistedMessage[]): SteeredMessage[] {
   for (const row of rows) {
     if (row.role === "assistant" && isAgentRow(row)) groups++;
     if (row.role !== "user") continue;
-    const { text, agentInterface, messageOrigin, files, uploadPaths, clientRequestId } = row;
+    const { text, agentInterface, messageOrigin, fromShipIt, files, uploadPaths, clientRequestId } = row;
     // A stored image always has its data; only the projection for the browser leaves it out.
     const images = row.images?.flatMap(({ data, mediaType }) => (data === undefined ? [] : [{ data, mediaType }]));
-    steers.push({ afterGroupIndex: groups, text, agentInterface, messageOrigin, images, files, uploadPaths, clientRequestId });
+    steers.push({
+      afterGroupIndex: groups, text, agentInterface, messageOrigin, images, files, uploadPaths, clientRequestId,
+      ...(fromShipIt ? { fromShipIt: true } : {}),
+    });
   }
   return steers;
 }

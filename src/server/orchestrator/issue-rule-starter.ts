@@ -102,6 +102,7 @@ export class IssueRuleStarter {
         prompt,
         issueRef,
         deliveryId,
+        fromShipIt: true,
         fetchBase: true,
         dispatchGate: async (sessionId, dispatch) => {
           // Making the session takes a while: the user can have changed one of the rules, or started a session
@@ -211,6 +212,7 @@ export class IssueRuleStarter {
           params: start.params,
           prompt: start.prompt,
           deliveryId: start.deliveryId,
+          fromShipIt: true,
           dispatchGate: async (id, dispatch) => {
             if (!rules.get(ruleId)?.enabled) throw new StartCancelled();
             return this.send(ruleId, id, dispatch);

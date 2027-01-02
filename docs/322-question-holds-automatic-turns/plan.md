@@ -105,6 +105,33 @@ every field, so each dispatch site had to decide (req 2):
 | `services/agent.ts` — `POST /agent/dispatch` | the body's `automatic`; the client's preview auto-fix sets it. `fromUser` excludes it |
 | typed messages, answers, Fix CI, Create PR, headless and child creation | absent |
 
+### The mark in the chat history (req 10)
+
+A user message in `GET /api/sessions/:id/history` has `fromShipIt: true` when ShipIt put it
+in by itself. The field is absent on every other message, and on those from before the
+column `messages.from_shipit`.
+
+`automatic` cannot be that mark: a turn for a message that the user approved is not
+automatic, and a schedule's first prompt is the session's own task, which no hold applies
+to. So `AgentDispatchOptions.fromShipIt` is a field of its own. `prepared-dispatch.ts` sets
+it on every automatic dispatch that is not a page's or another agent's text
+(`isFromShipIt`), so a new automatic site needs nothing. A steer keeps it in
+`SteeredMessage`, through a restart and back into the queue when the agent refuses it.
+
+| What | `fromShipIt` |
+|---|---|
+| Every wake (`wake-session.ts`): the agent's own restart, a provider limit or sign-in or temporary error that passed, a due timer, the inbox, the session's merged pull request, a finished consult, stopped background jobs | yes |
+| Notices steered into a running turn: timers, the inbox, a waiting permission | yes |
+| CI auto-fix, credential removal, the turn after a rebase, the turn after a compaction, the browser's preview auto-fix | yes |
+| Conflict resolution | yes, unless the user started the flow |
+| First prompt of a scheduled run that came due, and of a session that an issue rule started, also when it is sent again after a restart | yes |
+| Run now, Fix CI, Create PR and every other button; typed messages and answers; `fromUser`; headless creation | no |
+| A message of an agent-built page, and a child session's first prompt | no: ShipIt did not write them. `agentInterface` and `messageOrigin` name the source, except for a detached child |
+
+Without a message, so without a mark: a compaction's own turn, a retry of a turn (sign-in,
+another account), a turn that the CLI starts by itself, and the notices that ShipIt puts
+before the prompt of another message.
+
 The preview auto-fix is the one automatic trigger that runs in the browser
 (`hooks/useAutoFix.ts`). It now sends `automatic: true` and adds no optimistic
 bubble, so a held fix does not show as the user's own message under the
@@ -211,4 +238,5 @@ end, the rows come back at the user's next turn rather than at once.
 - `src/server/orchestrator/release-markers.ts`, `api-routes-github.ts` — a release proposal (req 9).
 - `src/server/orchestrator/auto-remediation-manager.ts` — the remediation gate.
 - `src/server/orchestrator/services/rebase-driver.ts` — stop after a question.
+- `src/server/orchestrator/prepared-dispatch.ts`, `chat-card-persistence.ts`, `chat-history.ts` — `fromShipIt` (req 10).
 - `src/client/hooks/useAutoFix.ts`, `src/client/utils/dispatch-agent-message.ts` — the browser's automatic dispatch.

@@ -286,6 +286,8 @@ export class ScheduleRunner implements ScheduleQueue {
         prompt: spec.prompt,
         title: runTitle(schedule, run),
         deliveryId: run.id,
+        // Run now has no slot: the user clicked it.
+        fromShipIt: run.slotAt !== null,
         fetchBase: true,
         scheduleRun: { scheduleId: run.scheduleId, runId: run.id, timeZone: runTimeZone(schedule, run) },
         onRunLinked: (sessionId) => this.prepareNotes(run, sessionId),
@@ -666,6 +668,7 @@ export class ScheduleRunner implements ScheduleQueue {
         params: parsed.spec.params,
         prompt: parsed.spec.prompt,
         deliveryId: run.id,
+        fromShipIt: run.slotAt !== null,
         // It started before the restart: a later pause applies from the next run (req 19).
         dispatchGate: this.gate(run, { cancelOnPause: false, resend: true }),
       });

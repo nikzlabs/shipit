@@ -96,6 +96,9 @@ describe("Integration: session timers", () => {
     await app.timerRunner.runPass();
     await waitFor(() => agents.some((a) => a.runCalled), "the wake turn");
     expect(agents.find((a) => a.runCalled)!.lastPrompt).toContain("Run `shipit timer read`");
+    // docs/322 req 10
+    const { messages } = (await call("GET", "/history")).body as { messages: { role: string; fromShipIt?: boolean }[] };
+    expect(messages.filter((m) => m.role === "user").map((m) => m.fromShipIt)).toEqual([true]);
 
     expect((await call("POST", "/timers/read", {})).body).toMatchObject({ timers: [{ note: "Check the deploy. Then test." }] });
     state = await history();

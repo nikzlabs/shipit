@@ -1707,6 +1707,13 @@ export const MIGRATIONS: Migration[] = [
   },
   // docs/316-done-sessions-return-memory req 13.
   (db) => addSessionColumnIfMissing(db, "marked_done_at"),
+  // docs/322-question-holds-automatic-turns req 10 — a user row that ShipIt put in by itself.
+  (db) => {
+    const columns = db.prepare("PRAGMA table_info(messages)").all() as { name: string }[];
+    if (!columns.some((c) => c.name === "from_shipit")) {
+      db.exec("ALTER TABLE messages ADD COLUMN from_shipit INTEGER NOT NULL DEFAULT 0");
+    }
+  },
 ];
 
 /** Guard tests that rewind user_version and replay later migrations. */
@@ -1751,6 +1758,8 @@ export const REVIEW_PATH_MIGRATION = 133;
 export const ISSUE_RULE_EVENTS_MIGRATION = 126;
 
 export const SCHEDULE_CREDENTIALS_MIGRATION = 137;
+
+export const FROM_SHIPIT_MIGRATION = 141;
 
 export class DatabaseManager {
   readonly db: DatabaseInstance;

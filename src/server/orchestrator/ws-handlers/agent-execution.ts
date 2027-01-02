@@ -25,6 +25,7 @@ import { routeVoiceNote } from "../voice/voice-note-router.js";
 import type { SessionRunnerInterface, SystemTurnDeps, QueuedMessage } from "../session-runner.js";
 import { startQueuedMessage, takeRunnableQueuedTurn } from "../queue-drain.js";
 import { requeueDisplacedTurn, type SteerDeliveryDeps } from "../dispatch-steering.js";
+import { isFromShipIt } from "../prepared-dispatch.js";
 import { nextSendOrder, queueEntryId } from "../queue-identity.js";
 import {
   agentEnvTurnArgs,
@@ -351,6 +352,8 @@ async function composeAndRunAgentTurn(
       files: historyFiles,
       uploadPaths: uploadPaths && uploadPaths.length > 0 ? uploadPaths : undefined,
       ...(userReview ? { userReview } : {}),
+      // A refused steer of ShipIt's own comes back as an interactive entry.
+      ...(opts.queued && isFromShipIt(opts.queued) ? { fromShipIt: true } : {}),
       // Match the echo's identity so identical messages remain distinct.
       ...(opts.userEcho?.clientRequestId ? { clientRequestId: opts.userEcho.clientRequestId } : {}),
     });

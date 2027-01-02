@@ -244,6 +244,7 @@ function wakeDispatch(sessionId: string, opts: WakeTurnOptions): PreparedDispatc
     activity: opts.activity,
     automatic: opts.startOrRefuse && !opts.startOrRefuse.automatic ? undefined : true,
     unattended: true,
+    fromShipIt: true,
     ...(opts.promptShown ? { promptShown: true } : {}),
     heldId: undefined,
     ...(onSettled

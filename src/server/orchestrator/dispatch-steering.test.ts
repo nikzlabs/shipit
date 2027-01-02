@@ -522,6 +522,18 @@ describe("a message of the user's behind one that waits", () => {
     expect(typed.sendOrder).toBeGreaterThan(generated.sendOrder ?? Infinity);
   });
 
+  it("keeps on a refused steer that ShipIt put it in, when it is delivered again (docs/322 req 10)", async () => {
+    runner.messageQueue.length = 0;
+    runner.dispatch(testDispatch({ text: "the schedule's task", fromShipIt: true }));
+    runner.messageQueue.push(...runner.steeredMessages.map(steerToQueuedMessage));
+    runner.steeredMessages = [];
+    await deliverWaitingMessages(runner, {
+      steerInputs: () => ({ liveSteering: true, steeringCapable: true }),
+      listenerDeps: { chatHistoryManager: { replaceInProgress: vi.fn() } as never },
+    });
+    expect(runner.steeredMessages.map((s) => [s.text, s.fromShipIt])).toEqual([["the schedule's task", true]]);
+  });
+
   it("puts an upload of a refused steer back as an upload, not as a workspace file", () => {
     const queued = steerToQueuedMessage({
       afterGroupIndex: 0,

@@ -32,7 +32,7 @@ What the browser uses today, fully reusable by external clients:
 |---|---|
 | List sessions | `GET /api/sessions/all` |
 | Session runtime status (running + queue length) | `GET /api/sessions/:id/status` |
-| Session history (incl. cached PR status) | `GET /api/sessions/:id/history` |
+| Session history (incl. cached PR status). A user message that ShipIt put in by itself has `fromShipIt: true` ([docs/322](../322-question-holds-automatic-turns/plan.md)) | `GET /api/sessions/:id/history` |
 | Create session with initial prompt | `POST /api/sessions/headless` |
 | Archive / rename session | `DELETE /api/sessions/:id`, `PATCH /api/sessions/:id` |
 | Live updates (session list, active runners, PR status) | `GET /api/events` (SSE) |

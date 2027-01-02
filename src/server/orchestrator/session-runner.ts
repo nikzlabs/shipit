@@ -131,6 +131,8 @@ export interface SteeredMessage {
   uploadPaths?: string[];
   /** A re-queued steer keeps its dispatch's docs/322 class. */
   automatic?: boolean;
+  /** docs/322 req 10 — see `AgentDispatchOptions.fromShipIt`. */
+  fromShipIt?: boolean;
   /** In-memory replay-ack key. Without an ack at turn end, this steer is re-queued. */
   assembledPrompt?: string;
   delivered?: boolean;
@@ -173,6 +175,12 @@ export interface AgentDispatchOptions {
    * session. Held while the agent waits for the user's answer; any other turn clears that.
    */
   automatic?: boolean;
+  /**
+   * docs/322 req 10 — ShipIt put this message in by itself; stored with it. Every
+   * `automatic` dispatch of ShipIt's has it (`isFromShipIt`). One that is not automatic can have
+   * it too, such as a due schedule's prompt.
+   */
+  fromShipIt?: boolean;
   /** docs/186 — ShipIt's automatic CI fix, which a pause removes while it still waits. */
   ciAutoFix?: boolean;
   /**

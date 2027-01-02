@@ -7,6 +7,7 @@ import {
   takeRunnableQueuedTurn,
   withdrawWaitingTurns,
 } from "./queue-drain.js";
+import { isFromShipIt } from "./prepared-dispatch.js";
 import { toQueuedMessage } from "./session-runner.js";
 import type { AgentDispatchOptions, AnswerHoldStore, QueuedMessage, SessionRunnerInterface } from "./session-runner.js";
 import { testDispatch } from "./integration_tests/dispatch-test-helpers.js";
@@ -179,6 +180,7 @@ describe("queue drain routing (planning#257)", () => {
       compactContext: false,
       postTurn: "none",
       automatic: true,
+      fromShipIt: true,
       ciAutoFix: true,
       heldId: 7,
       onTurnComplete,
@@ -199,6 +201,21 @@ describe("queue drain routing (planning#257)", () => {
       expect(restored[key], `field "${key}" was dropped by the queue round-trip`).toEqual(opts[key]);
     }
     expect(restored.execution).toBe("dispatched");
+  });
+});
+
+describe("isFromShipIt (docs/322 req 10)", () => {
+  it.each([
+    ["an automatic turn held before the mark existed", { automatic: true }, true],
+    ["a turn that is not automatic, such as a due schedule", { fromShipIt: true }, true],
+    ["a click", {}, false],
+    ["a page", { automatic: true, agentInterface: { source: "agent_interface_sdk", surface: "present" } }, false],
+    ["a parent's words, held before the inbox existed",
+      { automatic: true, messageOrigin: { sessionId: "p", sessionTitle: "P", relation: "parent" } }, false],
+  ] as [string, Partial<QueuedMessage>, boolean][])("%s", (_name, fields, expected) => {
+    const entry: QueuedMessage = { text: "x", execution: "interactive", ...fields };
+    expect(isFromShipIt(entry)).toBe(expected);
+    expect(queuedMessageToDispatchOptions(entry).fromShipIt).toBe(expected || undefined);
   });
 });
 

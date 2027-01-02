@@ -529,6 +529,7 @@ async function runDispatchedTurnInner(
                 text,
                 ...(opts.agentInterface ? { agentInterface: opts.agentInterface } : {}),
                 ...(opts.messageOrigin ? { messageOrigin: opts.messageOrigin } : {}),
+                ...(opts.fromShipIt ? { fromShipIt: true } : {}),
                 ...(historyImages ? { images: historyImages } : {}),
                 ...(historyFiles ? { files: historyFiles } : {}),
                 ...(uploadPaths && uploadPaths.length > 0 ? { uploadPaths } : {}),

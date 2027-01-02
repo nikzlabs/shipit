@@ -17,3 +17,4 @@
 - [x] Tests
 - [x] Wiki
 - [x] A release proposal waits as a question does (req 9)
+- [x] `fromShipIt` on the saved message, in the history, for every way ShipIt puts one in (req 10)

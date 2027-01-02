@@ -168,6 +168,7 @@ export function trySteerDispatch(
     ...(opts.agentInterface ? { agentInterface: opts.agentInterface } : {}),
     ...(opts.messageOrigin ? { messageOrigin: opts.messageOrigin } : {}),
     ...(opts.automatic ? { automatic: true } : {}),
+    ...(opts.fromShipIt ? { fromShipIt: true } : {}),
     ...(opts.clientRequestId !== undefined ? { clientRequestId: opts.clientRequestId } : {}),
     ...(opts.sendOrder !== undefined ? { sendOrder: opts.sendOrder } : {}),
     // A message of the user's that a drain dispatched is still theirs.
@@ -334,6 +335,7 @@ function recordDelivered(
     ...(entry.permissionMode !== undefined ? { permissionMode: entry.permissionMode } : {}),
     ...(entry.sendOrder !== undefined ? { sendOrder: entry.sendOrder } : {}),
     ...(entry.steeredDispatch ? { steeredDispatch: true } : {}),
+    ...(entry.fromShipIt ? { fromShipIt: true } : {}),
   });
   persistTurnInProgress(deps.listenerDeps.chatHistoryManager, runner, runner.sessionId);
   // No `dequeued`: the steer is the bubble, with its attachments, on every viewer (planning#691).
