@@ -180,6 +180,8 @@ export interface CreateHeadlessSessionOptions {
   title?: string;
   uploads?: HeadlessUploadInput[];
   dictated?: boolean;
+  /** docs/322 req 10 — no user started this session: a due schedule or an issue rule did. */
+  fromShipIt?: boolean;
   /** The first dispatch's delivery id, which the runner's delivery tracking keeps across a restart. */
   deliveryId?: string;
   /** Fetch the base before the clone, as a child session does. Best effort: a failed fetch is logged. */
@@ -462,6 +464,7 @@ export async function createHeadlessSession(
       uploads: uploadRefs,
       deliveryId: opts.deliveryId,
       dictated: opts.dictated,
+      fromShipIt: opts.fromShipIt,
     }));
   };
   const turn = opts.dispatchGate ? await opts.dispatchGate(newSessionId, dispatch) : dispatch();
@@ -489,6 +492,7 @@ function firstDispatch(opts: {
   uploads?: UploadRef[];
   deliveryId: string | undefined;
   dictated?: boolean | undefined;
+  fromShipIt: boolean | undefined;
 }): PreparedDispatch {
   return prepareDispatch({
     text: opts.text,
@@ -501,6 +505,7 @@ function firstDispatch(opts: {
     permissionMode: firstDispatchParams(opts.params).permissionMode,
     postTurn: undefined,
     automatic: undefined,
+    ...(opts.fromShipIt ? { fromShipIt: true } : {}),
     heldId: undefined,
     onTurnComplete: undefined,
     deliveryId: opts.deliveryId,
@@ -515,6 +520,7 @@ export interface RedispatchOptions {
   params: SessionStartParams;
   prompt: string;
   deliveryId?: string;
+  fromShipIt?: boolean;
   dispatchGate?: CreateHeadlessSessionOptions["dispatchGate"];
 }
 
@@ -551,6 +557,7 @@ export async function redispatchHeadlessPrompt(
     text: opts.prompt.trim(),
     params: opts.params,
     deliveryId: opts.deliveryId,
+    fromShipIt: opts.fromShipIt,
   }));
   const turn = opts.dispatchGate ? await opts.dispatchGate(sessionId, dispatch) : dispatch();
   await applyStartParams("started", opts.params, { sessionId, agentId, deps });

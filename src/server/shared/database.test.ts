@@ -22,6 +22,7 @@ import {
   OLD_QUESTIONS_MIGRATION,
   REVIEW_PATH_MIGRATION,
   SCHEDULE_CREDENTIALS_MIGRATION,
+  FROM_SHIPIT_MIGRATION,
   DatabaseManager,
   MIGRATIONS,
 } from "./database.js";
@@ -1515,5 +1516,27 @@ describe("schedule addresses without credentials (real migration)", () => {
     const twice = new DatabaseManager(file);
     expect(dump(twice)).toBe(first);
     twice.close();
+  });
+});
+
+describe("docs/322-question-holds-automatic-turns req 10 — who put a message in (real migration)", () => {
+  it("keeps the messages of an older database without the mark, and the marks when replayed", () => {
+    const rows = (m: DatabaseManager) =>
+      m.db.prepare("SELECT content, from_shipit FROM messages ORDER BY id").all();
+    const m = new DatabaseManager(file);
+    m.db.exec("ALTER TABLE messages DROP COLUMN from_shipit");
+    m.db.exec("INSERT INTO messages (session_id, role, content) VALUES ('s1', 'user', 'old')");
+    m.db.pragma(`user_version = ${FROM_SHIPIT_MIGRATION}`);
+    m.close();
+
+    const migrated = new DatabaseManager(file);
+    expect(rows(migrated)).toEqual([{ content: "old", from_shipit: 0 }]);
+    migrated.db.exec("INSERT INTO messages (session_id, role, content, from_shipit) VALUES ('s1', 'user', 'new', 1)");
+    migrated.db.pragma(`user_version = ${FROM_SHIPIT_MIGRATION}`);
+    migrated.close();
+
+    const replayed = new DatabaseManager(file);
+    expect(rows(replayed)).toEqual([{ content: "old", from_shipit: 0 }, { content: "new", from_shipit: 1 }]);
+    replayed.close();
   });
 });

@@ -44,6 +44,12 @@ shouldn't be interrupted by rebase, fix ci, and any other automatic turns".
    a question: the session is marked as waiting, requirements 1–8 apply, and the
    session is not done, nor a scheduled run finished, until the user confirms,
    cancels or sends any other message.
+10. ShipIt stores with each message that it put in for an agent by itself that it
+    did so, also for one that goes into a running turn, and gives it out with the
+    chat's history. This covers every way: restarts, compaction, limits, sign-in,
+    timers, the inbox, merges, rebases, background work, permissions, repairs and
+    schedules. What a user sends by pressing a button in ShipIt is theirs. Messages
+    from before this stay without the mark, and ShipIt's own page can look as before.
 
 ## Open questions
 
@@ -77,6 +83,10 @@ None.
 - 2026-12-25 — Does a release proposal, which waits for the user's confirmation,
   mark the session and hold automatic turns as a question does? The user approved
   the offered follow-up that said so. Recorded as req 9.
+
+- 2027-01-02 — Does the chat history say who put a message in? The user asked for it
+  in a follow-up, so that a program that reads the history does not compare texts.
+  Recorded as req 10.
 
 Requirements 2–6 spell out the words of the request: "automatic" is
 the class requirement 2 lists, and "shouldn't be interrupted" is about *when*

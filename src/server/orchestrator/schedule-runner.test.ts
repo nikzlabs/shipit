@@ -165,6 +165,7 @@ describe("ScheduleRunner — due runs", () => {
       target: SANDBOX_SPEC.target,
       params: {},
       prompt: SANDBOX_SPEC.prompt,
+      fromShipIt: true,
       title: "Security PRs · Oct 7, 09:00",
       deliveryId: run!.id,
       fetchBase: true,
@@ -572,7 +573,7 @@ describe("ScheduleRunner — recovery after a restart", () => {
     await runner.runPass(NOW);
     expect(redispatches).toEqual([{
       sessionId: "s-lost",
-      opts: { params: {}, prompt: SANDBOX_SPEC.prompt, deliveryId: run.id, dispatchGate: expect.any(Function) },
+      opts: { params: {}, prompt: SANDBOX_SPEC.prompt, deliveryId: run.id, fromShipIt: true, dispatchGate: expect.any(Function) },
     }]);
     expect(dispatched).toEqual(["s-lost"]);
     runner.noteTurnEnd({ sessionId: "s-lost", outcome: "quota-refused", submitted: true, first: true });

@@ -29,6 +29,7 @@ export interface AgentDispatchInit {
   permissionMode: PermissionMode | undefined;
   postTurn: "commit-push" | "none" | undefined;
   automatic: boolean | undefined;
+  fromShipIt?: boolean;
   ciAutoFix?: boolean;
   heldId: number | undefined;
   onTurnComplete: ((outcome: TurnOutcome) => void) | undefined;
@@ -67,6 +68,7 @@ const DISPATCH_FIELDS: Record<keyof AgentDispatchOptions, true> = {
   permissionMode: true,
   postTurn: true,
   automatic: true,
+  fromShipIt: true,
   ciAutoFix: true,
   heldId: true,
   onTurnComplete: true,
@@ -94,6 +96,7 @@ function pickDispatchFields(source: AgentDispatchOptions): PreparedDispatch {
     const value = source[key];
     if (value !== undefined) sink[key] = value;
   }
+  if (opts.automatic === true && !opts.agentInterface) opts.fromShipIt = true;
   return opts as PreparedDispatch;
 }
 

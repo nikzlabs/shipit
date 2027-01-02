@@ -22,6 +22,8 @@ import {
   createTestDatabaseManager,
 } from "./test-helpers.js";
 
+import { turnTakesMessages } from "../turn-stop-request.js";
+
 type AnyMsg = any;
 
 describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
@@ -708,6 +710,67 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
       const texts = (res.json().messages as AnyMsg[]).map((m) => m.text);
       expect(texts).toContain("Summarize the repo");
       expect(texts).toContain("It is a todo list.");
+    });
+  });
+
+  describe("the history says which messages ShipIt put in by itself (docs/322 req 10)", () => {
+    const marks = async (sessionId: string) => {
+      const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/history` });
+      return (res.json().messages as AnyMsg[]).filter((m) => m.role === "user").map((m) => [m.text, m.fromShipIt]);
+    };
+    const end = (claude: FakeClaudeProcess) => {
+      claude.emit("event", { type: "result", subtype: "success", session_id: "cli" });
+      claude.emit("done", 0);
+    };
+
+    it("for a turn of its own, also one that waited, and not for a click or the user's words", async () => {
+      credentialStore.setLiveSteering(false);
+      const client = await TestClient.connect(port);
+      await client.receive();
+      client.send({ type: "send_message", text: "typed" });
+      let claude = await waitForClaude(() => lastClaude);
+      claude.initSession("cli");
+      await dispatch(client.sessionId, { text: "passed on", fromUser: true });
+      await dispatch(client.sessionId, { text: "clicked" });
+      await dispatch(client.sessionId, {
+        text: "from a page", automatic: true, agentInterface: { source: "agent_interface_sdk", surface: "present" },
+      });
+      await dispatch(client.sessionId, { text: "preview errors", automatic: true });
+      // As one held before the mark existed comes back.
+      (app as AnyMsg).runnerRegistry.get(client.sessionId)
+        .enqueue({ text: "held errors", execution: "interactive", automatic: true });
+      for (let i = 0; i < 5; i++) {
+        end(claude);
+        claude = await waitForClaude(() => lastClaude, claude);
+        claude.initSession("cli");
+      }
+      expect(await marks(client.sessionId)).toEqual([
+        ["typed", undefined], ["passed on", undefined], ["clicked", undefined],
+        ["from a page", undefined], ["preview errors", true], ["held errors", true],
+      ]);
+      client.close();
+    });
+
+    it("for one that goes into the running turn, and for one that the agent refused there", async () => {
+      credentialStore.setLiveSteering(true);
+      const client = await TestClient.connect(port);
+      await client.receive();
+      client.send({ type: "send_message", text: "typed" });
+      const claude = await waitForClaude(() => lastClaude);
+      claude.initSession("cli");
+      const runner = (app as AnyMsg).runnerRegistry.get(client.sessionId);
+      await waitFor(() => turnTakesMessages(runner), "the agent has the prompt");
+      await dispatch(client.sessionId, { text: "first errors", automatic: true });
+      await dispatch(client.sessionId, { text: "more errors", automatic: true });
+      const expected = [["typed", undefined], ["first errors", true], ["more errors", true]];
+      expect(await marks(client.sessionId)).toEqual(expected);
+
+      claude.emit("event", { type: "agent_user_replay", text: "first errors" });
+      claude.emit("event", { type: "agent_steer_rejected", text: "more errors" });
+      expect(await marks(client.sessionId)).toEqual(expected.slice(0, 2));
+      end(claude);
+      await vi.waitFor(async () => expect(await marks(client.sessionId)).toEqual(expected), 5000);
+      client.close();
     });
   });
 

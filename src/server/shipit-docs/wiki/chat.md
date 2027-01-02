@@ -160,7 +160,8 @@ can also send:
   place in the order they sent it, so it does not run after a correction they
   sent later. A message that the user wrote in another program, and which that
   program marks as theirs (`fromUser` on ShipIt's dispatch route), is treated
-  the same, attachments included.
+  the same, attachments included. A program that reads a chat's history can tell
+  what ShipIt itself put in, such as a merge notice: that message has `fromShipIt`.
 - **Otherwise** the message is **queued**. A strip above the composer lists the
   queued messages in order, each with an ✕ to drop it, and **Clear all**. A
   queued message runs as its own turn once the current one has finished and its

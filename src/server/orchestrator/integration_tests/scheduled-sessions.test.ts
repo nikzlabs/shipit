@@ -109,6 +109,13 @@ const registry = () => (app as unknown as { runnerRegistry: SessionRunnerRegistr
 const idle = (sessionId: string) => !(registry().get(sessionId)?.agentBusy ?? false);
 const finishedAt = (sessionId: string) => sessionManager.get(sessionId)?.runFinishedAt;
 
+/** `fromShipIt` of each user message in the session's history. */
+async function promptMarks(sessionId: string): Promise<(boolean | undefined)[]> {
+  const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/history` });
+  const { messages } = res.json() as { messages: { role: string; fromShipIt?: boolean }[] };
+  return messages.filter((m) => m.role === "user").map((m) => m.fromShipIt);
+}
+
 async function stop(scheduleId: string, runId: string): Promise<void> {
   const res = await app.inject({ method: "POST", url: `/api/schedules/${scheduleId}/runs/${runId}/stop` });
   expect(res.statusCode, res.body).toBe(200);
@@ -217,6 +224,10 @@ describe("Integration: scheduled runs", () => {
     expect((res.json() as { run: ScheduleRun }).run).toMatchObject({ slotAt: null, outcome: "starting" });
     await waitFor(() => agents.length === 2 && agents[1]!.runCalled, "the Run now run's agent");
     expect(runSessions(id)).toHaveLength(2);
+    // docs/322 req 10 — the user clicked Run now; the other run came due.
+    const [now, due] = await runsOf(id);
+    expect(await promptMarks(due!.sessionId!)).toEqual([true]);
+    expect(await promptMarks(now!.sessionId!)).toEqual([undefined]);
   });
 
   it("runs a once schedule one time, at its date and time, and then has no next run (req 34)", { timeout: 15_000 }, async () => {

@@ -190,6 +190,7 @@ export class SessionInbox {
           permissionMode: live.appliedPermissionMode,
           postTurn: undefined,
           automatic: owed.automatic ? true : undefined,
+          fromShipIt: true,
           heldId: undefined,
           onTurnComplete: undefined,
           deliveryId: undefined,

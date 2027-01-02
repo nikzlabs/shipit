@@ -351,6 +351,9 @@ async function composeAndRunAgentTurn(
       files: historyFiles,
       uploadPaths: uploadPaths && uploadPaths.length > 0 ? uploadPaths : undefined,
       ...(userReview ? { userReview } : {}),
+      // A refused steer of ShipIt's own comes back as an interactive entry; one that was held
+      // before the mark existed says only `automatic`.
+      ...(opts.queued?.fromShipIt || (opts.queued?.automatic && !opts.queued.agentInterface) ? { fromShipIt: true } : {}),
       // Match the echo's identity so identical messages remain distinct.
       ...(opts.userEcho?.clientRequestId ? { clientRequestId: opts.userEcho.clientRequestId } : {}),
     });

@@ -179,6 +179,7 @@ describe("queue drain routing (planning#257)", () => {
       compactContext: false,
       postTurn: "none",
       automatic: true,
+      fromShipIt: true,
       ciAutoFix: true,
       heldId: 7,
       onTurnComplete,

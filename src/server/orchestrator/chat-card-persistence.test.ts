@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { nextSendOrder } from "./queue-identity.js";
-import { buildTurnMessages, emitChatCard, recordChatCard, recordedCardsFromRows, updateRecordedCard, persistCardTransition, persistTurnInProgress, finalizeTurnRows, emitNoticeInTurn, emitNoticePostTurn } from "./chat-card-persistence.js";
+import { buildTurnMessages, emitChatCard, recordChatCard, recordedCardsFromRows, updateRecordedCard, persistCardTransition, persistTurnInProgress, finalizeTurnRows, emitNoticeInTurn, emitNoticePostTurn, steersFromRows } from "./chat-card-persistence.js";
 import type { SessionRunnerInterface } from "./session-runner.js";
 import { ChatHistoryManager, type PersistedMessage } from "./chat-history.js";
 import { DatabaseManager } from "../shared/database.js";
@@ -60,6 +60,22 @@ describe("chat-card-persistence", () => {
       ["assistant", "working", undefined],
       ["user", "also this", "r1"],
     ]);
+  });
+
+  it("keeps on a steer that ShipIt put it in, also in a turn that a restart rebuilds from its rows", () => {
+    const history = new ChatHistoryManager(new DatabaseManager(":memory:"));
+    const save = (steers: Parameters<typeof buildTurnMessages>[1]) => {
+      const rows = buildTurnMessages([{ text: "working", toolUse: [] }], steers, [], { inProgress: true });
+      history.replaceInProgress("s1", rows);
+      return history.load("s1").filter((m) => m.role === "user").map((m) => [m.text, m.fromShipIt]);
+    };
+    const expected = [["a timer is due", true], ["typed", undefined]];
+
+    expect(save([
+      { afterGroupIndex: 1, text: "a timer is due", fromShipIt: true },
+      { afterGroupIndex: 1, text: "typed" },
+    ])).toEqual(expected);
+    expect(save(steersFromRows(history.load("s1")))).toEqual(expected);
   });
 
   it("orders cards and steers behind the same group as they entered the turn, not as they were sent", () => {

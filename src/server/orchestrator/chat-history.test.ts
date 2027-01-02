@@ -10,6 +10,7 @@ const EVERY_OPTIONAL_FIELD_MESSAGE: PersistedMessage = {
   agentInterface: { source: "agent_interface_sdk", surface: "preview" },
   messageOrigin: { sessionId: "parent", sessionTitle: "Parent", relation: "parent" },
   whileAnswerWaits: true,
+  fromShipIt: true,
   toolUse: [{ type: "tool_use", id: "t1", name: "Edit", input: { path: "a.ts" }, startedAt: "2026-09-11T14:32:05.000Z" }],
   images: [{ data: "abc", mediaType: "image/png" }],
   files: [{ path: "a.ts", contentPreview: "x", startLine: 1, endLine: 2 }],

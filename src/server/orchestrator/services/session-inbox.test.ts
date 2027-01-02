@@ -130,6 +130,21 @@ describe("SessionInbox (docs/328-session-message-inbox)", () => {
     inbox.onRunnerIdle("parent");
   }
 
+  // docs/322 req 10 — the user approved the message, and not the text that ShipIt tells the agent.
+  it.each([CHILD, APPROVED])("marks the notice as ShipIt's own, in a turn and as a steer: $relation", async (origin) => {
+    const append = vi.fn();
+    turnDeps.listenerDeps.chatHistoryManager.append = append;
+    await inbox.post(parent(), { origin, body: "one" });
+    await nextRun(1);
+    expect(append).toHaveBeenCalledWith("parent", expect.objectContaining({ role: "user", fromShipIt: true }));
+    store.takeUnread("parent");
+    await endTurn();
+
+    const { runner } = inStreamingTurn();
+    expect((await inbox.post(parent(), { origin, body: "two" })).told).toBe("steered");
+    expect(runner.steeredMessages.map((s) => s.fromShipIt)).toEqual([true]);
+  });
+
   it("starts one short turn for an idle session, and the notice rides it (req 3)", async () => {
     const { told } = await inbox.post(parent(), { origin: CHILD, body: "the regen command is broken" });
 
